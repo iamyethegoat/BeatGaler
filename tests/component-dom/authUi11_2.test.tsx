@@ -201,6 +201,8 @@ describe("F2 11.2 complete Auth UI", () => {
     await act(async () => button(host, "Continue with X")?.click());
 
     expect(host.textContent).toContain("Popup blocked.");
+    const startCall = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/auth/oauth/start")) as unknown as [string, RequestInit];
+    expect(JSON.parse(String(startCall[1].body)).purpose).toBe("login");
     expect(button(host, "Retry popup")).toBeTruthy();
     const newTab = Array.from(host.querySelectorAll("a")).find(node => node.textContent === "Open new tab");
     expect(newTab?.getAttribute("href")).toBe("https://accounts.example.test/oauth");

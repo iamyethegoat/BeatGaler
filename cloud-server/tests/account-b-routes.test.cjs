@@ -204,6 +204,23 @@ test('H3: a callback refusal becomes final without completing an account', async
   assert.equal(app.effects.includes('commit'), false);
 });
 
+test('the sign-in page can sign in again over a session the browser still holds', async t => {
+  const app = await oauthApp(t);
+  const owner = { ...browser, authorization: 'owner' };
+  const body = { provider: 'google', beatgalerUserId: installationId };
+  // Without a purpose a live session means "connect", which refuses a provider the account already has.
+  const connect = await app.request('/auth/oauth/start', { headers: owner, body });
+  assert.equal(connect.body.code, 'PROVIDER_REPLACEMENT_REAUTH_REQUIRED');
+  const started = await app.request('/auth/oauth/start', { headers: owner, body: { ...body, purpose: 'login' } });
+  assert.equal(started.status, 200);
+  const flow = { id: started.body.flow_id, state: new URL(started.body.authorization_url).searchParams.get('state'),
+    cookie: started.cookies[0].split(';')[0] };
+  assert.equal((await app.callback(flow)).status, 200);
+  const delivered = await app.request('/auth/oauth/poll', { headers: { ...owner, cookie: flow.cookie },
+    body: { flowId: flow.id, beatgalerUserId: installationId } });
+  assert.equal(delivered.body.linked, false, 'a new session is delivered, nothing is connected');
+});
+
 test('a temporary poll failure releases the ticket for the original browser', async t => {
   const app = await oauthApp(t);
   const flow = await app.start();

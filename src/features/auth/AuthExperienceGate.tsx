@@ -78,7 +78,8 @@ async function startWebOAuth(provider: OAuthProvider) {
   await settleBeatGalerLogout();
   const base = await resolveBeatGalerCloudApi();
   const beatgalerUserId = await getBeatGalerInstallationId();
-  const started = await publicAuthRequest("/auth/oauth/start", { provider, beatgalerUserId });
+  // Said explicitly: without it, a session cookie this browser still holds turns the sign-in into "connect provider".
+  const started = await publicAuthRequest("/auth/oauth/start", { provider, beatgalerUserId, purpose: "login" });
   return {
     base,
     beatgalerUserId,
