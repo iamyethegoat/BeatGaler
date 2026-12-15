@@ -1,13 +1,10 @@
-import { deepEqual, equal, runSuite } from "../helpers/testHarness.js";
+import { equal, runSuite } from "../helpers/testHarness.js";
 import {
-  beatCardIncompleteReasons,
   beatCardPlaybackBlocked,
   getReviewFooterState,
   playerMetaLabel,
   playerToggleTitle,
   reviewHeaderLabel,
-  shouldShowIncompleteWarning,
-  sortBeatCardTags,
 } from "../../src/features/components/componentLogic.js";
 
 runSuite("BeatCard component contract", [
@@ -18,21 +15,6 @@ runSuite("BeatCard component contract", [
   }],
   ["slot update blocks Play independently from cloud status", () => {
     equal(beatCardPlaybackBlocked({ cloud_status: "UPLOAD_COMPLETE" }, true), true, "slot update must block Play");
-  }],
-  ["invalid PROJECT produces one stable warning reason", () => {
-    equal(beatCardIncompleteReasons(null).length, 0, "unknown PROJECT status must not flash a warning");
-    equal(beatCardIncompleteReasons({ valid: true }).length, 0, "valid PROJECT must not warn");
-    equal(beatCardIncompleteReasons({ valid: false }).length, 1, "invalid PROJECT must warn exactly once");
-  }],
-  ["incomplete warning stays hidden while upload is active or just completed", () => {
-    const reasons = beatCardIncompleteReasons({ valid: false });
-    equal(shouldShowIncompleteWarning({ showIncompleteWarnings: true, incompleteReasons: reasons, cloudUploading: true, cloudUploadComplete: false }), false, "uploading should suppress warning");
-    equal(shouldShowIncompleteWarning({ showIncompleteWarnings: true, incompleteReasons: reasons, cloudUploading: false, cloudUploadComplete: true }), false, "upload complete should suppress warning");
-    equal(shouldShowIncompleteWarning({ showIncompleteWarnings: true, incompleteReasons: reasons, cloudUploading: false, cloudUploadComplete: false }), true, "stable invalid PROJECT should warn");
-  }],
-  ["tags are deduplicated and sorted by usage, then alphabetically", () => {
-    const result = sortBeatCardTags(["Trap", "lofi", " trap ", "Drill", ""], new Map([["trap", 2], ["lofi", 9], ["drill", 2]]));
-    deepEqual(result.map(([, display]) => display), ["lofi", "Drill", "Trap"], "BeatCard display order changed");
   }],
 ]);
 

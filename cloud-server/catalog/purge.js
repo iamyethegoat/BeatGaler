@@ -23,8 +23,8 @@
 
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
-const { canonicalJson } = require('./authority');
-const { CatalogQueryError } = require('./cursor');
+const { canonicalJson, sha256Hex } = require('./authority');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx, PurgeStepError } = require('./library-tx');
 const facets = require('./facets');
 
@@ -39,10 +39,6 @@ const KEPT_REASONS = Object.freeze(['SHARED_OBJECT', 'RETENTION_WINDOW']);
 const DEFERRED_REASONS = Object.freeze(['RESTORE_HOLD', 'CLEANUP_DISABLED', 'JOURNAL_UNAVAILABLE', 'TRANSPORT_UNAVAILABLE', 'PENDING_OPERATION']);
 const REJECTED_REASON = 'PROVIDER_REJECTED';
 const PARKED_REASON = 'PROVIDER_UNCERTAIN';
-
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
-const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
 // Evaluaciones puras (también las usa la prueba unitaria).
 // Beat: lo que impide sacarlo del catálogo (sigue en la papelera, restaurable).
@@ -401,7 +397,7 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
   }
   async function getPurge({ userId, purgeId } = {}) {
     if (typeof purgeId !== 'string' || !ID_RE.test(purgeId)) throw inputInvalid('PURGE_ID');
-    return libraryTx.read(userId, ({ client, uid }) => purgeDto(client, uid, purgeId));
+    return libraryTx.status(userId, ({ client, uid }) => purgeDto(client, uid, purgeId));
   }
   // cancel: solo detiene la fase de catálogo (lo no enumerado sigue en la papelera). Lo ya eliminado de la biblioteca es definitivo y su
   // limpieza física continúa.

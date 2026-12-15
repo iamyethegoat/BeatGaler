@@ -32,19 +32,13 @@ function createNativeTransportProvisioner({ pool, assignmentStore = null, transp
       throw fail('VAULT_CHAT_MISMATCH', 409);
     }
     return store.withMembershipLock({ chatId: chat }, async () => {
-      const a = (await pool.query('SELECT transport_bot_ids FROM catalog_native_activation')).rows;
-      if (a.length !== 1) throw fail('CATALOG_NOT_ACTIVATED');
-      let allowed;
-      try { allowed = JSON.parse(a[0].transport_bot_ids); } catch { throw fail('BOT_ACTIVATION_INVALID'); }
-      if (!Array.isArray(allowed) || !allowed.length) throw fail('BOT_ACTIVATION_INVALID');
+      // Without the activation row nothing is assigned.
+      if (!(await pool.query('SELECT 1 FROM catalog_native_activation')).rows.length) throw fail('CATALOG_NOT_ACTIVATED');
       const current = await store.getAssignment({ chatId: chat });
       const assignment = current?.transportBotId ? current : await store.assignIfMissing({ chatId: chat });
       const bot = String(assignment?.transportBotId || '');
-      if (!bot || !allowed.includes(bot)) throw fail('BOT_NOT_IN_NATIVE_ACTIVATION');
-      const states = (await pool.query('SELECT quarantined, rotation_pending FROM transport_bots WHERE id=$1', [bot])).rows;
-      if (states.length !== 1 || states[0].quarantined || states[0].rotation_pending) {
-        throw fail('BOT_NOT_READY');
-      }
+      // The store's single eligibility rule (allow-listed, not quarantined, no rotation pending), as in a first assignment.
+      if (!bot || !(await store.isEligible(bot))) throw fail('BOT_NOT_ELIGIBLE');
       if (assignment.membershipState === 'ready') return { botId: bot, ready: true };
       try {
         const proof = await gateway.ensureCatalogBotMembership({ chatId: chat, botId: bot });

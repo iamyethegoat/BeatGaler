@@ -15,6 +15,7 @@
 //  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat); la siguiente canción conocida sin consumir nada
 //    (cabeza de la cola o vecino secuencial) se precarga en segundo plano. Startup ≤14 referencias (prefetch acotado por el llamador).
 //    Teardown explícito en logout/cambio de cuenta.
+import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { useSyncExternalStore } from "react";
 import { playbackFiltersIdentity } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogOrder, type CatalogQueryFilters, type CatalogSort } from "./catalogApi";
@@ -64,11 +65,10 @@ export interface PlaybackSessionOptions {
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
 const PREFETCH_DELAY_MS = 400; // los clics rápidos no disparan una precarga por clic
 const HISTORY_MAX = 100;
-const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   const { api } = options;
-  const newKey = options.idempotencyKey ?? defaultKey;
+  const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
   const consumerId = options.consumerId ?? `player-${Math.random().toString(36).slice(2, 10)}`;
   const idle = (): PlaybackSnapshot => ({ accountId: options.accountId(), current: null, source: null, queue: [], repeat: "off", shuffle: false, round: null, query: null, status: "idle", lastCommand: null, error: null });
   let snapshot = idle();

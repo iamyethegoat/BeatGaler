@@ -36,7 +36,7 @@ git push origin <rama>         # el SHA debe estar publicado
 bash scripts/aws/deploy.sh
 ```
 
-El script: comprueba árbol versionado limpio y push → `VITE_CATALOG_API_ENABLED=true npm run build:web` + `source-sha.txt` → `git archive` del Cloud → S3 (`beatgaler-deploy-…/releases/<sha>/`) → URLs prefirmadas (1 h) → SSM ejecuta `deploy/aws/activate-release.sh` de ese SHA.
+El script: comprueba árbol versionado limpio y push → `npm run build:web` + `source-sha.txt` → `git archive` del Cloud → S3 (`beatgaler-deploy-…/releases/<sha>/`) → URLs prefirmadas (1 h) → SSM ejecuta `deploy/aws/activate-release.sh` de ese SHA.
 
 `activate-release.sh`: verifica SHA-256 de artefactos; crea las releases (reutiliza `node_modules` si el lock es idéntico); respalda scripts/unidades en `/home/ec2-user/beatgaler-backups/activate-*`; la primera vez migra el estado a `/var/lib/beatgaler/state` y extrae X OAuth/MASTER a `/etc/beatgaler-oauth.env` sin imprimirlos; cambia symlinks atómicamente; arranca y exige `/readyz` con `sourceSha` = SHA y `source-sha.txt` = SHA. **Si algo falla, NO hay rollback automático** (E5, corte P10+P11+E6): la release previa escribía cuentas en JSON y no es compatible con la autoridad PostgreSQL (0047); el script detiene Cloud y worker y pide restauración manual (`POSTGRES-RESTORE.md`). Solo migra `cloud-data.json`; los archivos JSON de cuentas ya no se exigen. Nunca borra releases antiguas.
 

@@ -17,7 +17,8 @@
 //    distinto (RECEIPT_CONFLICT) y la operación ya cerrada rechaza cualquier recibo (OPERATION_TRANSITION_INVALID).
 const crypto = require('crypto');
 const { requireUserId, partJobId } = require('./contract');
-const { CatalogQueryError } = require('./cursor');
+const { sha256Hex } = require('./authority');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { enqueueOnConflictDoNothing } = require('./queue');
 const { captionFor } = require('./transport-gateway');
@@ -29,10 +30,6 @@ const INFLIGHT = Object.freeze(['PREPARED', 'TRANSFERRING', 'VERIFYING']);
 const NO_EFFECT = Object.freeze({ REJECTED: 'REJECTED', UPLOAD_FAILED: 'UPLOAD_FAILED', PERMANENT: 'PERMANENT', REVOKED: 'REVOKED' });
 const SESSION_PROTOCOL = 'catalog-v1-direct';
 const TICKET_TTL_MS = 30 * 60_000;
-
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
-const ticketHash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
 const PART_SQL = `SELECT p.part_key, p.role, p.filename, p.mime, p.declared_size::text AS declared_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state, p.attempts,
     o.status AS op_status, o.authority_epoch::text AS op_epoch
@@ -133,7 +130,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
   async function issueSendTicket({ userId, era, epoch, operationId, partKey } = {}) {
     checkIds(operationId, partKey);
     await assertProjectAllowed(requireUserId(userId), operationId, partKey);
-    const hash = ticketHash(randomBytes(32));
+    const hash = sha256Hex(randomBytes(32));
     const planned = await libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {
       const part = await loadPart(client, uid, operationId, partKey, { forUpdate: true });
       if (!INFLIGHT.includes(part.op_status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${part.op_status}`, { status: part.op_status });

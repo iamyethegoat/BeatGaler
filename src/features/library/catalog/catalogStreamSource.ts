@@ -10,6 +10,7 @@
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
 import { Sha256 } from "./catalogSha256";
 import { NATIVE_DIGEST_MAX_BYTES, sha256Digest } from "./catalogDigest";
+import { abortError, sleep } from "../../../lib/async";
 
 export interface StreamSink {
   append(bytes: Uint8Array): Promise<void>;
@@ -37,12 +38,12 @@ export interface FeedOptions {
 }
 export interface FeedResult { requests: number; networkBytes: number; prefixUsed: boolean; verified: boolean | null; firstAppendMs: number; totalMs: number }
 
-export const STREAM_DEFAULTS = Object.freeze({ firstBytes: 128 * 1024, chunkBytes: 256 * 1024, maxChunkBytes: 2 * 1024 * 1024 });
-const aborted = () => Object.assign(new Error("stream cancelled"), { name: "AbortError" });
+const STREAM_DEFAULTS = Object.freeze({ firstBytes: 128 * 1024, chunkBytes: 256 * 1024, maxChunkBytes: 2 * 1024 * 1024 });
+const aborted = () => abortError("stream cancelled");
 
 export async function feedStream(o: FeedOptions): Promise<FeedResult> {
-  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+  const nowMs = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
+  const t0 = nowMs(); const clock = () => nowMs() - t0;
   const firstBytes = o.firstBytes ?? STREAM_DEFAULTS.firstBytes;
   let chunk = o.chunkBytes ?? STREAM_DEFAULTS.chunkBytes; const maxChunk = o.maxChunkBytes ?? STREAM_DEFAULTS.maxChunkBytes;
   // Un solo búfer del tamaño del archivo para el hash nativo al final (y para `onFile`); un archivo enorme se recorre en JavaScript.
@@ -129,7 +130,7 @@ export function createMseSink({ createURL = (ms: MediaSource) => URL.createObjec
         if (closed || ms.readyState !== "open") throw aborted();
         try { await appendOnce(b, bytes); return; } catch (e) {
           if ((e as { name?: string }).name !== "QuotaExceededError" || attempt >= quotaRetries) throw e;
-          await new Promise((r) => setTimeout(r, quotaWaitMs)); // el algoritmo de expulsión de MSE libera lo reproducido en el siguiente append
+          await sleep(quotaWaitMs); // el algoritmo de expulsión de MSE libera lo reproducido en el siguiente append
         }
       }
     },

@@ -250,7 +250,7 @@ async function start(values) {
     AWS_EC2_METADATA_DISABLED: 'true',
   };
   const webEnv = {
-    ...common, STAGE1_CLOUD_URL: `http://127.0.0.1:${ports.cloud}`, VITE_CATALOG_API_ENABLED: 'true',
+    ...common, STAGE1_CLOUD_URL: `http://127.0.0.1:${ports.cloud}`,
     // Con la puerta del teléfono la Web se abre siempre por ella, y el Telegram falso cuelga de su misma dirección.
     VITE_CATALOG_LAB_DIRECT: ports.phone ? TELEGRAM_PREFIX : `http://127.0.0.1:${ports.telegram}`, CATALOG_NET_POLICY: 'loopback',
     // El Publisher se enciende al nombrar un cliente de Google; con --publisher a secas vale uno inventado (la conexión real fallará).

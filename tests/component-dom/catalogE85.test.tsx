@@ -8,7 +8,6 @@ import type { Beat } from "../../src/types";
 vi.mock("../../src/platform", () => ({
   platform: {
     kind: "web",
-    capabilities: { reviewBeatCloudCommit: true, directGalerCloudTransport: false },
     importer: { slotFilesForBeat: () => ({ MASTER: { name: "Review Beat.mp3" } }), pickSlotFile: vi.fn(async () => null) },
   },
 }));

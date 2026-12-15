@@ -26,7 +26,7 @@ it("publishes one browser invalidation when an initialized Worker shuts down", a
   window.addEventListener(event, invalidated);
   try {
     const client = new WebTransportWorkerClient();
-    await client.initialize(session, []);
+    await client.initialize(session);
     expect(invalidated).not.toHaveBeenCalled();
     await client.shutdown();
     expect(invalidated).toHaveBeenCalledOnce();

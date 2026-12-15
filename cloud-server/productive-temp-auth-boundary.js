@@ -7,14 +7,8 @@ const { createRequire } = require("node:module");
 const { pathToFileURL } = require("node:url");
 const { stripDirectPublicJson } = require("./catalog/authority");
 
-const TARGET_ROUTES = new Set([
-  "/transport/session/start",
-  "/transport/session/heartbeat",
-  "/transport/operation/begin",
-]);
 const DEFAULT_PROD_DC_ID = 2;
 const TIMEOUT_MS = 60_000;
-const BOUNDARY_TIMEOUT_MS = 65_000;
 const CLEANUP_TIMEOUT_MS = 5_000;
 const PROD_DC_SUBDOMAINS = {
   1: "pluto",
@@ -377,76 +371,19 @@ async function transformSession(session, metadata, deps = {}) {
   };
 }
 
-async function transformTransportBody(req, body) {
-  if (!body || typeof body !== "object") return body;
-  const metadata = req.body?.tempAuthMetadata || null;
-  if (req.path === "/transport/session/start") return transformSession(body, metadata);
-  if (body.credential_refresh) {
-    const { credential_refresh: refresh, ...safeBody } = body;
-    if (!metadata) {
-      return {
-        ...stripPermanentSecrets(safeBody),
-        refresh_required: true,
-        temp_auth_required: true,
-      };
-    }
-    return {
-      ...stripPermanentSecrets(safeBody),
-      refresh_required: true,
-      credential_refresh: await transformSession(refresh, metadata),
-      temp_auth_required: false,
-    };
-  }
-  return stripPermanentSecrets(body);
-}
-
+// Boot entry (required in production by cloud-boot): marks the boundary installed and loads the pinned mtcute bundle
+// while Cloud starts, before simultaneous browser sessions enter the productive authorization boundary.
 function installProductiveTempAuthBoundary(ctx) {
   if (!ctx?.entries || ctx.entries.tempAuthBoundary) return;
   ctx.entries.tempAuthBoundary = { installed: true };
-  // Load the pinned mtcute bundle while Cloud starts, before simultaneous
-  // browser sessions enter the productive authorization boundary.
   void loadMtcuteInternals().catch(error => {
     console.error('[direct-temp-auth] mtcute prewarm failed:', error?.message || error);
   });
 }
 
-function wrapProductiveTempAuthPost(route, handlers) {
-  const { next, ctx } = this;
-  if (!ctx?.entries.tempAuthBoundary || !TARGET_ROUTES.has(route)) return next(route, ...handlers);
-  const boundary = (req, res, next) => {
-    const originalJson = res.json.bind(res);
-    let sent = false;
-    let failed = false;
-    res.json = body => {
-      if (failed) return originalJson(body);
-      if (sent) return res;
-      sent = true;
-      void timeout(
-        transformTransportBody(req, body),
-        `${route} temporary authorization boundary`,
-        BOUNDARY_TIMEOUT_MS,
-      ).then(
-        transformed => originalJson(transformed),
-        error => {
-          console.error(`[direct-temp-auth] ${route} boundary failed:`, error?.message || error);
-          if (!res.headersSent) res.status(503);
-          originalJson({ ok: false, error: "Temporary transport authorization is unavailable." });
-        },
-      ).catch(error => {
-        failed = true;
-        next(error);
-      });
-      return res;
-    };
-    next();
-  };
-  return next(route, boundary, ...handlers);
-}
-
 module.exports = {
   installProductiveTempAuthBoundary,
-  wrapProductiveTempAuthPost,
   stripPermanentSecrets,
-  // Direct B (catálogo): mismo bloque de vinculación, sin pasar por las rutas legacy (/transport/session/*).
+  // Direct B (catálogo): bloque de vinculación de POST /catalog/v1/direct/session (catalog-assembly.js).
   transformSession,
 };

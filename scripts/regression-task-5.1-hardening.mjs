@@ -20,12 +20,8 @@ if (!browserImport.includes("id3BrowserParser")) fail("Web metadata import stopp
 
 if (!tempAuthBoundary.includes('const cacheKey = `${transportId}:${credentialVersion}`') ||
     !tempAuthBoundary.includes('permanentByTransport.set(cacheKey, promise)')) fail("per-bot permanent authorization coalescing is missing");
-if (!tempAuthBoundary.includes("const { credential_refresh: refresh, ...safeBody } = body")) fail("credential refresh is no longer stripped before safe reconstruction");
-const noMetadataBranch = tempAuthBoundary.slice(
-  tempAuthBoundary.indexOf("if (!metadata) {", tempAuthBoundary.indexOf("async function transformTransportBody")),
-  tempAuthBoundary.indexOf("return {", tempAuthBoundary.indexOf("if (!metadata) {", tempAuthBoundary.indexOf("async function transformTransportBody")) + 20),
-);
-if (noMetadataBranch.includes("credential_refresh")) fail("refresh without temp metadata can expose a nullable/unsafe credential_refresh field");
+// The legacy credential_refresh wrapper of /transport/session|operation/* was retired with those routes; the catalog
+// session strips permanent secrets in transformSession (behaviour: cloud-server/tests/unit.test.cjs, direct-public-json).
 
 const dist = path.join(root, "dist");
 if (existsSync(dist)) {
@@ -44,4 +40,4 @@ if (existsSync(dist)) {
   }
 }
 
-console.log("PASS Task 5.1 hardening: source-level Web Cloud origin, local ID3, safe refresh, and per-bot permanent auth coalescing");
+console.log("PASS Task 5.1 hardening: source-level Web Cloud origin, local ID3, and per-bot permanent auth coalescing");

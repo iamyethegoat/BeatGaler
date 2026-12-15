@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const port = vi.hoisted(() => ({ pickBeat: vi.fn(), releaseBeat: vi.fn(), fileForBeat: vi.fn() }));
 vi.mock("../../src/platform", () => ({
   platform: {
-    capabilities: { browserFileImport: true },
     importer: { pickBeat: port.pickBeat, releaseBeat: port.releaseBeat, fileForBeat: port.fileForBeat },
   },
 }));

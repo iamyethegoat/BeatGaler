@@ -3,15 +3,7 @@
 const { criticalPathTraceFile } = require('./runtime-env');
 const fs = require("fs");
 
-const RELEVANT_ROUTES = new Set([
-  "/auth/login",
-  "/auth/session",
-  "/transport/session/start",
-  "/transport/session/activate",
-  "/transport/operation/begin",
-  "/transport/capability/authorize",
-  "/transport/operation/end",
-]);
+const RELEVANT_ROUTES = new Set(["/auth/login", "/auth/session"]);
 
 let stream = null;
 

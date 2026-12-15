@@ -9,9 +9,9 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { sha256Hex: sha } = require('./catalog/authority');
 
 const canonical = (entry) => JSON.stringify(entry, Object.keys(entry).sort());
-const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 function validateEntry(entry) {
   for (const k of ['userId', 'purgeId', 'objectId', 'chatId', 'messageId', 'beatId']) if (entry == null || entry[k] == null || entry[k] === '') throw Object.assign(new Error(`journal entry requires ${k}`), { code: 'JOURNAL_ENTRY_INVALID' });
   if (JSON.stringify(entry).length > 4096) throw Object.assign(new Error('journal entry too large'), { code: 'JOURNAL_ENTRY_INVALID' });

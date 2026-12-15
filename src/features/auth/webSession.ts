@@ -204,7 +204,6 @@ function prepareWebSessionConfirmation(result: AuthResponse, flow: WebSessionCon
   }
   return {
     user,
-    sync: (base = getResolvedCloudApiBase()) => platform.cloudAuth.syncSession(null, base),
     finish() {
       if (confirmedGeneration !== getWebAccountGeneration()) {
         if (flow === "restore") return false;
@@ -222,15 +221,12 @@ function publishAccountUpdate(user: BeatGalerAccount): void {
 
 export async function storeWebCookieSession(result: AuthResponse): Promise<BeatGalerAccount> {
   const confirmation = prepareWebSessionConfirmation(result, "oauth");
-  const base = await resolveBeatGalerCloudApi();
-  await confirmation.sync(base);
   confirmation.finish();
   return confirmation.user;
 }
 
 async function storeSession(result: AuthResponse): Promise<BeatGalerAccount> {
   const confirmation = prepareWebSessionConfirmation(result, "account");
-  await confirmation.sync();
   confirmation.finish();
   return result.user;
 }
@@ -278,7 +274,6 @@ function discardSignInPrewarm(): Promise<void> | undefined {
 }
 
 type SignInPrewarm = {
-  enabled: () => boolean;
   load: () => Promise<{
     prewarmDirectRuntime: (owner: { accountId: string | null }) => void;
     discardPrewarmedDirectRuntime: () => Promise<void>;
@@ -292,7 +287,7 @@ export async function loginBeatGalerAccount(
   signInPrewarmOptions?: SignInPrewarm,
 ): Promise<BeatGalerAccount> {
   await settleBeatGalerLogout();
-  const prewarm = signInPrewarmOptions?.enabled() && typeof window !== "undefined"
+  const prewarm = signInPrewarmOptions && typeof window !== "undefined"
     && (typeof navigator === "undefined" || navigator.onLine !== false)
     ? signInPrewarmOptions : null;
   const owner: { accountId: string | null } | null = prewarm ? { accountId: null } : null;
@@ -330,7 +325,6 @@ export function restoreBeatGalerSession(): Promise<BeatGalerAccount | null> {
       const result = await authRequest("/auth/session", { beatgalerUserId: await getBeatGalerInstallationId() }, token);
       if (generation !== getWebAccountGeneration()) return null;
       const confirmation = prepareWebSessionConfirmation(result, "restore");
-      await confirmation.sync();
       if (!confirmation.finish()) return null;
       return result.user;
     } catch (error) {
@@ -340,7 +334,6 @@ export function restoreBeatGalerSession(): Promise<BeatGalerAccount | null> {
       setActiveWebAccountId(null);
       void discardSignInPrewarm()?.catch(() => {});
       void platform.cloudData.disconnect().catch(() => {});
-      try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
       return null;
     }
   })();
@@ -383,7 +376,6 @@ export async function revokeBeatGalerSession(sessionId: string): Promise<{ curre
   const result = await authRequest("/auth/sessions/revoke", { session_id: sessionId }, token);
   if (result?.current_revoked) {
     clearLocalSessionState();
-    try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
     window.dispatchEvent(new Event("beatgaler:account-logged-out"));
   }
   return { current_revoked: result?.current_revoked === true };
@@ -394,7 +386,6 @@ export async function revokeAllBeatGalerSessions(): Promise<number> {
   if (!token) throw new Error("Session expired. Sign in again.");
   const result = await authRequest("/auth/sessions/revoke-all", {}, token);
   clearLocalSessionState();
-  try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
   window.dispatchEvent(new Event("beatgaler:account-logged-out"));
   return Number(result?.revoked_count || 0);
 }
@@ -457,7 +448,6 @@ export async function confirmBeatGalerEmailChange(code: string, password = ""): 
   if (!token) throw new Error("Session expired. Sign in again.");
   const result = await authRequest("/auth/email/change/confirm", password ? { code, password } : { code }, token);
   clearLocalSessionState();
-  try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
   // E3: the contract (E5 §2, confirm) closes every session of the account, this one included. Say so on the sign-in page.
   const email = typeof result?.email === "string" ? result.email : "";
   window.dispatchEvent(new CustomEvent("beatgaler:account-logged-out", { detail: {
@@ -503,7 +493,6 @@ export async function exportBeatGalerAccount(reauthToken: string): Promise<{ rec
 export async function deleteBeatGalerAccount(reauthToken: string): Promise<void> {
   await permitRequest("/auth/account/delete", reauthToken);
   clearLocalSessionState();
-  try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
   window.dispatchEvent(new CustomEvent("beatgaler:account-logged-out", { detail: { notice: "Your BeatGaler account was deleted." } }));
 }
 export async function disableMfa(code: string): Promise<void> {
@@ -562,7 +551,6 @@ export function logoutBeatGalerAccount(): Promise<void> {
     const disconnect = platform.cloudData.disconnect().catch(() => {});
     await Promise.all([remote, disconnect, discardSignInPrewarm()?.catch(() => {})]);
     clearLocalSessionState();
-    try { await platform.cloudAuth.syncSession(null, getResolvedCloudApiBase()); } catch {}
   })();
   logoutBeatGalerAccountInFlight = pending;
   void pending.finally(() => { if (logoutBeatGalerAccountInFlight === pending) logoutBeatGalerAccountInFlight = null; });

@@ -9,7 +9,7 @@ test('observability preflight identifies every missing route without sending any
   assert.equal(result.localMetricCounted, true);
   assert.deepEqual(result.runtimeSignalsWired, ['auth_failure_spike', 'api_error_spike', 'postgres_unavailable',
     'billing_reconciliation_exception', 'provider_failure', 'pool_exhausted', 'queue_backlog',
-    'direct_unavailable', 'master_upload_failure', 'project_failure', 'index_publish_failure',
+    'direct_unavailable',
     'billing_webhook_failure', 'api_latency_spike', 'migration_failure']);
   assert.deepEqual(result.externalSignalsUnwired, ['release_failure', 'backup_failure', 'temp_storage_pressure']);
   assert.equal(result.alertDeliveryProven, false);

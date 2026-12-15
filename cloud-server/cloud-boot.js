@@ -18,15 +18,14 @@ function failClosed(message) {
 
 // `identity` (E5 · P10): the account authority composed by identity-authority.js after the boot contract of
 // cloud-authority-boot.js. `account`: the single HTTP composition of A and B over it (cloud-account-composition.js).
-// There is no JSON authority and no default: without both, nothing is prepared. `directCapabilities`: the Direct
-// capability store of the process (createDirectCapabilityStore), handed to whoever issues capabilities.
-function prepareCloudBoot({ guards, catalog, identity, account, directCapabilities = null } = {}) {
+// There is no JSON authority and no default: without both, nothing is prepared.
+function prepareCloudBoot({ guards, catalog, identity, account } = {}) {
   assertCompletePort(identity?.port);
   if (identity.isOpen?.() !== true) failClosed('cloud boot without an open account authority');
   if (!account || !Array.isArray(account.modules) || !account.security || !account.sessions) {
     failClosed('cloud boot without the account composition');
   }
-  pending = { guards: guards || createGuardContext(), catalog, identity, account, directCapabilities };
+  pending = { guards: guards || createGuardContext(), catalog, identity, account };
 }
 
 // Catalog services are assembled after the boot is prepared: attach them to the pending context.

@@ -1,5 +1,5 @@
 // E70 — Direct B (Web): puerto del plano de datos navegador ↔ Telegram para el catálogo PostgreSQL.
-// El puerto es la ÚNICA costura entre el catálogo y el transporte Direct legacy (Worker mtcute + clave MTProto temporal): catalogTransfer
+// El puerto es la ÚNICA costura entre el catálogo y el transporte Direct (Worker mtcute + clave MTProto temporal): catalogTransfer
 // (envío) y catalogMediaClient (lectura) solo conocen esta interfaz; las sesiones, recuperación, versiones y confirmaciones siguen en PostgreSQL.
 // El navegador nunca recibe bot_token, api_hash ni la clave permanente: solo vincula una clave temporal propia (webTempAuth.ts, sin cambios;
 // su handshake corre en el Worker de datos para no bloquear la página).
@@ -18,6 +18,7 @@ import {
 } from "./catalogDirectTypes";
 import { DirectSendError, RESUMABLE_MIN_BYTES, type DirectFailure } from "./catalogDirectCore";
 import { WebTransportWorkerClient } from "../../cloud/webTransportWorkerClient";
+import { abortError, sleep } from "../../../lib/async";
 import { getActiveWebAccountId } from "../../auth/activeWebAccount";
 import { WebTransportController, type WebTransportControlApi, type WebTransportRuntime } from "../../cloud/webTransportController";
 import {
@@ -38,8 +39,8 @@ export interface DirectRuntime extends WebTransportRuntime {
   catalogSend(input: WebTransportCatalogSendInput, onProgress?: (progress: { uploadedBytes: number; totalBytes: number }) => void): Promise<WebTransportCatalogSendResult>;
   catalogRead(input: WebTransportCatalogReadInput, requestId?: ReturnType<typeof crypto.randomUUID>, onProgress?: (loadedBytes: number) => void): Promise<WebTransportCatalogReadResult>;
   cancelCatalogRead(targetRequestId: string): void;
-  /** Handshake de la clave temporal fuera del hilo de la página (el Worker de datos). Sin él, corre en este hilo. */
-  prepareTempAuth?: TemporarySessionOptions["prepareTempAuth"];
+  /** Handshake de la clave temporal fuera del hilo de la página (el Worker de datos). */
+  prepareTempAuth: TemporarySessionOptions["prepareTempAuth"];
 }
 
 export interface CatalogDirectPortOptions {
@@ -67,42 +68,28 @@ export const DIRECT_DEFAULTS = Object.freeze({
 const PERMANENT_READ_CODES = new Set(["ROUTE_MISSING", "MEDIA_UNAVAILABLE", "TRANSFER_FAILED"]);
 const isPermanentReadError = (error: unknown) => PERMANENT_READ_CODES.has(String((error as { code?: unknown } | null)?.code ?? ""));
 
-/** API de control del catálogo: misma máquina de sesión/Worker del legacy, con rutas del catálogo y sin lease, INDEX ni activación. */
+/** API de control del catálogo: reserva y vínculo de la clave temporal por las rutas del catálogo (sin lease, INDEX ni activación). */
 export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.renewMarginS, prepareTempAuth }: {
   /** Hay un envío NO reanudable (archivo pequeño) en curso. */ busy?: () => boolean;
   /** Antelación de la renovación (el LAB la sube para forzar renovaciones durante una transferencia). */ renewMarginS?: number;
-  /** Dónde corre el handshake de la clave temporal (el Worker de datos en producción). */ prepareTempAuth?: TemporarySessionOptions["prepareTempAuth"];
-} = {}): WebTransportControlApi {
+  /** Dónde corre el handshake de la clave temporal (el Worker de datos). */ prepareTempAuth: TemporarySessionOptions["prepareTempAuth"];
+}): WebTransportControlApi {
   const sessionOptions: TemporarySessionOptions = { startPath: DIRECT_SESSION_PATH, prepareTempAuth };
-  const unsupported = async (): Promise<never> => { throw new Error("Operation leases are not used by the catalog direct transport."); };
   return {
     reserve: () => catalogDirectControlRequest<WebTransportSessionPublic>(DIRECT_SESSION_PATH, {}),
-    bind: (bootstrap) => bindWebTransportSession(bootstrap, sessionOptions),
     // El bot ya es miembro del vault (es el mismo del gateway): no hay MASTER ni invitación; el Worker adquiere el peer por sí mismo.
-    activate: async () => ({ activated: true as const, membership: null }),
+    bind: (bootstrap) => bindWebTransportSession(bootstrap, sessionOptions),
     heartbeat: async (session: WebTransportSession) => {
       const renewBefore = session.temp_auth.expires_at - renewMarginS;
       // Renovar sustituye el cliente MTProto del Worker SIN cortes: el nuevo se conecta y verifica al lado del vigente y lo releva; las lecturas
       // en curso siguen (en el nuevo si el vínculo invalidó al anterior) y ningún envío empieza a medias. Solo se aplaza unos segundos mientras
       // hay un envío pequeño (no reanudable).
       const needsRenewal = Math.floor(Date.now() / 1000) >= renewBefore && busy?.() !== true;
-      return { expired: false, credentialRefresh: needsRenewal ? await renewWebTransportSession(session, sessionOptions) : null };
+      return { credentialRefresh: needsRenewal ? await renewWebTransportSession(session, sessionOptions) : null };
     },
-    authorize: unsupported,
-    begin: unsupported,
-    end: async () => {},
     stop: async () => { await catalogDirectControlRequest(DIRECT_STOP_PATH, {}).catch(() => {}); },
   };
 }
-
-const abortError = () => Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
-
-const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal?.aborted) { reject(abortError()); return; }
-  const onAbort = () => { clearTimeout(timer); reject(abortError()); };
-  const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, Math.max(0, ms));
-  signal?.addEventListener("abort", onAbort, { once: true });
-});
 
 export function createCatalogDirectPort(options: CatalogDirectPortOptions): DirectPort {
   const readyTimeoutMs = options.readyTimeoutMs ?? DIRECT_DEFAULTS.readyTimeoutMs;
@@ -134,8 +121,8 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
       const r = make();
       runtime = r;
       controller = new WebTransportController(r, options.api ?? createCatalogControlApi({
-        busy: () => smallSends > 0, renewMarginS: options.renewMarginS, prepareTempAuth: r.prepareTempAuth?.bind(r),
-      }), { startupMessageIds: [] });
+        busy: () => smallSends > 0, renewMarginS: options.renewMarginS, prepareTempAuth: r.prepareTempAuth.bind(r),
+      }));
     }
     return { controller, runtime };
   }
@@ -255,8 +242,6 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     let first: Uint8Array | null = null; let acc: Blob | null = null; let got = 0;
     // El Worker exige desplazamientos alineados a 4 KiB: se pide desde el límite inferior y se recorta el inicio.
     let position = Math.floor(offset / 4096) * 4096; let skip = offset - position;
-    let reported = 0;
-    const report = (value: number) => { if (value > reported) { reported = value; opts.onProgress?.(value, length); } };
     const activeIds = new Set<string>();
     const onAbort = () => { for (const id of activeIds) r.cancelCatalogRead(id); };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
@@ -270,15 +255,13 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
           ...(priority ? { priority } : {}),
           ...(hashSession ? { hash: { session: hashSession, final: ask === remaining } } : {}),
         };
-        const base = got; const skipped = skip;
-        const onChunkProgress = opts.onProgress ? (loaded: number) => report(Math.min(length, base + Math.max(0, loaded - skipped))) : undefined;
         let result: WebTransportCatalogReadResult | null = null;
         // E78: un trozo que falla (corte de red o sustitución del cliente) se REPITE tras esperar (con plazo) a que la sesión vuelva a estar
         // lista; la lectura continúa donde iba (nunca se vuelve a pedir lo ya recibido). Lo que no cambia al repetir no se repite.
         for (let attempt = 1; result === null; attempt++) {
           // Cada intento es una petición nueva: una respuesta tardía del intento anterior nunca se confunde con esta.
           const requestId = crypto.randomUUID(); activeIds.add(requestId);
-          try { result = await r.catalogRead(input, requestId, onChunkProgress); } catch (error) {
+          try { result = await r.catalogRead(input, requestId); } catch (error) {
             if (opts.signal?.aborted) throw abortError();
             if (attempt >= DIRECT_DEFAULTS.readChunkAttempts || closed || isPermanentReadError(error)) throw error;
             await sleep(300 * attempt, opts.signal);
@@ -293,7 +276,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
         if (acc) acc = new Blob([acc, bytes as BlobPart]);
         else if (first) { acc = new Blob([first as BlobPart, bytes as BlobPart]); first = null; }
         else first = bytes;
-        got += bytes.length; position += returned; report(got);
+        got += bytes.length; position += returned;
         if (returned < ask) break; // el Worker devolvió menos de lo pedido (fin de objeto): lo que falte se detecta abajo como lectura corta
       }
     } finally { opts.signal?.removeEventListener("abort", onAbort); }

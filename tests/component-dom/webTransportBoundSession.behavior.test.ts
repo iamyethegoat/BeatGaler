@@ -5,14 +5,11 @@ vi.mock("../../src/lib/webClientId", () => ({ getWebClientId: () => "browser-bou
 vi.mock("../../src/features/auth/webSession", () => ({
   getBeatGalerAuthToken: () => "session-token",
   getResolvedCloudApiBase: () => "/beatgaler-api",
-  restoreBeatGalerSession: vi.fn(async () => ({ id: "account-bound" })),
 }));
 
-const prepareWebTempAuth = vi.hoisted(() => vi.fn());
-vi.mock("../../src/features/cloud/webTempAuth", () => ({ prepareWebTempAuth }));
+import { bindWebTransportSession, isTransientWebTempAuthError, renewWebTransportSession, type WebTransportSessionPublic } from "../../src/features/cloud/webTransportSession";
 
-import { bindWebTransportSession, renewWebTransportSession, type WebTransportSessionPublic } from "../../src/features/cloud/webTransportSession";
-
+const START_PATH = "/catalog/v1/direct/session";
 const long = (low: number) => ({ low, high: low + 1, unsigned: false });
 const sessionState = {
   seqNo: 6,
@@ -48,6 +45,16 @@ function prepared(expiresAt = 5000) {
   };
 }
 
+/** Handshake inyectado (en producción, el Worker de datos). */
+function handshake(...results: Array<ReturnType<typeof prepared> | Error>) {
+  const fn = vi.fn();
+  for (const result of results) {
+    if (result instanceof Error) fn.mockRejectedValueOnce(result);
+    else fn.mockResolvedValueOnce(result);
+  }
+  return { startPath: START_PATH, prepareTempAuth: fn };
+}
+
 function answerWith(body: unknown) {
   const fetchMock = vi.fn(async () => ({ ok: true, json: async () => body }));
   vi.stubGlobal("fetch", fetchMock);
@@ -63,19 +70,22 @@ function bound(base: WebTransportSessionPublic, expiresAt: number) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  prepareWebTempAuth.mockReset();
+  vi.restoreAllMocks();
 });
 
 describe("Web transport bound temporary session (M10: comportamiento)", () => {
   it("keeps the exact temp session id that was bound and the protocol state returned by the bind", async () => {
     const temp = prepared();
-    prepareWebTempAuth.mockResolvedValue(temp);
+    const options = handshake(temp);
     const base = lease();
     const fetchMock = answerWith(bound(base, 5000));
 
-    const session = await bindWebTransportSession(base);
+    const session = await bindWebTransportSession(base, options);
 
-    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+    expect(options.prepareTempAuth).toHaveBeenCalledExactlyOnceWith(2);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`/beatgaler-api${START_PATH}`);
+    expect(JSON.parse(init.body as string)).toMatchObject({
       browserClientId: "browser-bound",
       tempAuthMetadata: { tempSessionId: long(4), msgId: long(1), expiresAt: 5000 },
     });
@@ -90,47 +100,52 @@ describe("Web transport bound temporary session (M10: comportamiento)", () => {
 
   it("renews with the id and state of the new binding, not the previous session", async () => {
     const temp = prepared(7000);
-    prepareWebTempAuth.mockResolvedValue(temp);
     const base = lease();
     answerWith(bound(base, 7000));
     const previous = { ...base, temp_session_id: long(99), temp_session_state: { ...sessionState, seqNo: 1 } } as never;
 
-    const renewed = await renewWebTransportSession(previous);
+    const renewed = await renewWebTransportSession(previous, handshake(temp));
 
     expect(renewed.temp_session_id).toEqual(long(4));
     expect(renewed.temp_session_state).toEqual(sessionState);
-  });
-
-  it("runs the handshake where the caller says (the transport Worker), never on the page, with the same bind and pins", async () => {
-    const temp = prepared();
-    const inWorker = vi.fn(async () => temp);
-    const base = lease();
-    const fetchMock = answerWith(bound(base, 5000));
-
-    const session = await bindWebTransportSession(base, { prepareTempAuth: inWorker });
-    expect(inWorker).toHaveBeenCalledExactlyOnceWith(2);
-    expect(prepareWebTempAuth).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(temp.bind).toHaveBeenCalledExactlyOnceWith({ perm_auth_key_id: long(9), encrypted_message: "AA==" });
-    expect(session.temp_session_id).toEqual(long(4));
     expect(temp.destroy).toHaveBeenCalledOnce();
-
-    const renewTemp = prepared(7000);
-    const renewInWorker = vi.fn(async () => renewTemp);
-    answerWith(bound(base, 7000));
-    await renewWebTransportSession(session, { prepareTempAuth: renewInWorker });
-    expect(renewInWorker).toHaveBeenCalledExactlyOnceWith(2);
-    expect(prepareWebTempAuth).not.toHaveBeenCalled();
   });
 
   it("refuses a lease response that carries permanent credentials and discards the temporary auth", async () => {
     const temp = prepared();
-    prepareWebTempAuth.mockResolvedValue(temp);
     const base = lease();
     answerWith({ ...bound(base, 5000), temp_auth: { ...bound(base, 5000).temp_auth, api_hash: "x" }, telegram_api_hash: "leak" });
 
-    await expect(bindWebTransportSession(base)).rejects.toThrow("unsafe transport credential");
+    await expect(bindWebTransportSession(base, handshake(temp))).rejects.toThrow("unsafe transport credential");
     expect(temp.bind).not.toHaveBeenCalled();
+    expect(temp.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a binding for another lease and discards the temporary auth", async () => {
+    const temp = prepared();
+    const base = lease();
+    answerWith(bound(lease({ generation: 5 }), 5000));
+
+    await expect(bindWebTransportSession(base, handshake(temp))).rejects.toThrow("changed the Direct lease");
+    expect(temp.bind).not.toHaveBeenCalled();
+    expect(temp.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("retries an invalid nonce with a fresh temp-auth object while preserving the lease identity", async () => {
+    const temp = prepared();
+    const options = handshake(new Error("Step 4: invalid nonce hash from server"), temp);
+    const base = lease();
+    const fetchMock = answerWith(bound(base, 5000));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(isTransientWebTempAuthError(new Error("Step 4: invalid nonce hash from server"))).toBe(true);
+    const session = await bindWebTransportSession(base, options);
+
+    expect(options.prepareTempAuth).toHaveBeenCalledTimes(2);
+    expect(session.session_id).toBe("lease-1");
+    expect(session.generation).toBe(4);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(temp.bind).toHaveBeenCalledOnce();
     expect(temp.destroy).toHaveBeenCalledOnce();
   });
 });

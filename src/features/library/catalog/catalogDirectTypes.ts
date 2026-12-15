@@ -23,7 +23,6 @@ export interface DirectReadOptions {
   length?: number;
   hash?: boolean;
   signal?: AbortSignal;
-  onProgress?: (loadedBytes: number, totalBytes: number) => void;
   /** Por defecto "background". Ver DirectReadPriority. */
   priority?: DirectReadPriority;
 }

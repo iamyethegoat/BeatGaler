@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { createCatalogApi } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
 import { SELECTION_CLEARED_NOTICE, createCatalogInteractionStore, type InteractionQuery } from "../../src/features/library/catalog/catalogInteractionStore";
-import { WEB_FOUNDATION_CAPABILITIES } from "../../src/platform/capabilities";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
 function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
@@ -141,7 +140,6 @@ describe("catalogInteractionStore (V07-A)", () => {
     expect(f1.items[0]).toMatchObject({ key: "even", count: 15 });
     await h.store.loadFacets({ revision: rev, q: "t1" }); await h.store.loadFacets({ revision: rev, scope: "TRASH" }); await h.store.loadFacets({ revision: "x" });
     expect(h.store.getSnapshot().facetsCacheSize).toBe(3);
-    expect(WEB_FOUNDATION_CAPABILITIES.manualLibraryReorder).toBe(false);
   });
 
   it("rename: preview con counts ACTIVE/TRASH → confirmación → operación durable; parcial/conflicto nunca se presenta como éxito total; teardown por cuenta libera la selección", async () => {

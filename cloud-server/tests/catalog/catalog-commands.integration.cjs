@@ -49,38 +49,33 @@ async function nativeLibrary(pool) {
 test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena antes del lock', () => withDb(async (pool) => {
   const own = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
-  const make = (variant) => createLibraryTx({ pool, authority: auth(pool), variant });
+  const make = (variant, opts = {}) => createLibraryTx({ pool, authority: auth(pool), variant, ...opts });
   const probe = await pool.connect();
   const lockRow = (uid) => probe.query('SELECT user_id FROM catalog_libraries WHERE user_id = $1 FOR UPDATE NOWAIT', [uid]);
   try {
+    // Un solo perfil por intención; el llamador solo elige plazos (prefixPacks: 5 s).
     for (const [variant, intent, locks, snapshot, timeout] of [
-      ...['commands', 'operations', 'purge', 'playback'].flatMap((name) => [
-        [name, 'mutate', true, false, '1s'],
-        [name, 'read', false, true, '1s'],
-      ]),
-      ['purge', 'continuePurge', true, false, '1s'],
-      ['direct', 'mutate', true, false, '1s'],
+      ['commands', 'read', false, true, '1s'],
+      ['commands', 'deriveWrite', false, false, '1s'],
+      ['commands', 'mutate', true, false, '1s'],
+      ['commands', 'continuePurge', true, false, '1s'],
+      ['playback', 'round', true, false, '1s'],
+      ['prefixPacks', 'read', false, true, '5s'],
       ['prefixPacks', 'mutate', true, false, '5s'],
-      ['prefixPacks', 'read', false, false, '5s'],
-      ['publisherPresets', 'mutate', true, false, '1s'],
-      ['publisherPresets', 'read', false, false, '1s'],
-      ['media', 'read', false, true, '1s'],
-      ['queries', 'read', false, true, '1s'],
-      ['queries', 'deriveWrite', false, false, '1s'],
     ]) {
-      const tx = make(variant);
+      const tx = make(variant, variant === 'prefixPacks' ? { timeoutMs: 5000 } : {});
       const body = async ({ uid, ctx, client }) => {
         const settings = (await client.query(`SELECT current_setting('transaction_isolation') AS isolation,
           current_setting('transaction_read_only') AS read_only, current_setting('statement_timeout') AS timeout`)).rows[0];
         assert.deepEqual(settings, { isolation: snapshot ? 'repeatable read' : 'read committed',
           read_only: snapshot ? 'on' : 'off', timeout }, `${variant}.${intent}`);
         assert.equal(uid, own.userId);
-        if (variant === 'queries') {
+        if (!locks) {
           assert.deepEqual([ctx.user_id, ctx.active_generation_id, ctx.authority_era, ctx.authority_epoch, ctx.revision],
             [own.userId, own.generationId, own.era, own.epoch, '1']);
-        } else if (locks) {
+        } else {
           assert.deepEqual([ctx.generation_id, ctx.authority_era, ctx.authority_epoch], [own.generationId, own.era, own.epoch]);
-        } else assert.equal(ctx, undefined);
+        }
         // La otra conexión puede bloquear la biblioteca ajena incluso durante una mutación.
         assert.equal((await lockRow(other.userId)).rowCount, 1);
         if (locks) await assert.rejects(lockRow(own.userId), { code: '55P03' });
@@ -96,13 +91,18 @@ test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena ant
     await assert.rejects(commandTx.mutate(own.userId, { ...own, era: other.era }, forbiddenBody), { code: 'CATALOG_ERA_MISMATCH' });
     await assert.rejects(commandTx.mutate(own.userId, { ...own, epoch: String(BigInt(own.epoch) + 1n) }, forbiddenBody), { code: 'CATALOG_EPOCH_STALE' });
     // Una biblioteca nativa es siempre IDLE: la guarda SQL prohíbe cualquier otro estado, así que LIBRARY_FROZEN (y su excepción
-    // en continuePurge/playback) no es alcanzable aquí; esa política se prueba en catalog-library-tx.test.cjs con contexto simulado.
+    // en continuePurge y round) no es alcanzable aquí; esa política se prueba en catalog-library-tx.test.cjs con contexto simulado.
     await assert.rejects(pool.query("UPDATE catalog_libraries SET migration_state = 'FROZEN' WHERE user_id = $1", [other.userId]), { code: 'BGA05' });
     await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [own.userId, H]);
     await probe.query('BEGIN');
     await lockRow(own.userId);
     await assert.rejects(commandTx.mutate(own.userId, own, forbiddenBody), { code: 'VAULT_QUARANTINED' });
     await assert.rejects(make('queries').deriveWrite(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' });
+    await assert.rejects(make('playback').read(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' }, 'las lecturas también fallan cerradas');
+    // D13.4: el estado de operaciones, purgas y rondas sigue legible en cuarentena (instantánea, sin contexto de biblioteca).
+    assert.deepEqual(await make('playback').status(own.userId, async ({ uid, ctx, client }) => [uid, ctx,
+      (await client.query("SELECT current_setting('transaction_isolation') AS i, current_setting('transaction_read_only') AS ro")).rows[0]]),
+    [own.userId, undefined, { i: 'repeatable read', ro: 'on' }]);
     assert.equal(await commandTx.mutate(other.userId, other, ({ uid }) => uid), other.userId);
   } finally {
     try { await probe.query('ROLLBACK'); } finally { probe.release(); }

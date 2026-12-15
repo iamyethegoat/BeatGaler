@@ -47,18 +47,18 @@ El router delega en los módulos de dominio, que usan `authority` y `contract`. 
 
 ### Transacción de biblioteca y cola (M4.3–M4.4)
 
-`library-tx.js` concentra la política en `VARIANTS` por módulo e intención (`mutate`, `read`, `deriveWrite`, `continuePurge`). Aplica según el perfil disponibilidad, cuarentena, lock de biblioteca y era/época, congelación, aislamiento y plazos. El callback contiene el SQL de dominio.
+`library-tx.js` concentra la política en una sola tabla `INTENTS`. El llamador elige la intención y, como mucho, sus plazos. El callback contiene el SQL de dominio. Hay una sola traducción de errores SQL, y el texto de PostgreSQL solo va al log.
 
-| Variante | Entradas en `VARIANTS` |
-| --- | --- |
-| `commands`, `operations`, `playback` | `mutate`, `read` |
-| `purge` | `mutate`, `continuePurge`, `read` |
-| `direct` | `mutate` |
-| `prefixPacks` (MAIN) | `mutate`, `read` |
-| `media` | `read` |
-| `queries` | `read`, `deriveWrite` |
+| Intención | Qué aplica | Llamadores |
+| --- | --- | --- |
+| `read` | instantánea de solo lectura, cuarentena, contexto de la biblioteca | lecturas de Gallery (2 s en total), selección, vista previa de renombrado de tags, cambios, medios, manifiesto MAIN (5 s), vecino de reproducción, Publisher |
+| `status` | instantánea sin cuarentena ni contexto | estado de operaciones, purgas y rondas (D13.4) |
+| `deriveWrite` | escritura sin lock de la biblioteca, con cuarentena | conjuntos de consulta (D13.6) |
+| `mutate` | lock de la biblioteca con era/época, cuarentena, rechazo de biblioteca congelada | resto de mutaciones (commands, direct, operations, purge, MAIN, Publisher) |
+| `continuePurge` | como `mutate`, pero admite una biblioteca congelada | pasos del worker de purga |
+| `round` | igual que `continuePurge` | rondas de Shuffle (D13.3) |
 
-D13.1/2 unifican las reglas SQL nativas en 409. D13.5 y D13.6 aplican cuarentena al manifiesto MAIN y a la escritura de conjuntos de consulta. D13.7 registra el mensaje interno de PostgreSQL en el servidor y lo omite del 503. D13.3 conserva Shuffle sin bloqueo por congelación, D13.4 conserva las lecturas de estado de transferencias, purgas y rondas durante cuarentena, y D13.8 conserva los presupuestos (MAIN 5 s por sentencia, 1 s por defecto y 2 s totales para la lectura de Gallery).
+D13.1/2 unifican las reglas SQL nativas en 409. D13.5 y D13.6 aplican cuarentena al manifiesto MAIN y a la escritura de conjuntos de consulta. D13.7 registra el mensaje interno de PostgreSQL en el servidor y lo omite del 503. D13.3 conserva Shuffle sin bloqueo por congelación. D13.4 conserva las lecturas de estado de transferencias, purgas y rondas durante la cuarentena; el resto de lecturas (Gallery, selección, cambios, vecino) se bloquea, como la Gallery (Ola 1, 2026-12-15). D13.8 conserva los presupuestos: MAIN 5 s por sentencia, 1 s por defecto y 2 s en total para la lectura de Gallery.
 
 `tx.enqueue` inserta en `catalog_jobs` con el cliente de la transacción. La identidad `job_id` sostiene la deduplicación. `operations.js` reclama, renueva, completa y reprograma trabajos con lease y fencing. `worker.js` ejecuta los handlers y conserva la consulta SQL cruda de métricas. El worker también encola continuaciones por `operations.enqueueJob` en autocommit mediante `library-tx.js`. El INSERT de reconciliación en autocommit de `direct.js:57` queda fuera del envoltorio de encolado.
 
@@ -66,7 +66,7 @@ D13.1/2 unifican las reglas SQL nativas en 409. D13.5 y D13.6 aplican cuarentena
 
 | Grupo | Módulos |
 | --- | --- |
-| Composición | `catalogComposition` (flag `VITE_CATALOG_API_ENABLED`), `LibraryCompositionGate`, `catalogLibraryProvider` (crea `CatalogServices`), `catalogServiceLifecycle` (C12: preconexión Direct, MAIN y caché de conjuntos con `dispose`; orden de teardown fijo). |
+| Composición | `catalogComposition` (resuelve `/context`: catálogo o estado bloqueado; sin flag ni modo legacy desde la Ola 1), `LibraryCompositionGate`, `catalogLibraryProvider` (crea `CatalogServices`), `catalogServiceLifecycle` (C12: preconexión Direct, MAIN y caché de conjuntos con `dispose`; orden de teardown fijo). |
 | Datos | `catalogApi`/`catalogCommandsApi` (HTTP), `catalogQueryIdentity` (identidades de consulta con nombre: filtros, conjunto y filtros de reproducción), `catalogQueryStore` (bloques residentes, sin cargar la biblioteca entera), `catalogFirstBlockCache`, `catalogInteractionStore` (selección, edición, bulk). |
 | Sesiones de Gallery | `catalogQuerySession` (navegación, borrador de búsqueda aplicado a los 250 ms, facetas e invalidación tras mutaciones), `catalogImportSession` (revisión, progreso, provisionales y operaciones pendientes), `catalogPlaybackLink` (enlace entre la sesión de reproducción y `useAudio`, comandos de Playbar y cola). |
 | Gallery | `CatalogAppShell` (pantalla), `CatalogBeatCards` (`CatalogBeatCard` y `ProvisionalBeatCard`: fijan las props inertes de `BeatCard`), `src/app/galleryLocation.ts` (ubicación de Gallery fuera del ciclo de importación), `useCatalogGalleryScope` (composición, suscripciones y estado de vista), `catalogGalleryCards` (DTO conocidos acotados, ordinales y portadas perezosas), `CatalogVirtualGallery` + `useCatalogVirtualRows` + `catalogRowGeometry` (rejilla virtual; `leadCards` = tarjetas de subida en curso). |
@@ -91,7 +91,7 @@ D13.1/2 unifican las reglas SQL nativas en 409. D13.5 y D13.6 aplican cuarentena
 
 ## Compatibilidad tras T25
 
-La composición Web requiere el catálogo PostgreSQL. `LibraryCompositionGate` muestra el estado `legacy-retired` cuando la composición queda deshabilitada. El Cloud conserva cercos HTTP para rutas retiradas, incluidos literales de INDEX y PROJECT en `http-containment.js`. M6.2 retiró el Direct antiguo del Cloud (emisión y vista de capacidades, runtime de membresía, rutas y pruebas asociadas); se conserva la revocación de capacidades al cerrar sesión, cambiar la contraseña o borrar la cuenta (D21) en `direct-capability-boundary.js`.
+La composición Web requiere el catálogo PostgreSQL. `LibraryCompositionGate` muestra el estado `legacy-retired` cuando la composición queda deshabilitada. El Cloud conserva cercos HTTP para rutas retiradas, incluidos literales de INDEX y PROJECT en `http-containment.js`. M6.2 retiró el Direct antiguo del Cloud (emisión y vista de capacidades, runtime de membresía, rutas y pruebas asociadas); se conserva la revocación de capacidades al cerrar sesión, cambiar la contraseña o borrar la cuenta (D21), dentro de las transacciones de identidad (`identity-sessions.js`, `identity-account-auth.js`). La Ola 1 retiró `direct-capability-boundary.js`, que se preparaba en el arranque pero nadie consumía.
 
 ### Cuentas y guardas HTTP (M7.2–M7.3, X69)
 

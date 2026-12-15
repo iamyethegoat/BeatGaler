@@ -547,8 +547,7 @@ test('autoridad del vault con PostgreSQL efímero verificado por el runner', { t
       createPrivateUserStorageGroup: createMasterDouble({
         async send() { sends += 1; await send(); return { botApiChatId: Number(groupChat) }; },
       }),
-      verifyPrivateUserStorageGroup: async () => {}, ensurePrivateUserStorageBotAbsent: async () => {},
-      ensureEmptyIndexForStorage: async () => null, logger: { warn() {} },
+      logger: { warn() {} },
     });
 
     // `begin` queda sin acuse, con su transacción abierta. El primer `cancel` no obtiene el bloqueo. Después se confirma.

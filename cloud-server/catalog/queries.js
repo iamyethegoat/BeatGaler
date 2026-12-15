@@ -11,8 +11,8 @@
 // Sin importar transporte: solo SQL + crypto.
 
 const crypto = require('crypto');
-const { canonicalJson } = require('./authority');
-const { CatalogQueryError, createCursorSigner, keysFromEnv, keysFromConfig } = require('./cursor');
+const { canonicalJson, sha256Hex } = require('./authority');
+const { CatalogQueryError, inputInvalid, createCursorSigner, keysFromEnv, keysFromConfig } = require('./cursor');
 const { createLibraryTx, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS } = require('./library-tx');
 const { SEARCH_TEXT_SEP, QUERY_BEAT_COLUMNS, itemDto } = require('./beat-projection');
 
@@ -34,9 +34,7 @@ const STATES = Object.freeze(['ACTIVE', 'TRASH']);
 const SORTS = Object.freeze(['manual', 'rating', 'name', 'bpm']);
 const ORDERS = Object.freeze(['asc', 'desc']);
 const INCLUDE_MODES = Object.freeze(['any', 'all']);
-
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+const LIMITS = Object.freeze({ LIMIT_DEFAULT, LIMIT_MAX, FILES_LIMIT_MAX, FACETS_LIMIT_MAX, QUERY_SET_BATCH_MAX, Q_MAX_BYTES, PAGE_MAX_BYTES, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS, LEGACY_OFFSET_MAX, LEGACY_BLOCK });
 
 // ---------- tuplas de orden (C12 §4.3): todas ASC para comparar filas; rating como 255 - rating_display ----------
 const TUPLES = Object.freeze({
@@ -214,7 +212,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   if (!cursorKeys) keyring = catalogConfig ? keysFromConfig(catalogConfig.cursorKeys) : keysFromEnv(env);
   const signer = createCursorSigner({ keys: keyring.keys });
 
-  const libraryTx = createLibraryTx({ pool, authority, variant: 'queries' });
+  const libraryTx = createLibraryTx({ pool, authority, variant: 'queries', readDeadlineMs: API_TIMEOUT_MS });
 
   // ---------- cursor ↔ contexto ----------
   function cursorBase(lib, uid, req) {
@@ -575,7 +573,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   return Object.freeze({
     signer, keySource: keyring.source, parseListRequest, parseFacetsRequest, filterHashOf, listBeats, getBeat, listBeatFiles, resolveLegacyNavigation, listFacets, activeFacets,
     createQuerySet, stepQuerySet, getQuerySet, cancelQuerySet: (a) => transitionQuerySet({ ...a, to: 'CANCELLED' }), releaseQuerySet: (a) => transitionQuerySet({ ...a, to: 'RELEASED' }),
-    limits: Object.freeze({ LIMIT_DEFAULT, LIMIT_MAX, FILES_LIMIT_MAX, FACETS_LIMIT_MAX, QUERY_SET_BATCH_MAX, Q_MAX_BYTES, PAGE_MAX_BYTES, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS, LEGACY_OFFSET_MAX, LEGACY_BLOCK }),
+    limits: LIMITS,
   });
 }
 
@@ -584,7 +582,5 @@ function buildCatalogQueries(options = null) {
 }
 
 module.exports = {
-  LIMIT_DEFAULT, LIMIT_MAX, FILES_LIMIT_MAX, FACETS_LIMIT_MAX, QUERY_SET_BATCH_MAX, Q_MAX_BYTES, PAGE_MAX_BYTES, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS, LEGACY_OFFSET_MAX, LEGACY_BLOCK,
-  SORT_PROFILE, SEARCH_PROFILE, NAME_COLLATION, STATES, SORTS, ORDERS, INCLUDE_MODES, TUPLES,
-  CatalogQueryError, parseListRequest, filterHashOf, canonicalQ, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, byteSort, createCatalogQueries, buildCatalogQueries,
+  LIMITS, NAME_COLLATION, SORTS, ORDERS, TUPLES, parseListRequest, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, createCatalogQueries, buildCatalogQueries,
 };

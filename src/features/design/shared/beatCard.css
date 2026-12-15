@@ -1,15 +1,13 @@
 /* The real BeatCard. Its look is the design system's `.bg-card*` (src/design-system/system.css): one set of card rules.
-   Here is only what the real card has and the prototype does not: a title that is a button, upload / offline states,
+   Here is only what the real card has and the prototype does not: a title that is a button, upload states,
    file drops, warnings, and the tag peek. */
 .bg-card { user-select: none; -webkit-user-select: none; }
 .bg-card[data-raised] { z-index: 1000; }
-.bg-card[data-dragging] { opacity: .72; }
 .bg-card[data-selectable] { cursor: pointer; }
 
 /* The cover holds the real artwork (cover image or the procedural one), not a bare <img>. */
 .bg-card .bg-card-cover { color: inherit; font: inherit; touch-action: pan-y; }
 .bg-card .bg-card-cover[aria-disabled="true"] { cursor: default; }
-.bg-card .bg-card-cover[data-grab] { cursor: grab; }
 /* Keyboard focus: the soft ring around the cover. Selected is the filled circle; playing, the pause symbol over the cover. */
 .bg-card .bg-card-cover:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
 /* The browser never drags a ghost of the cover. */
@@ -24,9 +22,8 @@
 /* What only shows under the pointer also shows for the keyboard. */
 .bg-card:has(:focus-visible) .bg-card-meta, .bg-card:has(:focus-visible) .bg-card-tags { opacity: 1; }
 
-/* Upload in progress / finished / offline download: the mark takes the place of the play symbol. */
+/* Upload in progress / finished: the mark takes the place of the play symbol. */
 @keyframes beatgaler-upload-spin { to { transform: rotate(360deg); } }
-@keyframes beatgaler-offline-pulse { 0%, 100% { transform: scale(.96); opacity: .56; } 50% { transform: scale(1.04); opacity: .92; } }
 @keyframes beatgaler-upload-success { 0% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; } 28% { transform: translateY(-3px) scale(1.08) rotate(8deg); opacity: 1; } 100% { transform: translateY(34px) scale(.82) rotate(20deg); opacity: 0; } }
 @keyframes beatgaler-upload-glow { 0% { opacity: 0; } 25% { opacity: .52; } 100% { opacity: 0; } }
 .bg-card[data-busy] .bg-card-cover > .bg-icon, .bg-card[data-busy] .bg-card-cover::after { display: none; }
@@ -37,7 +34,6 @@
   -webkit-mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat; mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat;
   animation: beatgaler-upload-spin 1.15s linear infinite; }
 .bg-card-busy-mark[data-done] { background: var(--bg-green); animation: beatgaler-upload-success 900ms cubic-bezier(.2, .78, .22, 1) forwards; }
-.bg-card-busy-offline { width: 48px; height: 40px; object-fit: contain; opacity: .78; will-change: transform, opacity; animation: beatgaler-offline-pulse 1.15s ease-in-out infinite; }
 
 /* Files dragged over the card. Green = image (new cover), yellow = audio (replace), as the tokens say. */
 .bg-card[data-drop="image"] .bg-card-cover { box-shadow: 0 0 0 2px var(--bg-green); }
@@ -63,4 +59,4 @@
 .bg-card-peek { position: fixed; z-index: 111; pointer-events: none; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 5px; max-height: 48px; overflow: hidden; animation: bg-card-peek-in var(--bg-fast) var(--bg-ease) both; }
 .bg-card-peek[data-keyboard="true"] { animation: none; }
 @keyframes bg-card-peek-in { from { opacity: 0; transform: translateY(2px); } }
-@media (prefers-reduced-motion: reduce) { .bg-card-peek, .bg-card-busy-mark, .bg-card-busy-glow, .bg-card-busy-offline { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bg-card-peek, .bg-card-busy-mark, .bg-card-busy-glow { animation: none; } }

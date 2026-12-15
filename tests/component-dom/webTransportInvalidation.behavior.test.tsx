@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platformMocks = vi.hoisted(() => ({
   releasePlayback: vi.fn(),
-  audioEvent: vi.fn(async () => {}),
 }));
 
 vi.mock("../../src/platform", () => ({
@@ -14,7 +13,6 @@ vi.mock("../../src/platform", () => ({
       resolveUrl: (value: string) => value,
       releasePlayback: platformMocks.releasePlayback,
     },
-    diagnostics: { audioEvent: platformMocks.audioEvent },
   },
 }));
 
@@ -44,7 +42,6 @@ describe("Web transport invalidation behavior", () => {
   beforeEach(() => {
     FakeAudio.instances = [];
     platformMocks.releasePlayback.mockClear();
-    platformMocks.audioEvent.mockClear();
     vi.stubGlobal("Audio", FakeAudio);
     container = document.createElement("div");
     document.body.appendChild(container);

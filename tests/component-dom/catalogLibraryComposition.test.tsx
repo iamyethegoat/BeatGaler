@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T16 / V08 — Composición por autoridad: flag apagado → árbol LEGACY intacto y 0 peticiones de catálogo; flag encendido → /context antes de
+// T16 / V08 — Composición por autoridad: /context antes de
 // montar: POSTGRES monta el workspace del catálogo (sin pager, sin INDEX, servicios por cuenta); bloqueado/desconocido → estado visible,
 // nunca LEGACY; cambio de cuenta → teardown de los servicios anteriores y remontaje con clave nueva. Workspace POSTGRES: tarjetas
 // virtualizadas desde el store acotado, selección por toggle y aviso condicional.
@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryCompositionGate, type LibraryCompositionState } from "../../src/features/library/catalog/LibraryCompositionGate";
 import { createCatalogServices, useLibraryComposition } from "../../src/features/library/catalog/catalogLibraryProvider";
-import { CatalogGalleryWorkspace } from "../../src/features/library/catalog/CatalogGalleryWorkspace";
+import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import type { LibraryComposition } from "../../src/features/library/catalog/catalogComposition";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
@@ -23,9 +23,7 @@ const ctx = { authority: "POSTGRES" as const, user_id: "u1", vault_id: "v1", cha
 const resolved = (composition: LibraryComposition, key = "k"): LibraryCompositionState => ({ status: "resolved", composition, key });
 
 describe("LibraryCompositionGate", () => {
-  it("legacy monta exactamente los children; catalog monta el workspace y no los children; bloqueado/desconocido muestra copy y nunca LEGACY; resolving no monta nada", () => {
-    const el1 = mount(<LibraryCompositionGate state={resolved({ mode: "legacy", reason: "flag-off" })} catalog={() => <div data-catalog-tree="true" />} />);
-    expect(el1.querySelector("[data-catalog-mode='legacy-retired'][role='status']")).not.toBeNull(); expect(el1.querySelector("[data-catalog-tree]")).toBeNull(); expect(el1.querySelector("[data-library-composition]")?.getAttribute("data-library-composition")).toBe("legacy");
+  it("catalog monta el workspace; bloqueado/desconocido muestra copy y no lo monta; resolving no monta nada", () => {
     const el2 = mount(<LibraryCompositionGate state={resolved({ mode: "catalog", resolution: { status: "ready", context: ctx, provisioned: false } })} catalog={() => <div data-catalog-tree="true" />} />);
     expect(el2.querySelector("[data-catalog-tree]")).not.toBeNull(); expect(el2.querySelector("[data-legacy-tree]")).toBeNull(); expect(el2.querySelector("[data-library-composition]")?.getAttribute("data-catalog-epoch")).toBe("7");
     for (const [status, copy] of [["reset_required", "needs a reset"], ["quarantined", "on hold"], ["unauthenticated", "Sign in again"], ["offline", "Reconnect"], ["unavailable", "isn't available"]] as const) {
@@ -38,27 +36,24 @@ describe("LibraryCompositionGate", () => {
   });
 });
 
-function Probe({ accountId, enabled, api, onState }: { accountId: string | null; enabled: boolean; api: ReturnType<typeof createCatalogFakeApi>; onState: (s: ReturnType<typeof useLibraryComposition>) => void }) {
-  const r = useLibraryComposition({ accountId, enabled, api: api as never });
+function Probe({ accountId, api, onState }: { accountId: string | null; api: ReturnType<typeof createCatalogFakeApi>; onState: (s: ReturnType<typeof useLibraryComposition>) => void }) {
+  const r = useLibraryComposition({ accountId, api: api as never });
   onState(r);
   return <LibraryCompositionGate state={r.state} catalog={() => <div data-catalog-tree="true" />} />;
 }
 
 describe("useLibraryComposition", () => {
-  it("flag apagado: LEGACY sin ninguna petición; flag encendido: /context una vez → POSTGRES con servicios; 404 → provision una vez; RESET/503/offline → bloqueado (nunca LEGACY)", async () => {
-    const api = createCatalogFakeApi({ n: 10 }); let last: ReturnType<typeof useLibraryComposition> | null = null;
-    mount(<Probe accountId="u1" enabled={false} api={api} onState={(s) => { last = s; }} />); await flush();
-    expect(last!.state).toMatchObject({ status: "resolved", composition: { mode: "legacy" } }); expect(api.fake.counters.context ?? 0).toBe(0); expect(last!.services).toBeNull();
+  it("/context una vez → POSTGRES con servicios; 404 → provision una vez; RESET/503/offline → bloqueado", async () => {
     const api2 = createCatalogFakeApi({ n: 10 }); let last2: ReturnType<typeof useLibraryComposition> | null = null;
-    const el = mount(<Probe accountId="u1" enabled api={api2} onState={(s) => { last2 = s; }} />); await flush();
+    const el = mount(<Probe accountId="u1" api={api2} onState={(s) => { last2 = s; }} />); await flush();
     expect(last2!.state.status).toBe("resolved"); expect((last2!.state as { composition: LibraryComposition }).composition.mode).toBe("catalog");
     expect(api2.fake.counters.context).toBe(1); expect(last2!.services).not.toBeNull(); expect(el.querySelector("[data-catalog-tree]")).not.toBeNull(); expect(el.querySelector("[data-legacy-tree]")).toBeNull();
     const api3 = createCatalogFakeApi({ n: 3, provisioned: false }); let last3: ReturnType<typeof useLibraryComposition> | null = null;
-    mount(<Probe accountId="u1" enabled api={api3} onState={(s) => { last3 = s; }} />); await flush();
+    mount(<Probe accountId="u1" api={api3} onState={(s) => { last3 = s; }} />); await flush();
     expect((last3!.state as { composition: LibraryComposition }).composition.mode).toBe("catalog"); expect(api3.fake.counters.provision).toBe(1);
     for (const failure of [{ kind: "status" as const, status: 409, code: "LIBRARY_RESET_REQUIRED" }, { kind: "status" as const, status: 503, code: "CATALOG_UNAVAILABLE" }, { kind: "offline" as const }]) {
       const apiX = createCatalogFakeApi({ n: 3 }); apiX.fake.setFailure(failure); let lastX: ReturnType<typeof useLibraryComposition> | null = null;
-      const elX = mount(<Probe accountId="u1" enabled api={apiX} onState={(s) => { lastX = s; }} />); await flush();
+      const elX = mount(<Probe accountId="u1" api={apiX} onState={(s) => { lastX = s; }} />); await flush();
       expect((lastX!.state as { composition: LibraryComposition }).composition.mode).toBe("blocked"); expect(lastX!.services).toBeNull();
       expect(elX.querySelector("[data-legacy-tree]")).toBeNull(); expect(elX.querySelector("[data-library-composition='blocked']")).not.toBeNull();
     }
@@ -67,14 +62,14 @@ describe("useLibraryComposition", () => {
   it("cambio de cuenta: los servicios anteriores se liberan (teardown) y la clave de composición cambia; sin cuenta no se crean servicios", async () => {
     const api = createCatalogFakeApi({ n: 5 }); let last: ReturnType<typeof useLibraryComposition> | null = null;
     const el = document.createElement("div"); document.body.appendChild(el); const root = createRoot(el); roots.push(root);
-    act(() => root.render(<Probe accountId="acc-A" enabled api={api} onState={(s) => { last = s; }} />)); await flush();
+    act(() => root.render(<Probe accountId="acc-A" api={api} onState={(s) => { last = s; }} />)); await flush();
     const first = last!.services!; const keyA = (last!.state as { key: string }).key; expect(keyA).toMatch(/^catalog:acc-A:/);
     await act(async () => { await first.store.loadFirst(); }); await flush();
     expect(first.store.getSnapshot().blocks.length).toBeGreaterThan(0);
-    act(() => root.render(<Probe accountId="acc-B" enabled api={api} onState={(s) => { last = s; }} />)); await flush();
+    act(() => root.render(<Probe accountId="acc-B" api={api} onState={(s) => { last = s; }} />)); await flush();
     // teardown de los servicios de acc-A: el store queda vacío (los servicios son inmutables; se observa el efecto, no un espía)
     expect(first.store.getSnapshot().blocks.length).toBe(0); expect(last!.services).not.toBe(first); expect((last!.state as { key: string }).key).toMatch(/^catalog:acc-B:/);
-    act(() => root.render(<Probe accountId={null} enabled api={api} onState={(s) => { last = s; }} />)); await flush();
+    act(() => root.render(<Probe accountId={null} api={api} onState={(s) => { last = s; }} />)); await flush();
     expect(last!.services).toBeNull(); expect((last!.state as { key: string }).key).toMatch(/^blocked:anon/);
   });
 });
@@ -102,13 +97,13 @@ function installDomPolyfills() {
   if (!url.createObjectURL) { url.createObjectURL = () => `blob:fake/${Math.random().toString(36).slice(2)}`; url.revokeObjectURL = () => {}; }
 }
 
-describe("CatalogGalleryWorkspace (shell aprobado sobre servicios del catálogo)", () => {
+describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () => {
   async function mountCatalog(count: number, viewportHeightFallback = 800) {
     installDomPolyfills();
     const api = createCatalogFakeApi({ n: count });
     const server = createCatalogFakeCommands({ beats: fakeBeats(count) });
     const services = createCatalogServices({ api: api as never, accountId: "u1", context: { authority_era: "e1", authority_epoch: "1" }, fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c" });
-    const el = mount(<div style={{ height: 800 }}><CatalogGalleryWorkspace services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={viewportHeightFallback} /></div>);
+    const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={viewportHeightFallback} /></div>);
     await flush(10);
     return { el, services, server, api };
   }

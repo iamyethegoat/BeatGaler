@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Beat } from "../../src/types";
 import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
-import { selectAllTags, selectTagSuggestions } from "../../src/features/tags/tagSelectors";
 
 function beat(id: string, name: string, bpm: string, key: string, tags: string[], rating: number): Beat {
   return { id, name, bpm, key, tags, rating, other_files: [] } as unknown as Beat;
@@ -28,10 +27,5 @@ describe("task 3.3 library/tag selectors", () => {
     expect(selectFilteredAndSortedBeats(beats, "", new Set(), new Set(), "bpm").map(b => b.id)).toEqual(["b", "d", "c", "a"]);
     expect(selectFilteredAndSortedBeats(beats, "", new Set(), new Set(), "name").map(b => b.id)).toEqual(["b", "c", "d", "a"]);
     expect(selectFilteredAndSortedBeats(beats, "", new Set(), new Set(), "rating").map(b => b.id)).toEqual(["b", "c", "a", "d"]);
-  });
-
-  it("preserves normalized global-tag ranking and suggestion counting", () => {
-    expect(selectAllTags(beats)).toEqual(["dark", "lofi", "Trap"]);
-    expect(selectTagSuggestions(beats)).toEqual(["dark", "trap", "lofi"]);
   });
 });

@@ -9,8 +9,7 @@ const { StringSession } = require('telegram/sessions');
 const { AuthKey } = require('telegram/crypto/AuthKey');
 const { FullPacketCodec } = require('telegram/network/connection/TCPFull');
 const { MessageContainer, RPCResult, TLMessage } = require('telegram/tl/core');
-const { createPrivateUserStorageGroup: create, verifyPrivateUserStorageGroup: verify } = require('../master-storage');
-const { isDefinitiveMissingStorageError } = require('../user-storage-lifecycle');
+const { createPrivateUserStorageGroup: create } = require('../master-storage');
 const { attempts } = require('./helpers/catalog-net-guard.cjs');
 
 const createId = Api.channels.CreateChannel.CONSTRUCTOR_ID;
@@ -562,73 +561,6 @@ for (const omission of ['none', 'missing entity', 'missing message', 'duplicate 
     assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100, 100]);
     assert.equal(dialogRequests[1].request.offsetId, 1);
     assert.equal(sent.length, omission === 'missing message' ? 0 : 1);
-  });
-}
-
-test('GramJS verification stops at the matching Channel without reading later pages', async t => {
-  const firstPage = Array.from({ length: 100 }, (_, i) =>
-    dialogFixture(channelFixture(i === 0 ? 123 : 1000 + i), 200 - i));
-  const { sent, dialogRequests } = await fixture(t, recordSuccess, {
-    dialogs: request => request.limit === 100 && !request.excludePinned
-      ? dialogPage(firstPage, 101)
-      : rpcError(500, 'DIALOG_PAGE_UNAVAILABLE'),
-  });
-  await assert.doesNotReject(async () => assert.equal(await verify({ botApiChatId: -100123, timeouts }), true));
-  assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100]);
-  assert.equal(sent.length, 0);
-});
-
-test('GramJS verification classifies an interrupted dialog scan as incomplete', async t => {
-  const { sent, dialogRequests } = await fixture(t, recordSuccess, {
-    dialogs: () => rpcError(400, 'CHANNEL_INVALID'),
-  });
-  await assert.rejects(verify({ botApiChatId: -100123, timeouts }), {
-    code: 'STORAGE_RECONCILIATION_INCOMPLETE',
-    message: 'Telegram storage reconciliation did not inspect every dialog.',
-  });
-  assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100]);
-  assert.equal(sent.length, 0);
-});
-
-test('GramJS verification preserves the matching Channel when closing fails', async t => {
-  const warn = t.mock.method(console, 'warn', () => {});
-  const { dialogRequests } = await fixture(t, recordSuccess, {
-    dialogs: dialogPage([dialogFixture(channelFixture(), 0)]),
-    onDestroy() { throw new Error('synthetic close failure'); },
-  });
-  await assert.doesNotReject(async () => assert.equal(await verify({ botApiChatId: -100123, timeouts }), true));
-  assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100]);
-  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['[storage] Telegram MASTER close failed.']]);
-});
-
-test('GramJS verification reports the matching ChannelForbidden as unavailable', async t => {
-  const channel = new Api.ChannelForbidden({
-    id: helpers.returnBigInt(123), title, megagroup: true, accessHash: helpers.returnBigInt(42),
-  });
-  const { dialogRequests } = await fixture(t, recordSuccess, {
-    dialogs: dialogPage([dialogFixture(channel, 0)]),
-  });
-  await assert.rejects(verify({ botApiChatId: -100123, timeouts }), error => {
-    assert.equal(isDefinitiveMissingStorageError(error), false);
-    assert.equal(error.code, 'STORAGE_RECONCILIATION_UNAVAILABLE');
-    return true;
-  });
-  assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100]);
-});
-
-for (const type of ['User', 'Chat']) {
-  test(`GramJS verification ignores a colliding ${type} id`, async t => {
-    const id = helpers.returnBigInt(123);
-    const entry = type === 'User'
-      ? { ...dialogFixture({ id }, 0, new Api.PeerUser({ userId: id })),
-        channel: undefined, user: new Api.User({ id, firstName: 'test' }) }
-      : dialogFixture(new Api.Chat({ id, title, photo: new Api.ChatPhotoEmpty(),
-        participantsCount: 1, date: 0, version: 0 }), 0, new Api.PeerChat({ chatId: id }));
-    const { dialogRequests } = await fixture(t, recordSuccess, { dialogs: dialogPage([entry]) });
-    await assert.rejects(verify({ botApiChatId: -100123, timeouts }), {
-      message: 'The private storage group could not be found by MASTER.',
-    });
-    assert.deepEqual(dialogRequests.map(frame => frame.request.limit), [100, 1]);
   });
 }
 

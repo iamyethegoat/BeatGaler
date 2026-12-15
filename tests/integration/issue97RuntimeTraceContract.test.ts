@@ -15,10 +15,6 @@ describe("Issue #97 runtime trace contract", () => {
     expect(worker).toContain("DIRECT_MTPROTO_READY");
     expect(worker).toContain("DIRECT_BACKGROUND_GET_ME_OK");
     expect(worker).toContain("DIRECT_BACKGROUND_GET_CHAT_OK");
-    expect(worker).toContain("WARM_BATCH_BEGIN");
-    expect(worker).toContain("WARM_PREFIX_READY");
-    expect(worker).toContain("PLAY_WARM_PREEMPT_ALL");
-    expect(worker).toContain("WARM_RESUME");
   });
 
   it("contains no startup Cloud-route override path", () => {

@@ -146,23 +146,11 @@ test('partJobId conserva los IDs largos con un separador NUL en el hash', () => 
   }
 });
 
-// E77 — El Cloud no transporta bytes de archivos: ni rutas, ni métodos del gateway, ni carga del módulo de operador desde el runtime.
-test('E77: sin rutas ni métodos de transporte de bytes en el Cloud; el módulo de operador no se carga desde el servidor', () => {
-  const read = (...p) => fs.readFileSync(path.join(__dirname, '..', '..', ...p), 'utf8');
-  const routes = read('catalog', 'routes.js');
-  for (const gone of ['/transfer/upload', '/media/:token', '/parts/:partKey/project', '/parts/:partKey/capability', 'req, contentLength', 'stream: req']) assert.equal(routes.includes(gone), false, `routes.js conserva ${gone}`);
-  assert.equal(fs.existsSync(path.join(__dirname, '..', '..', 'catalog', 'transport.js')), false, 'catalog/transport.js eliminado');
-  assert.equal(fs.existsSync(path.join(__dirname, '..', '..', 'catalog-project-master-adapter.js')), false, 'adaptador MASTER de PROJECT eliminado');
+// E77 — El Cloud no transporta bytes de archivos: el gateway solo expone RPC de metadatos y el router rechaza las rutas de bytes.
+test('E77: el router montado rechaza las rutas retiradas de bytes', async (t) => {
   const gateway = require('../../catalog/transport-gateway.js');
   const g = gateway.createTelegramGateway({ client: { invoke: async () => ({}) }, sdk: { Api: {}, bigInt: () => 0 }, senderId: '20', resolvePeer: async () => ({}) });
   assert.deepEqual(Object.keys(g).filter((k) => typeof g[k] === 'function').sort(), ['deleteMessage', 'probeAbsence', 'searchByRandomId', 'verifyMessage'], 'el gateway solo expone RPC de metadatos');
-  const runtime = ['catalog-worker.js', 'catalog-gateway-runtime.js', ...fs.readdirSync(path.join(__dirname, '..', '..', 'catalog')).filter((f) => f.endsWith('.js')).map((f) => path.join('catalog', f))];
-  for (const f of runtime) assert.equal(read(f).split(/\r?\n/).filter((l) => !l.trim().startsWith('//')).join(' ').includes('telegram-file-io'), false, `${f} no debe cargar el módulo de operador`);
-  const manifest = JSON.parse(read('catalog', 'api-manifest.json'));
-  assert.equal(manifest.endpoints.some((e) => ['/transfer/upload', '/media/', '/capability'].some((x) => e.path.includes(x)) || e.path.endsWith('/project')), false, 'el manifiesto no declara rutas de bytes');
-});
-
-test('E77: el router montado rechaza las rutas retiradas de bytes', async (t) => {
   const { CATALOG_PREFIX, createCatalogRouter } = require('../../catalog/routes.js');
   const resolveContext = t.mock.fn(async () => ({ user_id: 'u1' }));
   const router = createCatalogRouter({

@@ -6,35 +6,12 @@ import type { Beat } from "../../src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-class TestIntersectionObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: TestIntersectionObserver });
-
 vi.mock("../../src/components/ui", () => ({
   Artwork: ({ beat }: { beat: Beat }) => <div data-testid="artwork">{beat.name}</div>,
 }));
 
 vi.mock("../../src/components/ImageCropModal", () => ({
   default: () => <div data-testid="crop-modal" />,
-}));
-
-vi.mock("@dnd-kit/sortable", () => ({
-  useSortable: () => ({
-    attributes: {},
-    listeners: {},
-    setNodeRef: () => undefined,
-    setActivatorNodeRef: () => undefined,
-    transform: null,
-    transition: undefined,
-    isDragging: false,
-  }),
-}));
-
-vi.mock("@dnd-kit/utilities", () => ({
-  CSS: { Transform: { toString: () => undefined } },
 }));
 
 vi.mock("../../src/lib/tagColors", () => ({
@@ -137,7 +114,7 @@ describe("Player real DOM", () => {
       onSeek={onSeek} onPrev={() => undefined} onNext={() => undefined}
       onVolumeChange={() => undefined} onToggleShuffle={() => undefined}
       onCycleRepeat={() => undefined} onToggleQueue={() => undefined}
-      onPlayQueueIndex={() => undefined} canAddBeat onAddBeat={() => undefined}
+      onPlayQueueIndex={() => undefined} onAddBeat={() => undefined}
       onDetail={() => undefined} onEdit={() => undefined} onDelete={() => undefined}
       onAddToQueue={() => undefined} />);
     const bar = host.querySelector<HTMLElement>('[data-testid="player-scrubber"]')!;
@@ -211,7 +188,6 @@ describe("Player real DOM", () => {
         onCycleRepeat={() => undefined}
         onToggleQueue={() => undefined}
         onPlayQueueIndex={() => undefined}
-        canAddBeat
         onAddBeat={() => undefined}
         onDetail={() => undefined}
         onEdit={() => undefined}
@@ -244,7 +220,6 @@ describe("Player real DOM", () => {
         onNext={() => undefined} onVolumeChange={() => undefined}
         onToggleShuffle={() => undefined} onCycleRepeat={() => undefined}
         onToggleQueue={() => undefined} onPlayQueueIndex={() => undefined}
-        canAddBeat
         onAddBeat={() => undefined} onDetail={() => undefined} onEdit={() => undefined}
         onDelete={() => undefined} onAddToQueue={() => undefined}
       />
@@ -264,7 +239,6 @@ describe("Player real DOM", () => {
         onNext={() => undefined} onVolumeChange={() => undefined}
         onToggleShuffle={() => undefined} onCycleRepeat={() => undefined}
         onToggleQueue={() => undefined} onPlayQueueIndex={calls.playIndex}
-        canAddBeat
         onAddBeat={calls.add} onDetail={calls.detail} onEdit={calls.edit}
         onDelete={calls.remove} onAddToQueue={calls.queue}
       />
@@ -297,38 +271,21 @@ describe("BeatCard real DOM", () => {
   function cardProps(beat: Beat, onPlay: (beat: Beat) => void) {
     return {
       beat,
-      tagFrequency: new Map<string, number>(),
-      showIncompleteWarnings: true,
-      openableProject: false,
       playing: false,
       selected: false,
       selectedCount: 0,
       selectMode: false,
       onPlay,
-      onWarm: () => undefined,
       onDetail: () => undefined,
       onEdit: () => undefined,
       onDelete: () => undefined,
       onAddToQueue: () => undefined,
       onUpload: () => undefined,
-      onUploadTelegram: () => undefined,
-      onDownloadTelegram: () => undefined,
-      onUploadProjectTelegram: () => undefined,
-      onOpenProject: () => undefined,
-      onUpdateProject: () => undefined,
       onCloudFiles: () => undefined,
       onBulkEdit: () => undefined,
       onBulkUpload: () => undefined,
       onBulkDelete: () => undefined,
       onToggleSelect: () => undefined,
-      dragEnabled: false,
-      networkOnline: true,
-      offlineBusy: false,
-      canUseOfflinePackage: true,
-      canUseLocalHelper: true,
-      canInspectNativeProject: true,
-      onToggleOffline: () => undefined,
-      onRetryUpload: () => undefined,
     };
   }
 

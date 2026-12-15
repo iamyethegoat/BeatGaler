@@ -38,14 +38,10 @@ function createOperationsRuntime({ env = requiredEnv(), logger = console, now = 
     metrics.increment('http.response', { statusClass });
     if (Number(statusCode) >= 500) spike('api_error_spike', 5, 60_000);
     if (authRoute && [401, 403].includes(Number(statusCode))) spike('auth_failure_spike', 10, 60_000);
-    const upload = ['/transport/project/upload', '/projects/upload', '/beats/upload', '/cloud-files/upload'].includes(path);
-    if (!upload && Number(durationMs) >= 5000) spike('api_latency_spike', 3, 60_000);
+    if (Number(durationMs) >= 5000) spike('api_latency_spike', 3, 60_000);
     if (Number(statusCode) >= 500) {
-      if (path === '/transport/project/upload' || path === '/projects/upload') recordCondition('project_failure');
-      else if (path === '/beats/upload' || path === '/cloud-files/upload') recordCondition('master_upload_failure');
-      else if (path === '/transport/index/commit' || path === '/transport/index/publish') recordCondition('index_publish_failure');
-      else if (path === '/webhooks/polar') recordCondition('billing_webhook_failure');
-      else if (path === '/transport/status' || path.startsWith('/transport/session/')) recordCondition('direct_unavailable');
+      if (path === '/webhooks/polar') recordCondition('billing_webhook_failure');
+      else if (path === '/transport/status') recordCondition('direct_unavailable');
     }
     if (Number(statusCode) >= 500) emit('error', 'http.error', {
       statusCode: Number(statusCode), durationMs: Math.max(0, Math.floor(Number(durationMs) || 0)),

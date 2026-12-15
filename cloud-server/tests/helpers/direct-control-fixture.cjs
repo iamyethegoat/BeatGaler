@@ -1,26 +1,9 @@
 'use strict';
 
+// An independent Direct control instance over the files named by the test's environment (pool, state, masters).
 function createDirectFixture(options) {
-  const flag = process.env.BEATGALER_DIRECT_TRANSPORT;
-  process.env.BEATGALER_DIRECT_TRANSPORT = 'false';
-  let createDirectTransportControl;
-  try {
-    ({ createDirectTransportControl } = require('../../direct-transport-control'));
-  } finally {
-    if (flag === undefined) delete process.env.BEATGALER_DIRECT_TRANSPORT;
-    else process.env.BEATGALER_DIRECT_TRANSPORT = flag;
-  }
-
-  let sweep;
-  const control = createDirectTransportControl({
-    scheduleInterval(callback) {
-      sweep = callback;
-      return {};
-    },
-    scheduleTimeout: () => ({}),
-    ...options,
-  });
-  return { ...control, sweep };
+  const { createDirectTransportControl } = require('../../direct-transport-control');
+  return createDirectTransportControl(options);
 }
 
 module.exports = { createDirectFixture };

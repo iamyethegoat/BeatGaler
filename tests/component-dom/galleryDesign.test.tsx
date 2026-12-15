@@ -3,7 +3,7 @@ import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
-import { useTagFilters } from "../../src/features/tags/useTagFilters";
+import { useTagFilterState } from "../helpers/useTagFilterState";
 import { useTagColors, getTagColor } from "../../src/lib/tagColors";
 import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
 import type { Beat } from "../../src/types";
@@ -17,7 +17,7 @@ const beats = [
   {id:"c",name:"Day",bpm:"90",key:"Cm",tags:["Trap","Ambient"],rating:4},
 ] as Beat[];
 function Harness({ topPlan = false }: { topPlan?: boolean }) {
-  const tags = useTagFilters(); const colors = useTagColors();
+  const tags = useTagFilterState(); const colors = useTagColors();
   const [search,setSearch]=useState(""); const [sortBy,setSortBy]=useState<any>("manual"); const [sortOrder,setSortOrder]=useState<"asc"|"desc">("asc"); const [selectMode,setSelectMode]=useState(false);
   const filtered = selectFilteredAndSortedBeats(beats,search,tags.includedTags,tags.excludedTags,sortBy,"any");
   return <div className="bg-design"><GalleryChrome scope={{...tags, tagColors:colors, allTags:["Trap","drill","Ambient"], search,setSearch,sortBy,sortOrder,setSortBy:(sort,order)=>{setSortBy(sort);setSortOrder(order);},selectMode,

@@ -19,7 +19,6 @@
     "version:bump": "node scripts/version.mjs bump-patch",
     "test:regressions": "npm run test:regressions:v1",
     "test:security-boundary": "node scripts/regression-task-5.1-hardening.mjs",
-    "test:direct:data-plane": "node --test tests/direct-persistent-data-plane.test.mjs",
     "test:playback:transport-boundary": "node --test tests/playback-f/transport-boundary.test.mjs",
     "test:web:smoke": "wdio run wdio.web.conf.mjs",
     "check": "npm run test:fast && npm run build",
@@ -37,24 +36,20 @@
     "test:integration": "vitest run tests/integration --environment jsdom",
     "test:typecheck": "tsc --noEmit",
     "test:web": "npm run test:typecheck && npm run test:unit:ts && npm run test:component:dom && npm run test:integration && npm run test:node && npm run test:regressions:v1",
-    "test:node": "node --test tests/apply-dependency-patches.test.mjs tests/direct-persistent-data-plane.test.mjs tests/v1-deploy-preflight.test.mjs tests/v1-observability-preflight.test.mjs tests/v1-public-browser-guard.test.mjs tests/v1-public-canary.test.mjs tests/v1-temp-storage-check.test.mjs tests/playback-f/transport-boundary.test.mjs tests/web-platform-entry.test.mjs tests/metrics-ratchet.test.mjs tests/run-cloud-tests.test.mjs tests/vite-dev-proxy.test.mjs tests/e2e-web/phase2-task0-report.test.mjs tests/e2e-web/phase2-task1-attribution.test.mjs tests/e2e-web/stage1-auth-observer.test.mjs tests/e2e-web/stage1-download-integrity.test.mjs tests/e2e-web/stage1-health-validation.test.mjs tests/e2e-web/stage1-vite-watch.test.mjs tests/e2e-web/stage1-wdio-profile-isolation.test.mjs tests/playback-direct/report.test.mjs",
+    "test:node": "node --test tests/apply-dependency-patches.test.mjs tests/v1-deploy-preflight.test.mjs tests/v1-observability-preflight.test.mjs tests/v1-public-browser-guard.test.mjs tests/v1-public-canary.test.mjs tests/v1-temp-storage-check.test.mjs tests/playback-f/transport-boundary.test.mjs tests/web-platform-entry.test.mjs tests/metrics-ratchet.test.mjs tests/run-cloud-tests.test.mjs tests/vite-dev-proxy.test.mjs tests/e2e-web/phase2-task0-report.test.mjs tests/e2e-web/phase2-task1-attribution.test.mjs tests/e2e-web/stage1-auth-observer.test.mjs tests/e2e-web/stage1-download-integrity.test.mjs tests/e2e-web/stage1-health-validation.test.mjs tests/e2e-web/stage1-vite-watch.test.mjs tests/e2e-web/stage1-wdio-profile-isolation.test.mjs tests/playback-direct/report.test.mjs",
     "test:regressions:v1": "node scripts/run-regressions.mjs && node scripts/regression-task-5.1-hardening.mjs && node scripts/regression-http-containment.mjs && node scripts/regression-legacy-media-upload-disable.mjs",
     "test:cloud": "npm run test:unit:cloud && node scripts/catalog-check.cjs unit && node scripts/catalog-check.cjs faults",
     "test:cloud:integration": "node scripts/run-cloud-tests.mjs --integration"
   },
   "dependencies": {
     "@breezystack/lamejs": "1.2.7",
-    "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
     "@mtcute/web": "^0.31.0",
     "@polar-sh/checkout": "^0.6.0",
     "jszip": "3.10.1",
     "mediabunny": "1.66.5",
     "posthog-js": "^1.457.11",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-easy-crop": "^5.5.7"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",

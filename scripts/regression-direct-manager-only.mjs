@@ -90,9 +90,7 @@ const server = `${serverEntry}\n${serverCore}`;
 const master = read('cloud-server', 'master-storage.js');
 const control = read('cloud-server', 'direct-transport-control.js');
 const envExample = read('cloud-server', '.env.example');
-const docs = read('cloud-server', 'TELEGRAM-DIRECT-V5-BOTAPI.md');
 const packageJson = JSON.parse(read('cloud-server', 'package.json'));
-const assignmentRuntime = parse('direct-persistent-assignment-runtime.js', read('cloud-server', 'direct-persistent-assignment-runtime.js'));
 const assignmentStore = parse('direct-vault-assignment.js', read('cloud-server', 'direct-vault-assignment.js'));
 const externalWait = parse('postgres-external-wait.js', read('cloud-server', 'postgres-external-wait.js'));
 const controlAst = parse('direct-transport-control.js', control);
@@ -109,63 +107,42 @@ if (!serverEntry.includes('require("./server-core")')) fail('server.js no longer
 if (server.includes('new TelegramBot(') || server.includes('.startPolling(') || server.includes('bot.on("message"')) fail('001BeatGaler polling/command runtime returned.');
 if (/\bTELEGRAM_BOT_TOKEN\b|\bconst\s+BOT_TOKEN\b/.test(server)) fail('Cloud server still contains a permanent service/data-plane bot token variable.');
 if (!server.includes('001BeatGaler manager-only: no polling, no commands, no vault membership, no data plane')) fail('Manager-only invariant marker disappeared.');
-// The old-vault cleanup lives in the storage lifecycle (composed by server.js since corte U1).
+// Storage lifecycle composed by server.js (corte U1).
 const storageComposition = read('cloud-server', 'cloud-storage-composition.js');
 const storageLifecycle = read('cloud-server', 'user-storage-lifecycle.js');
 if (!serverEntry.includes('require("./cloud-storage-composition")')
-  || !storageComposition.includes("ensurePrivateUserStorageBotAbsent: input => ensurePrivateUserStorageBotAbsent(input)")
-  || !storageComposition.includes("require('./user-storage-lifecycle')")
-  || !/if \(cleanupManagerBot && managerBotUsername\) \{\s*try \{\s*await ensurePrivateUserStorageBotAbsent\(/.test(storageLifecycle)) fail('Old vault migration no longer removes 001BeatGaler.');
+  || !storageComposition.includes("require('./user-storage-lifecycle')")) fail('server.js no longer composes the storage lifecycle.');
 
 // MASTER owns only vault/control responsibilities.
 const createBlock = block(parse('master-storage.js', master), 'createPrivateUserStorageGroup').getText();
 if (!createBlock.includes('new Api.channels.CreateChannel')) fail('MASTER no longer creates vaults.');
 if (/InviteToChannel|EditAdmin/.test(createBlock)) fail('Vault creation adds/promotes a permanent bot again.');
-if (!master.includes('ensurePrivateUserStorageBotAbsent')) fail('MASTER cannot remove 001BeatGaler from old vaults.');
-// Since corte U1 the single storage lifecycle is composed in cloud-storage-composition.js (started by server.js). Its
-// post-provisioning index hook must be the local no-op stub: it returns null and calls/sends nothing.
 const masterAst = parse('master-storage.js', master);
-const compositionAst = parse('cloud-storage-composition.js', storageComposition);
 const lifecycleAst = parse('user-storage-lifecycle.js', storageLifecycle);
 requireCall(block(serverAst, 'start'), 'createCloudStorage');
-const indexStub = block(compositionAst, 'ensureEmptyIndexForStorage');
-if (indexStub.statements.length !== 1 || !ts.isReturnStatement(indexStub.statements[0])
-  || indexStub.statements[0].expression?.kind !== ts.SyntaxKind.NullKeyword) fail('New vault setup no longer suppresses MASTER index creation.');
-const lifecycleArgs = requireCall(block(compositionAst, 'createCloudStorage'), 'createUserStorageLifecycle').arguments[0];
-const indexHook = lifecycleArgs && ts.isObjectLiteralExpression(lifecycleArgs)
-  ? one(lifecycleArgs.properties.filter(property => property.name?.getText() === 'ensureEmptyIndexForStorage'), 'storage index hook') : null;
-if (!indexHook || !ts.isShorthandPropertyAssignment(indexHook)) fail('New vault setup no longer suppresses MASTER index creation.');
 // Neither MASTER vault creation nor the lifecycle's provisioning flight sends, uploads or pins any message (an INDEX).
 const indexWrite = /SendMessage|SendMedia|SendMultiMedia|UploadFile|UpdatePinnedMessage|sendMessage|sendDocument|sendFile|uploadFile|pinChatMessage|createIndex|writeIndex/;
 noLocalReachability(masterAst, block(masterAst, 'createPrivateUserStorageGroup'), indexWrite, 'MASTER may have regained the normal index path: vault creation');
-noLocalReachability(lifecycleAst, block(lifecycleAst, 'launch'), indexWrite, 'MASTER may have regained the normal index path: storage provisioning');
+noLocalReachability(lifecycleAst, block(lifecycleAst, 'provision'), indexWrite, 'MASTER may have regained the normal index path: storage provisioning');
 
-// Heartbeats/optional token rotation concern ephemeral leases, never ownership.
 if (!control.includes("getManagedBotToken")) fail('001BeatGaler no longer has its manager-only token role.');
-if (!envExample.includes('DIRECT_TOKEN_ROTATION_ENABLED=false')) fail('V5 test-mode no-revoke setting is missing from .env.example.');
 
-// PostgreSQL is the sole authority. First access is lazy; an existing assignment
-// returns before candidate selection even if the bot is unavailable/quarantined.
+// PostgreSQL is the sole authority. An existing assignment returns before candidate selection
+// even if the bot is unavailable/quarantined.
 const boot = block(serverAst, 'start');
-const configure = requireCall(boot, 'directPersistentAssignments.configure');
-if (compact(configure.arguments[0]) !== '{pool,externalWaitPool}') fail('Persistent assignment runtime must receive the PostgreSQL pool and the external wait pool.');
-const requiredStore = block(assignmentRuntime, 'requiredStore');
-if (!requiredStore.getText().includes('TRANSPORT_ASSIGNMENT_POSTGRES_REQUIRED') || !nodes(branch(requiredStore, '!assignmentStore').thenStatement, ts.isThrowStatement).length) fail('Missing PostgreSQL must fail closed.');
-const resolve = block(assignmentRuntime, 'resolveForVault');
-requireCall(resolve, 'requiredStore');
-requireCall(resolve, 'store.assignIfMissing');
-if (compact(requireCall(resolve, 'store.syncTransportBots').arguments[0]) !== 'publicPoolState(pool,state)') fail('PostgreSQL must receive only public bot state.');
-for (const [ast, name] of [[assignmentRuntime, 'publicPoolState'], [assignmentStore, 'normalizeTransportBot']]) {
-  const fields = nodes(block(ast, name), node => ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)).map(node => node.name.getText());
-  if (fields.sort().join(',') !== 'id,quarantined,rotationPending') fail(`${name} must whitelist public identity/state without transport secrets.`);
-}
+const fields = nodes(block(assignmentStore, 'normalizeTransportBot'), node => ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)).map(node => node.name.getText());
+if (fields.sort().join(',') !== 'id,quarantined,rotationPending') fail('normalizeTransportBot must whitelist public identity/state without transport secrets.');
 const assign = block(assignmentStore, 'assignIfMissing');
 const existing = branch(assign, 'current.transport_bot_id');
 requireCall(existing.thenStatement, 'assignmentFromRow');
 if (!ts.isReturnStatement(existing.thenStatement.statements?.at(-1))) fail('Existing ownership must return before selecting a candidate.');
 const candidate = one(nodes(assign, node => ts.isVariableDeclaration(node) && node.name.getText() === 'candidateResult'), 'persistent candidate query');
 before(existing, candidate, 'Existing ownership must win before candidate selection.');
-const assignText = querySql(assign, 'client');
+// The eligibility rule is one shared constant (also used by the lazy provisioning check): resolve it into the query text.
+const assignmentSource = read('cloud-server', 'direct-vault-assignment.js');
+const eligibleSql = withoutSqlComments(/const ELIGIBLE_BOT_SQL = `([^`]*)`;/.exec(assignmentSource)?.[1] ?? fail('The shared bot eligibility SQL is missing.'));
+const assignText = querySql(assign, 'client').replace('${ELIGIBLE_BOT_SQL}', eligibleSql);
+if (!querySql(assign, 'client').includes('${ELIGIBLE_BOT_SQL}')) fail('The first assignment must use the shared eligibility rule.');
 // E5 §3.2: both first-assignment takes are the two-integer key (3, 0) through lockAssignment(client), each one checked.
 for (const name of ['assignIfMissing', 'syncTransportBots']) {
   const take = requireCall(block(assignmentStore, name), 'lockAssignment');
@@ -207,15 +184,8 @@ for (const literal of nodes(externalWait, ts.isStringLiteralLike)) {
   if (/\bBEGIN\b|START\s+TRANSACTION|pg_advisory_xact_lock/i.test(literal.text)) fail('Membership network work must use a session advisory lock without an open SQL transaction.');
 }
 
-// Normal cleanup keeps membership. Walk local callees to catch indirect churn;
-// X1e retired the explicit decommission primitive (kick/unban) as dead code: it must not return unnoticed.
-const forbiddenCleanup = /master|Master|InviteToChannel|EditAdmin|GetParticipant|EditBanned|kickAndUnban|decommissionVaultMembership|\.getEntity|markMembership/;
-for (const name of ['cleanupLease', 'cleanupLeaseSingleflight', 'cleanupExpiredSessions']) {
-  noLocalReachability(controlAst, block(controlAst, name), forbiddenCleanup, `Ephemeral cleanup ${name}`);
-}
-const cleanup = block(controlAst, 'cleanupLease');
-requireCall(cleanup, 'deleteLease');
-if (/(?:decommissionVaultMembership|kickAndUnban)/.test(control)) fail('Membership removal (decommission/kick) returned to the Direct control module.');
+// Membership removal (kick/unban/decommission) is retired dead code: it must not return unnoticed.
+if (/(?:decommissionVaultMembership|kickAndUnban)/.test(control)) fail('Membership removal (decommission/kick) returned to the Direct control module.');
 const invite = block(controlAst, 'inviteAndPromote');
 for (const rpc of ['Api.channels.InviteToChannel', 'Api.channels.EditAdmin']) {
   one(nodes(invite, node => ts.isNewExpression(node) && node.expression.getText() === rpc), `exceptional provisioning ${rpc}`);
@@ -231,7 +201,6 @@ if (otherRight.initializer.kind !== ts.SyntaxKind.TrueKeyword) fail('Direct topi
 
 if (/sendMessage\s*\([^\n]*beatgaler_(transport|ready)|handshakeMarker|handshake_marker/.test(control)) fail('Control plane still creates visible Telegram handshake messages.');
 
-if (!docs.includes('single library index')) fail('Single-index invariant is missing from V5 Direct docs.');
 // T25 (b52649f): server-core ya no registra la biblioteca INDEX de MASTER ni las rutas de sesión/operación del transporte legacy
 // (antes se exigía que autenticaran; ahora no existen). Que nadie las vuelva a registrar.
 // La retirada completa se prueba en catalog-contract.test.cjs («T25»).
@@ -287,7 +256,7 @@ if (nodes(transform, node => ts.isSpreadAssignment(node) && node.expression.getT
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     verifyDirectArchitecture();
-    console.log('PASS Direct persistent guard: PostgreSQL ownership/lazy rollout, ephemeral cleanup, no decommission primitive, secret/temp-auth boundary and MASTER-only INDEX pin/delete rights.');
+    console.log('PASS Direct persistent guard: PostgreSQL ownership, no decommission primitive, secret/temp-auth boundary and MASTER-only INDEX pin/delete rights.');
   } catch (error) {
     console.error(`FAIL Direct persistent guard: ${error.message}`);
     process.exitCode = 1;

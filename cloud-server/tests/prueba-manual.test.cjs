@@ -56,11 +56,22 @@ test('se niega ante una URL de administración de PostgreSQL que no es loopback'
   assert.equal(r.created, false);
 });
 
+// El script solo admite --puerto entre 1024 y 65000; un puerto efímero del sistema puede pasar de 65000.
+async function listenInRange(server) {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 40_000);
+    const ok = await new Promise(resolve => {
+      server.once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => resolve(true));
+    });
+    if (ok) return port;
+  }
+}
+
 test('comprueba los puertos antes de crear nada', async t => {
   const busy = net.createServer();
-  await new Promise(resolve => busy.listen(0, '127.0.0.1', resolve));
+  const base = (await listenInRange(busy)) - 1;
   t.after(() => busy.close());
-  const base = busy.address().port - 1;
   const r = await run(t, {}, ['--puerto', String(base)]);
   assert.equal(r.code, 2, r.output);
   assert.match(r.output, new RegExp(`NEGADO: el puerto ${base + 1} está ocupado`));

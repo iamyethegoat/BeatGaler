@@ -2,19 +2,11 @@
 
 const assert = require('node:assert/strict');
 
-process.env.BEATGALER_DIRECT_TRANSPORT = 'false';
-
 const { createDirectFixture } = require('./helpers/direct-control-fixture.cjs');
-const { createCatalogTelegramTransport } = require('../catalog-telegram-transport');
 
 async function main() {
-  let inviteAndPromote;
-  createDirectFixture({
-    configureCatalogTelegramTransport(dependencies) {
-      ({ inviteAndPromote } = dependencies);
-      return createCatalogTelegramTransport(dependencies);
-    },
-  });
+  // The same primitive the catalog transport's ensureCatalogBotMembership receives.
+  const { inviteAndPromote } = createDirectFixture().managedBots;
   assert.equal(typeof inviteAndPromote, 'function', 'real Direct provisioning primitive must be testable');
 
   // Telegram can report USER_ALREADY_PARTICIPANT when repair races propagation

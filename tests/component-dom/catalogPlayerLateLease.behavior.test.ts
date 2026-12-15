@@ -12,7 +12,6 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 vi.mock("../../src/platform", () => ({
   platform: {
     media: { resolveUrl: (url: string) => url, releasePlayback: vi.fn() },
-    diagnostics: { audioEvent: vi.fn(async () => undefined) },
   },
 }));
 

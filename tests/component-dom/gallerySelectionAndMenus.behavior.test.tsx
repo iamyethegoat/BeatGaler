@@ -15,8 +15,6 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import type { Beat } from "../../src/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-class FakeIO { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
-(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = FakeIO;
 
 const IDS = Array.from({ length: 12 }, (_, i) => `g${i}`);
 const beatOf = (id: string) => ({ id, name: `Beat ${id}`, bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 }) as unknown as Beat;
@@ -35,9 +33,9 @@ type Harness = ReturnType<typeof harness>;
 function Cards({ h, selectMode = true, onDetail = noop }: { h: Harness; selectMode?: boolean; onDetail?: (beat: Beat) => void }) {
   const snapshot = useSyncExternalStore(h.store.subscribe, h.store.getSnapshot);
   return <>{IDS.map((id) => (
-    <CatalogBeatCard key={id} beat={beatOf(id)} playbackInteractive tagFrequency={new Map()} showIncompleteWarnings={false} playing={false}
-      selected={h.store.isSelected(id)} selectedCount={snapshot.selection.count} selectMode={selectMode} networkOnline
-      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onWarm={noop} onDetail={onDetail} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
+    <CatalogBeatCard key={id} beat={beatOf(id)} playbackInteractive playing={false}
+      selected={h.store.isSelected(id)} selectedCount={snapshot.selection.count} selectMode={selectMode}
+      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={onDetail} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
       onToggleSelect={(beat, event) => h.selection.toggleSelection(beat, event.shiftKey)} />
   ))}</>;
 }
@@ -51,7 +49,8 @@ const click = (node: Element, init: MouseEventInit = {}) => node.dispatchEvent(n
 /** Lets every queued selection request finish. */
 const settle = () => act(async () => { for (let i = 0; i < 80; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-describe("selection by click", () => {
+// Each settle() is 80 timer turns: ~1.3 s on Windows (15.6 ms timer tick), so under a loaded full run 5 s is not enough.
+describe("selection by click", { timeout: 20_000 }, () => {
   it("selects every card clicked in quick succession, at once on screen and then on the server", async () => {
     const h = harness();
     await act(async () => root.render(<Cards h={h} />));

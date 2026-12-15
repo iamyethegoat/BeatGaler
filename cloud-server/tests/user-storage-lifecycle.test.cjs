@@ -11,7 +11,7 @@ const vm = require("node:vm");
 const { setImmediate: turn } = require("node:timers/promises");
 const { withMasterDeadline } = require("../master-storage-transport");
 const { createSessionAuthority } = require("../session-authority");
-const { createUserStorageLifecycle, isDefinitiveMissingStorageError } = require("../user-storage-lifecycle");
+const { createUserStorageLifecycle } = require("../user-storage-lifecycle");
 const { createMemorySessionPort } = require("./helpers/session-fixtures.cjs");
 
 const UNAVAILABLE = { code: "SESSION_AUTHORITY_UNAVAILABLE", message: "SESSION_AUTHORITY_UNAVAILABLE" };
@@ -20,14 +20,14 @@ const user = { id: "usr_one", username: "one" };
 const stored = { telegram_chat_id: "-1001234567890", title: "Vault", created_at: new Date(7) };
 const down = async () => { throw Object.assign(new Error(UNAVAILABLE.message), { code: UNAVAILABLE.code }); };
 
-function harness({ callbackMs = 1000, limit = 450, retry = { windowMs: 40, delayMs: 2 }, userExists, withoutFlush = false, ...overrides } = {}) {
+function harness({ callbackMs = 1000, limit = 450, retry = { windowMs: 40, delayMs: 2 }, userExists, ...overrides } = {}) {
   const port = createMemorySessionPort({ userExists });
   const events = [];
   const groups = new Map();
   const warnings = [];
   // `send` replaces the response of CreateChannel, which Telegram can have applied or not.
   const telegram = { sends: 0, clients: 0, maxClients: 0, send: null, searchHold: null };
-  for (const name of ["readVault", "flush", "begin", "assign", "cancel"]) port.before[name] = async () => { events.push(name); };
+  for (const name of ["readVault", "begin", "assign", "cancel"]) port.before[name] = async () => { events.push(name); };
 
   async function createPrivateUserStorageGroup({ username, accountId, beforeSend }) {
     telegram.clients += 1;
@@ -62,14 +62,9 @@ function harness({ callbackMs = 1000, limit = 450, retry = { windowMs: 40, delay
       return Number(value);
     },
     createPrivateUserStorageGroup,
-    verifyPrivateUserStorageGroup: async ({ botApiChatId }) => { events.push(`verify:${botApiChatId}`); },
-    ensurePrivateUserStorageBotAbsent: async ({ botApiChatId, botUsername }) => { events.push(`cleanup:${botApiChatId}:${botUsername}`); },
     masterStorageReady: () => true,
-    managerBotUsername: "001BeatGaler",
     storageGroupLimit: limit,
-    // `withoutFlush`: the PostgreSQL port of E5 (identity-vaults) has no legacy queue and no flush.
-    vaults: withoutFlush ? (({ flush: _flush, ...rest }) => rest)(createSessionAuthority(port).vaults) : createSessionAuthority(port).vaults,
-    ensureEmptyIndexForStorage: async () => null,
+    vaults: createSessionAuthority(port).vaults,
     now: () => clock++,
     ...(retry && { retry }),
     logger: { warn: (...args) => warnings.push(args) },
@@ -134,11 +129,11 @@ test("an existing vault ends here: no legacy wait, no MASTER and no write", asyn
   const other = harness();
   assert.equal((await other.ensure({}, { ...user, storageChatId: "-1007" })).telegram_chat_id, "-1009000000001");
   assert.equal(other.port.vaultRows.get(user.id).telegram_chat_id, "-1009000000001");
-  assert.deepEqual(Object.keys(box.lifecycle).sort(), ["ensureAssigned", "verifyForRecovery"], "nothing replaces a vault");
+  assert.deepEqual(Object.keys(box.lifecycle).sort(), ["ensureAssigned"], "nothing replaces a vault");
 });
 
 test("a PostgreSQL failure never means «no vault»: MASTER is not contacted", async () => {
-  for (const [name, events] of [["readVault", ["readVault"]], ["flush", ["readVault", "flush"]]]) {
+  for (const [name, events] of [["readVault", ["readVault"]]]) {
     const box = harness();
     failing(box, name, 1);
     await assert.rejects(box.ensure(), UNAVAILABLE);
@@ -156,7 +151,7 @@ test("adopting a group needs no check, attempt or capacity, and carries no attem
   box.groups.set(user.id, { botApiChatId: -1008, title: "Found" });
   const vault = await succeeds(box.ensure({ beforeCreate: async () => assert.fail("there is nothing to create") }));
   assert.deepEqual(vault, { telegram_chat_id: "-1008", title: "Found", created_at: new Date(1000) });
-  assert.deepEqual(box.events, ["readVault", "flush", "search", "assign"]);
+  assert.deepEqual(box.events, ["readVault", "search", "assign"]);
   assert.deepEqual(box.inputs("assign"), [{ userId: user.id, chatId: "-1008", title: "Found", createdAt: 1000 }]);
   assert.equal("attemptId" in box.inputs("assign")[0], false);
 
@@ -175,7 +170,7 @@ test("creating: legacy wait → empty search → check → begin → one send �
   // E5 §4.3: the caller's closed admission reaches begin unchanged.
   const admission = { kind: "account", proof: { sessionHash: "c".repeat(64) } };
   const vault = await succeeds(box.ensure({ admission, beforeCreate: async () => { box.events.push("check"); } }));
-  assert.deepEqual(box.events, ["readVault", "flush", "search", "check", "begin", "send", "assign"]);
+  assert.deepEqual(box.events, ["readVault", "search", "check", "begin", "send", "assign"]);
   const [begin] = box.inputs("begin");
   assert.match(begin.attemptId, UUID);
   assert.deepEqual(begin, { userId: user.id, attemptId: begin.attemptId, limit: 450, admission });
@@ -195,7 +190,7 @@ test("only `create` sends: the other decisions stop it, and a pending attempt al
   const record = assigned.port.before.begin;
   assigned.port.before.begin = async input => { assigned.port.vaultRows.set(user.id, stored); await record(input); };
   assert.equal(await succeeds(assigned.ensure()), stored);
-  assert.deepEqual(assigned.events, ["readVault", "flush", "search", "begin", "sealed", "readVault"]);
+  assert.deepEqual(assigned.events, ["readVault", "search", "begin", "sealed", "readVault"]);
 
   const pending = harness();
   pending.port.attempts.set(user.id, { attempt_id: "another", created_chat_id: null });
@@ -439,10 +434,9 @@ test("P2: a check that throws at once leaves no rejection unhandled if the signa
     const abort = new AbortController();
     const unused = async () => null;
     const lifecycle = create({
-      validateStoredChatId: Number, masterStorageReady: () => true, storageGroupLimit: 1, ensureEmptyIndexForStorage: unused,
-      verifyPrivateUserStorageGroup: unused, ensurePrivateUserStorageBotAbsent: unused,
+      validateStoredChatId: Number, masterStorageReady: () => true, storageGroupLimit: 1,
       createPrivateUserStorageGroup: ({ beforeSend }) => beforeSend({ signal: abort.signal }),
-      vaults: { read: unused, flush: unused, begin: unused, assign: unused, cancel: unused },
+      vaults: { read: unused, begin: unused, assign: unused, cancel: unused },
     });
     const error = await lifecycle.ensureAssigned({ id: "usr_one" }, { beforeCreate() { throw new Error("at once"); } }).catch(value => value);
     abort.abort(new Error("late abort"));
@@ -805,7 +799,6 @@ test("confirmed results and PostgreSQL or Telegram failures are shared, and nobo
   // The same error object can refuse one flight and fail the next one.
   for (const [stage, prepare, matches] of [
     ["success", () => {}, null],
-    ["flush", box => failing(box, "flush", 1), error => error.code === UNAVAILABLE.code],
     ["search", box => { box.telegram.searchHold = async () => { throw reused; }; }, error => error === reused],
     ["begin", box => losing(box, "begin"), error => error.code === UNAVAILABLE.code],
     ["full", box => { for (let i = 1; i <= 450; i++) box.port.vaultRows.set(`usr_${i}`, { ...stored, telegram_chat_id: `-100${i}` }); },
@@ -826,9 +819,9 @@ test("confirmed results and PostgreSQL or Telegram failures are shared, and nobo
         if (!matches) assert.equal(result.value, box.port.vaultRows.get(user.id));
         else assert.ok(result.reason === results[0].reason && matches(result.reason), `${stage}: ${result.reason}`);
       }
-      assert.equal(box.events.filter(name => name === "search").length, stage === "flush" ? 0 : 1, stage);
+      assert.equal(box.events.filter(name => name === "search").length, 1, stage);
       assert.equal(box.telegram.sends, ["success", "send", "assign"].includes(stage) ? 1 : 0, stage);
-      assert.deepEqual(checks, order[0] && !["flush", "search"].includes(stage) ? [order[0]] : [], stage);
+      assert.deepEqual(checks, order[0] && stage !== "search" ? [order[0]] : [], stage);
     }
   }
 });
@@ -858,34 +851,14 @@ test("the limit, the dependencies and the whole authority are validated at start
   for (const limit of [NaN, 1.5, 0, "450"]) assert.throws(() => harness({ limit }), /positive safe integer/);
   assert.throws(() => harness({ createPrivateUserStorageGroup: null }), /createPrivateUserStorageGroup must be a function/);
   const { vaults } = createSessionAuthority(createMemorySessionPort());
-  // E5: the four operations of the PostgreSQL port are required; `flush` (legacy only) is optional (see the E5 test).
+  // E5: the four operations of the PostgreSQL port are required.
   for (const name of ["read", "begin", "assign", "cancel"]) {
     assert.throws(() => harness({ vaults: { ...vaults, [name]: undefined } }), new RegExp(`vaults.${name} must be a function`));
   }
 });
 
-test("recovery classification never changes a vault", async () => {
-  assert.equal(isDefinitiveMissingStorageError(new Error("CHANNEL_INVALID")), true);
-  assert.equal(isDefinitiveMissingStorageError(new Error("ETIMEDOUT")), false);
-  for (const [failure, status, definitive] of [
-    [Object.assign(new Error("x"), { errorMessage: "CHANNEL_PRIVATE" }), "missing", true],
-    [new Error("ETIMEDOUT"), "unavailable", false],
-    [null, "healthy", false],
-  ]) {
-    const box = harness({ ...(failure && { verifyPrivateUserStorageGroup: async () => { throw failure; } }) });
-    const result = await box.lifecycle.verifyForRecovery({ username: "one", vault: stored });
-    assert.deepEqual([result.status, result.definitive, result.account], [status, definitive, stored]);
-    assert.deepEqual(box.events, failure ? [] : ["verify:-1001234567890", "cleanup:-1001234567890:001BeatGaler"]);
-    assert.deepEqual(box.port.calls, []);
-  }
-  assert.deepEqual(await harness().lifecycle.verifyForRecovery({ username: "one", vault: null }),
-    { status: "unprovisioned", definitive: false });
-});
-
-test("E5: the PostgreSQL vault port (read/begin/assign/cancel, no flush) is accepted and creates without flushing", async () => {
-  const box = harness({ withoutFlush: true });
+test("E5: the PostgreSQL vault port (read/begin/assign/cancel) creates a vault with its admission", async () => {
+  const box = harness();
   await succeeds(box.ensure({ admission: { kind: "account", proof: { sessionHash: "c".repeat(64) } } }));
   assert.deepEqual(box.events, ["readVault", "search", "begin", "send", "assign"]);
-  const typed = harness({ vaults: { ...createSessionAuthority(createMemorySessionPort()).vaults, flush: "no" } });
-  await assert.rejects(typed.ensure(), /vaults\.flush must be a function/);
 });

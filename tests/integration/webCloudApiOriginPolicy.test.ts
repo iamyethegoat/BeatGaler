@@ -24,13 +24,11 @@ describe("Web Cloud API origin policy", () => {
 
   it("migrates a stale loopback choice and sends Web auth through the same-origin proxy", async () => {
     const requestedUrls: string[] = [];
-    const syncSession = vi.fn(async () => undefined);
 
     vi.doMock("../../src/platform", () => ({
       platform: {
         kind: "web",
         account: { getInstallationId: vi.fn(async () => "web-origin-policy-test") },
-        cloudAuth: { syncSession },
         external: { openUrl: vi.fn(async () => undefined) },
       },
     }));
@@ -67,12 +65,11 @@ describe("Web Cloud API origin policy", () => {
     expect(window.localStorage.getItem(API_KEY)).toBe(expectedBase);
     expect(requestedUrls).toEqual([`${expectedBase}/auth/login`]);
     expect(requestedUrls.some(url => url.startsWith(STALE_LOOPBACK_API))).toBe(false);
-    expect(syncSession).toHaveBeenCalledWith(null, expectedBase);
   });
 
   it("web resolver fails closed to the same-origin proxy: a remembered remote choice is dropped and nothing is probed", async () => {
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 500 }));
-    vi.doMock("../../src/platform", () => ({ platform: { kind: "web", external: {}, account: {}, cloudAuth: {} } }));
+    vi.doMock("../../src/platform", () => ({ platform: { kind: "web", external: {}, account: {} } }));
     window.fetch = fetchSpy as unknown as typeof window.fetch;
     window.localStorage.setItem(API_KEY, "https://desktop-7l93a0j.tailabe8ff.ts.net");
     const session = await import("../../src/features/auth/webSession");

@@ -9,8 +9,6 @@ function getRuntimeEnv() {
 const serverEnv = {
   billingProviderEnvironment: () => process.env.BILLING_PROVIDER_ENVIRONMENT || 'unconfigured',
   isProduction: () => String(process.env.NODE_ENV || '') === 'production',
-  pendingSignupEnabled: () => String(process.env.BEATGALER_PENDING_SIGNUP_ENABLED || '') === '1',
-  signupActivationStaleMs: () => Number(process.env.BEATGALER_SIGNUP_ACTIVATION_STALE_MS || 5 * 60_000),
 };
 
 // Direct retains its existing parsers and decides when to read each value.
@@ -19,13 +17,8 @@ const directEnv = {
   transportPoolState: () => process.env.TRANSPORT_POOL_STATE,
   mastersFile: () => process.env.MASTERS_FILE,
   vaultRegistryFile: () => process.env.VAULT_REGISTRY_FILE,
-  masterVaultSoftLimit: () => process.env.MASTER_VAULT_SOFT_LIMIT,
-  masterGroupLimit: () => process.env.BEATGALER_MASTER_GROUP_LIMIT,
   heartbeatIntervalMs: () => process.env.DIRECT_HEARTBEAT_INTERVAL_MS,
   heartbeatTimeoutMs: () => process.env.DIRECT_HEARTBEAT_TIMEOUT_MS,
-  tokenRotationEnabled: () => process.env.DIRECT_TOKEN_ROTATION_ENABLED,
-  dataOperationTtlMs: () => process.env.DIRECT_DATA_OPERATION_TTL_MS,
-  indexOperationLivenessTimeoutMs: () => process.env.DIRECT_INDEX_OPERATION_LIVENESS_TIMEOUT_MS,
   managedTokenFetchRetryAttempts: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_ATTEMPTS,
   managedTokenFetchRetryBaseMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_BASE_MS,
   managedTokenFetchRetryMaxMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_MAX_MS,
@@ -33,8 +26,6 @@ const directEnv = {
   diagnosticsDir: () => process.env.DIRECT_DIAGNOSTICS_DIR,
   transportEnabled: () => process.env.BEATGALER_DIRECT_TRANSPORT,
   poolStateRenameAttempts: () => process.env.POOL_STATE_RENAME_ATTEMPTS,
-  poolLockWaitMs: () => process.env.POOL_LOCK_WAIT_MS,
-  resolverChatId: () => process.env.DIRECT_BOTAPI_RESOLVER_CHAT_ID,
   credentialByName: (name) => process.env[name],
 };
 

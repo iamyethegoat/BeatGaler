@@ -6,7 +6,7 @@
 // Ningún comando vacía una biblioteca nativa ni borra filas legacy, medios o INDEX: reset las deja inertes (§4.2 "Qué no hace").
 const crypto = require('crypto');
 const fs = require('fs');
-const { canonicalJson, RESET_LIBRARY_SQL } = require('./authority');
+const { canonicalJson, sha256Hex, RESET_LIBRARY_SQL } = require('./authority');
 const { deterministicId } = require('../legacy-import-executor');
 
 const VERSION = 'T17-N (NATIVO r2.1)';
@@ -72,7 +72,6 @@ class NativeCliError extends Error {
 }
 const usage = (message, detail = {}) => new NativeCliError('USAGE', 'USAGE', message, detail);
 const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
-const sha256Hex = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 const CHAT_RE = /^-?[0-9]{1,20}$/;
 const ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -619,7 +618,7 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
       const botRows = (await client.query('SELECT id, quarantined, rotation_pending FROM transport_bots WHERE id = ANY($1::text[])', [missing])).rows;
       for (const bot of missing) {
         const row = botRows.find((b) => String(b.id) === bot);
-        if (!row) throw stop('STOP-ENV', 'TRANSPORT_BOT_UNKNOWN', `transport bot ${bot} is not registered (the Cloud registers transport-bots.json at startup)`, { bot });
+        if (!row) throw stop('STOP-ENV', 'TRANSPORT_BOT_UNKNOWN', `transport bot ${bot} is not registered in transport_bots (an operator registers it there; the Cloud does not at startup)`, { bot });
         if (row.quarantined === true || row.rotation_pending === true) throw stop('STOP-ENV', 'TRANSPORT_BOT_NOT_READY', `transport bot ${bot} is quarantined or has a rotation pending`, { bot });
       }
       const privileges = (await client.query(`SELECT has_table_privilege(current_user, 'catalog_native_activation', 'UPDATE') AS can_update,

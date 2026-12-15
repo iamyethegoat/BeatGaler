@@ -1,21 +1,4 @@
 import type { AppSettings, Beat } from "../types";
-import type { PlatformCapabilities, PlatformKind } from "./capabilities";
-
-export type PlatformUnlisten = () => void;
-export type PlatformEventHandler<T> = (payload: T) => void;
-
-export interface PlatformLibraryPort {
-  load(): Promise<Beat[]>;
-  restoreAuthoritative(): Promise<void>;
-  commitSnapshot(beats: Beat[]): Promise<PlatformLibrarySyncResult>;
-}
-
-export interface PlatformLibrarySyncResult {
-  telegram_file_id: string;
-  telegram_message_id: number;
-  updated: boolean;
-  beat_count: number;
-}
 
 export interface PlatformPreferencesPort {
   load(): Promise<AppSettings>;
@@ -30,37 +13,11 @@ export interface PlatformTrashItem {
   is_cloud: boolean;
 }
 
-export interface PlatformPresetTrashItem {
-  id: string;
-  preset_name: string;
-  trashed_at: number;
-}
-
 export interface PlatformTrashPort {
   moveBeats(ids: string[]): Promise<string[]>;
   listBeats(): Promise<PlatformTrashItem[]>;
   restoreBeat(id: string): Promise<Beat>;
   purgeBeats(): Promise<number>;
-  listPresets(): Promise<PlatformPresetTrashItem[]>;
-  restorePreset(id: string): Promise<void>;
-  purgePresets(): Promise<number>;
-}
-
-export interface PlatformPlaybackCacheStatus {
-  used_bytes: number;
-  limit_mb: number;
-}
-
-export interface PlatformPlaybackCachePort {
-  status(): Promise<PlatformPlaybackCacheStatus>;
-  setLimitMb(limitMb: number): Promise<PlatformPlaybackCacheStatus>;
-  clear(): Promise<PlatformPlaybackCacheStatus>;
-}
-
-export interface PlatformSystemPort {
-  getLogDirectory(): Promise<string>;
-  getTemplatesDirectory(): Promise<string>;
-  revealPath(path: string): Promise<void>;
 }
 
 export interface PlatformMediaPort {
@@ -70,16 +27,8 @@ export interface PlatformMediaPort {
   releasePlayback(beatId: string | null): void;
 }
 
-export interface PlatformEventPort {
-  listen<T>(event: string, handler: PlatformEventHandler<T>): Promise<PlatformUnlisten>;
-}
-
 export interface PlatformExternalPort {
   openUrl(url: string): Promise<void>;
-}
-
-export interface PlatformCloudAuthPort {
-  syncSession(token: string | null, cloudApiBase: string): Promise<void>;
 }
 
 export interface PlatformCloudUploadProgress {
@@ -96,24 +45,6 @@ export interface PlatformCloudDataPort {
   disconnect(): Promise<void>;
 }
 
-export type PlatformDownloadKind = "MP3" | "WAV" | "ARTWORK" | "PROJECT" | "ALL";
-
-export interface PlatformDownloadProgress {
-  downloadedBytes: number;
-  totalBytes: number;
-  currentKind: Exclude<PlatformDownloadKind, "ALL">;
-}
-
-export interface PlatformDownloadTask {
-  id: string;
-  completed: Promise<{ cancelled: boolean }>;
-  cancel(): void;
-}
-
-export interface PlatformDownloadsPort {
-  start(beat: Beat, kind: PlatformDownloadKind, onProgress?: (progress: PlatformDownloadProgress) => void): PlatformDownloadTask;
-}
-
 export type PlatformBeatEditSlotKind = "MASTER" | "WAV" | "PROJECT";
 export type PlatformBeatEditFiles = Partial<Record<PlatformBeatEditSlotKind, File>>;
 
@@ -124,11 +55,6 @@ export interface PlatformBeatEditorPort {
 
 export interface PlatformAccountPort {
   getInstallationId(): Promise<string>;
-}
-
-export interface PlatformDiagnosticsPort {
-  reviewPerformance(message: string): void;
-  audioEvent(event: string, beatId: string | null, beatName: string | null, detail: string): Promise<void>;
 }
 
 export interface PlatformImportCandidate {
@@ -149,21 +75,13 @@ export interface PlatformImportPort {
 }
 
 export interface PlatformAdapter {
-  kind: PlatformKind;
-  capabilities: Readonly<PlatformCapabilities>;
-  library: PlatformLibraryPort;
+  kind: "web";
   preferences: PlatformPreferencesPort;
   trash: PlatformTrashPort;
-  playbackCache: PlatformPlaybackCachePort;
-  system: PlatformSystemPort;
   media: PlatformMediaPort;
-  events: PlatformEventPort;
   external: PlatformExternalPort;
   account: PlatformAccountPort;
   cloudData: PlatformCloudDataPort;
-  downloads: PlatformDownloadsPort;
   editor: PlatformBeatEditorPort;
-  cloudAuth: PlatformCloudAuthPort;
-  diagnostics: PlatformDiagnosticsPort;
   importer: PlatformImportPort;
 }

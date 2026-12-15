@@ -15,7 +15,7 @@ BR=$(git rev-parse --abbrev-ref HEAD)
 OUT="tmp/aws-deploy/$ID"; rm -rf "$OUT"; mkdir -p "$OUT"
 
 echo "== build Web $ID"
-VITE_CATALOG_API_ENABLED=true npm run -s build:web
+npm run -s build:web
 # The Publisher exists only in a build that names its Google client: without it "Upload to YouTube" would vanish in silence.
 grep -rqE '[0-9a-z-]+.apps.googleusercontent.com' dist/assets || { echo "STOP: the Web build has no Google client (VITE_YOUTUBE_OAUTH_CLIENT_ID)" >&2; exit 4; }
 mkdir -p dist/.well-known; echo "$SHA" > dist/.well-known/source-sha.txt

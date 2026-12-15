@@ -7,14 +7,14 @@ import "./settings-panel.css";
 import { Button, GlassObject, Icon, List, Overlay, Row, Segmented, Switch } from "../design-system/components";
 import type { IconName } from "../design-system/components";
 import { platform } from "../platform";
-import type { PlatformPresetTrashItem as TemplateTrashItem, PlatformTrashItem as TrashItem } from "../platform/contracts";
+import type { PlatformTrashItem as TrashItem } from "../platform/contracts";
 import type { CatalogLocalCaches } from "../features/library/catalog/catalogLocalCaches";
 import type { PlansEntry } from "../features/billing/checkout";
 import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
 import { useAppTheme } from "./appTheme";
 import { AccountPane, useAccountSettings } from "./SettingsAccount";
-import { FormStatus, Pane, PaneLabel } from "./settingsParts";
+import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
   currentFolder: string | null;
@@ -71,31 +71,15 @@ export default function SettingsPanel(props: Props) {
   const [trashError, setTrashError] = useState<string | null>(null);
   const [trashMessage, setTrashMessage] = useState<string | null>(null);
   const [purging, setPurging] = useState(false);
-  const [presetTrashItems, setPresetTrashItems] = useState<TemplateTrashItem[]>([]);
-  const [loadingPresetTrash, setLoadingPresetTrash] = useState(true);
-  const [restoringPresetId, setRestoringPresetId] = useState<string | null>(null);
-  const [purgingPresets, setPurgingPresets] = useState(false);
   const [cache, setCache] = useState<"clearing" | "cleared" | null>(null);
-  const sections = SECTIONS.filter(([id]) => id !== "trash" || platform.capabilities.trashLifecycle);
 
   useEffect(() => {
     let mounted = true;
     void plans.refreshCurrent();
     void plans.refreshCatalog();
     void plans.refreshPortal();
-    if (platform.capabilities.trashLifecycle) {
-      (props.trashSource ?? platform.trash).listBeats().then(items => { if (mounted) setTrashItems(items); })
-        .catch(console.error).finally(() => { if (mounted) setLoadingTrash(false); });
-      if (platform.capabilities.localHelper) {
-        platform.trash.listPresets().then(items => { if (mounted) setPresetTrashItems(items); })
-          .catch(console.error).finally(() => { if (mounted) setLoadingPresetTrash(false); });
-      } else {
-        setLoadingPresetTrash(false);
-      }
-    } else {
-      setLoadingTrash(false);
-      setLoadingPresetTrash(false);
-    }
+    (props.trashSource ?? platform.trash).listBeats().then(items => { if (mounted) setTrashItems(items); })
+      .catch(console.error).finally(() => { if (mounted) setLoadingTrash(false); });
     return () => { mounted = false; };
   }, []);
 
@@ -175,14 +159,6 @@ export default function SettingsPanel(props: Props) {
       }
     })();
   };
-  const emptyPresetTrash = async () => {
-    if (!presetTrashItems.length || !confirm(`Delete ${presetTrashItems.length} preset(s) permanently? This can't be undone.`)) return;
-    setPurgingPresets(true); try { await platform.trash.purgePresets(); setPresetTrashItems([]); } finally { setPurgingPresets(false); }
-  };
-  const restorePreset = async (id: string) => {
-    setRestoringPresetId(id);
-    try { await platform.trash.restorePreset(id); setPresetTrashItems(items => items.filter(item => item.id !== id)); } finally { setRestoringPresetId(null); }
-  };
 
   const reason = PLANS_REASON[plansEntry.source];
 
@@ -193,7 +169,7 @@ export default function SettingsPanel(props: Props) {
           <div className="bgst-settings" data-settings={active}>
             <nav aria-label="Settings">
               <h3 id="bgst-settings-title">Settings</h3>
-              {sections.map(([id, label, icon]) => <button type="button" key={id} aria-current={active === id ? "true" : undefined} onClick={() => setActive(id)}><Icon name={icon} />{label}</button>)}
+              {SECTIONS.map(([id, label, icon]) => <button type="button" key={id} aria-current={active === id ? "true" : undefined} onClick={() => setActive(id)}><Icon name={icon} />{label}</button>)}
               {/* Los textos legales viven solo en /privacy y /terms; se abren aparte para no cerrar la Gallery ni cortar la reproducción. */}
               <p>
                 {([["/privacy", "Privacy Policy"], ["/terms", "Terms of Service"]] as const).map(([href, label]) => <a key={href} href={href} target="_blank" rel="noreferrer">{label}</a>)}
@@ -225,7 +201,7 @@ export default function SettingsPanel(props: Props) {
               </List>
             </Pane>}
 
-            {active === "trash" && platform.capabilities.trashLifecycle && <Pane title="Trash"
+            {active === "trash" && <Pane title="Trash"
               action={trashItems.length > 0 && <Button size={36} variant="danger" disabled={purging || !props.networkOnline} title={!props.networkOnline ? "Internet connection required" : undefined} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty Trash"}</Button>}>
               <List>
                 {trashItems.map(item => <div key={item.id} data-trash-item-id={item.id} data-trash-beat-name={item.beat_name || "Untitled beat"}>
@@ -236,16 +212,6 @@ export default function SettingsPanel(props: Props) {
               </List>
               {trashMessage && <FormStatus message={trashMessage} />}
               <FormStatus error={trashError} />
-              {/* Presets live on the local helper; a platform without it (the Web) has none. */}
-              {platform.capabilities.localHelper && <>
-                <PaneLabel>Presets</PaneLabel>
-                <List>
-                  {presetTrashItems.map(item => <Row key={item.id} title={item.preset_name} note={deletedWhen(item.trashed_at)}
-                    end={<Button size={36} disabled={restoringPresetId === item.id} onClick={() => void restorePreset(item.id)}>Restore</Button>} />)}
-                  {presetTrashItems.length === 0 && <Row hover={false} title={loadingPresetTrash ? "Loading…" : "Preset trash is empty"} />}
-                </List>
-                {presetTrashItems.length > 0 && <div className="bgst-actions"><Button size={36} variant="danger" disabled={purgingPresets} onClick={() => void emptyPresetTrash()}>{purgingPresets ? "Emptying…" : "Empty preset trash"}</Button></div>}
-              </>}
             </Pane>}
           </div>
         </GlassObject>

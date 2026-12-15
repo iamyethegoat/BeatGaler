@@ -13,7 +13,6 @@ vi.mock("../../src/platform", () => ({
   platform: {
     kind: "web",
     account: { getInstallationId: async () => "test-web-installation" },
-    cloudAuth: { syncSession: vi.fn(async () => {}) },
   },
 }));
 

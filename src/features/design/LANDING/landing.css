@@ -19,22 +19,12 @@
 .lab-button__content { display:inline-flex; align-items:center; justify-content:center; min-width:0; gap:var(--btn-gap); }
 .lab-button__label { overflow-wrap:break-word; }
 .lab-button__icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:1.2em; height:1.2em; font-size:1.2em; line-height:1; }
-.lab-button--md { --btn-height:var(--lab-button-md-height); --btn-font:var(--lab-button-md-font); --btn-pad:var(--lab-button-md-pad); --btn-gap:var(--lab-button-md-gap); }
-.lab-button--lg { --btn-height:var(--lab-button-lg-height); --btn-font:var(--lab-button-lg-font); --btn-pad:var(--lab-button-lg-pad); --btn-gap:var(--lab-button-lg-gap); }
 .lab-button--hero { --btn-height:var(--lab-button-hero-height); --btn-font:var(--lab-button-hero-font); --btn-pad:var(--lab-button-hero-pad); --btn-gap:var(--lab-button-hero-gap); font-weight:700; }
 .lab-button--pill { border-radius:var(--lab-radius-pill); }
 .lab-button--primary { background:var(--lab-primary); border-color:var(--lab-primary); color:var(--lab-on-primary); }
-.lab-button--secondary { background:var(--lab-raised); border-color:var(--lab-border); }
-.lab-button--ghost { background:transparent; color:var(--lab-secondary); }
-.lab-button--danger { background:var(--lab-error-bg); color:var(--lab-error-text); border-color:var(--lab-error-border); }
 .lab-button--primary:hover:not(:disabled) { background:var(--lab-primary-hover); border-color:var(--lab-primary-hover); }
-.lab-button--secondary:hover:not(:disabled),.lab-button--ghost:hover:not(:disabled) { background:var(--lab-hover); }
-.lab-button--danger:hover:not(:disabled) { background:#3a1717; }
 .lab-button:active:not(:disabled) { transform:scale(.985); }
 .lab-button:disabled { opacity:.5; }
-.lab-button--loading .lab-button__content { opacity:0; }
-.lab-spinner { position:absolute; left:50%; top:50%; margin:-7px 0 0 -7px; height:14px; width:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:lab-spin .8s linear infinite; }
-@keyframes lab-spin { to { transform:rotate(360deg); } }
 
 .bg-design { color:var(--lab-ink); font:400 14px/1.5 var(--lab-font); -webkit-font-smoothing:antialiased; }
 .bg-design h1,.bg-design p { margin:0; }

@@ -15,7 +15,7 @@
 
 const crypto = require('crypto');
 const { canonicalJson } = require('./authority');
-const { CatalogQueryError } = require('./cursor');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { TUPLES, SORTS, ORDERS } = require('./queries');
 
@@ -27,8 +27,6 @@ const LEASE_MINUTES = 30;
 
 // Archivo MASTER vigente del miembro `m` (el que reproduce la Playbar): sorteo y vecino lo devuelven para que el cliente no pida el detalle del beat.
 const MASTER_FILE_SQL = "(SELECT cf.file_id FROM catalog_current_files cf WHERE cf.user_id = m.user_id AND cf.generation_id = m.generation_id AND cf.beat_id = m.beat_id AND cf.slot_key = 'MASTER') AS file_id";
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
 
 // ---------- RNG: entero uniforme en [0, m) por rejection sampling sobre 48 bits (sin módulo sesgado ni floats) ----------
 const RNG_BITS = 48n; const RNG_SPACE = 1n << RNG_BITS;
@@ -138,7 +136,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     if (typeof consumerId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(consumerId)) throw inputInvalid('CONSUMER_ID');
     if (fromRoundId !== null && (typeof fromRoundId !== 'string' || !ID_RE.test(fromRoundId))) throw inputInvalid('FROM_ROUND_ID');
     const roundId = `rnd-${randomUUID()}`;
-    const created = await libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+    const created = await libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const set = await readySet(client, uid, ctx, setId);
       let from = null;
       if (fromRoundId) { from = (await client.query(ROUND_SQL, [uid, fromRoundId])).rows[0]; if (!from) throw notFound('round'); }
@@ -163,7 +161,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
   async function rebuildRound({ userId, era, epoch, roundId, batch = REBUILD_BATCH } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     const n = Math.min(REBUILD_BATCH, Math.max(1, batch));
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
       if (round.status !== 'BUILDING') return roundDto(round, { processed: 0 });
       await assertRoundFresh(client, uid, ctx, round);
@@ -185,7 +183,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
     if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
       const replay = (await client.query('SELECT result_json FROM catalog_round_commands WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3', [uid, roundId, idempotencyKey])).rows[0];
       if (replay) return { ...JSON.parse(replay.result_json), replay: true };
@@ -209,7 +207,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
     if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
       const replay = (await client.query('SELECT result_json FROM catalog_round_commands WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3', [uid, roundId, idempotencyKey])).rows[0];
       if (replay) return { ...JSON.parse(replay.result_json), replay: true };
@@ -226,7 +224,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
   }
   async function getRound({ userId, roundId } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
-    return libraryTx.read(userId, async ({ client, uid }) => {
+    return libraryTx.status(userId, async ({ client, uid }) => {
       const r = (await client.query(ROUND_SQL, [uid, roundId])).rows[0]; if (!r) throw notFound('round');
       const c = (await client.query('SELECT count(*)::int AS n FROM catalog_round_consumed WHERE user_id = $1 AND round_id = $2', [uid, roundId])).rows[0].n;
       return roundDto(r, { consumedCount: c });
@@ -234,7 +232,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
   }
   async function releaseRound({ userId, era, epoch, roundId } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
+    return libraryTx.round(userId, { era, epoch }, async ({ client, uid }) => {
       const r = await lockRound(client, uid, roundId);
       if (r.status !== 'RELEASED') await client.query("UPDATE catalog_playback_rounds SET status = 'RELEASED', updated_at = now() WHERE user_id = $1 AND round_id = $2", [uid, roundId]);
       await client.query('DELETE FROM catalog_query_set_leases WHERE user_id = $1 AND set_id = $2 AND consumer_id = $3', [uid, r.set_id, r.consumer_id]);

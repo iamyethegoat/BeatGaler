@@ -14,7 +14,6 @@ const alertConditions = [
   'auth_failure_spike', 'api_error_spike', 'postgres_unavailable',
   'billing_reconciliation_exception', 'provider_failure', 'pool_exhausted',
   'queue_backlog', 'release_failure', 'backup_failure', 'direct_unavailable',
-  'master_upload_failure', 'project_failure', 'index_publish_failure',
   'billing_webhook_failure', 'api_latency_spike', 'migration_failure',
   'temp_storage_pressure',
 ];

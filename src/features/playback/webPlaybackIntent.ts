@@ -1,3 +1,5 @@
+import { trimOldest } from "../../lib/async";
+
 export interface WebPlaybackIntent {
   id: number;
   beatId: string;
@@ -25,11 +27,7 @@ export function rememberPreparedWebPlaybackUrl(url: string, intent: WebPlaybackI
   if (!normalized) return;
   preparedByUrl.delete(normalized);
   preparedByUrl.set(normalized, { ...intent, url: normalized });
-  while (preparedByUrl.size > MAX_PREPARED_URLS) {
-    const oldest = preparedByUrl.keys().next().value as string | undefined;
-    if (!oldest) break;
-    preparedByUrl.delete(oldest);
-  }
+  trimOldest(preparedByUrl, MAX_PREPARED_URLS);
 }
 
 /** Read-only diagnostic lookup for HTMLAudioElement events. */

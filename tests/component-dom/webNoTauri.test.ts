@@ -59,19 +59,6 @@ describe("BeatGaler Web no-Tauri contract", () => {
     await webAdapter.preferences.setIncompleteWarnings(false);
     expect((await webAdapter.preferences.load()).incomplete_warnings_enabled).toBe(false);
 
-    const eventHandler = vi.fn();
-    const unlisten = await webAdapter.events.listen("beatgaler:web-contract", eventHandler);
-    window.dispatchEvent(new CustomEvent("beatgaler:web-contract", { detail: { ok: true } }));
-    expect(eventHandler).toHaveBeenCalledWith({ ok: true });
-    unlisten();
-
-    expect(await webAdapter.playbackCache.status()).toEqual({ used_bytes: 0, limit_mb: 100 });
-    expect(await webAdapter.system.getLogDirectory()).toBe("");
-    expect(await webAdapter.system.getTemplatesDirectory()).toBe("");
-    await expect(webAdapter.system.revealPath("ignored")).rejects.toThrow("not available in BeatGaler Web yet");
-    await webAdapter.cloudAuth.syncSession("web-token", "https://galer-cloud.test");
-    await webAdapter.diagnostics.audioEvent("test", null, null, "web contract");
-
     for (const sentinel of Object.values(tauriSentinels)) {
       expect(sentinel).not.toHaveBeenCalled();
     }

@@ -33,7 +33,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
 export function loadLab() {
   if (!fs.existsSync(L.CFG_FILE)) throw new Error(`LAB no levantado: falta ${L.CFG_FILE}. Ejecuta: node scripts/catalog-lab/lab.cjs up`);
   const cfg = JSON.parse(fs.readFileSync(L.CFG_FILE, 'utf8'));
-  return { cfg, POSTGRES: `http://127.0.0.1:${cfg.ports.webPostgres}`, LEGACY: `http://127.0.0.1:${cfg.ports.webLegacy}`, N: cfg.seedN, L };
+  return { cfg, POSTGRES: `http://127.0.0.1:${cfg.ports.webPostgres}`, N: cfg.seedN, L };
 }
 
 export async function requireFakeLab(missingFakeMessage = 'cloud.log sin «[lab] preload active: Telegram FAKE» (lab-preload.cjs)') {

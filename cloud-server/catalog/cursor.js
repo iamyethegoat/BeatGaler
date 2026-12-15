@@ -17,6 +17,9 @@ const CURSOR_MAX_BYTES = 16 * 1024;
 class CatalogQueryError extends CatalogAuthorityError {
   constructor(code, status, message, detail = {}) { super(code, status, message, detail); this.name = 'CatalogQueryError'; }
 }
+// Errores comunes de los servicios del catálogo: entrada inválida (400) y recurso ajeno o inexistente (404, sin distinguirlos).
+const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
+const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
 const invalid = (reason) => new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason });
 
 const b64u = (buf) => Buffer.from(buf).toString('base64url');
@@ -75,4 +78,4 @@ function createCursorSigner({ keys, activeKid = null } = {}) {
   return Object.freeze({ sign, verify, activeKid: active.kid, kids: ring.map((k) => k.kid) });
 }
 
-module.exports = { CURSOR_VERSION, CURSOR_MAX_BYTES, CURSOR_KEYS_ENV, CatalogQueryError, createCursorSigner, keysFromEnv, keysFromConfig, normalizeKeys };
+module.exports = { CURSOR_VERSION, CURSOR_MAX_BYTES, CURSOR_KEYS_ENV, CatalogQueryError, inputInvalid, notFound, createCursorSigner, keysFromEnv, keysFromConfig, normalizeKeys };

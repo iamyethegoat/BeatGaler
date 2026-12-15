@@ -69,8 +69,6 @@ jobs:
       - name: Prueba release-switch Web (symlink atomico, solo Linux)
         run: bash tests/v1-web-release-switch.test.sh
       - name: Build Web como producción
-        env:
-          VITE_CATALOG_API_ENABLED: 'true'
         run: npm run build:web
 
   cloud:

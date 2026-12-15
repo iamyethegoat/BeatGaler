@@ -6,10 +6,11 @@
 //  - Purge ("vaciar la papelera"): job server-side (PURGE → T15 → estado `pending`, nunca éxito ficticio).
 //  - Referencias de operación por cuenta persistidas (sin tokens ni secretos) para consultar el resultado tras recargar; un checkpoint
 //    en memoria nunca marca una subida como exitosa.
+import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import type { Beat } from "../../../types";
 import type { BeatAssets, GalerCloudObjectRef } from "../../../domain/beat";
 import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
-import { dataUrlToFile, isMp3Master } from "./catalogFileKinds";
+import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
 import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
 import { describePart, type CatalogTransfer, type CommitResult, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
@@ -65,7 +66,6 @@ export function createLocalOperationRefStore(storage: Pick<Storage, "getItem" | 
     save(accountId, refs) { try { storage?.setItem(REF_KEY(accountId), JSON.stringify(refs.slice(-MAX_OPERATION_REFS))); } catch { /* opcional */ } },
   };
 }
-const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /** Beat del modelo compartido a partir del detalle SQL (sin INDEX). Artwork/bytes se resuelven por referencias en T14. */
 /** `artworkFailed`: la portada no pudo cargarse → la carátula vuelve al fondo de «sin portada» en vez de quedarse esperando. */
@@ -103,7 +103,7 @@ const RESERVATION_RENEW_MS = 5 * 60_000;
 export function createCatalogMutations(options: CatalogMutationsOptions) {
   const { commands, transfer } = options;
   const refStore = options.refStore ?? createLocalOperationRefStore();
-  const newKey = options.idempotencyKey ?? defaultKey;
+  const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
   const now = options.now ?? (() => Date.now());
   const prepareFiles = options.prepareFiles ?? (async (files: TransferFiles) => ({ ...files, projectFlags: null }));
 
@@ -228,7 +228,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const map = { CONFLICT: "conflict", BLOCKED: "blocked", FAILED: "failed", CANCELED: "canceled", RECONCILE: "blocked" } as const;
     return { status: map[result.status], operationId, beatId, operation: result.operation, retained: result.status !== "CANCELED", error: result.error };
   }
-  async function runTransferInner(intent: TransferIntent, prepared: PreparedTransferFiles, parts: Array<{ file: File; stage: MutationStage; role: TransferRole; spec: TransferPartSpec }>, { onProgress, kind, beatId: knownBeatId, label, resume }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string }): Promise<TransferOutcome> {
+  async function runTransferInner(intent: TransferIntent, parts: Array<{ file: File; stage: MutationStage; role: TransferRole; spec: TransferPartSpec }>, { onProgress, kind, beatId: knownBeatId, label, resume }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string }): Promise<TransferOutcome> {
     const totalBytes = parts.reduce((n, p) => n + p.file.size, 0);
     onProgress?.({ stage: "preparing", uploadedBytes: 0, totalBytes });
     const op = await transfer.createOperation(intent, { idempotencyKey: resume?.idempotencyKey ?? newKey(), signal: options.signal });
@@ -279,11 +279,11 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return uncertain;
   }
   // E75: el coordinador del MAIN de prefijos necesita saber cuándo hay transferencias en curso y cuáles confirmaron un MASTER MP3.
-  const runTransfer: typeof runTransferInner = async (intent, prepared, parts, meta) => {
+  const runTransfer: typeof runTransferInner = async (intent, parts, meta) => {
     const masterMp3 = parts.some((p) => p.role === "MASTER" && (/^audio\/(mpeg|mp3)$/i.test(p.spec.mime ?? "") || /\.mp3$/i.test(p.spec.filename ?? "")));
     const notify = (event: Parameters<NonNullable<CatalogMutationsOptions["onTransferActivity"]>>[0]) => { try { options.onTransferActivity?.(event); } catch { /* optimización opcional */ } };
     let committed = false; notify({ phase: "start" });
-    try { const outcome = await runTransferInner(intent, prepared, parts, meta); committed = outcome.status === "committed"; return outcome; }
+    try { const outcome = await runTransferInner(intent, parts, meta); committed = outcome.status === "committed"; return outcome; }
     finally { notify({ phase: "end", committedMasterMp3: committed && masterMp3 }); }
   };
   async function importBeat({ beat, files, onProgress, resume }: { beat: Pick<Beat, "name" | "bpm" | "key" | "tags" | "rating" | "color" | "color2" | "image_base64">; files: TransferFiles; onProgress?: (p: MutationProgress) => void; resume?: ImportResume }): Promise<TransferOutcome> {
@@ -295,7 +295,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const specs = partSpecs(prepared); const resolved = await Promise.all(specs.map(async (s) => ({ ...s, spec: await s.spec })));
     const metadata: Record<string, unknown> = { name: beat.name.trim(), bpm: beat.bpm, key: beat.key, tags: [...beat.tags], rating: beat.rating };
     if (beat.color) metadata.color = beat.color; if (beat.color2) metadata.color2 = beat.color2;
-    return runTransfer({ kind: "IMPORT", parts: resolved.map((r) => r.spec), metadata, ...(resume?.guest ? { guest: true as const } : {}) }, prepared, resolved, { onProgress, kind: "IMPORT", beatId: null, label: beat.name, resume });
+    return runTransfer({ kind: "IMPORT", parts: resolved.map((r) => r.spec), metadata, ...(resume?.guest ? { guest: true as const } : {}) }, resolved, { onProgress, kind: "IMPORT", beatId: null, label: beat.name, resume });
   }
   async function replaceBeat({ beatId, expectedVersion, original, updated, files, onProgress }: { beatId: string; expectedVersion: string; original: Pick<Beat, "name" | "bpm" | "key" | "tags" | "rating" | "color" | "color2">; updated: Pick<Beat, "name" | "bpm" | "key" | "tags" | "rating" | "color" | "color2">; files: TransferFiles; onProgress?: (p: MutationProgress) => void }): Promise<TransferOutcome | (PatchOutcome & { idempotencyKey: string })> {
     const patch = metadataPatch(original, updated);
@@ -306,7 +306,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     if (specs.length === 0) return patchBeat({ beatId, expectedVersion, patch });
     await assertNoUnresolvedTransfer((r) => r.kind === "REPLACE" && r.beatId === beatId);
     const resolved = await Promise.all(specs.map(async (s) => ({ ...s, spec: await s.spec })));
-    return runTransfer({ kind: "REPLACE", beatId, expectedVersion, parts: resolved.map((r) => r.spec), metadata: Object.keys(patch).length ? patch : null }, prepared, resolved, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name });
+    return runTransfer({ kind: "REPLACE", beatId, expectedVersion, parts: resolved.map((r) => r.spec), metadata: Object.keys(patch).length ? patch : null }, resolved, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name });
   }
 
   return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),

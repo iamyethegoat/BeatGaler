@@ -5,10 +5,11 @@ import type { Beat } from "../../../types";
 import type { PlatformTrashItem } from "../../../platform/contracts";
 import { DEFAULT_FILTERS, type CatalogApi, type CatalogBeatDto } from "./catalogApi";
 import { beatFromCatalogDetail, type CatalogMutations } from "./catalogMutations";
+import { sleep as wait } from "../../../lib/async";
 
 export interface CatalogTrashSource { listBeats(): Promise<PlatformTrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
 
-export function createCatalogTrashSource({ api, mutations, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), pollMs = 800, pollMax = 25 }: {
+export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs = 800, pollMax = 25 }: {
   api: Pick<CatalogApi, "listBeats">; mutations: Pick<CatalogMutations, "restoreBeats" | "purgeTrash" | "purgeState">; sleep?: (ms: number) => Promise<void>; pollMs?: number; pollMax?: number;
 }): CatalogTrashSource {
   const known = new Map<string, CatalogBeatDto>();

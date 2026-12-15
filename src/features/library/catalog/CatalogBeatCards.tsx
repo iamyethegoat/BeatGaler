@@ -1,31 +1,16 @@
-// Envoltorios de BeatCard para los modos interactivo y provisional del catálogo.
-import type { ComponentProps } from "react";
+// Las BeatCards del catálogo: la viva (la tarjeta misma, interactiva por defecto) y la de una subida en curso.
 import BeatCard from "../../../components/BeatCard";
+import type { Beat } from "../../../types";
 
-type CardProps = ComponentProps<typeof BeatCard>;
 const noop = () => {};
 
-const INERT = {
-  visible: true, openableProject: false, dragEnabled: false, offlineBusy: false,
-  canUseOfflinePackage: false, canUseLocalHelper: false, canInspectNativeProject: false,
-  onToggleOffline: noop, onRetryUpload: noop,
-  onUploadTelegram: noop, onDownloadTelegram: noop, onUploadProjectTelegram: noop, onOpenProject: noop, onUpdateProject: noop,
-  animDelay: 0,
-} satisfies Partial<CardProps>;
-
-type LiveKeys = "beat" | "playbackInteractive" | "tagFrequency" | "showIncompleteWarnings" | "playing" | "selected" | "selectedCount" | "selectMode" | "networkOnline"
-  | "onUpload" | "onBulkUpload" | "onBulkEdit" | "onBulkDelete" | "onPlay" | "onWarm" | "onDetail" | "onEdit" | "onDelete" | "onAddToQueue" | "onCloudFiles" | "onToggleSelect";
-
 /** BeatCard viva de la Gallery del catalogo (interactiva). */
-export function CatalogBeatCard(props: Pick<CardProps, LiveKeys>) {
-  return <BeatCard {...INERT} interactive {...props} />;
-}
+export const CatalogBeatCard = BeatCard;
 
 /** BeatCard original de una subida en curso (E83): sin interaccion ni reproduccion; ocupa el primer hueco de la rejilla. */
-export function ProvisionalBeatCard({ beat, tagFrequency, networkOnline }: Pick<CardProps, "beat" | "tagFrequency" | "networkOnline">) {
+export function ProvisionalBeatCard({ beat }: { beat: Beat }) {
   return (
-    <BeatCard {...INERT} beat={beat} interactive={false} playbackInteractive={false} tagFrequency={tagFrequency} showIncompleteWarnings={false}
-      playing={false} selected={false} selectedCount={0} selectMode={false} networkOnline={networkOnline}
-      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onWarm={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={noop} />
+    <BeatCard beat={beat} interactive={false} playing={false} selected={false} selectedCount={0} selectMode={false}
+      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={noop} />
   );
 }

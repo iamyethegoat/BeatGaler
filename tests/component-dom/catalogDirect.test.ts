@@ -266,7 +266,7 @@ function fakeRuntime(over: Partial<DirectRuntime> = {}) {
   return rt as unknown as DirectRuntime & { log: string[]; reads: Array<{ offset: number; length: number }> };
 }
 const fakeSession = { session_id: "s1", generation: 1, credential_version: 1, transport_id: "Bot20", chat_id: "-1001", heartbeat_interval_ms: 600000, temp_auth: { expires_at: Math.floor(Date.now() / 1000) + 600, expected_bot_id: "20", api_id: 1, dc_id: 2, binding: {} }, temp_auth_key: new Uint8Array(256) } as never;
-const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "s1" }), bind: async () => fakeSession, activate: async () => ({ activated: true }), heartbeat: async () => ({ expired: false, credentialRefresh: null }), authorize: async () => {}, begin: async () => ({ expired: false, waitMs: null, credentialRefresh: null, operationId: null }), end: async () => {}, stop: async () => {}, ...over }) as never;
+const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "s1" }), bind: async () => fakeSession, heartbeat: async () => ({ credentialRefresh: null }), stop: async () => {}, ...over }) as never;
 
 describe("catalogDirectPort", () => {
   it("ready abre la sesión una vez y la reutiliza; read alinea a 4 KiB, recorta y devuelve el hash del Worker solo para la parte completa; send exige el chat del vault", async () => {
@@ -404,8 +404,8 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
     try {
       // El handshake de la clave nueva es el primer paso de una renovación (aquí falla en el acto, sin cargar el transporte real).
       const api = createCatalogControlApi({ busy: () => busy, prepareTempAuth: async () => { handshakes++; throw new Error("offline"); } });
-      expect(await api.heartbeat(soon(30))).toEqual({ expired: false, credentialRefresh: null }); expect(handshakes + network).toBe(0); // aplazada: ni un intento
-      expect(await api.heartbeat(soon(500))).toEqual({ expired: false, credentialRefresh: null }); // lejos de caducar: nada que renovar
+      expect(await api.heartbeat(soon(30))).toEqual({ credentialRefresh: null }); expect(handshakes + network).toBe(0); // aplazada: ni un intento
+      expect(await api.heartbeat(soon(500))).toEqual({ credentialRefresh: null }); // lejos de caducar: nada que renovar
       busy = false;
       await expect(api.heartbeat(soon(30))).rejects.toThrow("offline"); expect(handshakes).toBe(1); // sin transferencias: intenta renovar (aquí falla)
     } finally { vi.unstubAllGlobals(); }
@@ -511,13 +511,13 @@ describe("Direct B: recuperación acotada, prioridad del audio y hash en el Work
     await port.close();
   });
 
-  it("si el controlador suelta la sesión (caducada en el servidor), el puerto no sigue con la copia vieja: la siguiente espera abre otra", async () => {
-    let binds = 0; let heartbeats = 0; const rt = fakeRuntime();
+  it("si el controlador suelta la sesión (renovación de clave fallida), el puerto no sigue con la copia vieja: la siguiente espera abre otra", async () => {
+    let binds = 0; let heartbeats = 0;
+    const rt = Object.assign(fakeRuntime(), { replaceCredentials: async () => { throw new Error("AUTH_KEY_UNREGISTERED"); } });
     const short = { ...(fakeSession as Record<string, unknown>), heartbeat_interval_ms: 1000 } as never;
-    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return short; }, heartbeat: async () => { heartbeats++; return { expired: heartbeats === 1, credentialRefresh: null }; } }) });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return short; }, heartbeat: async () => { heartbeats++; return { credentialRefresh: heartbeats === 1 ? short : null }; } }) });
     expect(await port.ready()).toBe(true); expect(binds).toBe(1);
-    await vi.waitFor(() => expect(heartbeats).toBe(1), { timeout: 3000 });
-    await tick(20);
+    await vi.waitFor(() => expect(rt.log).toContain("shutdown"), { timeout: 3000 });
     expect(await port.ready(undefined, { maxWaitMs: 2000 })).toBe(true);
     expect(binds).toBe(2);
     await port.close();

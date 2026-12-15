@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const Module = require('module');
 const test = require('node:test');
 const { Api } = require('telegram');
-const { createUserStorageLifecycle, isDefinitiveMissingStorageError } = require('../user-storage-lifecycle');
+const { createUserStorageLifecycle } = require('../user-storage-lifecycle');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 
 let dialogs = [];
@@ -31,7 +31,7 @@ class FakeStringSession {
   constructor(value) { this.value = value; }
 }
 
-test('MASTER recovery verifies dialogs and disconnects with a fake Telegram client', async () => {
+test('MASTER reconciliation refuses an incomplete dialog scan', async () => {
   process.env.BEATGALER_MASTER_SESSION = 'test-master-session';
   process.env.TELEGRAM_API_ID = '12345';
   process.env.TELEGRAM_API_HASH = 'test-api-hash';
@@ -52,34 +52,6 @@ test('MASTER recovery verifies dialogs and disconnects with a fake Telegram clie
       error => error?.code === 'STORAGE_RECONCILIATION_INCOMPLETE',
     );
 
-    dialogs = [];
-    await assert.rejects(
-      () => storage.verifyPrivateUserStorageGroup({ botApiChatId: '-100123' }),
-      /private storage group could not be found by MASTER/i,
-    );
-
-    dialogs = [{ entity: { id: 123, className: 'Channel' } }];
-    assert.equal(
-      await storage.verifyPrivateUserStorageGroup({ botApiChatId: '-100123' }),
-      true,
-    );
-    dialogTotal = 2;
-    await assert.doesNotReject(async () =>
-      assert.equal(await storage.verifyPrivateUserStorageGroup({ botApiChatId: '-100123' }), true));
-    for (const incomplete of [[], [{ entity: { id: 123, className: 'User' } }]]) {
-      dialogs = incomplete;
-      await assert.rejects(
-        () => storage.verifyPrivateUserStorageGroup({ botApiChatId: '-100123' }),
-        error => error.code === 'STORAGE_RECONCILIATION_INCOMPLETE' &&
-          !isDefinitiveMissingStorageError(error),
-      );
-    }
-    assert.equal(disconnectCount, 5, 'MASTER client must disconnect on every verification path');
-
-    assert.equal(isDefinitiveMissingStorageError(new Error('CHANNEL_INVALID')), true);
-    assert.equal(isDefinitiveMissingStorageError(new Error('CHANNEL_PRIVATE')), true);
-    assert.equal(isDefinitiveMissingStorageError(new Error('ETIMEDOUT')), false);
-    assert.equal(isDefinitiveMissingStorageError(new Error('ECONNRESET')), false);
   } finally {
     dialogTotal = undefined;
     Module._load = originalLoad;
@@ -91,11 +63,9 @@ test('login fails closed for an invalid vault binding without replacing it', asy
   const invalidEmail = 'invalid-vault@example.test';
   let invalidUserId;
   const storage = require('../master-storage');
-  const verify = t.mock.method(storage, 'verifyPrivateUserStorageGroup', async () => { throw new Error('CHANNEL_INVALID'); });
   const create = t.mock.method(storage, 'createPrivateUserStorageGroup', async () => ({
     botApiChatId: '-1009876543210', title: 'Unexpected replacement',
   }));
-  const cleanup = t.mock.method(storage, 'ensurePrivateUserStorageBotAbsent', async () => {});
   await withCloud(async (_app, send, memory) => {
     const login = (email, beatgalerUserId) => send('POST', '/auth/login', {
       headers: { 'x-beatgaler-client': 'web', origin: 'http://127.0.0.1' },
@@ -106,7 +76,7 @@ test('login fails closed for an invalid vault binding without replacing it', asy
     assert.equal(rejected.status, 503, rejected.data);
     assert.equal(rejected.headers['set-cookie'], undefined);
     assert.equal((await memory.authority.port.vaults.read(invalidUserId)).telegram_chat_id, invalidChatId);
-    assert.deepEqual([verify, create, cleanup].map(mock => mock.mock.callCount()), [0, 0, 0]);
+    assert.deepEqual([create.mock.callCount()], [0]);
   }, {
     async seedAuthority({ seed }) {
       const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('../password-kdf');
@@ -129,13 +99,9 @@ test('Storage assignment validates a stored vault locally and never replaces an 
   const lifecycle = createUserStorageLifecycle({
     validateStoredChatId,
     createPrivateUserStorageGroup: unexpected,
-    verifyPrivateUserStorageGroup: unexpected,
-    ensurePrivateUserStorageBotAbsent: unexpected,
     masterStorageReady: unexpected,
-    managerBotUsername: 'FakeManagerBot',
     storageGroupLimit: 5,
-    vaults: { read: async id => stored[id], flush: unexpected, begin: unexpected, assign: unexpected, cancel: unexpected },
-    ensureEmptyIndexForStorage: unexpected,
+    vaults: { read: async id => stored[id], begin: unexpected, assign: unexpected, cancel: unexpected },
   });
 
   assert.equal(await lifecycle.ensureAssigned({ id: 'usr_valid' }), stored.usr_valid);

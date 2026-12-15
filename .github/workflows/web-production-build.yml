@@ -37,9 +37,6 @@ jobs:
         run: >-
           node node_modules/vitest/vitest.mjs run
           tests/component-dom/authUi11_2.test.tsx
-          tests/component-dom/tagFilters.test.tsx
-          tests/component-dom/libraryUxBridge.test.ts
-          tests/component-dom/appLibraryMenus.test.tsx
           tests/component-dom/webExperience.test.tsx
           tests/component-dom/galleryDesign.test.tsx
           tests/component-dom/galleryTagPacking.test.ts
