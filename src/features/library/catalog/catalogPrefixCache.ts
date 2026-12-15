@@ -3,6 +3,8 @@
 // es imposible mezclar versiones o cuentas. Cada entrada guarda además el SHA-256 de sus propios bytes y el tamaño del archivo; el reproductor
 // vuelve a verificar el archivo entero mientras suena (SHA progresivo) y una discrepancia borra la entrada.
 // Memoria y disco acotados: LRU por bytes (límite configurable); en memoria solo un índice pequeño, los bytes viven en IndexedDB.
+// El índice se construye solo con las CLAVES (sin leer los 128 KiB de cada entrada): las entradas de visitas anteriores cuentan como
+// PREFIX_BYTES (el tamaño de casi todas) y como las menos usadas (más antiguas que cualquiera usada en esta visita).
 // Fallos de IndexedDB (privado, cuota, bloqueo) = caché vacía: nunca bloquean la reproducción.
 import { CATALOG_IDB_TIMEOUTS, IdbTimeoutError, createIdbConnection, evictLeastRecentlyUsed, resolveIdbFactory, safe } from "./catalogIdb";
 import { Sha256 } from "./catalogTransfer";
@@ -30,7 +32,9 @@ export interface PrefixCache {
 
 const keyOf = (account: string, fileSha256: string) => `${account}|${fileSha256}`;
 const SHA_RE = /^[0-9a-f]{64}$/;
+// 128 KiB: ~1 ms en JavaScript, síncrono (sin saltos de bucle de eventos); se comprueba al guardar y al leer (nunca suena un prefijo dañado).
 const hashOf = (b: Uint8Array) => new Sha256().update(b).digestHex();
+const entryOfKey = (key: string) => { const cut = key.lastIndexOf("|"); return { key, size: PREFIX_BYTES, lastUsed: 0, account: key.slice(0, cut), fileSha256: key.slice(cut + 1) }; };
 
 interface Backend {
   get(key: string): Promise<PrefixEntry | null>;
@@ -59,18 +63,8 @@ function indexedDbBackend(factory: IDBFactory | null, dbName: string, store: str
     async set(k, v) { await conn.run("readwrite", [store], (t) => t.objectStore(store).put(v, k), "transaction"); },
     async delete(k) { await run("readwrite", (s) => s.delete(k)); },
     async index() {
-      const out: Array<{ key: string; size: number; lastUsed: number; account: string; fileSha256: string }> = [];
-      await conn.run("readonly", [store], (t) => {
-        const req = t.objectStore(store).openCursor();
-        req.onsuccess = () => {
-          const c = req.result;
-          if (!c) return;
-          const v = c.value as PrefixEntry;
-          out.push({ key: String(c.key), size: v.bytes.byteLength, lastUsed: v.lastUsed, account: v.account, fileSha256: v.fileSha256 });
-          c.continue();
-        };
-      }, "transaction", CATALOG_IDB_TIMEOUTS.prefix.index);
-      return out;
+      const keys = await conn.run<IDBValidKey[]>("readonly", [store], (t) => t.objectStore(store).getAllKeys(), "request", CATALOG_IDB_TIMEOUTS.prefix.index);
+      return (keys ?? []).map((k) => entryOfKey(String(k)));
     },
   };
 }

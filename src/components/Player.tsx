@@ -19,6 +19,7 @@ import speaker3FillPng from "../assets/player-icons/speaker.3.fill.png";
 import { playerMetaLabel, playerToggleTitle } from "../features/components/componentLogic";
 import { Menu, type MenuItem } from "../design-system/components";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
+import { useAudioClock, type AudioClock } from "../hooks/useAudio";
 
 import "../design-system/tokens.css";
 import "../design-system/system.css";
@@ -504,4 +505,10 @@ export default function Player({
     </div>
     </div>
   );
+}
+
+/** The playbar fed by the audio engine's clock: only it re-renders while the song advances (~4 times a second), not the page around it. */
+export function ClockedPlayer({ clock, ...props }: Omit<Props, "progress" | "duration"> & { clock: AudioClock }) {
+  const { progress, duration } = useAudioClock(clock);
+  return <Player {...props} progress={progress} duration={duration} />;
 }

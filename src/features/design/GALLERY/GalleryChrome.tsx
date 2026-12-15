@@ -1,6 +1,6 @@
 // The Gallery header (approved desktop design): Places · tags · search · sort · Select · account, floating over the
 // gallery, with the veil that comes in when the gallery scrolls under it.
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import TagNavigation from "./TagNavigation";
 import { GalleryTools } from "../../library/shell/GalleryTools";
@@ -68,7 +68,10 @@ export function GalleryHeader({ children }: { children: ReactNode }) {
   </div>;
 }
 
-export default function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
+/** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
+export default memo(GalleryChrome);
+
+function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
   const { includedTags, excludedTags, allTags, tagColors, handleTagClick, clearTagFilters, openTagRename } = scope;
   const filters = useMemo(() => Object.fromEntries([
     ...Array.from(includedTags as Set<string>, name => [name, "include"]),

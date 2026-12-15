@@ -174,7 +174,7 @@ describe("IndexedDB · prefijos de audio", () => {
     expect(await again.get("a", sha(f))).toBeNull(); expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([]);
   });
 
-  it("LRU por bytes: expulsa el de menor `lastUsed` en memoria; el uso (get) NO se persiste → tras recargar manda el momento de guardado; un prefijo mayor que el tope se guarda y se expulsa a sí mismo", async () => {
+  it("LRU por bytes: expulsa el de menor `lastUsed` en memoria; el uso (get) NO se persiste → tras recargar el índice sale solo de las claves y lo de visitas anteriores sale antes que lo usado en esta; un prefijo mayor que el tope se guarda y se expulsa a sí mismo", async () => {
     let t = 1000; const { idb, cache } = prefix({ maxBytes: 2 * PREFIX_BYTES, now: () => t });
     const [fa, fb, fc] = [bytesOf(200_000, 1), bytesOf(200_000, 2), bytesOf(200_000, 3)];
     await putPrefix(cache, fa); t += 10; await putPrefix(cache, fb); t += 10;
@@ -182,10 +182,18 @@ describe("IndexedDB · prefijos de audio", () => {
     await putPrefix(cache, fc); // excede el tope → sale la menos usada = «b»
     expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([`a|${sha(fa)}`, `a|${sha(fc)}`].sort());
     expect(cache.metrics).toMatchObject({ evictions: 1, entries: 2, bytes: 2 * PREFIX_BYTES });
-    // tras recargar, el último uso persistido es el de guardado: «a» (más antiguo) sale antes que «c»
+    // tras recargar, el índice se construye con las claves (sin leer los 128 KiB de cada entrada): lo guardado en visitas anteriores cuenta
+    // como lo menos usado, así que «c», usado en esta visita, se queda y sale «a»
     t += 10; const re = prefix({ maxBytes: 2 * PREFIX_BYTES, now: () => t }, idb).cache; const fd = bytesOf(200_000, 4);
+    const ops: string[] = []; idb.faults.failRequest = ({ op }) => { ops.push(op); return null; };
+    expect(await re.get("a", sha(fc))).not.toBeNull(); t += 10;
     await putPrefix(re, fd);
     expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([`a|${sha(fc)}`, `a|${sha(fd)}`].sort());
+    // el índice no recorre los valores: una lectura de claves; los únicos valores leídos son el del get
+    expect(ops.filter((op) => op === "getAllKeys")).toHaveLength(1);
+    expect(ops.filter((op) => op === "openCursor" || op === "getAll")).toEqual([]);
+    expect(ops.filter((op) => op === "get")).toHaveLength(1);
+    idb.faults.failRequest = undefined;
     const tiny = prefix({ maxBytes: 1000 }); const fe = bytesOf(200_000, 5);
     expect(await putPrefix(tiny.cache, fe)).toBe(true); expect(tiny.cache.metrics).toMatchObject({ entries: 0, bytes: 0, evictions: 1 }); expect((await disk(tiny.idb, PDB, "prefixes"))!.size).toBe(0);
   });

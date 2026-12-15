@@ -264,7 +264,7 @@ async function mountAudioHook() {
   let latest!: AudioHook;
   function Probe() {
     latest = useAudio();
-    return <div data-playing={latest.state.playingId ?? ""} data-progress={latest.state.progress} />;
+    return <div data-playing={latest.state.playingId ?? ""} data-progress={latest.clock.get().progress} />;
   }
 
   const host = document.createElement("div");
@@ -302,29 +302,29 @@ describe("useAudio ↔ platform integration", () => {
       mounted.audio.duration = Number.NaN;
       mounted.audio.dispatchEvent(new Event("loadedmetadata"));
     });
-    expect(mounted.hook.state.duration).toBe(0);
+    expect(mounted.hook.clock.get().duration).toBe(0);
     await act(async () => {
       mounted.audio.duration = Number.POSITIVE_INFINITY;
       mounted.audio.currentTime = 15;
       mounted.audio.dispatchEvent(new Event("durationchange"));
       mounted.audio.dispatchEvent(new Event("timeupdate"));
     });
-    expect(mounted.hook.state.progress).toBe(0);
+    expect(mounted.hook.clock.get().progress).toBe(0);
     await act(async () => mounted.hook.seek(0.75));
     expect(mounted.audio.currentTime).toBe(15);
     await act(async () => {
       mounted.audio.duration = 120;
       mounted.audio.dispatchEvent(new Event("durationchange"));
     });
-    expect(mounted.hook.state.duration).toBe(120);
+    expect(mounted.hook.clock.get().duration).toBe(120);
     await act(async () => {
       mounted.audio.currentTime = 30;
       mounted.audio.dispatchEvent(new Event("timeupdate"));
     });
-    expect(mounted.hook.state.progress).toBe(0.25);
+    expect(mounted.hook.clock.get().progress).toBe(0.25);
     await act(async () => mounted.hook.seek(0.75));
     expect(mounted.audio.currentTime).toBe(90);
-    expect(mounted.hook.state.progress).toBe(0.75);
+    expect(mounted.hook.clock.get().progress).toBe(0.75);
   });
 
   it("arms the shared audio element synchronously for delayed Safari cloud playback", async () => {
@@ -398,7 +398,7 @@ describe("useAudio ↔ platform integration", () => {
     expect(mounted.audio.src).toBe("");
     expect(mounted.audio.loadCalls).toBeGreaterThanOrEqual(2);
     expect(mounted.hook.state.playingId).toBeNull();
-    expect(mounted.hook.state.progress).toBe(0);
-    expect(mounted.hook.state.duration).toBe(0);
+    expect(mounted.hook.clock.get().progress).toBe(0);
+    expect(mounted.hook.clock.get().duration).toBe(0);
   });
 });

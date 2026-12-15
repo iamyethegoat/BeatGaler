@@ -123,6 +123,22 @@ describe("catalogFirstBlockCache", () => {
     expect(left.every((e) => (e.accountId === "u1" ? e.epoch === "1" : e.accountId === "u2"))).toBe(true);
     await cache.invalidateAccount("u1"); expect(([...mem.map.values()] as FirstBlockIdentity[]).every((e) => e.accountId === "u2")).toBe(true);
   });
+
+  it("guardar dentro de los límites, invalidar y dropBeat no leen los bloques de todas las copias (solo claves; dropBeat, las de su cuenta)", async () => {
+    const api = createCatalogFakeApi({ n: 10, tenant: "u1" }); const page = await firstPage(api); const mem = memoryFirstBlockBackend();
+    const reads = { all: 0, get: [] as string[] };
+    const backend: FirstBlockBackend = { ...mem, all: () => { reads.all++; return mem.all(); }, get: (k) => { reads.get.push(k); return mem.get(k); } };
+    const cache = createFirstBlockCache({ backend });
+    await cache.write(ID, DEFAULT_KEY, page); await cache.write(ID, filtersKey({ ...DEFAULT_FILTERS, q: "zzz" }, "rating"), page);
+    await cache.write({ ...ID, accountId: "u2" }, DEFAULT_KEY, page);
+    expect(reads.all).toBe(0);
+    const g0 = reads.get.length;
+    expect(await cache.dropBeat("u1", page.items[0].id)).toBe(2);
+    const got = reads.get.slice(g0);
+    expect(reads.all).toBe(0); expect(got).toHaveLength(2); expect(got.every((k) => k.startsWith("u1\u0000"))).toBe(true);
+    expect(await cache.invalidateAccount("u2")).toBe(1);
+    expect(reads.all).toBe(0); expect(mem.map.size).toBe(0);
+  });
 });
 
 describe("store: siembra provisional y revalidación", () => {

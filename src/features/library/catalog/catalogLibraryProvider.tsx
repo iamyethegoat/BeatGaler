@@ -24,6 +24,7 @@ import { createCatalogLocalCaches, type CatalogLocalCaches } from "./catalogLoca
 import type { MainPackCoordinator } from "./catalogMainPack";
 import { createMainPackService, createPlaybackSetCache, startDirectPreconnect } from "./catalogServiceLifecycle";
 import type { LibraryCompositionState } from "./LibraryCompositionGate";
+import { registerPerfSource } from "../../perf/perfMonitor";
 
 export interface CatalogServices {
   api: CatalogApi;
@@ -112,7 +113,17 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     prefetch: (fileId) => { void media.prefetch(fileId).catch(() => {}); },
     accountId: () => accountId,
   });
-  const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect];
+  // Contexto del informe de rendimiento (`beatgalerreport`): se lee solo al registrar un bloqueo o al pedir el informe.
+  const disposePerf = [
+    registerPerfSource("media", () => ({ ...media.metrics })),
+    registerPerfSource("prefix", () => (prefixCache ? { available: prefixCache.available, ...prefixCache.metrics } : { available: false })),
+    registerPerfSource("mainPack", () => {
+      if (!mainPack) return { enabled: false };
+      const { inflight, batchOpen, dirty, rebuilding, rebuilds, last, lastRestore } = mainPack.state;
+      return { inflight, batchOpen, dirty, rebuilding, rebuilds, last: last?.status ?? null, lastRestore: lastRestore ? { status: lastRestore.status, stored: lastRestore.stored, ms: lastRestore.ms } : null };
+    }),
+  ];
+  const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect, ...disposePerf];
   const disposeAfterInteraction = [
     () => media.teardown(),
     () => store.teardown?.(),

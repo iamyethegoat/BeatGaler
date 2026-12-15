@@ -210,4 +210,15 @@ describe("catalogPlaybackSession: Next sin esperas", () => {
     expect((await h.session.next())?.beatId).toBe("b5");
     expect(h.resolveFile).toHaveBeenCalledWith("b5"); expect(h.acquired.at(-1)).toBe("f-b5");
   });
+
+  it("clics seguidos en varias tarjetas: una sola precarga, la de la canción que queda sonando", async () => {
+    const h = make();
+    await h.session.setQuery(query);
+    for (const id of ["b1", "b4", "b6"]) await h.session.play({ beatId: id, version: "1", fileId: `f-${id}` });
+    await vi.waitFor(() => expect(h.prefetch).toHaveBeenCalledWith("f-b7"));
+    await new Promise((r) => setTimeout(r, 450)); // más que la espera de la precarga: no llega ninguna atrasada
+    expect(h.prefetch.mock.calls).toEqual([["f-b7"]]);
+    expect(h.neighbor).toHaveBeenCalledTimes(1);
+    expect(h.acquired).toEqual(["f-b1", "f-b4", "f-b6"]);
+  });
 });

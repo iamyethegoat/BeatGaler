@@ -1,6 +1,6 @@
 // Doble mínimo de IndexedDB (sin dependencias) para probar las cachés locales del catálogo Web: solo lo que usan
 // catalogFirstBlockCache / catalogPrefixCache / catalogArtworkCache (open + upgradeneeded, createObjectStore con/sin keyPath, transaction,
-// get/put/delete/getAll/openCursor, oncomplete/onerror/onabort, onversionchange/onblocked). Las escrituras se confirman al completar la
+// get/put/delete/getAll/getAllKeys/openCursor, oncomplete/onerror/onabort, onversionchange/onblocked). Las escrituras se confirman al completar la
 // transacción (una transacción abortada no deja nada). Con inyección de fallos para pruebas de error. Los eventos son asíncronos (macrotarea).
 export interface FakeIdbFaults {
   /** open() dispara onerror con este error. */
@@ -13,7 +13,7 @@ export interface FakeIdbFaults {
   openDelayMs?: number;
   /** Las transacciones nuevas nunca terminan (ni onsuccess ni oncomplete). */
   hangTx?: boolean;
-  /** Los recorridos con cursor (openCursor) nunca avanzan; el resto de operaciones funciona. */
+  /** Los recorridos de la store (openCursor, getAllKeys) nunca terminan; el resto de operaciones funciona. */
   hangCursor?: boolean;
   /** Las transacciones readwrite nuevas nunca terminan; las readonly funcionan. */
   hangWrites?: boolean;
@@ -34,7 +34,7 @@ export interface FakeIdbFactory {
   readonly handles: Array<IDBDatabase & { closed: boolean }>;
   /** Veces que el código llamó a abort() en una transacción aún no terminada. */
   readonly aborts: { count: number };
-  /** Recorridos con cursor iniciados (openCursor). */
+  /** Recorridos de la store iniciados (openCursor, getAllKeys). */
   readonly cursors: { count: number };
   /** Contenido visible de una store: clave → valor. */
   dump(db: string, store: string): Map<string, unknown> | undefined;
@@ -126,6 +126,11 @@ export function createFakeIndexedDb(shared?: Map<string, DbData>): FakeIdbFactor
       return {
         get: (k: string) => request(name, "get", k, () => (st.data.has(k) ? clone(st.data.get(k)) : undefined)),
         getAll: () => request(name, "getAll", undefined, () => sortedKeys().map((k) => clone(st.data.get(k)))),
+        getAllKeys: () => {
+          cursors.count++;
+          if (faults.hangCursor) { pending++; return { result: undefined, error: null, onsuccess: null, onerror: null } as unknown as IDBRequest; }
+          return request(name, "getAllKeys", undefined, () => sortedKeys());
+        },
         put: (v: unknown, k?: string) => { if (mode === "readonly") throw err("ReadOnlyError"); const key = keyFor(v, k); const c = clone(v); return request(name, "put", key, () => { writes.push(() => { st.data.set(key, c); }); return key; }); },
         delete: (k: string) => { if (mode === "readonly") throw err("ReadOnlyError"); return request(name, "delete", k, () => { writes.push(() => { st.data.delete(k); }); return undefined; }); },
         openCursor: () => {

@@ -63,7 +63,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const { setNotice } = importSession;
   const { notice, uploadNotice, review, uploads, pendingCards: pendingImports, batchOpen } =
     useSyncExternalStore(importSession.subscribe, importSession.getSnapshot, importSession.getSnapshot);
-  const { state: audio, play, togglePause, toggleEnginePause, seek, setVolume, releaseFile, isAudioPaused } = useGalleryAudio(session, setNotice);
+  const { state: audio, clock, play, togglePause, toggleEnginePause, seek, setVolume, releaseFile, isAudioPaused } = useGalleryAudio(session, setNotice);
 
   const { knownDto, ordinalOf, noteOrdinal, onUnmountCard } = knownCards;
   const { firstBlockCache } = services;
@@ -97,14 +97,19 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     playbackLink.current?.dispose();
     playbackLink.current = null;
   }, []);
+  // La posición de la canción llega por el reloj del motor (sin volver a dibujar la página); el final de la canción, por el estado.
+  const syncEngine = useRef(() => {});
   useEffect(() => {
     playbackEngine.current = { state: audio, play, seek, togglePause: toggleEnginePause };
     const link = playbackLink.current ??= linkPlayback(session, () => playbackEngine.current, {
       audioPaused: isAudioPaused,
     });
     link.setSession(session);
-    link.onEngineState(audio, (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error));
+    syncEngine.current = () => link.onEngineState({ endedSeq: playbackEngine.current.state.endedSeq, progress: clock.get().progress },
+      (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error));
+    syncEngine.current();
   });
+  useEffect(() => clock.subscribe(() => syncEngine.current()), [clock]);
   const { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, playQueueIndex } = useMemo(() => createGalleryPlaybackCommands({
     session, knownDto, playingId: audio.playingId, togglePause, setNotice,
   }), [session, knownDto, audio.playingId, togglePause, setNotice]);
@@ -174,7 +179,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     return dispatchWebDrawerSave(request, { review: saveReview, edit: saveDrawerToCatalog, bulk: applyBulkUpdate });
   }) as WebDrawerSave;
   return {
-    snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat,
+    snapshot, interaction, playback, audio, clock, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat,
     filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, },
     transport: { handlePlay, handleWarm, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, },
     queue: { showQueue, toggleQueue, playQueueIndex, queuedBeats },

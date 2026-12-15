@@ -56,11 +56,14 @@ export interface PlaybackSessionOptions {
   acquireSource: (fileId: string) => Promise<MediaLease>;
   /** Prepara en segundo plano el audio de la siguiente canción conocida (sin arrendar nada); los fallos se ignoran. */
   prefetch?: (fileId: string) => void;
+  /** Espera antes de precargar la siguiente canción: los clics rápidos no disparan una precarga por clic. Por defecto 400 ms. */
+  prefetchDelayMs?: number;
   accountId: () => string;
   consumerId?: string;
   idempotencyKey?: () => string;
 }
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
+const PREFETCH_DELAY_MS = 400;
 const HISTORY_MAX = 100;
 const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
@@ -80,6 +83,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   let history: PlaybackTarget[] = [];
   // Siguiente vecino ya pedido en segundo plano para la canción, el query y el repeat vigentes (Next lo usa sin volver a preguntar).
   let upcoming: { beatId: string; query: PlaybackQuery; repeat: RepeatMode; target: Promise<PlaybackTarget | null> } | null = null;
+  let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   const assertGen = (g: number) => { if (g !== generation) throw Object.assign(new Error("playback session was torn down"), { code: "SESSION_TORN_DOWN" }); };
   const events: Array<(e: { kind: string; beatId: string | null }) => void> = [];
   const publish = (kind: string, beatId: string) => { for (const fn of events) fn({ kind, beatId }); };
@@ -113,7 +117,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     if (!back && played && played.beatId !== target.beatId) history = [...history, played].slice(-HISTORY_MAX);
     set({ current: { ...target, fileId: file.fileId, version: target.version ?? file.version }, source: { url: next.url, cacheKey: next.cacheKey }, status: "playing", progress: 0 });
     publish("play", target.beatId);
-    prefetchNext();
+    schedulePrefetch();
   }
   // El conjunto de resultados está ligado a una revisión del catálogo: si otra sesión/dispositivo la sube, el servidor responde CURSOR_STALE (409).
   // Se descarta el conjunto en caché y se repite UNA vez con uno nuevo sobre la revisión vigente; cualquier otro error (o un segundo CURSOR_STALE) se propaga.
@@ -178,6 +182,13 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     });
   }
   // ---- precarga: solo lo que se conoce sin consumir nada (cabeza de la cola o vecino secuencial); en Shuffle el sorteo consumiría la ronda ----
+  // Se hace cuando la canción lleva un instante sonando: con clics o Next seguidos solo la última precarga (Next sin precarga pregunta como antes).
+  function schedulePrefetch(): void {
+    upcoming = null;
+    if (prefetchTimer !== null) clearTimeout(prefetchTimer);
+    const g = generation;
+    prefetchTimer = setTimeout(() => { prefetchTimer = null; if (g === generation) prefetchNext(); }, options.prefetchDelayMs ?? PREFETCH_DELAY_MS);
+  }
   function prefetchNext(): void {
     upcoming = null;
     const warm = options.prefetch; if (!warm) return;
@@ -282,6 +293,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   async function teardown(): Promise<void> {
     invalidatePlay();
     const r = snapshot.round; const l = lease; lease = null; pendingNext = null; history = []; upcoming = null;
+    if (prefetchTimer !== null) { clearTimeout(prefetchTimer); prefetchTimer = null; }
     snapshot = { accountId: options.accountId(), current: null, source: null, queue: [], repeat: "off", shuffle: false, round: null, query: null, progress: 0, status: "idle", lastCommand: null, error: null };
     emit(); l?.release();
     if (r) await api.releaseRound(r.roundId).catch(() => {});

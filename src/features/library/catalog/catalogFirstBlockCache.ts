@@ -33,6 +33,8 @@ export interface FirstBlockBackend {
   put(entry: FirstBlockEntry): Promise<void>;
   delete(keys: string[]): Promise<void>;
   all(): Promise<unknown[]>;
+  /** Solo las claves (sin leer los bloques de hasta 2 MiB). */
+  keys(): Promise<string[]>;
 }
 
 export const identityOf = (accountId: string, ctx: Pick<CatalogContext, "user_id" | "vault_id" | "authority_era" | "authority_epoch" | "generation_id">): FirstBlockIdentity | null =>
@@ -40,6 +42,8 @@ export const identityOf = (accountId: string, ctx: Pick<CatalogContext, "user_id
   accountId && ctx.user_id === accountId ? { accountId, vaultId: ctx.vault_id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id } : null;
 
 export const entryKey = (id: FirstBlockIdentity, queryKey: string): string => [id.accountId, id.vaultId, id.era, id.epoch, id.generationId, queryKey].join("\u0000");
+/** Identidad desde la clave (los cinco primeros campos de `entryKey`). */
+const identityOfKey = (key: string): FirstBlockIdentity => { const [accountId = "", vaultId = "", era = "", epoch = "", generationId = ""] = key.split("\u0000"); return { accountId, vaultId, era, epoch, generationId }; };
 const sameIdentity = (a: FirstBlockIdentity, b: FirstBlockIdentity) => a.accountId === b.accountId && a.vaultId === b.vaultId && a.era === b.era && a.epoch === b.epoch && a.generationId === b.generationId;
 const isStr = (v: unknown): v is string => typeof v === "string";
 
@@ -98,6 +102,9 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
 
   async function prune(keepKey: string, accountId: string): Promise<void> {
     if (!backend) return;
+    // Casi siempre no sobra ninguna copia: se cuentan las claves y solo si se pasa del límite se leen los registros (para ordenar por fecha).
+    const keys = (await backend.keys()).filter((k) => k !== keepKey);
+    if (keys.length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES && keys.filter((k) => identityOfKey(k).accountId === accountId).length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT) return;
     const all = (await backend.all()).filter((e): e is FirstBlockEntry => Boolean(e && typeof e === "object" && isStr((e as FirstBlockEntry).key)));
     const byAge = all.filter((e) => e.key !== keepKey).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
     const drop: string[] = [];
@@ -125,7 +132,7 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
     catch (e) {
       if (!isQuota(e)) return { ok: false, reason: "error" };
       // Cuota llena: se liberan TODAS las demás copias (son prescindibles) y se reintenta una sola vez.
-      try { const others = (await backend.all()).map((x) => (x as FirstBlockEntry)?.key).filter((k): k is string => isStr(k) && k !== entry.key); if (others.length) await backend.delete(others); await backend.put(entry); }
+      try { const others = (await backend.keys()).filter((k) => k !== entry.key); if (others.length) await backend.delete(others); await backend.put(entry); }
       catch (again) { return { ok: false, reason: isQuota(again) ? "quota" : "error" }; }
     }
     await prune(entry.key, id.accountId).catch(() => {});
@@ -136,8 +143,7 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
   async function invalidateAccount(accountId: string, keep?: FirstBlockIdentity): Promise<number> {
     if (!backend) return 0;
     try {
-      const drop = (await backend.all()).filter((e): e is FirstBlockEntry => Boolean(e && typeof e === "object" && (e as FirstBlockEntry).accountId === accountId))
-        .filter((e) => !keep || !sameIdentity(e, keep)).map((e) => e.key);
+      const drop = (await backend.keys()).filter((k) => { const id = identityOfKey(k); return id.accountId === accountId && (!keep || !sameIdentity(id, keep)); });
       if (drop.length) await backend.delete(drop);
       return drop.length;
     } catch { return 0; }
@@ -147,7 +153,10 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
   async function dropBeat(accountId: string, beatId: string): Promise<number> {
     if (!backend) return 0;
     try {
-      const drop = (await backend.all()).filter((e): e is FirstBlockEntry => Boolean(e && typeof e === "object" && (e as FirstBlockEntry).accountId === accountId && Array.isArray((e as FirstBlockEntry).page?.items) && (e as FirstBlockEntry).page.items.some((it) => it?.id === beatId))).map((e) => e.key);
+      // Solo se leen las copias de esta cuenta (por clave), no las de todas.
+      const mine = (await backend.keys()).filter((k) => identityOfKey(k).accountId === accountId);
+      const entries = await Promise.all(mine.map((k) => backend.get(k)));
+      const drop = mine.filter((_, i) => { const e = entries[i] as FirstBlockEntry | undefined; return Boolean(e && typeof e === "object" && e.accountId === accountId && Array.isArray(e.page?.items) && e.page.items.some((it) => it?.id === beatId)); });
       if (drop.length) await backend.delete(drop);
       return drop.length;
     } catch { return 0; }
@@ -175,6 +184,7 @@ export function memoryFirstBlockBackend(): FirstBlockBackend & { map: Map<string
     put: async (e) => { map.set(e.key, structuredClone(e)); },
     delete: async (keys) => { for (const k of keys) map.delete(k); },
     all: async () => [...map.values()].map((v) => structuredClone(v)),
+    keys: async () => [...map.keys()],
   };
 }
 
@@ -189,6 +199,7 @@ export function indexedDbFirstBlockBackend(factory?: IDBFactory | null): FirstBl
     put: async (e) => { await tx("readwrite", (s) => { s.put(e); }); },
     delete: async (keys) => { if (keys.length) await tx("readwrite", (s) => { for (const k of keys) s.delete(k); }); },
     all: async () => (await tx<unknown[]>("readonly", (s) => s.getAll())) ?? [],
+    keys: async () => ((await tx<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String),
   };
 }
 

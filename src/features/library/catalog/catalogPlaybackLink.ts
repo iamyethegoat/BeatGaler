@@ -1,11 +1,12 @@
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
-import type { AudioState } from "../../../hooks/useAudio";
 import type { CatalogPlaybackSession } from "./catalogPlaybackSession";
 import { errorNotice, type Notice } from "../../../lib/notice";
 
+/** Señales del motor: contador de finales y posición (0–1) de la canción. */
+export interface EngineSignals { endedSeq: number; progress: number }
 interface EngineFacade {
-  state: Pick<AudioState, "endedSeq" | "progress">;
+  state: Pick<EngineSignals, "endedSeq">;
   play(beatId: string, urls: string[]): void;
   seek(ratio: number): void;
   togglePause(): void;
@@ -43,7 +44,7 @@ export function linkPlayback(
       // La sustitución de servicios vuelve a evaluar el progreso sin reiniciar las señales del motor.
       lastObservedProgress = undefined;
     },
-    onEngineState({ endedSeq, progress }: EngineFacade["state"], onEndedFailure: (error: unknown) => void) {
+    onEngineState({ endedSeq, progress }: EngineSignals, onEndedFailure: (error: unknown) => void) {
       if (endedSeq !== lastEnded) {
         lastEnded = endedSeq;
         void session.ended().catch(onEndedFailure);
