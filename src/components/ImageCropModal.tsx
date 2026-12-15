@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { COVER_JPEG_QUALITY, drawCoverCanvas } from "../lib/coverImage";
 
 type Point = { x: number; y: number };
 
@@ -10,7 +11,6 @@ interface Props {
 }
 
 const VIEWPORT = 340;
-const OUTPUT = 900;
 
 function clamp(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, v));
@@ -79,25 +79,8 @@ export default function ImageCropModal({ imageSrc, onCancel, onConfirm }: Props)
       const clampedSx = clamp(sx, 0, Math.max(0, natural.w - sWidth));
       const clampedSy = clamp(sy, 0, Math.max(0, natural.h - sHeight));
 
-      const canvas = document.createElement("canvas");
-      canvas.width = OUTPUT;
-      canvas.height = OUTPUT;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Could not crop image");
-
-      ctx.drawImage(
-        imgRef.current,
-        clampedSx,
-        clampedSy,
-        sWidth,
-        sHeight,
-        0,
-        0,
-        OUTPUT,
-        OUTPUT
-      );
-
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.94);
+      const canvas = drawCoverCanvas(imgRef.current, clampedSx, clampedSy, sWidth);
+      const dataUrl = canvas.toDataURL("image/jpeg", COVER_JPEG_QUALITY);
       // normalized crop rect
       const nx = clampedSx / natural.w;
       const ny = clampedSy / natural.h;

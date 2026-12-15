@@ -10,6 +10,7 @@ import type { CatalogBeatDetail, CatalogVersionedItem } from "./catalogCommandsA
 import { beatFromCatalogDetail, metadataPatch, type CatalogMutations, type PatchOutcome, type TransferOutcome } from "./catalogMutations";
 import { prepareProjectForBeat } from "./catalogProjectMerge";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
+import { coverFileForUpload } from "../../../lib/coverImage";
 
 type PendingReason = "uncertain" | "blocked" | "timeout";
 type RejectedReason = "conflict" | "error" | "failed" | "canceled" | "name-taken";
@@ -295,7 +296,7 @@ export function createBeatEditor(deps: DrawerSaveDeps & { mutations: Pick<Catalo
     saveDrawer: (input) => editDrawer(deps, input),
     replaceAudio: (beatId, file, options) => editDroppedAudio(mutations, beatId, file, options, loadProject),
     async replaceArtwork(beatId, sources) {
-      try { return await editArtworkFile(mutations, beatId, await resolveArtworkFile(await sources)); }
+      try { return await editArtworkFile(mutations, beatId, await coverFileForUpload(await resolveArtworkFile(await sources))); }
       catch (e) { return thrownFailure(e); }
     },
     async trash(items) {

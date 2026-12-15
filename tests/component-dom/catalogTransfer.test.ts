@@ -4,7 +4,9 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
-import { Sha256, createCatalogTransfer, describePart, sha256Hex } from "../../src/features/library/catalog/catalogTransfer";
+import { createCatalogTransfer, describePart } from "../../src/features/library/catalog/catalogTransfer";
+import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
+import { sha256Hex } from "../../src/features/library/catalog/catalogDigest";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 function fakeFetch(handler: (call: Call, n: number) => { status: number; body?: unknown; headers?: Record<string, string> } | Error) {

@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { createCatalogQueryStore, MAX_BLOCKS, MAX_INFLIGHT } from "../../src/features/library/catalog/catalogQueryStore";
 import { DEFAULT_FILTERS } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
+import { settle } from "../helpers/testUtils";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const residentIds = (store: ReturnType<typeof createCatalogQueryStore>) => { const s = store.getSnapshot(); const out: string[] = []; for (let i = s.firstOrdinal; i < s.endOrdinal; i++) out.push(store.itemAt(i)!.id); return out; };
 
 describe("catalogQueryStore", () => {
@@ -280,6 +280,18 @@ describe("catalogQueryStore: actualización en el sitio (E79)", () => {
     api.fake.beats.push(newBeat("otro", 5)); api.fake.bumpRevision();
     store.notifyLibraryChanged(); await settle();
     expect(residentIds(store)).toEqual(api.fake.sorted("name", { includeTags: ["odd"] })); expect(residentIds(store)).not.toContain("otro");
+  });
+
+  it("los beats que no cambiaron conservan su objeto (las tarjetas comparan por identidad); el que cambió llega nuevo", async () => {
+    const api = createCatalogFakeApi({ n: 100 });
+    const store = createCatalogQueryStore({ api, accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    const before = new Map(store.getSnapshot().blocks[0].items.map((it) => [it.id, it]));
+    const renamed = [...before.keys()][5]; api.fake.beats.find((b) => b.id === renamed)!.name = "Otro nombre"; api.fake.bumpRevision();
+    store.notifyLibraryChanged(); await settle();
+    const after = store.getSnapshot().blocks[0].items;
+    expect(after.find((it) => it.id === renamed)).toMatchObject({ name: "Otro nombre" }); expect(after.find((it) => it.id === renamed)).not.toBe(before.get(renamed));
+    expect(after.filter((it) => it.id !== renamed).every((it) => it === before.get(it.id))).toBe(true);
   });
 
   it("varios bloques residentes se vuelven a pedir completos y se sustituyen de una vez; el scroll continuo sigue con cursores nuevos", async () => {

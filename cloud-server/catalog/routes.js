@@ -158,11 +158,10 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       return { body: await commands.cancelOperation({ userId, ...eraHeaders(req), operationId: req.params.id }) };
     }));
     if (operations) {
-      // T09 — transferencias C7: recibo candidato, commit idempotente (202/200/409), reserva (renovar/readmitir), despacho (gateway).
+      // T09 — transferencias C7: recibo candidato, commit idempotente (202/200/409), renovar la reserva, despacho (gateway).
       router.put(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/receipt`, handle(async (req, _res, userId) => ({ body: await operations.putReceipt({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, receipt: body(req) }) })));
       router.post(`${CATALOG_PREFIX}/operations/:id/commit`, handle(async (req, _res, userId) => { const r = await operations.commitOperation({ userId, ...eraHeaders(req), operationId: req.params.id }); return { status: r.status, body: r.operation }; }));
       router.post(`${CATALOG_PREFIX}/operations/:id/reservation/renew`, handle(async (req, _res, userId) => ({ body: await operations.renewReservation({ userId, ...eraHeaders(req), operationId: req.params.id }) })));
-      router.post(`${CATALOG_PREFIX}/operations/:id/reservation/readmit`, handle(async (req, _res, userId) => ({ body: await operations.readmitReservation({ userId, ...eraHeaders(req), operationId: req.params.id }) })));
       router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/dispatch`, handle(async (req, _res, userId) => ({ body: await operations.markDispatched({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey }) })));
     }
     if (operations && direct) {

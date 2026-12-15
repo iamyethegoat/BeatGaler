@@ -1,76 +1,43 @@
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
-import type { AudioState } from "../../../hooks/useAudio";
 import type { CatalogPlaybackSession } from "./catalogPlaybackSession";
 import { errorNotice, type Notice } from "../../../lib/notice";
 
+/** El motor de audio visto por la sesión: lo que ella le pide y el final de la canción (que llega por callback, sin estado de React). */
 interface EngineFacade {
-  state: Pick<AudioState, "endedSeq" | "progress">;
   play(beatId: string, urls: string[]): void;
   seek(ratio: number): void;
   togglePause(): void;
+  audioPaused(): boolean | null;
+  onEnded(listener: () => void): () => void;
 }
 
-export function linkPlayback(
-  session: CatalogPlaybackSession,
-  engine: () => EngineFacade,
-  dom: { audioPaused(): boolean | null },
-) {
-  let lastEnded = engine().state.endedSeq;
-  let lastObservedProgress: number | undefined;
-  let lastPublishedProgress = 0;
-
-  function subscribe() {
-    return session.onEvent(({ kind, beatId }) => {
-      const { source } = session.getSnapshot();
-      const audio = engine();
-      if (kind === "play" && beatId && source) audio.play(beatId, [source.url]);
-      else if (kind === "seek0") audio.seek(0);
-      else if (kind === "replay") {
-        audio.seek(0);
-        if (dom.audioPaused() === true) audio.togglePause();
-      }
-    });
-  }
-
-  let unsubscribe = subscribe();
-  return {
-    setSession(next: CatalogPlaybackSession) {
-      if (next === session) return;
-      unsubscribe();
-      session = next;
-      unsubscribe = subscribe();
-      // La sustitución de servicios vuelve a evaluar el progreso sin reiniciar las señales del motor.
-      lastObservedProgress = undefined;
-    },
-    onEngineState({ endedSeq, progress }: EngineFacade["state"], onEndedFailure: (error: unknown) => void) {
-      if (endedSeq !== lastEnded) {
-        lastEnded = endedSeq;
-        void session.ended().catch(onEndedFailure);
-      }
-      if (Object.is(progress, lastObservedProgress)) return;
-      lastObservedProgress = progress;
-      if (Math.abs(progress - lastPublishedProgress) >= 0.01 || progress === 0) {
-        lastPublishedProgress = progress;
-        session.setProgress(progress);
-      }
-    },
-    dispose() {
-      unsubscribe();
-    },
-  };
+/** Conecta la sesión con el motor: sus eventos mueven el motor y el final de cada canción avanza la sesión. Devuelve la desconexión. */
+export function linkPlayback(session: CatalogPlaybackSession, engine: EngineFacade, onEndedFailure: (error: unknown) => void): () => void {
+  const offEvents = session.onEvent(({ kind, beatId }) => {
+    const { source } = session.getSnapshot();
+    if (kind === "play" && beatId && source) engine.play(beatId, [source.url]);
+    else if (kind === "seek0") engine.seek(0);
+    else if (kind === "replay") {
+      engine.seek(0);
+      if (engine.audioPaused() === true) engine.togglePause();
+    }
+  });
+  const offEnded = engine.onEnded(() => { void session.ended().catch(onEndedFailure); });
+  return () => { offEvents(); offEnded(); };
 }
-
 
 export function reportPlaybackFailure(setNotice: (notice: Notice) => void, action: string, error: unknown): void {
   const { code, message } = (error as { code?: unknown; message?: unknown }) ?? {};
   setNotice(errorNotice(`${action}: ${code ? `${String(code)} — ` : ""}${String(message ?? error)}`));
 }
 
-export function createGalleryPlaybackCommands({ session, knownDto, playingId, togglePause, setNotice }: {
+export function createGalleryPlaybackCommands({ session, knownDto, playingId, position, togglePause, setNotice }: {
   session: CatalogPlaybackSession;
   knownDto(id: string): CatalogBeatDto | undefined;
   playingId: string | null;
+  /** Avance (0–1) de la canción en el motor; solo lo lee Previous. */
+  position(): number;
   togglePause(): void;
   setNotice(notice: Notice): void;
 }) {
@@ -88,7 +55,7 @@ export function createGalleryPlaybackCommands({ session, knownDto, playingId, to
     },
     addToQueue(beat: Beat) { session.enqueue(targetOf(beat)); },
     handleNext() { void session.next().catch(onFailure("Couldn't skip to the next beat")); },
-    handlePrev() { void session.previous().catch(onFailure("Couldn't go back to the previous beat")); },
+    handlePrev() { void session.previous(position()).catch(onFailure("Couldn't go back to the previous beat")); },
     toggleShuffle() { void session.setShuffle(!session.getSnapshot().shuffle); },
     cycleRepeat() {
       const { repeat } = session.getSnapshot();

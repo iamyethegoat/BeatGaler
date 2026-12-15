@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import WebExperience from "./app/WebExperience";
 import { installStartupTrace } from "./features/perf/startupTrace";
+import { installPerfMonitor } from "./features/perf/perfMonitor";
 import { installWebFetchBoundary } from "./features/auth/webFetchBoundary";
 import { reportError } from "./features/analytics/analytics";
 import { playTrace } from "./features/playback/playTrace";
@@ -14,6 +15,7 @@ import "./components/appTheme";
 
 playTrace("APP_ENTRY_EXECUTE");
 installStartupTrace();
+installPerfMonitor();
 installWebFetchBoundary();
 // Errores que nadie capturó (fuera del árbol de React o en promesas): se registran; la pantalla de error solo cubre los de render.
 window.addEventListener("error", (event) => reportError(event.error ?? event.message));

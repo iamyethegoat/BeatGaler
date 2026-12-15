@@ -7,8 +7,9 @@
 //    epoch/lease_generation/operation. Mismo recibo → replay; distinto → 409 RECEIPT_CONFLICT.
 //  - commit: idempotente; 202 si falta verificación; 200 COMMITTED (instala archivos/objetos, beat nuevo o versión nueva, contadores,
 //    reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto (objetos nuevos conservados sin vincular).
-//  - cancel: no revierte COMMITTED; con posible envío (DISPATCHED/RECEIPT) → RECONCILE con objetos retenidos; si no → CANCELED y la
-//    reserva se libera. La reserva vencida bloquea el commit hasta una nueva admisión (readmit), nunca borra bytes.
+//  - cancel: no revierte COMMITTED; con posible envío (PART_MAY_HAVE_SENT_SQL) → RECONCILE con objetos retenidos; si no → CANCELED y la
+//    reserva se libera. Una reserva HELD vencida no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión);
+//    el worker termina CANCELED las importaciones abandonadas (reserva vencida y nada enviado) con expireAbandonedImports.
 //  - Jobs C8: claim FOR UPDATE SKIP LOCKED (lote ≤10, lease 60 s, lease_generation creciente), renew en transacción propia,
 //    checkpoint con fencing; backoff exponencial con jitter ≤15 min; 8 fallos transitorios → BLOCKED. El bucle del worker es T10.
 // PURGE se adscribe a T15 (501 en la API hasta entonces). Sin transporte: solo SQL + crypto.
@@ -40,6 +41,17 @@ const SHA_RE = /^[0-9a-f]{64}$/;
 
 const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
 const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
+// Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
+const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
+
+// C7.8 — una parte (alias `p`) PUDO llegar al proveedor salvo prueba en contra. La prueba: nunca se despachó, o cada despacho tiene su ticket
+// cerrado como fallo SIN efecto informado por el navegador (FAILED: rechazo, subida fallida, permanente, revocado, abortado). Un ticket vivo
+// o sin informe, un envío incierto o enviado, un recibo, una verificación o un despacho sin ticket (gateway) cuentan como posible envío:
+// esa operación no se cancela ni se descarta, la resuelve la reconciliación (nunca un reenvío a ciegas). Una sola lectura agregada de tickets.
+const PART_MAY_HAVE_SENT_SQL = `(p.dispatch_state NOT IN ('PENDING', 'DISPATCHED')
+    OR (SELECT count(*) FILTER (WHERE c.status <> 'FAILED') > 0 OR p.attempts > count(*) FILTER (WHERE c.status = 'FAILED')
+      FROM catalog_transfer_capabilities c WHERE c.user_id = p.user_id AND c.operation_id = p.operation_id AND c.part_key = p.part_key))`;
+const SENT_PARTS_SQL = `SELECT p.part_key, p.dispatch_state FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2 AND ${PART_MAY_HAVE_SENT_SQL}`;
 const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
 // random_id de Telegram: entero firmado de 64 bits, uniforme, como string decimal (C7.3). Se persiste antes del efecto.
@@ -342,11 +354,11 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
       const gen = o.generation_id;
       if (gen !== ctx.generation_id || o.authority_epoch !== ctx.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'operation belongs to a previous epoch/generation', {});
       const intent = JSON.parse(o.intent_json);
-      // Revalidación: versión/estado, Access/cuota y reserva vigente (C7.6).
+      // Revalidación: versión/estado, Access/cuota y reserva HELD (C7.6). Vencida no importa: comprobar aquí la cuota ES la readmisión
+      // (subida larga, cliente suspendido o ausente); el barrido nunca toca lo verificado.
       if (o.kind === 'IMPORT') {
-        const res = (await client.query('SELECT state, expires_at <= now() AS expired FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 FOR UPDATE', [uid, operationId])).rows[0];
+        const res = (await client.query('SELECT state FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 FOR UPDATE', [uid, operationId])).rows[0];
         if (!res || res.state !== 'HELD') throw new CatalogQueryError('RESERVATION_INVALID', 409, 'reservation is not held', { state: res ? res.state : null });
-        if (res.expired) throw new CatalogQueryError('RESERVATION_EXPIRED', 409, 'reservation expired; request readmission', {});
         const access = await resolveAccess(uid);
         const c = (await client.query('SELECT active_count::int AS a, trash_count::int AS t, purging_count::int AS p, pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
         if (access && access.maxBeats !== null && access.maxBeats !== undefined && c.a + c.t + c.p + (c.n - 1) >= access.maxBeats + quotaExtra(intent)) {
@@ -427,6 +439,16 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
     });
   }
 
+  // Partes que pudieron llegar al proveedor (C7.8); vacío = ninguna.
+  const sentParts = async (client, uid, operationId) => (await client.query(SENT_PARTS_SQL, [uid, operationId])).rows;
+  // Fin sin efecto en el proveedor (ninguna parte pudo enviarse): CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
+  async function endUnsent(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
+    await client.query("UPDATE catalog_transfer_operations SET status = 'CANCELED', last_error = coalesce($3, last_error), completed_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, o.operation_id, lastError]);
+    const r = await client.query("UPDATE catalog_reservations SET state = $3, resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' RETURNING reservation_id", [uid, o.operation_id, reservationState]);
+    if (r.rows.length) await client.query('UPDATE catalog_libraries SET pending_count = pending_count - 1, updated_at = now() WHERE user_id = $1', [uid]);
+    await client.query("UPDATE catalog_file_versions SET status = 'RETIRED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status = 'STAGED' AND file_id LIKE $4", [uid, o.generation_id, o.beat_id, `f-${o.operation_id.slice(4, 12)}-%`]);
+  }
+
   // ---------- POST /operations/:id/cancel ----------
   async function cancelOperation({ userId, era, epoch, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
@@ -435,71 +457,79 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
       if (!o) throw notFound('operation');
       if (o.status === 'COMMITTED') throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, 'a committed operation cannot be cancelled', { status: o.status });
       if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
-      const sent = (await client.query("SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND dispatch_state IN ('DISPATCHED', 'RECEIPT', 'VERIFIED')", [uid, operationId])).rows[0].n;
-      if (sent > 0 && o.status !== 'RECONCILE') {
+      const sent = await sentParts(client, uid, operationId);
+      if (sent.length && o.status !== 'RECONCILE') {
         // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra, C7).
         await client.query("UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = 'CANCEL_AFTER_DISPATCH' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
-        // T10: reconciliación por parte con envío incierto (nunca reenvío automático).
-        const uncertain = (await client.query("SELECT part_key FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND dispatch_state IN ('DISPATCHED', 'RECEIPT')", [uid, operationId])).rows;
-        for (const p of uncertain) await enqueue({ jobId: partJobId('reconcile', operationId, p.part_key), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey: p.part_key } });
+        // T10: reconciliación de cada parte que pudo enviarse y aún no está verificada (nunca reenvío automático).
+        for (const p of sent) {
+          if (['DISPATCHED', 'RECEIPT'].includes(p.dispatch_state)) await enqueue({ jobId: partJobId('reconcile', operationId, p.part_key), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey: p.part_key } });
+        }
         return opDto(client, uid, operationId, { changed: true });
       }
-      if (sent > 0 && o.status === 'RECONCILE') return opDto(client, uid, operationId, { changed: false });
-      await client.query("UPDATE catalog_transfer_operations SET status = 'CANCELED', completed_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
-      const r = await client.query("UPDATE catalog_reservations SET state = 'RELEASED', resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' RETURNING reservation_id", [uid, operationId]);
-      if (r.rows.length) await client.query('UPDATE catalog_libraries SET pending_count = pending_count - 1, updated_at = now() WHERE user_id = $1', [uid]);
-      await client.query("UPDATE catalog_file_versions SET status = 'RETIRED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status = 'STAGED' AND file_id LIKE $4", [uid, o.generation_id, o.beat_id, `f-${operationId.slice(4, 12)}-%`]);
+      if (sent.length) return opDto(client, uid, operationId, { changed: false });
+      await endUnsent(client, uid, o);
       return opDto(client, uid, operationId, { changed: true });
     });
   }
 
-  // ---------- reservas: renovar (15 min, máximo 24 h) y readmitir tras vencimiento (re-comprueba cuota) ----------
+  // ---------- barrido del worker: importaciones abandonadas ----------
+  // Reserva vencida (nadie la renovó) y ninguna parte pudo llegar al proveedor → CANCELED con la plaza liberada (reserva EXPIRED). Lo que
+  // pudo enviarse no se toca: queda para la reconciliación (C7.8). Cada operación en su propia transacción corta, con el lock de su
+  // biblioteca y re-comprobación; sin red. Con una restauración sin reconciliar no se barre nada (mismo cierre que el reclamo de jobs).
+  // Solo bibliotecas que libraryTx.mutate admite (POSTGRES, IDLE, sin cuarentena): una congelada no ocupa el lote en cada pasada.
+  async function expireAbandonedImports({ limit = 20 } = {}) {
+    const n = Math.min(50, Math.max(1, Math.floor(Number(limit)) || 1));
+    let rows;
+    try {
+      rows = (await pool.query(`SELECT r.user_id, r.operation_id, l.authority_era::text AS era, l.authority_epoch::text AS epoch
+        FROM catalog_libraries l
+        JOIN catalog_reservations r ON r.user_id = l.user_id AND r.state = 'HELD' AND r.expires_at <= now()
+        JOIN catalog_transfer_operations o ON o.user_id = r.user_id AND o.operation_id = r.operation_id AND o.status IN ('PREPARED', 'TRANSFERRING')
+        WHERE l.pending_count > 0 AND l.authority = 'POSTGRES' AND l.migration_state = 'IDLE'
+          AND NOT EXISTS (SELECT 1 FROM control_plane_flush_quarantine q WHERE q.user_id = l.user_id AND q.resolved_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM catalog_operation_parts p WHERE p.user_id = o.user_id AND p.operation_id = o.operation_id AND ${PART_MAY_HAVE_SENT_SQL})
+          AND NOT EXISTS (SELECT 1 FROM catalog_restore_runs x WHERE x.status <> 'RECONCILED')
+        ORDER BY r.expires_at LIMIT $1`, [n])).rows;
+    } catch (error) { throw sqlError(error); }
+    const out = { expired: 0, skipped: 0, failed: 0 };
+    for (const row of rows) {
+      try {
+        const done = await libraryTx.mutate(row.user_id, { era: row.era, epoch: row.epoch }, async ({ client, uid }) => {
+          const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, row.operation_id])).rows[0];
+          if (!o || !['PREPARED', 'TRANSFERRING'].includes(o.status)) return false;
+          const held = (await client.query("SELECT 1 FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' AND expires_at <= now() FOR UPDATE", [uid, row.operation_id])).rows.length > 0;
+          if (!held || (await sentParts(client, uid, row.operation_id)).length) return false; // renovada o con un envío nuevo entre medias
+          await endUnsent(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
+          return true;
+        });
+        out[done ? 'expired' : 'skipped']++;
+      } catch { out.failed++; } // biblioteca congelada, época cambiada o fallo puntual: la próxima pasada lo reintenta
+    }
+    return out;
+  }
+
+  // ---------- reservas: renovar (15 min, máximo 24 h); vencida, el commit vuelve a comprobar la cuota (no hay readmisión aparte) ----------
   async function renewReservation({ userId, era, epoch, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
       const res = (await client.query('SELECT reservation_id, state, expires_at <= now() AS expired, max_until <= now() AS capped FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 FOR UPDATE', [uid, operationId])).rows[0];
       if (!res) throw notFound('reservation');
       if (res.state !== 'HELD') throw new CatalogQueryError('RESERVATION_INVALID', 409, `reservation is ${res.state}`, { state: res.state });
-      if (res.capped) throw new CatalogQueryError('RESERVATION_EXPIRED', 409, 'reservation reached its 24 h maximum', { readmit: true });
-      if (res.expired) throw new CatalogQueryError('RESERVATION_EXPIRED', 409, 'reservation expired; request readmission', { readmit: true });
+      if (res.capped) throw new CatalogQueryError('RESERVATION_EXPIRED', 409, 'reservation reached its 24 h maximum');
+      if (res.expired) throw new CatalogQueryError('RESERVATION_EXPIRED', 409, 'reservation expired');
       await client.query('UPDATE catalog_reservations SET expires_at = least(now() + make_interval(secs => $3), max_until), renewals = renewals + 1 WHERE user_id = $1 AND reservation_id = $2', [uid, res.reservation_id, RESERVATION_TTL_MS / 1000]);
       return opDto(client, uid, operationId, { renewed: true });
     });
   }
-  async function readmitReservation({ userId, era, epoch, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
-      const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o || o.kind !== 'IMPORT') throw notFound('operation');
-      const res = (await client.query('SELECT reservation_id, state, expires_at <= now() AS expired FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 FOR UPDATE', [uid, operationId])).rows[0];
-      if (!res) throw notFound('reservation');
-      if (res.state === 'HELD' && !res.expired) return opDto(client, uid, operationId, { readmitted: false });
-      if (res.state === 'HELD') {
-        // La plaza vencida deja de contar; se vuelve a comprobar la cuota antes de volver a admitirla.
-        await client.query("UPDATE catalog_reservations SET state = 'EXPIRED', resolved_at = now() WHERE user_id = $1 AND reservation_id = $2", [uid, res.reservation_id]);
-        await client.query('UPDATE catalog_libraries SET pending_count = pending_count - 1, updated_at = now() WHERE user_id = $1', [uid]);
-      }
-      await assertQuota(client, uid, JSON.parse(o.intent_json));
-      const reservationId = `res-${randomUUID()}`;
-      await client.query('DELETE FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2', [uid, operationId]);
-      await client.query(`INSERT INTO catalog_reservations(user_id, reservation_id, operation_id, kind, state, expires_at, max_until) VALUES ($1, $2, $3, 'BEAT_SLOT', 'HELD', now() + make_interval(secs => $4), now() + make_interval(secs => $5))`, [uid, reservationId, operationId, RESERVATION_TTL_MS / 1000, RESERVATION_MAX_MS / 1000]);
-      await client.query('UPDATE catalog_transfer_operations SET reservation_id = $3 WHERE user_id = $1 AND operation_id = $2', [uid, operationId, reservationId]);
-      await client.query('UPDATE catalog_libraries SET pending_count = pending_count + 1, updated_at = now() WHERE user_id = $1', [uid]);
-      return opDto(client, uid, operationId, { readmitted: true });
-    });
-  }
-  // Vencimiento de reservas (paso de mantenimiento invocable; T10 lo programa): libera plazas vencidas sin tocar bytes ni operaciones.
-  async function expireReservations({ userId, era, epoch, limit = 50 } = {}) {
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
-      const r = await client.query(`UPDATE catalog_reservations SET state = 'EXPIRED', resolved_at = now() WHERE (user_id, reservation_id) IN (
-          SELECT user_id, reservation_id FROM catalog_reservations WHERE user_id = $1 AND state = 'HELD' AND expires_at <= now() ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING reservation_id`, [uid, limit]);
-      if (r.rows.length) await client.query('UPDATE catalog_libraries SET pending_count = pending_count - $2, updated_at = now() WHERE user_id = $1', [uid, r.rows.length]);
-      return { expired: r.rows.length };
-    });
-  }
+  // `discardable`: cancelarla ahora la termina CANCELED sin efecto en el proveedor (ninguna parte pudo enviarse); el cliente la descarta al
+  // volver a añadir el beat. Solo se consulta en los estados donde puede ser cierto (no en el sondeo de VERIFYING/READY del commit).
   async function getOperation({ userId, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.read(userId, ({ client, uid }) => opDto(client, uid, operationId));
+    return libraryTx.read(userId, async ({ client, uid }) => {
+      const dto = await opDto(client, uid, operationId);
+      return { ...dto, discardable: DISCARDABLE_STATUSES.includes(dto.status) && !(await sentParts(client, uid, operationId)).length };
+    });
   }
 
   // ---------- Jobs C8 (primitivas; el bucle es T10) ----------
@@ -581,7 +611,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   }
 
   return Object.freeze({
-    createOperation, markDispatched, assignSender, putReceipt, recordVerification, commitOperation, cancelOperation, renewReservation, readmitReservation, expireReservations, getOperation,
+    createOperation, markDispatched, assignSender, putReceipt, recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
     enqueueJob, claimJobs, renewJobLease, completeJob, failJob, backoffMs,
     limits: Object.freeze({ RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX }),
   });

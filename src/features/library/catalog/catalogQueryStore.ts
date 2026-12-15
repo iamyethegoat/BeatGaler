@@ -89,6 +89,14 @@ export interface CatalogSeed {
 }
 
 const bytesOf = (items: readonly CatalogBeatDto[]): number => new TextEncoder().encode(JSON.stringify(items)).length;
+/** Mismo contenido JSON (los DTO llegan del servidor como objetos nuevos en cada petición aunque nada haya cambiado). */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameData(x, b[i]));
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(b)) return false;
+  const ka = Object.keys(a); const ob = b as Record<string, unknown>;
+  return ka.length === Object.keys(ob).length && ka.every((k) => sameData((a as Record<string, unknown>)[k], ob[k]));
+}
 const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]): CatalogEdgeError =>
   isCatalogApiError(error) ? { code: error.code, status: error.status, message: error.message, direction }
     : { code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null, message: error instanceof Error ? error.message : String(error), direction };
@@ -165,8 +173,13 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     }
     return true;
   }
+  // Un beat que ya estaba residente y no cambió conserva su objeto (una comparación por beat y petición): quien lo pinta compara por
+  // identidad y no lo vuelve a dibujar tras una actualización en el sitio o la revalidación de la copia local.
   function toBlock(page: CatalogPage): CatalogBlock {
-    return { startOrdinal: page.startOrdinal, items: Object.freeze(page.items.slice()), nextCursor: page.nextCursor, previousCursor: page.previousCursor, resumeCursor: page.resumeCursor, bytes: bytesOf(page.items) };
+    const resident = new Map<string, CatalogBeatDto>();
+    for (const b of snapshot.blocks) for (const it of b.items) resident.set(it.id, it);
+    const items = page.items.map((it) => { const old = resident.get(it.id); return old && sameData(old, it) ? old : it; });
+    return { startOrdinal: page.startOrdinal, items: Object.freeze(items), nextCursor: page.nextCursor, previousCursor: page.previousCursor, resumeCursor: page.resumeCursor, bytes: bytesOf(page.items) };
   }
   // Evicción solo en extremos, nunca dentro de la protección; libera referencias al confirmar (plan B §5).
   function evict(blocks: CatalogBlock[]): CatalogBlock[] {

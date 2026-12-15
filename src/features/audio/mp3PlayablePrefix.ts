@@ -133,11 +133,28 @@ function hasMarker(bytes: Uint8Array, offset: number, marker: string): boolean {
   return true;
 }
 
-/** Duration recorded by an MP3 encoder in the first MPEG frame, if present. */
-export function mp3DeclaredDuration(input: ArrayBuffer | Uint8Array): number | null {
-  const bytes = asBytes(input);
-  const firstFrameOffset = measureMp3PlayablePrefix(bytes).firstFrameOffset;
-  if (firstFrameOffset === null) return null;
+/**
+ * Duration probe for an MP3 that arrives in order (streaming). Each call gets the next bytes and their offset in the file and answers as
+ * soon as the first MPEG frame is in view: the encoder's declared duration (Xing/Info/VBRI) or, without one, an estimate from the average
+ * bitrate of the complete frames seen and the file size (exact for CBR). An ID3v2 tag larger than the first bytes (embedded artwork) is
+ * skipped by its declared size and the frame is looked for in later bytes. null = not known (yet).
+ */
+export function createMp3DurationProbe(fileSize: number): (bytes: Uint8Array, offset: number) => number | null {
+  let audioStart = 0; // file offset where the audio (or the next ID3v2 tag) starts
+  return (bytes, offset) => {
+    const local = audioStart - offset;
+    if (local < 0 || local >= bytes.length) return null;
+    const view = bytes.subarray(local);
+    const measured = measureMp3PlayablePrefix(view);
+    if (measured.waitingForId3) { audioStart += measured.id3Bytes; return null; }
+    if (measured.firstFrameOffset === null || measured.audioBytes === 0) return null;
+    const audioBytes = fileSize - audioStart - measured.firstFrameOffset;
+    return declaredDurationAt(view, measured.firstFrameOffset) ?? (audioBytes > 0 ? audioBytes * measured.playableSeconds / measured.audioBytes : null);
+  };
+}
+
+/** Duration recorded by the MP3 encoder (Xing/Info/VBRI) in the first MPEG frame, if present. */
+function declaredDurationAt(bytes: Uint8Array, firstFrameOffset: number): number | null {
   const frame = parseFrame(bytes, firstFrameOffset);
   if (!frame || frame.layer !== 3) return null;
   const frameEnd = firstFrameOffset + frame.byteLength;

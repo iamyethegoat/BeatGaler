@@ -523,10 +523,11 @@ function createDirectTransportControl({
   }
 
   async function managerBotApiCall(token, method, payload, options = {}) {
+    // FormData only for operator tools that upload a small generated file (scripts/bot-pool-probe.cjs); JSON otherwise.
+    const multipart = typeof FormData === 'function' && payload instanceof FormData;
     const response = await managerBotFetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload || {}),
+      ...(multipart ? { body: payload } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload || {}) }),
       ...(options.signal ? { signal: options.signal } : {}),
     });
     const body = await response.json().catch(() => ({}));
@@ -537,6 +538,7 @@ function createDirectTransportControl({
       error.manager_bot_api_response = true;
       error.http_status = Number(response.status) || null;
       error.api_error_code = Number(body?.error_code) || null;
+      error.retry_after = Number(body?.parameters?.retry_after) || null;
       throw error;
     }
     return body.result;
@@ -900,6 +902,11 @@ function createDirectTransportControl({
     catalogTransport,
     // File-backed transactions for callers that own this controller instance.
     poolState: { stateSnapshot, mutateState },
+    // Operator tools (scripts/bot-pool-probe.cjs) reuse the same Bot API, managed-token and membership primitives.
+    // Read-only towards the pool and its state file; tokens are returned to the caller and never logged here.
+    managedBots: Object.freeze({
+      loadPool, resolveManagedToken, rotateManagedToken, managerBotApiCall, inviteAndPromote,
+    }),
   };
 }
 

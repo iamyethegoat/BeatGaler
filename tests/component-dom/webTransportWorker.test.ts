@@ -1,168 +1,68 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import { WEB_DIRECT_MAX_FILE_BYTES, type WebTransportWorkerCommand } from "../../src/features/cloud/webTransportWorkerProtocol";
+import { boundSession, dispatch, fake, FakeLong, loadWorker, long, MtPeerNotFoundError, posted, request, unloadWorker } from "../helpers/fakeMtcute";
 
-const transport = vi.hoisted(() => {
-  const audioMedia = { type: "audio", mimeType: "audio/mpeg", fileSize: 5 };
-  const projectMedia = { type: "document", mimeType: "application/zip", fileSize: 5 };
-  let peerAvailable = true;
-  let clientOptions: any = null;
-  let lastClient: any = null;
-  const importSession = vi.fn(async () => undefined);
-  class FakeLong {
-    constructor(public low: number, public high: number, public unsigned = false) {}
-    static fromString(decimal: string, unsigned: boolean) {
-      const value = BigInt(decimal);
-      return new FakeLong(Number(BigInt.asIntN(32, value)), Number(BigInt.asIntN(32, value >> 32n)), unsigned);
+vi.mock("@mtcute/web", async () => (await import("../helpers/fakeMtcute")).mtcuteModule);
+
+// Vault de prueba: 701 (audio) y 702 (PROJECT) existen; el peer del vault puede no estar en la caché local (peerAvailable = false).
+const audioMedia = { type: "audio", mimeType: "audio/mpeg", fileSize: 5 };
+const projectMedia = { type: "document", mimeType: "application/zip", fileSize: 5 };
+let peerAvailable = true;
+const notCached = () => new MtPeerNotFoundError("Peer -1001234567890 is not found in local cache");
+const sendMedia = vi.fn(async (_vault: unknown, _media: any, options: any) => {
+  options.progressCallback?.(2, 5);
+  options.progressCallback?.(5, 5);
+  return { id: 91, media: undefined as { fileSize: number; raw: { id: number } } | undefined };
+});
+fake.setup = client => Object.assign(client, {
+  getChat: vi.fn(async (peer: any) => {
+    if (!peerAvailable) {
+      if (peer?._ === "inputPeerChannel" && peer.accessHash?.low === 42) peerAvailable = true;
+      else throw notCached();
     }
-  }
-  class MtPeerNotFoundError extends Error {}
-  const boundSession: any = {
-    initConnectionCalled: false,
-    _sessionId: new FakeLong(1, 2, false),
-    _seqNo: 0,
-    _lastMessageId: new FakeLong(0, 0, false),
-    _timeOffset: 0,
-    queuedAcks: [],
-    recentOutgoingMsgIds: new Set(),
-    recentIncomingMsgIds: new Set(),
-    lastSessionCreatedUid: new FakeLong(0, 0, false),
-    resetState() {
-      this._sessionId = new FakeLong(9, 9, false);
-      this._seqNo = 0;
-      this._lastMessageId = new FakeLong(0, 0, false);
-      this.initConnectionCalled = false;
-    },
-  };
-  class SessionConnection {
-    params = { isMainConnection: true, isMainDcConnection: true, dc: { id: 2 } };
-    _session = boundSession;
-    _salts = { currentSalt: new FakeLong(0, 0, false) };
-    connect() {
-      connectSnapshot = {
-        low: this._session._sessionId.low,
-        high: this._session._sessionId.high,
-        unsigned: this._session._sessionId.unsigned,
-        seqNo: this._session._seqNo,
-        lastMessageId: this._session._lastMessageId,
-        timeOffset: this._session._timeOffset,
-        serverSalt: this._salts.currentSalt,
-        queuedAcks: [...this._session.queuedAcks],
-        initConnectionCalled: this._session.initConnectionCalled,
-      };
+    return { id: -1001234567890 };
+  }),
+  // RPC en bruto: solo el descubrimiento del peer con access hash 0 (regla de Telegram para bots).
+  call: vi.fn(async (request: any) => {
+    if (request?._ !== "channels.getChannels" || request.id?.[0]?.channelId !== 1234567890 ||
+        request.id?.[0]?.accessHash?.low !== 0 || request.id?.[0]?.accessHash?.high !== 0) {
+      throw new Error(`Unexpected raw RPC: ${request?._}`);
     }
-    reset() { this._session.initConnectionCalled = false; }
-  }
-  const boundConnection = new SessionConnection();
-  let connectSnapshot: any = null;
-  const connect = vi.fn(async () => { boundConnection.connect(); });
-  const onUsableAdd = vi.fn();
-  const network = {
-    _dcConnections: new Map([
-      [2, {
-        main: {
-          _connections: [boundConnection],
-          onUsable: { add: onUsableAdd },
-        },
-      }],
-    ]),
-  };
-  const sendMedia = vi.fn(async (_vault: unknown, _media: any, options: any) => {
-    options.progressCallback?.(2, 5);
-    options.progressCallback?.(5, 5);
-    return { id: 91, media: undefined as { fileSize: number; raw: { id: number } } | undefined };
-  });
-  class TelegramClient {
-    constructor(options: any) { clientOptions = options; this.storage = options.storage; lastClient = this; }
-    storage: any;
-    onConnectionState = { add: vi.fn(), remove: vi.fn() };
-    onError = { add: vi.fn(), remove: vi.fn() };
-    importSession = importSession;
-    connect = connect;
-    startUpdatesLoop = vi.fn(async () => undefined);
-    mt = { network };
-    getMe = vi.fn(async () => ({ id: 4242, isBot: true }));
-    getChat = vi.fn(async (peer: any) => {
-      if (!peerAvailable) {
-        if (peer?._ === "inputPeerChannel" && peer.accessHash?.low === 42) peerAvailable = true;
-        else throw new MtPeerNotFoundError("Peer -1001234567890 is not found in local cache");
-      }
-      return { id: -1001234567890 };
-    });
-    call = vi.fn(async (request: any) => {
-      if (request?._ !== "channels.getChannels" || request.id?.[0]?.channelId !== 1234567890 ||
-          request.id?.[0]?.accessHash?.low !== 0 || request.id?.[0]?.accessHash?.high !== 0) {
-        throw new Error(`Unexpected raw RPC: ${request?._}`);
-      }
-      peerAvailable = true;
-      return {
-        _: "messages.chats",
-        chats: [{ _: "channel", id: 1234567890, accessHash: new FakeLong(42, 0) }],
-      };
-    });
-    resolvePeer = vi.fn(async () => {
-      if (!peerAvailable) throw new MtPeerNotFoundError("Peer -1001234567890 is not found in local cache");
-      return { _: "inputPeerChannel", channelId: 1234567890, accessHash: new FakeLong(42, 0) };
-    });
-    getMessages = vi.fn(async (_vault: unknown, ids: number[]) => {
-      if (!peerAvailable) throw new MtPeerNotFoundError("Peer -1001234567890 is not found in local cache");
-      return ids.map(id => id === 701
-        ? { id, text: "", media: audioMedia }
-        : id === 702
-          ? { id, text: "", media: projectMedia }
-          : null);
-    });
-    getFullChat = vi.fn();
-    downloadChunk = vi.fn(async () => new Uint8Array([1, 2]));
-    downloadAsIterable = vi.fn(async function* (_media: unknown, options: { offset?: number }) {
-      if ((options?.offset || 0) < 5) yield new Uint8Array([3, 4, 5]);
-    });
-    uploadFile = vi.fn(async (input: { file: Blob; progressCallback?: (bytes: number, total: number) => void }) => {
-      input.progressCallback?.(input.file.size, input.file.size);
-      return { _: "inputFile" };
-    });
-    sendMedia = sendMedia;
-    destroy = vi.fn(async () => {});
-  }
-  return {
-    FakeLong,
-    importSession,
-    connect,
-    boundSession,
-    boundConnection,
-    onUsableAdd,
-    sendMedia,
-    setPeerAvailable: (value: boolean) => { peerAvailable = value; },
-    isPeerAvailable: () => peerAvailable,
-    MtPeerNotFoundError,
-    TelegramClient,
-    SessionConnection,
-    getConnectSnapshot: () => connectSnapshot,
-    WebCryptoProvider: class {
-      constructor(public readonly options: unknown) {}
-    },
-    getClientOptions: () => clientOptions,
-    getLastClient: () => lastClient,
-  };
+    peerAvailable = true;
+    return { _: "messages.chats", chats: [{ _: "channel", id: 1234567890, accessHash: new FakeLong(42, 0) }] };
+  }),
+  resolvePeer: vi.fn(async () => {
+    if (!peerAvailable) throw notCached();
+    return { _: "inputPeerChannel", channelId: 1234567890, accessHash: new FakeLong(42, 0) };
+  }),
+  getMessages: vi.fn(async (_vault: unknown, ids: number[]) => {
+    if (!peerAvailable) throw notCached();
+    return ids.map(id => id === 701 ? { id, text: "", media: audioMedia } : id === 702 ? { id, text: "", media: projectMedia } : null);
+  }),
+  getFullChat: vi.fn(),
+  downloadChunk: vi.fn(async () => new Uint8Array([1, 2])),
+  downloadAsIterable: vi.fn(async function* (_media: unknown, options: { offset?: number }) {
+    if ((options?.offset || 0) < 5) yield new Uint8Array([3, 4, 5]);
+  }),
+  uploadFile: vi.fn(async (input: { file: Blob; progressCallback?: (bytes: number, total: number) => void }) => {
+    input.progressCallback?.(input.file.size, input.file.size);
+    return { _: "inputFile" };
+  }),
+  sendMedia,
 });
 
-vi.mock("@mtcute/web", () => ({
-  TelegramClient: transport.TelegramClient,
-  Long: transport.FakeLong,
-  MtPeerNotFoundError: transport.MtPeerNotFoundError,
-  SessionConnection: transport.SessionConnection,
-  WebCryptoProvider: transport.WebCryptoProvider,
-  MemoryStorage: class { peers = { getById: async () => transport.isPeerAvailable() ? { _: "inputPeerChannel" } : null }; },
-  InputMedia: {
-    document: (file: File, options: unknown) => ({ type: "document", file, ...options as object }),
-  },
-}));
+/** La sesión del arranque: con un acuse pendiente y DC de medios. */
+const workerSession = (overrides: Record<string, unknown> = {}) => boundSession({
+  temp_session_state: { ...boundSession().temp_session_state, queuedAcks: [long(77, 88)] },
+  temp_primary_dcs: { main: { id: 2 }, media: { id: 2 } },
+  ...overrides,
+});
 
-const originalOnMessage = globalThis.onmessage;
 const originalWorker = globalThis.Worker;
-const posted: any[] = [];
 let catalogBridge: CatalogWorkerBridge | undefined;
 
+// Hace de `Worker` para WebTransportWorkerClient: sus órdenes llegan al Worker real de este hilo y sus respuestas vuelven al cliente.
 class CatalogWorkerBridge {
   onmessage: ((event: MessageEvent) => void) | null = null;
   postMessage = vi.fn((data: WebTransportWorkerCommand) => {
@@ -174,59 +74,23 @@ class CatalogWorkerBridge {
   }
 }
 
-function dispatch(data: WebTransportWorkerCommand): void {
-  globalThis.onmessage?.(new MessageEvent("message", { data }));
-}
-
 beforeAll(async () => {
-  vi.stubGlobal("postMessage", (message: any) => {
-    posted.push(message);
+  await loadWorker(message => {
     catalogBridge?.onmessage?.(new MessageEvent("message", { data: message }));
     if (message?.event === "download-chunk") {
-      queueMicrotask(() => {
-        (globalThis.onmessage as any)?.({
-          data: { requestId: `ack-${message.downloadedBytes}`, op: "stream_ack", targetRequestId: message.requestId },
-        });
-      });
+      queueMicrotask(() => dispatch({ requestId: `ack-${message.downloadedBytes}`, op: "stream_ack", targetRequestId: message.requestId }));
     }
   });
-  await import("../../src/features/cloud/webTransport.worker");
-  await send({
-    requestId: "init",
-    op: "initialize",
-    session: {
-      chat_id: "-1001234567890",
-      transport_user_id: "4242",
-      expected_bot_id: "4242",
-      temp_api_id: 12345,
-      temp_auth_key: new Uint8Array(256).fill(7),
-      temp_session_id: { low: 123456, high: 789, unsigned: false },
-      temp_session_state: {
-        seqNo: 2,
-        lastMessageId: { low: 333, high: 444, unsigned: false },
-        timeOffset: 5,
-        serverSalt: { low: 55, high: 66, unsigned: false },
-        queuedAcks: [{ low: 77, high: 88, unsigned: false }],
-        bindMsgId: { low: 111, high: 222, unsigned: false },
-        lastSessionCreatedUid: { low: 0, high: 0, unsigned: false },
-      },
-      temp_primary_dcs: { main: { id: 2 }, media: { id: 2 } },
-    },
-  });
+  await send({ requestId: "init", op: "initialize", session: workerSession() });
   await send({ requestId: "verify", op: "verify" });
 });
 
-afterAll(() => {
-  globalThis.onmessage = originalOnMessage;
-  vi.unstubAllGlobals();
-});
+afterAll(unloadWorker);
 
+/** Manda una orden al Worker y devuelve todo lo que publicó hasta su respuesta. */
 async function send(data: any, timeout = 1000): Promise<any[]> {
   const start = posted.length;
-  dispatch(data);
-  await vi.waitFor(() => {
-    expect(posted.slice(start).some(message => message.requestId === data.requestId && "ok" in message)).toBe(true);
-  }, { timeout });
+  await request(data, timeout);
   return posted.slice(start);
 }
 
@@ -244,10 +108,10 @@ describe("catalog transfers through the Web Worker", () => {
   beforeEach(() => {
     vi.stubGlobal("Worker", CatalogWorkerBridge);
     client = new WebTransportWorkerClient();
-    transport.sendMedia.mockClear();
-    transport.getLastClient().uploadFile.mockClear();
-    transport.getLastClient().getMessages.mockClear();
-    transport.getLastClient().downloadAsIterable.mockClear();
+    sendMedia.mockClear();
+    fake.lastClient().uploadFile.mockClear();
+    fake.lastClient().getMessages.mockClear();
+    fake.lastClient().downloadAsIterable.mockClear();
   });
 
   afterEach(() => {
@@ -258,33 +122,33 @@ describe("catalog transfers through the Web Worker", () => {
   it("passes the ticket identity and original file through to Telegram and returns progress and a receipt", async () => {
     const input = sendInput();
     const progress = vi.fn();
-    transport.sendMedia.mockResolvedValueOnce({ id: 93, media: { fileSize: 4, raw: { id: 193 } } });
+    sendMedia.mockResolvedValueOnce({ id: 93, media: { fileSize: 4, raw: { id: 193 } } });
 
     await expect(client.catalogSend(input, progress)).resolves.toEqual({
       messageId: 93, documentId: "193", size: 4, senderId: "4242", chatId: String(chatId),
     });
     expect(catalogBridge?.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ op: "catalog_send", input }));
-    expect(transport.getLastClient().uploadFile).toHaveBeenCalledExactlyOnceWith({
+    expect(fake.lastClient().uploadFile).toHaveBeenCalledExactlyOnceWith({
       file: input.file, fileName: "beat.mp3", fileSize: 4, fileMime: "audio/mpeg", progressCallback: expect.any(Function),
     });
-    expect(transport.sendMedia).toHaveBeenCalledExactlyOnceWith(chatId, {
+    expect(sendMedia).toHaveBeenCalledExactlyOnceWith(chatId, {
       type: "document", file: { _: "inputFile" }, fileName: "beat.mp3", fileSize: 4,
       fileMime: "audio/mpeg", caption: input.caption,
-    }, { silent: true, randomId: new transport.FakeLong(-1, -2, false) });
+    }, { silent: true, randomId: new FakeLong(-1, -2, false) });
     expect(progress).toHaveBeenCalledExactlyOnceWith({ uploadedBytes: 4, totalBytes: 4 });
   });
 
   it("surfaces an uncertain send failure without resending", async () => {
-    transport.sendMedia.mockRejectedValueOnce(new Error("connection closed after send"));
+    sendMedia.mockRejectedValueOnce(new Error("connection closed after send"));
     await expect(client.catalogSend(sendInput())).rejects.toMatchObject({
       message: "send: connection closed after send",
       failure: { kind: "UNCERTAIN", code: "UNKNOWN", retryAfterMs: 60_000 },
     });
-    expect(transport.sendMedia).toHaveBeenCalledTimes(1);
+    expect(sendMedia).toHaveBeenCalledTimes(1);
   });
 
   it("reads an aligned range, clips EOF and shares media resolution with playback", async () => {
-    const { getMessages, downloadAsIterable } = transport.getLastClient();
+    const { getMessages, downloadAsIterable } = fake.lastClient();
     getMessages.mockResolvedValueOnce([{ id: messageId, media }]);
     downloadAsIterable.mockImplementationOnce(async function* () { yield new Uint8Array([6, 7, 8]); });
 
@@ -302,7 +166,7 @@ describe("catalog transfers through the Web Worker", () => {
   });
 
   it("rejects invalid ranges, missing messages and short reads with their distinct errors", async () => {
-    const { getMessages, downloadAsIterable } = transport.getLastClient();
+    const { getMessages, downloadAsIterable } = fake.lastClient();
     await expect(client.catalogRead({ messageId: 802, offset: 1, length: 4096 })).rejects.toMatchObject({
       code: "TRANSFER_FAILED", message: "Galer Cloud catalog read range is invalid.",
     });
@@ -318,7 +182,7 @@ describe("catalog transfers through the Web Worker", () => {
   });
 
   it("cancels the targeted in-flight catalog read with the shared cancel command", async () => {
-    const { getMessages, downloadAsIterable } = transport.getLastClient();
+    const { getMessages, downloadAsIterable } = fake.lastClient();
     getMessages.mockResolvedValueOnce([{ id: 804, media }]);
     let release!: () => void;
     const released = new Promise<void>(resolve => { release = resolve; });
@@ -360,15 +224,17 @@ describe("catalog transfers through the Web Worker", () => {
 
 describe("Galer Cloud single-file Web Worker", () => {
   beforeEach(() => {
-    transport.sendMedia.mockClear();
+    sendMedia.mockClear();
   });
 
   it("continues the bound temporary MTProto session and allows post-bind initConnection without exposing permanent credentials", () => {
-    expect(transport.getClientOptions()?.crypto?.options?.wasmInput).toMatch(/mtcute\.wasm/);
-    expect(transport.getClientOptions()).toMatchObject({ apiId: 12345, apiHash: "" });
-    expect(transport.importSession).toHaveBeenCalledOnce();
-    expect(transport.connect).toHaveBeenCalledOnce();
-    expect(transport.getConnectSnapshot()).toEqual({
+    const first = fake.clients[0];
+    const bound = first.connection._session;
+    expect(first.options?.crypto?.options?.wasmInput).toMatch(/mtcute\.wasm/);
+    expect(first.options).toMatchObject({ apiId: 12345, apiHash: "" });
+    expect(first.importSession).toHaveBeenCalledOnce();
+    expect(first.connect).toHaveBeenCalledOnce();
+    expect(first.connection.connectSnapshot).toEqual({
       low: 123456,
       high: 789,
       unsigned: false,
@@ -379,15 +245,15 @@ describe("Galer Cloud single-file Web Worker", () => {
       queuedAcks: [expect.objectContaining({ low: 77, high: 88, unsigned: false })],
       initConnectionCalled: false,
     });
-    expect(transport.boundSession.initConnectionCalled).toBe(false);
-    expect(transport.boundSession._sessionId).toMatchObject({ low: 123456, high: 789, unsigned: false });
-    expect(transport.boundSession._seqNo).toBe(2);
-    expect(transport.boundConnection._salts.currentSalt).toMatchObject({ low: 55, high: 66, unsigned: false });
-    expect(transport.boundSession.recentOutgoingMsgIds.has(expect.objectContaining({ low: 111, high: 222, unsigned: false }))).toBe(false);
+    expect(bound.initConnectionCalled).toBe(false);
+    expect(bound._sessionId).toMatchObject({ low: 123456, high: 789, unsigned: false });
+    expect(bound._seqNo).toBe(2);
+    expect(first.connection._salts.currentSalt).toMatchObject({ low: 55, high: 66, unsigned: false });
+    expect(bound.recentOutgoingMsgIds.has(expect.objectContaining({ low: 111, high: 222, unsigned: false }))).toBe(false);
 
-    transport.boundSession.resetState();
-    expect(transport.boundSession._sessionId).toMatchObject({ low: 9, high: 9, unsigned: false });
-    expect(transport.boundSession.initConnectionCalled).toBe(false);
+    bound.resetState();
+    expect(bound._sessionId).toMatchObject({ low: 9, high: 9, unsigned: false });
+    expect(bound.initConnectionCalled).toBe(false);
   });
 
   it("sends the original File once and returns one stored-file manifest", async () => {
@@ -398,15 +264,15 @@ describe("Galer Cloud single-file Web Worker", () => {
       input: { file, filename: file.name, beatId: "beat-1", kind: "MASTER", threadId: 77 },
     });
 
-    expect(transport.sendMedia).toHaveBeenCalledOnce();
-    expect(transport.sendMedia.mock.calls[0][0]).toBe(-1001234567890);
-    expect(transport.sendMedia.mock.calls[0][1]).toMatchObject({
+    expect(sendMedia).toHaveBeenCalledOnce();
+    expect(sendMedia.mock.calls[0][0]).toBe(-1001234567890);
+    expect(sendMedia.mock.calls[0][1]).toMatchObject({
       file,
       fileSize: 5,
       fileName: "beat.mp3",
       type: "document",
     });
-    expect(transport.sendMedia.mock.calls[0][2]).toMatchObject({
+    expect(sendMedia.mock.calls[0][2]).toMatchObject({
       replyTo: 77,
       threadId: 77,
     });
@@ -460,8 +326,8 @@ describe("Galer Cloud single-file Web Worker", () => {
     });
 
     expect(messages.find(message => message.ok === false)).toBeUndefined();
-    expect(transport.sendMedia).toHaveBeenCalledOnce();
-    expect(transport.sendMedia.mock.calls[0][1]).toMatchObject({ file, fileSize: 10 * 1024 * 1024 + 1 });
+    expect(sendMedia).toHaveBeenCalledOnce();
+    expect(sendMedia.mock.calls[0][1]).toMatchObject({ file, fileSize: 10 * 1024 * 1024 + 1 });
     const completed = messages.find(message => message.ok === true);
     expect(completed.result.parts).toHaveLength(1);
     expect(completed.result.original_size).toBe(10 * 1024 * 1024 + 1);
@@ -477,10 +343,10 @@ describe("Galer Cloud single-file Web Worker", () => {
     });
 
     expect(accepted.find(message => message.ok === false)).toBeUndefined();
-    expect(transport.sendMedia).toHaveBeenCalledOnce();
-    expect(transport.sendMedia.mock.calls[0][1]).toMatchObject({ file: limitFile, fileSize: WEB_DIRECT_MAX_FILE_BYTES });
+    expect(sendMedia).toHaveBeenCalledOnce();
+    expect(sendMedia.mock.calls[0][1]).toMatchObject({ file: limitFile, fileSize: WEB_DIRECT_MAX_FILE_BYTES });
 
-    transport.sendMedia.mockClear();
+    sendMedia.mockClear();
     const oversized = new File(["x"], "too-large.zip", { type: "application/zip" });
     Object.defineProperty(oversized, "size", { configurable: true, value: WEB_DIRECT_MAX_FILE_BYTES + 1 });
     const rejected = await send({
@@ -489,29 +355,17 @@ describe("Galer Cloud single-file Web Worker", () => {
       input: { file: oversized, filename: oversized.name, beatId: "beat-4", kind: "PROJECT", threadId: 77 },
     });
 
-    expect(transport.sendMedia).not.toHaveBeenCalled();
+    expect(sendMedia).not.toHaveBeenCalled();
     expect(rejected.find(message => message.ok === false)?.error).toContain("1.9 GB");
   });
 
   it("acquires an uncached vault peer with the bot zero-hash RPC before the first catalog read and restores it for a new client", async () => {
-    const session = {
-      user_id: "usr-peer-test", chat_id: "-1001234567890", transport_id: "Bot01",
-      transport_user_id: "4242", expected_bot_id: "4242", lease_state: "ASSIGNING" as const,
-      temp_api_id: 12345, temp_auth_key: new Uint8Array(256).fill(7),
-      temp_session_id: { low: 123456, high: 789, unsigned: false },
-      temp_session_state: {
-        seqNo: 2, lastMessageId: { low: 333, high: 444, unsigned: false }, timeOffset: 5,
-        serverSalt: { low: 55, high: 66, unsigned: false }, queuedAcks: [],
-        bindMsgId: { low: 111, high: 222, unsigned: false },
-        lastSessionCreatedUid: { low: 0, high: 0, unsigned: false },
-      },
-      temp_primary_dcs: { main: { id: 2 }, media: { id: 2 } },
-    };
+    const session = workerSession({ user_id: "usr-peer-test", transport_id: "Bot01", lease_state: "ASSIGNING", temp_session_state: boundSession().temp_session_state });
     await send({ requestId: "peer-shutdown-old", op: "shutdown" });
-    transport.setPeerAvailable(false);
+    peerAvailable = false;
     expect(await send({ requestId: "peer-init-fresh", op: "initialize", startupMessageIds: [], session }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-init-fresh", ok: true }));
-    const firstClient = transport.getLastClient();
+    const firstClient = fake.lastClient();
     firstClient.getMessages.mockClear();
     firstClient.getFullChat.mockClear();
     const traceContext = { correlation_id: "peer-proof", account_label: "01" };
@@ -546,9 +400,9 @@ describe("Galer Cloud single-file Web Worker", () => {
     expect(firstClient.getFullChat).not.toHaveBeenCalled();
 
     await send({ requestId: "peer-shutdown-fresh", op: "shutdown" });
-    transport.setPeerAvailable(false); // A replacement Worker has no local peer cache.
+    peerAvailable = false; // A replacement Worker has no local peer cache.
     await send({ requestId: "peer-init-replacement", op: "initialize", startupMessageIds: [], session: { ...session, vault_peer: verified.result } });
-    const replacement = transport.getLastClient();
+    const replacement = fake.lastClient();
     const restored = await send({ requestId: "peer-verify-replacement", op: "verify" });
     expect(restored.find(message => message.ok === true)?.result).toEqual(verified.result);
     expect(replacement.getChat).toHaveBeenCalledWith(expect.objectContaining({ _: "inputPeerChannel", channelId: 1234567890 }));
@@ -559,52 +413,33 @@ describe("Galer Cloud single-file Web Worker", () => {
 });
 
 describe("Galer Cloud Worker bound temporary session (M10: comportamiento)", () => {
-  const baseSession = {
-    chat_id: "-1001234567890",
-    transport_user_id: "4242",
-    expected_bot_id: "4242",
-    temp_api_id: 12345,
-    temp_auth_key: new Uint8Array(256).fill(7),
-    temp_session_id: { low: 123456, high: 789, unsigned: false },
-    temp_session_state: {
-      seqNo: 2,
-      lastMessageId: { low: 333, high: 444, unsigned: false },
-      timeOffset: 5,
-      serverSalt: { low: 55, high: 66, unsigned: false },
-      queuedAcks: [{ low: 77, high: 88, unsigned: false }],
-      bindMsgId: { low: 111, high: 222, unsigned: false },
-      lastSessionCreatedUid: { low: 0, high: 0, unsigned: false },
-    },
-    temp_primary_dcs: { main: { id: 2 }, media: { id: 2 } },
-  };
-
   it("remembers the bind message id and never lets permanent secrets reach the MTProto client", async () => {
     const ids = (set: Set<any>) => [...set].map(value => [value.low, value.high]);
-    transport.boundSession.recentOutgoingMsgIds.clear();
-    const secretSession = { ...baseSession, bot_token: "123:SECRET-BOT-TOKEN", telegram_api_hash: "SECRET-API-HASH", permanentKeyBytes: new Uint8Array(256).fill(9) };
+    const secretSession = workerSession({ bot_token: "123:SECRET-BOT-TOKEN", telegram_api_hash: "SECRET-API-HASH", permanentKeyBytes: new Uint8Array(256).fill(9) });
     await send({ requestId: "bound-secrets", op: "initialize", startupMessageIds: [], session: secretSession });
 
-    expect(ids(transport.boundSession.recentOutgoingMsgIds)).toContainEqual([111, 222]);
-    expect(ids(transport.boundSession.recentIncomingMsgIds)).toContainEqual([77, 88]);
-    const options = transport.getClientOptions();
+    const client = fake.lastClient();
+    expect(ids(client.connection._session.recentOutgoingMsgIds)).toContainEqual([111, 222]);
+    expect(ids(client.connection._session.recentIncomingMsgIds)).toContainEqual([77, 88]);
+    const options = client.options;
     expect(options).toMatchObject({ apiId: 12345, apiHash: "" });
     expect(JSON.stringify(options, (_key, value) => value instanceof Uint8Array ? `bytes:${value.byteLength}` : value)).not.toMatch(/SECRET/);
-    const imported = transport.importSession.mock.calls.at(-1) as unknown[];
+    const imported = client.importSession.mock.calls.at(-1) as unknown[];
     expect(JSON.stringify(imported, (_key, value) => value instanceof Uint8Array ? `bytes:${value.byteLength}:${value[0]}` : value)).not.toMatch(/SECRET|bytes:256:9/);
     expect((imported[0] as { authKey: Uint8Array }).authKey).toEqual(new Uint8Array(256).fill(7));
   });
 
   it("refuses to open the productive socket when the bound session state is incomplete or the key is malformed", async () => {
-    transport.connect.mockClear();
+    const clientsBefore = fake.clients.length;
     for (const [label, patch] of [
       ["no-state", { temp_session_state: undefined }],
       ["no-session-id", { temp_session_id: undefined }],
       ["no-api-id", { temp_api_id: 0 }],
       ["short-key", { temp_auth_key: new Uint8Array(32) }],
     ] as const) {
-      const out = await send({ requestId: `bound-bad-${label}`, op: "initialize", startupMessageIds: [], session: { ...baseSession, ...patch } });
+      const out = await send({ requestId: `bound-bad-${label}`, op: "initialize", startupMessageIds: [], session: workerSession(patch) });
       expect(out.find(message => message.requestId === `bound-bad-${label}`)).toMatchObject({ ok: false, code: "SESSION_INVALID" });
     }
-    expect(transport.connect).not.toHaveBeenCalled();
+    expect(fake.clients).toHaveLength(clientsBefore); // ningún cliente MTProto: ningún socket
   });
 });

@@ -6,13 +6,14 @@
 //    su resultado se guarda con fencing (owner + generation + época) → un worker viejo no confirma nada;
 //  - dispatch incierto → RECONCILE: cero resultados no demuestra que no se envió; múltiples → BLOCKED; nunca reenvío automático;
 //  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED, permanentes → BLOCKED inmediato;
-//  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running.
+//  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
+//  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
 // El transporte es una interfaz inyectada (gateway T11); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
 const queue = require('./queue');
 
-const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000, stepsPerClaim: 4 });
+const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000, stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20 });
 const KINDS = Object.freeze(['TRANSFER_VERIFY', 'TRANSFER_COMMIT', 'TRANSFER_RECONCILE', 'QUERY_SET_BUILD', 'OPERATION_STEP', 'PURGE']);
 
 class WorkerJobError extends Error {
@@ -36,7 +37,8 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   let stopped = true; let timer = null; let loopPromise = null; let wake = null;
   const running = new Map(); // jobId → { userId, kind, startedAt }
   const perLibrary = new Map(); // userId → count de efectos externos en curso
-  const metrics = { claimed: 0, done: 0, failed: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0 };
+  const metrics = { claimed: 0, done: 0, failed: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0, abandonedExpired: 0 };
+  let lastSweepAt = -Infinity;
 
   // Contexto de biblioteca (era/época) para las llamadas de módulo: se lee en una consulta corta; nunca se retiene conexión.
   async function libraryHeaders(userId) {
@@ -73,12 +75,13 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (r.ready) await queue.enqueueToleratingUniqueViolation(operations, { userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'READY' }, jobId: `job-commit-${job.operationId}` });
       return { verified: true, ready: r.ready };
     },
-    // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible.
+    // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
+    // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
       let r;
       try { r = await operations.commitOperation({ ...h, operationId: job.operationId }); } catch (error) {
-        if (error && ['VERSION_CONFLICT', 'RESERVATION_EXPIRED', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(error.code)) throw new WorkerJobError(error.code, error.message, { transient: false });
+        if (error && ['VERSION_CONFLICT', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(error.code)) throw new WorkerJobError(error.code, error.message, { transient: false });
         throw error;
       }
       if (r.status === 202) throw new WorkerJobError('NOT_READY', 'verification pending', { transient: true, retryAfterMs: 5000 });
@@ -186,9 +189,18 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     metrics.claimed += jobs.length;
     return Promise.all(jobs.map((j) => execute(j)));
   }
+  // Barrido periódico (sweepEveryMs): importaciones abandonadas sin nada enviado → CANCELED con la plaza liberada (operations.expireAbandonedImports).
+  async function sweep() {
+    lastSweepAt = now();
+    const r = await operations.expireAbandonedImports({ limit: o.sweepLimit });
+    metrics.abandonedExpired += r.expired;
+    if (r.expired || r.failed) log('[catalog-worker] abandoned imports', r);
+    return r;
+  }
   async function loop() {
     while (!stopped) {
       try { await runOnce(); } catch (error) { log('[catalog-worker] loop error', error?.message || error); }
+      if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) { try { await sweep(); } catch (error) { log('[catalog-worker] sweep error', error?.code || error?.message || error); } }
       if (stopped) break;
       await new Promise((r) => { wake = r; timer = setTimeoutImpl(() => { timer = null; wake = null; r(); }, o.pollMs); });
     }
@@ -203,7 +215,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     const row = r.rows[0];
     return { owner, running: running.size, backlog: row.backlog, leased: row.leased, blocked: row.blocked, oldestAgeMs: Number(row.oldest_age_ms), expiredLeases: row.expired_leases, metrics: { ...metrics }, stopped };
   }
-  return Object.freeze({ owner, options: o, runOnce, start, stop, health, execute, handlers, metrics, WorkerJobError });
+  return Object.freeze({ owner, options: o, runOnce, sweep, start, stop, health, execute, handlers, metrics, WorkerJobError });
 }
 
 module.exports = { DEFAULTS, KINDS, WorkerJobError, isTransient, createCatalogWorker };

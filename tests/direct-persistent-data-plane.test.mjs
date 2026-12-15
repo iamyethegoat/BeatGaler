@@ -13,11 +13,12 @@ const BOT = '2002';
 const CAPTION = 'BEATGALER_LIBRARY_INDEX_V1';
 const empty = () => ({ schema: 'beatgaler.telegram.library', version: 2, beats: [], trash: [], deleted: [] });
 
-function executableSource(filename) {
+// `only`: keep just these top-level functions (real helpers the Worker imports, e.g. createWakeup from the protocol).
+function executableSource(filename, only = null) {
   const source = fs.readFileSync(filename, 'utf8');
   const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   assert.equal(ast.parseDiagnostics.length, 0);
-  const executable = ast.statements.filter(node => !ts.isImportDeclaration(node))
+  const executable = ast.statements.filter(node => !ts.isImportDeclaration(node) && (!only || (ts.isFunctionDeclaration(node) && only.includes(node.name?.text))))
     .map(node => node.getText(ast)).join('\n').replaceAll('import.meta.env', 'VITE_ENV');
   return ts.transpileModule(executable, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 }
@@ -125,6 +126,8 @@ function harness() {
     telegram, CHAT, BOT, VITE_ENV: {}, exports: {},
     MtPeerNotFoundError: class MtPeerNotFoundError extends Error {},
   });
+  const protocol = 'src/features/cloud/webTransportWorkerProtocol.ts';
+  vm.runInContext(executableSource(protocol, ['createWakeup']), context, { filename: protocol });
   const filename = 'src/features/cloud/webTransport.worker.ts';
   vm.runInContext(executableSource(filename), context, { filename });
   const api = vm.runInContext('client=telegram; chatId=CHAT; expectedBotId=BOT; vaultVerified=true; ({upload,stream,prefetch,prefetchBatch,verifyIdentity,verifyReady})', context);

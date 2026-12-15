@@ -432,4 +432,9 @@ module.exports = {
   ensurePrivateUserStorageBotAbsent,
   verifyPrivateUserStorageGroup,
   masterStorageReady,
+  // Bounded MASTER client for operator tools (scripts/bot-pool-probe.cjs): one connection, no reconnect, no flood auto-sleep.
+  makeMasterClient,
+  connectBoundedMasterClient,
+  closeMasterClient,
+  readStorageDialogs,
 };

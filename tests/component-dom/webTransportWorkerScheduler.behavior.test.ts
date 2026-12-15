@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { boundSession, dispatch, fake, loadWorker, posted, request as dispatchAndWait, unloadWorker, vaultMessages } from "../helpers/fakeMtcute";
 globalThis.__BG_DIAG__ = true; // D11: estas pruebas leen las trazas, apagadas por defecto
 
-const harness = vi.hoisted(() => {
+vi.mock("@mtcute/web", async () => (await import("../helpers/fakeMtcute")).mtcuteModule);
+
+// Transferencias de Telegram que la prueba resuelve a mano. Los espías se comparten entre clientes (una reinicialización crea otro).
+const harness = (() => {
   type Transfer = {
     messageId: number;
     signal: AbortSignal;
@@ -9,45 +13,11 @@ const harness = vi.hoisted(() => {
     resolve(bytes?: number): void;
     reject(error: Error): void;
   };
-  class FakeLong {
-    constructor(public low: number, public high: number, public unsigned = false) {}
-  }
-
-  const boundSession: any = {
-    initConnectionCalled: false,
-    _sessionId: new FakeLong(1, 2, false),
-    _seqNo: 0,
-    _lastMessageId: new FakeLong(0, 0, false),
-    _timeOffset: 0,
-    queuedAcks: [],
-    recentOutgoingMsgIds: new Set(),
-    recentIncomingMsgIds: new Set(),
-    lastSessionCreatedUid: new FakeLong(0, 0, false),
-    resetState() {},
-  };
-
-  class SessionConnection {
-    params = { isMainConnection: true, isMainDcConnection: true, dc: { id: 2 } };
-    _session = boundSession;
-    _salts = { currentSalt: new FakeLong(0, 0, false) };
-    connect() {}
-    reset() {}
-  }
-
-  const connection = new SessionConnection();
-  const missingIds = new Set<number>();
   let getMessagesGate: Promise<void> | null = null;
   let releaseGetMessagesGate: (() => void) | null = null;
   const getMessages = vi.fn(async (_chat: unknown, ids: number[]) => {
     if (getMessagesGate) await getMessagesGate;
-    return ids.map(id => {
-      if (missingIds.has(id)) return null;
-      return {
-        id,
-        text: "",
-        media: { type: "audio", mimeType: "audio/mpeg", fileSize: 200_000, messageId: id },
-      };
-    });
+    return vaultMessages(ids);
   });
   const transfers: Transfer[] = [];
   let peakActive = 0;
@@ -79,40 +49,13 @@ const harness = vi.hoisted(() => {
     const offset = Math.max(0, Number(options?.offset) || 0);
     if (offset < 200_000) yield new Uint8Array(200_000 - offset);
   });
-  class TelegramClient {
-    onConnectionState = { add: vi.fn(), remove: vi.fn() };
-    onError = { add: vi.fn(), remove: vi.fn() };
-    importSession = vi.fn(async () => undefined);
-    connect = vi.fn(async () => { connection.connect(); });
-    startUpdatesLoop = vi.fn(async () => undefined);
-    destroy = vi.fn(async () => undefined);
-    getMe = vi.fn(async () => ({ id: 4242, isBot: true }));
-    getChat = vi.fn(async () => ({ id: -1001234567890 }));
-    resolvePeer = vi.fn(async () => ({ _: "inputPeerChannel", channelId: 1234567890, accessHash: new FakeLong(42, 0) }));
-    getMessages = getMessages;
-    downloadChunk = downloadChunk;
-    downloadAsIterable = downloadAsIterable;
-    mt = {
-      network: {
-        _dcConnections: new Map([[2, {
-          main: {
-            _connections: [connection],
-            onUsable: { add: vi.fn() },
-          },
-        }]]),
-      },
-    };
-  }
 
   return {
-    FakeLong,
-    SessionConnection,
-    TelegramClient,
     getMessages,
     downloadChunk,
     downloadAsIterable,
     transfers,
-    missingIds,
+    missingIds: fake.missingIds,
     holdGetMessages: () => {
       getMessagesGate = new Promise<void>(resolve => { releaseGetMessagesGate = resolve; });
     },
@@ -127,7 +70,7 @@ const harness = vi.hoisted(() => {
     resetObservations: () => {
       transfers.length = 0;
       peakActive = 0;
-      missingIds.clear();
+      fake.missingIds.clear();
       releaseGetMessagesGate?.();
       releaseGetMessagesGate = null;
       getMessagesGate = null;
@@ -135,33 +78,13 @@ const harness = vi.hoisted(() => {
       downloadChunk.mockClear();
       downloadAsIterable.mockClear();
     },
-    WebCryptoProvider: class { constructor(public readonly options: unknown) {} },
   };
+})();
+fake.setup = client => Object.assign(client, {
+  getMessages: harness.getMessages,
+  downloadChunk: harness.downloadChunk,
+  downloadAsIterable: harness.downloadAsIterable,
 });
-
-vi.mock("@mtcute/web", () => ({
-  TelegramClient: harness.TelegramClient,
-  Long: harness.FakeLong,
-  SessionConnection: harness.SessionConnection,
-  WebCryptoProvider: harness.WebCryptoProvider,
-  MemoryStorage: class {},
-  InputMedia: { document: vi.fn() },
-}));
-
-const originalOnMessage = globalThis.onmessage;
-const posted: any[] = [];
-
-function dispatch(data: any): void {
-  (globalThis.onmessage as any)?.({ data });
-}
-
-async function dispatchAndWait(data: any): Promise<any> {
-  dispatch(data);
-  await vi.waitFor(() => {
-    expect(posted.some(message => message.requestId === data.requestId && "ok" in message)).toBe(true);
-  });
-  return posted.findLast(message => message.requestId === data.requestId && "ok" in message);
-}
 
 function terminal(messageId: number, status?: string): any[] {
   return posted.filter(message =>
@@ -185,31 +108,8 @@ async function flushMicrotasks(turns = 8): Promise<void> {
 }
 
 beforeAll(async () => {
-  vi.stubGlobal("postMessage", (message: any) => posted.push(message));
-  await import("../../src/features/cloud/webTransport.worker");
-  await dispatchAndWait({
-    requestId: "scheduler-init",
-    op: "initialize",
-    startupMessageIds: [],
-    session: {
-      chat_id: "-1001234567890",
-      transport_user_id: "4242",
-      expected_bot_id: "4242",
-      temp_api_id: 12345,
-      temp_auth_key: new Uint8Array(256).fill(7),
-      temp_session_id: { low: 123456, high: 789, unsigned: false },
-      temp_session_state: {
-        seqNo: 2,
-        lastMessageId: { low: 333, high: 444, unsigned: false },
-        timeOffset: 5,
-        serverSalt: { low: 55, high: 66, unsigned: false },
-        queuedAcks: [],
-        bindMsgId: { low: 111, high: 222, unsigned: false },
-        lastSessionCreatedUid: { low: 0, high: 0, unsigned: false },
-      },
-      temp_primary_dcs: { main: { id: 2 } },
-    },
-  });
+  await loadWorker();
+  await dispatchAndWait({ requestId: "scheduler-init", op: "initialize", startupMessageIds: [], session: boundSession() });
   expect(await dispatchAndWait({ requestId: "scheduler-peer-ready", op: "verify" }))
     .toMatchObject({ ok: true });
 });
@@ -221,10 +121,7 @@ beforeEach(async () => {
   await dispatchAndWait({ requestId: `scheduler-reset-99-${Math.random()}`, op: "playback_release", messageId: 99 });
 });
 
-afterAll(() => {
-  globalThis.onmessage = originalOnMessage;
-  vi.unstubAllGlobals();
-});
+afterAll(unloadWorker);
 
 describe("Worker playback scheduler with pending Telegram transfers", () => {
   it("traces a focused cache miss through media RPC, lane, first bytes and worker response", async () => {
@@ -298,29 +195,7 @@ describe("Worker playback scheduler with pending Telegram transfers", () => {
   it("singleflights startup, warm and Play resolution plus the shared first range", async () => {
     harness.holdGetMessages();
     try {
-      await dispatchAndWait({
-        requestId: "shared-reinitialize-1201",
-        op: "initialize",
-        startupMessageIds: [1201],
-        session: {
-          chat_id: "-1001234567890",
-          transport_user_id: "4242",
-          expected_bot_id: "4242",
-          temp_api_id: 12345,
-          temp_auth_key: new Uint8Array(256).fill(7),
-          temp_session_id: { low: 123456, high: 789, unsigned: false },
-          temp_session_state: {
-            seqNo: 2,
-            lastMessageId: { low: 333, high: 444, unsigned: false },
-            timeOffset: 5,
-            serverSalt: { low: 55, high: 66, unsigned: false },
-            queuedAcks: [],
-            bindMsgId: { low: 111, high: 222, unsigned: false },
-            lastSessionCreatedUid: { low: 0, high: 0, unsigned: false },
-          },
-          temp_primary_dcs: { main: { id: 2 } },
-        },
-      });
+      await dispatchAndWait({ requestId: "shared-reinitialize-1201", op: "initialize", startupMessageIds: [1201], session: boundSession() });
       await dispatchAndWait({ requestId: "shared-verify-1201", op: "verify" });
       await vi.waitFor(() => expect(harness.getMessages).toHaveBeenCalledTimes(1));
 

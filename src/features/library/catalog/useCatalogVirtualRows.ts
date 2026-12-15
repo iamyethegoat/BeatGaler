@@ -69,6 +69,8 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
   const originRow = firstResidentRow;
   const scrollTop = scrollerRef.current?.scrollTop ?? 0;
   const range = visibleRowRange({ scrollTop, viewportHeight, originRow, geometry, firstResidentRow, lastResidentRow });
+  const rangeRef = useRef(range); // último rango pintado: el scroll solo vuelve a renderizar cuando cambian las filas visibles
+  rangeRef.current = range;
 
   // Medición: un ResizeObserver sobre scroller/track/tarjeta patrón.
   useLayoutEffect(() => {
@@ -113,7 +115,7 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
       const perViewport = Math.max(1, Math.ceil(viewportHeight / rowPitch(geometry))) * geometry.columns;
       const firstO = Math.max(0, r.start * geometry.columns - lead);
       store.observeViewport({ firstOrdinal: firstO, lastOrdinal: Math.max(firstO, r.end * geometry.columns - 1 - lead), perViewport });
-      setTick((t) => t + 1);
+      if (r.start !== rangeRef.current.start || r.end !== rangeRef.current.end) setTick((t) => t + 1);
     });
   };
 

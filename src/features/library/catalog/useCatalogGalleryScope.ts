@@ -63,7 +63,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const { setNotice } = importSession;
   const { notice, uploadNotice, review, uploads, pendingCards: pendingImports, batchOpen } =
     useSyncExternalStore(importSession.subscribe, importSession.getSnapshot, importSession.getSnapshot);
-  const { state: audio, play, togglePause, toggleEnginePause, seek, setVolume, releaseFile, isAudioPaused } = useGalleryAudio(session, setNotice);
+  const { state: audio, clock, play, togglePause, toggleEnginePause, seek, setVolume, releaseFile, isAudioPaused } = useGalleryAudio(session, setNotice);
 
   const { knownDto, ordinalOf, noteOrdinal, onUnmountCard } = knownCards;
   const { firstBlockCache } = services;
@@ -90,24 +90,13 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     }), [interactionStore, query, ordinalOf, setNotice, refreshAfterMutation]);
   const isSelected = useMemo(() => interactionStore.isSelected.bind(null), [interactionStore, interaction.selection]);
 
-  // ---- reproducción: la sesión decide, el motor aprobado suena ----
-  const playbackLink = useRef<ReturnType<typeof linkPlayback> | null>(null);
-  const playbackEngine = useRef({ state: audio, play, seek, togglePause: toggleEnginePause });
-  useEffect(() => () => {
-    playbackLink.current?.dispose();
-    playbackLink.current = null;
-  }, []);
-  useEffect(() => {
-    playbackEngine.current = { state: audio, play, seek, togglePause: toggleEnginePause };
-    const link = playbackLink.current ??= linkPlayback(session, () => playbackEngine.current, {
-      audioPaused: isAudioPaused,
-    });
-    link.setSession(session);
-    link.onEngineState(audio, (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error));
-  });
+  // ---- reproducción: la sesión decide y el motor aprobado suena. El final de la canción llega por el reloj del motor y la posición solo la
+  // lee Previous: el avance de la canción no vuelve a dibujar la página. ----
+  useEffect(() => linkPlayback(session, { play, seek, togglePause: toggleEnginePause, audioPaused: isAudioPaused, onEnded: clock.onEnded },
+    (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error)), [session, play, seek, toggleEnginePause, isAudioPaused, clock, setNotice]);
   const { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, playQueueIndex } = useMemo(() => createGalleryPlaybackCommands({
-    session, knownDto, playingId: audio.playingId, togglePause, setNotice,
-  }), [session, knownDto, audio.playingId, togglePause, setNotice]);
+    session, knownDto, playingId: audio.playingId, position: () => clock.get().progress, togglePause, setNotice,
+  }), [session, knownDto, audio.playingId, clock, togglePause, setNotice]);
   const [showQueue, setShowQueue] = useState(false);
   const toggleQueue = useCallback(() => setShowQueue((v) => !v), []);
   const closeQueue = useCallback(() => setShowQueue(false), []);
@@ -176,7 +165,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat,
     filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, },
-    transport: { handlePlay, handleWarm, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, },
+    transport: { handlePlay, handleWarm, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
     queue: { showQueue, toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, toggleSelectAll, finishSelection, handleEditBulk, handleRemoveBulk, applyBulkUpdate },
     rename: { tagRename, busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0), open: openTagRename, setNewTag: setTagRenameNewTag, onContinue: continueTagRename, back: backTagRename, cancel: cancelTagRename, confirm: confirmTagRename, },

@@ -440,7 +440,7 @@
       "response": "202 operation (faltan verificaciones: pending[]) | 200 COMMITTED (beat nuevo o versión nueva, objetos PRESENT, ubicaciones KNOWN, slots, contadores, reserva CONSUMED, evento) | replay 200",
       "errors": [
         "409 VERSION_CONFLICT (operación → CONFLICT, objetos nuevos sin vincular)",
-        "409 RESERVATION_EXPIRED / RESERVATION_INVALID",
+        "409 RESERVATION_INVALID (reserva no HELD; una vencida no bloquea: la cuota se re-comprueba)",
         "409 QUOTA_EXCEEDED (downgrade)",
         "409 CATALOG_EPOCH_STALE"
       ]
@@ -450,7 +450,7 @@
       "path": "/operations/:id/cancel",
       "status": "delivered",
       "task": "T07 (bulk) + T09 (transfer)",
-      "response": "bulk: CANCELLED/CANCELLING; transfer: CANCELED (sin envío; reserva liberada, STAGED retirados) o RECONCILE (hubo despacho/recibo; objetos retenidos, reserva HELD)",
+      "response": "bulk: CANCELLED/CANCELLING; transfer: CANCELED (ninguna parte pudo enviarse: sin despacho o cada intento informado sin efecto; reserva liberada, STAGED retirados) o RECONCILE (pudo haber envío; objetos retenidos, reserva HELD)",
       "errors": [
         "409 OPERATION_TRANSITION_INVALID (COMMITTED)"
       ]
@@ -460,7 +460,7 @@
       "path": "/operations/:id",
       "status": "delivered",
       "task": "T07 (op-…) + T09 (top-…)",
-      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress",
+      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress + discardable (true solo en PREPARED/TRANSFERRING/RECONCILE sin nada enviado: cancelar ahora la termina CANCELED sin efecto en el proveedor)",
       "query": {
         "detailsAfter": "cursor \"batchSeq:beatId\""
       }
@@ -501,7 +501,7 @@
       "status": "delivered",
       "task": "T14",
       "body": "{sequence (CAS), idempotencyKey (o cabecera Idempotency-Key)}",
-      "response": "{roundId, beatId|null, version, slot, remaining, sequence, roundComplete, replay?}",
+      "response": "{roundId, beatId|null, version, fileId|null (MASTER vigente), slot, remaining, sequence, roundComplete, replay?}",
       "errors": [
         "409 SEQUENCE_MISMATCH {current_sequence}",
         "409 ROUND_STALE (revisión/época cambió: reconstruir)",
@@ -601,18 +601,8 @@
       "task": "T09",
       "response": "operation (reserva +15 min, tope 24 h)",
       "errors": [
-        "409 RESERVATION_EXPIRED {readmit:true}",
+        "409 RESERVATION_EXPIRED",
         "409 RESERVATION_INVALID"
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/operations/:id/reservation/readmit",
-      "status": "delivered",
-      "task": "T09",
-      "response": "operation (nueva reserva tras vencimiento, re-comprobando cuota)",
-      "errors": [
-        "409 QUOTA_EXCEEDED"
       ]
     },
     {
@@ -672,7 +662,7 @@
       "status": "delivered",
       "task": "T14",
       "query": "beatId?, direction next|previous, sort manual|rating|name|bpm, order asc|desc (asc)",
-      "response": "{setId, beatId|null, version, slot, member, total, revision, sort, order, edge?}",
+      "response": "{setId, beatId|null, version, fileId|null (MASTER vigente), slot, member, total, revision, sort, order, edge?}",
       "notes": "I2: Next/Previous globales por la tupla del sort vigente (en la dirección de order) sobre los miembros del conjunto; fuera del query → primero/último; bordes → beatId null con edge."
     },
     {
@@ -941,10 +931,11 @@
   },
   "cli": {
     "task": "T17",
-    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|rebind-chat|reset> [--manifest f] [--apply]",
-    "dryRun": "activate/rebind-chat/reset solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
+    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|rebind-chat|reset|allow-bots> [--manifest f] [--apply]",
+    "dryRun": "activate/rebind-chat/reset/allow-bots solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
     "activate": "única fila catalog_native_activation con precondiciones §3.1/§5.0 en SQL (cutover READY, JSON-compat = SQL, 0 cuarentena, inventario = inspect aprobado, sin R12, rol antiguo NOLOGIN con 0 backends, bots listos, instancias paradas); idempotente por environment_id+manifest_sha256",
     "rebindChat": "única vía de cambio de vaults.telegram_chat_id para vaults con catálogo o en reset; catalog_chat_rebinds OPEN→APPLIED, CURRENT→RETIRED, época+1, auditoría append-only catalog_vault_rebind_audit (0034), cuarentena resuelta REBIND",
-    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET; exige hash de inventario bajo lock, 0 operaciones legacy en vuelo y chat nuevo puesto por rebind-chat; LEGACY_ABANDONED para el chat legacy; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX"
+    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET; exige hash de inventario bajo lock, 0 operaciones legacy en vuelo y chat nuevo puesto por rebind-chat; LEGACY_ABANDONED para el chat legacy; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
+    "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; manifest_sha256 de activate intacto; constancia en audit_events (catalog_native.allow_bots)"
   }
 }

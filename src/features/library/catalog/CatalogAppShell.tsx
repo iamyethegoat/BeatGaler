@@ -2,7 +2,7 @@
 // único scroller, BeatCard, Drawer, Player, menús de tags y TagPeek) con las filas virtualizadas de V05.
 // Diseño de escritorio aprobado (2026-12-07): cabecera y dock flotan sobre la galería (estilos en ../shell/shell.css);
 // añadir beats se hace desde el «+» de la playbar (que flota solo cuando no suena nada) o arrastrando archivos.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import GalleryChrome, { type GalleryChromeScope } from "../../design/GALLERY/GalleryChrome";
 import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";
 import { BeatTagPeekLayer, useBeatTagPeek } from "../../design/shared/BeatTagPeek";
@@ -35,6 +35,7 @@ import { publisherEnabled, publisherFitsScreen, PUBLISHER_NEEDS_COMPUTER } from 
 // development check is repeated here on purpose: written in this file, the production build does not even read the
 // Publisher's files (otherwise its video worker would be left in the output, unused).
 const PublisherPanel = publisherEnabled ? lazy(() => import("../../publishing/PublisherPanel")) : null;
+const NO_BEATS: Beat[] = [];
 
 export interface CatalogAppShellProps {
   services: CatalogServices;
@@ -81,14 +82,40 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   useEffect(() => { if (!scope.imports.showAdd) setDroppedFile(null); }, [scope.imports.showAdd]);
   const openAdd = () => { if (!scope.rejectOfflineMutation("Adding a beat")) scope.imports.setShowAdd(true); };
   const canAddBeat = platform.capabilities.browserFileImport || platform.capabilities.nativeFilesystemDrop;
+  // Acciones de identidad fija para las BeatCards y la cabecera (ambas con memo): al ejecutarse leen el estado más reciente, así una tarjeta
+  // solo se vuelve a dibujar cuando cambian SUS datos (no por el avance de la canción, un desplazamiento o una portada de otra tarjeta).
+  const latest = useRef({ scope, publish, publishSelection });
+  latest.current = { scope, publish, publishSelection };
+  const actions = useMemo(() => {
+    const s = () => latest.current.scope;
+    return {
+      card: {
+        onPlay: (b: Beat) => s().transport.handlePlay(b), onWarm: () => s().transport.handleWarm(), onAddToQueue: (b: Beat) => s().transport.addToQueue(b),
+        onDetail: (b: Beat) => s().editor.setDrawer({ beat: b, mode: "detail" }),
+        onEdit: (b: Beat) => { if (!s().rejectOfflineMutation("Editing metadata")) s().editor.setDrawer({ beat: b, mode: "edit" }); },
+        onDelete: (b: Beat) => s().editor.deleteBeat(b), onCloudFiles: (b: Beat) => s().downloads.open(b),
+        onBulkEdit: () => s().selection.handleEditBulk(), onBulkDelete: () => s().selection.handleRemoveBulk(),
+        onToggleSelect: (b: Beat, e: MouseEvent) => s().selection.toggleSelection(b, e.shiftKey),
+        onUpload: PublisherPanel ? (b: Beat) => latest.current.publish([b]) : undefined,
+        onBulkUpload: PublisherPanel ? () => latest.current.publishSelection?.() : undefined,
+      },
+      chrome: {
+        handleTagClick: (tag: string, event: { altKey: boolean }) => s().filters.handleTagClick(tag, event), clearTagFilters: () => s().filters.clearTagFilters(),
+        openTagRename: (tag: string) => s().rename.open(tag), setSearch: (value: string) => s().filters.setSearch(value),
+        setSortBy: (...a: Parameters<GalleryChromeScope["setSortBy"]>) => s().filters.setSortBy(...a),
+        finishSelection: () => s().selection.finishSelection(), toggleSelection: (b: Beat | null) => s().selection.toggleSelection(b, false),
+        setShowSettings: (show: boolean) => s().settings.setShowSettings(show), handleDisconnectTelegramAccount: () => { void s().settings.handleDisconnectTelegramAccount(); },
+        openUpgrade: () => s().settings.openPlans("upgrade_button"),
+      },
+    };
+  }, []);
   // Scope para GalleryChrome (misma forma que el legacy; `displayedBeats` no existe en POSTGRES: la selección es global en el servidor).
-  const chromeScope: GalleryChromeScope = {
-    includedTags: scope.filters.includedTags, excludedTags: scope.filters.excludedTags, allTags: scope.filters.allTags, tagColors: scope.filters.tagColors, handleTagClick: scope.filters.handleTagClick, clearTagFilters: scope.filters.clearTagFilters, openTagRename: scope.rename.open,
-    search: scope.filters.search, setSearch: scope.filters.setSearch, sortBy: scope.filters.sortBy, sortOrder: scope.filters.sortOrder, setSortBy: scope.filters.setSortBy, selectMode, displayedBeats: [] as Beat[],
-    finishSelection: scope.selection.finishSelection, toggleSelection: (b: Beat | null) => scope.selection.toggleSelection(b, false),
-    setShowSettings: scope.settings.setShowSettings, handleDisconnectTelegramAccount: scope.settings.handleDisconnectTelegramAccount,
-    openUpgrade: canUpgrade(scope.settings.plans.current) ? () => scope.settings.openPlans("upgrade_button") : undefined,
-  };
+  const { includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder } = scope.filters;
+  const upgradable = canUpgrade(scope.settings.plans.current);
+  const chromeScope = useMemo<GalleryChromeScope>(() => ({
+    ...actions.chrome, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
+    openUpgrade: upgradable ? actions.chrome.openUpgrade : undefined,
+  }), [actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable]);
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
@@ -96,13 +123,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       <CatalogBeatCard
         beat={beat} playbackInteractive={Boolean(item.playback)} tagFrequency={scope.filters.tagFrequency} showIncompleteWarnings={incompleteWarnings}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode}
-        networkOnline={scope.connectionState === "online"} onBulkEdit={scope.selection.handleEditBulk} onBulkDelete={scope.selection.handleRemoveBulk}
-        onPlay={scope.transport.handlePlay} onWarm={scope.transport.handleWarm}
-        onDetail={(b) => setDrawer({ beat: b, mode: "detail" })} onEdit={(b) => { if (!scope.rejectOfflineMutation("Editing metadata")) setDrawer({ beat: b, mode: "edit" }); }}
-        onDelete={scope.editor.deleteBeat} onAddToQueue={scope.transport.addToQueue} onCloudFiles={scope.downloads.open}
-        onUpload={PublisherPanel ? (b) => publish([b]) : undefined}
-        onBulkUpload={publishSelection}
-        onToggleSelect={(b, e) => scope.selection.toggleSelection(b, e.shiftKey)}
+        networkOnline={scope.connectionState === "online"} {...actions.card}
       />
     );
   };
@@ -168,13 +189,12 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && canAddBeat && !selectMode && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {currentBeat && (
-        <Player beat={currentBeat} playing={audio.isPlaying} progress={audio.progress} duration={audio.duration} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
+        <Player beat={currentBeat} playing={audio.isPlaying} clock={scope.transport.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
           showQueue={scope.queue.showQueue} shuffleEnabled={scope.transport.shuffleEnabled} repeatMode={scope.transport.repeatMode} canShowQueue={scope.queue.queuedBeats.length > 0}
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
           canAddBeat={canAddBeat} onAddBeat={openAdd}
-          onDetail={(b) => setDrawer({ beat: b, mode: "detail" })} onEdit={(b) => { if (!scope.rejectOfflineMutation("Editing metadata")) setDrawer({ beat: b, mode: "edit" }); }}
-          onDelete={scope.editor.deleteBeat} onAddToQueue={scope.transport.addToQueue} />
+          onDetail={actions.card.onDetail} onEdit={actions.card.onEdit} onDelete={actions.card.onDelete} onAddToQueue={actions.card.onAddToQueue} />
       )}
       <FloatingNotice notice={notice} onDismiss={scope.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />

@@ -101,6 +101,28 @@ describe("Web transport bound temporary session (M10: comportamiento)", () => {
     expect(renewed.temp_session_state).toEqual(sessionState);
   });
 
+  it("runs the handshake where the caller says (the transport Worker), never on the page, with the same bind and pins", async () => {
+    const temp = prepared();
+    const inWorker = vi.fn(async () => temp);
+    const base = lease();
+    const fetchMock = answerWith(bound(base, 5000));
+
+    const session = await bindWebTransportSession(base, { prepareTempAuth: inWorker });
+    expect(inWorker).toHaveBeenCalledExactlyOnceWith(2);
+    expect(prepareWebTempAuth).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(temp.bind).toHaveBeenCalledExactlyOnceWith({ perm_auth_key_id: long(9), encrypted_message: "AA==" });
+    expect(session.temp_session_id).toEqual(long(4));
+    expect(temp.destroy).toHaveBeenCalledOnce();
+
+    const renewTemp = prepared(7000);
+    const renewInWorker = vi.fn(async () => renewTemp);
+    answerWith(bound(base, 7000));
+    await renewWebTransportSession(session, { prepareTempAuth: renewInWorker });
+    expect(renewInWorker).toHaveBeenCalledExactlyOnceWith(2);
+    expect(prepareWebTempAuth).not.toHaveBeenCalled();
+  });
+
   it("refuses a lease response that carries permanent credentials and discards the temporary auth", async () => {
     const temp = prepared();
     prepareWebTempAuth.mockResolvedValue(temp);

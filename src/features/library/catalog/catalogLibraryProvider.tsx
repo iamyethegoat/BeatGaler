@@ -24,6 +24,7 @@ import { createCatalogLocalCaches, type CatalogLocalCaches } from "./catalogLoca
 import type { MainPackCoordinator } from "./catalogMainPack";
 import { createMainPackService, createPlaybackSetCache, startDirectPreconnect } from "./catalogServiceLifecycle";
 import type { LibraryCompositionState } from "./LibraryCompositionGate";
+import { registerPerfSource } from "../../perf/perfMonitor";
 
 export interface CatalogServices {
   api: CatalogApi;
@@ -108,9 +109,21 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     resolveFile: async (beatId) => { const d = await commands.getBeat(beatId); return d.playback ? { fileId: d.playback.fileId, version: d.version } : null; },
     // E71: streaming MSE (prefijo local + resto por rangos) cuando el navegador lo admite; si no, descarga completa como antes.
     acquireSource: (fileId) => media.acquireStream(fileId, "player"),
+    // Siguiente canción: concesión y prefijo local listos antes de pulsar Next (una precarga fallida solo pierde la ventaja).
+    prefetch: (fileId) => { void media.prefetch(fileId).catch(() => {}); },
     accountId: () => accountId,
   });
-  const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect];
+  // Contexto del informe de rendimiento (`beatgalerreport`): se lee solo al registrar un bloqueo o al pedir el informe.
+  const disposePerf = [
+    registerPerfSource("media", () => ({ ...media.metrics })),
+    registerPerfSource("prefix", () => (prefixCache ? { available: prefixCache.available, ...prefixCache.metrics } : { available: false })),
+    registerPerfSource("mainPack", () => {
+      if (!mainPack) return { enabled: false };
+      const { inflight, batchOpen, dirty, rebuilding, rebuilds, last, lastRestore } = mainPack.state;
+      return { inflight, batchOpen, dirty, rebuilding, rebuilds, last: last?.status ?? null, lastRestore: lastRestore ? { status: lastRestore.status, stored: lastRestore.stored, ms: lastRestore.ms } : null };
+    }),
+  ];
+  const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect, ...disposePerf];
   const disposeAfterInteraction = [
     () => media.teardown(),
     () => store.teardown?.(),

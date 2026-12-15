@@ -175,7 +175,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
           playing={audio.state.playingId === opened.id && audio.state.isPlaying} onPlay={play} onDownload={download} />
       )}
       {current && (
-        <Player beat={current} playing={audio.state.isPlaying} progress={audio.state.progress} duration={audio.state.duration} volume={audio.state.volume} queue={[]} currentIndex={-1}
+        <Player beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
           showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
           onToggle={audio.togglePause} onSeek={audio.seek} onPrev={() => step(-1)} onNext={() => step(1)} onVolumeChange={audio.setVolume}
           onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} canAddBeat onAddBeat={openAdd}

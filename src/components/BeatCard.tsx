@@ -119,7 +119,11 @@ function CardMenu({ x, y, keyboard, label, entries, onClose }: { x: number; y: n
   );
 }
 
-export default function BeatCard({
+/** Memo: the gallery re-renders its rows on scroll and on every store change; a card only re-renders when one of its props changes
+ *  (the catalog keeps `beat` and the actions stable). */
+export default React.memo(BeatCard);
+
+function BeatCard({
   beat, visible = true, interactive = true, playbackInteractive = interactive, cloudUploadErrorDetail, openableProject = false, playing, selected, selectedCount, selectMode,
   onPlay, onWarm, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onOpenProject, onCloudFiles,
   onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
@@ -240,6 +244,8 @@ export default function BeatCard({
     return colors;
   }, [beat.tags, tagColors]);
   const tags = useMemo(() => cardTags(beat.tags, displayColors), [beat.tags, displayColors]);
+  const hiddenTagsAttr = useMemo(() => JSON.stringify(tags.hidden), [tags]);
+  const hiddenColorsAttr = useMemo(() => JSON.stringify(displayColors), [displayColors]);
   const sortableTransform = CSS.Transform.toString(transform);
 
   useEffect(() => {
@@ -402,10 +408,11 @@ export default function BeatCard({
       </div>
       <div className="bg-card-line">
         <Stars value={beat.rating} />
+        {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
-      <div className="bg-card-tags" data-beat-tag-trigger data-hidden-tags={JSON.stringify(tags.hidden)}
-        data-hidden-colors={JSON.stringify(displayColors)} tabIndex={tags.hidden.length ? 0 : undefined}
+      <div className="bg-card-tags" data-beat-tag-trigger data-hidden-tags={hiddenTagsAttr}
+        data-hidden-colors={hiddenColorsAttr} tabIndex={tags.hidden.length ? 0 : undefined}
         aria-label={tags.hidden.length ? `Additional tags: ${tags.hidden.join(", ")}` : undefined}>
         {tags.names.map(tag => <Chip small key={tag} color={displayColors[tag]}>{tag.toLowerCase()}</Chip>)}
         {tags.dots.map(color => <i className="bg-tagdot" key={color} style={{ background: color }} />)}

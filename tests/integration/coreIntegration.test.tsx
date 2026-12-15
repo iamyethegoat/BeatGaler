@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Beat } from "../../src/types";
+import { FakeAudio } from "../helpers/fakeAudio";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -201,47 +202,6 @@ describe("LibraryStateManager ↔ platform integration", () => {
   });
 });
 
-class FakeAudio extends EventTarget {
-  static instances: FakeAudio[] = [];
-  src = "";
-  currentTime = 0;
-  duration = 120;
-  volume = 0.75;
-  muted = false;
-  loop = false;
-  preload = "";
-  paused = true;
-  playCalls = 0;
-  pauseCalls = 0;
-  loadCalls = 0;
-
-  constructor() {
-    super();
-    FakeAudio.instances.push(this);
-  }
-
-  play() {
-    this.playCalls += 1;
-    this.paused = false;
-    this.dispatchEvent(new Event("play"));
-    return Promise.resolve();
-  }
-
-  pause() {
-    this.pauseCalls += 1;
-    this.paused = true;
-    this.dispatchEvent(new Event("pause"));
-  }
-
-  load() {
-    this.loadCalls += 1;
-  }
-
-  removeAttribute(name: string) {
-    if (name === "src") this.src = "";
-  }
-}
-
 type AudioHook = ReturnType<(typeof import("../../src/hooks/useAudio"))["useAudio"]>;
 
 async function mountAudioHook() {
@@ -264,7 +224,7 @@ async function mountAudioHook() {
   let latest!: AudioHook;
   function Probe() {
     latest = useAudio();
-    return <div data-playing={latest.state.playingId ?? ""} data-progress={latest.state.progress} />;
+    return <div data-playing={latest.state.playingId ?? ""} data-progress={latest.clock.get().progress} />;
   }
 
   const host = document.createElement("div");
@@ -302,29 +262,29 @@ describe("useAudio ↔ platform integration", () => {
       mounted.audio.duration = Number.NaN;
       mounted.audio.dispatchEvent(new Event("loadedmetadata"));
     });
-    expect(mounted.hook.state.duration).toBe(0);
+    expect(mounted.hook.clock.get().duration).toBe(0);
     await act(async () => {
       mounted.audio.duration = Number.POSITIVE_INFINITY;
       mounted.audio.currentTime = 15;
       mounted.audio.dispatchEvent(new Event("durationchange"));
       mounted.audio.dispatchEvent(new Event("timeupdate"));
     });
-    expect(mounted.hook.state.progress).toBe(0);
+    expect(mounted.hook.clock.get().progress).toBe(0);
     await act(async () => mounted.hook.seek(0.75));
     expect(mounted.audio.currentTime).toBe(15);
     await act(async () => {
       mounted.audio.duration = 120;
       mounted.audio.dispatchEvent(new Event("durationchange"));
     });
-    expect(mounted.hook.state.duration).toBe(120);
+    expect(mounted.hook.clock.get().duration).toBe(120);
     await act(async () => {
       mounted.audio.currentTime = 30;
       mounted.audio.dispatchEvent(new Event("timeupdate"));
     });
-    expect(mounted.hook.state.progress).toBe(0.25);
+    expect(mounted.hook.clock.get().progress).toBe(0.25);
     await act(async () => mounted.hook.seek(0.75));
     expect(mounted.audio.currentTime).toBe(90);
-    expect(mounted.hook.state.progress).toBe(0.75);
+    expect(mounted.hook.clock.get().progress).toBe(0.75);
   });
 
   it("arms the shared audio element synchronously for delayed Safari cloud playback", async () => {
@@ -342,7 +302,7 @@ describe("useAudio ↔ platform integration", () => {
 
     expect(armed).toBe(true);
     expect(mounted.audio.src).toBe("blob:beatgaler-silent-gesture");
-    expect(mounted.audio.playCalls).toBe(1);
+    expect(mounted.audio.play).toHaveBeenCalledTimes(1);
     expect(mounted.audio.muted).toBe(false);
     expect(mounted.audio.loop).toBe(false);
   });
@@ -363,7 +323,7 @@ describe("useAudio ↔ platform integration", () => {
     });
 
     expect(mounted.audio.src).toBe("asset://C:/beats/master.mp3");
-    expect(mounted.audio.playCalls).toBe(2);
+    expect(mounted.audio.play).toHaveBeenCalledTimes(2);
   });
 
   it("toggles pause when Play is requested again for the currently selected beat", async () => {
@@ -396,9 +356,9 @@ describe("useAudio ↔ platform integration", () => {
     });
 
     expect(mounted.audio.src).toBe("");
-    expect(mounted.audio.loadCalls).toBeGreaterThanOrEqual(2);
+    expect(mounted.audio.load.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(mounted.hook.state.playingId).toBeNull();
-    expect(mounted.hook.state.progress).toBe(0);
-    expect(mounted.hook.state.duration).toBe(0);
+    expect(mounted.hook.clock.get().progress).toBe(0);
+    expect(mounted.hook.clock.get().duration).toBe(0);
   });
 });

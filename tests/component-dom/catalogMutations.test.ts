@@ -2,7 +2,7 @@
 // por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones C7 con preparación de archivos conservada
 // (strip ID3 / ZIP inyectados), referencias de operación por cuenta (reload, cambio de cuenta), cuota, archivos retenidos tras conflicto;
 // purge pendiente hasta T15; get_index/replace_index = 0 en todas las mutaciones POSTGRES.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
 import { beatFromCatalogDetail, createCatalogMutations, createLocalOperationRefStore, metadataPatch, type OperationRef } from "../../src/features/library/catalog/catalogMutations";
@@ -129,6 +129,92 @@ describe("catalogMutations", () => {
     h.server.setFailure({ code: "LIBRARY_FROZEN", status: 409, route: /beats\/g2$/ });
     const r = await h.mutations.patchBeat({ beatId: "g2", expectedVersion: "1", patch: { name: "x" } });
     expect(r.status).toBe("error"); if (r.status === "error") expect((r.error as CatalogApiError).code).toBe("LIBRARY_FROZEN");
+  });
+});
+
+describe("subida abandonada: sin nada enviado se descarta y el beat se puede repetir; si algo pudo enviarse se conserva (C7.8)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const meta = (name: string) => ({ name, bpm: "", key: "", tags: [], rating: 0, color: "", color2: "", image_base64: null });
+  const statuses = (h: ReturnType<typeof harness>) => h.server.transfers().map((t) => t.status);
+  const SEND_TICKET = "POST /catalog/v1/operations/:id/parts/:partKey/send-ticket";
+  const CANCEL = "POST /catalog/v1/operations/:id/cancel";
+  /** Una importación creada y recordada que no llegó a enviar nada (p. ej. la pestaña se cerró antes del primer byte). */
+  async function leftOver(h: ReturnType<typeof harness>, name: string) {
+    const op = await h.transfer.createOperation({ kind: "IMPORT", parts: [{ partKey: "MASTER:0", slotKey: "MASTER", role: "MASTER", partIndex: 0, size: 100, sha256: null }], metadata: { name } }, { idempotencyKey: `old-${name}` });
+    h.mutations.rememberOperation({ operationId: op.operationId, kind: "IMPORT", beatId: op.beatId, label: name, nameKey: name.toLowerCase() });
+    return op.operationId;
+  }
+
+  it("sin sesión directa: queda CANCELED con la plaza liberada, la referencia se olvida y el mismo beat se sube enseguida", async () => {
+    const h = harness();
+    h.server.directState.ready = false;
+    await expect(h.mutations.importBeat({ beat: meta("Retry"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "DIRECT_UNAVAILABLE" });
+    expect(statuses(h)).toEqual(["CANCELED"]); expect(h.server.transfers()[0].reservation).toMatchObject({ state: "RELEASED" });
+    expect(h.mutations.pendingOperations()).toEqual([]); expect(h.server.directSent).toEqual([]);
+    h.server.directState.ready = true;
+    expect((await h.mutations.importBeat({ beat: meta("Retry"), files: { master: blob(100) } })).status).toBe("committed");
+    expect(statuses(h)).toEqual(["CANCELED", "COMMITTED"]);
+  });
+
+  it("rechazos sin efecto agotados (cada intento informado): CANCELED y repetible, con un solo envío real en total", async () => {
+    const h = harness();
+    h.server.directState.faults.push("rejected", "rejected", "rejected", "rejected", "rejected");
+    await expect(h.mutations.importBeat({ beat: meta("Flood"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "SEND_REJECTED" });
+    expect(h.server.counters[SEND_TICKET]).toBe(5); expect(statuses(h)).toEqual(["CANCELED"]); expect(h.mutations.pendingOperations()).toEqual([]);
+    expect((await h.mutations.importBeat({ beat: meta("Flood"), files: { master: blob(100) } })).status).toBe("committed");
+    expect(h.server.directSent).toHaveLength(1);
+  });
+
+  it("falla después de enviar (recibo rechazado): no se cancela ni se olvida, y guardar otra vez el mismo beat no reenvía", async () => {
+    const h = harness();
+    h.server.setFailure({ route: /direct-receipt$/, status: 409, code: "RECEIPT_CONFLICT" });
+    await expect(h.mutations.importBeat({ beat: meta("Sent"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "RECEIPT_CONFLICT" });
+    h.server.setFailure(null);
+    expect(h.server.counters[CANCEL]).toBeUndefined(); expect(statuses(h)).not.toContain("CANCELED");
+    expect(h.mutations.pendingOperations()).toHaveLength(1);
+    await expect(h.mutations.importBeat({ beat: meta("Sent"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "OPERATION_PENDING" });
+    expect(h.server.transfers()).toHaveLength(1); expect(h.server.directSent).toHaveLength(1);
+  });
+
+  it("una importación anterior sin nada enviado se descarta al guardar de nuevo el mismo beat (la nueva la sustituye)", async () => {
+    const h = harness();
+    const old = await leftOver(h, "Again");
+    expect((await h.mutations.importBeat({ beat: meta("Again"), files: { master: blob(100) } })).status).toBe("committed");
+    expect(h.server.transfer(old)?.status).toBe("CANCELED"); expect(statuses(h)).toEqual(["CANCELED", "COMMITTED"]);
+    expect(h.mutations.pendingOperations()).toEqual([]);
+  });
+
+  it("al volver a añadir el beat solo se descarta lo que el servidor demuestra sin enviar: un ticket sin informe (pudo enviarse) la conserva y bloquea el reenvío", async () => {
+    const h = harness();
+    const unsent = await leftOver(h, "Unsent"); const dispatched = await leftOver(h, "Dispatched");
+    await h.server.fetchImpl(`https://cloud.invalid/api/catalog/v1/operations/${dispatched}/parts/MASTER:0/send-ticket`, { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" }, body: "{}" });
+    await expect(h.mutations.importBeat({ beat: meta("Dispatched"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "OPERATION_PENDING" });
+    expect(h.server.counters[CANCEL]).toBeUndefined();
+    expect((await h.mutations.importBeat({ beat: meta("Unsent"), files: { master: blob(100) } })).status).toBe("committed");
+    expect([h.server.transfer(unsent)?.status, h.server.transfer(dispatched)?.status]).toEqual(["CANCELED", "PREPARED"]);
+    expect(h.mutations.pendingOperations().map((r) => r.operationId)).toEqual([dispatched]);
+    expect(h.server.counters[CANCEL]).toBe(1);
+  });
+
+  it("renueva la reserva cada 5 min mientras la subida sigue y deja de hacerlo al terminar; un reemplazo (sin reserva) no renueva", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const h = harness();
+    const RENEW = "POST /catalog/v1/operations/:id/reservation/renew";
+    let release!: () => void; const held = new Promise<void>((r) => { release = r; });
+    let entered!: () => void; const sending = new Promise<void>((r) => { entered = r; });
+    const send = h.server.directPort.send.bind(h.server.directPort);
+    h.server.directPort.send = async (input, o) => { entered(); await held; return send(input, o); };
+    const job = h.mutations.importBeat({ beat: meta("Long"), files: { master: blob(100) } });
+    await sending;
+    await vi.advanceTimersByTimeAsync(5 * 60_000 * 2 + 1);
+    expect(h.server.counters[RENEW]).toBe(2);
+    release(); expect((await job).status).toBe("committed");
+    await vi.advanceTimersByTimeAsync(5 * 60_000 * 3);
+    expect(h.server.counters[RENEW]).toBe(2);
+    const original = { name: "Beat 1", bpm: "", key: "", tags: [], rating: 0, color: "", color2: "" };
+    expect((await h.mutations.replaceBeat({ beatId: "g1", expectedVersion: "1", original, updated: original, files: { master: blob(10) } })).status).toBe("committed");
+    await vi.advanceTimersByTimeAsync(5 * 60_000 * 3);
+    expect(h.server.counters[RENEW]).toBe(2);
   });
 });
 

@@ -1,10 +1,10 @@
 // @vitest-environment node
-// T14 / V06 — Sesión musical: I2 (cola prioritaria en Next/ended; Previous con progress > 0,05 hace seek(0) sin consumir; filtros/sort no
+// T14 / V06 — Sesión musical: I2 (cola prioritaria en Next/ended; Previous con la canción pasada del 5 % hace seek(0) sin consumir; filtros/sort no
 // tocan el audio actual; currentBeat fuera del query → primero/último; query vacío no interrumpe), Shuffle sin RNG en cliente con ronda del
 // servidor (sin repetición, retry del mismo comando tras fallo de transporte, play directo consume, ronda completa/repeat, filtros → ronda
 // nueva, revisión → reconstrucción preservando consumidos), fuente arrendada con refcount `player` (la evicción del grid no la libera),
 // teardown por cuenta.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCatalogApi, type CatalogQueryFilters } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import { createCatalogPlaybackSession, type PlaybackApi, type PlaybackQuery } from "../../src/features/library/catalog/catalogPlaybackSession";
@@ -28,21 +28,22 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
   const resolveSet = (q: PlaybackQuery) => { const k = JSON.stringify([q.filters, q.revision]); if (!sets.has(k)) sets.set(k, (async () => { const r = await fetchImpl("https://cloud.invalid/api/catalog/v1/query-sets", { method: "POST", headers: { "X-Catalog-Era": "e", "X-Catalog-Epoch": "1", "Content-Type": "application/json" }, body: JSON.stringify({ query: { ...q.filters, sort: q.sort }, consumer: { id: "p", kind: "SHUFFLE" } }) }); const b = await r.json(); return { setId: b.setId, memberCount: b.memberCount }; })()); return sets.get(k)!; };
   let account = "acc-1"; const released: string[] = [];
   const session = createCatalogPlaybackSession({ api, resolveSet, resolveFile: async (beatId) => (server.beats.has(beatId) ? { fileId: `f-${beatId}`, version: String(server.beats.get(beatId)!.version) } : null), acquireSource: async (fileId) => { const l = await media.acquire(fileId, "player"); return { ...l, release() { released.push(fileId); l.release(); } }; }, accountId: () => account, consumerId: "p", idempotencyKey: () => `k-${Math.random().toString(36).slice(2)}` });
+  const seeks: string[] = []; session.onEvent((e) => { if (e.kind === "seek0") seeks.push(e.beatId!); });
   const query = (over: Partial<CatalogQueryFilters> = {}, sort: PlaybackQuery["sort"] = "manual", order: PlaybackQuery["order"] = "asc"): PlaybackQuery => ({ filters: { state: "ACTIVE", q: "", includeTags: [], excludeTags: [], includeMode: "any", ...over }, sort, order, revision: server.revision() });
-  return { server, session, media, query, released, setFetchFail: (v: boolean) => { fetchFail = v; }, fetchCalls: () => fetchCalls, setAccount: (a: string) => { account = a; } };
+  return { server, session, media, query, released, seeks, setFetchFail: (v: boolean) => { fetchFail = v; }, fetchCalls: () => fetchCalls, setAccount: (a: string) => { account = a; } };
 }
 
 describe("catalogPlaybackSession (V06)", () => {
-  it("I2 secuencial: Next/Previous por el orden del conjunto; fuera del query → primero/último; bordes; cola prioritaria; Previous con progress > 0,05 hace seek(0) sin consumir cola", async () => {
+  it("I2 secuencial: Next/Previous por el orden del conjunto; fuera del query → primero/último; bordes; cola prioritaria; Previous pasado el 5 % hace seek(0) sin consumir cola", async () => {
     const h = harness();
     await h.session.setQuery(h.query());
     await h.session.play({ beatId: "g3", version: "1", fileId: null });
     expect(h.session.getSnapshot().current?.beatId).toBe("g3"); expect(h.session.getSnapshot().source?.url).toMatch(/^blob:/);
     expect((await h.session.next())?.beatId).toBe("g4"); expect((await h.session.previous())?.beatId).toBe("g3");
-    h.session.setProgress(0.5); expect((await h.session.previous())?.beatId).toBe("g3"); expect(h.session.getSnapshot().progress).toBe(0); // seek(0)
+    expect((await h.session.previous(0.5))?.beatId).toBe("g3"); expect(h.seeks).toEqual(["g3"]); // seek(0)
     h.session.enqueue({ beatId: "g9", version: "1", fileId: null }); h.session.enqueue({ beatId: "g1", version: "1", fileId: null });
     expect((await h.session.next())?.beatId).toBe("g9"); expect(h.session.getSnapshot().queue.map((t) => t.beatId)).toEqual(["g1"]);
-    h.session.setProgress(0.9); expect((await h.session.previous())?.beatId).toBe("g9"); expect(h.session.getSnapshot().queue.length).toBe(1, "Previous no consume la cola");
+    expect((await h.session.previous(0.9))?.beatId).toBe("g9"); expect(h.seeks).toEqual(["g3", "g9"]); expect(h.session.getSnapshot().queue.length).toBe(1, "Previous no consume la cola");
     expect((await h.session.ended())?.beatId).toBe("g1");
     // fuera del query vigente: filtro que excluye g1 → Next empieza por el primero del nuevo query; el audio actual no cambió al filtrar
     await h.session.setQuery(h.query({ includeTags: ["even"] }));
@@ -139,5 +140,108 @@ describe("catalogPlaybackSession (V06)", () => {
     h2.setAccount("acc-2"); await h2.session.teardown();
     expect(h2.session.getSnapshot()).toMatchObject({ current: null, round: null, queue: [], accountId: "acc-2" });
     expect(h2.released.length).toBeGreaterThan(0); expect(h2.server.round(roundId)?.status).toBe("RELEASED");
+  });
+
+  it("Shuffle: historial con cursor — Previous retrocede y Next avanza por lo que sonó antes de sortear (sin sortear ni consumir la ronda); sin historial no cambia de pista; pasado el 5 % reinicia; una canción nueva descarta lo que había por delante; la papelera la saca del historial", async () => {
+    const h = harness();
+    await h.session.setQuery(h.query({ includeTags: ["even"] })); // 6 beats
+    await h.session.setShuffle(true);
+    await h.session.play({ beatId: "g0", version: "1", fileId: null });
+    const a = (await h.session.next())!.beatId; const b = (await h.session.next())!.beatId;
+    const round = () => h.server.round(h.session.getSnapshot().round!.roundId)!;
+    const before = { remaining: round().remaining, sequence: round().sequence };
+    expect((await h.session.previous())?.beatId).toBe(a);
+    expect((await h.session.previous())?.beatId).toBe("g0");
+    expect(await h.session.previous()).toBeNull(); expect(h.session.getSnapshot().current?.beatId).toBe("g0");
+    // tras Previous, Next vuelve a la canción de la que se salió antes de sortear
+    expect((await h.session.next())?.beatId).toBe(a);
+    expect((await h.session.next())?.beatId).toBe(b);
+    expect({ remaining: round().remaining, sequence: round().sequence }).toEqual(before); // ni sorteo ni consumo
+    const c = (await h.session.next())!.beatId;
+    expect(["g0", a, b]).not.toContain(c); expect(round().remaining).toBe(before.remaining - 1);
+    expect((await h.session.previous(0.5))?.beatId).toBe(c); expect(h.seeks).toEqual([c]); // seek(0)
+    expect((await h.session.previous())?.beatId).toBe(b);
+    // una canción nueva tras retroceder: lo que había por delante (c) sale del historial
+    const d = ["g2", "g4", "g6", "g8", "g10"].find((id) => ![a, b, c].includes(id))!;
+    await h.session.play({ beatId: d, version: "1", fileId: null });
+    expect((await h.session.previous())?.beatId).toBe(b);
+    expect((await h.session.next())?.beatId).toBe(d);
+    // papelera: la actual se va y Previous vuelve a la anterior; las demás salen del historial
+    h.session.confirmTrash(d); expect(h.session.getSnapshot().current).toBeNull();
+    expect((await h.session.previous())?.beatId).toBe(b);
+    h.session.confirmTrash(a);
+    expect((await h.session.previous())?.beatId).toBe("g0");
+    expect(await h.session.previous()).toBeNull();
+  });
+});
+
+describe("catalogPlaybackSession: Next sin esperas", () => {
+  const query: PlaybackQuery = { filters: { state: "ACTIVE", q: "", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "manual", order: "asc", revision: "7" };
+  function make() {
+    // Orden b0..b9; el servidor devuelve el MASTER junto al beat (sorteo y vecino).
+    const neighbor = vi.fn(async ({ beatId, direction }: { beatId: string | null; direction: "next" | "previous" }) => { const i = beatId ? Number(beatId.slice(1)) : -1; const j = direction === "next" ? i + 1 : i - 1; return { beatId: `b${j}`, version: "1", fileId: `f-b${j}`, member: true, total: 10 }; });
+    const draws = [{ beatId: "b7", fileId: "f-b7" as string | undefined }, { beatId: "b5", fileId: undefined }]; // el segundo, como un servidor anterior: sin MASTER
+    const api = {
+      neighbor, releaseRound: vi.fn(async () => ({})),
+      startRound: vi.fn(async () => ({ roundId: "r1", status: "ACTIVE", remaining: 9, sequence: "0", setId: "s1" })),
+      nextInRound: vi.fn(async ({ sequence }: { sequence: string }) => { const d = draws.shift()!; return { beatId: d.beatId, version: "1", fileId: d.fileId, remaining: 8, sequence: String(Number(sequence) + 1), roundComplete: false }; }),
+      consumeInRound: vi.fn(async ({ sequence }: { sequence: string }) => ({ consumed: true, remaining: 8, sequence: String(Number(sequence) + 1), roundComplete: false })),
+    } as unknown as PlaybackApi;
+    const resolveFile = vi.fn(async (beatId: string) => ({ fileId: `f-${beatId}`, version: "1" }));
+    const prefetch = vi.fn(); const acquired: string[] = [];
+    const session = createCatalogPlaybackSession({ api, resolveSet: async () => ({ setId: "s1", memberCount: 10 }), resolveFile, prefetch, accountId: () => "acc", consumerId: "p",
+      acquireSource: async (fileId) => { acquired.push(fileId); return { url: `blob:${fileId}`, cacheKey: fileId, bytes: 1, release() {} }; } });
+    return { session, neighbor, resolveFile, prefetch, acquired, api };
+  }
+
+  it("la siguiente canción secuencial se precarga al empezar la actual y Next la usa sin volver a preguntar ni pedir el detalle del beat", async () => {
+    const h = make();
+    await h.session.setQuery(query);
+    await h.session.play({ beatId: "b1", version: "1", fileId: "f-b1" });
+    await vi.waitFor(() => expect(h.prefetch).toHaveBeenCalledWith("f-b2"));
+    expect(h.neighbor).toHaveBeenCalledTimes(1);
+    expect((await h.session.next())?.beatId).toBe("b2");
+    await vi.waitFor(() => expect(h.prefetch).toHaveBeenCalledWith("f-b3"));
+    expect(h.neighbor).toHaveBeenCalledTimes(2); // la de b2 (precarga) y la de b3 (precarga); Next no preguntó
+    expect(h.acquired).toEqual(["f-b1", "f-b2"]); expect(h.resolveFile).not.toHaveBeenCalled();
+    // el vecino precargado deja de valer si cambia el query: Next vuelve a preguntar
+    await h.session.setQuery({ ...query, sort: "name" });
+    expect((await h.session.next())?.beatId).toBe("b3"); expect(h.neighbor.mock.calls[2][0]).toMatchObject({ beatId: "b2", direction: "next", sort: "name" });
+    // la cabeza de la cola es la siguiente canción: se precarga al encolar
+    h.session.enqueue({ beatId: "b8", version: "1", fileId: "f-b8" }); await vi.waitFor(() => expect(h.prefetch).toHaveBeenLastCalledWith("f-b8"));
+    expect((await h.session.next())?.beatId).toBe("b8"); expect(h.acquired.at(-1)).toBe("f-b8");
+  });
+
+  it("Shuffle: el sorteo trae el MASTER (sin pedir el detalle del beat) y no se adelanta nada; un servidor sin MASTER se resuelve como antes", async () => {
+    const h = make();
+    await h.session.setQuery(query); await h.session.setShuffle(true);
+    await h.session.play({ beatId: "b1", version: "1", fileId: "f-b1" });
+    expect((await h.session.next())?.beatId).toBe("b7");
+    expect(h.acquired).toEqual(["f-b1", "f-b7"]); expect(h.resolveFile).not.toHaveBeenCalled();
+    expect(h.prefetch).not.toHaveBeenCalled(); expect(h.neighbor).not.toHaveBeenCalled();
+    expect((await h.session.next())?.beatId).toBe("b5");
+    expect(h.resolveFile).toHaveBeenCalledWith("b5"); expect(h.acquired.at(-1)).toBe("f-b5");
+  });
+
+  it("Shuffle: dos Anterior seguidos dan dos pasos por el historial y Next vuelve por él sin sortear", async () => {
+    const h = make();
+    await h.session.setQuery(query); await h.session.setShuffle(true);
+    await h.session.play({ beatId: "b1", version: "1", fileId: "f-b1" });
+    await h.session.next(); await h.session.next(); // b7, b5
+    expect((await Promise.all([h.session.previous(), h.session.previous()])).map((t) => t?.beatId)).toEqual(["b7", "b1"]);
+    expect(h.session.getSnapshot().current?.beatId).toBe("b1");
+    expect((await h.session.next())?.beatId).toBe("b7"); expect((await h.session.next())?.beatId).toBe("b5");
+    expect(h.api.nextInRound).toHaveBeenCalledTimes(2);
+  });
+
+  it("clics seguidos en varias tarjetas: una sola precarga, la de la canción que queda sonando", async () => {
+    const h = make();
+    await h.session.setQuery(query);
+    for (const id of ["b1", "b4", "b6"]) await h.session.play({ beatId: id, version: "1", fileId: `f-${id}` });
+    await vi.waitFor(() => expect(h.prefetch).toHaveBeenCalledWith("f-b7"));
+    await new Promise((r) => setTimeout(r, 450)); // más que la espera de la precarga: no llega ninguna atrasada
+    expect(h.prefetch.mock.calls).toEqual([["f-b7"]]);
+    expect(h.neighbor).toHaveBeenCalledTimes(1);
+    expect(h.acquired).toEqual(["f-b1", "f-b4", "f-b6"]);
   });
 });

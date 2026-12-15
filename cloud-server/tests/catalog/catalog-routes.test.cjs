@@ -18,7 +18,6 @@ function fakeOperations(calls) {
     async commitOperation(a) { calls.push(['t-commit', a]); return a.operationId === 'top-ready' ? { status: 200, operation: { ...op, status: 'COMMITTED' } } : { status: 202, operation: { ...op, pending: ['m0'] } }; },
     async cancelOperation(a) { calls.push(['t-cancel', a]); return { ...op, status: 'RECONCILE' }; },
     async renewReservation(a) { calls.push(['t-renew', a]); return { ...op, renewed: true }; },
-    async readmitReservation(a) { calls.push(['t-readmit', a]); return { ...op, readmitted: true }; },
     async markDispatched(a) { calls.push(['t-dispatch', a]); return { operationId: a.operationId, partKey: a.partKey, randomId: '-42' }; },
   };
 }
@@ -169,7 +168,7 @@ test('T07: rutas de escritura exigen Idempotency-Key + X-Catalog-Era + X-Catalog
   } finally { await s.close(); }
 });
 
-test('T09: operaciones de transferencia por prefijo top-, recibo PUT, commit 202/200, reserva renew/readmit, dispatch; PURGE → 501; cabeceras obligatorias', async () => {
+test('T09: operaciones de transferencia por prefijo top-, recibo PUT, commit 202/200, reserva renew, dispatch; PURGE → 501; cabeceras obligatorias', async () => {
   const calls = [];
   const s = await serve(createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate }));
   const W = { 'idempotency-key': 'k-9', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
@@ -196,7 +195,6 @@ test('T09: operaciones de transferencia por prefijo top-, recibo PUT, commit 202
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/cancel', E)).body.status, 'RECONCILE');
     assert.equal((await callH('POST', '/catalog/v1/operations/op-9/cancel', E)).body.status, 'CANCELLING', 'cancel bulk intacto');
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/reservation/renew', E)).body.renewed, true);
-    assert.equal((await callH('POST', '/catalog/v1/operations/top-1/reservation/readmit', E)).body.readmitted, true);
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/parts/m0/dispatch', E)).body.randomId, '-42');
     assert.ok(calls.filter((c) => c[1] && c[1].userId).every((c) => c[1].userId === 'ua'));
   } finally { await s.close(); }

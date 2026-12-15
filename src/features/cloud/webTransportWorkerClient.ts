@@ -2,32 +2,38 @@ import { playTrace } from "../playback/playTrace";
 import { isPlaybackMessageRouteSuspect, markPlaybackMessageRouteSuspect } from "../playback/webPlaybackRoutingSuspect";
 import type { WebTransportRuntime } from "./webTransportController";
 import type { WebTransportSession } from "./webTransportSession";
+import type { PreparedWebTempAuth, TempAuthBinding } from "./webTempAuth";
 import { clearWebVaultPeer, readWebVaultPeer, writeWebVaultPeer, type WebVaultPeerRef } from "./webVaultPeerCache";
-import type {
-  WebTransportErrorCode,
-  WebTransportPrefetchBatchInput,
-  WebTransportPrefetchBatchResult,
-  WebTransportCatalogReadInput,
-  WebTransportCatalogReadResult,
-  WebTransportCatalogSendInput,
-  WebTransportCatalogSendResult,
-  WebTransportDirectFailure,
-  WebTransportPrefetchChunk,
-  WebTransportPrefetchInput,
-  WebTransportPrefetchResult,
-  WebTransportPrefetchTerminal,
-  WebTransportProgress,
-  WebTransportStreamInput,
-  WebTransportStreamResult,
-  WebTransportUploadInput,
-  WebTransportUploadResult,
-  WebTransportWorkerCommand,
-  WebTransportWorkerRequest,
-  WebTransportWorkerResponse,
+import {
+  createWakeup,
+  type WebTransportTempAuthBound,
+  type WebTransportTempAuthPrepared,
+  type WebTransportErrorCode,
+  type WebTransportPrefetchBatchInput,
+  type WebTransportPrefetchBatchResult,
+  type WebTransportCatalogReadInput,
+  type WebTransportCatalogReadResult,
+  type WebTransportCatalogSendInput,
+  type WebTransportCatalogSendResult,
+  type WebTransportDirectFailure,
+  type WebTransportPrefetchChunk,
+  type WebTransportPrefetchInput,
+  type WebTransportPrefetchResult,
+  type WebTransportPrefetchTerminal,
+  type WebTransportProgress,
+  type WebTransportStreamInput,
+  type WebTransportStreamResult,
+  type WebTransportUploadInput,
+  type WebTransportUploadResult,
+  type WebTransportWorkerCommand,
+  type WebTransportWorkerRequest,
+  type WebTransportWorkerResponse,
 } from "./webTransportWorkerProtocol";
 
 const WEB_TRANSPORT_BOOTSTRAP_REQUEST_TIMEOUT_MS = 30_000;
 const WEB_TRANSPORT_SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
+/** Una lectura del catálogo sin ningún latido del Worker durante este tiempo se cancela y falla (el puerto decide si reintenta). */
+export const WEB_CATALOG_READ_IDLE_TIMEOUT_MS = 60_000;
 export const WEB_TRANSPORT_INVALIDATED_EVENT = "beatgaler:web-session-invalidated";
 const PLAYBACK_PREFIX_ALIGNMENT_BYTES = 4096;
 const NON_RESUMABLE_PREFIX_ERROR = "Galer Cloud returned a non-resumable partial playback prefix.";
@@ -90,6 +96,9 @@ type PendingRequest = {
   onChunk?: (chunk: ArrayBuffer, downloadedBytes: number, totalBytes: number) => void | Promise<void>;
   onPrefetchChunk?: (progress: WebTransportPrefetchChunk) => void;
   onPrefetchTerminal?: (terminal: WebTransportPrefetchTerminal) => void;
+  onReadProgress?: (loadedBytes: number) => void;
+  /** Vigilancia de inactividad: sin ningún latido (`read-progress`) en este tiempo, la petición se cancela y falla (ver stallRequest). */
+  idleTimeoutMs?: number;
   prefetchOffsetBytes?: number;
   prefetchMessageId?: number;
   streamMessageId?: number;
@@ -97,6 +106,12 @@ type PendingRequest = {
   firstStreamChunkSeen?: boolean;
   invalidPrefetchMessageIds?: Set<number>;
   timeoutId: ReturnType<typeof setTimeout> | null;
+};
+
+type RequestOptions = Pick<PendingRequest, "onProgress" | "onChunk" | "onPrefetchChunk" | "onPrefetchTerminal" | "onReadProgress" | "idleTimeoutMs"> & {
+  requestId?: string;
+  /** Plazo total: al vencer se reinicia el Worker (ver timeoutRequest). */
+  timeoutMs?: number;
 };
 
 export interface WebTransportStreamHandle {
@@ -124,7 +139,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   private peerCacheScope: { botId: string; chatId: string } | null = null;
   private activeBackgroundStreamRequests = new Set<string>();
   private preemptedBackgroundStreamRequests = new Set<string>();
-  private backgroundResumeWaiters = new Set<() => void>();
+  private backgroundResume = createWakeup();
 
   constructor(
     private readonly bootstrapRequestTimeoutMs = WEB_TRANSPORT_BOOTSTRAP_REQUEST_TIMEOUT_MS,
@@ -238,6 +253,9 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     if ("event" in message) {
       if (message.event === "progress") {
         pending.onProgress?.(message.progress);
+      } else if (message.event === "read-progress") {
+        if (pending.idleTimeoutMs) this.armIdleTimeout(message.requestId, pending);
+        pending.onReadProgress?.(message.loadedBytes);
       } else if (message.event === "prefetch-chunk") {
         playTrace("WORKER_PREFIX_RECEIVED_MAIN", { request_id: message.requestId, message_id: message.progress.messageId, intent_id: pending.traceIntentId ?? (this.desiredPlaybackMessageId === message.progress.messageId ? this.desiredPlaybackIntentId : null), offset_bytes: message.progress.offsetBytes, bytes: message.progress.chunk.byteLength });
         this.onPrefetchChunk(pending, message.progress);
@@ -320,35 +338,36 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     this.failPending("Galer Cloud Web transport reset after an unresponsive worker request.");
   }
 
-  private request<T>(
-    command: WebTransportWorkerRequest,
-    onProgress?: (progress: WebTransportProgress) => void,
-    onChunk?: (chunk: ArrayBuffer, downloadedBytes: number, totalBytes: number) => void | Promise<void>,
-    requestId = crypto.randomUUID(),
-    timeoutMs: number | null = null,
-    onPrefetchChunk?: (progress: WebTransportPrefetchChunk) => void,
-    onPrefetchTerminal?: (terminal: WebTransportPrefetchTerminal) => void,
-  ): Promise<T> {
+  private stallRequest(requestId: string): void {
+    const stalled = this.takePending(requestId);
+    if (!stalled) return;
+    this.sendStreamControl("cancel", requestId);
+    stalled.reject(new WebTransportWorkerError("Galer Cloud read stalled."));
+  }
+
+  private armIdleTimeout(requestId: string, pending: PendingRequest): void {
+    this.clearPendingTimeout(pending);
+    pending.timeoutId = setTimeout(() => this.stallRequest(requestId), pending.idleTimeoutMs);
+  }
+
+  private request<T>(command: WebTransportWorkerRequest, { requestId = crypto.randomUUID(), timeoutMs, ...handlers }: RequestOptions = {}): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const timeoutId = timeoutMs !== null && timeoutMs > 0
-        ? setTimeout(() => this.timeoutRequest(requestId, command.op), timeoutMs)
-        : null;
-      this.pending.set(requestId, {
+      const pending: PendingRequest = {
         operation: command.op,
         resolve: value => resolve(value as T),
         reject,
-        onProgress,
-        onChunk,
-        onPrefetchChunk,
-        onPrefetchTerminal,
+        ...handlers,
         prefetchOffsetBytes: command.op === "prefetch" ? Math.max(0, Math.floor(Number(command.input.offsetBytes) || 0)) : undefined,
         prefetchMessageId: command.op === "prefetch" ? Number(command.input.messageId) || undefined : undefined,
         streamMessageId: command.op === "stream" ? Number(command.input.messageId) || undefined : undefined,
         traceIntentId: command.op === "prefetch" || command.op === "stream" ? command.input.traceIntentId : command.op === "playback_focus" ? command.traceIntentId : undefined,
         firstStreamChunkSeen: false,
         invalidPrefetchMessageIds: command.op === "prefetch_batch" ? new Set<number>() : undefined,
-        timeoutId,
-      });
+        timeoutId: null,
+      };
+      if (timeoutMs && timeoutMs > 0) pending.timeoutId = setTimeout(() => this.timeoutRequest(requestId, command.op), timeoutMs);
+      else if (pending.idleTimeoutMs) this.armIdleTimeout(requestId, pending);
+      this.pending.set(requestId, pending);
       try {
         const worker = this.ensureWorker();
         if (command.op === "initialize" || command.op === "verify" || command.op === "verify_identity") {
@@ -367,16 +386,11 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   private releaseBackgroundResumeWaiters(): void {
-    if (this.playbackCritical) return;
-    const waiters = Array.from(this.backgroundResumeWaiters);
-    this.backgroundResumeWaiters.clear();
-    for (const resolve of waiters) resolve();
+    if (!this.playbackCritical) this.backgroundResume.wakeAll();
   }
 
   private async waitUntilBackgroundStreamsAllowed(): Promise<void> {
-    while (this.playbackCritical) {
-      await new Promise<void>(resolve => this.backgroundResumeWaiters.add(resolve));
-    }
+    while (this.playbackCritical) await this.backgroundResume.wait();
   }
 
   private preemptBackgroundStreams(): void {
@@ -388,7 +402,8 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     }
   }
 
-  async initialize(session: WebTransportSession, startupMessageIds: readonly number[]): Promise<void> {
+  /** `renewal`: renovación de la clave de la sesión vigente (replaceCredentials); el Worker puede relevar el cliente sin cortes. */
+  async initialize(session: WebTransportSession, startupMessageIds: readonly number[], renewal = false): Promise<void> {
     const sessionStartupMessageIds = Array.from(new Set(
       startupMessageIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
     )).slice(0, 14);
@@ -396,6 +411,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     this.peerCacheScope = { botId: session.temp_auth.expected_bot_id, chatId: session.chat_id };
     await this.request({
       op: "initialize",
+      ...(renewal ? { renewal: true } : {}),
       startupMessageIds: sessionStartupMessageIds,
       session: {
         chat_id: session.chat_id,
@@ -411,7 +427,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
         temp_primary_dcs: session.temp_primary_dcs,
         vault_peer: readWebVaultPeer(session.temp_auth.expected_bot_id, session.chat_id),
       },
-    }, undefined, undefined, undefined, this.bootstrapRequestTimeoutMs);
+    }, { timeoutMs: this.bootstrapRequestTimeoutMs });
 
     const desiredPlaybackMessageId = this.desiredPlaybackMessageId;
     if (desiredPlaybackMessageId !== null) {
@@ -423,7 +439,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
 
   async replaceCredentials(session: WebTransportSession): Promise<void> {
     this.credentialRefreshEpoch += 1;
-    const refresh = this.initialize(session, this.sessionStartupMessageIds);
+    const refresh = this.initialize(session, this.sessionStartupMessageIds, true);
     this.credentialRefreshPromise = refresh;
     try {
       await refresh;
@@ -433,13 +449,13 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   async verifyIdentity(): Promise<void> {
-    await this.request({ op: "verify_identity" }, undefined, undefined, undefined, this.bootstrapRequestTimeoutMs);
+    await this.request({ op: "verify_identity" }, { timeoutMs: this.bootstrapRequestTimeoutMs });
   }
 
   async verifyReady(_session?: WebTransportSession, membership = null as import("./webTransportSession").WebTransportMembershipProof | null): Promise<void> {
     const scope = this.peerCacheScope;
     try {
-      const peer = await this.request<WebVaultPeerRef>({ op: "verify", membership }, undefined, undefined, undefined, this.bootstrapRequestTimeoutMs);
+      const peer = await this.request<WebVaultPeerRef>({ op: "verify", membership }, { timeoutMs: this.bootstrapRequestTimeoutMs });
       if (scope && peer) writeWebVaultPeer(scope.botId, scope.chatId, peer);
     } catch (error) {
       if (error instanceof WebTransportWorkerError && error.code === "PEER_NOT_RESOLVED" && scope) {
@@ -453,13 +469,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     if (isPlaybackMessageRouteSuspect(input.messageId)) {
       return Promise.reject(new WebTransportWorkerError(SUSPECT_ROUTE_ERROR, "ROUTE_MISSING"));
     }
-    return this.request<WebTransportPrefetchResult>(
-      { op: "prefetch", input },
-      undefined,
-      undefined,
-      undefined,
-      this.bootstrapRequestTimeoutMs,
-    );
+    return this.request<WebTransportPrefetchResult>({ op: "prefetch", input }, { timeoutMs: this.bootstrapRequestTimeoutMs });
   }
 
   prefetchBatch(
@@ -490,12 +500,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
       ? Promise.resolve({ results: suspectResults })
       : this.request<WebTransportPrefetchBatchResult>(
           { op: "prefetch_batch", input: { ...input, inputs: runnableInputs } },
-          undefined,
-          undefined,
-          requestId,
-          null,
-          onChunk,
-          onTerminal,
+          { requestId, onPrefetchChunk: onChunk, onPrefetchTerminal: onTerminal },
         ).then(result => ({ results: [...suspectResults, ...result.results] }));
     return {
       completed,
@@ -568,10 +573,9 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
         activeRequestId = requestId;
         if (background) this.activeBackgroundStreamRequests.add(requestId);
         try {
-          return await this.request<WebTransportStreamResult>(
-            { op: "stream", input: { ...input, offsetBytes: confirmedOffset } },
-            undefined,
-            (chunk, downloadedBytes, totalBytes) => {
+          return await this.request<WebTransportStreamResult>({ op: "stream", input: { ...input, offsetBytes: confirmedOffset } }, {
+            requestId,
+            onChunk: (chunk, downloadedBytes, totalBytes) => {
               const processing = (async () => {
                 await onChunk(chunk, downloadedBytes, totalBytes);
                 confirmedOffset = Math.max(confirmedOffset, Math.floor(Number(downloadedBytes) || confirmedOffset));
@@ -579,8 +583,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
               chunkInFlight = processing;
               return processing;
             },
-            requestId,
-          );
+          });
         } catch (error) {
           if (cancelled) throw streamCancelledError();
           await chunkInFlight;
@@ -635,18 +638,49 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   upload(input: WebTransportUploadInput, onProgress?: (progress: WebTransportProgress) => void): Promise<WebTransportUploadResult> {
-    return this.request<WebTransportUploadResult>({ op: "upload", input }, onProgress);
+    return this.request<WebTransportUploadResult>({ op: "upload", input }, { onProgress });
   }
 
-  /** E70: lectura de un rango del vault. Cancelable con `cancel` (aborta la descarga en el Worker). */
-  catalogRead(input: WebTransportCatalogReadInput, requestId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID()): Promise<WebTransportCatalogReadResult> {
-    return this.request<WebTransportCatalogReadResult>({ op: "catalog_read", input }, undefined, undefined, requestId);
+  /**
+   * E70: lectura de un rango del vault. Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
+   * WEB_CATALOG_READ_IDLE_TIMEOUT_MS se cancela y falla sin tocar el Worker (el resto de lecturas y la sesión siguen).
+   * `onProgress`: bytes de este rango ya recibidos en el Worker. Con `input.hash`, el Worker devuelve el SHA-256 (fuera del hilo de la página).
+   */
+  catalogRead(
+    input: WebTransportCatalogReadInput,
+    requestId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID(),
+    onProgress?: (loadedBytes: number) => void,
+  ): Promise<WebTransportCatalogReadResult> {
+    return this.request<WebTransportCatalogReadResult>({ op: "catalog_read", input },
+      { requestId, idleTimeoutMs: WEB_CATALOG_READ_IDLE_TIMEOUT_MS, onReadProgress: onProgress });
   }
   cancelCatalogRead(targetRequestId: string): void { this.sendStreamControl("cancel", targetRequestId); }
 
+  /**
+   * Handshake de una clave temporal nueva DENTRO del Worker (factorización y exponenciación modular de MTProto: cientos de ms de CPU que
+   * ya no bloquean la página). Misma secuencia y mismas garantías que `prepareWebTempAuth`: la clave se genera en el navegador, el Cloud
+   * solo cifra el vínculo con la clave permanente (que nunca sale de él) y `bind` devuelve la clave vinculada, como antes.
+   */
+  async prepareTempAuth(dcId: number): Promise<PreparedWebTempAuth> {
+    const prepared = await this.request<WebTransportTempAuthPrepared>({ op: "temp_auth_prepare", dcId });
+    const handle = prepared.handle;
+    let released = false;
+    return {
+      dcId: prepared.dcId,
+      metadata: prepared.metadata,
+      bind: (binding: TempAuthBinding) => this.request<WebTransportTempAuthBound>({ op: "temp_auth_bind", handle, binding }),
+      destroy: async () => {
+        if (released) return;
+        released = true;
+        // Sin esperar respuesta ni crear un Worker para ello: si el Worker ya no existe, la clave preparada murió con él.
+        this.worker?.postMessage({ requestId: crypto.randomUUID(), op: "temp_auth_release", handle } as WebTransportWorkerCommand);
+      },
+    };
+  }
+
   /** E70: envío directo de una parte del catálogo con la identidad del ticket. Un error lleva `failure` (clasificación fail-closed). */
   catalogSend(input: WebTransportCatalogSendInput, onProgress?: (progress: WebTransportProgress) => void): Promise<WebTransportCatalogSendResult> {
-    return this.request<WebTransportCatalogSendResult>({ op: "catalog_send", input }, onProgress);
+    return this.request<WebTransportCatalogSendResult>({ op: "catalog_send", input }, { onProgress });
   }
 
   async shutdown(): Promise<void> {
@@ -659,13 +693,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     this.releaseBackgroundResumeWaiters();
     this.sessionStartupMessageIds = [];
     if (worker) {
-      await this.request(
-        { op: "shutdown" },
-        undefined,
-        undefined,
-        undefined,
-        WEB_TRANSPORT_SHUTDOWN_REQUEST_TIMEOUT_MS,
-      ).catch(() => {});
+      await this.request({ op: "shutdown" }, { timeoutMs: WEB_TRANSPORT_SHUTDOWN_REQUEST_TIMEOUT_MS }).catch(() => {});
       worker.terminate();
       if (this.worker === worker) this.worker = null;
     }

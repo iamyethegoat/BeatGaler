@@ -19,6 +19,7 @@ vi.mock("../../src/platform", () => ({
 }));
 
 import { useAudio } from "../../src/hooks/useAudio";
+import { FakeAudio } from "../helpers/fakeAudio";
 import { WEB_PLAYBACK_ROUTE_RECOVERY_EVENT } from "../../src/features/playback/webPlaybackRouteRecoveryEvents";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "../../src/features/cloud/webTransportEvents";
 import {
@@ -26,40 +27,6 @@ import {
   invalidateAllWebPlaybackIntents,
   rememberPreparedWebPlaybackUrl,
 } from "../../src/features/playback/webPlaybackIntent";
-
-class FakeAudio extends EventTarget {
-  static instances: FakeAudio[] = [];
-
-  src = "";
-  currentTime = 0;
-  duration = 120;
-  volume = 0.75;
-  muted = false;
-  loop = false;
-  preload = "";
-  paused = true;
-  ended = false;
-  readyState = 4;
-  error: MediaError | null = null;
-  pause = vi.fn(() => {
-    this.paused = true;
-    this.dispatchEvent(new Event("pause"));
-  });
-  load = vi.fn();
-  play = vi.fn(async () => {
-    this.paused = false;
-    this.dispatchEvent(new Event("play"));
-    this.dispatchEvent(new Event("playing"));
-  });
-  removeAttribute = vi.fn((name: string) => {
-    if (name === "src") this.src = "";
-  });
-
-  constructor() {
-    super();
-    FakeAudio.instances.push(this);
-  }
-}
 
 type AudioApi = ReturnType<typeof useAudio>;
 
