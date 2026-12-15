@@ -1,6 +1,6 @@
 // static-guards.mjs <repo>
-// Statically evaluates (string/regex inclusion only) the assertions of a source-text guard that runs ONLY in pull_request workflows, WITHOUT executing it:
-//   scripts/regression-direct-manager-only.test.mjs   (mutation anchors)      -> direct-persistent-vault-assignment.yml
+// Statically evaluates (string/regex inclusion only) the assertions of a source-text guard, WITHOUT executing it:
+//   scripts/regression-direct-manager-only.test.mjs   (mutation anchors)      -> npm run test:regressions:v1
 // Read-only. It PARSES array/regex/string LITERALS from those tracked files (no eval/Function/vm); a non-literal is reported as "no evaluable". It never imports them.
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';

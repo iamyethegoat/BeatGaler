@@ -259,7 +259,5 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
 }
 
 module.exports = {
-  appendSetCookie, bearerToken, isWebClient, parseCookies, requestHost, clearBrowserCookies,
-  createSessionSecurityRuntime,
-  SESSION_COOKIE, CSRF_COOKIE, BROWSER_SESSION_SENTINEL,
+  isWebClient, parseCookies, requestHost, clearBrowserCookies, createSessionSecurityRuntime, SESSION_COOKIE, CSRF_COOKIE,
 };

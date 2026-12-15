@@ -75,7 +75,7 @@ test('catalog/ no importa transporte ni red', () => {
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');
     if (f === 'worker.js') allowed.length = 1; // transporte inyectado, nunca importado
     if (f === 'transport-gateway.js') allowed.length = 1; // T11: solo crypto; el SDK (telegram/big-integer) y el cliente se inyectan
-    if (['worker.js', 'library-tx.js', 'direct.js'].includes(f)) allowed.push('./queue');
+    if (f === 'library-tx.js') allowed.push('./queue'); // C7: el resto encola por la transacción (tx.enqueue/enqueueAutocommit) o por operations
     if (f === 'queue.js') allowed.splice(0, allowed.length, './authority'); // C7: solo JSON canónico; la conexión se recibe del llamador
     if (f === 'prefix-packs.js') allowed.push('./transport-gateway'); // E75: solo el marcador del paquete; verificador inyectado; sin fs, SDK ni red
     if (f === 'direct.js') allowed.push('./transport-gateway'); // E70: Direct B; solo caption/identidad del gateway (sin SDK ni red); sesión y vinculación inyectadas

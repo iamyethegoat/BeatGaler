@@ -1,20 +1,8 @@
 'use strict';
 
-const { requiredEnv } = require('./runtime-env');
-const {
-  POLAR_SDK_ENTRY,
-  PolarSandboxConfigError,
-  PolarSandboxAdapterError,
-  readPolarSandboxConfig,
-  readPolarProductionConfig,
-  createSandboxCommercialCatalog,
-  createProductionCommercialCatalog,
-  createPinnedPolarClient,
-  createPolarAdapter,
-  assertPolarConfig,
-  assertCatalogEnvironment,
-} = require('./billing-polar-sandbox');
+const { PolarSandboxConfigError, PolarSandboxAdapterError, createPolarAdapter } = require('./billing-polar-sandbox');
 const { getCheckoutReadyOffer } = require('./billing-commercial-catalog');
+const { textRequirer } = require('./billing-safe-log');
 
 const DEFAULT_DISCOVERY_LIMIT = 100;
 const MAX_DISCOVERY_ITEMS = 500;
@@ -28,11 +16,7 @@ const REFUND_REASONS = Object.freeze(new Set([
   'other',
 ]));
 
-function requiredText(value, label) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new PolarSandboxConfigError(`${label} is required.`);
-  return text;
-}
+const requiredText = textRequirer(message => new PolarSandboxConfigError(message));
 
 function positiveSafeInteger(value, label) {
   const number = Number(value);
@@ -56,25 +40,6 @@ function refundReason(value) {
     throw new PolarSandboxConfigError('reason is not supported by the Polar sandbox refund contract.');
   }
   return reason;
-}
-
-function assertService(client, serviceName, methodName) {
-  const method = client?.[serviceName]?.[methodName];
-  if (typeof method !== 'function') {
-    throw new PolarSandboxConfigError(`Polar SDK service ${serviceName}.${methodName}() is unavailable.`);
-  }
-  return method.bind(client[serviceName]);
-}
-
-function loadSdk() {
-  try {
-    return require(POLAR_SDK_ENTRY);
-  } catch (error) {
-    throw new PolarSandboxConfigError(
-      'Pinned Polar SDK lifecycle entry is unavailable.',
-      'POLAR_SANDBOX_SDK_MISSING',
-    );
-  }
 }
 
 function validateDiscoveryLimit(value) {
@@ -140,153 +105,121 @@ async function collectList(raw, maxItems) {
   );
 }
 
+// The checkout adapter plus the lifecycle primitives (orders, subscriptions, refunds, revoke) used by billing.
 function createPolarLifecycleAdapter(options = {}) {
-  const environment = options.environment || 'sandbox';
-  if (environment !== 'sandbox' && environment !== 'production') {
-    throw new PolarSandboxConfigError('Polar environment is unsupported.', 'POLAR_CONFIG_ENVIRONMENT_MISMATCH');
-  }
-  const config = options.config || (environment === 'sandbox'
-    ? readPolarSandboxConfig(options.env || requiredEnv())
-    : readPolarProductionConfig(options.env || requiredEnv()));
-  assertPolarConfig(config, environment);
-  const catalog = options.catalog || (environment === 'sandbox'
-    ? createSandboxCommercialCatalog(config) : createProductionCommercialCatalog(config));
-  assertCatalogEnvironment(catalog, environment, config);
-  const sdk = options.sdk || (options.client && options.webhooks ? null : loadSdk());
-  const client = options.client || createPinnedPolarClient({ config, sdk });
-  const webhooks = options.webhooks || sdk?.webhooks;
+  return createPolarAdapter(options, ({ config, catalog, call, service, base }) => {
+    const checkoutGet = service('checkouts', 'get');
+    const orderGet = service('orders', 'get');
+    const ordersList = service('orders', 'list');
+    const subscriptionsList = service('subscriptions', 'list');
+    const subscriptionUpdate = service('subscriptions', 'update');
+    const subscriptionRevoke = service('subscriptions', 'revoke');
+    const refundCreate = service('refunds', 'create');
 
-  const base = createPolarAdapter({
-    environment,
-    config,
-    catalog,
-    client,
-    webhooks,
-    validateProduct: options.validateProduct,
-  });
+    return {
+      async getCheckout(checkoutId) {
+        return call(
+          'POLAR_SANDBOX_CHECKOUT_GET_FAILED',
+          () => checkoutGet(requiredText(checkoutId, 'checkoutId')),
+        );
+      },
 
-  const checkoutGet = assertService(client, 'checkouts', 'get');
-  const orderGet = assertService(client, 'orders', 'get');
-  const ordersList = assertService(client, 'orders', 'list');
-  const subscriptionsList = assertService(client, 'subscriptions', 'list');
-  const subscriptionUpdate = assertService(client, 'subscriptions', 'update');
-  const subscriptionRevoke = assertService(client, 'subscriptions', 'revoke');
-  const refundCreate = assertService(client, 'refunds', 'create');
+      async getOrder(orderId) {
+        return call(
+          'POLAR_SANDBOX_ORDER_GET_FAILED',
+          () => orderGet(requiredText(orderId, 'orderId')),
+        );
+      },
 
-  async function call(code, action) {
-    try {
-      return await action();
-    } catch (error) {
-      if (error instanceof PolarSandboxConfigError || error instanceof PolarSandboxAdapterError) throw error;
-      throw new PolarSandboxAdapterError('Polar sandbox lifecycle request failed.', code, error);
-    }
-  }
+      async listSubscriptionsForUser({ userId, limit = DEFAULT_DISCOVERY_LIMIT } = {}) {
+        const externalCustomerId = requiredText(userId, 'userId');
+        const maxItems = validateDiscoveryLimit(limit);
+        const result = await call(
+          'POLAR_SANDBOX_SUBSCRIPTIONS_LIST_FAILED',
+          () => subscriptionsList({
+            organization_id: config.organizationId || undefined,
+            external_customer_id: externalCustomerId,
+            page: 1,
+            limit: Math.min(maxItems, 100),
+          }),
+        );
+        return collectList(result, maxItems);
+      },
 
-  return Object.freeze({
-    ...base,
+      async listOrdersForUser({ userId, limit = DEFAULT_DISCOVERY_LIMIT } = {}) {
+        const externalCustomerId = requiredText(userId, 'userId');
+        const maxItems = validateDiscoveryLimit(limit);
+        const result = await call(
+          'POLAR_SANDBOX_ORDERS_LIST_FAILED',
+          () => ordersList({
+            organization_id: config.organizationId || undefined,
+            external_customer_id: externalCustomerId,
+            product_billing_type: 'recurring',
+            page: 1,
+            limit: Math.min(maxItems, 100),
+          }),
+        );
+        return collectList(result, maxItems);
+      },
 
-    async getCheckout(checkoutId) {
-      return call(
-        'POLAR_SANDBOX_CHECKOUT_GET_FAILED',
-        () => checkoutGet(requiredText(checkoutId, 'checkoutId')),
-      );
-    },
+      async scheduleSubscriptionChange({ subscriptionId, offerId }) {
+        const id = requiredText(subscriptionId, 'subscriptionId');
+        const offer = getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId'));
+        await base.validateOfferMapping(offer.id);
+        const subscription = await call(
+          'POLAR_SANDBOX_SUBSCRIPTION_UPDATE_FAILED',
+          () => subscriptionUpdate(id, {
+            product_id: offer.providerMapping.productId,
+            proration_behavior: 'next_period',
+          }),
+        );
+        return Object.freeze({
+          subscription,
+          offerId: offer.id,
+          planId: offer.planId,
+          effective: 'next_period',
+        });
+      },
 
-    async getOrder(orderId) {
-      return call(
-        'POLAR_SANDBOX_ORDER_GET_FAILED',
-        () => orderGet(requiredText(orderId, 'orderId')),
-      );
-    },
+      async cancelSubscriptionAtPeriodEnd({ subscriptionId }) {
+        const id = requiredText(subscriptionId, 'subscriptionId');
+        return call(
+          'POLAR_SANDBOX_SUBSCRIPTION_CANCEL_FAILED',
+          () => subscriptionUpdate(id, { cancel_at_period_end: true }),
+        );
+      },
 
-    async listSubscriptionsForUser({ userId, limit = DEFAULT_DISCOVERY_LIMIT } = {}) {
-      const externalCustomerId = requiredText(userId, 'userId');
-      const maxItems = validateDiscoveryLimit(limit);
-      const result = await call(
-        'POLAR_SANDBOX_SUBSCRIPTIONS_LIST_FAILED',
-        () => subscriptionsList({
-          organization_id: config.organizationId || undefined,
-          external_customer_id: externalCustomerId,
-          page: 1,
-          limit: Math.min(maxItems, 100),
-        }),
-      );
-      return collectList(result, maxItems);
-    },
+      async rescheduleSubscriptionRenewal({ subscriptionId, currentBillingPeriodEnd }) {
+        const id = requiredText(subscriptionId, 'subscriptionId');
+        const periodEnd = isoTimestamp(currentBillingPeriodEnd, 'currentBillingPeriodEnd');
+        return call(
+          'POLAR_SANDBOX_SUBSCRIPTION_RESCHEDULE_FAILED',
+          () => subscriptionUpdate(id, { current_billing_period_end: periodEnd }),
+        );
+      },
 
-    async listOrdersForUser({ userId, limit = DEFAULT_DISCOVERY_LIMIT } = {}) {
-      const externalCustomerId = requiredText(userId, 'userId');
-      const maxItems = validateDiscoveryLimit(limit);
-      const result = await call(
-        'POLAR_SANDBOX_ORDERS_LIST_FAILED',
-        () => ordersList({
-          organization_id: config.organizationId || undefined,
-          external_customer_id: externalCustomerId,
-          product_billing_type: 'recurring',
-          page: 1,
-          limit: Math.min(maxItems, 100),
-        }),
-      );
-      return collectList(result, maxItems);
-    },
+      async createRefund({ orderId, amountMinor, reason = 'customer_request' }) {
+        const id = requiredText(orderId, 'orderId');
+        const amount = positiveSafeInteger(amountMinor, 'amountMinor');
+        const normalizedReason = refundReason(reason);
+        return call(
+          'POLAR_SANDBOX_REFUND_CREATE_FAILED',
+          () => refundCreate({
+            order_id: id,
+            amount,
+            reason: normalizedReason,
+            revoke_benefits: false,
+          }),
+        );
+      },
 
-    async scheduleSubscriptionChange({ subscriptionId, offerId }) {
-      const id = requiredText(subscriptionId, 'subscriptionId');
-      const offer = getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId'));
-      await base.validateOfferMapping(offer.id);
-      const subscription = await call(
-        'POLAR_SANDBOX_SUBSCRIPTION_UPDATE_FAILED',
-        () => subscriptionUpdate(id, {
-          product_id: offer.providerMapping.productId,
-          proration_behavior: 'next_period',
-        }),
-      );
-      return Object.freeze({
-        subscription,
-        offerId: offer.id,
-        planId: offer.planId,
-        effective: 'next_period',
-      });
-    },
-
-    async cancelSubscriptionAtPeriodEnd({ subscriptionId }) {
-      const id = requiredText(subscriptionId, 'subscriptionId');
-      return call(
-        'POLAR_SANDBOX_SUBSCRIPTION_CANCEL_FAILED',
-        () => subscriptionUpdate(id, { cancel_at_period_end: true }),
-      );
-    },
-
-    async rescheduleSubscriptionRenewal({ subscriptionId, currentBillingPeriodEnd }) {
-      const id = requiredText(subscriptionId, 'subscriptionId');
-      const periodEnd = isoTimestamp(currentBillingPeriodEnd, 'currentBillingPeriodEnd');
-      return call(
-        'POLAR_SANDBOX_SUBSCRIPTION_RESCHEDULE_FAILED',
-        () => subscriptionUpdate(id, { current_billing_period_end: periodEnd }),
-      );
-    },
-
-    async createRefund({ orderId, amountMinor, reason = 'customer_request' }) {
-      const id = requiredText(orderId, 'orderId');
-      const amount = positiveSafeInteger(amountMinor, 'amountMinor');
-      const normalizedReason = refundReason(reason);
-      return call(
-        'POLAR_SANDBOX_REFUND_CREATE_FAILED',
-        () => refundCreate({
-          order_id: id,
-          amount,
-          reason: normalizedReason,
-          revoke_benefits: false,
-        }),
-      );
-    },
-
-    async revokeSubscription({ subscriptionId }) {
-      return call(
-        'POLAR_SANDBOX_SUBSCRIPTION_REVOKE_FAILED',
-        () => subscriptionRevoke(requiredText(subscriptionId, 'subscriptionId')),
-      );
-    },
+      async revokeSubscription({ subscriptionId }) {
+        return call(
+          'POLAR_SANDBOX_SUBSCRIPTION_REVOKE_FAILED',
+          () => subscriptionRevoke(requiredText(subscriptionId, 'subscriptionId')),
+        );
+      },
+    };
   });
 }
 
@@ -299,9 +232,6 @@ function createPolarProductionLifecycleAdapter(options = {}) {
 }
 
 module.exports = {
-  DEFAULT_DISCOVERY_LIMIT,
-  MAX_DISCOVERY_ITEMS,
-  REFUND_REASONS,
   collectList,
   createPolarSandboxLifecycleAdapter,
   createPolarProductionLifecycleAdapter,

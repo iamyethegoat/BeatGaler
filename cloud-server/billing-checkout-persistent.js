@@ -2,14 +2,13 @@
 
 const { createExternalWaitLock } = require('./postgres-external-wait');
 const { admitSession } = require('./identity-admission');
+const { textRequirer } = require('./billing-safe-log');
 
 const crypto = require('crypto');
 
 const PROVIDER = 'polar';
-const PROVIDER_ENVIRONMENT = 'sandbox';
 const SUPPORTED_ENVIRONMENTS = new Set(['sandbox', 'production']);
 const UNRESOLVED_STATES = Object.freeze(['CREATING', 'OPEN', 'AMBIGUOUS']);
-const TERMINAL_STATES = Object.freeze(['COMPLETED', 'EXPIRED', 'FAILED']);
 
 class PersistentCheckoutError extends Error {
   constructor(message, code = 'BILLING_CHECKOUT_FAILED', details = null, cause = null) {
@@ -21,14 +20,7 @@ class PersistentCheckoutError extends Error {
   }
 }
 
-function requiredText(value, label, pattern = null) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new PersistentCheckoutError(`${label} is required.`, 'BILLING_CHECKOUT_INVALID_REQUEST');
-  if (pattern && !pattern.test(text)) {
-    throw new PersistentCheckoutError(`${label} is invalid.`, 'BILLING_CHECKOUT_INVALID_REQUEST');
-  }
-  return text;
-}
+const requiredText = textRequirer(message => new PersistentCheckoutError(message, 'BILLING_CHECKOUT_INVALID_REQUEST'));
 
 function normalizeCallbackUrl(value, label, allowedOrigins) {
   let url;
@@ -444,11 +436,7 @@ function createPersistentCheckoutService({
 
 module.exports = {
   PROVIDER,
-  PROVIDER_ENVIRONMENT,
-  UNRESOLVED_STATES,
-  TERMINAL_STATES,
   PersistentCheckoutError,
   checkoutRequestHash,
-  providerFailureCouldHaveCreatedCheckout,
   createPersistentCheckoutService,
 };

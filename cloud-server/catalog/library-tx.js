@@ -94,7 +94,7 @@ function createPublish(client, uid, ctx) {
   };
 }
 
-// `variant` solo nombra al llamador en el log y en la cola; no cambia la política.
+// `variant` solo nombra al llamador en el log; no cambia la política.
 function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEOUT_MS, readDeadlineMs = null }) {
   async function run(userId, intent, headers, fn) {
     const uid = requireUserId(userId);
@@ -121,7 +121,7 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
             if (!tx.ctx || tx.ctx.authority !== 'POSTGRES' || !tx.ctx.active_generation_id) throw NO_LIBRARY;
           }
         }
-        if (p.writes) tx.enqueue = (job) => queue.enqueue(client, uid, job, variant);
+        if (p.writes) tx.enqueue = (job) => queue.enqueue(client, uid, job);
         const out = await fn(tx);
         await client.query('COMMIT');
         return out;
@@ -156,7 +156,7 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
     mutate: (userId, { era, epoch }, fn) => run(userId, 'mutate', { era, epoch }, fn),
     continuePurge: (userId, { era, epoch }, fn) => run(userId, 'continuePurge', { era, epoch }, fn),
     round: (userId, { era, epoch }, fn) => run(userId, 'round', { era, epoch }, fn),
-    enqueueAutocommit: (uid, job) => queue.enqueue(pool, uid, job, variant),
+    enqueueAutocommit: (uid, job) => queue.enqueue(pool, uid, job),
     translateError: (error) => translateSqlError(error, variant),
   });
 }

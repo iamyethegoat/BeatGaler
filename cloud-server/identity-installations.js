@@ -10,8 +10,6 @@ const RESERVATION_LOST = 'INSTALLATION_RESERVATION_LOST';
 const UNAVAILABLE = 'INSTALLATION_AUTHORITY_UNAVAILABLE';
 const TX_ERRORS = ['IDENTITY_TX_ABORTED', 'IDENTITY_TX_TIMEOUT', 'IDENTITY_TX_UNAVAILABLE'];
 const COMMAND_ERRORS = new Set([...TX_ERRORS, 'IDENTITY_COMMIT_INDETERMINATE', RESERVATION_LOST, ID_INVALID]);
-// What bindInstallation and unbindInstallation can answer about the installation itself.
-const INSTALLATION_ERRORS = ['INSTALLATION_CONFLICT', 'INSTALLATION_CLAIM_BUSY', 'INSTALLATION_LIMIT', RESERVATION_LOST, ID_INVALID];
 // Inside the caller's transaction, its executor still has to recognize the retryable errors.
 const STATEMENT_ERRORS = new Set([...TX_ERRORS, '40P01', '40001']);
 // The key exceeds the index row limit, or contains a character that PostgreSQL text cannot store.
@@ -193,7 +191,4 @@ function createIdentityInstallations({ pool, transactions = createIdentityTransa
   return { owner, check, list, reserve, renew, release };
 }
 
-module.exports = {
-  INSTALLATION_ERRORS, RESERVATION_TTL_MS, bindInstallation, createIdentityInstallations, lockInstallation, readOwner,
-  releaseInstallation, unbindInstallation,
-};
+module.exports = { bindInstallation, createIdentityInstallations, lockInstallation, readOwner, unbindInstallation };

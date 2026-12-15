@@ -3,9 +3,6 @@
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const INVALID = 'SESSION_INVALID';
 const UNAVAILABLE = 'SESSION_AUTHORITY_UNAVAILABLE';
-const OPERATIONS = ['resolve', 'issue', 'revoke', 'revokeAll', 'list'];
-const INSTALLATION_OPERATIONS = ['owner', 'check', 'list', 'reserve', 'renew', 'release', 'link', 'linkNewAccount', 'unlink'];
-const VAULT_OPERATIONS = ['read', 'flush', 'begin', 'assign', 'cancel'];
 const INSTALLATION_REFUSALS = new Map([
   ['INSTALLATION_CONFLICT', { status: 403, message: 'This installation belongs to another BeatGaler account.' }],
   ['INSTALLATION_CLAIM_BUSY', {
@@ -62,13 +59,6 @@ function sendAuthorityFailure(res, error) {
   else if (error?.code === UNAVAILABLE) sendSessionUnavailable(res);
   else return false;
   return true;
-}
-
-// Renews the installation that the containment guard reserved for this OAuth callback. Required after the provider
-// answers and before any change to an account: without a reservation, the flow ends here.
-async function renewRequestInstallation(req) {
-  if (typeof req?.beatgalerRenewInstallation !== 'function') throw failure(UNAVAILABLE);
-  await req.beatgalerRenewInstallation();
 }
 
 function actorFromRequest(req) {
@@ -129,7 +119,6 @@ function createSessionAuthority(port, { accounts = port.accounts, installations 
 }
 
 module.exports = {
-  SESSION_TTL_MS, SESSION_OPERATIONS: OPERATIONS, INSTALLATION_OPERATIONS, VAULT_OPERATIONS, createSessionAuthority,
-  actorFromRequest, installationRefusal, renewRequestInstallation, requestSession, sendAuthorityFailure, sendSessionInvalid,
+  SESSION_TTL_MS, createSessionAuthority, actorFromRequest, requestSession, sendAuthorityFailure, sendSessionInvalid,
   sendSessionUnavailable, sessionVault,
 };

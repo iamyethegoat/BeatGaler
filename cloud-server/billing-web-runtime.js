@@ -1,7 +1,7 @@
 'use strict';
 
 const { getRuntimeEnv, requiredEnv } = require('./runtime-env');
-const { BILLING_V1_ACCESS_CATALOG } = require('./billing-access-resolver');
+const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
 const { createCommercialCatalog, getCheckoutReadyOffer } = require('./billing-commercial-catalog');
 const {
   readPolarSandboxConfig,
@@ -131,16 +131,12 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
 let runtime = createWebBillingRuntime({ env: getRuntimeEnv() });
 
 module.exports = {
-  MONTHLY_OFFERS,
   WebBillingUnavailableError,
   createWebBillingRuntime,
-  publicPlanCatalog,
   configure: async options => {
     runtime = createWebBillingRuntime(options);
     return runtime.initialize();
   },
   planCatalog: () => runtime.planCatalog(),
-  status: () => runtime.status(),
   provider: () => runtime.provider(),
-  getCheckoutOffer: offerId => runtime.getCheckoutOffer(offerId),
 };

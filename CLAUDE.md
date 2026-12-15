@@ -68,7 +68,7 @@ Ante contradicción material: registrarla, no elegir por intuición, no asumir P
 - Proteger catálogo, generaciones activas y referencias de archivos contra cascadas; `reset` no vacía bibliotecas; no borrar medios, mensajes ni INDEX históricos por autorización genérica.
 - Un backup SQL **no** sustituye la copia de bytes de Telegram.
 - Las guardas de cuentas se componen solo en `cloud-server/account-route-guards.js` (tabla única montada sobre la instancia en `server-core.js`); no se reasigna `express.application.*`. Las cuentas viven solo en PostgreSQL por el puerto P9-B (`identity-authority.js`; X80-C E6 retiró `identity-store.js`, la cola global y el modo `json`): nada de cuentas en `STATE_DIR`, y el puerto de memoria P8-A solo se inyecta en pruebas.
-- No tocar por simplificar sin pruebas y permiso: refs/purge, Direct/mtcute compartido, sesión y CSRF (incluido el `fetch` global único de `webFetchBoundary`), el puente de identidad `server-core-identity-bridge` (sustituye al cargador `server-core-auth-bridge-loader`, retirado en M7.5n-n2), idempotencia, derechos pagados, guards SQL.
+- No tocar por simplificar sin pruebas y permiso: refs/purge, Direct/mtcute compartido, sesión y CSRF (incluido el `fetch` global único de `webFetchBoundary`), la composición única de cuentas en `server.js` (el puente de identidad `server-core-identity-bridge` se retiró en el corte U1, 8e391d6), idempotencia, derechos pagados, guards SQL.
 - **Preservar sin cambios visuales** Landing, Gallery virtualizada, BeatCards, Tag Bar y Playbar; Gallery consulta globalmente en PostgreSQL sin cargar la biblioteca en memoria.
 
 ## 8. Pruebas

@@ -14,8 +14,8 @@ export interface WebTransportRuntime {
 export interface WebTransportControlApi {
   reserve(): Promise<WebTransportSessionPublic>;
   bind(bootstrap: WebTransportSessionPublic): Promise<WebTransportSession>;
-  /** Credenciales nuevas si toca renovar la clave temporal de `session`; null si no. */
-  heartbeat(session: WebTransportSession): Promise<{ credentialRefresh: WebTransportSession | null }>;
+  /** La misma sesión con una clave temporal nueva si toca renovar la de `session`; null si no. */
+  renew(session: WebTransportSession): Promise<WebTransportSession | null>;
   stop(): Promise<void>;
 }
 
@@ -30,233 +30,229 @@ async function verifyIdentityAndVault(identity: Promise<void>, vault: Promise<vo
   if (vaultResult.status === "rejected") throw vaultResult.reason;
 }
 
+/**
+ * Estado de la sesión Direct, uno solo. Transiciones:
+ *   idle → opening → open (o idle si la apertura falla) · open → renewing → open (o idle si la renovación falla)
+ *   open → idle si la verificación cierra la sesión · cualquiera → closed (final; `abandoned`: sin avisar al servidor).
+ * `open.vault`: verificación de identidad y vault de la sesión en curso, hecha, o por repetir porque el peer del vault no se resolvió.
+ * `renewing.session`: la sesión vigente mientras se renueva; null si cae entretanto (connect() sigue esperando a que la renovación acabe).
+ */
+type OpenState = { name: "open"; session: WebTransportSession; vault: Promise<void> | "ready" | "peer-missing" };
+type RenewingState = { name: "renewing"; session: WebTransportSession | null; renewed: Promise<void> };
+type OpeningState = { name: "opening"; opened: Promise<WebTransportSession> };
+type ControllerState = { name: "idle" } | OpeningState | OpenState | RenewingState | { name: "closed"; abandoned: boolean };
+const IDLE: ControllerState = { name: "idle" };
+
 /** Owns the Direct session lifecycle of the Web data-plane Worker: open, background verification, key renewal and close. */
 export class WebTransportController {
-  private session: WebTransportSession | null = null;
-  private connectPromise: Promise<WebTransportSession> | null = null;
-  private refreshPromise: Promise<void> | null = null;
-  private verificationPromise: Promise<void> | null = null;
-  private peerResolutionFailed = false;
-  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
-  private closed = false;
-  private abandoned = false;
-  private lifecycleGeneration = 0;
+  private state: ControllerState = IDLE;
+  private renewalTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly runtime: WebTransportRuntime,
     private readonly api: WebTransportControlApi,
   ) {}
 
-  private isCurrentLifecycle(generation: number): boolean {
-    return !this.closed && generation === this.lifecycleGeneration;
-  }
-
   /** Sesión activa ahora mismo (null tras un cierre, una caducidad o una renovación fallida). No abre nada. */
   get currentSession(): WebTransportSession | null {
-    return this.closed ? null : this.session;
+    return this.state.name === "open" || this.state.name === "renewing" ? this.state.session : null;
   }
 
   async connect(): Promise<WebTransportSession> {
-    if (this.closed) throw new Error("Galer Cloud Web transport is closed.");
-    if (this.refreshPromise) {
-      playTrace("CONTROLLER_CONNECT_REFRESH_WAIT");
-      await this.refreshPromise;
+    for (;;) {
+      const state = this.state;
+      switch (state.name) {
+        case "closed":
+          throw new Error("Galer Cloud Web transport is closed.");
+        case "renewing":
+          playTrace("CONTROLLER_CONNECT_REFRESH_WAIT");
+          await state.renewed;
+          continue;
+        case "open":
+          playTrace("CONTROLLER_CONNECT_REUSE");
+          return state.session;
+        case "opening":
+          playTrace("CONTROLLER_CONNECT_JOIN");
+          return state.opened;
+        case "idle": {
+          playTrace("CONTROLLER_CONNECT_NEW");
+          const opening = { name: "opening" } as OpeningState;
+          this.state = opening;
+          opening.opened = this.openSession(opening).finally(() => { if (this.state === opening) this.state = IDLE; });
+          return opening.opened;
+        }
+      }
     }
-    if (this.session) {
-      playTrace("CONTROLLER_CONNECT_REUSE");
-      return this.session;
-    }
-    if (this.connectPromise) {
-      playTrace("CONTROLLER_CONNECT_JOIN");
-      return this.connectPromise;
-    }
-    playTrace("CONTROLLER_CONNECT_NEW");
-    const lifecycleGeneration = this.lifecycleGeneration;
-    this.connectPromise = this.openSession(lifecycleGeneration).finally(() => { this.connectPromise = null; });
-    return this.connectPromise;
   }
 
-  private async openSession(lifecycleGeneration: number): Promise<WebTransportSession> {
+  private async openSession(opening: OpeningState): Promise<WebTransportSession> {
     const started = Date.now();
     let bootstrap: WebTransportSessionPublic | null = null;
+    const ensureOpening = () => { if (this.state !== opening) throw new Error("Galer Cloud Web transport startup was superseded."); };
 
     playTrace("CONTROLLER_SESSION_PREPARE_BEGIN");
     try {
       bootstrap = await this.api.reserve();
-      if (!this.isCurrentLifecycle(lifecycleGeneration)) throw new Error("Galer Cloud Web transport startup was superseded.");
+      ensureOpening();
 
       const session = await observePlayStep("DIRECT_PREPARE", () => this.api.bind(bootstrap!));
-      if (!this.isCurrentLifecycle(lifecycleGeneration)) throw new Error("Galer Cloud Web transport startup was superseded.");
+      ensureOpening();
       playTrace("CONTROLLER_SESSION_PREPARE_DONE", { elapsed_ms: Date.now() - started });
 
       const initializeStarted = Date.now();
       await observePlayStep("DIRECT_INITIALIZE", () => this.runtime.initialize(session));
-      if (!this.isCurrentLifecycle(lifecycleGeneration)) throw new Error("Galer Cloud Web transport startup was superseded.");
+      ensureOpening();
       playTrace("CONTROLLER_SESSION_INITIALIZE_DONE", { elapsed_ms: Date.now() - initializeStarted });
 
       // Session-only commands are available now. Vault reads wait for the
       // background identity and peer verification separately.
-      this.session = session;
-      this.scheduleHeartbeat(session.heartbeat_interval_ms);
-      this.startBackgroundVerification(session, lifecycleGeneration);
+      this.state = { name: "open", session, vault: this.verifyInBackground(session) };
+      this.scheduleRenewalCheck(session.heartbeat_interval_ms);
       playTrace("CONTROLLER_SESSION_DATA_PLANE_READY", { total_ms: Date.now() - started });
       return session;
     } catch (error) {
       await this.runtime.shutdown().catch(() => {});
       // Un controlador abandonado no avisa al servidor: el aviso tardío podría cerrar la sesión nueva.
-      if (this.abandoned) bootstrap = null;
+      if (this.state.name === "closed" && this.state.abandoned) bootstrap = null;
       if (bootstrap) await this.api.stop().catch(() => {});
       throw error;
     }
   }
 
-  private startBackgroundVerification(session: WebTransportSession, lifecycleGeneration = this.lifecycleGeneration): void {
+  /** Verifica identidad y vault de `session` sin frenar los comandos de sesión. Un fallo que no sea un peer sin resolver cierra la sesión. */
+  private verifyInBackground(session: WebTransportSession): Promise<void> {
+    const settle = (vault: "ready" | "peer-missing") => {
+      if (this.state.name === "open" && this.state.session === session) this.state.vault = vault;
+    };
     const verification = (async () => {
       try {
         await verifyIdentityAndVault(
           observePlayStep("DIRECT_BACKGROUND_GET_ME", () => this.runtime.verifyIdentity(session)),
           observePlayStep("DIRECT_BACKGROUND_GET_CHAT", () => this.runtime.verifyReady(session)),
         );
-        this.peerResolutionFailed = false;
-        if (this.session === session && this.isCurrentLifecycle(lifecycleGeneration)) playTrace("CONTROLLER_BACKGROUND_VERIFY_READY");
+        settle("ready");
+        if (this.currentSession === session) playTrace("CONTROLLER_BACKGROUND_VERIFY_READY");
       } catch (error) {
         playTrace("CONTROLLER_BACKGROUND_VERIFY_FAILED", {
           error_name: error instanceof Error ? error.name : "unknown",
         });
         if (isPeerResolutionFailure(error)) {
-          this.peerResolutionFailed = true;
+          settle("peer-missing");
           playTrace("CONTROLLER_PEER_RESOLUTION_DEFERRED");
         } else {
-          await this.failClosedSession(session);
+          await this.failClosed(session);
         }
         throw error;
       }
     })();
-    this.verificationPromise = verification;
     void verification.catch(() => {});
-    void verification.finally(() => {
-      if (this.verificationPromise === verification) this.verificationPromise = null;
-    }).catch(() => {});
-  }
-
-  private async waitUntilVerified(): Promise<void> {
-    if (this.peerResolutionFailed && !this.verificationPromise && this.session) {
-      this.startBackgroundVerification(this.session);
-    }
-    const verification = this.verificationPromise;
-    if (verification) await verification;
-    if (!this.session) throw new Error("Galer Cloud Web transport verification failed.");
+    return verification;
   }
 
   /** Vault RPCs share this boundary; session-only focus/identity can proceed. */
   async waitForVaultPeerReady(): Promise<void> {
-    while (!this.closed) {
+    for (;;) {
       const session = await this.connect();
-      await this.waitUntilVerified();
-      if (this.session !== session || this.refreshPromise) continue;
-      playTrace("CONTROLLER_VAULT_PEER_READY");
-      return;
+      const state = this.state;
+      if (state.name === "open" && state.session === session) {
+        const vault = state.vault === "peer-missing" ? (state.vault = this.verifyInBackground(session)) : state.vault;
+        if (vault !== "ready") await vault;
+        if (this.state === state && state.vault === "ready") {
+          playTrace("CONTROLLER_VAULT_PEER_READY");
+          return;
+        }
+      }
+      if (!this.currentSession) throw new Error("Galer Cloud Web transport verification failed.");
     }
-    throw new Error("Galer Cloud Web transport is closed.");
   }
 
-  private async failClosedSession(session: WebTransportSession): Promise<void> {
-    if (this.session !== session) return;
-    this.lifecycleGeneration += 1;
-    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-    this.heartbeatTimer = null;
-    this.session = null;
-    this.peerResolutionFailed = false;
+  /** La verificación cerró la sesión: nadie la usa más, se corta el Worker y se avisa al servidor. */
+  private async failClosed(session: WebTransportSession): Promise<void> {
+    const state = this.state;
+    if (this.currentSession !== session) return;
+    this.stopRenewalCheck();
+    if (state.name === "renewing") state.session = null;
+    else this.state = IDLE;
     await this.runtime.shutdown().catch(() => {});
     await this.api.stop().catch(() => {});
   }
 
-  private scheduleHeartbeat(milliseconds: number): void {
-    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-    if (this.closed || !this.session) return;
-    const delay = Math.max(1000, Number(milliseconds) || 60_000);
-    this.heartbeatTimer = setTimeout(() => { void this.sendHeartbeat(); }, delay);
+  private stopRenewalCheck(): void {
+    if (this.renewalTimer) clearTimeout(this.renewalTimer);
+    this.renewalTimer = null;
   }
 
-  private async sendHeartbeat(): Promise<void> {
-    const session = this.session;
-    if (!session || this.closed) return;
+  private scheduleRenewalCheck(milliseconds: number): void {
+    this.stopRenewalCheck();
+    if (!this.currentSession) return;
+    const delay = Math.max(1000, Number(milliseconds) || 60_000);
+    this.renewalTimer = setTimeout(() => { void this.checkRenewal(); }, delay);
+  }
+
+  private async checkRenewal(): Promise<void> {
+    const session = this.currentSession;
+    if (!session) return;
     try {
-      const response = await this.api.heartbeat(session);
-      if (response.credentialRefresh) await this.applyCredentialRefresh(response.credentialRefresh);
-      this.scheduleHeartbeat(this.session?.heartbeat_interval_ms || session.heartbeat_interval_ms);
+      const renewed = await this.api.renew(session);
+      if (renewed) await this.applyRenewal(session, renewed);
+      this.scheduleRenewalCheck(this.currentSession?.heartbeat_interval_ms || session.heartbeat_interval_ms);
     } catch {
-      this.scheduleHeartbeat(Math.min(5000, session.heartbeat_interval_ms));
+      this.scheduleRenewalCheck(Math.min(5000, session.heartbeat_interval_ms));
     }
   }
 
-  private async applyCredentialRefresh(session: WebTransportSession): Promise<void> {
-    if (this.refreshPromise) return this.refreshPromise;
-    const lifecycleGeneration = this.lifecycleGeneration;
-    const refresh = (async () => {
+  /**
+   * Pasa la sesión abierta a la clave temporal de `next` (misma sesión): el Worker releva su cliente sin cortes y la sesión nueva solo se
+   * publica verificada. Si falla, la sesión cae y se corta el Worker; la siguiente apertura es una sesión nueva. Solo se aplica a la sesión
+   * abierta que se renovó (`renewedFrom`): si mientras tanto cayó, se cerró o la sustituyó otra, la renovación se descarta.
+   */
+  private applyRenewal(renewedFrom: WebTransportSession, next: WebTransportSession): Promise<void> {
+    const state = this.state;
+    if (state.name !== "open" || state.session !== renewedFrom) return Promise.resolve();
+    const renewing = { name: "renewing", session: state.session } as RenewingState;
+    this.state = renewing;
+    const stillRenewing = () => this.state === renewing && renewing.session !== null;
+    renewing.renewed = (async () => {
       playTrace("CONTROLLER_CREDENTIAL_REFRESH_BEGIN");
       try {
-        await this.runtime.replaceCredentials(session);
-        await verifyIdentityAndVault(
-          this.runtime.verifyIdentity(session),
-          this.runtime.verifyReady(session),
-        );
-        if (!this.isCurrentLifecycle(lifecycleGeneration)) {
-          throw new Error("Galer Cloud Web transport refresh was superseded.");
-        }
-        this.session = session;
+        await this.runtime.replaceCredentials(next);
+        await verifyIdentityAndVault(this.runtime.verifyIdentity(next), this.runtime.verifyReady(next));
+        if (!stillRenewing()) throw new Error("Galer Cloud Web transport refresh was superseded.");
+        this.state = { name: "open", session: next, vault: "ready" };
         playTrace("CONTROLLER_CREDENTIAL_REFRESH_READY");
       } catch (error) {
         playTrace("CONTROLLER_CREDENTIAL_REFRESH_FAILED", {
           error_name: error instanceof Error ? error.name : "unknown",
         });
-        if (isPeerResolutionFailure(error) && this.isCurrentLifecycle(lifecycleGeneration)) {
-          this.session = session;
-          this.peerResolutionFailed = true;
+        if (isPeerResolutionFailure(error) && stillRenewing()) {
+          this.state = { name: "open", session: next, vault: "peer-missing" };
           throw error;
         }
-        if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-        this.heartbeatTimer = null;
-        if (this.isCurrentLifecycle(lifecycleGeneration)) this.lifecycleGeneration += 1;
-        this.session = null;
-        this.peerResolutionFailed = false;
+        this.stopRenewalCheck();
+        renewing.session = null;
         await this.runtime.shutdown().catch(() => {});
+        if (this.state === renewing) this.state = IDLE;
         throw error;
       }
     })();
-    this.refreshPromise = refresh.finally(() => {
-      this.refreshPromise = null;
-    });
-    return this.refreshPromise;
+    return renewing.renewed;
   }
 
   /** La página se congela: corta el Worker en el acto y no avisa al servidor. Este controlador no se reutiliza. */
   abandon(): void {
-    this.closed = true;
-    this.abandoned = true;
-    this.lifecycleGeneration += 1;
-    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-    this.heartbeatTimer = null;
-    this.session = null;
-    this.verificationPromise = null;
+    this.state = { name: "closed", abandoned: true };
+    this.stopRenewalCheck();
     this.runtime.abortImmediately?.();
   }
 
   async disconnect(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    this.lifecycleGeneration += 1;
-    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-    this.heartbeatTimer = null;
-    const session = this.session;
-    this.session = null;
-    const connect = this.connectPromise;
-    const refresh = this.refreshPromise;
-    const verification = this.verificationPromise;
-    this.verificationPromise = null;
-    if (connect) await connect.catch(() => {});
-    if (refresh) await refresh.catch(() => {});
-    if (verification) await verification.catch(() => {});
+    const state = this.state;
+    if (state.name === "closed") return;
+    const session = this.currentSession;
+    this.state = { name: "closed", abandoned: false };
+    this.stopRenewalCheck();
+    const pending = state.name === "opening" ? state.opened : state.name === "renewing" ? state.renewed : state.name === "open" ? state.vault : null;
+    if (pending instanceof Promise) await pending.catch(() => {});
     await this.runtime.shutdown().catch(() => {});
     if (session) await this.api.stop().catch(() => {});
   }

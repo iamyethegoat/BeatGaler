@@ -5,15 +5,12 @@
 // (E5 · P10, unión 2). The session resolver is mounted explicitly too (server-core), after those routers.
 const { wrapRuntimeUse } = require('./runtime-operability');
 const { wrapSecurityHeadersUse } = require('./security-headers');
-const { wrapLegacyMediaUploadPost } = require('./legacy-media-upload-disable');
 const { wrapHttpContainmentPost, wrapHttpContainmentGet } = require('./http-containment');
-const { createAccountRouteGuards } = require('./account-request-adapter');
 
 // Each guard delegates to the entries installed before it, ending at the original Express method.
 const ROUTE_GUARD_TABLE = Object.freeze([
   { id: 'runtime-operability', method: 'use', wrap: wrapRuntimeUse },
   { id: 'security-headers', method: 'use', wrap: wrapSecurityHeadersUse },
-  { id: 'legacy-media-upload-disable', method: 'post', wrap: wrapLegacyMediaUploadPost },
   { id: 'http-containment', method: 'post', wrap: wrapHttpContainmentPost },
   { id: 'http-containment', method: 'get', wrap: wrapHttpContainmentGet },
 ]);
@@ -34,4 +31,4 @@ function mountAccountRouteGuards(app, table = ROUTE_GUARD_TABLE, ctx) {
   for (const [method, register] of methods) app[method] = register;
 }
 
-module.exports = { ROUTE_GUARD_TABLE, createAccountRouteGuards, createGuardContext, mountAccountRouteGuards };
+module.exports = { ROUTE_GUARD_TABLE, createGuardContext, mountAccountRouteGuards };

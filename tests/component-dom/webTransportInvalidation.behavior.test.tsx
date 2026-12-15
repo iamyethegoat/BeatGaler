@@ -18,7 +18,6 @@ vi.mock("../../src/platform", () => ({
 
 import { useAudio } from "../../src/hooks/useAudio";
 import { FakeAudio } from "../helpers/fakeAudio";
-import { WEB_PLAYBACK_ROUTE_RECOVERY_EVENT } from "../../src/features/playback/webPlaybackRouteRecoveryEvents";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "../../src/features/cloud/webTransportEvents";
 import {
   beginWebPlaybackIntent,
@@ -105,60 +104,5 @@ describe("Web transport invalidation behavior", () => {
     expect(audio.src).toBe("");
     expect(audio.play).toHaveBeenCalledTimes(1);
     expect(latest!.state.playingId).toBeNull();
-  });
-
-  it("holds the current intent through an async route error and resumes the repaired URL at the previous playback time", async () => {
-    const audio = await renderPlayingBeat();
-    audio.currentTime = 7.25;
-    platformMocks.releasePlayback.mockClear();
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent(WEB_PLAYBACK_ROUTE_RECOVERY_EVENT, {
-        detail: { beatId: "beat-1", phase: "begin" },
-      }));
-      audio.dispatchEvent(new Event("error"));
-    });
-    await act(async () => { await Promise.resolve(); });
-
-    expect(platformMocks.releasePlayback).not.toHaveBeenCalled();
-    expect(latest!.state.playingId).toBe("beat-1");
-
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent(WEB_PLAYBACK_ROUTE_RECOVERY_EVENT, {
-        detail: { beatId: "beat-1", phase: "ready", url: "blob:repaired-audio" },
-      }));
-      await Promise.resolve();
-    });
-
-    expect(audio.src).toBe("blob:repaired-audio");
-    expect(audio.currentTime).toBe(7.25);
-    expect(audio.load).toHaveBeenCalled();
-    expect(audio.play).toHaveBeenCalledTimes(2);
-    expect(platformMocks.releasePlayback).not.toHaveBeenCalled();
-    expect(latest!.state.playingId).toBe("beat-1");
-  });
-
-  it("ignores a late repaired URL after a newer beat supersedes the recovering beat", async () => {
-    const audio = await renderPlayingBeat();
-    act(() => {
-      window.dispatchEvent(new CustomEvent(WEB_PLAYBACK_ROUTE_RECOVERY_EVENT, {
-        detail: { beatId: "beat-1", phase: "begin" },
-      }));
-    });
-
-    await act(async () => {
-      latest!.play("beat-2", ["blob:new-beat"]);
-      await Promise.resolve();
-    });
-    expect(audio.src).toBe("blob:new-beat");
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent(WEB_PLAYBACK_ROUTE_RECOVERY_EVENT, {
-        detail: { beatId: "beat-1", phase: "ready", url: "blob:late-old-beat" },
-      }));
-    });
-
-    expect(audio.src).toBe("blob:new-beat");
-    expect(latest!.state.playingId).toBe("beat-2");
   });
 });

@@ -155,7 +155,7 @@ describe("Galer Cloud Web transport: lecturas del catálogo y clave temporal en 
     const { WEB_CATALOG_READ_IDLE_TIMEOUT_MS } = await import("../../src/features/cloud/webTransportWorkerClient");
     const client = new WebTransportWorkerClient(1000);
     const progress: number[] = [];
-    const read = client.catalogRead({ messageId: 7, offset: 0, length: 4096 }, "read-1" as never, loaded => progress.push(loaded));
+    const read = client.catalogRead({ chatId: "-1001", messageId: 7, offset: 0, length: 4096 }, "read-1" as never, loaded => progress.push(loaded));
     const worker = FakeWorker.instances[0];
     const failed = expect(read).rejects.toThrow("Galer Cloud read stalled.");
 

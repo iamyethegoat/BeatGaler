@@ -175,11 +175,8 @@ function getCheckoutReadyOffer(catalog, offerId) {
 module.exports = {
   BILLING_CURRENCY,
   BILLING_PROVIDER,
-  PROVIDER_ENVIRONMENTS,
-  BILLING_INTERVALS,
   OFFER_DEFINITIONS,
   BillingCatalogConfigError,
   createCommercialCatalog,
-  getOffer,
   getCheckoutReadyOffer,
 };

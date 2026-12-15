@@ -19,6 +19,7 @@ const { createPersistentCheckoutService } = require('../billing-checkout-persist
 const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 const { createBillingLifecycle, createBillingProviderActionWorker } = require('../billing-lifecycle');
 const { createBillingReconciliationService } = require('../billing-reconciliation');
+const { readUserAccess } = require('../access-runtime');
 
 const PROVIDER = 'polar';
 const ENVIRONMENT = 'sandbox';
@@ -187,7 +188,12 @@ async function insertIndependentGrant(pool, userId, key) {
   ]);
 }
 
-async function snapshot(pool, lifecycle, userId, now = new Date()) {
+// Plan access of a user at `at` (the same read Account and the catalog use).
+async function accessAt(pool, userId, at) {
+  return (await readUserAccess(pool, userId, () => at)).access;
+}
+
+async function snapshot(pool, userId, now = new Date()) {
   const [customer, checkouts, subscription, payments, webhooks, actions, grants] = await Promise.all([
     pool.query(`SELECT provider_customer_id,external_id,created_at,updated_at FROM billing_customers WHERE user_id=$1 AND provider=$2 AND provider_environment=$3`, [userId, PROVIDER, ENVIRONMENT]),
     pool.query(`SELECT request_id,offer_id,state,provider_checkout_id,expires_at,completed_at,last_error_code,created_at,updated_at FROM billing_checkout_requests WHERE user_id=$1 ORDER BY created_at,request_id`, [userId]),
@@ -208,7 +214,7 @@ async function snapshot(pool, lifecycle, userId, now = new Date()) {
     webhooks: webhooks.rows.map(normalize),
     providerActions: actions.rows.map(normalize),
     grants: grants.rows.map(normalize),
-    resolver: evidenceAccess(await lifecycle.resolveUserAccess(pool, userId, now)),
+    resolver: evidenceAccess(await accessAt(pool, userId, now)),
   };
 }
 
@@ -337,7 +343,7 @@ async function main() {
   }
 
   async function prepareCheckout(user, label) {
-    const before = await snapshot(pool, lifecycle, user.id);
+    const before = await snapshot(pool, user.id);
     assert.equal(before.resolver.effectivePlanId, 'free');
     const requestId = `task11_${label}_${key}`.slice(0, 120);
     const service = createPersistentCheckoutService({ pool, externalWaitPool, adapter, allowedCallbackOrigins: [`http://127.0.0.1:${port}`] });
@@ -359,7 +365,7 @@ async function main() {
     } catch (error) { nearRetryCode = safeErrorCode(error); }
     assert.equal(nearRetryCode, 'BILLING_CHECKOUT_UNRESOLVED_EXISTS');
     assert.equal(await httpGet(successUrl), 200);
-    const redirectOnly = await snapshot(pool, lifecycle, user.id);
+    const redirectOnly = await snapshot(pool, user.id);
     assert.equal(redirectOnly.resolver.effectivePlanId, 'free');
     await record(`${label}: checkout retry + redirect authority`, {
       userId: user.id,
@@ -376,7 +382,7 @@ async function main() {
 
   async function waitForPlan(userId, planId, minimumPayments) {
     await waitUntil(`${userId} effective ${planId}`, async () => {
-      const access = await lifecycle.resolveUserAccess(pool, userId, new Date());
+      const access = await accessAt(pool, userId, new Date());
       return access.effectivePlanId === planId && await paymentCount(userId) >= minimumPayments;
     });
   }
@@ -466,7 +472,7 @@ async function main() {
     console.log('[billing-e2e] Use only the official Polar/Stripe Sandbox test payment methods from the runbook; no card numbers are stored by this runner.');
 
     for (const [label, user] of Object.entries(users)) {
-      const initial = await snapshot(pool, lifecycle, user.id);
+      const initial = await snapshot(pool, user.id);
       assert.equal(initial.resolver.effectivePlanId, 'free');
       await record(`${label}: initial Free`, { userId: user.id, after: initial });
     }
@@ -475,7 +481,7 @@ async function main() {
     const mainCheckout = await prepareCheckout(users.main, 'main');
     await promptBrowser(`MAIN SUCCESS\nOpen the Polar Sandbox checkout shown below and complete it with the documented successful Sandbox test payment method:\n${mainCheckout.session.url}`);
     await waitForPlan(users.main.id, 'paid_entry', 1);
-    const mainPaid = await snapshot(pool, lifecycle, users.main.id);
+    const mainPaid = await snapshot(pool, users.main.id);
     assert.ok(mainPaid.subscription?.paid_through);
     assert.ok(mainPaid.payments.some(payment => payment.status === 'succeeded'));
     assert.ok(mainPaid.webhooks.some(event => event.event_type === 'order.paid' && event.state === 'PROCESSED'));
@@ -492,7 +498,7 @@ async function main() {
     const paymentsBeforeUpgrade = await paymentCount(users.main.id);
     await adapter.scheduleSubscriptionChange({ subscriptionId: mainSubscriptionId, offerId: 'highest_paid_monthly_v1' });
     await waitUntil('scheduled Highest projection', async () => (await subscriptionRow(users.main.id))?.next_plan_id === 'highest_paid');
-    const scheduled = await snapshot(pool, lifecycle, users.main.id);
+    const scheduled = await snapshot(pool, users.main.id);
     assert.equal(scheduled.resolver.effectivePlanId, 'paid_entry');
     assert.equal(scheduled.resolver.billing.nextPlanId, 'highest_paid');
     await record('Paid Entry -> Highest is scheduled with next_period and not granted early', {
@@ -507,7 +513,7 @@ async function main() {
       currentBillingPeriodEnd: new Date(Date.now() + RENEWAL_ACCELERATION_MS),
     });
     await waitForPlan(users.main.id, 'highest_paid', paymentsBeforeUpgrade + 1);
-    const upgraded = await snapshot(pool, lifecycle, users.main.id);
+    const upgraded = await snapshot(pool, users.main.id);
     assert.ok(upgraded.payments.some(payment => payment.offer_id === 'highest_paid_monthly_v1' && payment.status === 'succeeded'));
     await record('Highest is granted only after a real new-period payment', {
       userId: users.main.id,
@@ -518,11 +524,11 @@ async function main() {
 
     await adapter.cancelSubscriptionAtPeriodEnd({ subscriptionId: mainSubscriptionId });
     await waitUntil('cancel_at_period_end projection', async () => Boolean((await subscriptionRow(users.main.id))?.cancel_at_period_end));
-    const canceled = await snapshot(pool, lifecycle, users.main.id);
+    const canceled = await snapshot(pool, users.main.id);
     assert.equal(canceled.resolver.effectivePlanId, 'highest_paid');
     const paidThroughMs = new Date(canceled.subscription.paid_through).getTime();
-    const beforeEnd = evidenceAccess(await lifecycle.resolveUserAccess(pool, users.main.id, new Date(paidThroughMs - 1)));
-    const afterEnd = evidenceAccess(await lifecycle.resolveUserAccess(pool, users.main.id, new Date(paidThroughMs + 1)));
+    const beforeEnd = evidenceAccess(await accessAt(pool, users.main.id, new Date(paidThroughMs - 1)));
+    const afterEnd = evidenceAccess(await accessAt(pool, users.main.id, new Date(paidThroughMs + 1)));
     assert.equal(beforeEnd.effectivePlanId, 'highest_paid');
     assert.equal(afterEnd.effectivePlanId, 'free');
     await record('real cancellation preserves Paid; exact paid_through expiration uses explicit local clock complement', {
@@ -548,12 +554,12 @@ async function main() {
       reason: 'customer_request',
     });
     await waitUntil('full refund lifecycle', async () => {
-      const state = await snapshot(pool, lifecycle, users.refund.id);
+      const state = await snapshot(pool, users.refund.id);
       return state.payments.some(payment => payment.provider_order_id === refundPayment.provider_order_id && payment.status === 'refunded')
         && state.resolver.commercialAccessState === 'invalidated'
         && state.providerActions.some(action => action.action_type === 'REVOKE_SUBSCRIPTION' && action.state === 'SUCCEEDED');
     });
-    const fullRefund = await snapshot(pool, lifecycle, users.refund.id);
+    const fullRefund = await snapshot(pool, users.refund.id);
     assert.equal(fullRefund.resolver.effectivePlanId, 'paid_entry', 'independent grant did not survive full refund');
     assert.ok(fullRefund.grants.some(grant => grant.source === 'e2e_independent_grant' && grant.revoked_at == null));
     await record('real full refund invalidates commercial coverage, revokes provider, preserves independent grant', {
@@ -568,7 +574,7 @@ async function main() {
     await promptBrowser(`FIRST PAYMENT FAILURE\nOpen this SAME Polar Sandbox checkout and submit the documented generic-decline Sandbox test payment method. Do not recover it yet:\n${recoveryCheckout.session.url}`);
     await enqueueProcessing();
     const failedCheckout = await adapter.getCheckout(recoveryCheckout.session.checkoutId);
-    const firstFailure = await snapshot(pool, lifecycle, users.recovery.id);
+    const firstFailure = await snapshot(pool, users.recovery.id);
     assert.notEqual(String(failedCheckout.status || '').toLowerCase(), 'succeeded');
     assert.equal(firstFailure.resolver.effectivePlanId, 'free');
     assert.equal(firstFailure.payments.some(payment => payment.status === 'succeeded'), false);
@@ -582,7 +588,7 @@ async function main() {
 
     await promptBrowser('FIRST PAYMENT RECOVERY\nRetry that SAME hosted checkout with the documented successful Sandbox test payment method. Do not create another BeatGaler checkout.');
     await waitForPlan(users.recovery.id, 'paid_entry', 1);
-    const recoveredPurchase = await snapshot(pool, lifecycle, users.recovery.id);
+    const recoveredPurchase = await snapshot(pool, users.recovery.id);
     const recoveryIdempotency = await assertSingleSubscriptionAfterCheckout(users.recovery, recoveryCheckout);
     await record('real payment recovery succeeds without a second BeatGaler subscription', {
       userId: users.recovery.id,
@@ -602,7 +608,7 @@ async function main() {
         && payment?.status === 'partially_refunded'
         && Number(payment.refunded_amount_minor) === partialAmount;
     });
-    const partialRefund = await snapshot(pool, lifecycle, users.recovery.id);
+    const partialRefund = await snapshot(pool, users.recovery.id);
     assert.equal(partialRefund.resolver.effectivePlanId, 'paid_entry');
     assert.equal(partialRefund.providerActions.some(action => action.action_type === 'REVOKE_SUBSCRIPTION'), false);
     await record('real partial refund projects refunded amount without automatic access loss', {
@@ -624,7 +630,7 @@ async function main() {
       const row = await subscriptionRow(users.recovery.id);
       return row?.status === 'past_due' && row?.past_due_at && row?.grace_until;
     });
-    const pastDue = await snapshot(pool, lifecycle, users.recovery.id);
+    const pastDue = await snapshot(pool, users.recovery.id);
     assert.equal(pastDue.resolver.effectivePlanId, 'paid_entry');
     assert.equal(pastDue.resolver.billing.providerStatus, 'past_due');
     assert.equal(new Date(pastDue.resolver.billing.graceUntil).getTime() - new Date(pastDue.resolver.billing.pastDueAt).getTime(), 7 * DAY_MS);
@@ -640,7 +646,7 @@ async function main() {
       const row = await subscriptionRow(users.recovery.id);
       return row?.status === 'active' && !row?.past_due_at && !row?.grace_until && await paymentCount(users.recovery.id) > paymentsBeforeFailedRenewal;
     });
-    const renewalRecovered = await snapshot(pool, lifecycle, users.recovery.id);
+    const renewalRecovered = await snapshot(pool, users.recovery.id);
     assert.equal(renewalRecovered.resolver.effectivePlanId, 'paid_entry');
     await record('real failed renewal recovers after confirmed payment', {
       userId: users.recovery.id,
@@ -666,7 +672,7 @@ async function main() {
     await pool.query('UPDATE billing_customers SET provider_customer_id=$2,updated_at=now() WHERE user_id=$1 AND provider=$3 AND provider_environment=$4', [users.recovery.id, customerRow.provider_customer_id, PROVIDER, ENVIRONMENT]);
     await reconciliation.reconcileUser({ userId: users.recovery.id, reconciliationId: `task11_restore_${key}`, mode: 'task11-e2e' });
 
-    const accessBeforeOutage = evidenceAccess(await lifecycle.resolveUserAccess(pool, users.recovery.id, new Date()));
+    const accessBeforeOutage = evidenceAccess(await accessAt(pool, users.recovery.id, new Date()));
     const outageAdapter = Object.freeze({
       ...adapter,
       listSubscriptionsForUser: async () => { throw Object.assign(new Error('forced provider outage'), { code: 'POLAR_SANDBOX_FORCED_OUTAGE' }); },
@@ -681,7 +687,7 @@ async function main() {
       });
     } catch (error) { outageCode = safeErrorCode(error); }
     assert.equal(outageCode, 'BILLING_PROVIDER_UNAVAILABLE');
-    const accessAfterOutage = evidenceAccess(await lifecycle.resolveUserAccess(pool, users.recovery.id, new Date()));
+    const accessAfterOutage = evidenceAccess(await accessAt(pool, users.recovery.id, new Date()));
     assert.equal(accessAfterOutage.effectivePlanId, accessBeforeOutage.effectivePlanId);
     await record('reconciliation converges real Sandbox objects, repairs clear drift, refuses ambiguity, outage is not Free', {
       userId: users.recovery.id,
@@ -691,7 +697,7 @@ async function main() {
       outageCode,
       accessBeforeOutage,
       accessAfterOutage,
-      after: await snapshot(pool, lifecycle, users.recovery.id),
+      after: await snapshot(pool, users.recovery.id),
     });
 
     assert.ok(realSignedDeliveries.size > 0, 'no real signed Polar webhook delivery was received');

@@ -9,8 +9,7 @@ let pending;
 
 // Guard entries server.js installs unconditionally before loading server-core. In production (NODE_ENV=production) a
 // boot without them fails closed: server-core would otherwise mount guards that let every request through.
-const REQUIRED_PRODUCTION_ENTRIES = Object.freeze(['runtime', 'securityHeaders', 'legacyMediaUploadDisable', 'tempAuthBoundary',
-  'httpContainment']);
+const REQUIRED_PRODUCTION_ENTRIES = Object.freeze(['runtime', 'securityHeaders', 'tempAuthBoundary', 'httpContainment']);
 
 function failClosed(message) {
   throw new Error(`STOP: ${message}; refusing to start (server.js must prepare the boot).`);

@@ -1,7 +1,6 @@
 'use strict';
 
-const crypto = require('crypto');
-const { resolveBillingAccess } = require('./billing-access-resolver');
+const { optionalText, textRequirer, billingId, retryDelay, safeErrorCode } = require('./billing-safe-log');
 
 const DEFAULT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_ACTION_LEASE_MS = 30_000;
@@ -36,16 +35,7 @@ class BillingLifecycleError extends Error {
   }
 }
 
-function requiredText(value, label) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new BillingLifecycleError(`${label} is required.`, 'BILLING_LIFECYCLE_INVALID_INPUT');
-  return text;
-}
-
-function optionalText(value) {
-  const text = String(value == null ? '' : value).trim();
-  return text || null;
-}
+const requiredText = textRequirer(message => new BillingLifecycleError(message, 'BILLING_LIFECYCLE_INVALID_INPUT'));
 
 function integerMinor(value, label, { defaultValue = null } = {}) {
   if (value === undefined || value === null || value === '') {
@@ -77,11 +67,6 @@ function eventTime(context) {
 
 function plusMs(iso, ms) {
   return new Date(new Date(iso).getTime() + ms).toISOString();
-}
-
-function deterministicId(prefix, ...parts) {
-  const digest = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 40);
-  return `${prefix}_${digest}`;
 }
 
 function normalizeProviderStatus(status) {
@@ -199,7 +184,7 @@ async function upsertCustomer(client, { provider, environment, userId, providerC
       external_id=EXCLUDED.external_id,
       updated_at=now()
   `, [
-    deterministicId('billing_customer', provider, environment, providerCustomerId),
+    billingId('billing_customer', provider, environment, providerCustomerId),
     userId,
     provider,
     environment,
@@ -414,7 +399,7 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
     ? (existingPayment?.invalidated_at ? new Date(existingPayment.invalidated_at).toISOString() : eventAt)
     : null;
   const invalidationReason = projection.fullRefund ? 'FULL_REFUND' : null;
-  const paymentId = existingPayment?.id || deterministicId('billing_order', provider, environment, providerOrderId);
+  const paymentId = existingPayment?.id || billingId('billing_order', provider, environment, providerOrderId);
 
   if (existingPayment) {
     await client.query(`
@@ -560,7 +545,7 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
         ) VALUES ($1,$2,$3,$4,'REVOKE_SUBSCRIPTION',$5,$6,'PENDING',0,now(),now())
         ON CONFLICT(provider,provider_environment,action_type,provider_subscription_id) DO NOTHING
       `, [
-        deterministicId('billing_action', provider, environment, 'REVOKE_SUBSCRIPTION', providerSubscriptionId),
+        billingId('billing_action', provider, environment, 'REVOKE_SUBSCRIPTION', providerSubscriptionId),
         userId, provider, environment, providerSubscriptionId,
         `refund-revoke:${provider}:${environment}:${providerSubscriptionId}`,
       ]);
@@ -614,29 +599,12 @@ function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
   for (const type of SUBSCRIPTION_EVENT_TYPES) handlers[type] = subscriptionHandler;
   for (const type of ORDER_EVENT_TYPES) handlers[type] = orderHandler;
 
-  async function resolveUserAccess(client, userId, now) {
-    const subscription = (await client.query(
-      'SELECT * FROM billing_subscription_state WHERE user_id=$1',
-      [requiredText(userId, 'userId')],
-    )).rows[0] || null;
-    const grants = (await client.query(`
-      SELECT * FROM entitlements WHERE user_id=$1 ORDER BY starts_at,id
-    `, [userId])).rows;
-    return resolveBillingAccess({ subscription, grants, now });
-  }
-
   return Object.freeze({
     provider,
     environment,
     graceMs,
     handlers: Object.freeze(handlers),
-    resolveUserAccess,
   });
-}
-
-function actionRetryDelay(attemptCount, baseMs, maxMs) {
-  const exponent = Math.max(0, Number(attemptCount || 1) - 1);
-  return Math.min(maxMs, baseMs * (2 ** Math.min(exponent, 20)));
 }
 
 function alreadyRevokedAtProvider(subscription) {
@@ -742,10 +710,8 @@ function createBillingProviderActionWorker({
       `, [action.id, owner])).rows[0] || null;
     } catch (error) {
       const canRetry = Number(action.attempt_count) < maxAttempts;
-      const retryMs = canRetry ? actionRetryDelay(action.attempt_count, retryBaseMs, retryMaxMs) : null;
-      const code = /^[A-Z0-9_:-]{1,128}$/.test(String(error?.code || '').toUpperCase())
-        ? String(error.code).toUpperCase()
-        : 'BILLING_PROVIDER_ACTION_FAILED';
+      const retryMs = canRetry ? retryDelay(action.attempt_count, retryBaseMs, retryMaxMs) : null;
+      const code = safeErrorCode(error, 'BILLING_PROVIDER_ACTION_FAILED');
       await pool.query(`
         UPDATE billing_provider_actions
         SET state='FAILED',
@@ -765,12 +731,7 @@ function createBillingProviderActionWorker({
 
 module.exports = {
   DEFAULT_GRACE_MS,
-  DEFAULT_ACTION_LEASE_MS,
-  DEFAULT_ACTION_RETRY_BASE_MS,
-  DEFAULT_ACTION_RETRY_MAX_MS,
-  DEFAULT_ACTION_MAX_ATTEMPTS,
   SUBSCRIPTION_EVENT_TYPES,
-  ORDER_EVENT_TYPES,
   BillingLifecycleError,
   resolveOffer,
   providerIds,

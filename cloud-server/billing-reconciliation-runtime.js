@@ -106,4 +106,4 @@ function configure(options) {
 function status() { return { ready: Boolean(runtime), running: Boolean(runtime?.status().running), failureCode }; }
 function start() { runtime?.start(); return status(); }
 async function stop() { if (runtime) await runtime.stop(); return status(); }
-module.exports = { DEFAULT_PENDING_MS, DEFAULT_COMMERCIAL_MS, createReconciliationRuntime, configure, status, start, stop };
+module.exports = { createReconciliationRuntime, configure, status, start, stop };

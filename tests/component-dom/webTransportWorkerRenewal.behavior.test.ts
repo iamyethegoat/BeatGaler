@@ -80,7 +80,7 @@ function prepared() {
 }
 
 function read(requestId: string, input: Record<string, unknown>): void {
-  dispatch({ requestId, op: "catalog_read", input: { messageId: 50, offset: 0, length: 524_288, ...input } });
+  dispatch({ requestId, op: "catalog_read", input: { chatId: "-1001234567890", messageId: 50, offset: 0, length: 524_288, ...input } });
 }
 
 // toEqual sobre medio MiB elemento a elemento tarda segundos.
@@ -121,7 +121,7 @@ describe("Worker: renovación de la clave temporal sin cortes", () => {
 
     // Las lecturas nuevas ya van por el cliente nuevo.
     state.hold = false;
-    expect(await request({ requestId: "read-after", op: "catalog_read", input: { messageId: 51, offset: 524_288, length: 524_288 } }))
+    expect(await request({ requestId: "read-after", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 51, offset: 524_288, length: 524_288 } }))
       .toMatchObject({ ok: true });
     expect(calls.at(-1)!.client).toBe(next);
   });
@@ -129,7 +129,7 @@ describe("Worker: renovación de la clave temporal sin cortes", () => {
   it("si el cliente vigente muere al vincular la clave nueva, la lectura sigue en el cliente nuevo desde donde iba y el hash es el del objeto entero", async () => {
     const previous = await openFresh();
     const expected = content(0, FILE_BYTES);
-    expect(await request({ requestId: "hash-1", op: "catalog_read", input: { messageId: 52, offset: 0, length: 524_288, hash: { session: "h-renew", final: false } } }))
+    expect(await request({ requestId: "hash-1", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 52, offset: 0, length: 524_288, hash: { session: "h-renew", final: false } } }))
       .toMatchObject({ ok: true });
 
     // Orden real de una renovación: handshake en el Worker → vínculo → initialize(renewal) → verificación del cliente nuevo.
@@ -166,7 +166,7 @@ describe("Worker: renovación de la clave temporal sin cortes", () => {
     expect(await request({ requestId: `me-${tag}`, op: "verify_identity" })).toMatchObject({ ok: false, code: "SESSION_INVALID" });
 
     const started = Date.now();
-    expect(await request({ requestId: "read-on-previous", op: "catalog_read", input: { messageId: 53, offset: 0, length: 4096 } }))
+    expect(await request({ requestId: "read-on-previous", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 53, offset: 0, length: 4096 } }))
       .toMatchObject({ ok: true });
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(calls.at(-1)!.client).toBe(previous);
@@ -247,25 +247,25 @@ describe("Worker: SHA-256 de las lecturas del catálogo", () => {
   it("encadena el hash entre rangos, transfiere el búfer y no da hash si un rango no continúa donde acabó el anterior", async () => {
     await openFresh();
     const expected = content(0, FILE_BYTES);
-    const first = await request({ requestId: "h-1", op: "catalog_read", input: { messageId: 60, offset: 0, length: 524_288, hash: { session: "s1", final: false } } });
+    const first = await request({ requestId: "h-1", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 60, offset: 0, length: 524_288, hash: { session: "s1", final: false } } });
     expect(first.result.sha256).toBeUndefined();
     expect(transferOf(first)).toEqual([first.result.buffer]);
-    const last = await request({ requestId: "h-2", op: "catalog_read", input: { messageId: 60, offset: 524_288, length: 524_288, hash: { session: "s1", final: true } } });
+    const last = await request({ requestId: "h-2", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 60, offset: 524_288, length: 524_288, hash: { session: "s1", final: true } } });
     expect(last.result.sha256).toBe(sha256(expected));
 
     // Hueco (no empieza donde terminó el anterior): sin digest; quien llama lo calcula aparte o no da el objeto por íntegro.
-    await request({ requestId: "g-1", op: "catalog_read", input: { messageId: 61, offset: 0, length: 4096, hash: { session: "s2", final: false } } });
-    const gap = await request({ requestId: "g-2", op: "catalog_read", input: { messageId: 61, offset: 8192, length: 4096, hash: { session: "s2", final: true } } });
+    await request({ requestId: "g-1", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 61, offset: 0, length: 4096, hash: { session: "s2", final: false } } });
+    const gap = await request({ requestId: "g-2", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 61, offset: 8192, length: 4096, hash: { session: "s2", final: true } } });
     expect(gap).toMatchObject({ ok: true });
     expect(gap.result.sha256).toBeUndefined();
   });
 
   it("una lectura de un solo trozo (offset 0 y final) da el SHA-256 de todo el objeto sin dejar sesión encadenada", async () => {
     await openFresh();
-    const whole = await request({ requestId: "one-1", op: "catalog_read", input: { messageId: 62, offset: 0, length: FILE_BYTES, hash: { session: "s3", final: true } } });
+    const whole = await request({ requestId: "one-1", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 62, offset: 0, length: FILE_BYTES, hash: { session: "s3", final: true } } });
     expect(whole.result.sha256).toBe(sha256(content(0, FILE_BYTES)));
     // Nada queda encadenado a esa sesión: un trozo posterior no tiene de dónde continuar y no da resumen.
-    const after = await request({ requestId: "one-2", op: "catalog_read", input: { messageId: 62, offset: 524_288, length: 524_288, hash: { session: "s3", final: true } } });
+    const after = await request({ requestId: "one-2", op: "catalog_read", input: { chatId: "-1001234567890", messageId: 62, offset: 524_288, length: 524_288, hash: { session: "s3", final: true } } });
     expect(after).toMatchObject({ ok: true });
     expect(after.result.sha256).toBeUndefined();
   });

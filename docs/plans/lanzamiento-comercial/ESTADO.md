@@ -40,7 +40,7 @@ Registro breve exigido por la regla de código limpio (§1.1 del [plan maestro](
 ### Diseño (antes de implementar)
 
 - **Nombres (D12):** el nombre visible sale de `label` en `cloud-server/plan-definitions.js`; la Web lo pinta tal cual. Solo cambia ese campo: `paid_entry` → «Producer», `highest_paid` → «Studio». Los identificadores internos no cambian (T6).
-- **Tope de beats (D11):** `quotas.max_beats` del plan superior sigue en `null` («sin límite comercial»), que es lo que la Web anuncia como «Unlimited beats». El tope contra abusos es una constante aparte, `FAIR_USE_MAX_BEATS = 5000`, que `resolveCatalogAccess` (`cloud-server/catalog-assembly.js`) aplica cuando la cuota comercial es `null`. No cambia la forma del objeto de acceso ni el contrato de facturación.
+- **Tope de beats (D11):** `quotas.max_beats` del plan superior sigue en `null` («sin límite comercial»), que es lo que la Web anuncia como «Unlimited beats». El tope contra abusos es una constante aparte, `FAIR_USE_MAX_BEATS = 5000`, que `catalogLimits` (`cloud-server/access-runtime.js`) aplica cuando la cuota comercial es `null`. No cambia la forma del objeto de acceso ni el contrato de facturación.
 - **Topes de vídeos (30 al día, 300 al mes):** no se añaden ahora. Nada los consumiría hasta P-7 y serían configuración muerta; entran con esa tarea.
 - **Toca:** `plan-definitions.js`, `catalog-assembly.js`, sus pruebas (`plan-definitions.test.cjs`, `catalog-assembly.test.cjs`), los datos de ejemplo de tres pruebas Web de facturación y `docs/GLOSSARY.md`.
 - **No toca:** títulos de pruebas y guiones de facturación del Cloud que dicen «Paid Entry» o «Highest Paid». Son el nombre interno del nivel en la política de facturación, no texto de pantalla; el glosario fija la equivalencia.

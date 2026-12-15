@@ -33,7 +33,7 @@ function harness(t, activationRows) {
   const opened = [];
   const stubs = {
     './control-plane-cutover-runtime': { prepareControlPlaneCutover: async () => ({ authority: 'postgres' }) },
-    './access-runtime': { configure() {}, resolveUserAccess: async () => ({ quotas: {} }) },
+    './access-runtime': { configure() {}, catalogAccess: async () => ({}), projectAccess: async () => ({}) },
     './catalog/queries': { buildCatalogQueries: () => ({ keySource: 'fake' }) },
     './catalog/commands': { buildCatalogCommands: () => ({}) },
     './catalog/operations': { buildCatalogOperations: () => ({}) },
@@ -48,7 +48,7 @@ function harness(t, activationRows) {
     './catalog-deletion-journal': { createFileDeletionJournal: () => ({}) },
     './catalog/purge': { buildCatalogPurge: (cfg) => ({ gateway: cfg ? cfg.gateway : null }) },
     './catalog/prefix-packs': { buildPrefixPacks: () => null },
-    './catalog/direct': { createProjectAccessResolver: () => () => {}, buildCatalogDirect: () => null },
+    './catalog/direct': { buildCatalogDirect: () => null },
     './catalog/native-transport-provisioning': { buildNativeTransportProvisioner: () => null },
     './catalog/worker': { createCatalogWorker: (deps) => ({ deps }) },
   };

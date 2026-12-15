@@ -68,7 +68,7 @@ function harness() {
   const api: WebTransportControlApi = {
     reserve: vi.fn(async () => bootstrap()),
     bind: vi.fn(async () => session()),
-    heartbeat: vi.fn(async () => ({ credentialRefresh: null })),
+    renew: vi.fn(async () => null),
     stop: vi.fn(async () => {}),
   };
   return { runtime, api, controller: new WebTransportController(runtime, api) };

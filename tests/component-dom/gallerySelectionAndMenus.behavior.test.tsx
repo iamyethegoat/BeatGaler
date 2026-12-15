@@ -46,11 +46,18 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 const cover = (id: string) => host.querySelector<HTMLButtonElement>(`[data-beat-artwork-id="${id}"]`)!;
 const checked = () => IDS.filter((id) => cover(id).getAttribute("aria-checked") === "true");
 const click = (node: Element, init: MouseEventInit = {}) => node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
-/** Lets every queued selection request finish. */
-const settle = () => act(async () => { for (let i = 0; i < 80; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+const turn = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+/** Waits until no selection request is in flight (status neither "preparing" nor "pending") and two further turns bring nothing new. */
+async function settle(h: Harness) {
+  let quiet = 0;
+  for (let i = 0; i < 400 && quiet < 3; i++) {
+    await turn();
+    const { status } = h.store.getSnapshot().selection;
+    quiet = status === "preparing" || status === "pending" ? 0 : quiet + 1;
+  }
+}
 
-// Each settle() is 80 timer turns: ~1.3 s on Windows (15.6 ms timer tick), so under a loaded full run 5 s is not enough.
-describe("selection by click", { timeout: 20_000 }, () => {
+describe("selection by click", () => {
   it("selects every card clicked in quick succession, at once on screen and then on the server", async () => {
     const h = harness();
     await act(async () => root.render(<Cards h={h} />));
@@ -58,14 +65,14 @@ describe("selection by click", { timeout: 20_000 }, () => {
     // No waiting between clicks: the first is still creating the selection when the last arrives.
     act(() => { for (const id of quick) click(cover(id)); });
     expect(checked()).toEqual([...quick].sort((a, b) => IDS.indexOf(a) - IDS.indexOf(b)));
-    await settle();
+    await settle(h);
     const s = h.store.getSnapshot().selection;
     expect([s.status, s.count]).toEqual(["active", quick.length]);
     expect(h.server.selection(s.selectionId!)!.ops.map((op) => op.kind === "INCLUDE_IDS" && op.beatIds[0])).toEqual(quick);
     expect(checked().length).toBe(quick.length);
     // Two quick clicks on the same card leave it as it was.
     act(() => { click(cover("g1")); click(cover("g1")); });
-    await settle();
+    await settle(h);
     expect(h.store.getSnapshot().selection.count).toBe(quick.length);
     expect(cover("g1").getAttribute("aria-checked")).toBe("true");
   });
@@ -74,12 +81,12 @@ describe("selection by click", { timeout: 20_000 }, () => {
     const h = harness();
     await act(async () => root.render(<Cards h={h} />));
     act(() => { click(cover("g2")); click(cover("g6"), { shiftKey: true }); });
-    await settle();
+    await settle(h);
     expect(checked()).toEqual(["g2", "g3", "g4", "g5", "g6"]);
     expect(h.store.getSnapshot().selection.count).toBe(5);
     // The anchor stays: a second Shift + click extends from the same card, also backwards.
     act(() => { click(cover("g0"), { shiftKey: true }); });
-    await settle();
+    await settle(h);
     expect(checked()).toEqual(["g0", "g1", "g2", "g3", "g4", "g5", "g6"]);
   });
 
@@ -87,7 +94,7 @@ describe("selection by click", { timeout: 20_000 }, () => {
     const h = harness(); const onDetail = vi.fn();
     await act(async () => root.render(<Cards h={h} onDetail={onDetail} />));
     act(() => { click(host.querySelector('[data-beat-card-id="g3"] .bg-card-title')!); });
-    await settle();
+    await settle(h);
     expect(checked()).toEqual(["g3"]); expect(onDetail).not.toHaveBeenCalled();
   });
 
@@ -95,7 +102,7 @@ describe("selection by click", { timeout: 20_000 }, () => {
     const h = harness();
     await act(async () => root.render(<Cards h={h} />));
     act(() => { click(cover("g1")); click(cover("g2")); h.selection.finishSelection(); });
-    await settle();
+    await settle(h);
     expect([h.store.getSnapshot().selection.status, h.store.getSnapshot().selection.count]).toEqual(["none", 0]);
     expect(checked()).toEqual([]);
   });

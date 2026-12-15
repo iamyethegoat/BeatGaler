@@ -79,13 +79,12 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
     reserve: () => catalogDirectControlRequest<WebTransportSessionPublic>(DIRECT_SESSION_PATH, {}),
     // El bot ya es miembro del vault (es el mismo del gateway): no hay MASTER ni invitación; el Worker adquiere el peer por sí mismo.
     bind: (bootstrap) => bindWebTransportSession(bootstrap, sessionOptions),
-    heartbeat: async (session: WebTransportSession) => {
-      const renewBefore = session.temp_auth.expires_at - renewMarginS;
+    renew: async (session: WebTransportSession) => {
       // Renovar sustituye el cliente MTProto del Worker SIN cortes: el nuevo se conecta y verifica al lado del vigente y lo releva; las lecturas
       // en curso siguen (en el nuevo si el vínculo invalidó al anterior) y ningún envío empieza a medias. Solo se aplaza unos segundos mientras
       // hay un envío pequeño (no reanudable).
-      const needsRenewal = Math.floor(Date.now() / 1000) >= renewBefore && busy?.() !== true;
-      return { credentialRefresh: needsRenewal ? await renewWebTransportSession(session, sessionOptions) : null };
+      const due = Math.floor(Date.now() / 1000) >= session.temp_auth.expires_at - renewMarginS && busy?.() !== true;
+      return due ? renewWebTransportSession(session, sessionOptions) : null;
     },
     stop: async () => { await catalogDirectControlRequest(DIRECT_STOP_PATH, {}).catch(() => {}); },
   };
@@ -142,8 +141,6 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       const guard = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DirectUnavailableError("SESSION", "direct session timed out")), readyTimeoutMs); });
-      await Promise.race([c.connect(), guard]);
-      if (controller !== c) return false;
       await Promise.race([c.waitForVaultPeerReady(), guard]);
       if (controller !== c || !c.currentSession) return false;
       failures = 0; failedAt = 0;
@@ -185,11 +182,9 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     return isLate(settled) ? false : settled;
   }
 
-  async function requireSession(): Promise<{ runtime: DirectRuntime; session: WebTransportSession }> {
-    if (!(await ready())) throw new DirectUnavailableError("SESSION");
-    const s = controller?.currentSession;
-    if (!runtime || !s) throw new DirectUnavailableError("SESSION");
-    return { runtime, session: s };
+  async function requireRuntime(): Promise<DirectRuntime> {
+    if (!(await ready()) || !runtime || !controller?.currentSession) throw new DirectUnavailableError("SESSION");
+    return runtime;
   }
 
   /**
@@ -208,15 +203,13 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
   }
 
   async function send(input: DirectSendRequest, opts: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void } = {}): Promise<DirectSendResult> {
-    const { runtime: r, session: s } = await requireSession();
-    // El chat del ticket debe ser el del vault de la sesión: nunca se envía a otro destino por un valor del servidor mal formado.
-    if (String(s.chat_id) !== String(input.chatId)) throw new DirectSendError({ kind: "PERMANENT", code: "CHAT_MISMATCH", retryAfterMs: 0 });
+    const r = await requireRuntime();
     if (opts.signal?.aborted) throw abortError();
     const small = input.size < RESUMABLE_MIN_BYTES; // los grandes suben por partes reanudables y no necesitan aplazar la renovación
     if (small) smallSends++;
     sends++;
     try {
-      return await r.catalogSend({ file: input.blob, filename: input.filename, mime: input.mime, caption: input.caption, randomId: input.randomId, size: input.size },
+      return await r.catalogSend({ chatId: input.chatId, file: input.blob, filename: input.filename, mime: input.mime, caption: input.caption, randomId: input.randomId, size: input.size },
         opts.onProgress ? (p) => opts.onProgress!(p.uploadedBytes, p.totalBytes) : undefined);
     } catch (error) {
       const failure = (error as { failure?: DirectFailure } | null)?.failure;
@@ -227,8 +220,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
   }
 
   async function read(ref: DirectReadRef, opts: DirectReadOptions = {}): Promise<DirectReadResult> {
-    let { runtime: r, session: s } = await requireSession();
-    if (String(s.chat_id) !== String(ref.chatId)) throw new DirectUnavailableError("SESSION", "reference belongs to another chat");
+    let r = await requireRuntime();
     const offset = Math.max(0, Math.floor(opts.offset ?? 0));
     const length = opts.length == null ? ref.size - offset : Math.min(Math.floor(opts.length), ref.size - offset);
     if (length <= 0) return { blob: new Blob([]), sha256: null };
@@ -251,7 +243,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
         const remaining = length - got + skip;
         const ask = Math.min(WEB_CATALOG_READ_MAX_BYTES, remaining);
         const input: WebTransportCatalogReadInput = {
-          messageId: ref.messageId, offset: position, length: ask,
+          chatId: ref.chatId, messageId: ref.messageId, offset: position, length: ask,
           ...(priority ? { priority } : {}),
           ...(hashSession ? { hash: { session: hashSession, final: ask === remaining } } : {}),
         };

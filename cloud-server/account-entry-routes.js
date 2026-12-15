@@ -9,7 +9,6 @@ const { sessionClientName } = require('./session-client-name');
 const { createAccountRouteGuards } = require('./account-request-adapter');
 const { actorFromRequest, requestSession } = require('./session-authority');
 const { parseCookies, SESSION_COOKIE, CSRF_COOKIE, clearBrowserCookies, isWebClient } = require('./session-security');
-const { requireWebHeader } = require('./oauth-browser-binding');
 const boundaries = require('./pending-signup-boundary');
 const { createPendingSignupService } = require('./pending-signup-service');
 const { createSignupActivationCoordinator } = require('./signup-activation-coordinator');
@@ -31,6 +30,15 @@ const resetPolicy = Object.freeze({ error: 'New password must be 8-200 character
 const reauthRequired = Object.freeze({
   error: 'Recent reauthentication is required before adding or replacing this credential.', code: 'REAUTH_REQUIRED',
 });
+const webClientRequired = Object.freeze({ error: 'Use BeatGaler on the web.', code: 'WEB_CLIENT_REQUIRED' });
+
+// Owner's decisions (2026-12-01/02): there is no Desktop app. Only the Web, by its header, signs in, restores or renews
+// a session, or starts or finishes a signup; a cookie alone is not enough. This retires Desktop; it is not access
+// control (any client can send the header). The Web always sends it (AccountGate.tsx, authRequest).
+function requireWebHeader(req, res, next) {
+  if (String(req?.headers?.['x-beatgaler-client'] || '').trim().toLowerCase() === 'web') return next();
+  return res.status(403).json(webClientRequired);
+}
 
 function invalid(field) {
   throw Object.assign(new TypeError('Invalid identity input.'), { code: 'IDENTITY_INPUT_INVALID', field });

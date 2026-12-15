@@ -1,7 +1,7 @@
 // trace-files.mjs <repo> [list]
 // "Files a reader must open to follow one request end to end" for 3 fixed scenarios.
 // Each hop is [file, anchor]: the hop is only counted if the file exists AND contains the anchor string that proves
-// it takes part in the path at this SHA. The lists were derived by static reading/grep at 3f009a7 (no runtime trace),
+// it takes part in the path at this SHA. The lists were derived by static reading/grep at 3f009a7 (scenario A re-derived at 312fad4) (no runtime trace),
 // so they are LOWER BOUNDS: generic interposers that do not name the route are included only where an anchor shows
 // they wrap every request. After a refactor: hops whose anchor disappeared are reported as STALE -> re-derive.
 // Read-only.
@@ -17,19 +17,17 @@ const SC = {
     // (server-core-identity-bridge.js) no interviene en /auth/login, así que el salto se elimina.
     ['cloud-server/runtime-operability.js', 'function wrapRuntimeUse'],
     ['cloud-server/security-headers.js', 'function wrapSecurityHeadersUse'],
-    ['cloud-server/http-containment.js', '/auth/login'],
     ['cloud-server/auth-abuse-controls.js', '/auth/login'],
     ['cloud-server/auth-durable-abuse-controls.js', '/auth/login'],
-    ['cloud-server/auth-public-registration-hardening.js', '/auth/login'],
-    ['cloud-server/pending-signup-boundary.js', 'function wrapPendingSignupPost'],
     ['cloud-server/session-security.js', '/auth/login'],
-    ['cloud-server/account-lifecycle.js', '/auth/login'],
-    ['cloud-server/server-core.js', 'app.post("/auth/login"'],
+    ['cloud-server/server-core.js', 'mountAccountModules(app'],
+    ['cloud-server/account-modules-mount.js', 'function mountAccountModules'],
+    ['cloud-server/cloud-account-composition.js', 'POST /auth/login'],
+    ['cloud-server/account-entry-routes.js', "add('/auth/login'"],
     ['cloud-server/stage1-critical-path-trace.js', '/auth/login'],
     ['cloud-server/password-kdf.js', 'verifyPassword'],
     ['cloud-server/user-storage-lifecycle.js', 'createUserStorageLifecycle'],
     ['cloud-server/access-consumer-handlers.js', 'accountPublicPayload'],
-    ['cloud-server/control-plane-json-compat.js', 'response.send = function'],
   ],
   'B  Edit a beat\'s metadata (Drawer Save -> SQL UPDATE)': [
     ['src/components/Drawer.tsx', 'onWebSave'],
@@ -45,8 +43,8 @@ const SC = {
     ['cloud-server/catalog-assembly.js', 'catalogCommands'],
     ['cloud-server/server-core.js', 'mountCatalog'],
     ['cloud-server/catalog-boot.js', 'createCatalogRouter'],
-    ['cloud-server/session-security.js', 'function wrapSessionSecurityUse'],
-    ['cloud-server/http-containment.js', 'function wrapHttpContainmentPost'],
+    ['cloud-server/session-security.js', 'function createSessionSecurityRuntime'],
+    ['cloud-server/http-containment.js', 'wrapHttpContainmentPost'],
     ['cloud-server/catalog/routes.js', '/beats/:id`'],
     ['cloud-server/catalog/authority.js', 'createCatalogAuthority'],
     ['cloud-server/catalog/commands.js', 'libraryTx.mutate'],

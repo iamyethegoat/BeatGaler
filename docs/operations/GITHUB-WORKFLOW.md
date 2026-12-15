@@ -42,7 +42,6 @@
 ## Registro histórico de GitHub Actions — 2026-10-27
 
 - **Sin ejecuciones automáticas Desktop:** `test-desktop-portability.yml` queda disponible solo mediante `workflow_dispatch`. No elimina el historial ni las pruebas de Windows/macOS.
-- **Retirados de Actions, preservados como archivos históricos:** `.github/workflows-archive/f4-25.1-functional-matrix.yml`, `f4-25.1-windows-import.yml` y `upgrade-21.2-staging.yml`. Sus triggers estaban ligados exclusivamente a la desaparecida `integration-v0.8.0-alpha.1`.
 - **Actualizados los triggers de desarrollo:** `auth-public-registration-hardening.yml` escucha PR hacia `main` con cambios de autenticación Cloud y permite ejecución manual; `d7-direct-capabilities.yml` se retiró en la Ola 1 (2026-12-15) junto con el módulo que probaba; `direct-persistent-vault-assignment.yml` ya no observa pushes a una rama de trabajo eliminada.
 - **Seguridad conservada:** `f0-0.20-secret-scan.yml` sigue en cada PR y ahora en pushes a `main`. `web-production-build.yml`, pruebas específicas de Cloud/billing y el chequeo semanal de operaciones no cambian.
 - **Importante:** los fallos históricos permanecen en el historial Actions; corregir `VERSION=0.9.0-beta.1` y eventuales fallos D7/supply-chain requiere una tarea técnica independiente, no ocultar errores de CI en PRs con código afectado.

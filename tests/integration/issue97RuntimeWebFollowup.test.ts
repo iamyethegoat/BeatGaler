@@ -80,20 +80,25 @@ describe("Issue #97 production runtime follow-up", () => {
     const reserveIndex = controller.indexOf("bootstrap = await this.api.reserve();");
     const bindIndex = controller.indexOf("this.api.bind(bootstrap!)");
     const initializeIndex = controller.indexOf('observePlayStep("DIRECT_INITIALIZE"');
-    const publishIndex = controller.indexOf("this.session = session;", initializeIndex);
-    const backgroundIndex = controller.indexOf("this.startBackgroundVerification(session, lifecycleGeneration);", publishIndex);
-    const readyIndex = controller.indexOf('playTrace("CONTROLLER_SESSION_DATA_PLANE_READY"', backgroundIndex);
+    // Publicar la sesión y arrancar su verificación en segundo plano es UNA sentencia: el texto no expresa un orden dentro de ella (la
+    // sesión queda disponible sin esperar la verificación lo prueba webTransportControllerLifecycle.behavior); aquí se fija el paso entero.
+    const publishIndex = controller.indexOf('this.state = { name: "open", session, vault: this.verifyInBackground(session) };', initializeIndex);
+    const readyIndex = controller.indexOf('playTrace("CONTROLLER_SESSION_DATA_PLANE_READY"', publishIndex);
+    // Tras cada espera del arranque (reserva, vínculo, Worker) hay una llamada a ensureOpening antes del paso siguiente.
+    const guardedBetween = (from: number, to: number) => { const at = controller.indexOf("ensureOpening();", from); return at > from && at < to; };
     expect(reserveIndex).toBeGreaterThanOrEqual(0);
     expect(controller).not.toContain("startupBeatIds");
     expect(reserveIndex).toBeLessThan(bindIndex);
     expect(bindIndex).toBeLessThan(initializeIndex);
     expect(initializeIndex).toBeLessThan(publishIndex);
-    expect(publishIndex).toBeLessThan(backgroundIndex);
-    expect(backgroundIndex).toBeLessThan(readyIndex);
+    expect(publishIndex).toBeLessThan(readyIndex);
+    expect(guardedBetween(reserveIndex, bindIndex)).toBe(true);
+    expect(guardedBetween(bindIndex, initializeIndex)).toBe(true);
+    expect(guardedBetween(initializeIndex, publishIndex)).toBe(true);
     expect(controller).toContain('observePlayStep("DIRECT_BACKGROUND_GET_ME"');
     expect(controller).toContain('observePlayStep("DIRECT_BACKGROUND_GET_CHAT"');
     expect(controller).not.toContain('observePlayStep("DIRECT_VERIFY"');
-    expect(controller).toContain('if (!this.isCurrentLifecycle(lifecycleGeneration)) throw new Error("Galer Cloud Web transport startup was superseded.");');
+    expect(controller).toContain('const ensureOpening = () => { if (this.state !== opening) throw new Error("Galer Cloud Web transport startup was superseded."); };');
     expect(controller).toContain("if (bootstrap) await this.api.stop().catch(() => {});");
   });
 
