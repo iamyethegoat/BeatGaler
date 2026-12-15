@@ -304,7 +304,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
           audio.currentTime = 37;
           audio.dispatchEvent(new Event("timeupdate"));
         });
-        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
+        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.transport.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
         const loadCount = load.mock.calls.length;
         const pauseCount = pause.mock.calls.length;
         expect(play).toHaveBeenCalledTimes(1);
@@ -331,7 +331,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
         expect(scope.playback.source).toBe(source);
         expect(services.media.refcount(source.cacheKey)).toBe(1);
         expect(revokeObjectURL).not.toHaveBeenCalled();
-        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
+        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.transport.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
         expect(audio.src).toBe(source.url);
         expect(audio.currentTime).toBe(37);
         expect(play).toHaveBeenCalledTimes(1);
