@@ -198,3 +198,40 @@ test('reset de una biblioteca LEGACY de staging (T04, anterior a la activación)
   await assert.rejects(pool.query("UPDATE catalog_libraries SET authority = 'LEGACY' WHERE user_id = $1", [v.userId]), (e) => e.code === 'BGA05', 'sin retorno a LEGACY');
   assert.equal((await authOn(pool).resolveContext({ userId: v.userId })).generation_origin, 'RESET');
 }, { activate: false }));
+
+test('allow-bots: dry-run sin efectos; bot desconocido o en cuarentena → STOP sin escribir; apply amplía la lista al final, conserva manifest_sha256, deja audit_events y la asignación de bibliotecas nuevas ya puede usar el bot; repetir = no-op', () => withDb(async (pool) => {
+  const { createDirectVaultAssignmentStore } = require('../../direct-vault-assignment.js');
+  await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot21'), ('Bot22')");
+  await pool.query("UPDATE transport_bots SET quarantined = true WHERE id = 'Bot22'");
+  const c = cli.createNativeCli({ pool });
+  const store = createDirectVaultAssignmentStore(pool, pool);
+  const busy = await legacyVault(pool, { traces: false }); // ocupa Bot20: con Bot21 permitido, el menos cargado es Bot21
+  const freshVault = async () => {
+    const id = `u${++seq}`; const chat = `-100${seq}`; const vaultId = deterministicId('vlt', id, chat);
+    await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
+    await pool.query('INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, $3)', [vaultId, id, chat]);
+    return vaultId;
+  };
+  assert.equal((await store.assignIfMissing({ vaultId: await freshVault() })).transportBotId, 'Bot20', 'antes: solo la lista de la activación');
+  const manifest = { environment_id: 'lab', add_bot_ids: ['Bot21'], approval_ref: 'owner-allow-bots-lab' };
+  const before = await snapshot(pool);
+  const audits = async () => (await pool.query("SELECT subject_id, details FROM audit_events WHERE event_type = 'catalog_native.allow_bots'")).rows;
+  const dry = (await c.run(['allow-bots', '--manifest', write(manifest)])).result;
+  assert.equal(dry.outcome, 'WOULD_ALLOW'); assert.deepEqual(dry.plan.result, ['Bot20', 'Bot21']);
+  assert.equal(await snapshot(pool), before, 'dry-run sin efectos'); assert.equal((await audits()).length, 0);
+  await rejects(c.run(['allow-bots', '--manifest', write({ ...manifest, add_bot_ids: ['Bot21', 'Bot99'] }), '--apply']), 'TRANSPORT_BOT_UNKNOWN', 'STOP-ENV');
+  await rejects(c.run(['allow-bots', '--manifest', write({ ...manifest, add_bot_ids: ['Bot22'] }), '--apply']), 'TRANSPORT_BOT_NOT_READY', 'STOP-ENV');
+  await rejects(c.run(['allow-bots', '--manifest', write({ ...manifest, environment_id: 'otro' }), '--apply']), 'ENVIRONMENT_MISMATCH', 'STOP-ENV');
+  assert.equal(await snapshot(pool), before, 'ningún STOP escribe'); assert.equal((await audits()).length, 0);
+  const applied = (await c.run(['allow-bots', '--manifest', write(manifest), '--apply'])).result;
+  assert.equal(applied.outcome, 'ALLOWED'); assert.deepEqual(applied.transport_bot_ids, ['Bot20', 'Bot21']);
+  const row = (await pool.query('SELECT transport_bot_ids, manifest_sha256 FROM catalog_native_activation')).rows[0];
+  assert.equal(row.transport_bot_ids, '["Bot20","Bot21"]'); assert.equal(row.manifest_sha256, H, 'manifest_sha256 de activate intacto');
+  const audit = await audits();
+  assert.equal(audit.length, 1); assert.equal(audit[0].subject_id, 'lab');
+  assert.deepEqual(audit[0].details.added, ['Bot21']); assert.deepEqual(audit[0].details.previous, ['Bot20']); assert.equal(audit[0].details.approval_ref, 'owner-allow-bots-lab');
+  assert.equal((await store.assignIfMissing({ vaultId: await freshVault() })).transportBotId, 'Bot21', 'después: el bot nuevo entra en la asignación');
+  assert.equal((await c.run(['allow-bots', '--manifest', write(manifest), '--apply'])).result.outcome, 'ALREADY_ALLOWED');
+  assert.equal((await audits()).length, 1);
+  assert.equal((await pool.query('SELECT transport_bot_id FROM vaults WHERE user_id = $1', [busy.userId])).rows[0].transport_bot_id, 'Bot20', 'no reasigna bibliotecas existentes');
+}));

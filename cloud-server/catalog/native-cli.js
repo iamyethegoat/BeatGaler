@@ -1,5 +1,5 @@
 'use strict';
-// T17-N — CLI nativa: `inspect` (solo lectura), `activate`, `reset` y `rebind-chat` (dry-run por defecto) según NATIVO r2.1
+// T17-N — CLI nativa: `inspect` (solo lectura), `activate`, `reset`, `rebind-chat` y `allow-bots` (dry-run por defecto) según NATIVO r2.1
 // §3.1, §4.1–§4.4, §5.0, §12.3 y §13 (R12, R14). Sin sombra, freeze, corte ni reversión (TAREAS T17 redefinida).
 // Telegram nunca se consulta ni se escribe desde aquí (no hay gateway): el inventario es SQL puro y lo dice en su manifiesto.
 // Toda comprobación corre dentro de la misma transacción que escribe; el dry-run usa una transacción READ ONLY y no escribe.
@@ -56,6 +56,13 @@ Comandos:
       Secuencia: inspect → marcar descartable → rebind-chat --apply → inspect (hash posterior al rebind) → reset --apply.
       Manifiesto: { environment_id, run_id, user_id, vault_id, inventory_sha256, legacy_chat_id, new_chat_id,
         approval{marked_discardable: true, ref} }
+  allow-bots --manifest <allow-bots.json> [--apply]
+      Amplía la lista de bots de transporte permitidos de la activación existente (catalog_native_activation.transport_bot_ids),
+      en una transacción con la tabla bloqueada: exige la activación con el mismo environment_id; cada bot que falta debe
+      existir en transport_bots sin cuarentena ni rotación pendiente. Añade solo los que faltan, al final y sin reordenar ni
+      quitar los existentes; todos ya presentes → no-op ALREADY_ALLOWED. No cambia manifest_sha256 (sigue identificando el
+      manifiesto de activate) y deja constancia en audit_events (event_type catalog_native.allow_bots). Telegram no se consulta.
+      Manifiesto: { environment_id, add_bot_ids[], approval_ref }
 
 STOP: STOP-ENV (entorno/activación/rol/bots), STOP-DATA (inventario, divergencias, chats, operaciones en vuelo),
 STOP-CONTRACT (manifiesto inválido o incompatible), STOP-APPROVAL (vault no marcado como descartable).`;
@@ -203,6 +210,13 @@ async function readActivation(client) {
   let bots = [];
   try { bots = JSON.parse(row.transport_bot_ids); } catch { bots = []; }
   return { environment_id: row.environment_id, run_id: row.run_id, transport_bot_ids: bots, direct_token_exposure: row.direct_token_exposure, manifest_sha256: row.manifest_sha256, activated_at: row.activated_at instanceof Date ? row.activated_at.toISOString() : String(row.activated_at) };
+}
+// Lectura estricta para escribir encima: una lista ilegible nunca se trata como vacía (se perderían los bots existentes).
+function parseAllowedBotIds(text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text)); } catch { return null; }
+  if (!Array.isArray(parsed) || !parsed.length || parsed.some((b) => typeof b !== 'string' || !ID_RE.test(b)) || new Set(parsed).size !== parsed.length) return null;
+  return parsed;
 }
 async function requireActivation(client, environmentId) {
   const activation = await readActivation(client);
@@ -581,17 +595,64 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     });
   }
 
+  // Ampliación autorizada de la lista de bots de la activación. manifest_sha256 no cambia: identifica el manifiesto de activate
+  // (idempotencia ALREADY_ACTIVATED y backups); la ampliación queda en audit_events con el hash de su propio manifiesto.
+  async function allowBots(flags) {
+    const apply = flags.apply === true;
+    const manifest = loadManifest(flags);
+    const environmentId = requireText(manifest, 'environment_id', { pattern: ID_RE });
+    const approvalRef = requireText(manifest, 'approval_ref');
+    const add = manifest.add_bot_ids;
+    if (!Array.isArray(add) || !add.length || add.some((b) => typeof b !== 'string' || !ID_RE.test(b))) throw stop('STOP-CONTRACT', 'MANIFEST_FIELD_INVALID', 'add_bot_ids must be a non-empty list of bot ids', { field: 'add_bot_ids' });
+    if (new Set(add).size !== add.length) throw stop('STOP-CONTRACT', 'MANIFEST_FIELD_INVALID', 'add_bot_ids must not repeat a bot id', { field: 'add_bot_ids' });
+    const manifestSha = sha256Hex(canonicalJson(manifest));
+
+    return withTx(apply, async (client) => {
+      if (apply) await client.query('LOCK TABLE catalog_native_activation IN SHARE ROW EXCLUSIVE MODE');
+      const activation = await requireActivation(client, environmentId);
+      const raw = (await client.query('SELECT transport_bot_ids FROM catalog_native_activation WHERE environment_id = $1', [environmentId])).rows[0];
+      const current = raw ? parseAllowedBotIds(raw.transport_bot_ids) : null;
+      if (!current) throw stop('STOP-DATA', 'ACTIVATION_BOTS_INVALID', 'the activation transport_bot_ids is not a valid list of bot ids; it is never rewritten from an unreadable value');
+      const missing = add.filter((b) => !current.includes(b));
+      const mode = apply ? 'apply' : 'dry-run';
+      if (!missing.length) return { exitCode: 0, result: { command: 'allow-bots', mode, outcome: 'ALREADY_ALLOWED', environment_id: environmentId, transport_bot_ids: current, writes: 0 } };
+      const botRows = (await client.query('SELECT id, quarantined, rotation_pending FROM transport_bots WHERE id = ANY($1::text[])', [missing])).rows;
+      for (const bot of missing) {
+        const row = botRows.find((b) => String(b.id) === bot);
+        if (!row) throw stop('STOP-ENV', 'TRANSPORT_BOT_UNKNOWN', `transport bot ${bot} is not registered (the Cloud registers transport-bots.json at startup)`, { bot });
+        if (row.quarantined === true || row.rotation_pending === true) throw stop('STOP-ENV', 'TRANSPORT_BOT_NOT_READY', `transport bot ${bot} is quarantined or has a rotation pending`, { bot });
+      }
+      const privileges = (await client.query(`SELECT has_table_privilege(current_user, 'catalog_native_activation', 'UPDATE') AS can_update,
+          has_table_privilege(current_user, 'audit_events', 'INSERT') AS can_audit`)).rows[0];
+      if (privileges.can_update !== true || privileges.can_audit !== true) throw stop('STOP-ENV', 'ROLE_CANNOT_ALLOW_BOTS', 'the role must be able to UPDATE catalog_native_activation and INSERT audit_events (the change is never made without its audit record)', { can_update: privileges.can_update === true, can_audit: privileges.can_audit === true });
+      const next = [...current, ...missing];
+      const plan = {
+        environment_id: environmentId, current, adding: missing, already_allowed: add.filter((b) => current.includes(b)), result: next,
+        manifest_sha256: manifestSha, activation_manifest_sha256: activation.manifest_sha256, approval_ref: approvalRef,
+        writes: ['catalog_native_activation.transport_bot_ids', 'audit_events catalog_native.allow_bots'],
+      };
+      if (!apply) return { exitCode: 0, result: { command: 'allow-bots', mode, outcome: 'WOULD_ALLOW', plan, writes: 0, apply_hint: 'repeat with --apply and the same manifest' } };
+      const updated = await client.query('UPDATE catalog_native_activation SET transport_bot_ids = $1 WHERE environment_id = $2 AND transport_bot_ids = $3', [JSON.stringify(next), environmentId, raw.transport_bot_ids]);
+      if (updated.rowCount !== 1) throw stop('STOP-DATA', 'ACTIVATION_CHANGED', 'the activation bot list changed during the transaction', { rows: updated.rowCount });
+      const auditId = `catalog-allow-bots-${randomUUID()}`;
+      await client.query(`INSERT INTO audit_events(id, actor_user_id, event_type, subject_type, subject_id, details) VALUES ($1, NULL, 'catalog_native.allow_bots', 'catalog_native_activation', $2, $3::jsonb)`,
+        [auditId, environmentId, JSON.stringify({ previous: current, added: missing, result: next, manifest_sha256: manifestSha, approval_ref: approvalRef })]);
+      return { exitCode: 0, result: { command: 'allow-bots', mode, outcome: 'ALLOWED', plan, transport_bot_ids: (await readActivation(client)).transport_bot_ids, audit_event_id: auditId, writes: 2 } };
+    });
+  }
+
   async function run(argv) {
     const parsed = parseArgs(argv);
     const command = parsed._[0];
     if (parsed.flags.help || command === 'help') return { exitCode: 0, result: { help: HELP } };
-    if (!command) throw usage('a command is required (inspect | activate | rebind-chat | reset | --help)');
+    if (!command) throw usage('a command is required (inspect | activate | rebind-chat | reset | allow-bots | --help)');
     if (parsed._.length > 1) throw usage(`unexpected positional arguments: ${parsed._.slice(1).join(' ')}`);
     switch (command) {
       case 'inspect': return inspect(parsed.flags);
       case 'activate': return activate(parsed.flags);
       case 'rebind-chat': return rebindChat(parsed.flags);
       case 'reset': return reset(parsed.flags);
+      case 'allow-bots': return allowBots(parsed.flags);
       default: throw usage(`unknown command "${command}"; T17 has no import-shadow/compare/freeze/drain/cutover/rollback commands (NATIVO r2.1 §8)`);
     }
   }
@@ -601,7 +662,7 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     return { stop: 'ERROR', code: error && error.code ? String(error.code) : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
 
-  return Object.freeze({ run, describeError, inspect, activate, rebindChat, reset, HELP });
+  return Object.freeze({ run, describeError, inspect, activate, rebindChat, reset, allowBots, HELP });
 }
 
 module.exports = { createNativeCli, NativeCliError, HELP, VERSION, parseArgs, inventory, compareJsonCompat, sqlControlPlaneWriter, VAULT_INVENTORY_SQL };

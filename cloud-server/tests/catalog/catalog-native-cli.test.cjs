@@ -57,11 +57,11 @@ function fakePool({ activation = ACTIVATION, canWrite = false, vaults = [VAULT_R
 }
 const rejects = (p, code, stop = null) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); if (stop) assert.equal(e.stop, stop); return true; });
 
-test('ayuda y uso: --help documenta los cuatro comandos y el dry-run por defecto; sin comando o con comandos de la ruta histórica → USAGE sin tocar la base', async () => {
+test('ayuda y uso: --help documenta los cinco comandos y el dry-run por defecto; sin comando o con comandos de la ruta histórica → USAGE sin tocar la base', async () => {
   const pool = fakePool();
   const c = cli.createNativeCli({ pool });
   const help = (await c.run(['--help'])).result.help;
-  for (const word of ['inspect', 'activate', 'rebind-chat', 'reset', '--apply', 'dry-run', '--database-url', 'NOT_QUERIED', 'STOP-DATA']) assert.ok(help.includes(word), word);
+  for (const word of ['inspect', 'activate', 'rebind-chat', 'reset', 'allow-bots', 'ALREADY_ALLOWED', '--apply', 'dry-run', '--database-url', 'NOT_QUERIED', 'STOP-DATA']) assert.ok(help.includes(word), word);
   assert.equal(help, cli.HELP);
   await rejects(c.run([]), 'USAGE');
   for (const old of ['import-shadow', 'compare', 'freeze', 'drain', 'cutover', 'export-rollback', 'return-legacy']) await rejects(c.run([old]), 'USAGE');
@@ -318,6 +318,102 @@ test('dry-run por defecto: activate, rebind-chat y reset solo leen (BEGIN READ O
   await rejects(cli.createNativeCli({ pool: fakePool({ libraries: [{ user_id: 'u1', authority: 'POSTGRES', active_generation_id: 'native-1', epoch: '1' }] }) }).run(['reset', '--manifest', write('rs4.json', rs)]), 'LIBRARY_ALREADY_NATIVE', 'STOP-DATA');
   await rejects(cli.createNativeCli({ pool: fakePool({ activation: null }) }).run(['reset', '--manifest', write('rs5.json', rs)]), 'NOT_ACTIVATED', 'STOP-ENV');
   for (const p of [p2, p3]) assert.equal(p.writes().length, 0);
+});
+
+// allow-bots: activación con estado (la lista cambia con el UPDATE), bots registrados y privilegios configurables.
+function allowPool({ allowed = ['Bot01', 'Bot02'], rawList = null, bots = {}, privileges = { can_update: true, can_audit: true }, activation = true, environment = 'lab', updateRows = 1 } = {}) {
+  const state = { list: rawList ?? JSON.stringify(allowed) };
+  const respond = (sql, params) => {
+    if (/AS can_audit/.test(sql)) return { rows: [privileges] };
+    if (/^UPDATE catalog_native_activation/.test(sql.trim())) { if (updateRows === 1 && params[2] === state.list) state.list = params[0]; return { rows: [], rowCount: updateRows }; }
+    if (/FROM catalog_native_activation/.test(sql)) return { rows: activation ? [{ ...ACTIVATION, environment_id: environment, transport_bot_ids: state.list }] : [] };
+    if (/FROM transport_bots/.test(sql)) return { rows: params[0].filter((id) => bots[id]).map((id) => ({ id, quarantined: false, rotation_pending: false, ...bots[id] })) };
+    if (/^INSERT INTO audit_events/.test(sql.trim())) return { rows: [], rowCount: 1 };
+    return undefined;
+  };
+  const pool = fakePool({ respond });
+  return { pool, state };
+}
+
+test('allow-bots: manifiesto inválido, con secretos o con ids repetidos → STOP-CONTRACT antes de cualquier consulta', async () => {
+  const { pool } = allowPool();
+  const c = cli.createNativeCli({ pool });
+  const base = { environment_id: 'lab', add_bot_ids: ['Bot05'], approval_ref: 'owner-2026-12-14' };
+  await rejects(c.run(['allow-bots']), 'USAGE');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab1.json', { ...base, approval_ref: 'TODO' })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab2.json', { ...base, add_bot_ids: [] })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab3.json', { ...base, add_bot_ids: ['Bot 05'] })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab4.json', { ...base, add_bot_ids: ['Bot05', 'Bot05'] })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab5.json', { ...base, environment_id: 'entorno-x' })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
+  await rejects(c.run(['allow-bots', '--manifest', write('ab6.json', { ...base, bot_token: '123:abc' })]), 'MANIFEST_CONTAINS_SECRETS', 'STOP-CONTRACT');
+  assert.equal(pool.statements.length, 0);
+});
+
+test('allow-bots dry-run: lectura READ ONLY, añade solo los que faltan al final sin reordenar, writes=0; todo presente → ALREADY_ALLOWED', async () => {
+  const { pool, state } = allowPool({ bots: { Bot05: {}, Bot06: {} } });
+  const c = cli.createNativeCli({ pool });
+  const r = (await c.run(['allow-bots', '--manifest', write('ab-dry.json', { environment_id: 'lab', add_bot_ids: ['Bot06', 'Bot01', 'Bot05'], approval_ref: 'owner-ok' })])).result;
+  assert.equal(r.outcome, 'WOULD_ALLOW'); assert.equal(r.writes, 0); assert.equal(r.mode, 'dry-run');
+  assert.deepEqual(r.plan.current, ['Bot01', 'Bot02']);
+  assert.deepEqual(r.plan.adding, ['Bot06', 'Bot05']);
+  assert.deepEqual(r.plan.already_allowed, ['Bot01']);
+  assert.deepEqual(r.plan.result, ['Bot01', 'Bot02', 'Bot06', 'Bot05']);
+  assert.equal(r.plan.activation_manifest_sha256, H);
+  assert.ok(pool.statements.some((s) => /^BEGIN READ ONLY/.test(s)) && !pool.statements.some((s) => /^LOCK TABLE/.test(s)));
+  assert.equal(pool.writes().length, 0);
+  assert.equal(state.list, '["Bot01","Bot02"]');
+  const noop = (await c.run(['allow-bots', '--manifest', write('ab-noop.json', { environment_id: 'lab', add_bot_ids: ['Bot02', 'Bot01'], approval_ref: 'owner-ok' }), '--apply'])).result;
+  assert.equal(noop.outcome, 'ALREADY_ALLOWED'); assert.equal(noop.writes, 0); assert.deepEqual(noop.transport_bot_ids, ['Bot01', 'Bot02']);
+  assert.equal(pool.writes().length, 0);
+});
+
+test('allow-bots: cada precondición fallida se nombra y no escribe', async () => {
+  const m = (over = {}) => write(`ab-stop-${Math.random().toString(16).slice(2)}.json`, { environment_id: 'lab', add_bot_ids: ['Bot05'], approval_ref: 'owner-ok', ...over });
+  const cases = [
+    [{ activation: false }, 'NOT_ACTIVATED', 'STOP-ENV'],
+    [{ environment: 'prod', bots: { Bot05: {} } }, 'ENVIRONMENT_MISMATCH', 'STOP-ENV'],
+    [{ bots: {} }, 'TRANSPORT_BOT_UNKNOWN', 'STOP-ENV'],
+    [{ bots: { Bot05: { quarantined: true } } }, 'TRANSPORT_BOT_NOT_READY', 'STOP-ENV'],
+    [{ bots: { Bot05: { rotation_pending: true } } }, 'TRANSPORT_BOT_NOT_READY', 'STOP-ENV'],
+    [{ rawList: 'no-es-json', bots: { Bot05: {} } }, 'ACTIVATION_BOTS_INVALID', 'STOP-DATA'],
+    [{ rawList: '[]', bots: { Bot05: {} } }, 'ACTIVATION_BOTS_INVALID', 'STOP-DATA'],
+    [{ rawList: '["Bot01","Bot01"]', bots: { Bot05: {} } }, 'ACTIVATION_BOTS_INVALID', 'STOP-DATA'],
+    [{ bots: { Bot05: {} }, privileges: { can_update: true, can_audit: false } }, 'ROLE_CANNOT_ALLOW_BOTS', 'STOP-ENV'],
+    [{ bots: { Bot05: {} }, updateRows: 0 }, 'ACTIVATION_CHANGED', 'STOP-DATA'],
+  ];
+  for (const [opts, code, kind] of cases) {
+    const { pool } = allowPool(opts);
+    await rejects(cli.createNativeCli({ pool }).run(['allow-bots', '--manifest', m(), '--apply']), code, kind);
+    assert.ok(!pool.statements.some((s) => /^INSERT INTO audit_events/.test(s.trim())), `${code}: sin auditoría`);
+    assert.ok(pool.statements.includes('ROLLBACK'), `${code}: revierte`);
+  }
+});
+
+test('allow-bots --apply: bloquea la tabla, actualiza solo transport_bot_ids (manifest_sha256 intacto) con guarda del valor leído y deja auditoría', async () => {
+  const { pool, state } = allowPool({ bots: { Bot05: {}, Bot06: {} } });
+  const updates = [];
+  const c = cli.createNativeCli({ pool, randomUUID: () => 'fixed-uuid' });
+  const inner = pool.connect;
+  pool.connect = async () => { const client = await inner(); const q = client.query; return { ...client, async query(sql, params) { if (/^(UPDATE|INSERT)/.test(String(sql).trim())) updates.push({ sql: String(sql), params }); return q.call(client, sql, params); } }; };
+  const manifest = { environment_id: 'lab', add_bot_ids: ['Bot05', 'Bot06'], approval_ref: 'owner-2026-12-14' };
+  const r = (await c.run(['allow-bots', '--manifest', write('ab-apply.json', manifest), '--apply'])).result;
+  assert.equal(r.outcome, 'ALLOWED'); assert.equal(r.writes, 2); assert.equal(r.audit_event_id, 'catalog-allow-bots-fixed-uuid');
+  assert.deepEqual(r.transport_bot_ids, ['Bot01', 'Bot02', 'Bot05', 'Bot06']);
+  assert.equal(state.list, '["Bot01","Bot02","Bot05","Bot06"]');
+  const lockAt = pool.statements.findIndex((s) => /^LOCK TABLE catalog_native_activation/.test(s));
+  const updateAt = pool.statements.findIndex((s) => /^UPDATE catalog_native_activation/.test(s.trim()));
+  assert.ok(lockAt >= 0 && lockAt < updateAt);
+  assert.equal(updates.length, 2);
+  assert.match(updates[0].sql, /SET transport_bot_ids = \$1 WHERE environment_id = \$2 AND transport_bot_ids = \$3$/);
+  assert.ok(!/manifest_sha256/.test(updates[0].sql));
+  assert.deepEqual(updates[0].params, ['["Bot01","Bot02","Bot05","Bot06"]', 'lab', '["Bot01","Bot02"]']);
+  assert.match(updates[1].sql, /^INSERT INTO audit_events/);
+  const details = JSON.parse(updates[1].params[2]);
+  assert.deepEqual(details.added, ['Bot05', 'Bot06']); assert.deepEqual(details.previous, ['Bot01', 'Bot02']);
+  assert.equal(details.approval_ref, 'owner-2026-12-14'); assert.match(details.manifest_sha256, /^[0-9a-f]{64}$/);
+  // repetir el mismo manifiesto → no-op
+  assert.equal((await c.run(['allow-bots', '--manifest', write('ab-apply.json', manifest), '--apply'])).result.outcome, 'ALREADY_ALLOWED');
+  assert.equal(updates.length, 2);
 });
 
 test('binario: --help sale 0; sin --database-url sale 2 e ignora DATABASE_URL heredada; nunca imprime la URL', () => {
