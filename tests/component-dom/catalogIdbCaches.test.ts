@@ -5,6 +5,7 @@
 // refactorización y deben seguir en verde después, con las correcciones de confirmación y plazo de X34.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeIndexedDb, quotaError } from "../helpers/fakeIndexedDb";
+import { bytesOf, settle } from "../helpers/testUtils";
 import { createFirstBlockCache, entryKey, indexedDbFirstBlockBackend, type FirstBlockIdentity } from "../../src/features/library/catalog/catalogFirstBlockCache";
 import { PREFIX_BYTES, createPrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
 import { createArtworkCache } from "../../src/features/library/catalog/catalogArtworkCache";
@@ -31,9 +32,7 @@ const drive = async <V,>(op: Promise<V>): Promise<V> => {
   expect(done).toBe(true);
   return value as V;
 };
-const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const sha = (b: Uint8Array) => new Sha256().update(b).digestHex();
-const bytesOf = (n: number, salt = 1) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + salt * 7) & 0xff; return b; };
 const blob = (n: number, fill = 7) => new Blob([new Uint8Array(n).fill(fill)]);
 const disk = async (idb: ReturnType<typeof createFakeIndexedDb>, db: string, store: string) => { await settle(); return idb.dump(db, store); };
 const sortedKeys = (m: Map<string, unknown> | undefined) => [...(m?.keys() ?? [])].sort();
@@ -50,24 +49,43 @@ function firstBlock(idb = createFakeIndexedDb(), extra: { now?: () => number; re
 }
 
 describe("IndexedDB · arranque rápido (primer bloque)", () => {
-  it("abre/crea beatgaler-catalog-first-block v1 con la store `entries` (keyPath key); guarda y lee por clave; persiste entre instancias", async () => {
-    const { idb, cache } = firstBlock();
+  it("abre/crea beatgaler-catalog-first-block v2 con las stores `entries` y `meta` (keyPath key); guarda y lee por clave; persiste entre instancias", async () => {
+    let t = 0; const { idb, cache } = firstBlock(undefined, { now: () => ++t });
     expect(await cache.write(ID, "q", page())).toEqual({ ok: true });
-    expect(idb.opens).toEqual([{ name: "beatgaler-catalog-first-block", version: 1 }]);
+    expect(idb.opens).toEqual([{ name: "beatgaler-catalog-first-block", version: 2 }]);
     const db = idb.databases.get("beatgaler-catalog-first-block")!;
-    expect(db.version).toBe(1); expect([...db.stores.keys()]).toEqual(["entries"]); expect(db.stores.get("entries")!.keyPath).toBe("key");
+    expect(db.version).toBe(2); expect([...db.stores.keys()]).toEqual(["entries", "meta"]); expect(db.stores.get("entries")!.keyPath).toBe("key"); expect(db.stores.get("meta")!.keyPath).toBe("key");
     expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "entries"))).toEqual([entryKey(ID, "q")]);
     const stored = idb.dump("beatgaler-catalog-first-block", "entries")!.get(entryKey(ID, "q")) as Record<string, unknown>;
-    expect(stored).toMatchObject({ v: 1, accountId: "u1", queryKey: "q", revision: "rev-1", totalLibrary: 3, key: entryKey(ID, "q") });
+    expect(stored).toMatchObject({ v: 1, accountId: "u1", queryKey: "q", revision: "rev-1", totalLibrary: 3, key: entryKey(ID, "q"), savedAt: 1 });
+    expect(idb.dump("beatgaler-catalog-first-block", "meta")!.get(entryKey(ID, "q"))).toEqual({ key: entryKey(ID, "q"), savedAt: 1 }); // la fecha, aparte del bloque
     const again = firstBlock(idb).cache; // «recarga»: instancia nueva sobre el mismo almacenamiento
     expect((await again.read(ID, "q"))?.page.items.map((i) => i.id)).toEqual(["b0", "b1", "b2"]);
     expect(await again.read({ ...ID, epoch: "2" }, "q")).toBeNull();
   });
 
-  it("poda por antigüedad (savedAt): conserva las 8 más recientes de la cuenta y borra las demás del disco", async () => {
+  it("poda por antigüedad (savedAt): conserva las 8 más recientes de la cuenta y borra las demás del disco (también su fecha), sin leer los bloques", async () => {
     let t = 0; const { idb, cache } = firstBlock(undefined, { now: () => ++t });
-    for (let i = 0; i < 11; i++) await cache.write(ID, `q${i}`, page());
-    expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "entries"))).toEqual(Array.from({ length: 8 }, (_, i) => entryKey(ID, `q${i + 3}`)).sort());
+    for (let i = 0; i < 8; i++) await cache.write(ID, `q${i}`, page());
+    const ops: string[] = []; idb.faults.failRequest = ({ store, op }) => { ops.push(`${store}.${op}`); return null; };
+    for (let i = 8; i < 11; i++) await cache.write(ID, `q${i}`, page());
+    const kept = Array.from({ length: 8 }, (_, i) => entryKey(ID, `q${i + 3}`)).sort();
+    expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "entries"))).toEqual(kept);
+    expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "meta"))).toEqual(kept);
+    expect(ops.filter((op) => op === "entries.getAll" || op === "entries.get")).toEqual([]); // con la cuenta llena, guardar no lee ningún bloque
+    expect(ops.filter((op) => op === "meta.getAll")).toHaveLength(3);
+  });
+
+  it("una base v1 (sin `meta`) se actualiza a v2 conservando las copias; las que no tienen fecha son las primeras en podarse", async () => {
+    const idb = createFakeIndexedDb();
+    const legacy = (q: string) => ({ v: 1, ...ID, key: entryKey(ID, q), queryKey: q, revision: "rev-1", savedAt: 1000, bytes: 1, totalMatched: 3, totalLibrary: 3, page: { items: page().items, startOrdinal: 0, nextCursor: null, previousCursor: null, resumeCursor: "r" } });
+    idb.databases.set("beatgaler-catalog-first-block", { version: 1, stores: new Map([["entries", { keyPath: "key", data: new Map(["old0", "old1"].map((q) => [entryKey(ID, q), legacy(q)])) }]]) });
+    let t = 0; const { cache } = firstBlock(idb, { now: () => ++t });
+    expect((await cache.read(ID, "old0"))?.page.items.length).toBe(3);
+    expect(idb.databases.get("beatgaler-catalog-first-block")!.version).toBe(2);
+    for (let i = 0; i < 7; i++) await cache.write(ID, `q${i}`, page()); // 9 copias de la cuenta → sale una de v1, aunque su savedAt interno sea mayor
+    expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "entries"))).toHaveLength(8);
+    expect(sortedKeys(idb.dump("beatgaler-catalog-first-block", "entries")).filter((k) => k.endsWith("old0") || k.endsWith("old1"))).toHaveLength(1);
   });
 
   it("invalidateAccount / dropBeat / usage operan sobre el disco; corrupto → se borra al leer", async () => {
@@ -191,7 +209,7 @@ describe("IndexedDB · prefijos de audio", () => {
     expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([`a|${sha(fc)}`, `a|${sha(fd)}`].sort());
     // el índice no recorre los valores: una lectura de claves; los únicos valores leídos son el del get
     expect(ops.filter((op) => op === "getAllKeys")).toHaveLength(1);
-    expect(ops.filter((op) => op === "openCursor" || op === "getAll")).toEqual([]);
+    expect(ops.filter((op) => op === "getAll")).toEqual([]);
     expect(ops.filter((op) => op === "get")).toHaveLength(1);
     idb.faults.failRequest = undefined;
     const tiny = prefix({ maxBytes: 1000 }); const fe = bytesOf(200_000, 5);

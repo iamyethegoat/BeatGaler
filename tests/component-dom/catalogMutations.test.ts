@@ -184,16 +184,16 @@ describe("subida abandonada: sin nada enviado se descarta y el beat se puede rep
     expect(h.mutations.pendingOperations()).toEqual([]);
   });
 
-  it("discardTransfer solo descarta lo que el servidor demuestra sin enviar: un ticket sin informe (pudo enviarse) la conserva", async () => {
+  it("al volver a añadir el beat solo se descarta lo que el servidor demuestra sin enviar: un ticket sin informe (pudo enviarse) la conserva y bloquea el reenvío", async () => {
     const h = harness();
     const unsent = await leftOver(h, "Unsent"); const dispatched = await leftOver(h, "Dispatched");
     await h.server.fetchImpl(`https://cloud.invalid/api/catalog/v1/operations/${dispatched}/parts/MASTER:0/send-ticket`, { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" }, body: "{}" });
-    expect(await h.mutations.discardTransfer(unsent)).toBe(true);
-    expect(await h.mutations.discardTransfer(dispatched)).toBe(false);
+    await expect(h.mutations.importBeat({ beat: meta("Dispatched"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "OPERATION_PENDING" });
+    expect(h.server.counters[CANCEL]).toBeUndefined();
+    expect((await h.mutations.importBeat({ beat: meta("Unsent"), files: { master: blob(100) } })).status).toBe("committed");
     expect([h.server.transfer(unsent)?.status, h.server.transfer(dispatched)?.status]).toEqual(["CANCELED", "PREPARED"]);
     expect(h.mutations.pendingOperations().map((r) => r.operationId)).toEqual([dispatched]);
     expect(h.server.counters[CANCEL]).toBe(1);
-    await expect(h.mutations.importBeat({ beat: meta("Dispatched"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "OPERATION_PENDING" });
   });
 
   it("renueva la reserva cada 5 min mientras la subida sigue y deja de hacerlo al terminar; un reemplazo (sin reserva) no renueva", async () => {

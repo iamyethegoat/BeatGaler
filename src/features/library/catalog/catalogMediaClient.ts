@@ -6,8 +6,8 @@
 //  - Descargas: todas las partes en orden, tamaño total y hash verificados cuando existen (sin comportamiento de "primera parte").
 //  - Artwork perezoso: ≤4 descargas concurrentes, LRU por bytes (objetivo 32 MiB), nunca bloquea la Gallery. E79: la portada vigente se busca
 //    primero en memoria y en la caché persistente (IndexedDB) por (cuenta, época, archivo, revisión) — sin petición al Cloud ni a Telegram —.
-//    En la cola de descargas pasan antes las tarjetas montadas más recientemente (las que se ven tras un desplazamiento) y se descartan las de
-//    tarjetas que ya salieron de la pantalla (`wanted`), sin que cuente como fallo.
+//    En la cola de descargas pasan antes las tarjetas montadas más recientemente (las que se ven tras un desplazamiento) y se descarta, con
+//    AbortError, la que ya no espera nadie (todas las señales de quienes la pidieron, abortadas: p. ej. sus tarjetas salieron de la pantalla).
 //  - Eventos autoritativos (reemplazo/trash/denegación) → `invalidate(beatId)`; cambio de cuenta/logout → `teardown()` libera todo.
 //  - Arranque rápido del audio: una sola petición de concesión por archivo aunque la pidan a la vez Play y la precarga; el prefijo local
 //    se lee en paralelo a la concesión cuando el manifiesto MAIN ya dio el hash del archivo, y solo se usa si la concesión confirma hash y
@@ -22,13 +22,12 @@ import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
 import { createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
 import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
-import { isMp3Master } from "./catalogFileKinds";
 
 export interface MediaPartGrant { partIndex: number; size: number; sha256: string | null; hashVerified: boolean; verificationLevel: "PROVIDER" | "BYTES" | null; /** El hash de los bytes recibidos de Telegram ya fue atestiguado. */ bytesVerified?: boolean; /** E77: referencia directa (chat y mensaje); el navegador lee los bytes de Telegram, el Cloud no los sirve. */ direct?: { chatId: string; messageId: number } }
 export interface MediaAccess { fileId: string; beatId: string; role: string; slotKey: string; revision: string; filename: string | null; mime: string | null; sizeBytes: number; partsTotalBytes: number; sha256: string | null; declaredSha256: string | null; cacheKey: string; epoch: string; parts: MediaPartGrant[]; ttlMs: number }
 export interface MediaLease { url: string; cacheKey: string; bytes: number; release(): void }
 export interface MediaProgress { loadedBytes: number; totalBytes: number; part: number; parts: number }
-export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque su tarjeta salió de la pantalla. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
+export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque ya no las esperaba nadie. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
 
 export interface CatalogMediaClientOptions {
   fetchImpl?: typeof fetch;
@@ -56,11 +55,21 @@ export interface CatalogMediaClientOptions {
   recentBudgetBytes?: number;
 }
 export const MEDIA_DEFAULTS = Object.freeze({ artworkBudgetBytes: 32 * 1024 * 1024, artworkConcurrency: 4, grantSkewMs: 30_000, timeoutMs: 60_000 });
-/** Código del rechazo de una portada que se dejó de esperar porque ninguna tarjeta montada la pide (no es un fallo de la portada). */
-export const ARTWORK_DROPPED = "ARTWORK_DROPPED";
-const artworkDropped = () => Object.assign(new Error("artwork no longer shown"), { name: "AbortError", code: ARTWORK_DROPPED });
-interface ArtworkJob { key: string; /** Lote de montaje: los más recientes primero. */ batch: number; always: boolean; wanted: Set<() => boolean>; promise: Promise<string> }
+const artworkAborted = () => Object.assign(new Error("artwork no longer wanted"), { name: "AbortError" });
+interface ArtworkJob { key: string; /** Lote de montaje: los más recientes primero. */ batch: number; /** Peticiones que aún la esperan (una sin señal nunca deja de esperarla). */ waiting: number; promise: Promise<string> }
+interface ObjectEntry { url: string; bytes: number; refs: Map<string, number>; cacheKey: string; beatId: string }
 const WARM_MAX = 3; // prefijos precargados en memoria (siguiente canción y la que se está pidiendo)
+
+/** Una sola carga por clave mientras está en curso: quien la pide a la vez recibe la misma; al terminar se olvida (si nadie la sustituyó). */
+function shareInFlight<K, V extends { promise: Promise<unknown> }>(map: Map<K, V>, key: K, start: () => V): V {
+  const pending = map.get(key);
+  if (pending) return pending;
+  const created = start();
+  map.set(key, created);
+  const forget = () => { if (map.get(key) === created) map.delete(key); };
+  created.promise.then(forget, forget);
+  return created;
+}
 
 export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const http = createCatalogHttp(options, MEDIA_DEFAULTS.timeoutMs);
@@ -72,19 +81,19 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const createURL = options.createObjectURL ?? ((b: Blob) => URL.createObjectURL(b));
   const revokeURL = options.revokeObjectURL ?? ((u: string) => URL.revokeObjectURL(u));
 
-  const metrics: MediaClientMetrics = { accesses: 0, leasesActive: 0, urlsAlive: 0, urlsRevoked: 0, artworkBytes: 0, artworkEntries: 0, artworkEvictions: 0, artworkStored: 0, artworkDownloads: 0, artworkRunning: 0, artworkQueued: 0, artworkDropped: 0, denied: 0, hashMismatches: 0, directReads: 0, directBytes: 0, directFailures: 0, bytesConfirmed: 0, streams: 0, prefixHits: 0, prefixMisses: 0, recentHits: 0 };
+  const artworkQueue: Array<{ job: ArtworkJob; start: () => void; drop: (error: Error) => void }> = [];
+  const metrics: MediaClientMetrics = { accesses: 0, leasesActive: 0, urlsAlive: 0, urlsRevoked: 0, artworkBytes: 0, artworkEntries: 0, artworkEvictions: 0, artworkStored: 0, artworkDownloads: 0, artworkRunning: 0, get artworkQueued() { return artworkQueue.length; }, artworkDropped: 0, denied: 0, hashMismatches: 0, directReads: 0, directBytes: 0, directFailures: 0, bytesConfirmed: 0, streams: 0, prefixHits: 0, prefixMisses: 0, recentHits: 0 };
   const prefixCache = options.prefixCache ?? null;
   const recentBudget = options.recentBudgetBytes ?? 48 * 1024 * 1024;
   let account = options.accountId();
   const accessCache = new Map<string, { access: MediaAccess; expiresAt: number }>(); // fileId → concesión vigente
-  const accessLoading = new Map<string, Promise<MediaAccess>>(); // fileId → petición de concesión en curso (compartida)
+  const accessLoading = new Map<string, { promise: Promise<MediaAccess> }>(); // fileId → petición de concesión en curso (compartida)
   const knownSha = new Map<string, string>(); // fileId → SHA-256 del archivo según el manifiesto MAIN (PostgreSQL): clave del prefijo local antes de la concesión
-  const objects = new Map<string, { url: string; bytes: number; refs: Map<string, number>; cacheKey: string; beatId: string }>(); // cacheKey → URL de objeto + refcount por consumidor
-  const inflight = new Map<string, Promise<Blob>>(); // cacheKey → descarga en curso (compartida)
+  const objects = new Map<string, ObjectEntry>(); // cacheKey → URL de objeto + refcount por consumidor
+  const inflight = new Map<string, { promise: Promise<ObjectEntry> }>(); // cacheKey → descarga en curso (compartida)
   const artwork = new Map<string, { url: string; bytes: number; beatId: string }>(); // LRU por clave de portada
   const artworkCache = options.artworkCache ?? null;
   const artworkLoading = new Map<string, ArtworkJob>(); // clave de portada → carga en curso (compartida)
-  const artworkQueue: Array<{ job: ArtworkJob; start: () => void; drop: (error: Error) => void }> = [];
   // Las tarjetas montadas en el mismo render comparten lote (orden de la rejilla); un render posterior es un lote más reciente.
   let mountBatch = 0; let batchOpen = false;
   const currentBatch = () => { if (!batchOpen) { batchOpen = true; queueMicrotask(() => { batchOpen = false; mountBatch++; }); } return mountBatch; };
@@ -110,16 +119,18 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     assertAccount();
     const hit = accessCache.get(fileId);
     if (!force && hit && hit.expiresAt - skew > now()) return hit.access;
-    const pending = force ? undefined : accessLoading.get(fileId);
-    if (pending) return pending; // Play/Next llega mientras la precarga pide la misma concesión: una sola petición
-    metrics.accesses++;
-    const p = request<MediaAccess>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal }).then((r) => {
-      const a = r.json!;
-      accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
-      return a;
-    });
-    if (!signal) { accessLoading.set(fileId, p); p.finally(() => { if (accessLoading.get(fileId) === p) accessLoading.delete(fileId); }).catch(() => {}); } // con señal propia no se comparte (su cancelación no afecta a otros)
-    return p;
+    if (force) accessLoading.delete(fileId);
+    const load = () => {
+      metrics.accesses++;
+      return request<MediaAccess>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal }).then((r) => {
+        const a = r.json!;
+        accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
+        return a;
+      });
+    };
+    // Play/Next llega mientras la precarga pide la misma concesión: una sola petición. Una con señal propia aprovecha la que ya esté en
+    // curso, pero la suya no se comparte (su cancelación no afectaría a otros).
+    return signal ? accessLoading.get(fileId)?.promise ?? load() : shareInFlight(accessLoading, fileId, () => ({ promise: load() })).promise;
   }
   /** `bytes=a-b` → desplazamiento y longitud (un solo rango). */
   function parseByteRange(range: string | null | undefined, size: number): { offset: number; length: number } {
@@ -140,7 +151,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     if (!(await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.readMs }))) throw unavailable("SESSION_NOT_READY");
     try {
       const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size }, { offset, length, hash: wantHash, signal, priority });
-      metrics.directReads++; metrics.directBytes += out.blob.size;
+      metrics.directReads++; metrics.directBytes += out.bytes?.byteLength ?? out.blob.size; // `blob` puede ser perezoso: no se crea solo para medir
       return out;
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -173,7 +184,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
       const b = d.blob;
       if (b.size !== p.size) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", `part ${p.partIndex} returned ${b.size} bytes, expected ${p.size}`, { partIndex: p.partIndex, expected: p.size, received: b.size });
       if (p.sha256) {
-        const h = d.sha256 ?? await sha256Digest(b);
+        const h = d.sha256 ?? await sha256Digest(d.bytes ?? b);
         if (h !== p.sha256) { metrics.hashMismatches++; throw new CatalogApiError(502, "MEDIA_HASH_MISMATCH", `part ${p.partIndex} hash differs`, { partIndex: p.partIndex }); }
         if (d.sha256) confirmBytes(fileId, p, h);
         if (parts.length === 1) singleHash = h;
@@ -194,17 +205,15 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   // ---- media manager: URL de objeto con refcount por consumidor; liberación solo con refcount 0 ----
   async function acquire(fileId: string, consumer: string, { signal }: { signal?: AbortSignal } = {}): Promise<MediaLease> {
     const a = await access(fileId, { signal });
-    let entry = objects.get(a.cacheKey);
-    if (!entry) {
-      let p = inflight.get(a.cacheKey);
-      if (!p) { p = downloadFile(fileId, { signal, priority: "audio" }).then((r) => r.blob); inflight.set(a.cacheKey, p); }
-      try {
-        const blob = await p; assertAccount();
-        entry = objects.get(a.cacheKey) ?? { url: createURL(blob), bytes: blob.size, refs: new Map(), cacheKey: a.cacheKey, beatId: a.beatId };
-        if (!objects.has(a.cacheKey)) { objects.set(a.cacheKey, entry); metrics.urlsAlive++; }
-      } finally { inflight.delete(a.cacheKey); }
-    }
-    const e = entry;
+    const download = async (): Promise<ObjectEntry> => {
+      const { blob } = await downloadFile(fileId, { signal, priority: "audio" });
+      assertAccount();
+      const existing = objects.get(a.cacheKey); if (existing) return existing;
+      const created: ObjectEntry = { url: createURL(blob), bytes: blob.size, refs: new Map(), cacheKey: a.cacheKey, beatId: a.beatId };
+      objects.set(a.cacheKey, created); metrics.urlsAlive++;
+      return created;
+    };
+    const e = objects.get(a.cacheKey) ?? await shareInFlight(inflight, a.cacheKey, () => ({ promise: download() })).promise;
     e.refs.set(consumer, (e.refs.get(consumer) ?? 0) + 1); metrics.leasesActive++;
     let released = false;
     return { url: e.url, cacheKey: e.cacheKey, bytes: e.bytes, release() { if (released) return; released = true; metrics.leasesActive--; const n = (e.refs.get(consumer) ?? 1) - 1; if (n <= 0) e.refs.delete(consumer); else e.refs.set(consumer, n); maybeRevoke(e.cacheKey); } };
@@ -243,16 +252,16 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     let firstAppendMs: number | undefined;
     const sink = (options.createSink ?? createMseSink)();
     const controller = new AbortController(); const stop = () => controller.abort(); signal?.addEventListener("abort", stop, { once: true });
-    const parts: Uint8Array[] = []; const keep = a.sizeBytes <= recentBudget;
-    const tracking: StreamSink = { append: async (b) => { if (keep) parts.push(b); await sink.append(b); }, end: () => sink.end(), fail: (e) => sink.fail(e), setDuration: (s) => sink.setDuration?.(s) };
     metrics.streams++; if (prefix) metrics.prefixHits++; else metrics.prefixMisses++;
     const stream = feedStream({
-      size: a.sizeBytes, fileSha256: sha, prefix, sink: tracking, signal: controller.signal, read: (off, len, sg) => readFileRange(a, off, len, sg), durationOf: createMp3DurationProbe(a.sizeBytes),
+      size: a.sizeBytes, fileSha256: sha, prefix, sink, signal: controller.signal, read: (off, len, sg) => readFileRange(a, off, len, sg), durationOf: createMp3DurationProbe(a.sizeBytes),
       onProgress: () => { if (firstAppendMs === undefined) note.set({ firstAppendMs: firstAppendMs = note.elapsed() }); },
       onPrefix: (head) => { if (sha && prefixCache) void prefixCache.put({ account, fileSha256: sha, fileSize: a.sizeBytes, bytes: head, source: "stream" }).catch(() => {}); },
       onIntegrity: (ok) => { if (!ok) { metrics.hashMismatches++; if (sha && prefixCache) void prefixCache.drop(account, sha).catch(() => {}); } else if (sha) confirmBytes(fileId, a.parts[0], sha); },
-    }).then((r) => { if (keep && r.verified !== false) rememberRecent(a.cacheKey, new Blob(parts as BlobPart[], { type: a.mime ?? "audio/mpeg" })); parts.length = 0; return r; });
-    stream.catch(() => { parts.length = 0; });
+      // Archivo completo y verificado → memoria reciente (Anterior/repetir sin red), si cabe.
+      onFile: a.sizeBytes <= recentBudget ? (bytes) => rememberRecent(a.cacheKey, new Blob([bytes as BlobPart], { type: a.mime ?? "audio/mpeg" })) : undefined,
+    });
+    stream.catch(() => {}); // el llamador puede no esperar la alimentación: su fallo ya llega al audio por el sumidero
     let released = false;
     return { url: sink.url, cacheKey: a.cacheKey, bytes: a.sizeBytes, stream, release() { if (released) return; released = true; stop(); signal?.removeEventListener("abort", stop); sink.close(); } };
   }
@@ -299,46 +308,43 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const refcount = (cacheKey: string) => { const e = objects.get(cacheKey); return e ? [...e.refs.values()].reduce((n, v) => n + v, 0) : 0; };
 
   // ---- artwork perezoso: concurrencia 4 y LRU por bytes ----
-  const wantedNow = (job: ArtworkJob) => job.always || [...job.wanted].some((wanted) => wanted());
   const slot = (job: ArtworkJob) => new Promise<void>((resolve, reject) => {
     if (metrics.artworkRunning < concurrency) { metrics.artworkRunning++; resolve(); return; }
-    artworkQueue.push({ job, start: () => { metrics.artworkRunning++; resolve(); }, drop: reject }); metrics.artworkQueued = artworkQueue.length;
+    artworkQueue.push({ job, start: () => { metrics.artworkRunning++; resolve(); }, drop: reject });
   });
-  /** Siguiente turno: fuera las portadas que ya no muestra ninguna tarjeta; entre las demás, la del lote de montaje más reciente (en orden de rejilla). */
+  /** Siguiente turno: fuera las portadas que ya no espera nadie; entre las demás, la del lote de montaje más reciente (en orden de rejilla). */
   function pump(): void {
     for (let i = artworkQueue.length - 1; i >= 0; i--) {
-      const waiting = artworkQueue[i];
-      if (wantedNow(waiting.job)) continue;
+      const { job, drop } = artworkQueue[i];
+      if (job.waiting > 0) continue;
       artworkQueue.splice(i, 1);
-      if (artworkLoading.get(waiting.job.key) === waiting.job) artworkLoading.delete(waiting.job.key); // volver a montarla pide otra carga
-      metrics.artworkDropped++; waiting.drop(artworkDropped());
+      if (artworkLoading.get(job.key) === job) artworkLoading.delete(job.key); // volver a pedirla inicia otra carga
+      metrics.artworkDropped++; drop(artworkAborted());
     }
     while (metrics.artworkRunning < concurrency && artworkQueue.length) {
       let pick = 0;
       for (let i = 1; i < artworkQueue.length; i++) if (artworkQueue[i].job.batch > artworkQueue[pick].job.batch) pick = i;
       artworkQueue.splice(pick, 1)[0].start();
     }
-    metrics.artworkQueued = artworkQueue.length;
   }
   const freeSlot = () => { metrics.artworkRunning = Math.max(0, metrics.artworkRunning - 1); pump(); };
   /**
    * Portada vigente de un beat (la referencia viene del DTO de PostgreSQL). Orden: memoria → caché persistente → Telegram. Las dos primeras no
    * hacen ninguna petición; la lectura de Telegram (verificada) se guarda para la próxima carga de la Gallery. Una portada reemplazada llega con
    * otra referencia (otra clave); una desvinculada no llega: nunca se sirve una versión anterior.
+   * `signal`: se aborta cuando quien la pide deja de esperarla (su tarjeta sale de la pantalla). Si ya no la espera nadie y aún no tenía turno,
+   * se descarta sin descargarla (AbortError). Sin señal, se espera siempre.
    */
-  async function loadArtwork(ref: { fileId: string; revision: string }, beatId: string, { wanted }: { /** Sigue haciendo falta (p. ej. su tarjeta sigue montada); sin él, siempre. */ wanted?: () => boolean } = {}): Promise<string> {
+  async function loadArtwork(ref: { fileId: string; revision: string }, beatId: string, { signal }: { signal?: AbortSignal } = {}): Promise<string> {
     assertAccount();
     const key = `${account}|${options.headers().epoch}|${ref.fileId}|${ref.revision}`;
     const hit = artwork.get(key);
     if (hit) { artwork.delete(key); artwork.set(key, hit); return hit.url; }
-    let job = artworkLoading.get(key);
-    if (!job) {
-      const created: ArtworkJob = { key, batch: 0, always: false, wanted: new Set(), promise: null as unknown as Promise<string> };
-      created.promise = fetchArtwork(key, ref, beatId, created).finally(() => { if (artworkLoading.get(key) === created) artworkLoading.delete(key); });
-      artworkLoading.set(key, job = created);
-    }
+    if (signal?.aborted) throw artworkAborted();
+    const job = shareInFlight(artworkLoading, key, () => { const created = { key, batch: 0, waiting: 0 } as ArtworkJob; created.promise = fetchArtwork(key, ref, beatId, created); return created; });
     job.batch = currentBatch(); // pedida otra vez (tarjeta que vuelve a la pantalla): pasa delante
-    if (wanted) job.wanted.add(wanted); else job.always = true;
+    job.waiting++;
+    signal?.addEventListener("abort", () => { job.waiting--; pump(); }, { once: true });
     return job.promise;
   }
   async function fetchArtwork(key: string, ref: { fileId: string; revision: string }, beatId: string, job: ArtworkJob): Promise<string> {
@@ -373,9 +379,9 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   function teardown(): void {
     for (const e of objects.values()) { revokeURL(e.url); metrics.urlsRevoked++; }
     for (const v of artwork.values()) revokeURL(v.url);
-    for (const waiting of artworkQueue.splice(0)) waiting.drop(artworkDropped());
+    for (const waiting of artworkQueue.splice(0)) waiting.drop(artworkAborted());
     objects.clear(); artwork.clear(); artworkLoading.clear(); accessCache.clear(); accessLoading.clear(); knownSha.clear(); warm.clear(); inflight.clear();
-    metrics.artworkRunning = 0; metrics.artworkQueued = 0;
+    metrics.artworkRunning = 0;
     metrics.urlsAlive = 0; metrics.leasesActive = 0; metrics.artworkBytes = 0; metrics.artworkEntries = 0;
     account = options.accountId();
   }

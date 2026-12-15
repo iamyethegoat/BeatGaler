@@ -28,23 +28,22 @@ function setup() {
   const { session, release } = makeSession();
   const togglePause = vi.fn();
   let playingId: string | null = null;
+  const endings = new Set<() => void>();
   const engine = {
-    state: { endedSeq: 4, progress: 0, isPlaying: false },
     play: vi.fn((beatId: string, _urls: string[]) => {
       if (playingId === beatId) togglePause();
       playingId = beatId;
     }),
     seek: vi.fn(),
     togglePause,
+    audioPaused: vi.fn<() => boolean | null>(() => null),
+    onEnded: (listener: () => void) => { endings.add(listener); return () => { endings.delete(listener); }; },
   };
-  const dom = { audioPaused: vi.fn<() => boolean | null>(() => null) };
   const onFailure = vi.fn();
-  const link = linkPlayback(session, () => engine, dom);
-  const update = (patch: Partial<typeof engine.state> = {}) => {
-    engine.state = { ...engine.state, ...patch };
-    link.onEngineState(engine.state, onFailure);
-  };
-  return { session, release, engine, dom, link, update };
+  const unlink = linkPlayback(session, engine, onFailure);
+  /** El evento `ended` del motor. */
+  const end = () => { for (const listener of endings) listener(); };
+  return { session, release, engine, unlink, end, endings };
 }
 
 describe("enlace de reproducción del catálogo", () => {
@@ -56,16 +55,13 @@ describe("enlace de reproducción del catálogo", () => {
     expect(engine.play).toHaveBeenCalledExactlyOnceWith("first", ["blob:first"]);
   });
 
-  it("avanza una sola vez cuando cambia endedSeq", async () => {
-    const { session, engine, update } = setup();
+  it("cada final de canción del motor avanza la sesión una vez", async () => {
+    const { session, engine, end } = setup();
     await session.play(first);
     session.enqueue(second);
     session.enqueue(third);
 
-    update(); // El contador inicial ya está visto.
-    expect(session.getSnapshot().queue).toEqual([second, third]);
-    update({ endedSeq: 5 });
-    update({ endedSeq: 5 });
+    end();
     expect(session.getSnapshot().queue).toEqual([third]);
 
     await vi.waitFor(() => {
@@ -74,28 +70,24 @@ describe("enlace de reproducción del catálogo", () => {
     });
   });
 
-  it("acumula el progreso inferior a 0,01 y propaga el retorno a cero", () => {
-    const { session, update } = setup();
+  it("Previous con la canción pasada del 5 % vuelve al inicio en el motor sin cambiar de pista", async () => {
+    const { session, engine } = setup();
+    await session.play(first);
 
-    update({ progress: 0.005 });
-    expect(session.getSnapshot().progress).toBe(0);
-    update({ progress: 0.01 });
-    expect(session.getSnapshot().progress).toBe(0.01);
-    update({ progress: 0.015 });
-    expect(session.getSnapshot().progress).toBe(0.01);
-    update({ progress: 0 });
-    expect(session.getSnapshot().progress).toBe(0);
+    expect(await session.previous(0.5)).toMatchObject({ beatId: "first" });
+    expect(engine.seek).toHaveBeenCalledExactlyOnceWith(0);
+    expect(engine.play).toHaveBeenCalledTimes(1);
   });
 
   it("busca el inicio en replay sin reanudar cuando el DOM devuelve null (B4)", async () => {
-    const { session, engine, dom, update } = setup();
+    const { session, engine, end } = setup();
     await session.play(first);
     session.setRepeat("one");
 
-    update({ endedSeq: 5 });
+    end();
 
     expect(engine.seek).toHaveBeenCalledExactlyOnceWith(0);
-    expect(dom.audioPaused).toHaveBeenCalledTimes(1);
+    expect(engine.audioPaused).toHaveBeenCalledTimes(1);
     expect(engine.togglePause).not.toHaveBeenCalled();
   });
 
@@ -111,36 +103,27 @@ describe("enlace de reproducción del catálogo", () => {
     expect(session.getSnapshot().status).toBe("playing");
   });
 
-  it("mantiene el status de la sesión al pausar y retiene el lease si el motor pierde el medio (D2/B3)", async () => {
-    const { session, release, update } = setup();
+  it("retiene el lease mientras suena y lo libera en el teardown (D2/B3)", async () => {
+    const { session, release } = setup();
     await session.play(first);
-    update({ isPlaying: true, progress: 0.5 });
 
-    update({ isPlaying: false });
-    expect(session.getSnapshot().status).toBe("playing");
-    update({ progress: 0 });
-    expect(session.getSnapshot()).toMatchObject({ status: "playing", source: { url: "blob:first" }, progress: 0 });
+    expect(session.getSnapshot()).toMatchObject({ status: "playing", source: { url: "blob:first" } });
     expect(release).not.toHaveBeenCalled();
 
     await session.teardown();
     expect(release).toHaveBeenCalledTimes(1);
   });
 
-  it("cambia la suscripción de sesión conservando el último progreso publicado y limpia al desmontar", async () => {
-    const { session, engine, link, update } = setup();
-    const next = makeSession().session;
-    update({ progress: 0.5 });
-    update({ progress: 0.495 });
-
-    link.setSession(next);
-    update();
-    expect(next.getSnapshot().progress).toBe(0);
-    await next.play(second);
+  it("al desconectar deja de escuchar la sesión y el final del motor", async () => {
+    const { session, engine, unlink, end, endings } = setup();
     await session.play(first);
-    expect(engine.play).toHaveBeenCalledExactlyOnceWith("second", ["blob:second"]);
+    session.enqueue(second);
 
-    link.dispose();
-    await next.play(first);
-    expect(engine.play).toHaveBeenCalledTimes(1);
+    unlink();
+    expect(endings.size).toBe(0);
+    end();
+    await session.play(third);
+    expect(engine.play).toHaveBeenCalledExactlyOnceWith("first", ["blob:first"]);
+    expect(session.getSnapshot().queue).toEqual([second]);
   });
 });

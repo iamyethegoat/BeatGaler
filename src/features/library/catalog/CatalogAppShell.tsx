@@ -10,7 +10,7 @@ import AddBeatModal from "../../../components/AddBeatModal";
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
 import { CatalogBeatCard, ProvisionalBeatCard } from "./CatalogBeatCards";
 import Drawer from "../../../components/Drawer";
-import { ClockedPlayer } from "../../../components/Player";
+import Player from "../../../components/Player";
 import SettingsPanel from "../../../components/SettingsPanel";
 import TagRenameDialog from "../../tags/components/TagRenameDialog";
 import { SelectionDock } from "../shell/SelectionDock";
@@ -189,7 +189,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && canAddBeat && !selectMode && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {currentBeat && (
-        <ClockedPlayer beat={currentBeat} playing={audio.isPlaying} clock={scope.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
+        <Player beat={currentBeat} playing={audio.isPlaying} clock={scope.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
           showQueue={scope.queue.showQueue} shuffleEnabled={scope.transport.shuffleEnabled} repeatMode={scope.transport.repeatMode} canShowQueue={scope.queue.queuedBeats.length > 0}
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}

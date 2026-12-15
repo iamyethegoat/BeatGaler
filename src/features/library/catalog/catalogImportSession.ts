@@ -9,27 +9,18 @@ import { resolveImportPlan } from "./catalogImportPlan";
 import { aggregateUploadPercent, uploadPercent } from "./catalogUploadProgress";
 
 type Resolved = Awaited<ReturnType<CatalogMutations["resolvePendingTransfers"]>>;
-type PendingRef = Resolved[number]["ref"];
-const quoted = (refs: readonly PendingRef[]) => refs.map((ref) => `"${ref.label}"`).join(", ");
-const STILL_CONFIRMING = "Upload still being confirmed (don't repeat it):";
-/**
- * Resumen veraz de las subidas que quedaron a medias. `forget` = referencias terminadas sin efecto ya informadas; `discard` = abiertas
- * que el servidor demuestra sin nada enviado (`discardable`): el aviso ofrece descartarlas para poder subir el beat otra vez.
- */
-export function summarizePendingTransfers(list: Resolved): { notice: Notice | null; refresh: boolean; forget: string[]; discard: PendingRef[] } {
-  const names = (xs: Resolved) => quoted(xs.map((x) => x.ref));
+/** Resumen veraz de las subidas que quedaron a medias. `forget` = referencias terminadas sin efecto ya informadas. */
+export function summarizePendingTransfers(list: Resolved): { notice: Notice | null; refresh: boolean; forget: string[] } {
+  const names = (xs: Resolved) => xs.map((x) => `"${x.ref.label}"`).join(", ");
   const done = list.filter((x) => x.operation?.status === "COMMITTED");
   const ended = list.filter((x) => x.terminal && x.operation && x.operation.status !== "COMMITTED");
   const open = list.filter((x) => !x.terminal && x.operation); // sin respuesta del servidor (operation null) → no se afirma nada
-  const stuck = open.filter((x) => x.operation?.discardable);
-  const confirming = open.filter((x) => !x.operation?.discardable);
   const parts: string[] = [];
   if (done.length) parts.push(`Upload finished: ${names(done)}.`);
   if (ended.length) parts.push(`Upload not finished (nothing was saved; add it again): ${names(ended)}.`);
-  if (stuck.length) parts.push(`Upload interrupted before anything was sent: ${names(stuck)}. Discard it to add it again.`);
-  if (confirming.length) parts.push(`${STILL_CONFIRMING} ${names(confirming)}.`);
+  if (open.length) parts.push(`Upload still being confirmed (don't repeat it): ${names(open)}.`);
   const notice = parts.length ? (ended.length ? errorNotice : open.length ? infoNotice : successNotice)(parts.join(" ")) : null;
-  return { notice, refresh: done.length > 0, forget: ended.map((x) => x.ref.operationId), discard: stuck.map((x) => x.ref) };
+  return { notice, refresh: done.length > 0, forget: ended.map((x) => x.ref.operationId) };
 }
 
 /** Cola de revisiones: una visible; las demás esperan (nunca se sustituye una revisión abierta). */
@@ -56,7 +47,7 @@ export function importFailureMessage(error: unknown): string {
 }
 
 interface ImportSessionPorts {
-  mutations: Pick<CatalogMutations, "importBeat" | "resolvePendingTransfers" | "forgetOperation" | "discardTransfer">;
+  mutations: Pick<CatalogMutations, "importBeat" | "resolvePendingTransfers" | "forgetOperation">;
   importer: {
     fileForBeat(id: string): File | null;
     slotFilesForBeat(id: string): { MASTER?: File | Blob; WAV?: File | Blob; PROJECT?: File | Blob };
@@ -268,17 +259,6 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     });
   }
 
-  // El servidor vuelve a comprobar cada una: solo se cancela la que sigue sin nada enviado; el resto se deja a la verificación (C7.8).
-  async function discardPending(refs: readonly PendingRef[]) {
-    update({ notice: progressNotice("Discarding…") });
-    const discarded: PendingRef[] = []; const kept: PendingRef[] = [];
-    for (const ref of refs) (await ports.mutations.discardTransfer(ref.operationId) ? discarded : kept).push(ref);
-    const parts: string[] = [];
-    if (discarded.length) parts.push(`Discarded: ${quoted(discarded)}. You can add it again.`);
-    if (kept.length) parts.push(`${STILL_CONFIRMING} ${quoted(kept)}.`);
-    update({ notice: (kept.length ? infoNotice : successNotice)(parts.join(" ")) });
-  }
-
   return {
     open(beats, hydrated) {
       const beat = beats[0];
@@ -325,8 +305,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
       try {
         const result = summarizePendingTransfers(await mutations.resolvePendingTransfers());
         for (const id of result.forget) mutations.forgetOperation(id);
-        const discard = result.discard;
-        if (result.notice) update({ notice: discard.length ? { ...result.notice, action: { label: "Discard", run: () => void discardPending(discard) } } : result.notice });
+        if (result.notice) update({ notice: result.notice });
         if (result.refresh) refreshLibrary();
       } catch { /* La consulta de arranque no interrumpe el uso de la Gallery. */ }
     },

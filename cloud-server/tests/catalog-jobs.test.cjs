@@ -82,8 +82,8 @@ const cases = [
     (db) => createCatalogOperations(db).putReceipt({ ...request, partKey, receipt: { messageId: 3, size: 42 } })],
   ['transfer commit', [transferRow, partRows],
     (db) => createCatalogOperations(db).commitOperation(request)],
-  ['transfer reconcile', [transferRow, ['AS sent', [{ sent: true }]],
-    ['SELECT p.part_key FROM catalog_operation_parts', [{ part_key: partKey }, { part_key: longKey }]], partRows],
+  ['transfer reconcile', [transferRow,
+    ['SELECT p.part_key, p.dispatch_state FROM catalog_operation_parts', [{ part_key: partKey, dispatch_state: 'DISPATCHED' }, { part_key: longKey, dispatch_state: 'RECEIPT' }]], partRows],
     (db) => createCatalogOperations(db).cancelOperation(request)],
   ['direct reconcile', [['FROM catalog_operation_parts', [{ op_status: 'TRANSFERRING', dispatch_state: 'DISPATCHED' }]],
     ['SELECT attempt, status, outcome', [{}]]],
@@ -142,7 +142,7 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-00000-69754a4732b8489e", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:segment.segment.segment.segment.segment.segment.0\"}" ]],
     ],
-    'a8d63e222e7cf2bb903e0c36afdc1dd882a90bf6c541a5bea0055da3442ebbf6',
+    '3290c899bcf7dcaaa3c44cbc4e3c948d271ca9b1404e3164961b9a6e4a3bf6c0',
   ],
   'direct reconcile': [
     [

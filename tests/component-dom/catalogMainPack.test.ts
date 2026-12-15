@@ -10,9 +10,9 @@ import { DirectSendError } from "../../src/features/library/catalog/catalogDirec
 import type { DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
 import { createMainPackCoordinator, encodeMainPack, rebuildMain, restoreFromMain, type MainEntry, type MainManifest, type MainPackApi } from "../../src/features/library/catalog/catalogMainPack";
 import { PREFIX_BYTES, createPrefixCache, type PrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
+import { bytesOf } from "../helpers/testUtils";
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-const bytesOf = (n: number, salt = 1) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + salt * 7) & 0xff; return b; };
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const conflict = (code: string, detail: Record<string, unknown> = {}) => new CatalogApiError(409, code, code, detail);
 const THRESHOLD = 5;

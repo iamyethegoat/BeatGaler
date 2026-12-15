@@ -40,15 +40,3 @@ export async function coverFileForUpload(file: File): Promise<File> {
   const base = (file.name || "").replace(/\.[^.]*$/, "") || "artwork";
   return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
 }
-
-/** data URL de la portada normalizada; null si hay que conservar la original. */
-export async function squareCoverDataUrl(blob: Blob): Promise<string | null> {
-  const square = await squareCoverBlob(blob);
-  if (!square) return null;
-  return await new Promise<string | null>((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(square);
-  });
-}

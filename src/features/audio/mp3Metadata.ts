@@ -1,3 +1,8 @@
+import { readBlobAsArrayBuffer } from "../../lib/readBlob";
+
+// Se reexporta para los módulos que ya la importan desde aquí.
+export { readBlobAsArrayBuffer };
+
 export interface BeatGalerMp3Metadata {
   name: string;
   bpm?: string | null;
@@ -39,25 +44,6 @@ function hasId3v1Tag(tail: Uint8Array): boolean {
 
 export function looksLikeMp3(file: Pick<File, "name" | "type">): boolean {
   return /\.mp3$/i.test(file.name) || /^audio\/(?:mpeg|mp3)$/i.test(file.type || "");
-}
-
-/**
- * Reads a Blob without assuming Blob.arrayBuffer() exists. Real browsers use the
- * native fast path; jsdom and older embedded WebViews fall back to FileReader.
- */
-export function readBlobAsArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
-  const nativeArrayBuffer = (blob as Blob & { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer;
-  if (typeof nativeArrayBuffer === "function") return nativeArrayBuffer.call(blob);
-
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
-      else reject(new Error("Could not read binary Blob data."));
-    };
-    reader.onerror = () => reject(reader.error || new Error("Could not read binary Blob data."));
-    reader.readAsArrayBuffer(blob);
-  });
 }
 
 /**

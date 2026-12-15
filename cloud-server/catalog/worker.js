@@ -75,20 +75,13 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (r.ready) await queue.enqueueToleratingUniqueViolation(operations, { userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'READY' }, jobId: `job-commit-${job.operationId}` });
       return { verified: true, ready: r.ready };
     },
-    // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible.
+    // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
+    // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
-      // Reserva vencida con todo verificado (subida larga, cliente suspendido o ausente): se readmite una vez —el servidor vuelve a comprobar
-      // la cuota— y se confirma. Nada se reenvía: solo se instala lo ya verificado.
-      const commit = () => operations.commitOperation({ ...h, operationId: job.operationId });
-      const commitReadmitting = () => commit().catch(async (error) => {
-        if (error?.code !== 'RESERVATION_EXPIRED' || typeof operations.readmitReservation !== 'function') throw error;
-        await operations.readmitReservation({ ...h, operationId: job.operationId });
-        return commit();
-      });
       let r;
-      try { r = await commitReadmitting(); } catch (error) {
-        if (error && ['VERSION_CONFLICT', 'RESERVATION_EXPIRED', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(error.code)) throw new WorkerJobError(error.code, error.message, { transient: false });
+      try { r = await operations.commitOperation({ ...h, operationId: job.operationId }); } catch (error) {
+        if (error && ['VERSION_CONFLICT', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(error.code)) throw new WorkerJobError(error.code, error.message, { transient: false });
         throw error;
       }
       if (r.status === 202) throw new WorkerJobError('NOT_READY', 'verification pending', { transient: true, retryAfterMs: 5000 });
@@ -198,7 +191,6 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   }
   // Barrido periódico (sweepEveryMs): importaciones abandonadas sin nada enviado → CANCELED con la plaza liberada (operations.expireAbandonedImports).
   async function sweep() {
-    if (typeof operations.expireAbandonedImports !== 'function') return null;
     lastSweepAt = now();
     const r = await operations.expireAbandonedImports({ limit: o.sweepLimit });
     metrics.abandonedExpired += r.expired;

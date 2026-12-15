@@ -46,7 +46,7 @@ export interface TransferOperationDto {
   reservation: { state: string; expiresAt: string } | null;
   result: { beatId: string; version: string; revision: string } | null;
   lastError: string | null;
-  /** Solo en GET: cancelarla la termina sin efecto en el proveedor (ninguna parte pudo enviarse); se puede descartar. */
+  /** Solo en GET: cancelarla la termina sin efecto en el proveedor (ninguna parte pudo enviarse); el cliente la descarta (discardIfUnsent). */
   discardable?: boolean;
   replay?: boolean;
   created?: boolean;
@@ -213,7 +213,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       op = r.body;
       const t = terminal(op, null); if (t) return t;
     } catch (error) {
-      if (!(error instanceof CatalogApiError) || !["VERSION_CONFLICT", "OPERATION_TRANSITION_INVALID", "RESERVATION_EXPIRED", "RESERVATION_INVALID", "QUOTA_EXCEEDED", "NAME_TAKEN"].includes(error.code)) throw error;
+      if (!(error instanceof CatalogApiError) || !["VERSION_CONFLICT", "OPERATION_TRANSITION_INVALID", "RESERVATION_INVALID", "QUOTA_EXCEEDED", "NAME_TAKEN"].includes(error.code)) throw error;
       const current = await getOperation(operationId, signal);
       return terminal(current, error) ?? { status: current.status === "READY" ? "FAILED" : "RECONCILE", operation: current, error };
     }

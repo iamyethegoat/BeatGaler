@@ -2,7 +2,6 @@ import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { beatFromCatalogDetail } from "./catalogMutations";
-import { ARTWORK_DROPPED } from "./catalogMediaClient";
 
 export const KNOWN_BEATS_MAX = 512;
 type ArtworkUrls = Record<string, string>;
@@ -10,25 +9,17 @@ type ArtworkUpdate = (urls: ArtworkUrls) => ArtworkUrls;
 type CardMedia = Pick<CatalogServices["media"], "loadArtwork" | "invalidate">;
 type CachedBeat = { dto: CatalogBeatDto; url: string | null; failed: boolean; beat: Beat };
 
-/** Mismo contenido (los DTO llegan del servidor como objetos nuevos en cada recarga aunque nada haya cambiado). */
-function sameData(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameData(x, b[i]));
-  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(b)) return false;
-  const ka = Object.keys(a); const ob = b as Record<string, unknown>;
-  return ka.length === Object.keys(ob).length && ka.every((k) => sameData((a as Record<string, unknown>)[k], ob[k]));
-}
-
 const placeholderBeat = (id: string): Beat => beatFromCatalogDetail({ id, version: "", state: "ACTIVE", name: "…", bpm: "", key: "", tags: [], rating: 0, color: null, color2: null, artwork: null, playback: null, hasArtwork: false, hasWav: false, hasStems: false, hasProject: false, fileCount: 0 } as CatalogBeatDto);
 
 
 export function createKnownGalleryCards() {
   const dtoById = new Map<string, CatalogBeatDto>();
   const ordinalById = new Map<string, number>();
-  // El objeto Beat de cada tarjeta se reutiliza mientras su DTO y su portada no cambien: así la tarjeta (memo) no se vuelve a dibujar.
+  // El objeto Beat de cada tarjeta se reutiliza mientras su DTO (el almacén conserva el mismo objeto si no cambió) y su portada sigan iguales:
+  // así la tarjeta (memo) no se vuelve a dibujar.
   const beatCache = new Map<string, CachedBeat>();
-  // Tarjetas montadas ahora: una portada pedida para una tarjeta que ya salió de la pantalla deja de esperar turno.
-  const mounted = new Set<string>();
+  // Señal de cada tarjeta montada: se aborta al desmontarla y su portada deja de esperar turno.
+  const mounts = new Map<string, AbortController>();
   let artworkBatch: Map<string, string> | null = null;
 
   function noteOrdinal(id: string, ordinal: number) { ordinalById.set(id, ordinal); }
@@ -57,18 +48,22 @@ export function createKnownGalleryCards() {
     knownDto: (id: string) => dtoById.get(id),
     ordinalOf: (id: string) => ordinalById.get(id),
     noteOrdinal,
-    onUnmountCard: (id: string) => { ordinalById.delete(id); mounted.delete(id); },
+    onUnmountCard: (id: string) => { ordinalById.delete(id); mounts.get(id)?.abort(); mounts.delete(id); },
     bindArtworkLoader(media: Pick<CardMedia, "loadArtwork">, setArtworkUrls: (update: ArtworkUpdate) => void) {
       return (id: string, ordinal?: number) => {
         if (ordinal !== undefined) noteOrdinal(id, ordinal);
-        mounted.add(id);
         const ref = dtoById.get(id)?.artwork;
-        if (!ref) return;
-        void media.loadArtwork(ref, id, { wanted: () => mounted.has(id) }).then(
-          (url) => applyArtwork(ref.fileId, url, setArtworkUrls),
-          // Descartada porque la tarjeta salió de la pantalla: no es un fallo; al volver se pide otra vez.
-          (error) => { if ((error as { code?: string } | null)?.code !== ARTWORK_DROPPED) applyArtwork(ref.fileId, "", setArtworkUrls); },
-        );
+        // Otra portada para la misma tarjeta (o ninguna): la petición anterior deja de esperar, después de pedir la nueva (si es la misma, sigue).
+        const previous = mounts.get(id); mounts.delete(id);
+        if (ref) {
+          const mount = new AbortController(); mounts.set(id, mount);
+          void media.loadArtwork(ref, id, { signal: mount.signal }).then(
+            (url) => applyArtwork(ref.fileId, url, setArtworkUrls),
+            // Cancelada porque la tarjeta salió de la pantalla: no es un fallo; al volver se pide otra vez.
+            (error) => { if ((error as { name?: string } | null)?.name !== "AbortError") applyArtwork(ref.fileId, "", setArtworkUrls); },
+          );
+        }
+        previous?.abort();
       };
     },
     forgetArtworkOf(id: string, media: Pick<CardMedia, "invalidate">, firstBlockCache: CatalogServices["firstBlockCache"], accountId: string, setArtworkUrls: (update: ArtworkUpdate) => void) {
@@ -100,7 +95,7 @@ export function createKnownGalleryCards() {
         const url = dto.artwork ? artworkUrls[dto.artwork.fileId] ?? getSeededArtwork(dto.id) ?? null : null;
         const failed = url === "";
         const cached = beatCache.get(dto.id);
-        if (cached && cached.url === url && cached.failed === failed && (cached.dto === dto || sameData(cached.dto, dto))) { cached.dto = dto; return cached.beat; }
+        if (cached && cached.dto === dto && cached.url === url && cached.failed === failed) return cached.beat;
         const beat = beatFromCatalogDetail(dto, url || null, failed);
         beatCache.set(dto.id, { dto, url, failed, beat });
         return beat;

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AddBeatModal from "../../components/AddBeatModal";
 import Drawer, { type WebDrawerSave } from "../../components/Drawer";
-import { ClockedPlayer } from "../../components/Player";
+import Player from "../../components/Player";
 import { useAudio } from "../../hooks/useAudio";
 import { openInApp } from "../../app/inAppNavigation";
 import { track } from "../analytics/analytics";
@@ -175,7 +175,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
           playing={audio.state.playingId === opened.id && audio.state.isPlaying} onPlay={play} onDownload={download} />
       )}
       {current && (
-        <ClockedPlayer beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
+        <Player beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
           showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
           onToggle={audio.togglePause} onSeek={audio.seek} onPrev={() => step(-1)} onNext={() => step(1)} onVolumeChange={audio.setVolume}
           onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} canAddBeat onAddBeat={openAdd}

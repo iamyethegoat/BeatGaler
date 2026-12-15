@@ -7,7 +7,7 @@ const ops = require('../../catalog/operations.js');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: 'f71779d556e2a582b69fa65d85bbe4d1a7f9b119c2c1e737e2d7bf0bfea48960' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: 'b30e33e20d5cf3c2ff062a9e8677a17ffc0c00327079bdd89e87b7e23e4514d4' },
     { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '0ee5d1642af0d1488263494d05376ce8a98269f575c53e423a0b1445cce90ac9' },
     { kind: 'REPLACE', metadata: null, version: '2', golden: '978736c8a5d2d2c298ec61f5308966136f49902fda98af201f8d58feccd810e2' },
   ];
@@ -19,7 +19,7 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
       const rows = [
         [/FROM catalog_transfer_operations o/, [operation]],
         [/FROM catalog_operation_parts p/, [{ slot_key: 'MASTER', role: 'MASTER', part_index: 0, dispatch_state: 'VERIFIED', verified_size: '10', chat_id: '-1', provider_message_id: '2' }]],
-        [/SELECT state, expires_at <=/, [{ state: 'HELD', expired: false }]],
+        [/SELECT state FROM catalog_reservations/, [{ state: 'HELD' }]],
         [/active_count::int AS a/, [{ a: 0, t: 0, p: 0, n: 1 }]],
         [/min\(manual_rank\)/, [{ r: '1000' }]],
         [/SELECT state, version::text/, [{ state: 'ACTIVE', version: '1' }]],

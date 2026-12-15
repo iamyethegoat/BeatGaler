@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import ReactDOM from "react-dom";
 import type { Beat } from "../types";
 import { Artwork } from "./ui";
@@ -19,7 +19,7 @@ import speaker3FillPng from "../assets/player-icons/speaker.3.fill.png";
 import { playerMetaLabel, playerToggleTitle } from "../features/components/componentLogic";
 import { Menu, type MenuItem } from "../design-system/components";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
-import { useAudioClock, type AudioClock } from "../hooks/useAudio";
+import type { AudioClock } from "../hooks/useAudio";
 
 import "../design-system/tokens.css";
 import "../design-system/system.css";
@@ -31,8 +31,9 @@ import "./player.css";
 interface Props {
   beat: Beat;
   playing: boolean;
-  progress: number;
-  duration: number;
+  /** Fixed position (0–1). With `clock` instead, the seek bar follows the audio engine and only it re-renders while the song advances. */
+  progress?: number;
+  clock?: AudioClock;
   volume: number;
   queue: Beat[];
   currentIndex: number;
@@ -149,11 +150,99 @@ function VolumeIcon({ volume }: { volume: number }) {
   );
 }
 
+const NO_CLOCK = () => () => {};
+
+/** The seek bar: the only part of the playbar that follows the song (~4 times a second) and the pointer while dragging. */
+function PlaybarSeek({ barRef, clock, progress = 0, onSeek }: {
+  barRef: React.MutableRefObject<HTMLDivElement | null>; clock?: AudioClock; progress?: number; onSeek: (ratio: number) => void;
+}) {
+  const position = useSyncExternalStore(clock?.subscribe ?? NO_CLOCK, () => clock?.get().progress ?? progress);
+  const [isDraggingProgress, setIsDraggingProgress] = useState(false);
+  const [dragProgress, setDragProgress] = useState(0);
+  const activePointerIdRef = useRef<number | null>(null);
+  const stopProgressDragRef = useRef<(() => void) | null>(null);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+
+  const computeSeekRatio = (clientX: number) => {
+    const rect = barRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return null;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+
+  useEffect(() => {
+    return () => stopProgressDragRef.current?.();
+  }, []);
+
+  const startProgressDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerIdRef.current !== null || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const ratio = computeSeekRatio(e.clientX);
+    if (ratio === null) return;
+    const bar = e.currentTarget;
+    const pointerId = e.pointerId;
+    activePointerIdRef.current = pointerId;
+    setDragProgress(ratio);
+    setIsDraggingProgress(true);
+    onSeekRef.current(ratio);
+
+    const stop = () => {
+      if (activePointerIdRef.current !== pointerId) return;
+      activePointerIdRef.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
+      bar.removeEventListener("lostpointercapture", cancel);
+      if (bar.hasPointerCapture?.(pointerId)) bar.releasePointerCapture(pointerId);
+      stopProgressDragRef.current = null;
+      setIsDraggingProgress(false);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      if (event.pointerType === "mouse" && event.buttons === 0) { stop(); return; }
+      const next = computeSeekRatio(event.clientX);
+      if (next === null) return;
+      setDragProgress(next);
+      onSeekRef.current(next);
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      const next = computeSeekRatio(event.clientX);
+      if (next !== null) onSeekRef.current(next);
+      stop();
+    };
+    const cancel = () => stop();
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
+    bar.addEventListener("lostpointercapture", cancel);
+    stopProgressDragRef.current = stop;
+    bar.setPointerCapture?.(pointerId);
+  };
+
+  const shownProgress = `${Math.max(0, Math.min(1, isDraggingProgress ? dragProgress : position)) * 100}%`;
+  return (
+    <div
+      ref={barRef}
+      data-testid="player-scrubber"
+      className="bg-playbar-seek"
+      data-dragging={isDraggingProgress ? "" : undefined}
+      onPointerDown={startProgressDrag}
+    >
+      <div>
+        <div style={{ width: shownProgress }} />
+        <i style={{ left: shownProgress }} />
+      </div>
+    </div>
+  );
+}
+
 export default function Player({
   beat,
   playing,
   progress,
-  duration,
+  clock,
   volume,
   queue,
   currentIndex,
@@ -186,12 +275,6 @@ export default function Player({
   const [showEmptyQueueHint, setShowEmptyQueueHint] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrubberRef = useRef<HTMLDivElement | null>(null);
-  const [isDraggingProgress, setIsDraggingProgress] = useState(false);
-  const [dragProgress, setDragProgress] = useState(0);
-  const activePointerIdRef = useRef<number | null>(null);
-  const stopProgressDragRef = useRef<(() => void) | null>(null);
-  const onSeekRef = useRef(onSeek);
-  onSeekRef.current = onSeek;
   const queueButtonRef = useRef<HTMLButtonElement | null>(null);
   const queuePopoverRef = useRef<HTMLDivElement | null>(null);
   const volumeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -282,67 +365,9 @@ export default function Player({
     return () => window.clearTimeout(timer);
   }, [showEmptyQueueHint]);
 
-  const computeSeekRatio = (clientX: number) => {
-    const rect = scrubberRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0) return null;
-    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  };
-
-  useEffect(() => {
-    return () => stopProgressDragRef.current?.();
-  }, []);
-
-  const startProgressDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== null || (e.pointerType === "mouse" && e.button !== 0)) return;
-    const ratio = computeSeekRatio(e.clientX);
-    if (ratio === null) return;
-    const bar = e.currentTarget;
-    const pointerId = e.pointerId;
-    activePointerIdRef.current = pointerId;
-    setDragProgress(ratio);
-    setIsDraggingProgress(true);
-    onSeekRef.current(ratio);
-
-    const stop = () => {
-      if (activePointerIdRef.current !== pointerId) return;
-      activePointerIdRef.current = null;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("blur", cancel);
-      bar.removeEventListener("lostpointercapture", cancel);
-      if (bar.hasPointerCapture?.(pointerId)) bar.releasePointerCapture(pointerId);
-      stopProgressDragRef.current = null;
-      setIsDraggingProgress(false);
-    };
-    const move = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      if (event.pointerType === "mouse" && event.buttons === 0) { stop(); return; }
-      const next = computeSeekRatio(event.clientX);
-      if (next === null) return;
-      setDragProgress(next);
-      onSeekRef.current(next);
-    };
-    const up = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const next = computeSeekRatio(event.clientX);
-      if (next !== null) onSeekRef.current(next);
-      stop();
-    };
-    const cancel = () => stop();
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("blur", cancel);
-    bar.addEventListener("lostpointercapture", cancel);
-    stopProgressDragRef.current = stop;
-    bar.setPointerCapture?.(pointerId);
-  };
-
   // Exactly two layouts: wide / narrow. No changes to controls, typography,
   // padding or volume geometry as the window gets smaller.
   const isNarrow = narrowSeekLayout;
-  const shownProgress = `${Math.max(0, Math.min(1, isDraggingProgress ? dragProgress : progress)) * 100}%`;
   const queueOpen = showQueue && canShowQueue;
 
   return (
@@ -402,19 +427,7 @@ export default function Player({
               <Symbol src={ellipsisPng} size={18} />
             </button>
           </div>
-          {/* Scrubber bar */}
-          <div
-            ref={scrubberRef}
-            data-testid="player-scrubber"
-            className="bg-playbar-seek"
-            data-dragging={isDraggingProgress ? "" : undefined}
-            onPointerDown={startProgressDrag}
-          >
-            <div>
-              <div style={{ width: shownProgress }} />
-              <i style={{ left: shownProgress }} />
-            </div>
-          </div>
+          <PlaybarSeek barRef={scrubberRef} clock={clock} progress={progress} onSeek={onSeek} />
         </div>
       </div>
 
@@ -505,10 +518,4 @@ export default function Player({
     </div>
     </div>
   );
-}
-
-/** The playbar fed by the audio engine's clock: only it re-renders while the song advances (~4 times a second), not the page around it. */
-export function ClockedPlayer({ clock, ...props }: Omit<Props, "progress" | "duration"> & { clock: AudioClock }) {
-  const { progress, duration } = useAudioClock(clock);
-  return <Player {...props} progress={progress} duration={duration} />;
 }

@@ -114,9 +114,11 @@ describe("catalogFirstBlockCache", () => {
 
   it("acota copias por cuenta y la invalidación conserva solo la identidad vigente", async () => {
     const api = createCatalogFakeApi({ n: 5, tenant: "u1" }); const page = await firstPage(api); const mem = memoryFirstBlockBackend(); let t = 0;
-    const cache = createFirstBlockCache({ backend: mem, now: () => ++t });
+    let blockReads = 0; const cache = createFirstBlockCache({ backend: { ...mem, all: () => { blockReads++; return mem.all(); }, get: (k) => { blockReads++; return mem.get(k); } }, now: () => ++t });
     for (let i = 0; i < FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT + 3; i++) await cache.write(ID, filtersKey({ ...DEFAULT_FILTERS, q: `q${i}` }, "rating"), page);
     expect(mem.map.size).toBe(FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT);
+    expect([...mem.map.keys()].sort()).toEqual(Array.from({ length: FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT }, (_, i) => entryKey(ID, filtersKey({ ...DEFAULT_FILTERS, q: `q${i + 3}` }, "rating"))).sort()); // las más recientes
+    expect(blockReads).toBe(0); // podar con la cuenta llena no lee los bloques (solo claves y fechas)
     await cache.write({ ...ID, epoch: "0" }, DEFAULT_KEY, page); await cache.write({ ...ID, accountId: "u2" }, DEFAULT_KEY, page);
     expect(await cache.invalidateAccount("u1", ID)).toBeGreaterThan(0);
     const left = [...mem.map.values()] as FirstBlockIdentity[];
@@ -153,17 +155,20 @@ describe("store: siembra provisional y revalidación", () => {
     expect(store.seedFirst(seedOf(page))).toBe(false); // solo una vez, con el store vacío
     await store.revalidate();
     const r = store.getSnapshot(); expect(r.provisional).toBe(false); expect(r.blocks[0].items.map((i) => i.id)).toEqual(page.items.map((i) => i.id));
+    expect(r.blocks[0].items.every((it, k) => it === s.blocks[0].items[k])).toBe(true); // mismo contenido → mismos objetos: las tarjetas no se redibujan
     expect(r.metrics.staleRecoveries).toBe(0); expect(seen).toEqual(["true:240"]);
   });
 
   it("datos obsoletos: la revisión cambió → el bloque se sustituye por el de PostgreSQL sin aviso STALE ni bloque vacío intermedio", async () => {
     const api = createCatalogFakeApi({ n: 300, tenant: "u1" }); const page = await firstPage(api);
     api.fake.beats[0].name = "Renombrado"; api.fake.beats[0].rating = 99; api.fake.bumpRevision();
-    const store = createCatalogQueryStore({ api, accountId: "u1" }); store.seedFirst(seedOf(page));
+    const store = createCatalogQueryStore({ api, accountId: "u1" }); store.seedFirst(seedOf(page)); const seeded = store.getSnapshot().blocks[0].items;
     const statuses: Array<[boolean, number]> = []; store.subscribe(() => { const x = store.getSnapshot(); statuses.push([x.provisional, x.blocks.length]); });
     await store.revalidate();
     const r = store.getSnapshot(); expect(r.provisional).toBe(false); expect(r.revision).not.toBe(page.revision); expect(r.staleReset).toBe(false); expect(r.metrics.staleRecoveries).toBe(0);
     expect(r.blocks[0].items[0]).toMatchObject({ id: "g0", name: "Renombrado" });
+    const g0 = seeded.find((it) => it.id === "g0")!; expect(r.blocks[0].items.includes(g0)).toBe(false); // el que cambió llega como objeto nuevo
+    const same = r.blocks[0].items.filter((it) => it.id !== "g0"); expect(same.every((it) => seeded.includes(it))).toBe(true); // el resto conserva el suyo
     expect(statuses.every(([, n]) => n > 0)).toBe(true); // nunca se vació la Gallery
   });
 

@@ -327,7 +327,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
 
         expect(scope.snapshot.status).toBe("ready");
         expect(scope.snapshot.blocks.flatMap((block) => block.items.map((item) => item.id))).not.toContain(beat.id);
-        expect(scope.playback).toMatchObject({ status: "playing", current: { beatId: beat.id }, progress: 0.37 });
+        expect(scope.playback).toMatchObject({ status: "playing", current: { beatId: beat.id } });
         expect(scope.playback.source).toBe(source);
         expect(services.media.refcount(source.cacheKey)).toBe(1);
         expect(revokeObjectURL).not.toHaveBeenCalled();

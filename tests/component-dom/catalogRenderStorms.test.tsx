@@ -1,34 +1,31 @@
 // @vitest-environment jsdom
-// Ola 0 — Rendimiento de la Gallery: el avance de la canción (timeupdate, ~4 por segundo) y un desplazamiento que no cambia las filas
-// visibles no vuelven a dibujar las BeatCards; la barra de progreso de la Playbar sí avanza. Se cuentan los renders reales de la tarjeta
-// (su portada `Artwork gallery`) sobre el Shell y los servicios reales con los dobles del catálogo. Etiqueta: FAKES.
+// Ola 0 — Rendimiento de la Gallery: mientras suena un beat, su avance (timeupdate, ~4 por segundo) no vuelve a dibujar la página (Shell),
+// las BeatCards ni el cuerpo de la Playbar: solo su barra de progreso, que sí avanza. Un desplazamiento que no cambia las filas visibles
+// tampoco redibuja las tarjetas. Se cuentan renders reales: el Shell (su hook de scope), la portada de cada tarjeta (`Artwork gallery`) y la
+// de la Playbar (`Artwork` de 48 px), sobre el Shell y los servicios reales con los dobles del catálogo. Etiqueta: FAKES.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const renders = vi.hoisted(() => ({ gallery: 0 }));
+const renders = vi.hoisted(() => ({ shell: 0, gallery: 0, playbar: 0 }));
 vi.mock("../../src/components/ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/components/ui")>()),
-  Artwork: (props: { gallery?: boolean }) => { if (props.gallery) renders.gallery++; return null; },
+  Artwork: (props: { gallery?: boolean; size?: number }) => { if (props.gallery) renders.gallery++; else if (props.size === 48) renders.playbar++; return null; },
 }));
+vi.mock("../../src/features/library/catalog/useCatalogGalleryScope", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/features/library/catalog/useCatalogGalleryScope")>();
+  return { ...real, useCatalogGalleryScope: (...args: Parameters<typeof real.useCatalogGalleryScope>) => { renders.shell++; return real.useCatalogGalleryScope(...args); } };
+});
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
-import { ClockedPlayer } from "../../src/components/Player";
+import Player from "../../src/components/Player";
 import { useAudio } from "../../src/hooks/useAudio";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
+import { FakeAudio } from "../helpers/fakeAudio";
 import type { Beat } from "../../src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Elemento de audio mínimo: el motor real (useAudio) le añade sus oyentes; la prueba emite `timeupdate`. */
-class FakeAudio extends EventTarget {
-  static last: FakeAudio | null = null;
-  src = ""; currentSrc = ""; currentTime = 0; duration = Number.NaN; paused = true; volume = 1; muted = false; loop = false; readyState = 0; error = null;
-  constructor() { super(); FakeAudio.last = this; }
-  play() { this.paused = false; return Promise.resolve(); }
-  pause() { this.paused = true; }
-  load() {}
-  removeAttribute() {}
-}
+const fillOf = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-testid='player-scrubber'] > div > div")?.style.width;
 async function tick(audio: FakeAudio, currentTime: number, duration = 100) {
   audio.currentTime = currentTime; audio.duration = duration;
   await act(async () => { audio.dispatchEvent(new Event("timeupdate")); });
@@ -37,8 +34,11 @@ async function tick(audio: FakeAudio, currentTime: number, duration = 100) {
 let h: EditHarness | null = null;
 beforeEach(() => {
   vi.useFakeTimers();
-  renders.gallery = 0; FakeAudio.last = null;
+  renders.shell = 0; renders.gallery = 0; renders.playbar = 0; FakeAudio.instances = [];
   vi.stubGlobal("Audio", FakeAudio);
+  let blobs = 0; // jsdom no crea URLs de blob: el cliente de medios las necesita para la fuente del beat
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => `blob:fake-${++blobs}` });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -46,18 +46,23 @@ beforeEach(() => {
 afterEach(async () => { await h?.teardown(); h = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Gallery sin tormentas de render", () => {
-  it("el avance de la canción no vuelve a dibujar ninguna BeatCard", async () => {
+  it("mientras suena un beat, su avance no vuelve a dibujar la página, las BeatCards ni la Playbar: solo la barra de progreso", async () => {
     h = await mountEditHarness({ n: 12 }, (props) => <CatalogAppShell {...props} />);
     await h.flush();
     const cards = h.host.querySelectorAll("[data-catalog-ordinal]").length;
     expect(cards).toBeGreaterThan(0);
     expect(renders.gallery).toBeGreaterThanOrEqual(cards);
-    const audio = FakeAudio.last!;
-    expect(audio).toBeTruthy();
+    const dto = h.services.store.getSnapshot().blocks[0].items[0];
+    await act(async () => { await h!.services.playback.play({ beatId: dto.id, version: dto.version, fileId: dto.playback?.fileId ?? null }); });
+    await h.flush();
+    const audio = FakeAudio.instances.at(-1)!;
+    expect(audio.src).toBe(h.services.playback.getSnapshot().source?.url);
+    expect(fillOf(h.host)).toBe("0%"); // la Playbar está montada
 
-    const before = renders.gallery;
-    for (let s = 1; s <= 8; s++) await tick(audio, s * 0.25); // dos segundos de reproducción
-    expect(renders.gallery - before).toBe(0);
+    const before = { ...renders };
+    for (let s = 1; s <= 8; s++) await tick(audio, s * 10); // cada tic avanza un 10 %
+    expect(fillOf(h.host)).toBe("80%");
+    expect(renders).toEqual(before);
   });
 
   it("un desplazamiento que no cambia las filas visibles no vuelve a dibujar las tarjetas", async () => {
@@ -85,13 +90,13 @@ describe("Playbar con el reloj del motor", () => {
   const beat = { id: "b1", name: "Beat", bpm: "120", key: "cm", tags: [], rating: 0, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
 
-  it("la barra de progreso sigue la posición; el resto de la página no se vuelve a dibujar", async () => {
+  it("solo la barra de progreso sigue la posición; ni la Playbar ni la página se vuelven a dibujar", async () => {
     let pageRenders = 0;
     function Page() {
       const audio = useAudio();
       pageRenders++;
       return (
-        <ClockedPlayer beat={beat} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
+        <Player beat={beat} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
           showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off" onToggle={noop} onSeek={noop} onPrev={noop} onNext={noop}
           onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} canAddBeat={false} onAddBeat={noop}
           onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} />
@@ -101,15 +106,14 @@ describe("Playbar con el reloj del motor", () => {
     const root = createRoot(host);
     try {
       await act(async () => { root.render(<Page />); });
-      const fill = () => host.querySelector<HTMLElement>("[data-testid='player-scrubber'] > div > div")!.style.width;
-      expect(fill()).toBe("0%");
-      const audio = FakeAudio.last!;
-      const settled = pageRenders;
+      expect(fillOf(host)).toBe("0%");
+      const audio = FakeAudio.instances.at(-1)!;
+      const settled = { page: pageRenders, playbar: renders.playbar };
       await tick(audio, 20);
-      expect(fill()).toBe("20%");
+      expect(fillOf(host)).toBe("20%");
       await tick(audio, 50);
-      expect(fill()).toBe("50%");
-      expect(pageRenders).toBe(settled);
+      expect(fillOf(host)).toBe("50%");
+      expect({ page: pageRenders, playbar: renders.playbar }).toEqual(settled); // ni la página ni el cuerpo de la Playbar
     } finally {
       await act(async () => { root.unmount(); });
       host.remove();

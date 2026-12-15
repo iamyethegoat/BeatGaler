@@ -440,7 +440,7 @@
       "response": "202 operation (faltan verificaciones: pending[]) | 200 COMMITTED (beat nuevo o versión nueva, objetos PRESENT, ubicaciones KNOWN, slots, contadores, reserva CONSUMED, evento) | replay 200",
       "errors": [
         "409 VERSION_CONFLICT (operación → CONFLICT, objetos nuevos sin vincular)",
-        "409 RESERVATION_EXPIRED / RESERVATION_INVALID",
+        "409 RESERVATION_INVALID (reserva no HELD; una vencida no bloquea: la cuota se re-comprueba)",
         "409 QUOTA_EXCEEDED (downgrade)",
         "409 CATALOG_EPOCH_STALE"
       ]
@@ -460,7 +460,7 @@
       "path": "/operations/:id",
       "status": "delivered",
       "task": "T07 (op-…) + T09 (top-…)",
-      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress + discardable (cancelar ahora la termina CANCELED sin efecto en el proveedor)",
+      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress + discardable (true solo en PREPARED/TRANSFERRING/RECONCILE sin nada enviado: cancelar ahora la termina CANCELED sin efecto en el proveedor)",
       "query": {
         "detailsAfter": "cursor \"batchSeq:beatId\""
       }
@@ -601,18 +601,8 @@
       "task": "T09",
       "response": "operation (reserva +15 min, tope 24 h)",
       "errors": [
-        "409 RESERVATION_EXPIRED {readmit:true}",
+        "409 RESERVATION_EXPIRED",
         "409 RESERVATION_INVALID"
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/operations/:id/reservation/readmit",
-      "status": "delivered",
-      "task": "T09",
-      "response": "operation (nueva reserva tras vencimiento, re-comprobando cuota)",
-      "errors": [
-        "409 QUOTA_EXCEEDED"
       ]
     },
     {

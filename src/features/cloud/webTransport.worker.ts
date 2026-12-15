@@ -8,8 +8,10 @@ import { playTrace, playTraceSpan } from "../playback/playTrace";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
 import { DirectSendError, runDirectSend, type DirectSendDeps, type ResumableUploadState } from "../library/catalog/catalogDirectCore";
 import { Sha256 } from "../library/catalog/catalogSha256";
-import { prepareWebTempAuth, type PreparedWebTempAuth, type TempAuthBinding } from "./webTempAuth";
+import { sha256Digest } from "../library/catalog/catalogDigest";
+import { prepareWebTempAuth, type PreparedWebTempAuth, type TempAuthBinding, type TempAuthLongJson, type TempAuthSessionState } from "./webTempAuth";
 import {
+  createWakeup,
   type WebTransportCatalogReadInput,
   type WebTransportCatalogReadResult,
   type WebTransportTempAuthBound,
@@ -41,16 +43,7 @@ type WorkerScope = {
   onmessage: ((event: MessageEvent<WebTransportWorkerCommand>) => void) | null;
   postMessage(message: WebTransportWorkerResponse, transfer?: Transferable[]): void;
 };
-type BoundTempLongJson = { low: number; high: number; unsigned: boolean };
-type BoundTempSessionState = {
-  seqNo: number;
-  lastMessageId: BoundTempLongJson;
-  timeOffset: number;
-  serverSalt: BoundTempLongJson;
-  queuedAcks: BoundTempLongJson[];
-  bindMsgId: BoundTempLongJson;
-  lastSessionCreatedUid: BoundTempLongJson;
-};
+type InitializeCommand = Extract<WebTransportWorkerCommand, { op: "initialize" }>;
 type BoundTempSession = {
   initConnectionCalled: boolean;
   _sessionId?: any;
@@ -140,19 +133,19 @@ type PrefetchBatchControl = {
   pendingWarm: BatchPrefetchState[];
   maxConcurrency: number;
 };
-type DataLanePriority = "foreground" | "warm";
+/**
+ * "background": lecturas de fondo del catálogo (portadas, prefijos); van detrás del primer plano y nunca ocupan más de
+ * `carriles − AUDIO_RESERVED_DATA_LANES` a la vez. "warm" (precarga de prefijos de reproducción) puede usar todos los carriles.
+ */
+type DataLanePriority = "foreground" | "warm" | "background";
 /** `granted`: el carril ya se contó al despertar (entrega directa); false = se despierta sin carril (sesión cerrada). */
-type DataLaneWaiter = { resolve(granted: boolean): void; priority: DataLanePriority; messageId: number | null; capped?: boolean };
+type DataLaneWaiter = { resolve(granted: boolean): void; priority: DataLanePriority; messageId: number | null };
 type PlaybackSchedulerState = "IDLE" | "PLAY_CRITICAL" | "PLAY_STABLE";
 
 const scope = globalThis as unknown as WorkerScope;
 let stage1TraceContext: { correlation_id: string; account_label: string; task2_passive_ping_trace?: boolean } | null = null;
-let detachMtprotoDiagnostics: (() => void) | null = null;
-let detachMtprotoSessionDiagnostics: (() => void) | null = null;
-let detachMtprotoPassivePingDiagnostics: (() => void) | null = null;
-let detachMtprotoPingSocketRecovery: (() => void) | null = null;
-let detachMtprotoPassiveIngressDiagnostics: (() => void) | null = null;
-let playbackGetFileTrace: ReturnType<typeof installPlaybackGetFileTrace> | null = null;
+// Ganchos de diagnóstico del cliente vigente (los del cliente que se prepara al lado viven en su StagedClient).
+let activeDiagnostics: ClientDiagnostics | null = null;
 // Diagnostic identities deliberately live only in the Worker. They do not
 // affect a Direct lease, temporary authorization, retry policy, or reconnect.
 const workerInstanceId = typeof crypto.randomUUID === "function"
@@ -1400,14 +1393,13 @@ type StagedClient = {
 let stagedClient: StagedClient | null = null;
 const retiringClients = new Set<TelegramClient>();
 const RETIRED_CLIENT_GRACE_MS = 20_000;
-// Desde el vínculo de una clave nueva hasta que su cliente toma el relevo. Acotado: nadie espera más que esto.
+// Desde el vínculo de una clave nueva hasta que su cliente toma el relevo. Acotado: nadie espera más que esto (cada espera vence con la ventana).
 const REPLACEMENT_WINDOW_MS = 30_000;
 let replacementPendingUntil = 0;
-let replacementTimer: ReturnType<typeof setTimeout> | null = null;
-const replacementWaiters = new Set<() => void>();
+const replacementDone = createWakeup();
 // Envíos (efecto: crean un mensaje) en curso. El vínculo de una clave nueva espera a que terminen: nunca corta un envío a medias (C7.8).
 let effectsInFlight = 0;
-const effectsDrainedWaiters = new Set<() => void>();
+const effectsDrained = createWakeup();
 
 function replacementPending(): boolean {
   return replacementPendingUntil > Date.now();
@@ -1415,25 +1407,16 @@ function replacementPending(): boolean {
 
 function beginReplacement(): void {
   replacementPendingUntil = Date.now() + REPLACEMENT_WINDOW_MS;
-  if (replacementTimer) clearTimeout(replacementTimer);
-  replacementTimer = setTimeout(endReplacement, REPLACEMENT_WINDOW_MS);
 }
 
 function endReplacement(): void {
   replacementPendingUntil = 0;
-  if (replacementTimer) clearTimeout(replacementTimer);
-  replacementTimer = null;
-  for (const wake of Array.from(replacementWaiters)) wake();
+  replacementDone.wakeAll();
 }
 
 /** Espera (acotada) a que termine una sustitución de cliente en curso; sin sustitución, vuelve en el acto. */
 function waitForReplacement(maxMs = REPLACEMENT_WINDOW_MS): Promise<void> {
-  if (!replacementPending()) return Promise.resolve();
-  return new Promise<void>(resolve => {
-    const done = () => { clearTimeout(timer); replacementWaiters.delete(done); resolve(); };
-    const timer = setTimeout(done, Math.max(0, Math.min(maxMs, replacementPendingUntil - Date.now())));
-    replacementWaiters.add(done);
-  });
+  return replacementPending() ? replacementDone.wait(Math.min(maxMs, replacementPendingUntil - Date.now())) : Promise.resolve();
 }
 
 async function runEffect<T>(operation: () => Promise<T>): Promise<T> {
@@ -1442,18 +1425,8 @@ async function runEffect<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } finally {
-    effectsInFlight -= 1;
-    if (effectsInFlight === 0) for (const wake of Array.from(effectsDrainedWaiters)) wake();
+    if (--effectsInFlight === 0) effectsDrained.wakeAll();
   }
-}
-
-function waitForEffectsDrained(maxMs: number): Promise<void> {
-  if (effectsInFlight === 0) return Promise.resolve();
-  return new Promise<void>(resolve => {
-    const done = () => { clearTimeout(timer); effectsDrainedWaiters.delete(done); resolve(); };
-    const timer = setTimeout(done, maxMs);
-    effectsDrainedWaiters.add(done);
-  });
 }
 
 /**
@@ -1466,7 +1439,8 @@ async function clientAfterReplacement(previous: TelegramClient, maxMs: number): 
   return client && client !== previous && vaultVerified ? client : null;
 }
 
-function detachClientDiagnostics(diagnostics: ClientDiagnostics): void {
+function detachClientDiagnostics(diagnostics?: ClientDiagnostics | null): void {
+  if (!diagnostics) return;
   diagnostics.getFileTrace?.detach();
   diagnostics.pingSocketRecovery?.();
   diagnostics.passiveIngress?.();
@@ -1475,28 +1449,15 @@ function detachClientDiagnostics(diagnostics: ClientDiagnostics): void {
   diagnostics.connection();
 }
 
-function installActiveClientDiagnostics(diagnostics: ClientDiagnostics): void {
-  detachMtprotoDiagnostics = diagnostics.connection;
-  detachMtprotoSessionDiagnostics = diagnostics.session;
-  detachMtprotoPassivePingDiagnostics = diagnostics.passivePing;
-  detachMtprotoPingSocketRecovery = diagnostics.pingSocketRecovery;
-  detachMtprotoPassiveIngressDiagnostics = diagnostics.passiveIngress;
-  playbackGetFileTrace = diagnostics.getFileTrace;
+/** Cliente que se verifica: durante una renovación sin cortes, el nuevo (el vigente ya lo estaba); si no, el vigente. */
+function verificationTarget(): { staged: StagedClient | null; active: TelegramClient } {
+  const staged = stagedClient;
+  return { staged, active: staged ? staged.client : requireConnected() };
 }
 
-function detachActiveClientDiagnostics(): void {
-  playbackGetFileTrace?.detach();
-  playbackGetFileTrace = null;
-  detachMtprotoPingSocketRecovery?.();
-  detachMtprotoPingSocketRecovery = null;
-  detachMtprotoPassiveIngressDiagnostics?.();
-  detachMtprotoPassiveIngressDiagnostics = null;
-  detachMtprotoPassivePingDiagnostics?.();
-  detachMtprotoPassivePingDiagnostics = null;
-  detachMtprotoSessionDiagnostics?.();
-  detachMtprotoSessionDiagnostics = null;
-  detachMtprotoDiagnostics?.();
-  detachMtprotoDiagnostics = null;
+/** Una verificación fallida del cliente nuevo abandona el relevo: nadie lo espera más (sigue el vigente; la página decide si reabre). */
+function abandonStaged(staged: StagedClient | null): void {
+  if (staged && stagedClient === staged) endReplacement();
 }
 
 /** El cliente nuevo toma el relevo cuando su identidad y el vault están verificados. Lecturas, cachés y carriles siguen intactos. */
@@ -1504,8 +1465,8 @@ function promoteStagedClient(staged: StagedClient): void {
   if (stagedClient !== staged || !staged.identityOk || !staged.readyOk) return;
   stagedClient = null;
   const previous = client;
-  detachActiveClientDiagnostics();
-  installActiveClientDiagnostics(staged.diagnostics);
+  detachClientDiagnostics(activeDiagnostics);
+  activeDiagnostics = staged.diagnostics;
   client = staged.client;
   activeClientInstanceId = staged.instanceId;
   activePrimaryDcId = staged.primaryDcId;
@@ -1553,7 +1514,7 @@ async function tempAuthBind(handle: string, binding: TempAuthBinding): Promise<W
   const replacing = Boolean(client);
   if (replacing) {
     beginReplacement();
-    await waitForEffectsDrained(REPLACEMENT_WINDOW_MS);
+    if (effectsInFlight > 0) await effectsDrained.wait(REPLACEMENT_WINDOW_MS);
   }
   try {
     const bound = await entry.auth.bind(binding);
@@ -1590,8 +1551,8 @@ const MAX_CONFIGURABLE_DATA_LANES = 16;
 const STARTUP_MEDIA_BATCH_RETRY_DELAY_MS = 70;
 
 let activeDataLanes = 0;
-// Lecturas de fondo del catálogo (portadas, prefijos): nunca ocupan los últimos carriles, que quedan para el audio que se va a oír.
-let activeCappedDataLanes = 0;
+// Carriles ocupados por lecturas "background": nunca más de `carriles − AUDIO_RESERVED_DATA_LANES`; el resto queda para el audio.
+let activeBackgroundLanes = 0;
 const AUDIO_RESERVED_DATA_LANES = 2;
 let dataLaneLimit = WEB_PLAYBACK_DATA_LANES;
 const foregroundLaneWaiters: DataLaneWaiter[] = [];
@@ -1601,18 +1562,15 @@ let playbackSchedulerState: PlaybackSchedulerState = "IDLE";
 let playbackMessageId: number | null = null;
 let playbackIntentId: number | null = null;
 let schedulerEpoch = 0;
-const schedulerWaiters = new Set<() => void>();
+const schedulerChanged = createWakeup();
 
 function notifyScheduler(): void {
   schedulerEpoch += 1;
-  const waiters = Array.from(schedulerWaiters);
-  schedulerWaiters.clear();
-  for (const resolve of waiters) resolve();
+  schedulerChanged.wakeAll();
 }
 
 function waitForSchedulerChange(epoch: number): Promise<void> {
-  if (epoch !== schedulerEpoch) return Promise.resolve();
-  return new Promise(resolve => schedulerWaiters.add(resolve));
+  return epoch !== schedulerEpoch ? Promise.resolve() : schedulerChanged.wait();
 }
 
 function configureDataLaneLimit(value: unknown): number {
@@ -1621,26 +1579,23 @@ function configureDataLaneLimit(value: unknown): number {
   return next;
 }
 
-function cappedDataLaneLimit(): number {
-  return Math.max(1, dataLaneLimit - AUDIO_RESERVED_DATA_LANES);
+function dataLaneAvailable(priority: DataLanePriority): boolean {
+  return activeDataLanes < dataLaneLimit &&
+    (priority !== "background" || activeBackgroundLanes < Math.max(1, dataLaneLimit - AUDIO_RESERVED_DATA_LANES));
 }
 
-function dataLaneAvailable(capped: boolean): boolean {
-  return activeDataLanes < dataLaneLimit && (!capped || activeCappedDataLanes < cappedDataLaneLimit());
-}
-
-function takeDataLane(capped: boolean): void {
+function takeDataLane(priority: DataLanePriority): void {
   activeDataLanes += 1;
-  if (capped) activeCappedDataLanes += 1;
+  if (priority === "background") activeBackgroundLanes += 1;
 }
 
 // Despierta al primer waiter que cabe (primero el primer plano), contándole ya el carril: nadie se cuela entre el aviso y su reanudación.
 function wakeNextDataLane(): void {
   for (const queue of [foregroundLaneWaiters, warmLaneWaiters]) {
-    const index = queue.findIndex(waiter => dataLaneAvailable(waiter.capped === true));
+    const index = queue.findIndex(waiter => dataLaneAvailable(waiter.priority));
     if (index < 0) continue;
     const [next] = queue.splice(index, 1);
-    takeDataLane(next.capped === true);
+    takeDataLane(next.priority);
     next.resolve(true);
     return;
   }
@@ -1677,26 +1632,20 @@ function focusedBatchTraceFields(messageIds: readonly number[]): Record<string, 
   return { focused_message_id: focused ? playbackMessageId : null, focused_intent_id: focused ? playbackIntentId : null };
 }
 
-/** `capped`: lectura de fondo que no puede ocupar los carriles reservados al audio (ver AUDIO_RESERVED_DATA_LANES). */
-async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePriority = "foreground", trace?: PlaybackFetchTrace, capped = false): Promise<T> {
+async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePriority = "foreground", trace?: PlaybackFetchTrace): Promise<T> {
   const started = performance.now();
   const generation = playbackResourceGeneration;
   let granted = false;
-  if (!dataLaneAvailable(capped)) {
+  if (!dataLaneAvailable(priority)) {
     if (trace) playTrace("WORKER_DATA_LANE_WAIT_BEGIN", { ...playbackTraceFields(trace), priority, active_lanes: activeDataLanes, lane_limit: dataLaneLimit });
     granted = await new Promise<boolean>(resolve => {
-      (priority === "foreground" ? foregroundLaneWaiters : warmLaneWaiters).push({
-        resolve,
-        priority,
-        messageId: trace?.messageId ?? null,
-        capped,
-      });
+      (priority === "foreground" ? foregroundLaneWaiters : warmLaneWaiters).push({ resolve, priority, messageId: trace?.messageId ?? null });
     });
   }
   if (generation !== playbackResourceGeneration) {
     throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud playback session changed.");
   }
-  if (!granted) takeDataLane(capped);
+  if (!granted) takeDataLane(priority);
   const acquiredAt = performance.now();
   if (trace) playTrace("WORKER_DATA_LANE_ACQUIRED", { ...playbackTraceFields(trace), priority, wait_ms: Math.round((performance.now() - started) * 10) / 10, active_lanes: activeDataLanes, lane_limit: dataLaneLimit });
   try {
@@ -1704,7 +1653,7 @@ async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePr
   } finally {
     if (generation === playbackResourceGeneration) {
       activeDataLanes = Math.max(0, activeDataLanes - 1);
-      if (capped) activeCappedDataLanes = Math.max(0, activeCappedDataLanes - 1);
+      if (priority === "background") activeBackgroundLanes = Math.max(0, activeBackgroundLanes - 1);
       if (trace) playTrace("WORKER_DATA_LANE_RELEASED", { ...playbackTraceFields(trace), priority, held_ms: Math.round((performance.now() - acquiredAt) * 10) / 10, active_lanes: activeDataLanes });
       wakeNextDataLane();
     }
@@ -1732,29 +1681,29 @@ function isAbortError(error: unknown): boolean {
     /abort/i.test(String((error as any)?.message || ""));
 }
 
-function isBoundTempLongJson(value: unknown): value is BoundTempLongJson {
-  const row = value as Partial<BoundTempLongJson> | null;
+function isTempAuthLongJson(value: unknown): value is TempAuthLongJson {
+  const row = value as Partial<TempAuthLongJson> | null;
   return Boolean(row && Number.isInteger(row.low) && Number.isInteger(row.high) && typeof row.unsigned === "boolean");
 }
 
-function isBoundTempSessionState(value: unknown): value is BoundTempSessionState {
-  const row = value as Partial<BoundTempSessionState> | null;
+function isTempAuthSessionState(value: unknown): value is TempAuthSessionState {
+  const row = value as Partial<TempAuthSessionState> | null;
   return Boolean(
     row && Number.isInteger(row.seqNo) && Number(row.seqNo) >= 0 && Number.isFinite(row.timeOffset) &&
-    isBoundTempLongJson(row.lastMessageId) && isBoundTempLongJson(row.serverSalt) &&
-    Array.isArray(row.queuedAcks) && row.queuedAcks.every(isBoundTempLongJson) &&
-    isBoundTempLongJson(row.bindMsgId) && isBoundTempLongJson(row.lastSessionCreatedUid)
+    isTempAuthLongJson(row.lastMessageId) && isTempAuthLongJson(row.serverSalt) &&
+    Array.isArray(row.queuedAcks) && row.queuedAcks.every(isTempAuthLongJson) &&
+    isTempAuthLongJson(row.bindMsgId) && isTempAuthLongJson(row.lastSessionCreatedUid)
   );
 }
 
-function restoreLong(LongCtor: any, value: BoundTempLongJson): any {
+function restoreLong(LongCtor: any, value: TempAuthLongJson): any {
   return new LongCtor(value.low, value.high, value.unsigned);
 }
 
-function applyBoundTempSessionState(
+function applyTempAuthSessionState(
   connection: BoundTempConnection | undefined,
-  sessionId: BoundTempLongJson,
-  state: BoundTempSessionState,
+  sessionId: TempAuthLongJson,
+  state: TempAuthSessionState,
 ): void {
   const session = connection?._session;
   const LongCtor = session?._sessionId?.constructor;
@@ -1778,8 +1727,8 @@ function applyBoundTempSessionState(
 // `owner`: el proveedor criptográfico del cliente que se conecta. Con renovación sin cortes conviven el cliente vigente, el nuevo y la conexión
 // del handshake de la siguiente clave: el estado vinculado solo se aplica a la conexión principal del cliente nuevo, nunca a otra que reconecte.
 function installBoundTempConnectHook(
-  sessionId: BoundTempLongJson,
-  state: BoundTempSessionState,
+  sessionId: TempAuthLongJson,
+  state: TempAuthSessionState,
   dcId: number,
   owner: unknown,
 ): () => void {
@@ -1789,7 +1738,7 @@ function installBoundTempConnectHook(
   const wrappedConnect = function (this: BoundTempConnection, ...args: any[]) {
     if (this?.params?.isMainConnection === true && this?.params?.isMainDcConnection === true && Number(this?.params?.dc?.id || 0) === dcId &&
         this.params.crypto === owner) {
-      applyBoundTempSessionState(this, sessionId, state);
+      applyTempAuthSessionState(this, sessionId, state);
     }
     return originalConnect.apply(this, args);
   };
@@ -1797,7 +1746,7 @@ function installBoundTempConnectHook(
   return () => { if (prototype.connect === wrappedConnect) prototype.connect = originalConnect; };
 }
 
-function assertBoundTempPrimarySession(next: TelegramClient, sessionId: BoundTempLongJson, dcId: number): void {
+function assertBoundTempPrimarySession(next: TelegramClient, sessionId: TempAuthLongJson, dcId: number): void {
   const base = (next as any)._client || next;
   const network = base?.mt?.network as BoundTempNetwork | undefined;
   const connection = network?._dcConnections?.get(dcId)?.main?._connections?.[0];
@@ -1815,25 +1764,16 @@ async function closeClient(reason = "shutdown", requestId = ""): Promise<void> {
   for (const range of pendingPlaybackRanges.values()) range.controller.abort();
   pendingPlaybackRanges.clear();
   playbackRangeCache.clear();
-  playbackGetFileTrace?.detach();
-  playbackGetFileTrace = null;
-  detachMtprotoPingSocketRecovery?.();
-  detachMtprotoPingSocketRecovery = null;
-  detachMtprotoPassiveIngressDiagnostics?.();
-  detachMtprotoPassiveIngressDiagnostics = null;
-  detachMtprotoPassivePingDiagnostics?.();
-  detachMtprotoPassivePingDiagnostics = null;
-  detachMtprotoSessionDiagnostics?.();
-  detachMtprotoSessionDiagnostics = null;
-  const currentAtClose = client;
-  if (currentAtClose && requestId) {
+  const current = client;
+  const closingClientInstanceId = activeClientInstanceId;
+  if (current && requestId) {
     stage1Trace(requestId, "WORKER_MTPROTO_CLIENT_CLOSE_BEGIN", {
       reason,
-      ...mtprotoConnectionSnapshot(currentAtClose),
+      ...mtprotoConnectionSnapshot(current),
     });
   }
-  detachMtprotoDiagnostics?.();
-  detachMtprotoDiagnostics = null;
+  detachClientDiagnostics(activeDiagnostics);
+  activeDiagnostics = null;
   for (const stream of activeStreams.values()) {
     stream.controller.abort();
     stream.acknowledge?.();
@@ -1850,14 +1790,12 @@ async function closeClient(reason = "shutdown", requestId = ""): Promise<void> {
   foregroundLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
   warmLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
   activeDataLanes = 0;
-  activeCappedDataLanes = 0;
+  activeBackgroundLanes = 0;
   dataLaneLimit = WEB_PLAYBACK_DATA_LANES;
   playbackSchedulerState = "IDLE";
   playbackMessageId = null;
   playbackIntentId = null;
   notifyScheduler();
-  const current = client;
-  const closingClientInstanceId = activeClientInstanceId;
   client = null;
   chatId = 0;
   expectedBotId = "";
@@ -1874,9 +1812,9 @@ async function closeClient(reason = "shutdown", requestId = ""): Promise<void> {
   retiringClients.clear();
   // Quien esperaba la sustitución despierta sin cliente y falla: la sesión se cerró.
   endReplacement();
-  if (staged) detachClientDiagnostics(staged.diagnostics);
+  detachClientDiagnostics(staged?.diagnostics);
   await Promise.all([current, staged?.client, ...retiring].map(entry => entry?.destroy().catch(() => {})));
-  if (currentAtClose && requestId) {
+  if (current && requestId) {
     stage1Trace(requestId, "WORKER_MTPROTO_CLIENT_CLOSE_DONE", {
       reason,
       worker_instance_id: workerInstanceId,
@@ -2090,7 +2028,7 @@ async function resolvePlaybackMedia(active: TelegramClient, messageId: number, t
   throw batch.missing.get(messageId) || new WorkerTransportError("ROUTE_MISSING", "Galer Cloud object no longer exists.");
 }
 
-async function initialize(command: Extract<WebTransportWorkerCommand, { op: "initialize" }>): Promise<void> {
+async function initialize(command: InitializeCommand): Promise<void> {
   const started = Date.now();
   playTrace("WORKER_INITIALIZE_BEGIN");
   stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_INITIALIZE", {
@@ -2098,77 +2036,42 @@ async function initialize(command: Extract<WebTransportWorkerCommand, { op: "ini
     prior_client_instance_id: activeClientInstanceId,
     prior_client_present: Boolean(client),
   });
-  const {
-    chat_id,
-    user_id,
-    transport_id,
-    expected_bot_id,
-    lease_state,
-    temp_api_id,
-    temp_auth_key,
-    temp_session_id,
-    temp_session_state,
-    temp_primary_dcs,
-  } = command.session ?? ({} as Partial<typeof command.session>);
+  const session: Partial<InitializeCommand["session"]> = command.session ?? {};
   try {
     const startupMessageIds = Array.from(new Set(
       (command.startupMessageIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
     )).slice(0, 14);
-    const primaryDcId = Number((temp_primary_dcs as any)?.main?.id || 0);
-    const numericChatId = Number(chat_id);
-    const valid = Boolean(chat_id) && Number.isSafeInteger(numericChatId) && numericChatId !== 0 && Boolean(expected_bot_id) &&
-      Number.isInteger(temp_api_id) && Number(temp_api_id) > 0 && temp_auth_key instanceof Uint8Array &&
-      temp_auth_key.byteLength === 256 && isBoundTempLongJson(temp_session_id) &&
-      isBoundTempSessionState(temp_session_state) && Number.isInteger(primaryDcId) && primaryDcId >= 1 &&
-      primaryDcId <= 5 && Boolean(temp_primary_dcs);
+    const primaryDcId = Number((session.temp_primary_dcs as any)?.main?.id || 0);
+    const numericChatId = Number(session.chat_id);
+    const valid = Boolean(session.chat_id) && Number.isSafeInteger(numericChatId) && numericChatId !== 0 && Boolean(session.expected_bot_id) &&
+      Number.isInteger(session.temp_api_id) && Number(session.temp_api_id) > 0 && session.temp_auth_key instanceof Uint8Array &&
+      session.temp_auth_key.byteLength === 256 && isTempAuthLongJson(session.temp_session_id) &&
+      isTempAuthSessionState(session.temp_session_state) && Number.isInteger(primaryDcId) && primaryDcId >= 1 &&
+      primaryDcId <= 5 && Boolean(session.temp_primary_dcs);
     // Renovación sin cortes: una renovación de clave (replaceCredentials) del mismo vault, mismo bot y mismo DC que el cliente vigente ya
     // verificado. El cliente nuevo se prepara al lado y solo releva al vigente tras verificarse (verify_identity + verify). Una sesión
     // nueva o cualquier otro caso cierra la sesión como siempre.
     const seamless = valid && command.renewal === true && client !== null && vaultVerified && chatId === numericChatId &&
-      expectedBotId === String(expected_bot_id) && activePrimaryDcId === primaryDcId;
+      expectedBotId === String(session.expected_bot_id) && activePrimaryDcId === primaryDcId;
     if (!seamless) await closeClient("initialize_replacement", command.requestId);
     if (!valid) {
       throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
     }
-    await connectTemporaryClient(command, {
-      seamless,
-      numericChatId,
-      primaryDcId,
-      startupMessageIds,
-      expectedBot: String(expected_bot_id),
-      apiId: Number(temp_api_id),
-      authKey: temp_auth_key as Uint8Array,
-      sessionId: temp_session_id as BoundTempLongJson,
-      sessionState: temp_session_state as BoundTempSessionState,
-      primaryDcs: temp_primary_dcs,
-      trace: { user_id, chat_id, transport_id, expected_bot_id, lease_state },
-    });
+    await connectTemporaryClient(command, { seamless, primaryDcId, numericChatId, startupMessageIds });
   } finally {
-    if (temp_auth_key instanceof Uint8Array) temp_auth_key.fill(0);
+    if (session.temp_auth_key instanceof Uint8Array) session.temp_auth_key.fill(0);
   }
   playTrace("WORKER_INITIALIZE_DONE", { elapsed_ms: Date.now() - started });
 }
 
+/** Conecta el cliente de una sesión ya validada por `initialize` (el resto de datos sale de `command.session`). */
 async function connectTemporaryClient(
-  command: Extract<WebTransportWorkerCommand, { op: "initialize" }>,
-  input: {
-    seamless: boolean;
-    numericChatId: number;
-    primaryDcId: number;
-    startupMessageIds: number[];
-    expectedBot: string;
-    apiId: number;
-    authKey: Uint8Array;
-    sessionId: BoundTempLongJson;
-    sessionState: BoundTempSessionState;
-    primaryDcs: unknown;
-    trace: Record<string, unknown>;
-  },
+  command: InitializeCommand,
+  { seamless, primaryDcId, numericChatId, startupMessageIds }: { seamless: boolean; primaryDcId: number; numericChatId: number; startupMessageIds: number[] },
 ): Promise<void> {
   const started = Date.now();
-  const { seamless, numericChatId, primaryDcId, startupMessageIds } = input;
-  const temp_session_id = input.sessionId;
-  const temp_session_state = input.sessionState;
+  const session = command.session;
+  const expectedBot = String(session.expected_bot_id);
   const previousClient = client;
   const generation = playbackResourceGeneration;
   const instanceId = `${workerInstanceId}:client-${++clientSerial}`;
@@ -2184,13 +2087,13 @@ async function connectTemporaryClient(
     : null;
   // Keep mtcute's learned peer across temporary-auth replacements in this Worker.
   // A new Worker receives the verified peer hint from the renderer cache.
-  if (!transportStorage || transportStorageBotId !== input.expectedBot) {
+  if (!transportStorage || transportStorageBotId !== expectedBot) {
     transportStorage = new MemoryStorage();
-    transportStorageBotId = input.expectedBot;
+    transportStorageBotId = expectedBot;
   }
   const nextCrypto = new WebCryptoProvider({ wasmInput: mtcuteWasmUrl });
   const next = new TelegramClient({
-    apiId: input.apiId,
+    apiId: Number(session.temp_api_id),
     apiHash: "",
     storage: transportStorage,
     crypto: nextCrypto,
@@ -2209,33 +2112,37 @@ async function connectTemporaryClient(
       ...mtprotoConnectionSnapshot(next),
     });
   }
-  const detachDiagnostics = observeMtprotoConnection(next, command.requestId, passivePingTrace);
-  let detachSessionDiagnostics: (() => void) | null = null;
-  let detachPassivePingDiagnostics: (() => void) | null = null;
-  let detachPingSocketRecovery: (() => void) | null = null;
-  let nextPlaybackGetFileTrace: ReturnType<typeof installPlaybackGetFileTrace> | null = null;
+  // Ganchos de este cliente: se rellenan al instalarse y se sueltan juntos (fallo, relevo o cierre).
+  const diagnostics: ClientDiagnostics = {
+    connection: observeMtprotoConnection(next, command.requestId, passivePingTrace),
+    session: null,
+    passivePing: null,
+    pingSocketRecovery: null,
+    passiveIngress: ingressTrace?.detach || null,
+    getFileTrace: null,
+  };
   try {
     await next.importSession({
-      primaryDcs: input.primaryDcs as any,
-      self: { userId: Number(input.expectedBot), isBot: true, isPremium: false, usernames: [] } as any,
-      authKey: input.authKey.slice(),
+      primaryDcs: session.temp_primary_dcs as any,
+      self: { userId: Number(expectedBot), isBot: true, isPremium: false, usernames: [] } as any,
+      authKey: session.temp_auth_key.slice(),
     }, true);
-    const restoreConnect = installBoundTempConnectHook(temp_session_id, temp_session_state, primaryDcId, nextCrypto);
+    const restoreConnect = installBoundTempConnectHook(session.temp_session_id, session.temp_session_state, primaryDcId, nextCrypto);
     const endConnectTrace = playTraceSpan("WORKER_MTPROTO_CONNECT");
     try {
       stage1Trace(command.requestId, "WORKER_MTPROTO_CONNECT_BEGIN", mtprotoConnectionSnapshot(next));
       await next.connect();
       await next.startUpdatesLoop();
-      detachSessionDiagnostics = observeMtprotoSessionReset(next, command.requestId, passivePingTrace);
-      if (passivePingTrace) detachPassivePingDiagnostics = observeMtprotoPassivePing(next, command.requestId, ingressTrace);
-      detachPingSocketRecovery = installMtcutePingSocketRecovery(primarySessionConnection(next), detail => {
+      diagnostics.session = observeMtprotoSessionReset(next, command.requestId, passivePingTrace);
+      if (passivePingTrace) diagnostics.passivePing = observeMtprotoPassivePing(next, command.requestId, ingressTrace);
+      diagnostics.pingSocketRecovery = installMtcutePingSocketRecovery(primarySessionConnection(next), detail => {
         stage1Trace(command.requestId, "WORKER_MTPROTO_PING_SOCKET_RECOVERY", {
           ping_msg_id: detail.pingMsgId,
           elapsed_ms: detail.elapsedMs,
           ...mtprotoConnectionSnapshot(next),
         });
       });
-      nextPlaybackGetFileTrace = installPlaybackGetFileTrace(next, {
+      diagnostics.getFileTrace = installPlaybackGetFileTrace(next, {
         focusedMessageId: import.meta.env.VITE_PLAYBACK_TEST_G_CAPTURE === "1"
           ? () => Number(import.meta.env.VITE_PLAYBACK_TEST_G_MESSAGE_ID) || playbackMessageId : undefined,
       });
@@ -2251,19 +2158,11 @@ async function connectTemporaryClient(
     } finally {
       restoreConnect();
     }
-    assertBoundTempPrimarySession(next, temp_session_id, primaryDcId);
+    assertBoundTempPrimarySession(next, session.temp_session_id, primaryDcId);
     // La sesión se cerró (o se sustituyó por otra) mientras este cliente conectaba: no se activa.
     if (playbackResourceGeneration !== generation || client !== previousClient) {
       throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud Web transport session changed while connecting.");
     }
-    const diagnostics: ClientDiagnostics = {
-      connection: detachDiagnostics,
-      session: detachSessionDiagnostics,
-      passivePing: detachPassivePingDiagnostics,
-      pingSocketRecovery: detachPingSocketRecovery,
-      passiveIngress: ingressTrace?.detach || null,
-      getFileTrace: nextPlaybackGetFileTrace,
-    };
     if (seamless) {
       // El vigente sigue sirviendo; este releva tras verify_identity + verify (promoteStagedClient).
       const replaced = stagedClient;
@@ -2274,33 +2173,27 @@ async function connectTemporaryClient(
       }
     } else {
       client = next;
-      installActiveClientDiagnostics(diagnostics);
+      activeDiagnostics = diagnostics;
       chatId = numericChatId;
-      vaultPeerHint = command.session.vault_peer?.channelId === -(numericChatId + 1_000_000_000_000)
-        ? command.session.vault_peer : null;
-      expectedBotId = input.expectedBot;
+      vaultPeerHint = session.vault_peer?.channelId === -(numericChatId + 1_000_000_000_000) ? session.vault_peer : null;
+      expectedBotId = expectedBot;
       authenticatedBotId = "";
       vaultVerified = false;
       startupMediaMessageIds = startupMessageIds;
       endReplacement();
     }
     stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_READY", {
-      user_id: input.trace.user_id || null,
-      vault_chat_id: String(input.trace.chat_id),
+      user_id: session.user_id || null,
+      vault_chat_id: String(session.chat_id),
       channel_id: String(vaultChannelId()),
-      transport_id: input.trace.transport_id || null,
-      expected_bot_id: input.expectedBot,
-      lease_state: input.trace.lease_state || null,
+      transport_id: session.transport_id || null,
+      expected_bot_id: expectedBot,
+      lease_state: session.lease_state || null,
       seamless,
       ...mtprotoConnectionSnapshot(next),
     });
   } catch (error) {
-    nextPlaybackGetFileTrace?.detach();
-    detachPingSocketRecovery?.();
-    detachPassivePingDiagnostics?.();
-    detachSessionDiagnostics?.();
-    detachDiagnostics();
-    ingressTrace?.detach();
+    detachClientDiagnostics(diagnostics);
     stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_INIT_FAILED", {
       error_name: error instanceof Error ? error.name : "unknown",
       error_message: diagnosticErrorMessage(error),
@@ -2353,9 +2246,7 @@ async function warmStartupPlaybackMedia(active: TelegramClient, ids: readonly nu
 }
 
 async function verifyIdentity(requestId: string): Promise<void> {
-  // Durante una renovación sin cortes se verifica el cliente nuevo; el vigente ya lo estaba.
-  const staged = stagedClient;
-  const active = staged ? staged.client : requireConnected();
+  const { staged, active } = verificationTarget();
   try {
     const self = await active.getMe();
     const actualBotId = String(self?.id || "");
@@ -2374,8 +2265,7 @@ async function verifyIdentity(requestId: string): Promise<void> {
     if (staged) { staged.identityOk = true; promoteStagedClient(staged); }
     playTrace("DIRECT_BACKGROUND_GET_ME_OK");
   } catch (error) {
-    // El relevo no se completa: nadie espera más al cliente nuevo (sigue el vigente; la página decide si reabre la sesión).
-    if (staged && stagedClient === staged) endReplacement();
+    abandonStaged(staged);
     playTrace("DIRECT_BACKGROUND_GET_ME_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
     throw error;
   }
@@ -2437,8 +2327,7 @@ async function verifyReady(
   requestId: string,
   membership: import("./webTransportSession").WebTransportMembershipProof | null = null,
 ): Promise<WebVaultPeerRef> {
-  const staged = stagedClient;
-  const active = staged ? staged.client : requireConnected();
+  const { staged, active } = verificationTarget();
   const started = Date.now();
   const deadline = started + 25_000;
   try {
@@ -2537,7 +2426,7 @@ async function verifyReady(
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
     return resolved;
   } catch (error) {
-    if (staged && stagedClient === staged) endReplacement();
+    abandonStaged(staged);
     stage1Trace(requestId, "WORKER_VERIFY_GET_CHAT_ERROR", {
       error_name: error instanceof Error ? error.name : "unknown",
     });
@@ -2638,9 +2527,8 @@ function startSharedPlaybackRange(
     const downloadStarted = performance.now();
     playTrace("WORKER_PREFIX_DOWNLOAD_BEGIN", { ...playbackTraceFields(trace), offset_bytes: offsetBytes, limit_bytes: limit, shared: true, connection: playbackConnectionSnapshot(active) });
     try {
-      const result = await (playbackGetFileTrace?.run(operation.controller.signal, () => playbackTraceFields(trace),
-        () => active.downloadChunk({ location: resolved.media, offset: offsetBytes, limit, abortSignal: operation.controller.signal }))
-        ?? active.downloadChunk({ location: resolved.media, offset: offsetBytes, limit, abortSignal: operation.controller.signal }));
+      const download = () => active.downloadChunk({ location: resolved.media, offset: offsetBytes, limit, abortSignal: operation.controller.signal });
+      const result = await (activeDiagnostics?.getFileTrace?.run(operation.controller.signal, () => playbackTraceFields(trace), download) ?? download());
       if (generation !== playbackResourceGeneration || client !== active) {
         throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud playback session changed.");
       }
@@ -3312,7 +3200,8 @@ const READ_REPLACEMENT_WAIT_MS = 20_000;
 const MAX_READ_CLIENT_SWITCHES = 2;
 
 // E70 (Direct B): lectura de un rango de un mensaje del vault con partes de 512 KiB (sin el acuse por trozo de 64 KiB de la reproducción).
-// El llamador (catalogDirectPort) encadena rangos. Con `hash`, el SHA-256 de los bytes realmente recibidos se calcula aquí según llegan.
+// El llamador (catalogDirectPort) encadena rangos. Con `hash`, el SHA-256 de los bytes realmente recibidos se calcula aquí: de una vez (WebCrypto)
+// si la lectura es un solo trozo; si no, según llegan, en una sesión encadenada.
 async function catalogRead(requestId: string, input: WebTransportCatalogReadInput): Promise<WebTransportCatalogReadResult> {
   let active = requireReady();
   const messageId = Number(input.messageId || 0);
@@ -3325,7 +3214,8 @@ async function catalogRead(requestId: string, input: WebTransportCatalogReadInpu
   const resolved = await resolvePlaybackMedia(active, messageId);
   active = client ?? active; // la resolución pudo cruzar un relevo de cliente
   const total = resolved.totalBytes;
-  const hashSession = readHashSessionFor(input, messageId, offset);
+  const singleShotHash = input.hash?.final === true && offset === 0;
+  const hashSession = singleShotHash ? null : readHashSessionFor(input, messageId, offset);
   if (total > 0 && offset >= total) return { buffer: new ArrayBuffer(0), totalBytes: total };
   const want = total > 0 ? Math.min(length, total - offset) : length;
   const controller = new AbortController();
@@ -3369,10 +3259,11 @@ async function catalogRead(requestId: string, input: WebTransportCatalogReadInpu
         heartbeat(got);
         if (subGot < sub) break;
       }
-    }, audio ? "foreground" : "warm", undefined, !audio);
+    }, audio ? "foreground" : "background");
     if (got < want) throw new WorkerTransportError("MEDIA_UNAVAILABLE", `Galer Cloud returned a short object (${got} of ${want} bytes).`);
     let sha256: string | undefined;
-    if (hashSession && hasher) {
+    if (singleShotHash) sha256 = await sha256Digest(out);
+    else if (hashSession && hasher) {
       const id = input.hash!.session;
       if (readHashSessions.get(id) === hashSession && hashSession.next === offset) {
         hashSession.hasher = hasher;

@@ -5,7 +5,7 @@ import { createCatalogMutations, type OperationRef } from "../../src/features/li
 import { createCatalogTransfer } from "../../src/features/library/catalog/catalogTransfer";
 import { createCatalogFakeCommands } from "../helpers/catalogFakeCommands";
 import { createFakeImportPort, reviewBeat } from "../helpers/catalogImportHarness";
-import { errorNotice, infoNotice, successNotice } from "../../src/lib/notice";
+import { errorNotice, successNotice } from "../../src/lib/notice";
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -205,38 +205,6 @@ it.each(["varios intentos", "varios intentos.", "varios intentos. \t"])("conserv
   await h.session.save(h.beat);
   await expect(h.settle()).rejects.toThrow("fake varios intentos");
   expect(h.session.getSnapshot().notice).toEqual(errorNotice("Couldn't import \"Beat\": fake varios intentos. Your changes are still in the review."));
-});
-
-it("al arrancar, una subida que no llegó a enviar nada se ofrece para descartar; el servidor lo vuelve a comprobar al pulsar", async () => {
-  const server = createCatalogFakeCommands();
-  const common = { fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "fake", csrf: () => "fake", headers: () => ({ era: "era-fake", epoch: "1" }) };
-  const transfer = createCatalogTransfer({ ...common, direct: server.directPort, sleep: async () => {}, pollIntervalMs: 1 });
-  let refs: OperationRef[] = [];
-  const mutations = createCatalogMutations({ commands: createCatalogCommandsApi(common), transfer, accountId: () => "fake", refStore: { load: () => refs, save: (_account, next) => { refs = next; } } });
-  const left = async (name: string) => {
-    const op = await transfer.createOperation({ kind: "IMPORT", parts: [{ partKey: "MASTER:0", slotKey: "MASTER", role: "MASTER", partIndex: 0, size: 10, sha256: null }], metadata: { name } }, { idempotencyKey: name });
-    mutations.rememberOperation({ operationId: op.operationId, kind: "IMPORT", beatId: op.beatId, label: name, nameKey: name.toLowerCase() });
-    return op.operationId;
-  };
-  const a = await left("A"); const b = await left("B"); const c = await left("C");
-  // C ya tiene un envío sin informe: pudo llegar, así que no se ofrece descartarla.
-  const ticket = (id: string) => server.fetchImpl(`https://cloud.invalid/api/catalog/v1/operations/${id}/parts/MASTER:0/send-ticket`, { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" }, body: "{}" });
-  await ticket(c);
-  const session = createImportSession({
-    mutations, importer: createFakeImportPort().port, landsProbe: () => true, clock: { setTimeout },
-    setBusy: () => {}, refreshLibrary: () => {}, onImported: () => {}, onBeatLimit: () => {}, alert: async () => {},
-  });
-  await session.resumePending();
-  const shown = session.getSnapshot().notice!;
-  expect([shown.tone, shown.text, shown.action?.label]).toEqual(["info", "Upload interrupted before anything was sent: \"A\", \"B\". Discard it to add it again. Upload still being confirmed (don't repeat it): \"C\".", "Discard"]);
-  // Entre el aviso y el clic, B llega a pedir un envío: el servidor ya no la da por descartable y se conserva.
-  await ticket(b);
-  shown.action!.run();
-  expect(session.getSnapshot().notice?.tone).toBe("progress");
-  await vi.waitFor(() => expect(session.getSnapshot().notice?.tone).not.toBe("progress"));
-  expect(session.getSnapshot().notice).toEqual(infoNotice("Discarded: \"A\". You can add it again. Upload still being confirmed (don't repeat it): \"B\"."));
-  expect([a, b, c].map((id) => server.transfer(id)?.status)).toEqual(["CANCELED", "PREPARED", "PREPARED"]);
-  expect(refs.map((ref) => ref.label)).toEqual(["B", "C"]);
 });
 
 it("retira la provisional a los 5000 ms si la real todavía no reside", async () => {

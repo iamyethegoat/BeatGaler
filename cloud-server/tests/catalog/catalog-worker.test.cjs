@@ -24,6 +24,7 @@ function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
     async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation]); return verify ? verify(a) : { verified: true, ready: true }; },
     async putReceipt(a) { log.push(['receipt', a.partKey, a.receipt.messageId]); return {}; },
     async commitOperation(a) { log.push(['commit', a.operationId]); return commit ? commit(a) : { status: 200, operation: { beatId: 'b1' } }; },
+    async expireAbandonedImports() { return { expired: 0, skipped: 0, failed: 0 }; },
   };
   return { ops, pool, log, jobs, parts, setPart: (op, key, row) => parts.set(`${op}:${key}`, row) };
 }
@@ -205,21 +206,4 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   assert.deepEqual(calls.map((c) => c[0]), [0, 1000, 2000]);
   assert.equal(w.metrics.abandonedExpired, 4);
   assert.ok(logs.some((l) => l[0] === '[catalog-worker] sweep error' && l[1] === 'CATALOG_UNAVAILABLE'));
-  // Sin la operación (módulo antiguo) el barrido no hace nada.
-  const g = fakeOps({ jobs: [] });
-  assert.equal(await createCatalogWorker({ pool: g.pool, operations: g.ops, owner: 'w1' }).sweep(), null);
-});
-
-test('TRANSFER_COMMIT con la reserva vencida: readmite una vez y confirma (nada se reenvía); si la readmisión falla queda BLOCKED', async () => {
-  let n = 0;
-  const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT')], commit: () => { if (++n === 1) throw Object.assign(new Error('expired'), { code: 'RESERVATION_EXPIRED' }); return { status: 200, operation: { beatId: 'b' } }; } });
-  f.ops.readmitReservation = async (a) => { f.log.push(['readmit', a.operationId, a.era, a.epoch]); return {}; };
-  const r = await createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1' }).runOnce();
-  assert.equal(r[0].outcome, 'done');
-  assert.deepEqual(f.log.filter((l) => ['commit', 'readmit'].includes(l[0])), [['commit', 'top-1'], ['readmit', 'top-1', 'era', '1'], ['commit', 'top-1']]);
-  const g = fakeOps({ jobs: [job('k', 'TRANSFER_COMMIT')], commit: () => { throw Object.assign(new Error('expired'), { code: 'RESERVATION_EXPIRED' }); } });
-  g.ops.readmitReservation = async () => { throw Object.assign(new Error('quota'), { code: 'QUOTA_EXCEEDED' }); };
-  const rg = await createCatalogWorker({ pool: g.pool, operations: g.ops, owner: 'w1' }).runOnce();
-  assert.deepEqual([rg[0].outcome, rg[0].error], ['blocked', 'QUOTA_EXCEEDED']);
-  assert.equal(g.log.filter((l) => l[0] === 'commit').length, 1, 'sin readmisión no se repite el commit');
 });

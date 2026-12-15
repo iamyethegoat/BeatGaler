@@ -194,7 +194,7 @@ test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEED
   } finally { await Promise.all(pools.map((p) => p.end())); }
 }));
 
-test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin borrar nada, readmitir re-comprueba cuota; el barrido solo cancela importaciones vencidas sin nada enviado', () => withDb(async (pool) => {
+test('reservas: renovar (+15 min, tope 24 h); vencida no bloquea el commit (re-comprueba la cuota, nada se borra); el barrido solo cancela importaciones vencidas sin nada enviado y salta bibliotecas en cuarentena', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { ops, access } = mk(pool, 2);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('Renew') });
@@ -206,22 +206,30 @@ test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin 
   await pool.query("UPDATE catalog_reservations SET max_until = now() + interval '1 minute' WHERE user_id = $1", [lib.userId]);
   const capped = await ops.renewReservation({ ...hdr, operationId: op.operationId });
   assert.ok(new Date(capped.reservation.expiresAt) <= new Date(capped.reservation.maxUntil), 'nunca más allá del máximo de 24 h');
-  // vencida: commit bloqueado aunque esté verificada; nada se borra; readmit crea nueva reserva (cuota re-comprobada)
+  // vencida y verificada (subida larga, cliente ausente): el commit no exige la reserva vigente pero vuelve a comprobar la cuota (esa es la
+  // readmisión); sin plaza → QUOTA_EXCEEDED y nada se borra
   await transfer(ops, hdr, op);
-  await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1", [lib.userId]);
-  await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'RESERVATION_EXPIRED');
-  await assert.rejects(ops.renewReservation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'RESERVATION_EXPIRED' && e.detail.readmit === true);
+  const expire = () => pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND state = 'HELD'", [lib.userId]);
+  await expire();
+  await assert.rejects(ops.renewReservation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'RESERVATION_EXPIRED');
+  access.maxBeats = 0;
+  await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'QUOTA_EXCEEDED');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND dispatch_state = $2', [lib.userId, 'VERIFIED'])).rows[0].n, 1, 'las partes verificadas se conservan');
-  const re = await ops.readmitReservation({ ...hdr, operationId: op.operationId });
-  assert.deepEqual([re.readmitted, re.reservation.state, (await libRow(pool, lib.userId)).pending], [true, 'HELD', 1]);
-  assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+  access.maxBeats = 2;
+  await expire();
+  const late = await ops.commitOperation({ ...hdr, operationId: op.operationId });
+  assert.deepEqual([late.status, late.operation.reservation.state, (await libRow(pool, lib.userId)).pending], [200, 'CONSUMED', 0]);
   // Barrido del worker: con la reserva vencida, la importación nunca despachada termina CANCELED (reserva EXPIRED, plaza devuelta);
-  // la despachada (pudo enviarse, C7.8) y la renovada no se tocan. Idempotente.
+  // la despachada (pudo enviarse, C7.8) y la renovada no se tocan; una biblioteca en cuarentena (mutate la rechaza) ni se intenta. Idempotente.
   access.maxBeats = 10;
   const mkOp = (name) => ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent(name) });
   const idle = await mkOp('exp-idle'); const dispatched = await mkOp('exp-dispatched'); const alive = await mkOp('exp-alive');
   await ops.markDispatched({ ...hdr, operationId: dispatched.operationId, partKey: 'm0' });
   await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND state = 'HELD' AND operation_id <> $2", [lib.userId, alive.operationId]);
+  const frozen = await nativeLibrary(pool);
+  const stuck = await ops.createOperation({ userId: frozen.userId, era: frozen.era, epoch: frozen.epoch, idempotencyKey: key(), intent: importIntent('exp-quarantined') });
+  await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1", [frozen.userId]);
+  await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [frozen.userId, H]);
   assert.equal((await libRow(pool, lib.userId)).pending, 3);
   const unsentBefore = await ops.getOperation({ userId: lib.userId, operationId: idle.operationId });
   assert.deepEqual([unsentBefore.discardable, (await ops.getOperation({ userId: lib.userId, operationId: dispatched.operationId })).discardable], [true, false]);
@@ -233,6 +241,7 @@ test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin 
   assert.equal((await libRow(pool, lib.userId)).pending, 2);
   assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
   await assert.rejects(ops.renewReservation({ ...hdr, operationId: idle.operationId }), (e) => e.code === 'RESERVATION_INVALID');
+  assert.deepEqual([(await pool.query('SELECT status FROM catalog_transfer_operations WHERE operation_id = $1', [stuck.operationId])).rows[0].status, (await libRow(pool, frozen.userId)).pending], ['PREPARED', 1], 'en cuarentena no se barre');
 }));
 
 test('REPLACE: versión esperada, STAGED visible como STAGED sin tocar el actual; commit instala la versión nueva y retira la anterior; conflicto de versión → CONFLICT con objetos sin vincular; tombstone/PURGING → PURGE_PENDING', () => withDb(async (pool) => {

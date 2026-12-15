@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback, useSyncExternalStore } from "react";
+import { useRef, useState, useEffect, useCallback } from "react";
 import { platform } from "../platform";
 import { playTrace } from "../features/playback/playTrace";
 import { invalidateAllWebPlaybackIntents, invalidateWebPlaybackIntentForBeat, preparedWebPlaybackIntentIdForUrl, shouldAcceptWebPlaybackRequest } from "../features/playback/webPlaybackIntent";
@@ -37,31 +37,33 @@ export interface AudioState {
   playingId: string | null;
   isPlaying: boolean;
   volume: number;
-  endedSeq: number;
 }
 
-/** Posición de la canción (cambia ~4 veces por segundo): fuera del estado de React para que solo la lea quien la dibuja (la barra de progreso). */
+/** Reloj del motor: posición de la canción (cambia ~4 veces por segundo) y su final, fuera del estado de React para que solo los lea quien
+ *  los usa (la barra de progreso; la sesión, al terminar la canción). */
 export interface AudioClockValue { progress: number; duration: number }
 export interface AudioClock {
   get(): AudioClockValue;
   subscribe(listener: () => void): () => void;
+  /** Cada final de canción (evento `ended` del audio). */
+  onEnded(listener: () => void): () => void;
 }
-function createAudioClock(): AudioClock & { set(progress: number, duration: number): void } {
+function createAudioClock(): AudioClock & { set(progress: number, duration: number): void; end(): void } {
   let value: AudioClockValue = { progress: 0, duration: 0 };
   const listeners = new Set<() => void>();
+  const endings = new Set<() => void>();
+  const listen = (set: Set<() => void>) => (listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
   return {
     get: () => value,
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe: listen(listeners),
+    onEnded: listen(endings),
     set(progress, duration) {
       if (progress === value.progress && duration === value.duration) return;
       value = { progress, duration };
       for (const listener of listeners) listener();
     },
+    end() { for (const listener of endings) listener(); },
   };
-}
-/** Progreso y duración del motor de audio para el componente que los dibuja. */
-export function useAudioClock(clock: AudioClock): AudioClockValue {
-  return useSyncExternalStore(clock.subscribe, clock.get, clock.get);
 }
 
 export function useAudio(onUnavailable?: () => void) {
@@ -77,7 +79,7 @@ export function useAudio(onUnavailable?: () => void) {
   const firstProgressIntentRef = useRef<number | null>(null);
   const onUnavailableRef = useRef(onUnavailable);
   onUnavailableRef.current = onUnavailable;
-  const [state, setState] = useState<AudioState>({ playingId: null, isPlaying: false, volume: 0.75, endedSeq: 0 });
+  const [state, setState] = useState<AudioState>({ playingId: null, isPlaying: false, volume: 0.75 });
   const [clock] = useState(createAudioClock);
 
   const getAudio = useCallback(() => {
@@ -115,7 +117,7 @@ export function useAudio(onUnavailable?: () => void) {
     const syncDuration = () => { const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0; clock.set(duration ? Math.max(0, Math.min(1, audio.currentTime / duration)) : 0, duration); };
     const onTimeUpdate = () => { syncDuration(); const intentId = preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src); if (intentId !== null && audio.currentTime > 0 && firstProgressIntentRef.current !== intentId) { firstProgressIntentRef.current = intentId; playTrace("AUDIO_FIRST_PROGRESS", { beat_id: currentBeatIdRef.current, intent_id: intentId, current_time: audio.currentTime, ready_state: audio.readyState }); } publishPlaybackState(); };
     const onLoadedMeta = syncDuration;
-    const onEnded = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; clock.set(0, clock.get().duration); setState(s => ({ ...s, isPlaying: false, endedSeq: s.endedSeq + 1 })); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); };
+    const onEnded = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; clock.set(0, clock.get().duration); setState(s => (s.isPlaying ? { ...s, isPlaying: false } : s)); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); clock.end(); };
     const onPlay = () => { waitingRef.current = false; playTrace("AUDIO_EVENT_PLAY", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); };
     const onPlaying = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; playTrace("AUDIO_EVENT_PLAYING", { beat_id: beatId, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState, current_time: audio.currentTime }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-playing", { detail: { beatId } })); void platform.diagnostics.audioEvent("AUDIO_PLAYING", beatId, null, `readyState=${audio.readyState} currentTime=${audio.currentTime.toFixed(3)}`).catch(() => {}); };
     const onWaiting = () => { waitingRef.current = true; playTrace("AUDIO_EVENT_WAITING", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState, current_time: audio.currentTime }); publishPlaybackState(); void platform.diagnostics.audioEvent("AUDIO_WAITING", currentBeatIdRef.current, null, `readyState=${audio.readyState} currentTime=${audio.currentTime.toFixed(3)}`).catch(() => {}); };

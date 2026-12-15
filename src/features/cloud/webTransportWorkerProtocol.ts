@@ -26,8 +26,9 @@ export interface WebTransportCatalogSendInput {
 /**
  * E70: lectura de un rango de un mensaje del vault (hasta WEB_CATALOG_READ_MAX_BYTES por llamada; el llamador encadena rangos).
  * `priority`: "audio" usa los carriles de datos sin tope y pasa delante de las lecturas de fondo (portadas, prefijos), que no ocupan más de
- * `carriles − 2` a la vez. `hash`: SHA-256 calculado en el Worker sobre los bytes según llegan, encadenado entre trozos consecutivos de la
- * misma lectura (`session`); el trozo `final` devuelve el resumen. Un hueco o desorden entre trozos descarta la sesión (sin resumen).
+ * `carriles − 2` a la vez. `hash`: SHA-256 calculado en el Worker; una lectura de un solo trozo (offset 0 y `final`) lo calcula con WebCrypto
+ * al terminar; si hay varios, se encadena según llegan entre trozos consecutivos de la misma lectura (`session`) y el trozo `final` devuelve
+ * el resumen. Un hueco o desorden entre trozos descarta la sesión (sin resumen).
  */
 export interface WebTransportCatalogReadInput {
   messageId: number;
@@ -163,6 +164,19 @@ export type WebTransportWorkerCommand = (
   | { requestId: string; op: "shutdown" }) & {
     stage1TraceContext?: { correlation_id: string; account_label: string; task2_passive_ping_trace?: boolean };
   };
+
+/** Despertador compartido (Worker y página): `wait(maxMs?)` termina en el siguiente `wakeAll()` o al vencer su plazo, si lo tiene. */
+export function createWakeup(): { wait(maxMs?: number): Promise<void>; wakeAll(): void } {
+  const waiters = new Set<() => void>();
+  return {
+    wait: maxMs => new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); waiters.delete(done); resolve(); };
+      const timer = maxMs === undefined ? undefined : setTimeout(done, Math.max(0, maxMs));
+      waiters.add(done);
+    }),
+    wakeAll: () => { for (const wake of Array.from(waiters)) wake(); },
+  };
+}
 
 export type WebTransportWorkerRequest = WebTransportWorkerCommand extends infer Command
   ? Command extends { requestId: string }

@@ -1,5 +1,6 @@
 import { browserId3Reader } from "../../lib/id3BrowserParser";
-import { squareCoverDataUrl } from "../../lib/coverImage";
+import { squareCoverBlob } from "../../lib/coverImage";
+import { blobToDataUrl } from "../../lib/readBlob";
 import type { WebAudioMetadata } from "./webAudioMetadata";
 
 export async function readId3Metadata(file: File): Promise<Omit<WebAudioMetadata, "rating">> {
@@ -32,12 +33,8 @@ export async function readId3Metadata(file: File): Promise<Omit<WebAudioMetadata
   const picture = (values.picture || values.PICTURE) as { data: number[]; format: string } | undefined;
   if (picture?.data && picture?.format) {
     // Portada incrustada: se sube con el mismo formato que una imagen soltada sobre la tarjeta (≤ 900 px); si ya cabe, la original.
-    image_base64 = await squareCoverDataUrl(new Blob([Uint8Array.from(picture.data)], { type: picture.format }));
-    if (!image_base64) {
-      let binary = "";
-      for (const byte of picture.data) binary += String.fromCharCode(byte);
-      image_base64 = `data:${picture.format};base64,${btoa(binary)}`;
-    }
+    const blob = new Blob([Uint8Array.from(picture.data)], { type: picture.format });
+    image_base64 = await blobToDataUrl((await squareCoverBlob(blob)) ?? blob).catch(() => null);
   }
 
   return { bpm, key, tags, image_base64 };

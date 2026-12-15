@@ -180,6 +180,26 @@ test('subida abandonada: con cada intento informado sin efecto se puede descarta
   });
 });
 
+test('subida larga: con la reserva vencida, la parte que se está enviando (ticket vivo) no se barre y el commit confirma (cuota re-comprobada); la que solo tuvo fallos informados sí se barre', async () => {
+  await withDb(async (pool) => {
+    const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(1500, 8);
+    const mk = (name) => m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name } } });
+    const long = await mk('Long'); const gaveUp = await mk('Gave up');
+    const t = await m.direct.issueSendTicket({ ...hdrOf(lib), operationId: long.operationId, partKey: 'm0' }); // bytes en camino
+    const f = await m.direct.issueSendTicket({ ...hdrOf(lib), operationId: gaveUp.operationId, partKey: 'm0' });
+    await m.direct.reportSend({ ...hdrOf(lib), operationId: gaveUp.operationId, partKey: 'm0', attempt: f.attempt, outcome: 'UPLOAD_FAILED', code: 'DIRECT_UNAVAILABLE', retryAfterMs: 5000 });
+    await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1", [lib.userId]);
+    assert.deepEqual(await m.ops.expireAbandonedImports({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
+    assert.deepEqual([(await m.ops.getOperation({ userId: lib.userId, operationId: gaveUp.operationId })).status, (await m.ops.getOperation({ userId: lib.userId, operationId: long.operationId })).status], ['CANCELED', 'TRANSFERRING']);
+    const sent = await browserSend(m, t, master);
+    await m.direct.submitReceipt({ ...hdrOf(lib), operationId: long.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) });
+    await drain(m.worker, pool, lib, { kinds: ['TRANSFER_VERIFY'] });
+    const c = await m.ops.commitOperation({ ...hdrOf(lib), operationId: long.operationId });
+    assert.deepEqual([c.status, c.operation.reservation.state], [200, 'CONSUMED']);
+    assert.equal(m.server.messages().length, 1, 'un solo envío');
+  });
+});
+
 test('respuesta perdida (el mensaje SÍ existe): UNCERTAIN → sin reenvío → la reconciliación NO adopta sola (E5/C7.8) y queda para revisión', async () => {
   await withDb(async (pool) => {
     const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(2200, 9);

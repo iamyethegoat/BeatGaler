@@ -2,8 +2,9 @@
 //  - Empieza con el prefijo local (si existe y coincide con la versión exacta: clave = SHA-256 del archivo completo) y pide SOLO el resto.
 //  - Sin prefijo, la primera lectura es de 128 KiB (arranque rápido) y el resto llega en rangos crecientes; siempre se lee un rango por delante.
 //  - SHA-256 de TODOS los bytes en orden (prefijo incluido): no bloquea el inicio; al final, una discrepancia detiene el audio,
-//    borra el prefijo local y se informa (integridad). El audio original en Telegram nunca se toca. Con WebCrypto sobre los trozos recibidos
-//    (nativo, sin bloquear la página) si el archivo cabe en NATIVE_DIGEST_MAX_BYTES; si no, SHA-256 en JavaScript trozo a trozo.
+//    borra el prefijo local y se informa (integridad). El audio original en Telegram nunca se toca. Los trozos se copian a un único búfer del
+//    tamaño del archivo y el hash se calcula con WebCrypto sobre él (nativo, sin bloquear la página) si cabe en NATIVE_DIGEST_MAX_BYTES; si no,
+//    SHA-256 en JavaScript trozo a trozo. Ese mismo búfer es el archivo completo que recibe `onFile` (memoria reciente del llamador).
 //  - MSE `audio/mpeg`: el analizador del navegador re-sincroniza frames, así que un corte en un byte arbitrario es válido SOLO si los trozos se
 //    añaden en orden y contiguos (comprobado en Chrome real: E71). Nunca se añaden trozos fuera de orden ni de otra versión.
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
@@ -31,6 +32,8 @@ export interface FeedOptions {
   onProgress?: (receivedBytes: number, totalBytes: number) => void;
   /** Duración a partir de los bytes que van llegando (trozo y su posición en el archivo); se consulta hasta que da un valor. */
   durationOf?: (bytes: Uint8Array, offset: number) => number | null;
+  /** Con él, el archivo completo (un solo búfer) se entrega al terminar bien: verificado, o sin hash declarado. */
+  onFile?: (bytes: Uint8Array) => void;
 }
 export interface FeedResult { requests: number; networkBytes: number; prefixUsed: boolean; verified: boolean | null; firstAppendMs: number; totalMs: number }
 
@@ -42,9 +45,10 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
   const firstBytes = o.firstBytes ?? STREAM_DEFAULTS.firstBytes;
   let chunk = o.chunkBytes ?? STREAM_DEFAULTS.chunkBytes; const maxChunk = o.maxChunkBytes ?? STREAM_DEFAULTS.maxChunkBytes;
-  // Los trozos se guardan (referencias, sin copia) para un solo hash nativo al final; un archivo enorme se recorre en JavaScript.
-  const received: Uint8Array[] | null = o.fileSha256 && o.size <= NATIVE_DIGEST_MAX_BYTES ? [] : null;
-  const hasher = o.fileSha256 && !received ? new Sha256() : null;
+  // Un solo búfer del tamaño del archivo para el hash nativo al final (y para `onFile`); un archivo enorme se recorre en JavaScript.
+  const native = Boolean(o.fileSha256) && o.size <= NATIVE_DIGEST_MAX_BYTES;
+  const hasher = o.fileSha256 && !native ? new Sha256() : null;
+  let file: Uint8Array | null = native || o.onFile ? new Uint8Array(o.size) : null;
   let pos = 0; let requests = 0; let networkBytes = 0; let firstAppendMs = -1;
   const prefixUsed = Boolean(o.prefix && o.prefix.byteLength > 0 && o.prefix.byteLength <= o.size);
   let durationKnown = !o.durationOf;
@@ -53,7 +57,7 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
     // Sin duración el navegador no puede mostrar el avance hasta el final del archivo: se fija en cuanto los bytes la revelan (al cerrar el
     // flujo, endOfStream la sustituye por la real de lo recibido).
     if (!durationKnown) { const d = o.durationOf!(bytes, pos); if (d && Number.isFinite(d) && d > 0) { durationKnown = true; o.sink.setDuration?.(d); } }
-    if (received) received.push(bytes); else hasher?.update(bytes);
+    file?.set(bytes, pos); hasher?.update(bytes);
     await o.sink.append(bytes);
     if (firstAppendMs < 0) firstAppendMs = clock();
     pos += bytes.byteLength; o.onProgress?.(pos, o.size);
@@ -83,17 +87,17 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
     }
     let verified: boolean | null = null;
     if (o.fileSha256) {
-      const actual = received ? await sha256Digest(received) : hasher!.digestHex(); verified = actual === o.fileSha256;
-      if (received) received.length = 0;
+      const actual = hasher ? hasher.digestHex() : await sha256Digest(file!); verified = actual === o.fileSha256;
       o.onIntegrity?.(verified, actual);
       if (!verified) { const e = Object.assign(new Error("audio hash differs from the declared hash"), { code: "MEDIA_HASH_MISMATCH" }); o.sink.fail(e); throw e; }
     }
     await o.sink.end();
+    if (file) o.onFile?.(file);
     return { requests, networkBytes, prefixUsed, verified, firstAppendMs, totalMs: clock() };
   } catch (error) {
     if ((error as { name?: string }).name !== "AbortError" && (error as { code?: string }).code !== "MEDIA_HASH_MISMATCH") o.sink.fail(error instanceof Error ? error : new Error(String(error)));
     throw error;
-  }
+  } finally { file = null; }
 }
 
 export function mseSupportsMp3(): boolean {

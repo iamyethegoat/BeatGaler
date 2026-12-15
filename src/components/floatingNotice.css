@@ -8,6 +8,5 @@
 .bg-floating-notice.is-progress .bg-floating-notice-dot { background: var(--bg-yellow); animation: bg-floating-notice-pulse 1.2s var(--bg-ease) infinite; }
 .bg-floating-notice-text { flex: 1 1 auto; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .bg-floating-notice > .bg-floating-notice-close > .bg-icon { width: 14px; height: 14px; }
-.bg-floating-notice > .bg-floating-notice-action { flex: none; }
 @keyframes bg-floating-notice-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes bg-floating-notice-pulse { 50% { opacity: .35; } }

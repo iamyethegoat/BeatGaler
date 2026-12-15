@@ -52,8 +52,6 @@ export interface CatalogMutationsOptions {
   onMasterPrepared?: (file: Blob, spec: TransferPartSpec) => void;
   /** E75: inicio/fin de cada transferencia (importación o reemplazo); `committedMasterMp3` = confirmada en PostgreSQL con un MASTER MP3. */
   onTransferActivity?: (event: { phase: "start" } | { phase: "end"; committedMasterMp3: boolean }) => void;
-  /** Cada cuánto se renueva la plaza reservada de una importación mientras la subida sigue viva (el servidor la reserva 15 min). */
-  reservationRenewMs?: number;
   signal?: AbortSignal;
 }
 
@@ -180,17 +178,15 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   }
 
   /**
-   * Descarta una subida pendiente solo si el servidor demuestra que nada de ella pudo llegar al proveedor (`discardable`): queda CANCELED,
-   * la plaza vuelve y la referencia se olvida. Si algo pudo enviarse no se toca (C7.8: decide la reconciliación). Sin red, no cambia nada.
+   * Única regla de descarte en el cliente: una subida pendiente se cancela solo si el servidor demuestra que nada de ella pudo llegar al
+   * proveedor (`discardable`): queda CANCELED, la plaza vuelve y la referencia se olvida. Si algo pudo enviarse no se toca (C7.8: decide la
+   * reconciliación). Sin red, no cambia nada. Lo que nadie descarta lo cancela el barrido del servidor al vencer la reserva.
    */
   async function discardIfUnsent(op: TransferOperationDto | null): Promise<boolean> {
     if (!op?.discardable) return false;
     try { if ((await transfer.cancel(op.operationId)).status !== "CANCELED") return false; } catch { return false; }
     forgetOperation(op.operationId);
     return true;
-  }
-  async function discardTransfer(operationId: string): Promise<boolean> {
-    try { return await discardIfUnsent(await transfer.getOperation(operationId)); } catch { return false; }
   }
 
   // §6.1-7: antes de crear una transferencia nueva, una anterior del MISMO beat (REPLACE: mismo beatId; IMPORT: mismo nombre) que aún pueda
@@ -208,11 +204,12 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
       throw new CatalogApiError(409, "OPERATION_PENDING", OPERATION_PENDING_MESSAGE, { operationId: ref.operationId, status: op?.status ?? null, label: ref.label });
     }
   }
-  // C7.1: la plaza de una importación se reserva 15 min; mientras la subida sigue viva se renueva (el servidor la limita a 24 h). Un fallo
-  // de renovación no detiene la subida: si la reserva vence, el commit lo dice y el worker la readmite cuando todo está verificado.
+  // C7.1: la plaza de una importación se reserva 15 min; mientras la subida sigue viva se renueva (el servidor la limita a 24 h). Es la señal
+  // de vida frente al barrido: en una espera entre reintentos (FLOOD_WAIT hasta 1 h) ningún ticket está vivo y, sin renovar, el barrido la
+  // cancelaría. Un fallo de renovación no detiene la subida: el commit no exige la reserva vigente (vuelve a comprobar la cuota).
   function renewWhileRunning(op: TransferOperationDto): () => void {
     if (op.reservation?.state !== "HELD") return () => {};
-    const timer = setInterval(() => { void transfer.renewReservation(op.operationId).catch(() => {}); }, options.reservationRenewMs ?? RESERVATION_RENEW_MS);
+    const timer = setInterval(() => { void transfer.renewReservation(op.operationId).catch(() => {}); }, RESERVATION_RENEW_MS);
     return () => clearInterval(timer);
   }
 
@@ -251,8 +248,9 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     try {
       let uncertain: string[];
       try { uncertain = await sendParts(op.operationId, parts, received, totalBytes, onProgress); } catch (error) {
-        // La subida no sigue (sin sesión directa, rechazos agotados, error del Cloud…): sin nada enviado se descarta y se puede repetir ya.
-        await discardTransfer(op.operationId);
+        // La subida no sigue (sin sesión directa, rechazos agotados, error del Cloud…): sin nada enviado se descarta ya, para que la plaza
+        // vuelva al momento (no al vencer la reserva) y el aviso de arranque no la dé por «en confirmación».
+        await transfer.getOperation(op.operationId).then(discardIfUnsent, () => false);
         throw error;
       }
       onProgress?.({ stage: "library", uploadedBytes: totalBytes, totalBytes });
@@ -311,7 +309,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return runTransfer({ kind: "REPLACE", beatId, expectedVersion, parts: resolved.map((r) => r.spec), metadata: Object.keys(patch).length ? patch : null }, prepared, resolved, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name });
   }
 
-  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, discardTransfer, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
+  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
     getPublisherPresets: () => commands.getPublisherPresets(options.signal),
     getPublishPermits: () => commands.getPublishPermits(options.signal),
     grantPublishPermits: (beatIds: string[]) => commands.grantPublishPermits(beatIds, options.signal),

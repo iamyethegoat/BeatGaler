@@ -262,30 +262,6 @@ export function artworkSourceFromDataTransfer(dataTransfer: DataTransfer): Artwo
   return artworkSourcesFromDataTransfer(dataTransfer)[0] ?? null;
 }
 
-export function artworkFileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (typeof file.size === "number" && file.size <= 0) {
-      reject(new Error("Dropped browser image File was empty."));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read dropped image."));
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        reject(new Error("Dropped image did not produce a data URL."));
-        return;
-      }
-      const comma = reader.result.indexOf(",");
-      if (!/^data:image\//i.test(reader.result) || comma < 0 || reader.result.slice(comma + 1).length < 8) {
-        reject(new Error("Dropped browser image File contained no usable image bytes."));
-        return;
-      }
-      resolve(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export function looksLikeArtworkDrop(dataTransfer: DataTransfer): boolean {
   if (artworkSourcesFromDataTransfer(dataTransfer).length > 0) return true;
   if (Array.from(dataTransfer.items || []).some(

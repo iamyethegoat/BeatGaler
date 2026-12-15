@@ -3,7 +3,6 @@
 // (envío) y catalogMediaClient (lectura) solo conocen esta interfaz; las sesiones, recuperación, versiones y confirmaciones siguen en PostgreSQL.
 // El navegador nunca recibe bot_token, api_hash ni la clave permanente: solo vincula una clave temporal propia (webTempAuth.ts, sin cambios;
 // su handshake corre en el Worker de datos para no bloquear la página).
-import { Sha256 } from "./catalogSha256";
 import {
   DIRECT_OPEN_TIMEOUT_MS,
   DirectUnavailableError,
@@ -41,8 +40,6 @@ export interface DirectRuntime extends WebTransportRuntime {
   cancelCatalogRead(targetRequestId: string): void;
   /** Handshake de la clave temporal fuera del hilo de la página (el Worker de datos). Sin él, corre en este hilo. */
   prepareTempAuth?: TemporarySessionOptions["prepareTempAuth"];
-  /** true: el runtime calcula el SHA-256 de las lecturas con `hash` según llegan los bytes (WebTransportCatalogReadInput.hash). */
-  readonly hashesReads?: boolean;
 }
 
 export interface CatalogDirectPortOptions {
@@ -76,11 +73,11 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
   /** Antelación de la renovación (el LAB la sube para forzar renovaciones durante una transferencia). */ renewMarginS?: number;
   /** Dónde corre el handshake de la clave temporal (el Worker de datos en producción). */ prepareTempAuth?: TemporarySessionOptions["prepareTempAuth"];
 } = {}): WebTransportControlApi {
-  const startPath: TemporarySessionOptions = { startPath: DIRECT_SESSION_PATH, ...(prepareTempAuth ? { prepareTempAuth } : {}) };
+  const sessionOptions: TemporarySessionOptions = { startPath: DIRECT_SESSION_PATH, prepareTempAuth };
   const unsupported = async (): Promise<never> => { throw new Error("Operation leases are not used by the catalog direct transport."); };
   return {
     reserve: () => catalogDirectControlRequest<WebTransportSessionPublic>(DIRECT_SESSION_PATH, {}),
-    bind: (bootstrap) => bindWebTransportSession(bootstrap, startPath),
+    bind: (bootstrap) => bindWebTransportSession(bootstrap, sessionOptions),
     // El bot ya es miembro del vault (es el mismo del gateway): no hay MASTER ni invitación; el Worker adquiere el peer por sí mismo.
     activate: async () => ({ activated: true as const, membership: null }),
     heartbeat: async (session: WebTransportSession) => {
@@ -89,7 +86,7 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
       // en curso siguen (en el nuevo si el vínculo invalidó al anterior) y ningún envío empieza a medias. Solo se aplaza unos segundos mientras
       // hay un envío pequeño (no reanudable).
       const needsRenewal = Math.floor(Date.now() / 1000) >= renewBefore && busy?.() !== true;
-      return { expired: false, credentialRefresh: needsRenewal ? await renewWebTransportSession(session, startPath) : null };
+      return { expired: false, credentialRefresh: needsRenewal ? await renewWebTransportSession(session, sessionOptions) : null };
     },
     authorize: unsupported,
     begin: unsupported,
@@ -136,19 +133,15 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
       if (!make) throw new DirectUnavailableError("UNSUPPORTED", "no direct runtime configured");
       const r = make();
       runtime = r;
-      const prepareTempAuth = typeof r.prepareTempAuth === "function" ? (dcId: number) => r.prepareTempAuth!(dcId) : undefined;
-      controller = new WebTransportController(r, options.api ?? createCatalogControlApi({ busy: () => smallSends > 0, renewMarginS: options.renewMarginS, prepareTempAuth }), { startupMessageIds: [] });
+      controller = new WebTransportController(r, options.api ?? createCatalogControlApi({
+        busy: () => smallSends > 0, renewMarginS: options.renewMarginS, prepareTempAuth: r.prepareTempAuth?.bind(r),
+      }), { startupMessageIds: [] });
     }
     return { controller, runtime };
   }
 
-  /**
-   * La sesión que vale AHORA: la del controlador vivo. Si el controlador la soltó (caducidad, renovación fallida, cierre por seguridad), no se
-   * sigue usando una copia vieja: la siguiente operación pasa por una apertura con plazo.
-   */
-  function liveSession(): WebTransportSession | null {
-    return controller?.currentSession ?? null;
-  }
+  // La sesión que vale es siempre `controller?.currentSession` (la del controlador vivo). Si el controlador la soltó (caducidad, renovación
+  // fallida, cierre por seguridad), no se sigue usando una copia vieja: la siguiente operación pasa por una apertura con plazo.
 
   function cooldownRemaining(): number {
     if (!failures) return 0;
@@ -183,7 +176,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
   async function ready(signal?: AbortSignal, readyOptions?: DirectReadyOptions): Promise<boolean> {
     if (closed || !options.enabled()) return false;
     if (signal?.aborted) throw abortError();
-    if (liveSession()) return true;
+    if (controller?.currentSession) return true;
     const started = Date.now();
     const budget = readyOptions?.maxWaitMs;
     if (!opening) {
@@ -193,7 +186,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
         if (budget == null || wait > budget) return false;
         await sleep(wait, signal);
         if (closed || !options.enabled()) return false;
-        if (liveSession()) return true;
+        if (controller?.currentSession) return true;
         if (!opening && cooldownRemaining() > 0) return false;
       }
       if (!opening) opening = open().finally(() => { opening = null; });
@@ -207,7 +200,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
 
   async function requireSession(): Promise<{ runtime: DirectRuntime; session: WebTransportSession }> {
     if (!(await ready())) throw new DirectUnavailableError("SESSION");
-    const s = liveSession();
+    const s = controller?.currentSession;
     if (!runtime || !s) throw new DirectUnavailableError("SESSION");
     return { runtime, session: s };
   }
@@ -221,7 +214,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     if (runtime === previous && c && c.currentSession) {
       const verified = await settleWithin(c.waitForVaultPeerReady().then(() => true, () => false), readyTimeoutMs);
       if (signal?.aborted) throw abortError();
-      if (verified === true && runtime === previous && liveSession()) return previous;
+      if (verified === true && runtime === previous && controller?.currentSession) return previous;
     }
     if (!(await ready(signal, { maxWaitMs: readyTimeoutMs })) || !runtime) throw new DirectUnavailableError("SESSION");
     return runtime;
@@ -252,12 +245,10 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     const offset = Math.max(0, Math.floor(opts.offset ?? 0));
     const length = opts.length == null ? ref.size - offset : Math.min(Math.floor(opts.length), ref.size - offset);
     if (length <= 0) return { blob: new Blob([]), sha256: null };
-    const wantHash = opts.hash === true && offset === 0 && length === ref.size;
-    // El SHA-256 se calcula en el Worker según llegan los bytes (sin bloquear la página). Mismo rigor: cubre exactamente los bytes devueltos,
-    // en orden y sin huecos; si algo no encaja (Worker reiniciado, recorte) no hay resumen y el llamador lo calcula sobre los bytes.
-    const hashSession = wantHash && r.hashesReads === true ? crypto.randomUUID() : null;
-    const hasher = wantHash && !hashSession ? new Sha256() : null;
-    let workerDigest: string | null = null; let trimmed = false;
+    // El SHA-256 (solo de la parte completa) lo calcula el Worker sobre los bytes que devuelve, sin bloquear la página: cubre exactamente esos
+    // bytes, en orden y sin huecos. Si algo no encaja (Worker reiniciado entre trozos) no hay resumen y el llamador lo calcula sobre los bytes.
+    const hashSession = opts.hash === true && offset === 0 && length === ref.size ? crypto.randomUUID() : null;
+    let sha256: string | null = null;
     const priority = opts.priority === "audio" ? "audio" as const : undefined;
     // Un solo trozo (lo habitual: ≤ 16 MiB) se devuelve también como bytes, sin pasar por Blob. Con varios, E77: el resultado se acumula como
     // Blob encadenado, no como una lista de búferes: un archivo grande (PROJECT) no queda entero en la memoria de JavaScript.
@@ -295,20 +286,18 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
           } finally { activeIds.delete(requestId); }
         }
         const returned = result.buffer.byteLength;
-        let bytes = new Uint8Array(result.buffer);
-        if (skip) { bytes = bytes.subarray(Math.min(skip, bytes.length)); skip = 0; }
-        if (bytes.length > length - got) { bytes = bytes.subarray(0, length - got); trimmed = true; }
+        // Se quita el inicio alineado a 4 KiB; el fin queda acotado a la parte (el Worker nunca devuelve más de lo pedido).
+        const bytes = new Uint8Array(result.buffer).subarray(skip, skip + length - got); skip = 0;
         if (!bytes.length) break;
-        if (hashSession && input.hash?.final) workerDigest = typeof result.sha256 === "string" ? result.sha256 : null;
+        if (input.hash?.final) sha256 = result.sha256 ?? null;
         if (acc) acc = new Blob([acc, bytes as BlobPart]);
         else if (first) { acc = new Blob([first as BlobPart, bytes as BlobPart]); first = null; }
         else first = bytes;
-        hasher?.update(bytes); got += bytes.length; position += returned; report(got);
+        got += bytes.length; position += returned; report(got);
         if (returned < ask) break; // el Worker devolvió menos de lo pedido (fin de objeto): lo que falte se detecta abajo como lectura corta
       }
     } finally { opts.signal?.removeEventListener("abort", onAbort); }
     if (got < length) throw new DirectUnavailableError("SESSION", `short read: ${got} of ${length} bytes`);
-    const sha256 = hasher ? hasher.digestHex() : hashSession && !trimmed ? workerDigest : null;
     if (acc || !first) return { blob: acc ?? new Blob([]), sha256 };
     const single: Uint8Array = first;
     let blob: Blob | null = null;

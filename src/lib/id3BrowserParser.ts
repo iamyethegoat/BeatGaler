@@ -1,3 +1,5 @@
+import { readBlobAsArrayBuffer } from "./readBlob";
+
 export interface BrowserId3Result {
   tags: Record<string, unknown>;
 }
@@ -135,23 +137,9 @@ function parseId3(bytes: Uint8Array): BrowserId3Result {
   return { tags };
 }
 
-function readFileArrayBuffer(file: File): Promise<ArrayBuffer> {
-  const native = (file as File & { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer;
-  if (typeof native === "function") return native.call(file);
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error || new Error("Could not read ID3 file."));
-    reader.onload = () => {
-      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
-      else reject(new Error("ID3 FileReader returned a non-binary result."));
-    };
-    reader.readAsArrayBuffer(file);
-  });
-}
-
 export const browserId3Reader = {
   read(file: File, handlers: BrowserId3Handlers): void {
-    void readFileArrayBuffer(file)
+    void readBlobAsArrayBuffer(file)
       .then(buffer => handlers.onSuccess(parseId3(new Uint8Array(buffer))))
       .catch(error => handlers.onError?.(error));
   },

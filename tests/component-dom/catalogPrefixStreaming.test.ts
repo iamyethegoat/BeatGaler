@@ -8,9 +8,9 @@ import { PREFIX_BYTES, createPrefixCache } from "../../src/features/library/cata
 import { feedStream, type StreamSink } from "../../src/features/library/catalog/catalogStreamSource";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import type { DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
+import { bytesOf } from "../helpers/testUtils";
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-const bytesOf = (n: number, salt = 1) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + salt * 7) & 0xff; return b; };
 function sink() { const got: Uint8Array[] = []; let ended = false; let failed: Error | null = null; let duration: number | null = null; const s: StreamSink = { append: async (b) => { got.push(b.slice()); }, end: async () => { ended = true; }, fail: (e) => { failed = e; }, setDuration: (d) => { duration = d; } }; return { s, got, get ended() { return ended; }, get failed() { return failed; }, get duration() { return duration; }, all: () => { const n = got.reduce((x, b) => x + b.length, 0); const o = new Uint8Array(n); let p = 0; for (const b of got) { o.set(b, p); p += b.length; } return o; } }; }
 
 describe("catalogPrefixCache", () => {
@@ -52,6 +52,19 @@ describe("feedStream", () => {
     // un prefijo local corrupto también se detecta al final (el hash cubre todos los bytes en orden)
     const pref = file.slice(0, PREFIX_BYTES); pref[10] ^= 1;
     await expect(feedStream({ size: file.length, fileSha256: fileSha, prefix: pref, read: reader([]), sink: sink().s, signal: new AbortController().signal })).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
+  });
+  it("onFile: recibe el archivo completo (un solo búfer) solo si termina verificado o sin hash; con hash incorrecto o cancelado, nunca", async () => {
+    const small = bytesOf(300_000, 6); const smallSha = sha(small);
+    const files: Uint8Array[] = []; const onFile = (b: Uint8Array) => { files.push(b); };
+    const feed = (over: Partial<Parameters<typeof feedStream>[0]>) => feedStream({ size: small.length, fileSha256: smallSha, prefix: null, read: reader([], small), sink: sink().s, signal: new AbortController().signal, onFile, ...over });
+    await feed({ prefix: small.slice(0, PREFIX_BYTES) });
+    await feed({ fileSha256: null });
+    expect(files).toHaveLength(2); for (const f of files) expect(f).toEqual(small);
+    const bad = small.slice(); bad[200_000] ^= 1;
+    await expect(feed({ read: reader([], bad) })).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
+    const ac = new AbortController(); ac.abort();
+    await expect(feed({ signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(files).toHaveLength(2);
   });
   it("duración: se consulta con cada trozo y su posición hasta que se conoce; se fija antes de añadir ese trozo y ya no se consulta más", async () => {
     const order: string[] = []; const asked: number[] = [];

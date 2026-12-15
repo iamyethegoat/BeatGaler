@@ -78,4 +78,12 @@ describe("rutas de subida de portada", () => {
     expect(image_base64).toMatch(/^data:image\/jpeg;base64,/);
     expect(drawn).toEqual([[0, 0, 1400, 1400, 0, 0, COVER_PX, COVER_PX]]);
   });
+
+  it("la portada incrustada que ya cabe (o no se puede decodificar) se importa tal cual, con sus bytes", async () => {
+    size = { width: 600, height: 600 };
+    vi.spyOn(browserId3Reader, "read").mockImplementation((_file, handlers) => { handlers.onSuccess({ tags: { picture: { data: [1, 2, 3, 4], format: "image/png" } } }); });
+    const { image_base64 } = await readId3Metadata(new File([new Uint8Array(10)], "a.mp3", { type: "audio/mpeg" }));
+    expect(image_base64).toBe("data:image/png;base64,AQIDBA==");
+    expect(encoded).toEqual([]);
+  });
 });

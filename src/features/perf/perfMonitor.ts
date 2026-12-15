@@ -23,7 +23,7 @@ const PROVIDER_WORDS = /telegram|mtproto|mtcute/gi;
 const sources = new Map<string, () => Snapshot>();
 const events: FreezeEvent[] = [];
 const plays: Array<PlayRecord & { t0: number }> = [];
-let previous: Saved | null = null;
+let previousRaw: string | null = null; // informe de la visita anterior, sin parsear hasta que se pide
 let installed = false;
 let dirty = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -80,11 +80,13 @@ function onAudioPlaying(event: Event): void {
   }
 }
 
+const publicPlays = (): PlayRecord[] => plays.map(({ t0: _t0, ...p }) => p);
+
 function persist(): void {
   if (!dirty) return;
   dirty = false;
   try {
-    const saved: Saved = { v: 1, savedAt: Date.now(), startedAt, events, plays: plays.map(({ t0: _t0, ...p }) => p) };
+    const saved: Saved = { v: 1, savedAt: Date.now(), startedAt, events, plays: publicPlays() };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   } catch { /* sin almacenamiento (privado, cuota): el informe sigue en memoria */ }
 }
@@ -101,6 +103,7 @@ interface LoafEntry extends PerformanceEntry { blockingDuration?: number; render
 
 function onFrame(entry: PerformanceEntry): void {
   const e = entry as LoafEntry;
+  if (e.duration < MIN_MS) return;
   const end = e.startTime + e.duration;
   const scripts = [...(e.scripts ?? [])].sort((a, b) => b.duration - a.duration).slice(0, 3).map((s) => ({
     invoker: String(s.invoker ?? ""), source: fileOf(String(s.sourceURL ?? "")), fn: String(s.sourceFunctionName ?? ""), ms: round(s.duration),
@@ -132,25 +135,32 @@ function eventLines(list: readonly FreezeEvent[]): string[] {
 function playLines(list: readonly PlayRecord[]): string[] {
   return [...list].reverse().map((p) => `  ${time(p.at)}  beat=${p.beat.slice(0, 12)} ${p.mode ?? "?"} access=${p.accessMs ?? "?"}ms prefix=${p.prefix ?? "?"} firstAppend=${p.firstAppendMs ?? "-"}ms playing=${p.playingMs ?? "-"}ms${p.error ? ` error=${p.error}` : ""}`);
 }
+/** Un apartado del informe (bloqueos o reproducciones, de esta visita o de la anterior). */
+const section = <T,>(title: string, list: readonly T[], lines: (list: readonly T[]) => string[]) => [title, ...(list.length ? lines(list) : ["  none"])];
+function readPrevious(): Saved | null {
+  try {
+    const saved = previousRaw ? (JSON.parse(previousRaw) as Saved) : null;
+    return saved?.v === 1 && Array.isArray(saved.events) && Array.isArray(saved.plays) ? saved : null;
+  } catch { return null; }
+}
 
 /** El informe completo (texto legible + JSON), sin el nombre del proveedor de almacenamiento. */
 export function buildPerfReport(): string {
   const now = Date.now();
-  const current = { startedAt, events, plays: plays.map(({ t0: _t0, ...p }) => p) };
+  const current = { startedAt, events, plays: publicPlays() };
+  const previous = readPrevious();
   const lines = [
     "BeatGaler performance report",
     `generated ${new Date(now).toISOString()} · page ${typeof location !== "undefined" ? location.pathname : "?"} · open ${round((now - startedAt) / 1000)} s`,
     `browser ${typeof navigator !== "undefined" ? navigator.userAgent : "?"}`,
     `now: ${ctxLine(context())}`,
     "",
-    `Freezes ≥${MIN_MS} ms, newest first (${events.length}):`,
-    ...(events.length ? eventLines(events) : ["  none"]),
+    ...section(`Freezes ≥${MIN_MS} ms, newest first (${events.length}):`, events, eventLines),
     "",
-    `Plays, newest first (${plays.length}):`,
-    ...(plays.length ? playLines(current.plays) : ["  none"]),
+    ...section(`Plays, newest first (${plays.length}):`, current.plays, playLines),
   ];
-  if (previous) lines.push("", `Previous visit (saved ${new Date(previous.savedAt).toISOString()}):`, `Freezes (${previous.events.length}):`,
-    ...(previous.events.length ? eventLines(previous.events) : ["  none"]), `Plays (${previous.plays.length}):`, ...(previous.plays.length ? playLines(previous.plays) : ["  none"]));
+  if (previous) lines.push("", `Previous visit (saved ${new Date(previous.savedAt).toISOString()}):`,
+    ...section(`Freezes (${previous.events.length}):`, previous.events, eventLines), ...section(`Plays (${previous.plays.length}):`, previous.plays, playLines));
   lines.push("", "JSON:", JSON.stringify({ current, previous }));
   return lines.join("\n").replace(PROVIDER_WORDS, "galer-cloud");
 }
@@ -159,11 +169,7 @@ export function buildPerfReport(): string {
 export function installPerfMonitor(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    const saved = raw ? (JSON.parse(raw) as Saved) : null;
-    if (saved?.v === 1 && Array.isArray(saved.events) && Array.isArray(saved.plays)) previous = saved;
-  } catch { previous = null; }
+  try { previousRaw = window.localStorage.getItem(STORAGE_KEY); } catch { previousRaw = null; }
   const types = typeof PerformanceObserver !== "undefined" ? PerformanceObserver.supportedEntryTypes ?? [] : [];
   if (!(types.includes("long-animation-frame") && observe("long-animation-frame", onFrame))) {
     if (types.includes("longtask")) observe("longtask", (e) => record({ kind: "task", ms: round(e.duration) }));

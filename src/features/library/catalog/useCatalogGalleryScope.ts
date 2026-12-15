@@ -90,29 +90,13 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     }), [interactionStore, query, ordinalOf, setNotice, refreshAfterMutation]);
   const isSelected = useMemo(() => interactionStore.isSelected.bind(null), [interactionStore, interaction.selection]);
 
-  // ---- reproducción: la sesión decide, el motor aprobado suena ----
-  const playbackLink = useRef<ReturnType<typeof linkPlayback> | null>(null);
-  const playbackEngine = useRef({ state: audio, play, seek, togglePause: toggleEnginePause });
-  useEffect(() => () => {
-    playbackLink.current?.dispose();
-    playbackLink.current = null;
-  }, []);
-  // La posición de la canción llega por el reloj del motor (sin volver a dibujar la página); el final de la canción, por el estado.
-  const syncEngine = useRef(() => {});
-  useEffect(() => {
-    playbackEngine.current = { state: audio, play, seek, togglePause: toggleEnginePause };
-    const link = playbackLink.current ??= linkPlayback(session, () => playbackEngine.current, {
-      audioPaused: isAudioPaused,
-    });
-    link.setSession(session);
-    syncEngine.current = () => link.onEngineState({ endedSeq: playbackEngine.current.state.endedSeq, progress: clock.get().progress },
-      (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error));
-    syncEngine.current();
-  });
-  useEffect(() => clock.subscribe(() => syncEngine.current()), [clock]);
+  // ---- reproducción: la sesión decide y el motor aprobado suena. El final de la canción llega por el reloj del motor y la posición solo la
+  // lee Previous: el avance de la canción no vuelve a dibujar la página. ----
+  useEffect(() => linkPlayback(session, { play, seek, togglePause: toggleEnginePause, audioPaused: isAudioPaused, onEnded: clock.onEnded },
+    (error) => reportPlaybackFailure(setNotice, "Couldn't continue to the next beat", error)), [session, play, seek, toggleEnginePause, isAudioPaused, clock, setNotice]);
   const { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, playQueueIndex } = useMemo(() => createGalleryPlaybackCommands({
-    session, knownDto, playingId: audio.playingId, togglePause, setNotice,
-  }), [session, knownDto, audio.playingId, togglePause, setNotice]);
+    session, knownDto, playingId: audio.playingId, position: () => clock.get().progress, togglePause, setNotice,
+  }), [session, knownDto, audio.playingId, clock, togglePause, setNotice]);
   const [showQueue, setShowQueue] = useState(false);
   const toggleQueue = useCallback(() => setShowQueue((v) => !v), []);
   const closeQueue = useCallback(() => setShowQueue(false), []);

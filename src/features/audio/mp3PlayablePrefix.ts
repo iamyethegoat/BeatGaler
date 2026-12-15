@@ -133,13 +133,6 @@ function hasMarker(bytes: Uint8Array, offset: number, marker: string): boolean {
   return true;
 }
 
-/** Duration recorded by an MP3 encoder in the first MPEG frame, if present. */
-export function mp3DeclaredDuration(input: ArrayBuffer | Uint8Array): number | null {
-  const bytes = asBytes(input);
-  const firstFrameOffset = measureMp3PlayablePrefix(bytes).firstFrameOffset;
-  return firstFrameOffset === null ? null : declaredDurationAt(bytes, firstFrameOffset);
-}
-
 /**
  * Duration probe for an MP3 that arrives in order (streaming). Each call gets the next bytes and their offset in the file and answers as
  * soon as the first MPEG frame is in view: the encoder's declared duration (Xing/Info/VBRI) or, without one, an estimate from the average
@@ -160,6 +153,7 @@ export function createMp3DurationProbe(fileSize: number): (bytes: Uint8Array, of
   };
 }
 
+/** Duration recorded by the MP3 encoder (Xing/Info/VBRI) in the first MPEG frame, if present. */
 function declaredDurationAt(bytes: Uint8Array, firstFrameOffset: number): number | null {
   const frame = parseFrame(bytes, firstFrameOffset);
   if (!frame || frame.layer !== 3) return null;

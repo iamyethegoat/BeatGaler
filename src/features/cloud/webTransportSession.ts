@@ -9,7 +9,6 @@ import type {
   PreparedWebTempAuth,
   TempAuthBinding,
   TempAuthLongJson,
-  TempAuthMetadata,
   TempAuthSessionState,
 } from "./webTempAuth";
 
@@ -281,36 +280,35 @@ async function prepareTempAuthFor(dcId: number, options?: TemporarySessionOption
   return prepareWebTempAuth(dcId);
 }
 
+/** Vincula a `lease` una clave temporal nueva generada en el navegador (apertura o renovación) y reintenta los fallos transitorios del handshake. */
 async function bindTemporarySession(
-  bootstrap: WebTransportSessionPublic,
-  metadata?: TempAuthMetadata,
-  options?: TemporarySessionOptions,
+  lease: Pick<WebTransportSessionPublic, "session_id" | "generation" | "transport_id" | "temp_auth">,
+  options: TemporarySessionOptions | undefined,
+  renewal: boolean,
 ): Promise<WebTransportSession> {
-  const safeBootstrap = validateBootstrap(bootstrap);
-  if (metadata) throw new Error("Unexpected prebuilt temporary-auth metadata.");
-
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
     let prepared: PreparedWebTempAuth | null = null;
     try {
-      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareTempAuthFor(safeBootstrap.temp_auth.dc_id, options), { attempt });
-      const rawResponse = validateBootstrap(await transportRequest<WebTransportSessionPublic>(options?.startPath ?? "/transport/session/start", {
+      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareTempAuthFor(lease.temp_auth.dc_id, options), renewal ? { attempt, renewal } : { attempt });
+      const response = validateBootstrap(await transportRequest<WebTransportSessionPublic>(options?.startPath ?? "/transport/session/start", {
         browserClientId: getWebClientId(),
         tempAuthMetadata: prepared.metadata,
       }));
-      const response = rawResponse;
       if (
-        response.session_id !== safeBootstrap.session_id ||
-        response.generation !== safeBootstrap.generation ||
-        response.transport_id !== safeBootstrap.transport_id ||
-        response.temp_auth.api_id !== safeBootstrap.temp_auth.api_id
+        response.session_id !== lease.session_id ||
+        response.generation !== lease.generation ||
+        response.transport_id !== lease.transport_id ||
+        response.temp_auth.api_id !== lease.temp_auth.api_id
       ) {
-        throw new Error("Galer Cloud changed the Direct lease while binding temporary authorization.");
+        throw new Error(renewal
+          ? "Galer Cloud changed the Direct lease during temporary-auth renewal."
+          : "Galer Cloud changed the Direct lease while binding temporary authorization.");
       }
       const binding = response.temp_auth.binding;
       const expiresAt = Number(response.temp_auth.expires_at || 0);
       if (!binding || expiresAt !== prepared.metadata.expiresAt) {
-        throw new Error("Galer Cloud returned an incomplete temporary authorization binding.");
+        throw new Error(renewal ? "Galer Cloud returned an incomplete renewal binding." : "Galer Cloud returned an incomplete temporary authorization binding.");
       }
       const imported = await observePlayStep("TEMP_AUTH_BIND", () => prepared!.bind(binding), { attempt });
       return {
@@ -325,7 +323,7 @@ async function bindTemporarySession(
     } catch (error) {
       lastError = error;
       if (!isTransientWebTempAuthError(error) || attempt >= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS) throw error;
-      console.warn(`[web/temp-auth] transient handshake failure; retrying with fresh temp auth attempt=${attempt + 1}`);
+      console.warn(`[web/temp-auth] transient ${renewal ? "renewal" : "handshake"} failure; retrying with fresh temp auth attempt=${attempt + 1}`);
     } finally {
       if (prepared) await observePlayStep("TEMP_AUTH_DESTROY", () => prepared!.destroy(), { attempt }).catch(() => {});
     }
@@ -344,7 +342,7 @@ export async function reserveWebTransportSession(): Promise<WebTransportSessionP
 
 /** Creates and binds a fresh, memory-only temporary MTProto authorization to an already reserved lease. */
 export async function bindWebTransportSession(bootstrap: WebTransportSessionPublic, options?: TemporarySessionOptions): Promise<WebTransportSession> {
-  return bindTemporarySession(bootstrap, undefined, options);
+  return bindTemporarySession(validateBootstrap(bootstrap), options, false);
 }
 
 /** Opens/reuses a lease, then binds a client-generated temporary key. No permanent transport secret reaches the browser. */
@@ -352,49 +350,9 @@ export async function prepareWebTransportSession(): Promise<WebTransportSession>
   return bindWebTransportSession(await reserveWebTransportSession());
 }
 
+/** Renueva la clave temporal de la sesión vigente (misma reserva). */
 export async function renewWebTransportSession(session: WebTransportSession, options?: TemporarySessionOptions): Promise<WebTransportSession> {
-  let lastError: unknown = null;
-  for (let attempt = 1; attempt <= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
-    let prepared: PreparedWebTempAuth | null = null;
-    try {
-      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareTempAuthFor(session.temp_auth.dc_id, options), { attempt, renewal: true });
-      const rawResponse = validateBootstrap(await transportRequest<WebTransportSessionPublic>(options?.startPath ?? "/transport/session/start", {
-        browserClientId: getWebClientId(),
-        tempAuthMetadata: prepared.metadata,
-      }));
-      const response = rawResponse;
-      if (
-        response.session_id !== session.session_id ||
-        response.generation !== session.generation ||
-        response.transport_id !== session.transport_id ||
-        response.temp_auth.api_id !== session.temp_auth.api_id
-      ) {
-        throw new Error("Galer Cloud changed the Direct lease during temporary-auth renewal.");
-      }
-      const binding = response.temp_auth.binding;
-      const expiresAt = Number(response.temp_auth.expires_at || 0);
-      if (!binding || expiresAt !== prepared.metadata.expiresAt) {
-        throw new Error("Galer Cloud returned an incomplete renewal binding.");
-      }
-      const imported = await observePlayStep("TEMP_AUTH_BIND", () => prepared!.bind(binding), { attempt });
-      return {
-        ...response,
-        temp_auth_required: false,
-        temp_auth: { ...response.temp_auth, expires_at: expiresAt, binding },
-        temp_auth_key: imported.authKey,
-        temp_session_id: prepared.metadata.tempSessionId,
-        temp_session_state: imported.sessionState,
-        temp_primary_dcs: imported.primaryDcs,
-      } as WebTransportSession;
-    } catch (error) {
-      lastError = error;
-      if (!isTransientWebTempAuthError(error) || attempt >= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS) throw error;
-      console.warn(`[web/temp-auth] transient renewal failure; retrying with fresh temp auth attempt=${attempt + 1}`);
-    } finally {
-      if (prepared) await observePlayStep("TEMP_AUTH_DESTROY", () => prepared!.destroy(), { attempt }).catch(() => {});
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  return bindTemporarySession(session, options, true);
 }
 
 export async function activateWebTransportSession(session: WebTransportSessionPublic): Promise<WebTransportActivationResult> {

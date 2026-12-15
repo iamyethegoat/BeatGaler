@@ -35,6 +35,8 @@ export interface FirstBlockBackend {
   all(): Promise<unknown[]>;
   /** Solo las claves (sin leer los bloques de hasta 2 MiB). */
   keys(): Promise<string[]>;
+  /** Fecha de guardado por clave, también sin leer los bloques (para podar las más antiguas). */
+  savedAt(): Promise<Map<string, number>>;
 }
 
 export const identityOf = (accountId: string, ctx: Pick<CatalogContext, "user_id" | "vault_id" | "authority_era" | "authority_epoch" | "generation_id">): FirstBlockIdentity | null =>
@@ -102,17 +104,17 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
 
   async function prune(keepKey: string, accountId: string): Promise<void> {
     if (!backend) return;
-    // Casi siempre no sobra ninguna copia: se cuentan las claves y solo si se pasa del límite se leen los registros (para ordenar por fecha).
+    // Casi siempre no sobra ninguna copia: se cuentan las claves y solo si se pasa del límite se leen las fechas (nunca los bloques).
     const keys = (await backend.keys()).filter((k) => k !== keepKey);
-    if (keys.length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES && keys.filter((k) => identityOfKey(k).accountId === accountId).length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT) return;
-    const all = (await backend.all()).filter((e): e is FirstBlockEntry => Boolean(e && typeof e === "object" && isStr((e as FirstBlockEntry).key)));
-    const byAge = all.filter((e) => e.key !== keepKey).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    const own = (k: string) => identityOfKey(k).accountId === accountId;
+    if (keys.length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES && keys.filter(own).length + 1 <= FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT) return;
+    const savedAt = await backend.savedAt(); // una copia sin fecha (anterior a guardarla aparte) cuenta como la más antigua
+    const byAge = keys.sort((a, b) => (savedAt.get(b) ?? 0) - (savedAt.get(a) ?? 0));
     const drop: string[] = [];
     let mine = 1, total = 1;
-    for (const e of byAge) {
-      const own = e.accountId === accountId;
-      if ((own && mine >= FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT) || total >= FIRST_BLOCK_CACHE_MAX_ENTRIES) { drop.push(e.key); continue; }
-      if (own) mine++; total++;
+    for (const k of byAge) {
+      if ((own(k) && mine >= FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT) || total >= FIRST_BLOCK_CACHE_MAX_ENTRIES) { drop.push(k); continue; }
+      if (own(k)) mine++; total++;
     }
     if (drop.length) await backend.delete(drop);
   }
@@ -185,21 +187,25 @@ export function memoryFirstBlockBackend(): FirstBlockBackend & { map: Map<string
     delete: async (keys) => { for (const k of keys) map.delete(k); },
     all: async () => [...map.values()].map((v) => structuredClone(v)),
     keys: async () => [...map.keys()],
+    savedAt: async () => new Map([...map].map(([k, v]) => [k, Number((v as FirstBlockEntry | null)?.savedAt) || 0])),
   };
 }
 
 export function indexedDbFirstBlockBackend(factory?: IDBFactory | null): FirstBlockBackend | null {
   const idb = resolveIdbFactory(factory);
   if (!idb) return null;
-  // Un open() fallido se reintenta y onversionchange cierra la conexión.
-  const conn = createIdbConnection({ factory: idb, name: FIRST_BLOCK_CACHE_DB, version: 1, stores: [{ name: "entries", keyPath: "key" }], settle: "transaction", retryOpen: true, closeOnVersionChange: true, timeouts: CATALOG_IDB_TIMEOUTS.firstBlock });
-  const tx = <T,>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> => conn.run<T>(mode, ["entries"], (t) => fn(t.objectStore("entries")));
+  // Un open() fallido se reintenta y onversionchange cierra la conexión. v2 añade `meta` (clave → savedAt), escrita y borrada en la misma
+  // transacción que `entries`; las copias de v1 no tienen fecha y son las primeras en podarse.
+  const conn = createIdbConnection({ factory: idb, name: FIRST_BLOCK_CACHE_DB, version: 2, stores: [{ name: "entries", keyPath: "key" }, { name: "meta", keyPath: "key" }], settle: "transaction", retryOpen: true, closeOnVersionChange: true, timeouts: CATALOG_IDB_TIMEOUTS.firstBlock });
+  const run = <T,>(mode: IDBTransactionMode, store: "entries" | "meta", fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> => conn.run<T>(mode, [store], (t) => fn(t.objectStore(store)));
+  const write = (fn: (entries: IDBObjectStore, meta: IDBObjectStore) => void) => conn.run("readwrite", ["entries", "meta"], (t) => { fn(t.objectStore("entries"), t.objectStore("meta")); });
   return {
-    get: (k) => tx("readonly", (s) => s.get(k)),
-    put: async (e) => { await tx("readwrite", (s) => { s.put(e); }); },
-    delete: async (keys) => { if (keys.length) await tx("readwrite", (s) => { for (const k of keys) s.delete(k); }); },
-    all: async () => (await tx<unknown[]>("readonly", (s) => s.getAll())) ?? [],
-    keys: async () => ((await tx<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String),
+    get: (k) => run("readonly", "entries", (s) => s.get(k)),
+    put: async (e) => { await write((entries, meta) => { entries.put(e); meta.put({ key: e.key, savedAt: e.savedAt }); }); },
+    delete: async (keys) => { if (keys.length) await write((entries, meta) => { for (const k of keys) { entries.delete(k); meta.delete(k); } }); },
+    all: async () => (await run<unknown[]>("readonly", "entries", (s) => s.getAll())) ?? [],
+    keys: async () => ((await run<IDBValidKey[]>("readonly", "entries", (s) => s.getAllKeys())) ?? []).map(String),
+    savedAt: async () => new Map(((await run<Array<{ key: string; savedAt: number }>>("readonly", "meta", (s) => s.getAll())) ?? []).map((m) => [m.key, m.savedAt])),
   };
 }
 
