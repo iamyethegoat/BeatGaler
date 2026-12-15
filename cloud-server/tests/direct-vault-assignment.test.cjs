@@ -51,8 +51,10 @@ function fakePool() {
           counts.set(row.transport_bot_id, counts.get(row.transport_bot_id) + 1);
         }
       }
+      // Mirrors the SQL: with an activation row, only its allow-listed bots are candidates.
+      const allowed = sql.includes('catalog_native_activation') && pool.activation ? new Set(pool.activation) : null;
       const candidates = [...bots.values()]
-        .filter(row => !row.quarantined && !row.rotation_pending)
+        .filter(row => !row.quarantined && !row.rotation_pending && (!allowed || allowed.has(row.id)))
         .map(row => ({ id: row.id, assignment_count: String(counts.get(row.id) || 0) }))
         .sort((a, b) => Number(a.assignment_count) - Number(b.assignment_count) || a.id.localeCompare(b.id));
       return { rows: candidates.slice(0, 1) };
@@ -155,6 +157,19 @@ function addVault(pool, id, chatId) {
   const counts = new Map(eightyBots.map(bot => [bot.id, 0]));
   for (const row of balancedPool.vaults.values()) counts.set(row.transport_bot_id, counts.get(row.transport_bot_id) + 1);
   assert.deepEqual([...counts.values()], Array(80).fill(2), '160 vaults over 80 bots must balance to two persistent assignments each');
+
+  // A bot in the pool but not in the native activation allow-list is never given to a new library.
+  const activatedPool = fakePool();
+  activatedPool.activation = ['Bot02'];
+  const activatedStore = createDirectVaultAssignmentStore(activatedPool, activatedPool);
+  await activatedStore.syncTransportBots([{ id: 'Bot01' }, { id: 'Bot02' }]);
+  addVault(activatedPool, 'vault-x', '-3001');
+  addVault(activatedPool, 'vault-y', '-3002');
+  assert.equal((await activatedStore.assignIfMissing({ vaultId: 'vault-x' })).transportBotId, 'Bot02');
+  assert.equal((await activatedStore.assignIfMissing({ vaultId: 'vault-y' })).transportBotId, 'Bot02', 'a less loaded but non-activated bot must not win');
+  activatedPool.activation = [];
+  addVault(activatedPool, 'vault-z', '-3003');
+  await assert.rejects(() => activatedStore.assignIfMissing({ vaultId: 'vault-z' }), error => error.code === 'TRANSPORT_ASSIGNMENT_NO_BOTS');
 
   console.log('PASS persistent Direct vault assignment store semantics');
 })().catch(error => {

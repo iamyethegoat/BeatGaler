@@ -140,6 +140,10 @@ class DirectVaultAssignmentStore {
          FROM transport_bots tb
          LEFT JOIN vaults v ON v.transport_bot_id=tb.id
          WHERE tb.quarantined=false AND tb.rotation_pending=false
+           -- With the native catalog activated, only its allow-listed bots may serve a library (otherwise the
+           -- library is born with BOT_NOT_IN_NATIVE_ACTIVATION). Before activation there is no row: any bot.
+           AND (NOT EXISTS (SELECT 1 FROM catalog_native_activation)
+                OR tb.id IN (SELECT jsonb_array_elements_text(a.transport_bot_ids::jsonb) FROM catalog_native_activation a))
          GROUP BY tb.id
          ORDER BY COUNT(v.id) ASC,tb.id ASC
          LIMIT 1`,
