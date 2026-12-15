@@ -45,6 +45,8 @@ export interface TransferOperationDto {
   reservation: { state: string; expiresAt: string } | null;
   result: { beatId: string; version: string; revision: string } | null;
   lastError: string | null;
+  /** Solo en GET: cancelarla la termina sin efecto en el proveedor (ninguna parte pudo enviarse); se puede descartar. */
+  discardable?: boolean;
   replay?: boolean;
   created?: boolean;
   upload?: UploadOutcome;

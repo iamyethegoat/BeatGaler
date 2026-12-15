@@ -157,6 +157,29 @@ test('informe REJECTED → nuevo ticket con el mismo random_id → recibo → co
   });
 });
 
+test('subida abandonada: con cada intento informado sin efecto se puede descartar (CANCELED, plaza devuelta); con un ticket sin informe no (RECONCILE, C7.8) y el barrido no la toca', async () => {
+  await withDb(async (pool) => {
+    const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(1500, 7);
+    const mk = (name) => m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name } } });
+    const pending = async () => (await pool.query('SELECT pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0].n;
+    const get = async (op) => m.ops.getOperation({ userId: lib.userId, operationId: op.operationId });
+    const rejected = await mk('Rejected'); const open = await mk('Open');
+    for (let i = 0; i < 2; i++) {
+      const t = await m.direct.issueSendTicket({ ...hdrOf(lib), operationId: rejected.operationId, partKey: 'm0' });
+      await m.direct.reportSend({ ...hdrOf(lib), operationId: rejected.operationId, partKey: 'm0', attempt: t.attempt, outcome: 'REJECTED', code: 'FLOOD_WAIT_3', retryAfterMs: 3000 });
+    }
+    await m.direct.issueSendTicket({ ...hdrOf(lib), operationId: open.operationId, partKey: 'm0' });
+    assert.deepEqual([(await get(rejected)).discardable, (await get(open)).discardable, await pending()], [true, false, 2]);
+    await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND operation_id = $2", [lib.userId, open.operationId]);
+    assert.deepEqual(await m.ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
+    const c1 = await m.ops.cancelOperation({ ...hdrOf(lib), operationId: rejected.operationId });
+    assert.deepEqual([c1.status, c1.reservation.state, await pending()], ['CANCELED', 'RELEASED', 1]);
+    const c2 = await m.ops.cancelOperation({ ...hdrOf(lib), operationId: open.operationId });
+    assert.deepEqual([c2.status, c2.reservation.state, await pending()], ['RECONCILE', 'HELD', 1]);
+    assert.equal(m.server.messages().length, 0);
+  });
+});
+
 test('respuesta perdida (el mensaje SÍ existe): UNCERTAIN → sin reenvío → la reconciliación NO adopta sola (E5/C7.8) y queda para revisión', async () => {
   await withDb(async (pool) => {
     const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(2200, 9);

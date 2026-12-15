@@ -194,8 +194,8 @@ test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEED
   } finally { await Promise.all(pools.map((p) => p.end())); }
 }));
 
-test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin borrar nada, readmitir re-comprueba cuota; expireReservations libera plazas vencidas', () => withDb(async (pool) => {
-  const lib = await nativeLibrary(pool); const { ops } = mk(pool, 2);
+test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin borrar nada, readmitir re-comprueba cuota; el barrido solo cancela importaciones vencidas sin nada enviado', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops, access } = mk(pool, 2);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('Renew') });
   const before = (await pool.query('SELECT expires_at FROM catalog_reservations WHERE user_id = $1', [lib.userId])).rows[0].expires_at;
@@ -215,12 +215,24 @@ test('reservas: renovar (+15 min, tope 24 h), vencimiento bloquea el commit sin 
   const re = await ops.readmitReservation({ ...hdr, operationId: op.operationId });
   assert.deepEqual([re.readmitted, re.reservation.state, (await libRow(pool, lib.userId)).pending], [true, 'HELD', 1]);
   assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
-  // expireReservations: dos reservas vencidas → pending −2; una viva se conserva
-  for (const n of ['a', 'b', 'c']) await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent(`exp-${n}`) }).catch((e) => { if (e.code !== 'QUOTA_EXCEEDED') throw e; });
-  // max 2: solo una reserva cupo (1 activo + 1 pending). Forzamos vencimiento y liberación.
-  await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND state = 'HELD'", [lib.userId]);
-  const ex = await ops.expireReservations({ ...hdr });
-  assert.deepEqual([ex.expired, (await libRow(pool, lib.userId)).pending], [1, 0]);
+  // Barrido del worker: con la reserva vencida, la importación nunca despachada termina CANCELED (reserva EXPIRED, plaza devuelta);
+  // la despachada (pudo enviarse, C7.8) y la renovada no se tocan. Idempotente.
+  access.maxBeats = 10;
+  const mkOp = (name) => ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent(name) });
+  const idle = await mkOp('exp-idle'); const dispatched = await mkOp('exp-dispatched'); const alive = await mkOp('exp-alive');
+  await ops.markDispatched({ ...hdr, operationId: dispatched.operationId, partKey: 'm0' });
+  await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND state = 'HELD' AND operation_id <> $2", [lib.userId, alive.operationId]);
+  assert.equal((await libRow(pool, lib.userId)).pending, 3);
+  const unsentBefore = await ops.getOperation({ userId: lib.userId, operationId: idle.operationId });
+  assert.deepEqual([unsentBefore.discardable, (await ops.getOperation({ userId: lib.userId, operationId: dispatched.operationId })).discardable], [true, false]);
+  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
+  const [a, b, c] = await Promise.all([idle, dispatched, alive].map((o) => ops.getOperation({ userId: lib.userId, operationId: o.operationId })));
+  assert.deepEqual([a.status, a.reservation.state, a.lastError, a.discardable], ['CANCELED', 'EXPIRED', 'RESERVATION_EXPIRED', false]);
+  assert.deepEqual([b.status === 'CANCELED', b.reservation.state], [false, 'HELD'], 'pudo enviarse: queda para la reconciliación');
+  assert.deepEqual([c.status, c.reservation.state], ['PREPARED', 'HELD']);
+  assert.equal((await libRow(pool, lib.userId)).pending, 2);
+  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
+  await assert.rejects(ops.renewReservation({ ...hdr, operationId: idle.operationId }), (e) => e.code === 'RESERVATION_INVALID');
 }));
 
 test('REPLACE: versión esperada, STAGED visible como STAGED sin tocar el actual; commit instala la versión nueva y retira la anterior; conflicto de versión → CONFLICT con objetos sin vincular; tombstone/PURGING → PURGE_PENDING', () => withDb(async (pool) => {

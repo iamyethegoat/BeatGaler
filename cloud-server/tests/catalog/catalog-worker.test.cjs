@@ -182,3 +182,44 @@ test('TRANSFER_COMMIT: 202 → retry (NOT_READY), 200 → done, conflicto → BL
   assert.equal((await wh.health()).stopped, true);
   assert.throws(() => createCatalogWorker({ pool: h.pool }), /operations/);
 });
+
+test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryMs (no en cada pasada), cuenta las expiradas y un fallo no detiene el bucle', async () => {
+  const f = fakeOps({ jobs: [] });
+  let clock = 0; const calls = []; const logs = [];
+  let fail = false;
+  f.ops.expireAbandonedImports = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, log: (...a) => logs.push(a), options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
+  w.start();
+  const until = async (cond) => { for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 2)); };
+  await until(() => calls.length >= 1);
+  await until(() => f.log.filter((l) => l[0] === 'claim').length >= 4);
+  assert.deepEqual(calls, [[0, 7]], 'una sola pasada mientras no vence el intervalo, con el límite configurado');
+  fail = true; clock = 1000;
+  await until(() => calls.length >= 2);
+  await until(() => logs.some((l) => l[0] === '[catalog-worker] sweep error'));
+  fail = false; clock = 2000;
+  await until(() => calls.length >= 3);
+  const claimsBefore = f.log.filter((l) => l[0] === 'claim').length;
+  await until(() => f.log.filter((l) => l[0] === 'claim').length > claimsBefore);
+  await w.stop();
+  assert.deepEqual(calls.map((c) => c[0]), [0, 1000, 2000]);
+  assert.equal(w.metrics.abandonedExpired, 4);
+  assert.ok(logs.some((l) => l[0] === '[catalog-worker] sweep error' && l[1] === 'CATALOG_UNAVAILABLE'));
+  // Sin la operación (módulo antiguo) el barrido no hace nada.
+  const g = fakeOps({ jobs: [] });
+  assert.equal(await createCatalogWorker({ pool: g.pool, operations: g.ops, owner: 'w1' }).sweep(), null);
+});
+
+test('TRANSFER_COMMIT con la reserva vencida: readmite una vez y confirma (nada se reenvía); si la readmisión falla queda BLOCKED', async () => {
+  let n = 0;
+  const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT')], commit: () => { if (++n === 1) throw Object.assign(new Error('expired'), { code: 'RESERVATION_EXPIRED' }); return { status: 200, operation: { beatId: 'b' } }; } });
+  f.ops.readmitReservation = async (a) => { f.log.push(['readmit', a.operationId, a.era, a.epoch]); return {}; };
+  const r = await createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1' }).runOnce();
+  assert.equal(r[0].outcome, 'done');
+  assert.deepEqual(f.log.filter((l) => ['commit', 'readmit'].includes(l[0])), [['commit', 'top-1'], ['readmit', 'top-1', 'era', '1'], ['commit', 'top-1']]);
+  const g = fakeOps({ jobs: [job('k', 'TRANSFER_COMMIT')], commit: () => { throw Object.assign(new Error('expired'), { code: 'RESERVATION_EXPIRED' }); } });
+  g.ops.readmitReservation = async () => { throw Object.assign(new Error('quota'), { code: 'QUOTA_EXCEEDED' }); };
+  const rg = await createCatalogWorker({ pool: g.pool, operations: g.ops, owner: 'w1' }).runOnce();
+  assert.deepEqual([rg[0].outcome, rg[0].error], ['blocked', 'QUOTA_EXCEEDED']);
+  assert.equal(g.log.filter((l) => l[0] === 'commit').length, 1, 'sin readmisión no se repite el commit');
+});

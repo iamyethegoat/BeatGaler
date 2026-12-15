@@ -52,6 +52,8 @@ export interface CatalogMutationsOptions {
   onMasterPrepared?: (file: Blob, spec: TransferPartSpec) => void;
   /** E75: inicio/fin de cada transferencia (importación o reemplazo); `committedMasterMp3` = confirmada en PostgreSQL con un MASTER MP3. */
   onTransferActivity?: (event: { phase: "start" } | { phase: "end"; committedMasterMp3: boolean }) => void;
+  /** Cada cuánto se renueva la plaza reservada de una importación mientras la subida sigue viva (el servidor la reserva 15 min). */
+  reservationRenewMs?: number;
   signal?: AbortSignal;
 }
 
@@ -98,6 +100,7 @@ const INFLIGHT = new Set(["PREPARED", "TRANSFERRING", "VERIFYING", "READY"]);
 const UNRESOLVED = new Set([...INFLIGHT, "RECONCILE"]);
 const importNameKey = (name: string) => name.trim().toLowerCase() || "untitled";
 const OPERATION_PENDING_MESSAGE = "An earlier upload of this beat is still being confirmed. It is not sent again to avoid a duplicate: wait for it to finish (the beat will appear if it was received).";
+const RESERVATION_RENEW_MS = 5 * 60_000;
 
 export function createCatalogMutations(options: CatalogMutationsOptions) {
   const { commands, transfer } = options;
@@ -176,18 +179,41 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return { status, operation: op };
   }
 
+  /**
+   * Descarta una subida pendiente solo si el servidor demuestra que nada de ella pudo llegar al proveedor (`discardable`): queda CANCELED,
+   * la plaza vuelve y la referencia se olvida. Si algo pudo enviarse no se toca (C7.8: decide la reconciliación). Sin red, no cambia nada.
+   */
+  async function discardIfUnsent(op: TransferOperationDto | null): Promise<boolean> {
+    if (!op?.discardable) return false;
+    try { if ((await transfer.cancel(op.operationId)).status !== "CANCELED") return false; } catch { return false; }
+    forgetOperation(op.operationId);
+    return true;
+  }
+  async function discardTransfer(operationId: string): Promise<boolean> {
+    try { return await discardIfUnsent(await transfer.getOperation(operationId)); } catch { return false; }
+  }
+
   // §6.1-7: antes de crear una transferencia nueva, una anterior del MISMO beat (REPLACE: mismo beatId; IMPORT: mismo nombre) que aún pueda
-  // confirmarse (en curso, RECONCILE o sin respuesta) bloquea el reenvío; las terminadas sin efecto (FAILED/CANCELED/CONFLICT) o confirmadas se olvidan.
+  // confirmarse (en curso, RECONCILE o sin respuesta) bloquea el reenvío; las terminadas sin efecto (FAILED/CANCELED/CONFLICT) o confirmadas se
+  // olvidan, y una que el servidor demuestra sin nada enviado se descarta (esta la sustituye: nunca puede haber dos copias).
   async function assertNoUnresolvedTransfer(match: (r: OperationRef) => boolean): Promise<void> {
     for (const ref of pendingOperations().filter((r) => (r.kind === "IMPORT" || r.kind === "REPLACE") && match(r))) {
-      let status: string | null = null;
-      try { status = (await transfer.getOperation(ref.operationId)).status; } catch (error) {
+      let op: TransferOperationDto | null = null;
+      try { op = await transfer.getOperation(ref.operationId); } catch (error) {
         if (error instanceof CatalogApiError && error.status === 404) { forgetOperation(ref.operationId); continue; }
-        status = null; // sin respuesta → no se puede demostrar que terminó: fail-closed
+        // sin respuesta → no se puede demostrar que terminó: fail-closed
       }
-      if (status !== null && !UNRESOLVED.has(status)) { forgetOperation(ref.operationId); continue; }
-      throw new CatalogApiError(409, "OPERATION_PENDING", OPERATION_PENDING_MESSAGE, { operationId: ref.operationId, status, label: ref.label });
+      if (op && !UNRESOLVED.has(op.status)) { forgetOperation(ref.operationId); continue; }
+      if (await discardIfUnsent(op)) continue;
+      throw new CatalogApiError(409, "OPERATION_PENDING", OPERATION_PENDING_MESSAGE, { operationId: ref.operationId, status: op?.status ?? null, label: ref.label });
     }
+  }
+  // C7.1: la plaza de una importación se reserva 15 min; mientras la subida sigue viva se renueva (el servidor la limita a 24 h). Un fallo
+  // de renovación no detiene la subida: si la reserva vence, el commit lo dice y el worker la readmite cuando todo está verificado.
+  function renewWhileRunning(op: TransferOperationDto): () => void {
+    if (op.reservation?.state !== "HELD") return () => {};
+    const timer = setInterval(() => { void transfer.renewReservation(op.operationId).catch(() => {}); }, options.reservationRenewMs ?? RESERVATION_RENEW_MS);
+    return () => clearInterval(timer);
   }
 
   // ---- import / reemplazo por operaciones C7 ----
@@ -221,6 +247,24 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const received = new Set(resume ? op.parts.filter((part) => part.dispatchState === "RECEIPT" || part.dispatchState === "VERIFIED").map((part) => part.partKey) : []);
     const name = typeof intent.metadata?.name === "string" ? intent.metadata.name : null;
     rememberOperation({ operationId: op.operationId, kind, beatId, label, ...(kind === "IMPORT" && name ? { nameKey: importNameKey(name) } : {}) });
+    const stopRenewing = renewWhileRunning(op);
+    try {
+      let uncertain: string[];
+      try { uncertain = await sendParts(op.operationId, parts, received, totalBytes, onProgress); } catch (error) {
+        // La subida no sigue (sin sesión directa, rechazos agotados, error del Cloud…): sin nada enviado se descarta y se puede repetir ya.
+        await discardTransfer(op.operationId);
+        throw error;
+      }
+      onProgress?.({ stage: "library", uploadedBytes: totalBytes, totalBytes });
+      if (uncertain.length) return { status: "uncertain", operationId: op.operationId, beatId, parts: uncertain, operation: await transfer.getOperation(op.operationId).catch(() => null) };
+      const result = await transfer.commit(op.operationId, { signal: options.signal });
+      const outcome = outcomeOf(result, op.operationId, beatId);
+      if (outcome.status === "committed") forgetOperation(op.operationId);
+      return outcome;
+    } finally { stopRenewing(); }
+  }
+  /** Envía las partes que faltan por Direct B; devuelve las de envío incierto (nunca se reenvían). */
+  async function sendParts(operationId: string, parts: Array<{ file: File; stage: MutationStage; spec: TransferPartSpec }>, received: ReadonlySet<string>, totalBytes: number, onProgress?: (p: MutationProgress) => void): Promise<string[]> {
     let uploaded = 0; const uncertain: string[] = [];
     for (const p of parts) {
       if (received.has(p.spec.partKey)) { uploaded += p.file.size; continue; }
@@ -229,17 +273,12 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
       let partBest = 0; const before = uploaded;
       const onPartProgress = onProgress ? (bytes: number) => { if (bytes <= partBest) return; partBest = Math.min(p.file.size, bytes); onProgress({ stage: p.stage, uploadedBytes: before + partBest, totalBytes }); } : undefined;
       // E77: todas las partes (PROJECT incluido) van navegador → Telegram por Direct B; el Cloud no recibe bytes.
-      const r: UploadPartResult = await transfer.uploadPart({ operationId: op.operationId, partKey: p.spec.partKey, blob: p.file, signal: options.signal, onProgress: onPartProgress });
+      const r: UploadPartResult = await transfer.uploadPart({ operationId, partKey: p.spec.partKey, blob: p.file, signal: options.signal, onProgress: onPartProgress });
       if (r.state === "UNCERTAIN") uncertain.push(p.spec.partKey);
       uploaded += p.file.size;
       onProgress?.({ stage: p.stage, uploadedBytes: uploaded, totalBytes });
     }
-    onProgress?.({ stage: "library", uploadedBytes: totalBytes, totalBytes });
-    if (uncertain.length) return { status: "uncertain", operationId: op.operationId, beatId, parts: uncertain, operation: await transfer.getOperation(op.operationId).catch(() => null) };
-    const result = await transfer.commit(op.operationId, { signal: options.signal });
-    const outcome = outcomeOf(result, op.operationId, beatId);
-    if (outcome.status === "committed") forgetOperation(op.operationId);
-    return outcome;
+    return uncertain;
   }
   // E75: el coordinador del MAIN de prefijos necesita saber cuándo hay transferencias en curso y cuáles confirmaron un MASTER MP3.
   const runTransfer: typeof runTransferInner = async (intent, prepared, parts, meta) => {
@@ -272,7 +311,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return runTransfer({ kind: "REPLACE", beatId, expectedVersion, parts: resolved.map((r) => r.spec), metadata: Object.keys(patch).length ? patch : null }, prepared, resolved, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name });
   }
 
-  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
+  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, discardTransfer, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
     getPublisherPresets: () => commands.getPublisherPresets(options.signal),
     getPublishPermits: () => commands.getPublishPermits(options.signal),
     grantPublishPermits: (beatIds: string[]) => commands.grantPublishPermits(beatIds, options.signal),

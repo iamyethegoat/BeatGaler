@@ -450,7 +450,7 @@
       "path": "/operations/:id/cancel",
       "status": "delivered",
       "task": "T07 (bulk) + T09 (transfer)",
-      "response": "bulk: CANCELLED/CANCELLING; transfer: CANCELED (sin envío; reserva liberada, STAGED retirados) o RECONCILE (hubo despacho/recibo; objetos retenidos, reserva HELD)",
+      "response": "bulk: CANCELLED/CANCELLING; transfer: CANCELED (ninguna parte pudo enviarse: sin despacho o cada intento informado sin efecto; reserva liberada, STAGED retirados) o RECONCILE (pudo haber envío; objetos retenidos, reserva HELD)",
       "errors": [
         "409 OPERATION_TRANSITION_INVALID (COMMITTED)"
       ]
@@ -460,7 +460,7 @@
       "path": "/operations/:id",
       "status": "delivered",
       "task": "T07 (op-…) + T09 (top-…)",
-      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress",
+      "response": "bulk: operation + batches/details; transfer: operation + parts (sin chat/ids de Telegram) + reservation + progress + discardable (cancelar ahora la termina CANCELED sin efecto en el proveedor)",
       "query": {
         "detailsAfter": "cursor \"batchSeq:beatId\""
       }
@@ -501,7 +501,7 @@
       "status": "delivered",
       "task": "T14",
       "body": "{sequence (CAS), idempotencyKey (o cabecera Idempotency-Key)}",
-      "response": "{roundId, beatId|null, version, slot, remaining, sequence, roundComplete, replay?}",
+      "response": "{roundId, beatId|null, version, fileId|null (MASTER vigente), slot, remaining, sequence, roundComplete, replay?}",
       "errors": [
         "409 SEQUENCE_MISMATCH {current_sequence}",
         "409 ROUND_STALE (revisión/época cambió: reconstruir)",
@@ -672,7 +672,7 @@
       "status": "delivered",
       "task": "T14",
       "query": "beatId?, direction next|previous, sort manual|rating|name|bpm, order asc|desc (asc)",
-      "response": "{setId, beatId|null, version, slot, member, total, revision, sort, order, edge?}",
+      "response": "{setId, beatId|null, version, fileId|null (MASTER vigente), slot, member, total, revision, sort, order, edge?}",
       "notes": "I2: Next/Previous globales por la tupla del sort vigente (en la dirección de order) sobre los miembros del conjunto; fuera del query → primero/último; bordes → beatId null con edge."
     },
     {

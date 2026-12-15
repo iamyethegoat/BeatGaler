@@ -89,7 +89,11 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     o.cursor = (o.cursor as number) + batch.length; o.confirmed = (o.confirmed as number) + batch.length; bump(); o.expectedRevision = String(revision); o.committedRevision = String(revision);
     if ((o.cursor as number) >= o.memberIds.length) o.status = "COMPLETED";
   };
-  const transferDto = (t: NonNullable<ReturnType<typeof transfers.get>>, extra: Json = {}) => ({ operationId: t.operationId, kind: t.kind, status: t.status, beatId: t.beatId, parts: t.parts.map((p) => ({ partKey: p.partKey, slotKey: p.slotKey, role: p.role, partIndex: p.partIndex, dispatchState: p.dispatchState, verified: p.dispatchState === "VERIFIED", attempts: p.attempts })), progress: { total: t.parts.length, verified: t.parts.filter((p) => p.dispatchState === "VERIFIED").length, receipts: t.parts.filter((p) => p.dispatchState === "RECEIPT").length }, reservation: null, result: t.result ?? null, lastError: null, ...extra });
+  const transferDto = (t: NonNullable<ReturnType<typeof transfers.get>>, extra: Json = {}) => ({ operationId: t.operationId, kind: t.kind, status: t.status, beatId: t.beatId, parts: t.parts.map((p) => ({ partKey: p.partKey, slotKey: p.slotKey, role: p.role, partIndex: p.partIndex, dispatchState: p.dispatchState, verified: p.dispatchState === "VERIFIED", attempts: p.attempts })), progress: { total: t.parts.length, verified: t.parts.filter((p) => p.dispatchState === "VERIFIED").length, receipts: t.parts.filter((p) => p.dispatchState === "RECEIPT").length }, reservation: t.reservation ?? null, result: t.result ?? null, lastError: null, ...extra });
+  // Como el servidor real (C7.8): una parte «pudo enviarse» salvo que nunca tuviera ticket o que TODOS sus tickets se informaran sin efecto.
+  const mayHaveSent = (p: Json) => !["PENDING", "DISPATCHED"].includes(String(p.dispatchState)) || ((p.tickets as string[] | undefined) ?? []).some((s) => s !== "FAILED");
+  const transferEnded = (t: NonNullable<ReturnType<typeof transfers.get>>) => ["COMMITTED", "CANCELED", "FAILED"].includes(String(t.status));
+  const partOf = (operationId: string, partKey: string) => transfers.get(operationId)?.parts.find((x) => x.partKey === decodeURIComponent(partKey));
 
   async function handle(method: string, url: string, headers: Record<string, string>, body: unknown): Promise<{ status: number; body: unknown; headers?: Record<string, string>; raw?: boolean }> {
     const u = new URL(url); const path = u.pathname.replace(/^.*?\/catalog\/v1/, "/catalog/v1");
@@ -136,7 +140,7 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
         if (options.quotaMax != null && [...beats.values()].length + transfers.size >= options.quotaMax + (j.guest === true ? 1 : 0)) return err(409, "QUOTA_EXCEEDED", "quota", { used: beats.size, max: options.quotaMax });
         if (j.kind === "REPLACE") { const b = beats.get(String(j.beatId)); if (!b) return err(404, "NOT_FOUND", "beat"); if (String(b.version) !== String(j.expectedVersion)) return err(409, "VERSION_CONFLICT", "version", { current_version: String(b.version), expected_version: String(j.expectedVersion) }); }
         const operationId = `top-${nextId++}`; const beatId = j.kind === "IMPORT" ? `b-${nextId++}` : String(j.beatId);
-        const t = { operationId, kind: String(j.kind), status: "PREPARED", beatId, polls: 0, intent: j, parts: ((j.parts as Json[]) ?? []).map((p) => ({ ...p, dispatchState: "PENDING", attempts: 0 })) };
+        const t = { operationId, kind: String(j.kind), status: "PREPARED", beatId, polls: 0, intent: j, parts: ((j.parts as Json[]) ?? []).map((p) => ({ ...p, dispatchState: "PENDING", attempts: 0 })), reservation: j.kind === "IMPORT" ? { state: "HELD", expiresAt: "t+15m" } : null };
         transfers.set(operationId, t); const r = transferDto(t, { created: true }); if (key) idem.set(idk, { operationId, request: sameAs }); return ok(r, 201);
       }
       if (j.kind === "PURGE") {
@@ -166,19 +170,22 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
       return ok({ operationId: pg.purgeId, purgeId: pg.purgeId, kind: "PURGE", status: done ? "PURGED" : "DELETING", scope: pg.scope, baseRevision: String(revision), progress: { total: pg.ids.length, purged: done ? pg.ids.length : 0, blocked: 0, pending: done ? 0 : pg.ids.length, objects: done ? { DELETED: pg.ids.length } : { PENDING: pg.ids.length } }, items: pg.ids.map((id) => ({ beatId: id, status: done ? "PURGED" : "ENUMERATED", blockReason: null, objectsTotal: 1, objectsDeleted: done ? 1 : 0 })), lastError: null, durable: true });
     }
     if ((m = /^\/catalog\/v1\/operations\/([^/]+)$/.exec(path)) && method === "GET") {
-      const t = transfers.get(m[1]); if (t) { t.polls++; if (t.polls >= (options.transferVerifyAfterPolls ?? 1)) { for (const p of t.parts) if (p.dispatchState === "RECEIPT") p.dispatchState = "VERIFIED"; if (t.parts.every((p) => p.dispatchState === "VERIFIED") && ["TRANSFERRING", "VERIFYING"].includes(String(t.status))) t.status = "READY"; } return ok(transferDto(t)); }
+      const t = transfers.get(m[1]); if (t) { t.polls++; if (t.polls >= (options.transferVerifyAfterPolls ?? 1)) { for (const p of t.parts) if (p.dispatchState === "RECEIPT") p.dispatchState = "VERIFIED"; if (t.parts.every((p) => p.dispatchState === "VERIFIED") && ["TRANSFERRING", "VERIFYING"].includes(String(t.status))) t.status = "READY"; } return ok(transferDto(t, { discardable: !transferEnded(t) && !t.parts.some(mayHaveSent) })); }
       const o = operations.get(m[1]); if (!o) return err(404, "NOT_FOUND", "op"); stepOp(o); return ok(opDto(o));
     }
-    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/cancel$/.exec(path)) && method === "POST") { const o = operations.get(m[1]); if (!o) return err(404, "NOT_FOUND", "op"); if (["QUEUED", "RUNNING"].includes(String(o.status))) o.status = "CANCELLING"; return ok(opDto(o)); }
+    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/cancel$/.exec(path)) && method === "POST" && !transfers.has(m[1])) { const o = operations.get(m[1]); if (!o) return err(404, "NOT_FOUND", "op"); if (["QUEUED", "RUNNING"].includes(String(o.status))) o.status = "CANCELLING"; return ok(opDto(o)); }
     if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/resume$/.exec(path)) && method === "POST") { const o = operations.get(m[1]); if (!o) return err(404, "NOT_FOUND", "op"); if (o.status !== "CONFLICT") return err(409, "OPERATION_TRANSITION_INVALID", "not CONFLICT"); if (String(j.revision) !== String(revision)) return err(409, "REVISION_MISMATCH", "revision", { current_revision: String(revision) }); o.status = "RUNNING"; o.expectedRevision = String(revision); o.conflictBatchSeq = null; o.notExecuted = 0; return ok(opDto(o)); }
     if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/parts\/([^/]+)\/send-ticket$/.exec(path)) && method === "POST") {
       const t = transfers.get(m[1]); if (!t) return err(404, "NOT_FOUND", "op"); const p = t.parts.find((x) => x.partKey === decodeURIComponent(m![2])); if (!p) return err(404, "NOT_FOUND", "part");
       if (p.role === "PROJECT" && options.projectMaxBytes != null && Number(p.size) > options.projectMaxBytes) return err(413, "PROJECT_TOO_LARGE", "PROJECT exceeds the plan byte limit", { declared: String(p.size), max_bytes: options.projectMaxBytes });
       if (p.dispatchState !== "PENDING" && p.dispatchState !== "DISPATCHED") return err(409, "PART_STATE_CONFLICT", "state");
-      p.dispatchState = "DISPATCHED"; p.ticketAttempt = ((p.ticketAttempt as number | undefined) ?? 0) + 1;
+      p.dispatchState = "DISPATCHED"; p.ticketAttempt = ((p.ticketAttempt as number | undefined) ?? 0) + 1; p.tickets = [...((p.tickets as string[] | undefined) ?? []), "REDEEMED"];
       return ok({ operationId: t.operationId, partKey: p.partKey, attempt: p.ticketAttempt, randomId: `-${t.operationId.length}${String(p.partKey).length}`, caption: `catalog:v1 op=${t.operationId} part=${p.partKey}`, chatId: "-1001", botId: "Bot20", filename: p.filename ?? String(p.partKey), mime: p.mime ?? "application/octet-stream", size: Number(p.size), declaredSha256: p.sha256 ?? null, level: "CLIENT" }, 201);
     }
-    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/parts\/([^/]+)\/send-report$/.exec(path)) && method === "POST") { const o = String(j.outcome); return ok(o === "UNCERTAIN" ? { state: "UNCERTAIN", reconcile: true, resend: "BLOCKED" } : { state: o, retry: o === "REJECTED" || o === "UPLOAD_FAILED" ? "SAME_IDENTITY" : "NONE", retryAfterMs: 0 }); }
+    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/parts\/([^/]+)\/send-report$/.exec(path)) && method === "POST") {
+      const o = String(j.outcome); const tickets = partOf(m[1], m[2])?.tickets as string[] | undefined;
+      if (tickets?.length) tickets[tickets.length - 1] = o === "UNCERTAIN" ? "UNCERTAIN" : "FAILED"; // sin efecto: REJECTED/UPLOAD_FAILED/PERMANENT/REVOKED
+      return ok(o === "UNCERTAIN" ? { state: "UNCERTAIN", reconcile: true, resend: "BLOCKED" } : { state: o, retry: o === "REJECTED" || o === "UPLOAD_FAILED" ? "SAME_IDENTITY" : "NONE", retryAfterMs: 0 }); }
     if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/parts\/([^/]+)\/direct-receipt$/.exec(path)) && method === "PUT") {
       const t = transfers.get(m[1]); if (!t) return err(404, "NOT_FOUND", "op"); const p = t.parts.find((x) => x.partKey === decodeURIComponent(m![2])); if (!p) return err(404, "NOT_FOUND", "part");
       const receipt = (j.receipt ?? {}) as { messageId?: number; size?: number };
@@ -195,7 +202,12 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
       else { const md = (intent.metadata as Json) ?? {}; beats.set(t.beatId, { id: t.beatId, version: 1, name: String(md.name ?? "New"), bpm: String(md.bpm ?? ""), key: String(md.key ?? ""), tags: [...((md.tags as string[]) ?? [])], rating: Number(md.rating ?? 0), color: (md.color as string) ?? null, color2: (md.color2 as string) ?? null, state: "ACTIVE", rank: -1000 }); }
       bump(); t.status = "COMMITTED"; t.result = { beatId: t.beatId, version: String(beats.get(t.beatId)!.version), revision: String(revision) }; return ok(transferDto(t));
     }
-    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/cancel$/.exec(path)) && method === "POST" && transfers.has(m[1])) { const t = transfers.get(m[1])!; t.status = t.parts.some((p) => p.dispatchState !== "PENDING") ? "RECONCILE" : "CANCELED"; return ok(transferDto(t)); }
+    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/cancel$/.exec(path)) && method === "POST" && transfers.has(m[1])) {
+      const t = transfers.get(m[1])!;
+      if (!transferEnded(t)) { if (t.parts.some(mayHaveSent)) t.status = "RECONCILE"; else { t.status = "CANCELED"; if (t.reservation) t.reservation = { ...(t.reservation as Json), state: "RELEASED" }; } }
+      return ok(transferDto(t));
+    }
+    if ((m = /^\/catalog\/v1\/operations\/([^/]+)\/reservation\/renew$/.exec(path)) && method === "POST" && transfers.has(m[1])) return ok(transferDto(transfers.get(m[1])!));
     if (path === "/catalog/v1/playback/rounds" && method === "POST") {
       const set = sets.get(String(j.setId)); if (!set || set.status !== "READY" || set.baseRevision !== String(revision)) return err(409, "CURSOR_STALE", "set not READY at this revision");
       const roundId = `rnd-${nextId++}`; const from = j.fromRoundId ? rounds.get(String(j.fromRoundId)) : null;
@@ -262,6 +274,7 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     selection: (id: string) => selections.get(id),
     operation: (id: string) => operations.get(id),
     transfer: (id: string) => transfers.get(id),
+    transfers: () => [...transfers.values()],
     /** Espía legacy: un runtime INDEX que jamás debe usarse en la rama POSTGRES. */
     legacyRuntime: { async getLibraryIndex() { legacy.getLibraryIndex++; return { manifest: {}, messageId: 1 }; }, async replaceLibraryIndex() { legacy.replaceLibraryIndex++; return { messageId: 2, previousMessageId: 1, beatCount: 0 }; } },
     // T14

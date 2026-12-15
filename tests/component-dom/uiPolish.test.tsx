@@ -33,6 +33,15 @@ describe("FloatingNotice", () => {
     mount(null); expect(host.querySelector(".bg-floating-notices")).toBeNull();
     mount(infoNotice("Hello"), vi.fn(), true); expect(host.querySelector(".bg-floating-notices")?.className).toContain("is-lifted");
   });
+  it("con acción: muestra su botón, lo ejecuta y da el tiempo de un error antes de cerrarse", () => {
+    const run = vi.fn();
+    const d = mount({ ...infoNotice("Upload interrupted"), action: { label: "Discard", run } });
+    const button = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Discard")!;
+    act(() => { button.click(); }); expect(run).toHaveBeenCalledTimes(1); expect(d).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NOTICE_DURATION_MS.info! + 1); }); expect(d).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NOTICE_DURATION_MS.error!); }); expect(d).toHaveBeenCalledTimes(1);
+    mount(infoNotice("Plain")); expect(Array.from(host.querySelectorAll("button")).map((b) => b.textContent)).not.toContain("Discard");
+  });
 });
 
 describe("Cabecera: menú de cuenta", () => {
