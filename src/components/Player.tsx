@@ -460,7 +460,7 @@ export default function Player({
 
           {showVolume && (
             <div ref={volumePopoverRef} className="bg-playbar-volume-popover" style={{ "--playbar-volume": volume } as React.CSSProperties}>
-              <PlaybarMaterial hostRef={volumePopoverRef} surfaceKind="volume" />
+              <PlaybarMaterial hostRef={volumePopoverRef} />
               {/* Custom vertical slider: track, fill, thumb, and the real (invisible) range input over them. */}
               <div className="bg-playbar-volume-slider">
                 <i /><i /><i />

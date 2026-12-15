@@ -402,6 +402,7 @@ export default function BeatCard({
       </div>
       <div className="bg-card-line">
         <Stars value={beat.rating} />
+        {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
       <div className="bg-card-tags" data-beat-tag-trigger data-hidden-tags={JSON.stringify(tags.hidden)}

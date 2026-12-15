@@ -3,13 +3,10 @@ import type { RefObject } from "react";
 import { MultiPassRenderer } from "./engine/GLUtils";
 import vertex from "./engine/vertex.glsl?raw";
 import bg from "./engine/fragment-bg.glsl?raw";
-import blurV from "./engine/fragment-bg-vblur.glsl?raw";
-import blurH from "./engine/fragment-bg-hblur.glsl?raw";
 import main from "./engine/fragment-main.glsl?raw";
 import sdf from "./engine/lib/sdf.glsl?raw";
 import math from "./engine/lib/math.glsl?raw";
 import color from "./engine/lib/color.glsl?raw";
-import volumePresetText from "./playbar-glass-volume.json?raw";
 import grayPresetText from "./playbar-glass-gray.json?raw";
 import { pairedGaussianShader, downsampleShader, scaledGaussianWeights } from "./playbar-paired-blur";
 import { buildStudioAA } from "./playbar-antialias";
@@ -24,8 +21,8 @@ const COVERS = ".bg-card-cover img, .bg-card-cover canvas";
 /** The gallery's scroller: covers come and go inside it (virtualized rows). */
 const SCROLLER = "[data-library-scroll]";
 
-const presetExports = { volume: JSON.parse(volumePresetText), gray: JSON.parse(grayPresetText) };
-type Variant = keyof typeof presetExports;
+// One material for the capsule and its volume popover (owner, 2026-12-14: same glass in light and dark).
+const grayPreset = JSON.parse(grayPresetText);
 const mainSdf = /float mainSDF\(vec2 p1, vec2 p2, vec2 p\) \{[\s\S]*?\n\}/;
 const capsuleSdf = sdf.replace(mainSdf, `
 uniform vec4 u_playbarLens;
@@ -42,8 +39,8 @@ const output = /\bfragColor\s*=\s*outColor\s*;\s*\}\s*$/;
 
 // Outside the lens render a transparent shadow rather than overwrite live DOM.
 // The actual refraction/glare/tint and interior shadow remain the vendored shader.
-function buildMaterial(variant: Variant) {
-  const { controls: preset, timestamp } = presetExports[variant];
+function buildMaterial() {
+  const { controls: preset, timestamp } = grayPreset;
   const transparentMain = originalMain.replace(output, `
   float a=1.0-smoothstep(-0.001,0.001,merged);
   float shadowDistance=mainSDF(p1,p2,gl_FragCoord.xy+vec2(${-preset.shadowPosition.x},${-preset.shadowPosition.y})*u_dpr);
@@ -54,15 +51,13 @@ function buildMaterial(variant: Variant) {
   const capsuleAA = buildStudioAA(originalMain, "shadow", {
     x: preset.shadowPosition.x, y: preset.shadowPosition.y, expand: preset.shadowExpand, factor: preset.shadowFactor,
   });
-  const radius = preset.blurRadius;
-  const gaussian = Array.from({ length: radius + 1 }, (_, i) => Math.exp(-0.5 * i * i / Math.pow(radius / 3, 2)));
-  const total = gaussian.reduce((sum, v, i) => sum + v * (i === 0 ? 1 : 2), 0);
-  const weights = gaussian.map(v => v / total);
-  return { preset, timestamp, transparentMain, capsuleAA, weights };
+  // The blur runs at half resolution with paired taps, so its weights are scaled to that resolution.
+  const blurWeights = scaledGaussianWeights(preset.blurRadius, .5);
+  return { preset, timestamp, transparentMain, capsuleAA, blurWeights };
 }
 // Built on first use: no shader text is assembled until a playbar exists.
-const materials: Partial<Record<Variant, ReturnType<typeof buildMaterial>>> = {};
-const material = (variant: Variant) => materials[variant] ??= buildMaterial(variant);
+let built: ReturnType<typeof buildMaterial> | undefined;
+const material = () => built ??= buildMaterial();
 
 // The host may give its own tint as "r, g, b, a" (0-255, 0-1) in --studio-glass-tint.
 function hostTint(host: HTMLElement): number[] | null {
@@ -89,11 +84,8 @@ const reducedTransparency = () => typeof window.matchMedia === "function" && win
  * marks the host `data-studio-material="ready"`. It only draws on demand (scroll, resize, covers changing), never while
  * the tab is hidden, and gives its WebGL context back when the host unmounts.
  */
-export default function PlaybarMaterial({ hostRef, surfaceKind = "playbar" }: {
-  hostRef: RefObject<HTMLDivElement | null>; surfaceKind?: "playbar" | "volume";
-}) {
+export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDivElement | null> }) {
   const display = useRef<HTMLCanvasElement>(null);
-  const variant: Variant = surfaceKind === "volume" ? "volume" : "gray";
   useEffect(() => {
     const host = hostRef.current, canvas = display.current;
     if (!host || !canvas) return;
@@ -102,10 +94,7 @@ export default function PlaybarMaterial({ hostRef, surfaceKind = "playbar" }: {
       host.dataset.studioMaterial = "fallback";
       return () => { delete host.dataset.studioMaterial; };
     }
-    const { preset, timestamp, transparentMain, capsuleAA, weights } = material(variant);
-    // The gray capsule blurs at half resolution with paired taps; the small volume lens keeps the original passes.
-    const halfBlur = variant === "gray";
-    const activeBlurWeights = halfBlur ? scaledGaussianWeights(preset.blurRadius, .5) : weights;
+    const { preset, timestamp, transparentMain, capsuleAA, blurWeights } = material();
     const surface = document.createElement("canvas");
     const source = document.createElement("canvas");
     const ctx = source.getContext("2d"), visible = canvas.getContext("2d");
@@ -130,9 +119,9 @@ export default function PlaybarMaterial({ hostRef, surfaceKind = "playbar" }: {
           "mainSDF(p1, p2, gl_FragCoord.xy)",
           "mainSDF(p1, p2, gl_FragCoord.xy + u_shadowPosition * u_dpr)",
         ) } },
-        ...(halfBlur ? [{ name: "downsamplePass", shader: { vertex, fragment: downsampleShader }, inputs: { u_prevPassTexture: "bgPass" }, resolutionScale: .5 }] : []),
-        { name: "vBlurPass", shader: { vertex, fragment: halfBlur ? pairedGaussianShader("x", activeBlurWeights) : blurV }, inputs: { u_prevPassTexture: halfBlur ? "downsamplePass" : "bgPass" }, ...(halfBlur ? { resolutionScale: .5 } : {}) },
-        { name: "hBlurPass", shader: { vertex, fragment: halfBlur ? pairedGaussianShader("y", activeBlurWeights) : blurH }, inputs: { u_prevPassTexture: "vBlurPass" }, ...(halfBlur ? { resolutionScale: .5 } : {}) },
+        { name: "downsamplePass", shader: { vertex, fragment: downsampleShader }, inputs: { u_prevPassTexture: "bgPass" }, resolutionScale: .5 },
+        { name: "vBlurPass", shader: { vertex, fragment: pairedGaussianShader("x", blurWeights) }, inputs: { u_prevPassTexture: "downsamplePass" }, resolutionScale: .5 },
+        { name: "hBlurPass", shader: { vertex, fragment: pairedGaussianShader("y", blurWeights) }, inputs: { u_prevPassTexture: "vBlurPass" }, resolutionScale: .5 },
         { name: "mainPass", shader: { vertex, fragment: capsuleAA ?? transparentMain },
           inputs: { u_blurredBg: "hBlurPass", u_bg: "bgPass" }, outputToScreen: true },
       ]);
@@ -170,7 +159,6 @@ export default function PlaybarMaterial({ hostRef, surfaceKind = "playbar" }: {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       renderer.setUniforms({
         u_resolution: [w, h], u_dpr: 1, u_playbarLens: lens,
-        u_blurWeights: weights, u_blurRadius: preset.blurRadius,
         u_mouse: [w / 2, h / 2], u_mouseSpring: [w / 2, h / 2],
         u_shapeWidth: lens[2], u_shapeHeight: lens[3],
         u_shapeRadius: Math.min(lens[2], lens[3]) * .5 * preset.shapeRadius / 100,
@@ -223,6 +211,6 @@ export default function PlaybarMaterial({ hostRef, surfaceKind = "playbar" }: {
       surface.removeEventListener("webglcontextlost", lost);
       renderer?.dispose(); gl.deleteTexture(texture); release(); delete host.dataset.studioMaterial;
     };
-  }, [hostRef, variant]);
+  }, [hostRef]);
   return <div className="bg-playbar-optics" aria-hidden="true"><canvas ref={display} draggable={false} /></div>;
 }
