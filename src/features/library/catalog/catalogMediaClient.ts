@@ -16,7 +16,7 @@ import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { sha256Digest } from "./catalogDigest";
 import { notePlay } from "../../perf/perfMonitor";
-import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort } from "./catalogDirectTypes";
+import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort, type DirectReadPriority, type DirectReadResult } from "./catalogDirectTypes";
 import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
@@ -134,12 +134,12 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
    * E77 — ÚNICA vía de lectura de bytes: navegador ← Telegram (Direct B). Sin sesión directa en el plazo, o si la lectura falla, se devuelve un
    * error claro; el Cloud nunca sirve bytes. El SHA-256 se calcula sobre los bytes recibidos durante esta misma lectura.
    */
-  async function readDirect(part: MediaPartGrant, offset: number, length: number, wantHash: boolean, signal?: AbortSignal): Promise<{ blob: Blob; sha256: string | null }> {
+  async function readDirect(part: MediaPartGrant, offset: number, length: number, wantHash: boolean, signal?: AbortSignal, priority: DirectReadPriority = "background"): Promise<DirectReadResult> {
     if (!direct) throw unavailable("NO_DIRECT");
     if (!part.direct) throw unavailable("NO_REFERENCE");
     if (!(await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.readMs }))) throw unavailable("SESSION_NOT_READY");
     try {
-      const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size }, { offset, length, hash: wantHash, signal });
+      const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size }, { offset, length, hash: wantHash, signal, priority });
       metrics.directReads++; metrics.directBytes += out.blob.size;
       return out;
     } catch (error) {
@@ -161,7 +161,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
       .then(() => { metrics.bytesConfirmed++; part.bytesVerified = true; }).catch(() => { /* informativo: no afecta a la descarga */ });
   }
   /** Archivo completo: todas las partes en orden; verifica tamaño total y hash (archivo o por parte) cuando existe. */
-  async function downloadFile(fileId: string, { onProgress, signal }: { onProgress?: (p: MediaProgress) => void; signal?: AbortSignal } = {}): Promise<{ blob: Blob; access: MediaAccess; verified: "BYTES" | "SIZE" }> {
+  async function downloadFile(fileId: string, { onProgress, signal, priority }: { onProgress?: (p: MediaProgress) => void; signal?: AbortSignal; priority?: DirectReadPriority } = {}): Promise<{ blob: Blob; access: MediaAccess; verified: "BYTES" | "SIZE" }> {
     const a = await access(fileId, { signal });
     const parts = [...a.parts].sort((x, y) => x.partIndex - y.partIndex);
     const blobs: Blob[] = []; let loaded = 0; let partHashes = true;
@@ -169,7 +169,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     for (const p of parts) {
       // El hash se calcula SOBRE LOS BYTES QUE LLEGAN de Telegram (una sola pasada, en el transporte) y se atestigua en PostgreSQL. Si el
       // puerto no lo da, se calcula aquí con WebCrypto (nativo, sin bloquear la página) y no se atestigua.
-      const d = await readDirect(p, 0, p.size, true, signal);
+      const d = await readDirect(p, 0, p.size, true, signal, priority);
       const b = d.blob;
       if (b.size !== p.size) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", `part ${p.partIndex} returned ${b.size} bytes, expected ${p.size}`, { partIndex: p.partIndex, expected: p.size, received: b.size });
       if (p.sha256) {
@@ -197,7 +197,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     let entry = objects.get(a.cacheKey);
     if (!entry) {
       let p = inflight.get(a.cacheKey);
-      if (!p) { p = downloadFile(fileId, { signal }).then((r) => r.blob); inflight.set(a.cacheKey, p); }
+      if (!p) { p = downloadFile(fileId, { signal, priority: "audio" }).then((r) => r.blob); inflight.set(a.cacheKey, p); }
       try {
         const blob = await p; assertAccount();
         entry = objects.get(a.cacheKey) ?? { url: createURL(blob), bytes: blob.size, refs: new Map(), cacheKey: a.cacheKey, beatId: a.beatId };
@@ -212,7 +212,8 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   // ---- E71: streaming MSE + caché de prefijos ----
   // Rango [offset, offset+length) del archivo, leído de Telegram por Direct B.
   async function readFileRange(a: MediaAccess, offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-    return new Uint8Array(await (await readDirect(a.parts[0], offset, length, false, signal)).blob.arrayBuffer());
+    const out = await readDirect(a.parts[0], offset, length, false, signal, "audio"); // lo que va a sonar: carriles reservados
+    return out.bytes ?? new Uint8Array(await out.blob.arrayBuffer());
   }
   // Últimos audios completos y verificados de la sesión (Anterior / repetir sin red), acotados por bytes.
   const recent = new Map<string, { blob: Blob; at: number }>(); let recentBytes = 0;

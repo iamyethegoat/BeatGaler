@@ -1,7 +1,7 @@
 // E71 — Entrada del probe MSE en navegador real: usa el código de producción (feedStream + createMseSink + createMp3DurationProbe) sin cambios.
 import { createMseSink, feedStream, mseSupportsMp3 } from "../../src/features/library/catalog/catalogStreamSource";
 import { createMp3DurationProbe, mp3DeclaredDuration } from "../../src/features/audio/mp3PlayablePrefix";
-import { Sha256 } from "../../src/features/library/catalog/catalogTransfer";
+import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 
 type Case = { name: string; url: string; usePrefix: boolean; latencyMs: number; bytesPerMs: number; chunkBytes?: number; firstBytes?: number; seekTo?: number; switchAfterMs?: number; corruptAt?: number };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

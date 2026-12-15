@@ -11,7 +11,7 @@ import { CatalogApiError } from "./catalogApi";
 import { DirectSendError } from "./catalogDirectCore";
 import type { DirectPort } from "./catalogDirectTypes";
 import type { PrefixCache } from "./catalogPrefixCache";
-import { Sha256 } from "./catalogTransfer";
+import { Sha256 } from "./catalogSha256";
 
 export interface MainEntry { fileId: string; fileSha256: string; fileSize: number; prefixSha256: string; offset: number; length: number }
 export interface MainPending { fileId: string; fileSha256: string; fileSize: number; prefixLength: number; direct?: { chatId: string; messageId: number; partSize: number } }
@@ -78,7 +78,7 @@ export async function restoreFromMain({ account, manifest, cache, direct, signal
       let body: Uint8Array;
       try {
         const r = await direct.read({ chatId: pack.direct.chatId, messageId: pack.direct.messageId, size: pack.sizeBytes }, { offset: run.start, length: run.end - run.start, signal });
-        body = new Uint8Array(await r.blob.arrayBuffer()); out.requests++; out.bytes += body.byteLength;
+        body = r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()); out.requests++; out.bytes += body.byteLength;
       } catch { if (aborted(signal)) return finish("aborted"); continue; } // MAIN ilegible: esos beats siguen por streaming normal
       for (const e of run.items) {
         const bytes = body.subarray(e.offset - run.start, e.offset - run.start + e.length);
@@ -119,7 +119,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
       try {
         const r = await direct.read({ chatId: p.direct.chatId, messageId: p.direct.messageId, size: p.direct.partSize }, { offset: 0, length: p.prefixLength, signal });
         out.requests++;
-        if (await cache.put({ account, fileSha256: p.fileSha256, fileSize: p.fileSize, bytes: new Uint8Array(await r.blob.arrayBuffer()), source: "stream" })) out.fetched++;
+        if (await cache.put({ account, fileSha256: p.fileSha256, fileSize: p.fileSize, bytes: r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()), source: "stream" })) out.fetched++;
       } catch { if (aborted(signal)) return finish("aborted"); } // ese beat queda fuera de este MAIN y sigue pendiente
       await yieldFn();
     }

@@ -3,7 +3,7 @@
 // Mismo resultado por los dos caminos y con cualquier forma de entrada (Blob, bytes, trozos); un byte distinto cambia el resultado.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Digest } from "../../src/features/library/catalog/catalogDigest";
-import { Sha256 } from "../../src/features/library/catalog/catalogTransfer";
+import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const bytesOf = (n: number, salt = 1) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + salt * 7) & 0xff; return b; };

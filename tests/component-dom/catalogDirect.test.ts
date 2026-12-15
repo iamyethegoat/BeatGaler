@@ -322,20 +322,37 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
     await port.close();
   });
 
-  it("fachada diferida: una sola carga/apertura para todos los llamadores; tras una espera vencida las siguientes no vuelven a pagar el plazo", async () => {
+  it("fachada diferida: una sola carga y una sola apertura para todos; una espera vencida no condena a las siguientes, que esperan lo que quede de la apertura", async () => {
     vi.stubGlobal("Worker", function FakeWorker() {}); vi.stubGlobal("WebSocket", function FakeWebSocket() {});
     try {
-      const gate = deferred<boolean>(); let loads = 0; let readies = 0;
-      const lazy = createLazyDirectPort({ enabled: () => true, load: async () => { loads++; return fakePort({ ready: async () => { readies++; return gate.promise; } }); } });
+      // Puerto real (apertura compartida y plazo propios) cargado de forma diferida; la apertura termina a los ~150 ms.
+      const gate = deferred<void>(); let loads = 0; let binds = 0; const rt = fakeRuntime();
+      const lazy = createLazyDirectPort({ enabled: () => true, load: async () => { loads++; return createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; await gate.promise; return fakeSession; } }), readyTimeoutMs: 5000 }); } });
       const background = lazy.ready(); // preconexión (sin plazo)
-      expect(await lazy.ready(undefined, { maxWaitMs: 30 })).toBe(false);
-      const t0 = Date.now(); expect(await lazy.ready(undefined, { maxWaitMs: 5000 })).toBe(false); expect(Date.now() - t0).toBeLessThan(500);
-      expect(loads).toBe(1); expect(readies).toBe(1);
-      gate.resolve(true);
+      expect(await lazy.ready(undefined, { maxWaitMs: 30 })).toBe(false); // vence esta espera, no la apertura
+      setTimeout(() => gate.resolve(), 150);
+      // Antes (E73) esta segunda espera devolvía false en el acto mientras la misma apertura siguiera pendiente; ahora espera lo que
+      // queda de la apertura (dentro de su propio plazo) y la lectura sale bien.
+      const t0 = Date.now(); expect(await lazy.ready(undefined, { maxWaitMs: 5000 })).toBe(true); expect(Date.now() - t0).toBeLessThan(2000);
       expect(await background).toBe(true);
+      expect(loads).toBe(1); expect(binds).toBe(1); expect(rt.log.filter((x) => x === "init")).toHaveLength(1);
       expect(await lazy.ready(undefined, { maxWaitMs: 30 })).toBe(true); expect(loads).toBe(1);
       const ac = new AbortController(); ac.abort();
       await expect(lazy.ready(ac.signal, { maxWaitMs: 30 })).rejects.toMatchObject({ name: "AbortError" });
+      await lazy.close();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("fachada diferida: ninguna espera acotada dura más que la apertura en curso (cada rango de un streaming no paga el plazo entero)", async () => {
+    vi.stubGlobal("Worker", function FakeWorker() {}); vi.stubGlobal("WebSocket", function FakeWebSocket() {});
+    try {
+      // Apertura que nunca termina: su propio plazo (300 ms) la da por fallida; las esperas más largas terminan con ella.
+      let binds = 0; const rt = fakeRuntime();
+      const lazy = createLazyDirectPort({ enabled: () => true, load: async () => createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return new Promise(() => {}); } }), readyTimeoutMs: 300 }) });
+      const t0 = Date.now();
+      const waits = [lazy.ready(undefined, { maxWaitMs: 10_000 }), lazy.ready(undefined, { maxWaitMs: 10_000 }), tick(100).then(() => lazy.ready(undefined, { maxWaitMs: 10_000 }))];
+      expect(await Promise.all(waits)).toEqual([false, false, false]);
+      expect(Date.now() - t0).toBeLessThan(2000); expect(binds).toBe(1);
       await lazy.close();
     } finally { vi.unstubAllGlobals(); }
   });
@@ -436,5 +453,71 @@ describe("Direct B y la caché atrás/adelante", () => {
       finish(); expect((await upload).messageId).toBe(1);
       leave(target, true); expect(aborted).toBe(1);
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+// ---------- Recuperación acotada, prioridad y hash en el Worker ----------
+describe("Direct B: recuperación acotada, prioridad del audio y hash en el Worker", () => {
+  const ref = { chatId: "-1001", messageId: 5001, size: bytes.length };
+
+  it("lectura: pide como audio solo si se indica; usa el hash del Worker y los bytes sin pasar por Blob; cada intento es una petición nueva; un error permanente no se repite", async () => {
+    const inputs: Array<Record<string, unknown>> = []; const ids: string[] = []; let fail = 1;
+    const workerDigest = "f".repeat(64);
+    const rt = Object.assign(fakeRuntime({ catalogRead: async (i, requestId) => {
+      inputs.push(i as never); ids.push(String(requestId));
+      if (fail-- > 0) throw new Error("Client is closed");
+      return { buffer: bytes.slice(i.offset, i.offset + i.length).buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: workerDigest } : {}) };
+    } }), { hashesReads: true });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+    const out = await port.read(ref, { hash: true, priority: "audio" });
+    expect(out.sha256).toBe(workerDigest); // el resumen viene del Worker; la página no recorre los bytes
+    expect(out.bytes).toEqual(bytes);
+    expect(inputs.map((i) => i.priority)).toEqual(["audio", "audio"]);
+    expect(inputs[1].hash).toEqual(inputs[0].hash); // el reintento continúa la misma sesión de hash
+    expect(new Set(ids).size).toBe(2);
+    const background = await port.read(ref, { offset: 4096, length: 100 });
+    expect(inputs.at(-1)!.priority).toBeUndefined(); expect(inputs.at(-1)!.hash).toBeUndefined(); expect(background.sha256).toBeNull();
+
+    let calls = 0;
+    const gone = fakeRuntime({ catalogRead: async () => { calls++; throw Object.assign(new Error("gone"), { code: "ROUTE_MISSING" }); } });
+    const port2 = createCatalogDirectPort({ enabled: () => true, runtime: () => gone, api: fakeApi() });
+    const t0 = Date.now();
+    await expect(port2.read(ref)).rejects.toThrow("gone");
+    expect(calls).toBe(1); expect(Date.now() - t0).toBeLessThan(250);
+    await port.close(); await port2.close();
+  });
+
+  it("si el Worker no da resumen (se reinició o el rango no encaja), no hay hash: el llamador lo calcula sobre los bytes", async () => {
+    const rt = Object.assign(fakeRuntime(), { hashesReads: true });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+    const out = await port.read(ref, { hash: true });
+    expect(out.sha256).toBeNull(); expect(out.bytes).toEqual(bytes);
+    await port.close();
+  });
+
+  it("apertura fallida: espera creciente sin tormenta de reintentos; una espera acotada que cubre la pausa la aguarda y abre", async () => {
+    let binds = 0; let failing = true; const rt = fakeRuntime();
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; if (failing) throw new Error("bind failed"); return fakeSession; } }), retryAfterFailureMs: 200 });
+    expect(await port.ready()).toBe(false); expect(binds).toBe(1);
+    expect(await port.ready()).toBe(false); // en pausa: ni espera ni otra apertura
+    const t0 = Date.now();
+    expect(await port.ready(undefined, { maxWaitMs: 50 })).toBe(false); expect(Date.now() - t0).toBeLessThan(150); expect(binds).toBe(1);
+    failing = false;
+    const t1 = Date.now();
+    expect(await port.ready(undefined, { maxWaitMs: 2000 })).toBe(true);
+    expect(Date.now() - t1).toBeGreaterThanOrEqual(100); expect(Date.now() - t1).toBeLessThan(1500); expect(binds).toBe(2);
+    await port.close();
+  });
+
+  it("si el controlador suelta la sesión (caducada en el servidor), el puerto no sigue con la copia vieja: la siguiente espera abre otra", async () => {
+    let binds = 0; let heartbeats = 0; const rt = fakeRuntime();
+    const short = { ...(fakeSession as Record<string, unknown>), heartbeat_interval_ms: 1000 } as never;
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return short; }, heartbeat: async () => { heartbeats++; return { expired: heartbeats === 1, credentialRefresh: null }; } }) });
+    expect(await port.ready()).toBe(true); expect(binds).toBe(1);
+    await vi.waitFor(() => expect(heartbeats).toBe(1), { timeout: 3000 });
+    await tick(20);
+    expect(await port.ready(undefined, { maxWaitMs: 2000 })).toBe(true);
+    expect(binds).toBe(2);
+    await port.close();
   });
 });

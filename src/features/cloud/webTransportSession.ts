@@ -4,12 +4,13 @@ import { getBeatGalerAuthToken, getResolvedCloudApiBase, restoreBeatGalerSession
 import { readWebCsrfToken } from "../auth/webSessionBootstrap";
 import { getWebClientId } from "../../lib/webClientId";
 import { updatePlaybackRoutingCacheFromManifest } from "../playback/webPlaybackRoutingCache";
-import {
-  prepareWebTempAuth,
-  type TempAuthBinding,
-  type TempAuthLongJson,
-  type TempAuthMetadata,
-  type TempAuthSessionState,
+// Solo tipos: el handshake (mtcute) se carga bajo demanda o corre en el Worker de datos; esta ruta no arrastra mtcute al hilo de la página.
+import type {
+  PreparedWebTempAuth,
+  TempAuthBinding,
+  TempAuthLongJson,
+  TempAuthMetadata,
+  TempAuthSessionState,
 } from "./webTempAuth";
 
 export interface WebTransportTempAuthPublic {
@@ -264,8 +265,21 @@ function sessionIdentity(
   };
 }
 
-/** E70 (Direct B): el catálogo reutiliza el mismo vínculo de clave temporal con su propia ruta de sesión (sin lease legacy ni INDEX). */
-export interface TemporarySessionOptions { startPath?: string }
+/**
+ * E70 (Direct B): el catálogo reutiliza el mismo vínculo de clave temporal con su propia ruta de sesión (sin lease legacy ni INDEX).
+ * `prepareTempAuth`: dónde corre el handshake de la clave temporal (el Worker de datos en producción, para no bloquear la página).
+ * Sin él se carga `prepareWebTempAuth` en este hilo. El protocolo y lo que viaja al Cloud son idénticos en ambos casos.
+ */
+export interface TemporarySessionOptions {
+  startPath?: string;
+  prepareTempAuth?: (dcId: number) => Promise<PreparedWebTempAuth>;
+}
+
+async function prepareTempAuthFor(dcId: number, options?: TemporarySessionOptions): Promise<PreparedWebTempAuth> {
+  if (options?.prepareTempAuth) return options.prepareTempAuth(dcId);
+  const { prepareWebTempAuth } = await import("./webTempAuth");
+  return prepareWebTempAuth(dcId);
+}
 
 async function bindTemporarySession(
   bootstrap: WebTransportSessionPublic,
@@ -277,9 +291,9 @@ async function bindTemporarySession(
 
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
-    let prepared: Awaited<ReturnType<typeof prepareWebTempAuth>> | null = null;
+    let prepared: PreparedWebTempAuth | null = null;
     try {
-      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareWebTempAuth(safeBootstrap.temp_auth.dc_id), { attempt });
+      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareTempAuthFor(safeBootstrap.temp_auth.dc_id, options), { attempt });
       const rawResponse = validateBootstrap(await transportRequest<WebTransportSessionPublic>(options?.startPath ?? "/transport/session/start", {
         browserClientId: getWebClientId(),
         tempAuthMetadata: prepared.metadata,
@@ -341,9 +355,9 @@ export async function prepareWebTransportSession(): Promise<WebTransportSession>
 export async function renewWebTransportSession(session: WebTransportSession, options?: TemporarySessionOptions): Promise<WebTransportSession> {
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
-    let prepared: Awaited<ReturnType<typeof prepareWebTempAuth>> | null = null;
+    let prepared: PreparedWebTempAuth | null = null;
     try {
-      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareWebTempAuth(session.temp_auth.dc_id), { attempt, renewal: true });
+      prepared = await observePlayStep("TEMP_AUTH_PREPARE", () => prepareTempAuthFor(session.temp_auth.dc_id, options), { attempt, renewal: true });
       const rawResponse = validateBootstrap(await transportRequest<WebTransportSessionPublic>(options?.startPath ?? "/transport/session/start", {
         browserClientId: getWebClientId(),
         tempAuthMetadata: prepared.metadata,

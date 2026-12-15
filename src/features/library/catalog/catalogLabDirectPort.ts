@@ -4,7 +4,7 @@
 // el Cloud sigue sin ver bytes. Nunca entra en un build de producción (la rama que lo carga exige import.meta.env.DEV).
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
 import { DirectUnavailableError, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
-import { Sha256 } from "./catalogTransfer";
+import { Sha256 } from "./catalogSha256";
 
 // POST del envío con los eventos de bytes enviados del propio transporte (XMLHttpRequest.upload): el aviso de subida del LAB avanza con bytes
 // reales, igual que con el puerto real (progreso de saveFilePart/saveBigFilePart del Worker MTProto). Sin XHR (pruebas) → fetch sin progreso.

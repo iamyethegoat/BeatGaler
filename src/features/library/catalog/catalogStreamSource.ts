@@ -7,7 +7,7 @@
 //  - MSE `audio/mpeg`: el analizador del navegador re-sincroniza frames, así que un corte en un byte arbitrario es válido SOLO si los trozos se
 //    añaden en orden y contiguos (comprobado en Chrome real: E71). Nunca se añaden trozos fuera de orden ni de otra versión.
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
-import { Sha256 } from "./catalogTransfer";
+import { Sha256 } from "./catalogSha256";
 import { NATIVE_DIGEST_MAX_BYTES, sha256Digest } from "./catalogDigest";
 
 export interface StreamSink {

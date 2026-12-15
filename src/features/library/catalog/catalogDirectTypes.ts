@@ -13,8 +13,30 @@ export interface DirectSendRequest {
 }
 export interface DirectSendResult { messageId: number; documentId: string | null; size: number; senderId: string; chatId: string }
 export interface DirectReadRef { chatId: string; messageId: number; size: number; mime?: string | null }
-export interface DirectReadOptions { offset?: number; length?: number; hash?: boolean; signal?: AbortSignal; onProgress?: (loadedBytes: number, totalBytes: number) => void }
-export interface DirectReadResult { blob: Blob; /** SHA-256 de los bytes REALMENTE recibidos (solo si se pidió y se leyó la parte completa). */ sha256: string | null }
+/**
+ * Prioridad de una lectura en el plano de datos. "audio": lo que el usuario va a oír ya (reproducción, siguiente pista); pasa delante de
+ * las lecturas de fondo y tiene carriles reservados. "background" (por defecto): portadas, prefijos, precargas; nunca ocupa todos los carriles.
+ */
+export type DirectReadPriority = "audio" | "background";
+export interface DirectReadOptions {
+  offset?: number;
+  length?: number;
+  hash?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number, totalBytes: number) => void;
+  /** Por defecto "background". Ver DirectReadPriority. */
+  priority?: DirectReadPriority;
+}
+export interface DirectReadResult {
+  blob: Blob;
+  /** SHA-256 de los bytes REALMENTE recibidos (solo si se pidió y se leyó la parte completa); null → el llamador lo calcula si lo necesita. */
+  sha256: string | null;
+  /**
+   * Los mismos bytes sin pasar por Blob, cuando la lectura llegó en un solo trozo (≤ 16 MiB): quien necesite un Uint8Array los usa
+   * directamente (sin `blob.arrayBuffer()`, que copia). Solo lectura. Ausente en lecturas de varios trozos.
+   */
+  bytes?: Uint8Array;
+}
 export type DirectUnavailableReason = "UNSUPPORTED" | "SESSION" | "CLOSED";
 
 export class DirectUnavailableError extends Error {
@@ -27,7 +49,12 @@ export class DirectUnavailableError extends Error {
  * sigue en segundo plano y jamás se interrumpe una transferencia ya iniciada. Sin `maxWaitMs` espera la apertura completa.
  */
 export interface DirectReadyOptions { maxWaitMs?: number }
-export const DIRECT_WAIT = Object.freeze({ readMs: 15_000, sendMs: 30_000 });
+/** Plazo de una apertura de sesión Direct (reserva, clave temporal, conexión y verificación). Pasado, la apertura falla. */
+export const DIRECT_OPEN_TIMEOUT_MS = 25_000;
+// La espera de una lectura cubre una apertura completa: nunca se rinde antes de que la propia apertura acabe (bien o mal).
+export const DIRECT_WAIT = Object.freeze({ readMs: DIRECT_OPEN_TIMEOUT_MS, sendMs: 30_000 });
+// Margen para cargar el módulo del transporte antes de que empiece la apertura (fachada diferida).
+const DIRECT_LOAD_SLACK_MS = 5_000;
 export const DIRECT_UNAVAILABLE_MESSAGE = "Couldn't connect to Galer Cloud from this browser. Check your connection and try again; nothing was transferred.";
 const LATE = Symbol("late");
 /** Resuelve con el valor de `p` o con LATE si pasa `ms`; no cancela `p`. */
@@ -51,31 +78,45 @@ export function directEnvironmentSupported(): boolean {
   return typeof Worker === "function" && typeof WebSocket === "function" && typeof WebAssembly === "object";
 }
 
-/** Fachada que difiere la carga del transporte real hasta que haga falta (y solo si el servidor anuncia el plano directo). */
+/**
+ * Fachada que difiere la carga del transporte real hasta que haga falta (y solo si el servidor anuncia el plano directo).
+ * E73: una sola carga y una sola apertura compartidas por todos los llamadores (preconexión, subida, lectura, prefijos). La apertura, su plazo
+ * (DIRECT_OPEN_TIMEOUT_MS) y la espera tras un fallo viven en el puerto real: una espera acotada nunca dura más que la apertura en curso
+ * (cada rango de un streaming termina cuando ella termina, no paga el plazo entero otra vez) ni se rinde antes de tiempo si la apertura
+ * aún puede acabar dentro de su propio plazo.
+ */
 export function createLazyDirectPort({ enabled, load }: { enabled: () => boolean; load: () => Promise<DirectPort> }): DirectPort {
   let real: Promise<DirectPort> | null = null;
-  const port = () => (real ??= load());
-  // E73: una sola apertura compartida por todos los llamadores (preconexión, subida, lectura, prefijos). Tras una espera vencida, las siguientes
-  // esperas acotadas no vuelven a pagar el plazo mientras esa misma apertura siga pendiente (p. ej. cada rango de un streaming).
-  let inflight: Promise<boolean> | null = null; let missed = false;
+  const port = (): Promise<DirectPort> => {
+    if (real) return real;
+    const loading = load();
+    real = loading;
+    void loading.catch(() => { if (real === loading) real = null; }); // una carga fallida se reintenta en la siguiente llamada
+    return loading;
+  };
   return Object.freeze({
     async ready(signal?: AbortSignal, options?: DirectReadyOptions) {
       if (!enabled() || !directEnvironmentSupported()) return false;
       if (signal?.aborted) throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
-      if (!inflight) {
-        const run: Promise<boolean> = (async () => { try { return await (await port()).ready(); } catch { real = null; return false; } })();
-        inflight = run;
-        void run.then(() => { if (inflight === run) { inflight = null; missed = false; } });
-      }
-      const pending = inflight;
-      if (options?.maxWaitMs == null) return pending;
-      if (missed) return false;
-      const settled = await settleWithin(pending, options.maxWaitMs);
-      if (isLate(settled)) { missed = true; return false; }
-      return settled;
+      const started = Date.now();
+      const budget = options?.maxWaitMs;
+      const opened = (async () => {
+        try {
+          const loaded = await port();
+          // La carga del módulo cuenta contra la espera; el resto se le pasa al puerto real.
+          return await loaded.ready(signal, budget == null ? undefined : { maxWaitMs: Math.max(0, budget - (Date.now() - started)) });
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return false;
+        }
+      })();
+      if (budget == null) return opened;
+      void opened.catch(() => {});
+      const settled = await settleWithin(opened, Math.min(budget, DIRECT_OPEN_TIMEOUT_MS + DIRECT_LOAD_SLACK_MS));
+      return isLate(settled) ? false : settled;
     },
     async send(input: DirectSendRequest, options?: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void }) { return (await port()).send(input, options); },
     async read(ref: DirectReadRef, options?: DirectReadOptions) { return (await port()).read(ref, options); },
-    async close() { const p = real; real = null; inflight = null; missed = false; if (p) await (await p).close().catch(() => {}); },
+    async close() { const p = real; real = null; if (p) await (await p.catch(() => null))?.close().catch(() => {}); },
   });
 }

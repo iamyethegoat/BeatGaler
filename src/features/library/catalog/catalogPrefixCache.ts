@@ -7,7 +7,7 @@
 // PREFIX_BYTES (el tamaño de casi todas) y como las menos usadas (más antiguas que cualquiera usada en esta visita).
 // Fallos de IndexedDB (privado, cuota, bloqueo) = caché vacía: nunca bloquean la reproducción.
 import { CATALOG_IDB_TIMEOUTS, IdbTimeoutError, createIdbConnection, evictLeastRecentlyUsed, resolveIdbFactory, safe } from "./catalogIdb";
-import { Sha256 } from "./catalogTransfer";
+import { Sha256 } from "./catalogSha256";
 
 export const PREFIX_BYTES = 128 * 1024;
 export const PREFIX_CACHE_DEFAULTS = Object.freeze({ maxBytes: 256 * 1024 * 1024, timeouts: CATALOG_IDB_TIMEOUTS.prefix, dbName: "beatgaler-catalog-prefix", store: "prefixes" });

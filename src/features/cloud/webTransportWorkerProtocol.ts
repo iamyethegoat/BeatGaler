@@ -1,5 +1,10 @@
 import type { WebTransportMembershipProof, WebTransportSession } from "./webTransportSession";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
+import type { TempAuthBinding, TempAuthMetadata, TempAuthSessionState } from "./webTempAuth";
+
+/** Clave temporal preparada en el Worker (el handshake MTProto no bloquea la página). `handle` solo vale para bind/release. */
+export interface WebTransportTempAuthPrepared { handle: string; dcId: number; metadata: TempAuthMetadata }
+export interface WebTransportTempAuthBound { authKey: Uint8Array; primaryDcs: unknown; sessionState: TempAuthSessionState }
 
 export interface WebTransportUploadInput {
   file: File;
@@ -18,9 +23,20 @@ export interface WebTransportCatalogSendInput {
   randomId: string;
   size: number;
 }
-/** E70: lectura de un rango de un mensaje del vault (hasta WEB_CATALOG_READ_MAX_BYTES por llamada; el llamador encadena rangos). */
-export interface WebTransportCatalogReadInput { messageId: number; offset: number; length: number }
-export interface WebTransportCatalogReadResult { buffer: ArrayBuffer; totalBytes: number }
+/**
+ * E70: lectura de un rango de un mensaje del vault (hasta WEB_CATALOG_READ_MAX_BYTES por llamada; el llamador encadena rangos).
+ * `priority`: "audio" usa los carriles de datos sin tope y pasa delante de las lecturas de fondo (portadas, prefijos), que no ocupan más de
+ * `carriles − 2` a la vez. `hash`: SHA-256 calculado en el Worker sobre los bytes según llegan, encadenado entre trozos consecutivos de la
+ * misma lectura (`session`); el trozo `final` devuelve el resumen. Un hueco o desorden entre trozos descarta la sesión (sin resumen).
+ */
+export interface WebTransportCatalogReadInput {
+  messageId: number;
+  offset: number;
+  length: number;
+  priority?: "audio" | "background";
+  hash?: { session: string; final: boolean };
+}
+export interface WebTransportCatalogReadResult { buffer: ArrayBuffer; totalBytes: number; /** Solo en el trozo final de una lectura con `hash` íntegra. */ sha256?: string }
 export const WEB_CATALOG_READ_MAX_BYTES = 16 * 1024 * 1024;
 export interface WebTransportCatalogSendResult { messageId: number; documentId: string | null; size: number; senderId: string; chatId: string }
 export interface WebTransportDirectFailure { kind: "REJECTED" | "UPLOAD_FAILED" | "PERMANENT" | "REVOKED" | "UNCERTAIN"; code: string; retryAfterMs: number }
@@ -109,6 +125,8 @@ export type WebTransportWorkerCommand = (
       requestId: string;
       op: "initialize";
       startupMessageIds: number[];
+      /** Renovación de la clave de la MISMA sesión (replaceCredentials): el cliente nuevo releva al vigente sin cortar lecturas. */
+      renewal?: boolean;
       session: Pick<WebTransportSession,
         | "chat_id"
         | "user_id"
@@ -139,6 +157,9 @@ export type WebTransportWorkerCommand = (
   | { requestId: string; op: "upload"; input: WebTransportUploadInput }
   | { requestId: string; op: "catalog_send"; input: WebTransportCatalogSendInput }
   | { requestId: string; op: "catalog_read"; input: WebTransportCatalogReadInput }
+  | { requestId: string; op: "temp_auth_prepare"; dcId: number }
+  | { requestId: string; op: "temp_auth_bind"; handle: string; binding: TempAuthBinding }
+  | { requestId: string; op: "temp_auth_release"; handle: string }
   | { requestId: string; op: "shutdown" }) & {
     stage1TraceContext?: { correlation_id: string; account_label: string; task2_passive_ping_trace?: boolean };
   };
@@ -154,6 +175,8 @@ export type WebTransportWorkerResponse =
   | { requestId: string; ok: false; error: string; code?: WebTransportErrorCode; failure?: WebTransportDirectFailure }
   | { requestId: string; event: "progress"; progress: WebTransportProgress }
   | { requestId: string; event: "download-chunk"; chunk: ArrayBuffer; downloadedBytes: number; totalBytes: number }
+  /** Latido de una lectura del catálogo: bytes de este trozo ya recibidos (también al obtener carril). Mide la inactividad, no el plazo total. */
+  | { requestId: string; event: "read-progress"; loadedBytes: number }
   | { requestId: string; event: "prefetch-chunk"; progress: WebTransportPrefetchChunk }
   | { requestId: string; event: "prefetch-terminal"; terminal: WebTransportPrefetchTerminal }
   | { requestId: string; event: "stage1-trace"; trace: { stage: string; at_ms: number; monotonic_ms?: number; correlation_id: string; account_label: string; detail?: Record<string, unknown> } };

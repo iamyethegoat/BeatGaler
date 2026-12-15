@@ -7,8 +7,13 @@ import { measureMp3PlayablePrefix } from "../audio/mp3PlayablePrefix";
 import { playTrace, playTraceSpan } from "../playback/playTrace";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
 import { DirectSendError, runDirectSend, type DirectSendDeps, type ResumableUploadState } from "../library/catalog/catalogDirectCore";
+import { Sha256 } from "../library/catalog/catalogSha256";
+import { prepareWebTempAuth, type PreparedWebTempAuth, type TempAuthBinding } from "./webTempAuth";
 import {
+  type WebTransportCatalogReadInput,
   type WebTransportCatalogReadResult,
+  type WebTransportTempAuthBound,
+  type WebTransportTempAuthPrepared,
   type WebTransportCatalogSendResult,
   WEB_CATALOG_READ_MAX_BYTES,
   STARTUP_PREFIX_BYTES,
@@ -62,7 +67,7 @@ type BoundTempSession = {
   lastPingRtt?: number;
 };
 type BoundTempConnection = {
-  params?: { isMainConnection?: boolean; isMainDcConnection?: boolean; dc?: { id?: number } };
+  params?: { isMainConnection?: boolean; isMainDcConnection?: boolean; dc?: { id?: number }; crypto?: unknown };
   _session?: BoundTempSession;
   _salts?: { currentSalt?: any };
 };
@@ -136,7 +141,8 @@ type PrefetchBatchControl = {
   maxConcurrency: number;
 };
 type DataLanePriority = "foreground" | "warm";
-type DataLaneWaiter = { resolve(): void; priority: DataLanePriority; messageId: number | null };
+/** `granted`: el carril ya se contó al despertar (entrega directa); false = se despierta sin carril (sesión cerrada). */
+type DataLaneWaiter = { resolve(granted: boolean): void; priority: DataLanePriority; messageId: number | null; capped?: boolean };
 type PlaybackSchedulerState = "IDLE" | "PLAY_CRITICAL" | "PLAY_STABLE";
 
 const scope = globalThis as unknown as WorkerScope;
@@ -1369,6 +1375,207 @@ let vaultPeerHint: WebVaultPeerRef | null = null;
 let startupMediaMessageIds: number[] = [];
 let transportStorage: MemoryStorage | null = null;
 let transportStorageBotId = "";
+
+// ---- Renovación sin cortes de la clave temporal ----
+// El cliente nuevo se conecta y se verifica (getMe + vault) mientras el vigente sigue sirviendo; al verificarse se intercambian sin tocar
+// lecturas, cachés ni carriles. El anterior se destruye pasado un margen. Si el vínculo de la clave nueva invalida al anterior en el
+// proveedor, las lecturas en curso esperan a la sustitución (acotado) y siguen en el cliente nuevo desde donde iban.
+type ClientDiagnostics = {
+  connection: () => void;
+  session: (() => void) | null;
+  passivePing: (() => void) | null;
+  pingSocketRecovery: (() => void) | null;
+  passiveIngress: (() => void) | null;
+  getFileTrace: ReturnType<typeof installPlaybackGetFileTrace> | null;
+};
+type StagedClient = {
+  client: TelegramClient;
+  instanceId: string;
+  primaryDcId: number;
+  diagnostics: ClientDiagnostics;
+  identityOk: boolean;
+  readyOk: boolean;
+  authenticatedBotId: string;
+};
+let stagedClient: StagedClient | null = null;
+const retiringClients = new Set<TelegramClient>();
+const RETIRED_CLIENT_GRACE_MS = 20_000;
+// Desde el vínculo de una clave nueva hasta que su cliente toma el relevo. Acotado: nadie espera más que esto.
+const REPLACEMENT_WINDOW_MS = 30_000;
+let replacementPendingUntil = 0;
+let replacementTimer: ReturnType<typeof setTimeout> | null = null;
+const replacementWaiters = new Set<() => void>();
+// Envíos (efecto: crean un mensaje) en curso. El vínculo de una clave nueva espera a que terminen: nunca corta un envío a medias (C7.8).
+let effectsInFlight = 0;
+const effectsDrainedWaiters = new Set<() => void>();
+
+function replacementPending(): boolean {
+  return replacementPendingUntil > Date.now();
+}
+
+function beginReplacement(): void {
+  replacementPendingUntil = Date.now() + REPLACEMENT_WINDOW_MS;
+  if (replacementTimer) clearTimeout(replacementTimer);
+  replacementTimer = setTimeout(endReplacement, REPLACEMENT_WINDOW_MS);
+}
+
+function endReplacement(): void {
+  replacementPendingUntil = 0;
+  if (replacementTimer) clearTimeout(replacementTimer);
+  replacementTimer = null;
+  for (const wake of Array.from(replacementWaiters)) wake();
+}
+
+/** Espera (acotada) a que termine una sustitución de cliente en curso; sin sustitución, vuelve en el acto. */
+function waitForReplacement(maxMs = REPLACEMENT_WINDOW_MS): Promise<void> {
+  if (!replacementPending()) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => { clearTimeout(timer); replacementWaiters.delete(done); resolve(); };
+    const timer = setTimeout(done, Math.max(0, Math.min(maxMs, replacementPendingUntil - Date.now())));
+    replacementWaiters.add(done);
+  });
+}
+
+async function runEffect<T>(operation: () => Promise<T>): Promise<T> {
+  await waitForReplacement();
+  effectsInFlight += 1;
+  try {
+    return await operation();
+  } finally {
+    effectsInFlight -= 1;
+    if (effectsInFlight === 0) for (const wake of Array.from(effectsDrainedWaiters)) wake();
+  }
+}
+
+function waitForEffectsDrained(maxMs: number): Promise<void> {
+  if (effectsInFlight === 0) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => { clearTimeout(timer); effectsDrainedWaiters.delete(done); resolve(); };
+    const timer = setTimeout(done, maxMs);
+    effectsDrainedWaiters.add(done);
+  });
+}
+
+/**
+ * Tras un fallo de lectura en `previous`: si hay (o acaba de haber) una sustitución de cliente, espera a que termine y devuelve el cliente
+ * vigente verificado para seguir la lectura. null = no hubo sustitución (fallo real) o no llegó a tiempo.
+ */
+async function clientAfterReplacement(previous: TelegramClient, maxMs: number): Promise<TelegramClient | null> {
+  if (client === previous && !replacementPending() && !stagedClient) return null;
+  await waitForReplacement(maxMs);
+  return client && client !== previous && vaultVerified ? client : null;
+}
+
+function detachClientDiagnostics(diagnostics: ClientDiagnostics): void {
+  diagnostics.getFileTrace?.detach();
+  diagnostics.pingSocketRecovery?.();
+  diagnostics.passiveIngress?.();
+  diagnostics.passivePing?.();
+  diagnostics.session?.();
+  diagnostics.connection();
+}
+
+function installActiveClientDiagnostics(diagnostics: ClientDiagnostics): void {
+  detachMtprotoDiagnostics = diagnostics.connection;
+  detachMtprotoSessionDiagnostics = diagnostics.session;
+  detachMtprotoPassivePingDiagnostics = diagnostics.passivePing;
+  detachMtprotoPingSocketRecovery = diagnostics.pingSocketRecovery;
+  detachMtprotoPassiveIngressDiagnostics = diagnostics.passiveIngress;
+  playbackGetFileTrace = diagnostics.getFileTrace;
+}
+
+function detachActiveClientDiagnostics(): void {
+  playbackGetFileTrace?.detach();
+  playbackGetFileTrace = null;
+  detachMtprotoPingSocketRecovery?.();
+  detachMtprotoPingSocketRecovery = null;
+  detachMtprotoPassiveIngressDiagnostics?.();
+  detachMtprotoPassiveIngressDiagnostics = null;
+  detachMtprotoPassivePingDiagnostics?.();
+  detachMtprotoPassivePingDiagnostics = null;
+  detachMtprotoSessionDiagnostics?.();
+  detachMtprotoSessionDiagnostics = null;
+  detachMtprotoDiagnostics?.();
+  detachMtprotoDiagnostics = null;
+}
+
+/** El cliente nuevo toma el relevo cuando su identidad y el vault están verificados. Lecturas, cachés y carriles siguen intactos. */
+function promoteStagedClient(staged: StagedClient): void {
+  if (stagedClient !== staged || !staged.identityOk || !staged.readyOk) return;
+  stagedClient = null;
+  const previous = client;
+  detachActiveClientDiagnostics();
+  installActiveClientDiagnostics(staged.diagnostics);
+  client = staged.client;
+  activeClientInstanceId = staged.instanceId;
+  activePrimaryDcId = staged.primaryDcId;
+  authenticatedBotId = staged.authenticatedBotId;
+  vaultVerified = true;
+  endReplacement();
+  if (previous && previous !== client) {
+    retiringClients.add(previous);
+    setTimeout(() => { if (retiringClients.delete(previous)) void previous.destroy().catch(() => {}); }, RETIRED_CLIENT_GRACE_MS);
+  }
+}
+
+// ---- Handshake de la clave temporal (fuera del hilo de la página) ----
+const PREPARED_TEMP_AUTH_TTL_MS = 180_000;
+const preparedTempAuth = new Map<string, { auth: PreparedWebTempAuth; timer: ReturnType<typeof setTimeout> }>();
+const releasedTempAuthHandles = new Set<string>();
+
+function releaseTempAuth(handle: string): boolean {
+  const entry = preparedTempAuth.get(handle);
+  if (!entry) return false;
+  preparedTempAuth.delete(handle);
+  clearTimeout(entry.timer);
+  void entry.auth.destroy().catch(() => {});
+  return true;
+}
+
+async function tempAuthPrepare(handle: string, dcId: number): Promise<WebTransportTempAuthPrepared> {
+  const id = Number(dcId);
+  if (!Number.isInteger(id) || id < 1 || id > 5) throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned an unsupported storage location.");
+  const auth = await prepareWebTempAuth(id);
+  if (releasedTempAuthHandles.delete(handle)) {
+    // Se liberó mientras se preparaba: la clave no llega a usarse.
+    await auth.destroy().catch(() => {});
+    throw new WorkerTransportError("CANCELLED", "Galer Cloud temporary authorization was released.");
+  }
+  preparedTempAuth.set(handle, { auth, timer: setTimeout(() => releaseTempAuth(handle), PREPARED_TEMP_AUTH_TTL_MS) });
+  return { handle, dcId: auth.dcId, metadata: auth.metadata };
+}
+
+async function tempAuthBind(handle: string, binding: TempAuthBinding): Promise<WebTransportTempAuthBound> {
+  const entry = preparedTempAuth.get(handle);
+  if (!entry) throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud temporary authorization is no longer available.");
+  // Con un cliente activo esto es una renovación: desde aquí hasta el relevo, ningún envío empieza en el cliente que puede quedar inválido,
+  // y el vínculo espera (acotado) a los envíos que ya estaban en curso.
+  const replacing = Boolean(client);
+  if (replacing) {
+    beginReplacement();
+    await waitForEffectsDrained(REPLACEMENT_WINDOW_MS);
+  }
+  try {
+    const bound = await entry.auth.bind(binding);
+    return { authKey: bound.authKey, primaryDcs: bound.primaryDcs, sessionState: bound.sessionState };
+  } catch (error) {
+    if (replacing) endReplacement();
+    throw error;
+  }
+}
+
+function tempAuthRelease(handle: string): { released: boolean } {
+  if (releaseTempAuth(handle)) return { released: true };
+  // Aún preparándose (o ya liberada): se marca para destruirla al terminar el handshake.
+  releasedTempAuthHandles.add(handle);
+  if (releasedTempAuthHandles.size > 32) releasedTempAuthHandles.delete(releasedTempAuthHandles.values().next().value as string);
+  return { released: false };
+}
+
+// ---- SHA-256 de las lecturas del catálogo, calculado en el Worker según llegan los bytes ----
+type ReadHashSession = { hasher: Sha256; next: number; messageId: number };
+const readHashSessions = new Map<string, ReadHashSession>();
+const MAX_READ_HASH_SESSIONS = 16;
 const activeStreams = new Map<string, { controller: AbortController; acknowledge: (() => void) | null }>();
 const activePrefetchBatches = new Map<string, PrefetchBatchControl>();
 const activeWarmTransfers = new Map<number, Set<AbortController>>();
@@ -1383,6 +1590,9 @@ const MAX_CONFIGURABLE_DATA_LANES = 16;
 const STARTUP_MEDIA_BATCH_RETRY_DELAY_MS = 70;
 
 let activeDataLanes = 0;
+// Lecturas de fondo del catálogo (portadas, prefijos): nunca ocupan los últimos carriles, que quedan para el audio que se va a oír.
+let activeCappedDataLanes = 0;
+const AUDIO_RESERVED_DATA_LANES = 2;
 let dataLaneLimit = WEB_PLAYBACK_DATA_LANES;
 const foregroundLaneWaiters: DataLaneWaiter[] = [];
 const warmLaneWaiters: DataLaneWaiter[] = [];
@@ -1411,9 +1621,29 @@ function configureDataLaneLimit(value: unknown): number {
   return next;
 }
 
+function cappedDataLaneLimit(): number {
+  return Math.max(1, dataLaneLimit - AUDIO_RESERVED_DATA_LANES);
+}
+
+function dataLaneAvailable(capped: boolean): boolean {
+  return activeDataLanes < dataLaneLimit && (!capped || activeCappedDataLanes < cappedDataLaneLimit());
+}
+
+function takeDataLane(capped: boolean): void {
+  activeDataLanes += 1;
+  if (capped) activeCappedDataLanes += 1;
+}
+
+// Despierta al primer waiter que cabe (primero el primer plano), contándole ya el carril: nadie se cuela entre el aviso y su reanudación.
 function wakeNextDataLane(): void {
-  const next = foregroundLaneWaiters.shift() || warmLaneWaiters.shift();
-  next?.resolve();
+  for (const queue of [foregroundLaneWaiters, warmLaneWaiters]) {
+    const index = queue.findIndex(waiter => dataLaneAvailable(waiter.capped === true));
+    if (index < 0) continue;
+    const [next] = queue.splice(index, 1);
+    takeDataLane(next.capped === true);
+    next.resolve(true);
+    return;
+  }
 }
 
 function promoteDataLaneWaiters(messageId: number): void {
@@ -1447,23 +1677,26 @@ function focusedBatchTraceFields(messageIds: readonly number[]): Record<string, 
   return { focused_message_id: focused ? playbackMessageId : null, focused_intent_id: focused ? playbackIntentId : null };
 }
 
-async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePriority = "foreground", trace?: PlaybackFetchTrace): Promise<T> {
+/** `capped`: lectura de fondo que no puede ocupar los carriles reservados al audio (ver AUDIO_RESERVED_DATA_LANES). */
+async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePriority = "foreground", trace?: PlaybackFetchTrace, capped = false): Promise<T> {
   const started = performance.now();
   const generation = playbackResourceGeneration;
-  if (activeDataLanes >= dataLaneLimit) {
+  let granted = false;
+  if (!dataLaneAvailable(capped)) {
     if (trace) playTrace("WORKER_DATA_LANE_WAIT_BEGIN", { ...playbackTraceFields(trace), priority, active_lanes: activeDataLanes, lane_limit: dataLaneLimit });
-    await new Promise<void>(resolve => {
+    granted = await new Promise<boolean>(resolve => {
       (priority === "foreground" ? foregroundLaneWaiters : warmLaneWaiters).push({
         resolve,
         priority,
         messageId: trace?.messageId ?? null,
+        capped,
       });
     });
   }
   if (generation !== playbackResourceGeneration) {
     throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud playback session changed.");
   }
-  activeDataLanes += 1;
+  if (!granted) takeDataLane(capped);
   const acquiredAt = performance.now();
   if (trace) playTrace("WORKER_DATA_LANE_ACQUIRED", { ...playbackTraceFields(trace), priority, wait_ms: Math.round((performance.now() - started) * 10) / 10, active_lanes: activeDataLanes, lane_limit: dataLaneLimit });
   try {
@@ -1471,6 +1704,7 @@ async function withDataLane<T>(operation: () => Promise<T>, priority: DataLanePr
   } finally {
     if (generation === playbackResourceGeneration) {
       activeDataLanes = Math.max(0, activeDataLanes - 1);
+      if (capped) activeCappedDataLanes = Math.max(0, activeCappedDataLanes - 1);
       if (trace) playTrace("WORKER_DATA_LANE_RELEASED", { ...playbackTraceFields(trace), priority, held_ms: Math.round((performance.now() - acquiredAt) * 10) / 10, active_lanes: activeDataLanes });
       wakeNextDataLane();
     }
@@ -1541,16 +1775,20 @@ function applyBoundTempSessionState(
   session.initConnectionCalled = false;
 }
 
+// `owner`: el proveedor criptográfico del cliente que se conecta. Con renovación sin cortes conviven el cliente vigente, el nuevo y la conexión
+// del handshake de la siguiente clave: el estado vinculado solo se aplica a la conexión principal del cliente nuevo, nunca a otra que reconecte.
 function installBoundTempConnectHook(
   sessionId: BoundTempLongJson,
   state: BoundTempSessionState,
   dcId: number,
+  owner: unknown,
 ): () => void {
   const prototype = SessionConnection.prototype as any;
   const originalConnect = prototype.connect;
   if (typeof originalConnect !== "function") throw new Error("Galer Cloud Web transport could not prepare its temporary session.");
   const wrappedConnect = function (this: BoundTempConnection, ...args: any[]) {
-    if (this?.params?.isMainConnection === true && this?.params?.isMainDcConnection === true && Number(this?.params?.dc?.id || 0) === dcId) {
+    if (this?.params?.isMainConnection === true && this?.params?.isMainDcConnection === true && Number(this?.params?.dc?.id || 0) === dcId &&
+        this.params.crypto === owner) {
       applyBoundTempSessionState(this, sessionId, state);
     }
     return originalConnect.apply(this, args);
@@ -1609,9 +1847,10 @@ async function closeClient(reason = "shutdown", requestId = ""): Promise<void> {
   activeWarmTransfers.clear();
   playbackMediaCache.clear();
   playbackMediaMissingCache.clear();
-  foregroundLaneWaiters.splice(0).forEach(waiter => waiter.resolve());
-  warmLaneWaiters.splice(0).forEach(waiter => waiter.resolve());
+  foregroundLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
+  warmLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
   activeDataLanes = 0;
+  activeCappedDataLanes = 0;
   dataLaneLimit = WEB_PLAYBACK_DATA_LANES;
   playbackSchedulerState = "IDLE";
   playbackMessageId = null;
@@ -1628,7 +1867,15 @@ async function closeClient(reason = "shutdown", requestId = ""): Promise<void> {
   activeMtprotoRpc = null;
   activeClientInstanceId = null;
   activePrimaryDcId = 0;
-  if (current) await current.destroy().catch(() => {});
+  readHashSessions.clear();
+  const staged = stagedClient;
+  stagedClient = null;
+  const retiring = Array.from(retiringClients);
+  retiringClients.clear();
+  // Quien esperaba la sustitución despierta sin cliente y falla: la sesión se cerró.
+  endReplacement();
+  if (staged) detachClientDiagnostics(staged.diagnostics);
+  await Promise.all([current, staged?.client, ...retiring].map(entry => entry?.destroy().catch(() => {})));
   if (currentAtClose && requestId) {
     stage1Trace(requestId, "WORKER_MTPROTO_CLIENT_CLOSE_DONE", {
       reason,
@@ -1733,7 +1980,8 @@ async function resolveNewPlaybackMedia(
 ): Promise<void> {
   try {
     const messages = await getMessagesBatchWithRetry(active, targetChatId, messageIds, trace);
-    if (generation !== playbackResourceGeneration || client !== active || chatId !== targetChatId) {
+    // La generación cambia al cerrar la sesión; una renovación sin cortes (mismo bot y vault) la conserva y el resultado sigue valiendo.
+    if (generation !== playbackResourceGeneration || chatId !== targetChatId) {
       throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud playback session changed.");
     }
     const byId = new Map<number, Awaited<ReturnType<TelegramClient["getMessages"]>>[number]>();
@@ -1850,7 +2098,6 @@ async function initialize(command: Extract<WebTransportWorkerCommand, { op: "ini
     prior_client_instance_id: activeClientInstanceId,
     prior_client_present: Boolean(client),
   });
-  await closeClient("initialize_replacement", command.requestId);
   const {
     chat_id,
     user_id,
@@ -1862,44 +2109,98 @@ async function initialize(command: Extract<WebTransportWorkerCommand, { op: "ini
     temp_session_id,
     temp_session_state,
     temp_primary_dcs,
-  } = command.session;
-  const startupMessageIds = Array.from(new Set(
-    (command.startupMessageIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
-  )).slice(0, 14);
-  const primaryDcId = Number((temp_primary_dcs as any)?.main?.id || 0);
-  const numericChatId = Number(chat_id);
-  if (!chat_id || !Number.isSafeInteger(numericChatId) || numericChatId === 0 || !expected_bot_id ||
-      !Number.isInteger(temp_api_id) || temp_api_id <= 0 || !(temp_auth_key instanceof Uint8Array) ||
-      temp_auth_key.byteLength !== 256 || !isBoundTempLongJson(temp_session_id) ||
-      !isBoundTempSessionState(temp_session_state) || !Number.isInteger(primaryDcId) || primaryDcId < 1 ||
-      primaryDcId > 5 || !temp_primary_dcs) {
-    throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
+  } = command.session ?? ({} as Partial<typeof command.session>);
+  try {
+    const startupMessageIds = Array.from(new Set(
+      (command.startupMessageIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+    )).slice(0, 14);
+    const primaryDcId = Number((temp_primary_dcs as any)?.main?.id || 0);
+    const numericChatId = Number(chat_id);
+    const valid = Boolean(chat_id) && Number.isSafeInteger(numericChatId) && numericChatId !== 0 && Boolean(expected_bot_id) &&
+      Number.isInteger(temp_api_id) && Number(temp_api_id) > 0 && temp_auth_key instanceof Uint8Array &&
+      temp_auth_key.byteLength === 256 && isBoundTempLongJson(temp_session_id) &&
+      isBoundTempSessionState(temp_session_state) && Number.isInteger(primaryDcId) && primaryDcId >= 1 &&
+      primaryDcId <= 5 && Boolean(temp_primary_dcs);
+    // Renovación sin cortes: una renovación de clave (replaceCredentials) del mismo vault, mismo bot y mismo DC que el cliente vigente ya
+    // verificado. El cliente nuevo se prepara al lado y solo releva al vigente tras verificarse (verify_identity + verify). Una sesión
+    // nueva o cualquier otro caso cierra la sesión como siempre.
+    const seamless = valid && command.renewal === true && client !== null && vaultVerified && chatId === numericChatId &&
+      expectedBotId === String(expected_bot_id) && activePrimaryDcId === primaryDcId;
+    if (!seamless) await closeClient("initialize_replacement", command.requestId);
+    if (!valid) {
+      throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
+    }
+    await connectTemporaryClient(command, {
+      seamless,
+      numericChatId,
+      primaryDcId,
+      startupMessageIds,
+      expectedBot: String(expected_bot_id),
+      apiId: Number(temp_api_id),
+      authKey: temp_auth_key as Uint8Array,
+      sessionId: temp_session_id as BoundTempLongJson,
+      sessionState: temp_session_state as BoundTempSessionState,
+      primaryDcs: temp_primary_dcs,
+      trace: { user_id, chat_id, transport_id, expected_bot_id, lease_state },
+    });
+  } finally {
+    if (temp_auth_key instanceof Uint8Array) temp_auth_key.fill(0);
   }
+  playTrace("WORKER_INITIALIZE_DONE", { elapsed_ms: Date.now() - started });
+}
 
-  activePrimaryDcId = primaryDcId;
+async function connectTemporaryClient(
+  command: Extract<WebTransportWorkerCommand, { op: "initialize" }>,
+  input: {
+    seamless: boolean;
+    numericChatId: number;
+    primaryDcId: number;
+    startupMessageIds: number[];
+    expectedBot: string;
+    apiId: number;
+    authKey: Uint8Array;
+    sessionId: BoundTempLongJson;
+    sessionState: BoundTempSessionState;
+    primaryDcs: unknown;
+    trace: Record<string, unknown>;
+  },
+): Promise<void> {
+  const started = Date.now();
+  const { seamless, numericChatId, primaryDcId, startupMessageIds } = input;
+  const temp_session_id = input.sessionId;
+  const temp_session_state = input.sessionState;
+  const previousClient = client;
+  const generation = playbackResourceGeneration;
+  const instanceId = `${workerInstanceId}:client-${++clientSerial}`;
+  // Relevo en curso hasta que el cliente nuevo se verifique (o falle): las lecturas que fallen en el vigente esperan al nuevo y ningún efecto empieza a medias.
+  if (seamless) beginReplacement();
+  if (!seamless) {
+    activePrimaryDcId = primaryDcId;
+    activeClientInstanceId = instanceId;
+  }
   const passivePingTrace = task2PassivePingTraceEnabled();
-  activeClientInstanceId = `${workerInstanceId}:client-${++clientSerial}`;
   const ingressTrace = passivePingTrace
-    ? installTask2PassiveIngressTrace(command.requestId, activeClientInstanceId)
+    ? installTask2PassiveIngressTrace(command.requestId, instanceId)
     : null;
   // Keep mtcute's learned peer across temporary-auth replacements in this Worker.
   // A new Worker receives the verified peer hint from the renderer cache.
-  if (!transportStorage || transportStorageBotId !== String(expected_bot_id)) {
+  if (!transportStorage || transportStorageBotId !== input.expectedBot) {
     transportStorage = new MemoryStorage();
-    transportStorageBotId = String(expected_bot_id);
+    transportStorageBotId = input.expectedBot;
   }
+  const nextCrypto = new WebCryptoProvider({ wasmInput: mtcuteWasmUrl });
   const next = new TelegramClient({
-    apiId: temp_api_id,
+    apiId: input.apiId,
     apiHash: "",
     storage: transportStorage,
-    crypto: new WebCryptoProvider({ wasmInput: mtcuteWasmUrl }),
+    crypto: nextCrypto,
     disableUpdates: false,
     // La consola del navegador no lleva avisos del transporte: nombran al proveedor y sus servidores.
     logLevel: 0,
   });
   stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_CREATED", {
     worker_instance_id: workerInstanceId,
-    client_instance_id: activeClientInstanceId,
+    client_instance_id: instanceId,
     ...mtprotoConnectionSnapshot(next),
   });
   if (passivePingTrace) {
@@ -1915,11 +2216,11 @@ async function initialize(command: Extract<WebTransportWorkerCommand, { op: "ini
   let nextPlaybackGetFileTrace: ReturnType<typeof installPlaybackGetFileTrace> | null = null;
   try {
     await next.importSession({
-      primaryDcs: temp_primary_dcs as any,
-      self: { userId: Number(expected_bot_id), isBot: true, isPremium: false, usernames: [] } as any,
-      authKey: temp_auth_key.slice(),
+      primaryDcs: input.primaryDcs as any,
+      self: { userId: Number(input.expectedBot), isBot: true, isPremium: false, usernames: [] } as any,
+      authKey: input.authKey.slice(),
     }, true);
-    const restoreConnect = installBoundTempConnectHook(temp_session_id, temp_session_state, primaryDcId);
+    const restoreConnect = installBoundTempConnectHook(temp_session_id, temp_session_state, primaryDcId, nextCrypto);
     const endConnectTrace = playTraceSpan("WORKER_MTPROTO_CONNECT");
     try {
       stage1Trace(command.requestId, "WORKER_MTPROTO_CONNECT_BEGIN", mtprotoConnectionSnapshot(next));
@@ -1951,58 +2252,69 @@ async function initialize(command: Extract<WebTransportWorkerCommand, { op: "ini
       restoreConnect();
     }
     assertBoundTempPrimarySession(next, temp_session_id, primaryDcId);
-    client = next;
-    detachMtprotoDiagnostics = detachDiagnostics;
-    detachMtprotoSessionDiagnostics = detachSessionDiagnostics;
-    detachMtprotoPassivePingDiagnostics = detachPassivePingDiagnostics;
-    detachMtprotoPingSocketRecovery = detachPingSocketRecovery;
-    playbackGetFileTrace = nextPlaybackGetFileTrace;
-    detachMtprotoPassiveIngressDiagnostics = ingressTrace?.detach || null;
-    chatId = numericChatId;
-    vaultPeerHint = command.session.vault_peer?.channelId === -(numericChatId + 1_000_000_000_000)
-      ? command.session.vault_peer : null;
-    expectedBotId = String(expected_bot_id);
-    authenticatedBotId = "";
-    vaultVerified = false;
-    startupMediaMessageIds = startupMessageIds;
+    // La sesión se cerró (o se sustituyó por otra) mientras este cliente conectaba: no se activa.
+    if (playbackResourceGeneration !== generation || client !== previousClient) {
+      throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud Web transport session changed while connecting.");
+    }
+    const diagnostics: ClientDiagnostics = {
+      connection: detachDiagnostics,
+      session: detachSessionDiagnostics,
+      passivePing: detachPassivePingDiagnostics,
+      pingSocketRecovery: detachPingSocketRecovery,
+      passiveIngress: ingressTrace?.detach || null,
+      getFileTrace: nextPlaybackGetFileTrace,
+    };
+    if (seamless) {
+      // El vigente sigue sirviendo; este releva tras verify_identity + verify (promoteStagedClient).
+      const replaced = stagedClient;
+      stagedClient = { client: next, instanceId, primaryDcId, diagnostics, identityOk: false, readyOk: false, authenticatedBotId: "" };
+      if (replaced) {
+        detachClientDiagnostics(replaced.diagnostics);
+        void replaced.client.destroy().catch(() => {});
+      }
+    } else {
+      client = next;
+      installActiveClientDiagnostics(diagnostics);
+      chatId = numericChatId;
+      vaultPeerHint = command.session.vault_peer?.channelId === -(numericChatId + 1_000_000_000_000)
+        ? command.session.vault_peer : null;
+      expectedBotId = input.expectedBot;
+      authenticatedBotId = "";
+      vaultVerified = false;
+      startupMediaMessageIds = startupMessageIds;
+      endReplacement();
+    }
     stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_READY", {
-      user_id: user_id || null,
-      vault_chat_id: String(chat_id),
+      user_id: input.trace.user_id || null,
+      vault_chat_id: String(input.trace.chat_id),
       channel_id: String(vaultChannelId()),
-      transport_id: transport_id || null,
-      expected_bot_id: String(expected_bot_id),
-      lease_state: lease_state || null,
+      transport_id: input.trace.transport_id || null,
+      expected_bot_id: input.expectedBot,
+      lease_state: input.trace.lease_state || null,
+      seamless,
       ...mtprotoConnectionSnapshot(next),
     });
-
   } catch (error) {
     nextPlaybackGetFileTrace?.detach();
-    if (playbackGetFileTrace === nextPlaybackGetFileTrace) playbackGetFileTrace = null;
     detachPingSocketRecovery?.();
     detachPassivePingDiagnostics?.();
     detachSessionDiagnostics?.();
     detachDiagnostics();
     ingressTrace?.detach();
-    if (detachMtprotoDiagnostics === detachDiagnostics) detachMtprotoDiagnostics = null;
-    if (client === next) {
-      client = null;
-      chatId = 0;
-      vaultPeerHint = null;
-      expectedBotId = "";
-    }
     stage1Trace(command.requestId, "WORKER_MTPROTO_CLIENT_INIT_FAILED", {
       error_name: error instanceof Error ? error.name : "unknown",
       error_message: diagnosticErrorMessage(error),
       ...mtprotoConnectionSnapshot(next),
     });
-    activeClientInstanceId = null;
-    activePrimaryDcId = 0;
+    if (!seamless && client === null && activeClientInstanceId === instanceId) {
+      activeClientInstanceId = null;
+      activePrimaryDcId = 0;
+    }
+    // Una renovación que no llega a conectar despierta a quien la esperaba (sigue el vigente o falla y se reabre la sesión).
+    if (seamless) endReplacement();
     await next.destroy().catch(() => {});
     throw error;
-  } finally {
-    temp_auth_key.fill(0);
   }
-  playTrace("WORKER_INITIALIZE_DONE", { elapsed_ms: Date.now() - started });
 }
 
 function requireConnected(): TelegramClient {
@@ -2041,13 +2353,17 @@ async function warmStartupPlaybackMedia(active: TelegramClient, ids: readonly nu
 }
 
 async function verifyIdentity(requestId: string): Promise<void> {
-  const active = requireConnected();
+  // Durante una renovación sin cortes se verifica el cliente nuevo; el vigente ya lo estaba.
+  const staged = stagedClient;
+  const active = staged ? staged.client : requireConnected();
   try {
     const self = await active.getMe();
-    authenticatedBotId = String(self?.id || "");
+    const actualBotId = String(self?.id || "");
+    if (staged) staged.authenticatedBotId = actualBotId;
+    else authenticatedBotId = actualBotId;
     stage1Trace(requestId, "WORKER_GET_ME_IDENTITY", {
       expected_bot_id: expectedBotId,
-      actual_bot_id: authenticatedBotId || null,
+      actual_bot_id: actualBotId || null,
       vault_chat_id: String(chatId),
       channel_id: String(vaultChannelId()),
       is_bot: Boolean(self?.isBot),
@@ -2055,8 +2371,11 @@ async function verifyIdentity(requestId: string): Promise<void> {
     if (!self?.isBot || String(self.id) !== expectedBotId) {
       throw new WorkerTransportError("SESSION_INVALID", "Temporary authorization resolved to the wrong transport identity.");
     }
+    if (staged) { staged.identityOk = true; promoteStagedClient(staged); }
     playTrace("DIRECT_BACKGROUND_GET_ME_OK");
   } catch (error) {
+    // El relevo no se completa: nadie espera más al cliente nuevo (sigue el vigente; la página decide si reabre la sesión).
+    if (staged && stagedClient === staged) endReplacement();
     playTrace("DIRECT_BACKGROUND_GET_ME_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
     throw error;
   }
@@ -2118,7 +2437,8 @@ async function verifyReady(
   requestId: string,
   membership: import("./webTransportSession").WebTransportMembershipProof | null = null,
 ): Promise<WebVaultPeerRef> {
-  const active = requireConnected();
+  const staged = stagedClient;
+  const active = staged ? staged.client : requireConnected();
   const started = Date.now();
   const deadline = started + 25_000;
   try {
@@ -2202,15 +2522,22 @@ async function verifyReady(
     }
     stage1Trace(requestId, "WORKER_VERIFY_GET_CHAT_LOCAL_DONE");
     vaultPeerHint = resolved;
-    vaultVerified = true;
+    if (staged) {
+      // Renovación: la caché de medios y el vector de arranque del cliente vigente siguen valiendo (mismo bot y vault).
+      staged.readyOk = true;
+      promoteStagedClient(staged);
+    } else {
+      vaultVerified = true;
+    }
     stage1Trace(requestId, "WORKER_PEER_BOOTSTRAP_READY", { elapsed_ms: Date.now() - started });
-    const startupIds = startupMediaMessageIds;
-    startupMediaMessageIds = [];
+    const startupIds = staged ? [] : startupMediaMessageIds;
+    if (!staged) startupMediaMessageIds = [];
     void warmStartupPlaybackMedia(active, startupIds);
     stage1Trace(requestId, "WORKER_VERIFY_GET_CHAT_END");
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
     return resolved;
   } catch (error) {
+    if (staged && stagedClient === staged) endReplacement();
     stage1Trace(requestId, "WORKER_VERIFY_GET_CHAT_ERROR", {
       error_name: error instanceof Error ? error.name : "unknown",
     });
@@ -2919,10 +3246,13 @@ const resumableUploads = new Map<string, ResumableUploadState>();
 async function waitClientReady(timeoutMs = 90_000): Promise<void> {
   const started = Date.now();
   for (;;) {
+    // Con una sustitución de cliente en curso, «listo» es el cliente que la termina, no el que puede quedar inválido.
+    await waitForReplacement(Math.max(0, timeoutMs - (Date.now() - started)));
     try { requireReady(); return; } catch (error) { if (Date.now() - started > timeoutMs) throw error; await new Promise((resolve) => setTimeout(resolve, 250)); }
   }
 }
 async function saveBigFilePart(args: { fileId: unknown; index: number; totalParts: number; bytes: Uint8Array }): Promise<void> {
+  await waitForReplacement();
   const current = requireReady(); // el cliente VIGENTE en cada parte (tras renovar la clave es otro)
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -2939,7 +3269,11 @@ async function catalogSend(requestId: string, input: Extract<WebTransportWorkerC
   playTrace("WORKER_CATALOG_SEND_BEGIN", { bytes: input.file.size });
   const receipt = await runDirectSend({
     // Siempre el cliente vigente: durante una subida larga la clave temporal puede renovarse y el cliente MTProto se sustituye.
-    client: { uploadFile: (params) => (requireReady() as unknown as DirectSendDeps["client"]).uploadFile(params), sendMedia: (chat, media, params) => (requireReady() as unknown as DirectSendDeps["client"]).sendMedia(chat, media, params) },
+    // El envío (único efecto) nunca empieza mientras la sustitución está a medias, y el vínculo de una clave nueva espera a que termine.
+    client: {
+      uploadFile: async (params) => { await waitForReplacement(); return (requireReady() as unknown as DirectSendDeps["client"]).uploadFile(params); },
+      sendMedia: (chat, media, params) => runEffect(() => (requireReady() as unknown as DirectSendDeps["client"]).sendMedia(chat, media, params)),
+    },
     resumable: {
       savePart: saveBigFilePart, waitReady: () => waitClientReady(),
       newFileId: () => { const bits = crypto.getRandomValues(new Int32Array(2)); return Long.fromBits(bits[0], bits[1], false); },
@@ -2956,10 +3290,31 @@ async function catalogSend(requestId: string, input: Extract<WebTransportWorkerC
   return { ...receipt, senderId: expectedBotId, chatId: String(chatId) };
 }
 
+// Sesión de hash de una lectura del catálogo: solo continúa si este trozo empieza justo donde terminó el anterior del mismo mensaje.
+function readHashSessionFor(input: WebTransportCatalogReadInput, messageId: number, offset: number): ReadHashSession | null {
+  const id = input.hash?.session;
+  if (!id) return null;
+  const existing = readHashSessions.get(id);
+  if (offset === 0) {
+    const fresh: ReadHashSession = { hasher: new Sha256(), next: 0, messageId };
+    readHashSessions.delete(id);
+    readHashSessions.set(id, fresh);
+    while (readHashSessions.size > MAX_READ_HASH_SESSIONS) readHashSessions.delete(readHashSessions.keys().next().value as string);
+    return fresh;
+  }
+  if (existing && existing.next === offset && existing.messageId === messageId) return existing;
+  readHashSessions.delete(id);
+  return null;
+}
+
+// Para seguir una lectura tras la sustitución del cliente (renovación de la clave temporal) sin devolver un error a la página.
+const READ_REPLACEMENT_WAIT_MS = 20_000;
+const MAX_READ_CLIENT_SWITCHES = 2;
+
 // E70 (Direct B): lectura de un rango de un mensaje del vault con partes de 512 KiB (sin el acuse por trozo de 64 KiB de la reproducción).
-// El llamador (catalogDirectPort) encadena rangos y calcula el SHA-256 de los bytes realmente recibidos.
-async function catalogRead(requestId: string, input: Extract<WebTransportWorkerCommand, { op: "catalog_read" }>["input"]): Promise<WebTransportCatalogReadResult> {
-  const active = requireReady();
+// El llamador (catalogDirectPort) encadena rangos. Con `hash`, el SHA-256 de los bytes realmente recibidos se calcula aquí según llegan.
+async function catalogRead(requestId: string, input: WebTransportCatalogReadInput): Promise<WebTransportCatalogReadResult> {
+  let active = requireReady();
   const messageId = Number(input.messageId || 0);
   const offset = Math.floor(Number(input.offset));
   const length = Math.floor(Number(input.length));
@@ -2968,15 +3323,24 @@ async function catalogRead(requestId: string, input: Extract<WebTransportWorkerC
     throw new WorkerTransportError("TRANSFER_FAILED", "Galer Cloud catalog read range is invalid.");
   }
   const resolved = await resolvePlaybackMedia(active, messageId);
+  active = client ?? active; // la resolución pudo cruzar un relevo de cliente
   const total = resolved.totalBytes;
+  const hashSession = readHashSessionFor(input, messageId, offset);
   if (total > 0 && offset >= total) return { buffer: new ArrayBuffer(0), totalBytes: total };
   const want = total > 0 ? Math.min(length, total - offset) : length;
   const controller = new AbortController();
   activeStreams.set(requestId, { controller, acknowledge: null });
+  const heartbeat = (loadedBytes: number) => scope.postMessage({ requestId, event: "read-progress", loadedBytes });
+  // El trozo se calcula sobre una copia del estado: si la lectura falla, la sesión queda como estaba y el reintento del mismo trozo encaja.
+  const hasher = hashSession ? hashSession.hasher.clone() : null;
+  const audio = input.priority === "audio";
   try {
     const out = new Uint8Array(want);
     let got = 0;
+    heartbeat(0);
     await withDataLane(async () => {
+      heartbeat(0);
+      let switches = 0;
       // Hallazgo E72 (proveedor real): upload.getFile exige que cada petición (limit) sea múltiplo de 4096, divisor de 1 MiB y no cruce un límite de
       // 1 MiB; mtcute además usa `limit` como posición final, no como longitud. Cada sub-lectura es UNA petición de tamaño potencia de dos que no cruza
       // el límite; se acota con `fileSize = fin` (sin `limit`) para que mtcute no pida más trozos. Antes se pedían siempre 512 KiB por rango.
@@ -2985,18 +3349,38 @@ async function catalogRead(requestId: string, input: Extract<WebTransportWorkerC
         let chunk = 4096; while (chunk < Math.min(524288, remain)) chunk *= 2;
         while (chunk > 4096 && pos + chunk > boundary) chunk /= 2;
         const sub = Math.min(remain, chunk); let subGot = 0;
-        for await (const part of active.downloadAsIterable(resolved.media, { abortSignal: controller.signal, stallTimeout: 20_000, partSize: chunk / 1024, offset: pos, fileSize: pos + sub })) {
-          const take = Math.min(part.byteLength, sub - subGot);
-          if (take > 0) out.set(part.subarray(0, take), got + subGot);
-          subGot += take;
-          if (subGot >= sub) break;
+        try {
+          for await (const part of active.downloadAsIterable(resolved.media, { abortSignal: controller.signal, stallTimeout: 20_000, partSize: chunk / 1024, offset: pos, fileSize: pos + sub })) {
+            const take = Math.min(part.byteLength, sub - subGot);
+            if (take > 0) out.set(part.subarray(0, take), got + subGot);
+            subGot += take;
+            if (subGot >= sub) break;
+          }
+        } catch (error) {
+          // Renovación de la clave a mitad de lectura: se repite esta sub-lectura en el cliente que toma el relevo, sin perder lo ya recibido.
+          if (controller.signal.aborted || switches >= MAX_READ_CLIENT_SWITCHES) throw error;
+          const next = await clientAfterReplacement(active, READ_REPLACEMENT_WAIT_MS);
+          if (!next || controller.signal.aborted) throw error;
+          active = next; switches += 1;
+          continue;
         }
+        hasher?.update(out.subarray(got, got + subGot));
         got += subGot;
+        heartbeat(got);
         if (subGot < sub) break;
       }
-    }, "warm");
+    }, audio ? "foreground" : "warm", undefined, !audio);
     if (got < want) throw new WorkerTransportError("MEDIA_UNAVAILABLE", `Galer Cloud returned a short object (${got} of ${want} bytes).`);
-    return { buffer: out.buffer as ArrayBuffer, totalBytes: total || offset + got };
+    let sha256: string | undefined;
+    if (hashSession && hasher) {
+      const id = input.hash!.session;
+      if (readHashSessions.get(id) === hashSession && hashSession.next === offset) {
+        hashSession.hasher = hasher;
+        hashSession.next = offset + got;
+        if (input.hash!.final) { sha256 = hasher.digestHex(); readHashSessions.delete(id); }
+      } else readHashSessions.delete(id);
+    }
+    return { buffer: out.buffer as ArrayBuffer, totalBytes: total || offset + got, ...(sha256 ? { sha256 } : {}) };
   } finally { activeStreams.delete(requestId); }
 }
 
@@ -3017,8 +3401,27 @@ async function handle(command: WebTransportWorkerCommand): Promise<unknown> {
     case "upload": return upload(command.requestId, command.input);
     case "catalog_send": return catalogSend(command.requestId, command.input);
     case "catalog_read": return catalogRead(command.requestId, command.input);
-    case "shutdown": await closeClient("shutdown", command.requestId); return { closed: true };
+    case "temp_auth_prepare": return tempAuthPrepare(command.requestId, command.dcId);
+    case "temp_auth_bind": return tempAuthBind(command.handle, command.binding);
+    case "temp_auth_release": return tempAuthRelease(command.handle);
+    case "shutdown":
+      for (const handle of Array.from(preparedTempAuth.keys())) releaseTempAuth(handle);
+      await closeClient("shutdown", command.requestId);
+      return { closed: true };
   }
+}
+
+// Los búferes grandes (bytes leídos, clave exportada) se transfieren: sin copia y sin dejar un duplicado en el Worker.
+function resultTransfer(command: WebTransportWorkerCommand, result: unknown): Transferable[] {
+  if (command.op === "catalog_read") {
+    const buffer = (result as WebTransportCatalogReadResult | undefined)?.buffer;
+    return buffer instanceof ArrayBuffer && buffer.byteLength > 0 ? [buffer] : [];
+  }
+  if (command.op === "temp_auth_bind") {
+    const key = (result as WebTransportTempAuthBound | undefined)?.authKey;
+    return key instanceof Uint8Array && key.buffer instanceof ArrayBuffer ? [key.buffer] : [];
+  }
+  return [];
 }
 
 scope.onmessage = event => {
@@ -3036,7 +3439,7 @@ scope.onmessage = event => {
         const prefix = result as WebTransportPrefetchResult;
         playTrace("WORKER_PREFIX_RESPONSE_POST_BEGIN", { request_id: command.requestId, message_id: command.input.messageId, intent_id: command.input.traceIntentId ?? null, bytes: prefix.prefix.byteLength });
       }
-      scope.postMessage({ requestId: command.requestId, ok: true, result });
+      scope.postMessage({ requestId: command.requestId, ok: true, result }, resultTransfer(command, result));
     },
     error => scope.postMessage({
       requestId: command.requestId,

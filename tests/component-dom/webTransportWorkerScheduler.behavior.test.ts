@@ -80,6 +80,8 @@ const harness = vi.hoisted(() => {
     if (offset < 200_000) yield new Uint8Array(200_000 - offset);
   });
   class TelegramClient {
+    // Como en mtcute: las conexiones del cliente llevan su proveedor criptográfico en `params.crypto`.
+    constructor(options: any) { (connection.params as any).crypto = options?.crypto; }
     onConnectionState = { add: vi.fn(), remove: vi.fn() };
     onError = { add: vi.fn(), remove: vi.fn() };
     importSession = vi.fn(async () => undefined);

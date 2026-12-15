@@ -73,7 +73,8 @@ const transport = vi.hoisted(() => {
     return { id: 91, media: undefined as { fileSize: number; raw: { id: number } } | undefined };
   });
   class TelegramClient {
-    constructor(options: any) { clientOptions = options; this.storage = options.storage; lastClient = this; }
+    // Como en mtcute: las conexiones del cliente llevan su proveedor criptográfico en `params.crypto` (el gancho de la sesión vinculada lo usa).
+    constructor(options: any) { clientOptions = options; this.storage = options.storage; lastClient = this; (boundConnection.params as any).crypto = options.crypto; }
     storage: any;
     onConnectionState = { add: vi.fn(), remove: vi.fn() };
     onError = { add: vi.fn(), remove: vi.fn() };

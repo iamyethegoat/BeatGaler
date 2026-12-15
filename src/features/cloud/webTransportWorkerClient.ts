@@ -2,8 +2,11 @@ import { playTrace } from "../playback/playTrace";
 import { isPlaybackMessageRouteSuspect, markPlaybackMessageRouteSuspect } from "../playback/webPlaybackRoutingSuspect";
 import type { WebTransportRuntime } from "./webTransportController";
 import type { WebTransportSession } from "./webTransportSession";
+import type { PreparedWebTempAuth, TempAuthBinding } from "./webTempAuth";
 import { clearWebVaultPeer, readWebVaultPeer, writeWebVaultPeer, type WebVaultPeerRef } from "./webVaultPeerCache";
 import type {
+  WebTransportTempAuthBound,
+  WebTransportTempAuthPrepared,
   WebTransportErrorCode,
   WebTransportPrefetchBatchInput,
   WebTransportPrefetchBatchResult,
@@ -28,6 +31,8 @@ import type {
 
 const WEB_TRANSPORT_BOOTSTRAP_REQUEST_TIMEOUT_MS = 30_000;
 const WEB_TRANSPORT_SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
+/** Una lectura del catálogo sin ningún latido del Worker durante este tiempo se cancela y falla (el puerto decide si reintenta). */
+export const WEB_CATALOG_READ_IDLE_TIMEOUT_MS = 60_000;
 export const WEB_TRANSPORT_INVALIDATED_EVENT = "beatgaler:web-session-invalidated";
 const PLAYBACK_PREFIX_ALIGNMENT_BYTES = 4096;
 const NON_RESUMABLE_PREFIX_ERROR = "Galer Cloud returned a non-resumable partial playback prefix.";
@@ -90,6 +95,7 @@ type PendingRequest = {
   onChunk?: (chunk: ArrayBuffer, downloadedBytes: number, totalBytes: number) => void | Promise<void>;
   onPrefetchChunk?: (progress: WebTransportPrefetchChunk) => void;
   onPrefetchTerminal?: (terminal: WebTransportPrefetchTerminal) => void;
+  onReadProgress?: (loadedBytes: number) => void;
   prefetchOffsetBytes?: number;
   prefetchMessageId?: number;
   streamMessageId?: number;
@@ -238,6 +244,8 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     if ("event" in message) {
       if (message.event === "progress") {
         pending.onProgress?.(message.progress);
+      } else if (message.event === "read-progress") {
+        pending.onReadProgress?.(message.loadedBytes);
       } else if (message.event === "prefetch-chunk") {
         playTrace("WORKER_PREFIX_RECEIVED_MAIN", { request_id: message.requestId, message_id: message.progress.messageId, intent_id: pending.traceIntentId ?? (this.desiredPlaybackMessageId === message.progress.messageId ? this.desiredPlaybackIntentId : null), offset_bytes: message.progress.offsetBytes, bytes: message.progress.chunk.byteLength });
         this.onPrefetchChunk(pending, message.progress);
@@ -328,6 +336,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     timeoutMs: number | null = null,
     onPrefetchChunk?: (progress: WebTransportPrefetchChunk) => void,
     onPrefetchTerminal?: (terminal: WebTransportPrefetchTerminal) => void,
+    onReadProgress?: (loadedBytes: number) => void,
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timeoutId = timeoutMs !== null && timeoutMs > 0
@@ -341,6 +350,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
         onChunk,
         onPrefetchChunk,
         onPrefetchTerminal,
+        onReadProgress,
         prefetchOffsetBytes: command.op === "prefetch" ? Math.max(0, Math.floor(Number(command.input.offsetBytes) || 0)) : undefined,
         prefetchMessageId: command.op === "prefetch" ? Number(command.input.messageId) || undefined : undefined,
         streamMessageId: command.op === "stream" ? Number(command.input.messageId) || undefined : undefined,
@@ -389,6 +399,10 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   async initialize(session: WebTransportSession, startupMessageIds: readonly number[]): Promise<void> {
+    await this.initializeWorker(session, startupMessageIds, false);
+  }
+
+  private async initializeWorker(session: WebTransportSession, startupMessageIds: readonly number[], renewal: boolean): Promise<void> {
     const sessionStartupMessageIds = Array.from(new Set(
       startupMessageIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
     )).slice(0, 14);
@@ -396,6 +410,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     this.peerCacheScope = { botId: session.temp_auth.expected_bot_id, chatId: session.chat_id };
     await this.request({
       op: "initialize",
+      ...(renewal ? { renewal: true } : {}),
       startupMessageIds: sessionStartupMessageIds,
       session: {
         chat_id: session.chat_id,
@@ -423,7 +438,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
 
   async replaceCredentials(session: WebTransportSession): Promise<void> {
     this.credentialRefreshEpoch += 1;
-    const refresh = this.initialize(session, this.sessionStartupMessageIds);
+    const refresh = this.initializeWorker(session, this.sessionStartupMessageIds, true);
     this.credentialRefreshPromise = refresh;
     try {
       await refresh;
@@ -638,11 +653,57 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     return this.request<WebTransportUploadResult>({ op: "upload", input }, onProgress);
   }
 
-  /** E70: lectura de un rango del vault. Cancelable con `cancel` (aborta la descarga en el Worker). */
-  catalogRead(input: WebTransportCatalogReadInput, requestId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID()): Promise<WebTransportCatalogReadResult> {
-    return this.request<WebTransportCatalogReadResult>({ op: "catalog_read", input }, undefined, undefined, requestId);
+  /** El Worker calcula el SHA-256 de las lecturas con `hash` (fuera del hilo de la página). */
+  readonly hashesReads = true;
+
+  /**
+   * E70: lectura de un rango del vault. Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
+   * WEB_CATALOG_READ_IDLE_TIMEOUT_MS se cancela y falla sin tocar el Worker (el resto de lecturas y la sesión siguen).
+   * `onProgress`: bytes de este rango ya recibidos en el Worker.
+   */
+  catalogRead(
+    input: WebTransportCatalogReadInput,
+    requestId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID(),
+    onProgress?: (loadedBytes: number) => void,
+  ): Promise<WebTransportCatalogReadResult> {
+    let idle: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => {
+        const stalled = this.takePending(requestId);
+        if (!stalled) return;
+        this.sendStreamControl("cancel", requestId);
+        stalled.reject(new WebTransportWorkerError("Galer Cloud read stalled."));
+      }, WEB_CATALOG_READ_IDLE_TIMEOUT_MS);
+    };
+    arm();
+    return this.request<WebTransportCatalogReadResult>({ op: "catalog_read", input }, undefined, undefined, requestId, null, undefined, undefined,
+      (loadedBytes) => { arm(); onProgress?.(loadedBytes); })
+      .finally(() => { if (idle) clearTimeout(idle); });
   }
   cancelCatalogRead(targetRequestId: string): void { this.sendStreamControl("cancel", targetRequestId); }
+
+  /**
+   * Handshake de una clave temporal nueva DENTRO del Worker (factorización y exponenciación modular de MTProto: cientos de ms de CPU que
+   * ya no bloquean la página). Misma secuencia y mismas garantías que `prepareWebTempAuth`: la clave se genera en el navegador, el Cloud
+   * solo cifra el vínculo con la clave permanente (que nunca sale de él) y `bind` devuelve la clave vinculada, como antes.
+   */
+  async prepareTempAuth(dcId: number): Promise<PreparedWebTempAuth> {
+    const prepared = await this.request<WebTransportTempAuthPrepared>({ op: "temp_auth_prepare", dcId });
+    const handle = prepared.handle;
+    let released = false;
+    return {
+      dcId: prepared.dcId,
+      metadata: prepared.metadata,
+      bind: (binding: TempAuthBinding) => this.request<WebTransportTempAuthBound>({ op: "temp_auth_bind", handle, binding }),
+      destroy: async () => {
+        if (released) return;
+        released = true;
+        // Sin esperar respuesta ni crear un Worker para ello: si el Worker ya no existe, la clave preparada murió con él.
+        this.worker?.postMessage({ requestId: crypto.randomUUID(), op: "temp_auth_release", handle } as WebTransportWorkerCommand);
+      },
+    };
+  }
 
   /** E70: envío directo de una parte del catálogo con la identidad del ticket. Un error lleva `failure` (clasificación fail-closed). */
   catalogSend(input: WebTransportCatalogSendInput, onProgress?: (progress: WebTransportProgress) => void): Promise<WebTransportCatalogSendResult> {

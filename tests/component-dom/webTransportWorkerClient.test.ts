@@ -398,3 +398,75 @@ describe("Galer Cloud Web transport invalidation publication (M10: comportamient
     expect(invalidated).toBe(1);
   });
 });
+
+describe("Galer Cloud Web transport: lecturas del catálogo y clave temporal en el Worker", () => {
+  beforeEach(() => {
+    FakeWorker.instances = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("Worker", FakeWorker);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("una lectura sin latidos del Worker se cancela y falla sola; los latidos la mantienen viva; el Worker y las demás peticiones siguen", async () => {
+    const { WEB_CATALOG_READ_IDLE_TIMEOUT_MS } = await import("../../src/features/cloud/webTransportWorkerClient");
+    const client = new WebTransportWorkerClient(1000);
+    const progress: number[] = [];
+    const read = client.catalogRead({ messageId: 7, offset: 0, length: 4096 }, "read-1" as never, loaded => progress.push(loaded));
+    const worker = FakeWorker.instances[0];
+    const failed = expect(read).rejects.toThrow("Galer Cloud read stalled.");
+
+    await vi.advanceTimersByTimeAsync(WEB_CATALOG_READ_IDLE_TIMEOUT_MS - 1000);
+    worker.onmessage?.({ data: { requestId: "read-1", event: "read-progress", loadedBytes: 2048 } } as MessageEvent);
+    await vi.advanceTimersByTimeAsync(WEB_CATALOG_READ_IDLE_TIMEOUT_MS - 1000); // re-armado por el latido: aún viva
+    expect(worker.postMessage.mock.calls.some(call => call[0]?.op === "cancel")).toBe(false);
+    expect(progress).toEqual([2048]);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await failed;
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ op: "cancel", targetRequestId: "read-1" });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    // Una respuesta tardía de la lectura cancelada no rompe nada.
+    worker.onmessage?.({ data: { requestId: "read-1", ok: true, result: { buffer: new ArrayBuffer(0), totalBytes: 0 } } } as MessageEvent);
+  });
+
+  it("el handshake de la clave temporal se pide al Worker; vincular y liberar usan el mismo identificador", async () => {
+    const client = new WebTransportWorkerClient(1000);
+    const preparing = client.prepareTempAuth(2);
+    const worker = FakeWorker.instances[0];
+    const prepare = worker.postMessage.mock.calls.at(-1)?.[0];
+    expect(prepare).toMatchObject({ op: "temp_auth_prepare", dcId: 2 });
+    const metadata = { msgId: { low: 1, high: 0 }, nonce: { low: 2, high: 0 }, tempAuthKeyId: { low: 3, high: 0 }, tempSessionId: { low: 4, high: 0 }, expiresAt: 5000 };
+    worker.onmessage?.({ data: { requestId: prepare.requestId, ok: true, result: { handle: prepare.requestId, dcId: 2, metadata } } } as MessageEvent);
+    const prepared = await preparing;
+    expect(prepared).toMatchObject({ dcId: 2, metadata });
+
+    const binding = { perm_auth_key_id: { low: 9, high: 0 }, encrypted_message: "AA==" };
+    const binding$ = prepared.bind(binding as never);
+    const bind = worker.postMessage.mock.calls.at(-1)?.[0];
+    expect(bind).toMatchObject({ op: "temp_auth_bind", handle: prepare.requestId, binding });
+    const bound = { authKey: new Uint8Array(256).fill(1), primaryDcs: { main: { id: 2 } }, sessionState: {} };
+    worker.onmessage?.({ data: { requestId: bind.requestId, ok: true, result: bound } } as MessageEvent);
+    expect(await binding$).toEqual(bound);
+
+    await prepared.destroy(); await prepared.destroy();
+    const releases = worker.postMessage.mock.calls.filter(call => call[0]?.op === "temp_auth_release");
+    expect(releases).toHaveLength(1);
+    expect(releases[0][0]).toMatchObject({ handle: prepare.requestId });
+  });
+
+  it("solo una renovación de credenciales pide el relevo sin cortes; una inicialización normal no", async () => {
+    const client = new WebTransportWorkerClient(1000);
+    const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
+    const initial = client.initialize(session, []);
+    const worker = FakeWorker.instances[0];
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty("renewal");
+    worker.respond(); await initial;
+    const renewal = client.replaceCredentials(session);
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ op: "initialize", renewal: true });
+    worker.respond(); await renewal;
+  });
+});

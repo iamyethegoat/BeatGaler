@@ -73,16 +73,16 @@ describe("catalogMediaClient.acquireStream", () => {
   const file = bytesOf(700_000, 9); const fsha = sha(file);
   const access = { fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a.mp3", mime: "audio/mpeg", sizeBytes: file.length, partsTotalBytes: file.length, sha256: null, declaredSha256: fsha, cacheKey: "u:1:b-1:f-1:1", epoch: "1", revisionLibrary: "1", ttlMs: 600000,
     parts: [{ partIndex: 0, size: file.length, sha256: fsha, hashVerified: false, verificationLevel: "PROVIDER", bytesVerified: false, direct: { chatId: "-1001", messageId: 9 } }] };
-  function harness(prefix: boolean, data = file, { accessGate = null, manifest = null }: { accessGate?: Promise<void> | null; manifest?: unknown } = {}) {
-    const ranges: string[] = []; const posts: string[] = []; let accesses = 0;
+  function harness(prefix: boolean, data = file, { accessGate = null, manifest = null, bytesOnly = false }: { accessGate?: Promise<void> | null; manifest?: unknown; bytesOnly?: boolean } = {}) {
+    const ranges: string[] = []; const posts: string[] = []; const priorities: unknown[] = []; let accesses = 0;
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => { const u = String(input); if (u.includes("/access")) { accesses++; if (accessGate) await accessGate; return new Response(JSON.stringify(access), { status: 201 }); } if (u.includes("/bytes")) { posts.push(u); return new Response("{}", { status: 200 }); }
       if (u.includes("/prefix-packs/manifest")) return new Response(JSON.stringify(manifest), { status: 200 });
       void init; return new Response("{}", { status: 404 }); }) as typeof fetch;
     // E77: los rangos se leen de Telegram por el puerto directo (doble); el Cloud solo autoriza.
-    const direct: DirectPort = { ready: async () => true, close: async () => {}, send: async () => { throw new Error("no"); }, read: async (_ref, o = {}) => { const off = o.offset ?? 0; const len = o.length ?? data.length - off; ranges.push(`bytes=${off}-${off + len - 1}`); return { blob: new Blob([data.slice(off, off + len) as BlobPart]), sha256: null }; } };
+    const direct: DirectPort = { ready: async () => true, close: async () => {}, send: async () => { throw new Error("no"); }, read: async (_ref, o = {}) => { const off = o.offset ?? 0; const len = o.length ?? data.length - off; ranges.push(`bytes=${off}-${off + len - 1}`); priorities.push(o.priority); const slice = data.slice(off, off + len); return bytesOnly ? { blob: new Blob([]), bytes: slice, sha256: null } : { blob: new Blob([slice as BlobPart]), sha256: null }; } };
     const cache = createPrefixCache({ backend: "memory" }); const k = sink(); let closed = 0;
     const client = createCatalogMediaClient({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "t", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct, prefixCache: cache, mseSupported: () => true, createSink: () => ({ ...k.s, url: "blob:mse-1", close: () => { closed++; } }), createObjectURL: () => "blob:recent", revokeObjectURL: () => {} });
-    return { client, cache, ranges, posts, k, closed: () => closed, prefix, accesses: () => accesses };
+    return { client, cache, ranges, posts, priorities, k, closed: () => closed, prefix, accesses: () => accesses };
   }
   const cachePrefix = (h: ReturnType<typeof harness>, bytes = file) => h.cache.put({ account: "acc", fileSha256: sha(bytes), fileSize: bytes.length, bytes: bytes.slice(0, PREFIX_BYTES), source: "upload" });
   const manifestFor = (fileSha256: string, fileSize: number) => ({ generationId: "g", prefixBytes: PREFIX_BYTES, threshold: 5, main: null, entries: [], pending: [{ fileId: "f-1", fileSha256, fileSize, prefixLength: PREFIX_BYTES }], current: 1, pendingCount: 1, rebuild: false, building: false });
@@ -130,5 +130,13 @@ describe("catalogMediaClient.acquireStream", () => {
     await expect(l.stream!).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
     await new Promise((r) => setTimeout(r, 0)); expect(await h.cache.has("acc", fsha)).toBe(false); expect(h.client.metrics.hashMismatches).toBe(1);
     const l2 = await h.client.acquireStream("f-1", "player"); expect(l2.url).toBe("blob:mse-1"); l2.release(); await expect(l2.stream!).rejects.toBeTruthy(); expect(h.closed()).toBeGreaterThan(0);
+  });
+  it("el audio que va a sonar pide prioridad «audio» y usa los bytes del Worker sin pasar por Blob; el resto de lecturas van como fondo", async () => {
+    const h = harness(false, file, { bytesOnly: true });
+    const l = await h.client.acquireStream("f-1", "player");
+    expect(await l.stream!).toMatchObject({ verified: true }); expect(h.k.all()).toEqual(file);
+    expect(h.priorities.length).toBeGreaterThan(1); expect(new Set(h.priorities)).toEqual(new Set(["audio"]));
+    const g = harness(false); await g.client.fetchPart(access.parts[0] as never);
+    expect(g.priorities).toEqual(["background"]);
   });
 });

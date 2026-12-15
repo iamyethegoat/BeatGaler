@@ -132,6 +132,11 @@ export class WebTransportController {
     return !this.closed && generation === this.lifecycleGeneration;
   }
 
+  /** Sesión activa ahora mismo (null tras un cierre, una caducidad o una renovación fallida). No abre nada. */
+  get currentSession(): WebTransportSession | null {
+    return this.closed ? null : this.session;
+  }
+
   async connect(): Promise<WebTransportSession> {
     if (this.closed) throw new Error("Galer Cloud Web transport is closed.");
     if (this.refreshPromise) {

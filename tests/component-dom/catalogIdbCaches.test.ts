@@ -10,7 +10,7 @@ import { PREFIX_BYTES, createPrefixCache } from "../../src/features/library/cata
 import { createArtworkCache } from "../../src/features/library/catalog/catalogArtworkCache";
 import { CATALOG_IDB_TIMEOUTS as T } from "../../src/features/library/catalog/catalogIdb";
 import type { CatalogPage } from "../../src/features/library/catalog/catalogApi";
-import { Sha256 } from "../../src/features/library/catalog/catalogTransfer";
+import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 /** El plazo (ms) sale SIEMPRE de las constantes de catalogIdb: la prueba no fija ningún valor como requisito. */
