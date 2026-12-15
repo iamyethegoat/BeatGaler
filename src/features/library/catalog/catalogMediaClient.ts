@@ -7,15 +7,18 @@
 //  - Artwork perezoso: ≤4 descargas concurrentes, LRU por bytes (objetivo 32 MiB), nunca bloquea la Gallery. E79: la portada vigente se busca
 //    primero en memoria y en la caché persistente (IndexedDB) por (cuenta, época, archivo, revisión) — sin petición al Cloud ni a Telegram —.
 //  - Eventos autoritativos (reemplazo/trash/denegación) → `invalidate(beatId)`; cambio de cuenta/logout → `teardown()` libera todo.
+//  - Arranque rápido del audio: una sola petición de concesión por archivo aunque la pidan a la vez Play y la precarga; el prefijo local
+//    se lee en paralelo a la concesión cuando el manifiesto MAIN ya dio el hash del archivo, y solo se usa si la concesión confirma hash y
+//    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (sin Telegram ni arriendos).
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { sha256Hex } from "./catalogTransfer";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort } from "./catalogDirectTypes";
-import type { PrefixCache } from "./catalogPrefixCache";
+import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
 import { createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
-import { mp3DeclaredDuration } from "../../audio/mp3PlayablePrefix";
+import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
 import { isMp3Master } from "./catalogFileKinds";
 
 export interface MediaPartGrant { partIndex: number; size: number; sha256: string | null; hashVerified: boolean; verificationLevel: "PROVIDER" | "BYTES" | null; /** El hash de los bytes recibidos de Telegram ya fue atestiguado. */ bytesVerified?: boolean; /** E77: referencia directa (chat y mensaje); el navegador lee los bytes de Telegram, el Cloud no los sirve. */ direct?: { chatId: string; messageId: number } }
@@ -50,6 +53,7 @@ export interface CatalogMediaClientOptions {
   recentBudgetBytes?: number;
 }
 export const MEDIA_DEFAULTS = Object.freeze({ artworkBudgetBytes: 32 * 1024 * 1024, artworkConcurrency: 4, grantSkewMs: 30_000, timeoutMs: 60_000 });
+const WARM_MAX = 3; // prefijos precargados en memoria (siguiente canción y la que se está pidiendo)
 
 export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const http = createCatalogHttp(options, MEDIA_DEFAULTS.timeoutMs);
@@ -66,6 +70,8 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const recentBudget = options.recentBudgetBytes ?? 48 * 1024 * 1024;
   let account = options.accountId();
   const accessCache = new Map<string, { access: MediaAccess; expiresAt: number }>(); // fileId → concesión vigente
+  const accessLoading = new Map<string, Promise<MediaAccess>>(); // fileId → petición de concesión en curso (compartida)
+  const knownSha = new Map<string, string>(); // fileId → SHA-256 del archivo según el manifiesto MAIN (PostgreSQL): clave del prefijo local antes de la concesión
   const objects = new Map<string, { url: string; bytes: number; refs: Map<string, number>; cacheKey: string; beatId: string }>(); // cacheKey → URL de objeto + refcount por consumidor
   const inflight = new Map<string, Promise<Blob>>(); // cacheKey → descarga en curso (compartida)
   const artwork = new Map<string, { url: string; bytes: number; beatId: string }>(); // LRU por clave de portada
@@ -94,11 +100,16 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     assertAccount();
     const hit = accessCache.get(fileId);
     if (!force && hit && hit.expiresAt - skew > now()) return hit.access;
+    const pending = force ? undefined : accessLoading.get(fileId);
+    if (pending) return pending; // Play/Next llega mientras la precarga pide la misma concesión: una sola petición
     metrics.accesses++;
-    const r = await request<MediaAccess>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal });
-    const a = r.json!;
-    accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
-    return a;
+    const p = request<MediaAccess>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal }).then((r) => {
+      const a = r.json!;
+      accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
+      return a;
+    });
+    if (!signal) { accessLoading.set(fileId, p); p.finally(() => { if (accessLoading.get(fileId) === p) accessLoading.delete(fileId); }).catch(() => {}); } // con señal propia no se comparte (su cancelación no afecta a otros)
+    return p;
   }
   /** `bytes=a-b` → desplazamiento y longitud (un solo rango). */
   function parseByteRange(range: string | null | undefined, size: number): { offset: number; length: number } {
@@ -199,21 +210,21 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
    * La liberación del arriendo cancela la alimentación: una respuesta antigua nunca llega al audio nuevo (cada fuente tiene su propio MediaSource).
    */
   async function acquireStream(fileId: string, consumer: string, { signal }: { signal?: AbortSignal } = {}): Promise<MediaLease & { stream?: Promise<FeedResult> }> {
+    const hinted = knownSha.get(fileId); if (hinted) warmPrefix(hinted); // el prefijo local se lee mientras llega la concesión
     const a = await access(fileId, { signal });
     const isMp3 = /^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "");
     const kept = recent.get(a.cacheKey);
     if (kept) { recent.delete(a.cacheKey); recent.set(a.cacheKey, kept); metrics.recentHits++; const url = createURL(kept.blob); let done = false; return { url, cacheKey: a.cacheKey, bytes: kept.blob.size, release() { if (done) return; done = true; revokeURL(url); } }; }
     if (!isMp3 || a.parts.length !== 1 || !(options.mseSupported ?? mseSupportsMp3)()) return acquire(fileId, consumer, { signal });
     const sha = a.declaredSha256 ?? a.sha256 ?? null;
-    let prefix: Uint8Array | null = null;
-    if (sha && prefixCache) { const hit = await prefixCache.get(account, sha).catch(() => null); if (hit && hit.fileSize === a.sizeBytes) prefix = hit.bytes; }
+    const prefix = sha ? await takePrefix(sha, a.sizeBytes) : null; // solo el del hash y tamaño que confirma la concesión
     const sink = (options.createSink ?? createMseSink)();
     const controller = new AbortController(); const stop = () => controller.abort(); signal?.addEventListener("abort", stop, { once: true });
     const parts: Uint8Array[] = []; const keep = a.sizeBytes <= recentBudget;
     const tracking: StreamSink = { append: async (b) => { if (keep) parts.push(b); await sink.append(b); }, end: () => sink.end(), fail: (e) => sink.fail(e), setDuration: (s) => sink.setDuration?.(s) };
     metrics.streams++; if (prefix) metrics.prefixHits++; else metrics.prefixMisses++;
     const stream = feedStream({
-      size: a.sizeBytes, fileSha256: sha, prefix, sink: tracking, signal: controller.signal, read: (off, len, sg) => readFileRange(a, off, len, sg), durationOf: (head) => mp3DeclaredDuration(head),
+      size: a.sizeBytes, fileSha256: sha, prefix, sink: tracking, signal: controller.signal, read: (off, len, sg) => readFileRange(a, off, len, sg), durationOf: createMp3DurationProbe(a.sizeBytes),
       onPrefix: (head) => { if (sha && prefixCache) void prefixCache.put({ account, fileSha256: sha, fileSize: a.sizeBytes, bytes: head, source: "stream" }).catch(() => {}); },
       onIntegrity: (ok) => { if (!ok) { metrics.hashMismatches++; if (sha && prefixCache) void prefixCache.drop(account, sha).catch(() => {}); } else if (sha) confirmBytes(fileId, a.parts[0], sha); },
     }).then((r) => { if (keep && r.verified !== false) rememberRecent(a.cacheKey, new Blob(parts as BlobPart[], { type: a.mime ?? "audio/mpeg" })); parts.length = 0; return r; });
@@ -221,9 +232,35 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     let released = false;
     return { url: sink.url, cacheKey: a.cacheKey, bytes: a.sizeBytes, stream, release() { if (released) return; released = true; stop(); signal?.removeEventListener("abort", stop); sink.close(); } };
   }
+  // Prefijos locales ya leídos (o en lectura) para la canción que viene: hash del archivo → entrada de la caché. Pocas y pequeñas (128 KiB).
+  const warm = new Map<string, Promise<PrefixEntry | null>>();
+  function warmPrefix(sha: string): void {
+    if (!prefixCache || warm.has(sha)) return;
+    const p = prefixCache.get(account, sha).catch(() => null);
+    warm.set(sha, p);
+    void p.then((hit) => { if (!hit && warm.get(sha) === p) warm.delete(sha); }); // una ausencia no se recuerda: el MAIN o el streaming pueden traerlo luego
+    if (warm.size > WARM_MAX) warm.delete(warm.keys().next().value as string);
+  }
+  async function takePrefix(sha: string, size: number): Promise<Uint8Array | null> {
+    warmPrefix(sha);
+    const p = warm.get(sha); warm.delete(sha);
+    const hit = p ? await p : null;
+    return hit && hit.fileSize === size ? hit.bytes : null;
+  }
+  /** Precarga de la siguiente canción (Next sin esperas): concesión y prefijo local en memoria. Sin lecturas de Telegram ni arriendos. */
+  async function prefetch(fileId: string): Promise<void> {
+    const hinted = knownSha.get(fileId); if (hinted) warmPrefix(hinted);
+    const a = await access(fileId);
+    const sha = a.declaredSha256 ?? a.sha256 ?? null;
+    if (sha && !recent.has(a.cacheKey)) warmPrefix(sha);
+  }
   // E75 — MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación). Los bytes van navegador ↔ Telegram.
   const mainPack: MainPackApi = {
-    manifest: async (signal) => (await request<MainManifest>("GET", "/catalog/v1/prefix-packs/manifest", { signal })).json!,
+    manifest: async (signal) => {
+      const m = (await request<MainManifest>("GET", "/catalog/v1/prefix-packs/manifest", { signal })).json!;
+      for (const e of [...m.entries, ...m.pending]) knownSha.set(e.fileId, e.fileSha256);
+      return m;
+    },
     begin: async (body, signal) => (await request<MainTicket>("POST", "/catalog/v1/prefix-packs/main", { body, signal })).json!,
     publish: async (packId, receipt, signal) => (await request<{ packId: string; version: string }>("POST", `/catalog/v1/prefix-packs/main/${encodeURIComponent(packId)}/publish`, { body: { receipt }, signal })).json!,
     cancel: async (packId, code, signal) => (await request<unknown>("POST", `/catalog/v1/prefix-packs/main/${encodeURIComponent(packId)}/cancel`, { body: { code }, signal })).json,
@@ -286,11 +323,11 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   function teardown(): void {
     for (const e of objects.values()) { revokeURL(e.url); metrics.urlsRevoked++; }
     for (const v of artwork.values()) revokeURL(v.url);
-    objects.clear(); artwork.clear(); artworkLoading.clear(); accessCache.clear(); inflight.clear(); artworkQueue.length = 0; artworkRunning = 0;
+    objects.clear(); artwork.clear(); artworkLoading.clear(); accessCache.clear(); accessLoading.clear(); knownSha.clear(); warm.clear(); inflight.clear(); artworkQueue.length = 0; artworkRunning = 0;
     metrics.urlsAlive = 0; metrics.leasesActive = 0; metrics.artworkBytes = 0; metrics.artworkEntries = 0;
     account = options.accountId();
   }
 
-  return Object.freeze({ access, fetchPart, downloadFile, acquire, acquireStream, mainPack, refcount, loadArtwork, invalidate, teardown, metrics, limits: Object.freeze({ budget, concurrency, skew }) });
+  return Object.freeze({ access, fetchPart, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics, limits: Object.freeze({ budget, concurrency, skew }) });
 }
 export type CatalogMediaClient = ReturnType<typeof createCatalogMediaClient>;

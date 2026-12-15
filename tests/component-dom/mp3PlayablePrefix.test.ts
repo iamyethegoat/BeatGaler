@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { measureMp3PlayablePrefix, mp3DeclaredDuration } from "../../src/features/audio/mp3PlayablePrefix";
+import { createMp3DurationProbe, measureMp3PlayablePrefix, mp3DeclaredDuration } from "../../src/features/audio/mp3PlayablePrefix";
 
 function frameLengthMpeg1Layer3(bitrateKbps: number, sampleRate = 44100, padding = 0): number {
   return Math.floor((144 * bitrateKbps * 1000) / sampleRate + padding);
@@ -126,5 +126,44 @@ describe("MP3 playable prefix meter", () => {
 
     expect(measured.completeFrames).toBe(4);
     expect(measured.playableSeconds).toBeCloseTo((4 * 576) / 22050, 6);
+  });
+});
+
+describe("MP3 duration probe (streaming)", () => {
+  const frame = mpeg1Layer3Frame(); // 128 kbps, 44.1 kHz: 417 bytes, 1152 samples
+  const song = (frames: number, before: Uint8Array = new Uint8Array(0)) => concat([before, ...Array.from({ length: frames }, () => frame)]);
+  const id3 = (bodySize: number) => { const tag = new Uint8Array(10 + bodySize); tag.set([0x49, 0x44, 0x33, 4, 0, 0]); tag.set(synchsafe(bodySize), 6); return tag; };
+  // Feeds the file in order, like feedStream: 128 KiB first, then growing chunks; returns the first duration the probe gives.
+  function feed(file: Uint8Array, probe = createMp3DurationProbe(file.length)) {
+    let pos = 0; let chunk = 128 * 1024;
+    while (pos < file.length) { const d = probe(file.subarray(pos, pos + chunk), pos); if (d !== null) return { duration: d, at: pos }; pos += chunk; chunk *= 2; }
+    return { duration: null, at: pos };
+  }
+
+  it("without Xing/VBRI estimates the duration from the bitrate and the file size as soon as the first bytes arrive", () => {
+    const frames = 2000; // ~52 s, ~834 KB: much more than the first 128 KiB
+    const result = feed(song(frames));
+    expect(result.at).toBe(0);
+    expect(result.duration).toBeCloseTo(frames * 1152 / 44100, 3);
+  });
+
+  it("prefers the encoder's declared duration over the estimate", () => {
+    const first = mpeg1Layer3Frame();
+    first.set([0x58, 0x69, 0x6e, 0x67, 0, 0, 0, 1, 0, 0, 0x11, 0x39], 36); // Xing, 4409 frames
+    expect(feed(concat([first, ...Array.from({ length: 50 }, () => frame)])).duration).toBeCloseTo(4409 * 1152 / 44100, 6);
+  });
+
+  it("an ID3v2 tag larger than the first 128 KiB (embedded artwork) is skipped and the duration comes with the chunk where the audio starts", () => {
+    const tag = id3(300 * 1024);
+    tag.set(frame.subarray(0, 100), 200 * 1024); // MPEG-looking bytes inside the tag must not count
+    const frames = 1500;
+    const result = feed(song(frames, tag));
+    expect(result.at).toBeGreaterThan(0);
+    expect(result.duration).toBeCloseTo(frames * 1152 / 44100, 3);
+  });
+
+  it("an empty or unreadable start gives no duration (the browser keeps its own)", () => {
+    expect(feed(new Uint8Array(200 * 1024)).duration).toBeNull();
+    expect(createMp3DurationProbe(10)(new Uint8Array(0), 0)).toBeNull();
   });
 });

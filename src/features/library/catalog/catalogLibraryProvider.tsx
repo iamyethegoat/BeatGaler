@@ -108,6 +108,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     resolveFile: async (beatId) => { const d = await commands.getBeat(beatId); return d.playback ? { fileId: d.playback.fileId, version: d.version } : null; },
     // E71: streaming MSE (prefijo local + resto por rangos) cuando el navegador lo admite; si no, descarga completa como antes.
     acquireSource: (fileId) => media.acquireStream(fileId, "player"),
+    // Siguiente canción: concesión y prefijo local listos antes de pulsar Next (una precarga fallida solo pierde la ventaja).
+    prefetch: (fileId) => { void media.prefetch(fileId).catch(() => {}); },
     accountId: () => accountId,
   });
   const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect];

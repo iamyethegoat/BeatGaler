@@ -221,6 +221,7 @@ test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del 
   assert.deepEqual([(await n('b0001', 'next')).beatId, (await n('b0001', 'previous')).beatId], ['b0002', 'b0000']);
   assert.deepEqual([(await n('b0004', 'next')).beatId, (await n('b0004', 'next')).edge, (await n('b0000', 'previous')).edge], [null, 'end', 'start']);
   assert.deepEqual([(await n('zzz', 'next')).beatId, (await n('zzz', 'previous')).beatId, (await n('zzz', 'next')).member], ['b0000', 'b0004', false]);
+  assert.equal((await n('b0001', 'next')).fileId, null, 'beat sin MASTER: sin archivo (el cliente lo resuelve aparte)');
   const empty = await readySet(q, lib, { state: 'TRASH', sort: 'manual' });
   assert.deepEqual((await playback.neighbor({ userId: lib.userId, setId: empty.setId, beatId: null, direction: 'next' })).total, 0);
   await rejects(playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: 'b0001', direction: 'sideways' }), 'INPUT_INVALID');
@@ -259,7 +260,7 @@ test('C9: confirmación sin hash declarado conserva la evidencia del proveedor',
 
 test('medios (E77): acceso por referencia directa (caché por época/revisión, sin concesiones de bytes), lectura del navegador completa y por rangos, multipart con hash, denegado en TRASH y recuperado al restaurar, otra cuenta', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const other = await nativeLibrary(pool);
-  const { ops, cmd, transport, worker, media, server, gateway } = modules(pool);
+  const { ops, cmd, transport, worker, media, server, gateway, q, playback } = modules(pool);
   const hdr = hdrOf(lib);
   const b0 = crypto.randomBytes(300_000); const b1 = crypto.randomBytes(120_000);
   const part = (k, bytes, idx) => ({ partKey: k, slotKey: 'MASTER', role: 'MASTER', partIndex: idx, size: bytes.length, sha256: sha(bytes), filename: 'beat.mp3', mime: 'audio/mpeg' });
@@ -291,6 +292,15 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   await cmd.restoreBeats({ ...hdr, idempotencyKey: key(), items: [{ beatId: op.beatId, expectedVersion: v2 }] });
   const access2 = await media.issueAccess({ userId: lib.userId, fileId });
   assert.equal(access2.revision, access.revision); assert.deepEqual(access2.parts.map((p) => p.direct), access.parts.map((p) => p.direct));
+  // Next de la Playbar: sorteo y vecino traen el MASTER vigente (sin pedir el detalle del beat); otra cuenta no ve el conjunto
+  const set = await readySet(q, lib);
+  const near = await playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: null, direction: 'next' });
+  assert.deepEqual([near.beatId, near.fileId], [op.beatId, fileId]);
+  assert.deepEqual([(await playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: null, direction: 'next', sort: 'name' })).fileId], [fileId]);
+  const round = await playback.startRound({ ...hdr, setId: set.setId, consumerId: 'c-media' });
+  const drawn = await playback.nextInRound({ ...hdr, roundId: round.roundId, sequence: round.sequence, idempotencyKey: key() });
+  assert.deepEqual([drawn.beatId, drawn.fileId], [op.beatId, fileId]);
+  await rejects(playback.neighbor({ userId: other.userId, setId: set.setId, beatId: null, direction: 'next' }), 'NOT_FOUND');
   void server;
   // objeto no PRESENT → denegado
   await pool.query("UPDATE catalog_media_objects SET status = 'DELETING' WHERE user_id = $1", [lib.userId]);

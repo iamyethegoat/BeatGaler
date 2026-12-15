@@ -27,7 +27,8 @@ export interface FeedOptions {
   onPrefix?: (bytes: Uint8Array) => void;
   onIntegrity?: (ok: boolean, actual: string | null) => void;
   onProgress?: (receivedBytes: number, totalBytes: number) => void;
-  durationOf?: (head: Uint8Array) => number | null;
+  /** Duración a partir de los bytes que van llegando (trozo y su posición en el archivo); se consulta hasta que da un valor. */
+  durationOf?: (bytes: Uint8Array, offset: number) => number | null;
 }
 export interface FeedResult { requests: number; networkBytes: number; prefixUsed: boolean; verified: boolean | null; firstAppendMs: number; totalMs: number }
 
@@ -42,8 +43,12 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
   const hasher = o.fileSha256 ? new Sha256() : null;
   let pos = 0; let requests = 0; let networkBytes = 0; let firstAppendMs = -1;
   const prefixUsed = Boolean(o.prefix && o.prefix.byteLength > 0 && o.prefix.byteLength <= o.size);
+  let durationKnown = !o.durationOf;
   const push = async (bytes: Uint8Array) => {
     if (o.signal.aborted) throw aborted();
+    // Sin duración el navegador no puede mostrar el avance hasta el final del archivo: se fija en cuanto los bytes la revelan (al cerrar el
+    // flujo, endOfStream la sustituye por la real de lo recibido).
+    if (!durationKnown) { const d = o.durationOf!(bytes, pos); if (d && Number.isFinite(d) && d > 0) { durationKnown = true; o.sink.setDuration?.(d); } }
     hasher?.update(bytes);
     await o.sink.append(bytes);
     if (firstAppendMs < 0) firstAppendMs = clock();
@@ -56,12 +61,9 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
     return b;
   };
   try {
-    if (prefixUsed) {
-      const d = o.durationOf?.(o.prefix!); if (d && Number.isFinite(d) && d > 0) o.sink.setDuration?.(d);
-      await push(o.prefix!);
-    } else {
+    if (prefixUsed) await push(o.prefix!);
+    else {
       const head = await fetchRange(0, Math.min(firstBytes, o.size));
-      const d = o.durationOf?.(head); if (d && Number.isFinite(d) && d > 0) o.sink.setDuration?.(d);
       o.onPrefix?.(head);
       await push(head);
     }

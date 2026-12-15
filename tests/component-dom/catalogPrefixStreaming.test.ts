@@ -53,6 +53,14 @@ describe("feedStream", () => {
     const pref = file.slice(0, PREFIX_BYTES); pref[10] ^= 1;
     await expect(feedStream({ size: file.length, fileSha256: fileSha, prefix: pref, read: reader([]), sink: sink().s, signal: new AbortController().signal })).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
   });
+  it("duración: se consulta con cada trozo y su posición hasta que se conoce; se fija antes de añadir ese trozo y ya no se consulta más", async () => {
+    const order: string[] = []; const asked: number[] = [];
+    const k: StreamSink = { append: async (b) => { order.push(`append ${b.length}`); }, end: async () => {}, fail: () => {}, setDuration: (d) => { order.push(`duration ${d}`); } };
+    await feedStream({ size: file.length, fileSha256: null, prefix: file.slice(0, PREFIX_BYTES), read: reader([]), sink: k, signal: new AbortController().signal, durationOf: (_bytes, offset) => { asked.push(offset); return offset === 0 ? null : 42; } });
+    expect(asked).toEqual([0, PREFIX_BYTES]);
+    expect(order.slice(0, 3)).toEqual([`append ${PREFIX_BYTES}`, "duration 42", `append ${256 * 1024}`]);
+    expect(order.filter((e) => e.startsWith("duration"))).toHaveLength(1);
+  });
   it("cancelación (cambio rápido de canción): no se añade nada más y se detienen las lecturas", async () => {
     const ac = new AbortController(); const log: Array<[number, number]> = []; const k = sink();
     const slow = async (off: number, len: number) => { log.push([off, len]); await new Promise((r) => setTimeout(r, 5)); if (off > 0) ac.abort(); return file.slice(off, off + len); };
@@ -65,16 +73,47 @@ describe("catalogMediaClient.acquireStream", () => {
   const file = bytesOf(700_000, 9); const fsha = sha(file);
   const access = { fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a.mp3", mime: "audio/mpeg", sizeBytes: file.length, partsTotalBytes: file.length, sha256: null, declaredSha256: fsha, cacheKey: "u:1:b-1:f-1:1", epoch: "1", revisionLibrary: "1", ttlMs: 600000,
     parts: [{ partIndex: 0, size: file.length, sha256: fsha, hashVerified: false, verificationLevel: "PROVIDER", bytesVerified: false, direct: { chatId: "-1001", messageId: 9 } }] };
-  function harness(prefix: boolean, data = file) {
-    const ranges: string[] = []; const posts: string[] = [];
-    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => { const u = String(input); if (u.includes("/access")) return new Response(JSON.stringify(access), { status: 201 }); if (u.includes("/bytes")) { posts.push(u); return new Response("{}", { status: 200 }); }
+  function harness(prefix: boolean, data = file, { accessGate = null, manifest = null }: { accessGate?: Promise<void> | null; manifest?: unknown } = {}) {
+    const ranges: string[] = []; const posts: string[] = []; let accesses = 0;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => { const u = String(input); if (u.includes("/access")) { accesses++; if (accessGate) await accessGate; return new Response(JSON.stringify(access), { status: 201 }); } if (u.includes("/bytes")) { posts.push(u); return new Response("{}", { status: 200 }); }
+      if (u.includes("/prefix-packs/manifest")) return new Response(JSON.stringify(manifest), { status: 200 });
       void init; return new Response("{}", { status: 404 }); }) as typeof fetch;
     // E77: los rangos se leen de Telegram por el puerto directo (doble); el Cloud solo autoriza.
     const direct: DirectPort = { ready: async () => true, close: async () => {}, send: async () => { throw new Error("no"); }, read: async (_ref, o = {}) => { const off = o.offset ?? 0; const len = o.length ?? data.length - off; ranges.push(`bytes=${off}-${off + len - 1}`); return { blob: new Blob([data.slice(off, off + len) as BlobPart]), sha256: null }; } };
     const cache = createPrefixCache({ backend: "memory" }); const k = sink(); let closed = 0;
     const client = createCatalogMediaClient({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "t", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct, prefixCache: cache, mseSupported: () => true, createSink: () => ({ ...k.s, url: "blob:mse-1", close: () => { closed++; } }), createObjectURL: () => "blob:recent", revokeObjectURL: () => {} });
-    return { client, cache, ranges, posts, k, closed: () => closed, prefix };
+    return { client, cache, ranges, posts, k, closed: () => closed, prefix, accesses: () => accesses };
   }
+  const cachePrefix = (h: ReturnType<typeof harness>, bytes = file) => h.cache.put({ account: "acc", fileSha256: sha(bytes), fileSize: bytes.length, bytes: bytes.slice(0, PREFIX_BYTES), source: "upload" });
+  const manifestFor = (fileSha256: string, fileSize: number) => ({ generationId: "g", prefixBytes: PREFIX_BYTES, threshold: 5, main: null, entries: [], pending: [{ fileId: "f-1", fileSha256, fileSize, prefixLength: PREFIX_BYTES }], current: 1, pendingCount: 1, rebuild: false, building: false });
+  it("precarga de la siguiente canción: concesión y prefijo listos antes de Play (sin otra petición ni otra lectura local); Play a la vez que la precarga comparte la concesión", async () => {
+    let h = harness(true); await cachePrefix(h); const reads = vi.spyOn(h.cache, "get");
+    await h.client.prefetch("f-1");
+    expect([h.accesses(), reads.mock.calls.length]).toEqual([1, 1]);
+    const lease = await h.client.acquireStream("f-1", "player");
+    expect([h.accesses(), reads.mock.calls.length]).toEqual([1, 1]);
+    expect(await lease.stream!).toMatchObject({ prefixUsed: true, verified: true }); expect(h.ranges[0]).toBe(`bytes=${PREFIX_BYTES}-${PREFIX_BYTES + 256 * 1024 - 1}`);
+    h = harness(true); await cachePrefix(h);
+    const [, both] = await Promise.all([h.client.prefetch("f-1"), h.client.acquireStream("f-1", "player")]);
+    expect(h.accesses()).toBe(1);
+    expect(await both.stream!).toMatchObject({ prefixUsed: true });
+  });
+  it("con el hash del manifiesto MAIN el prefijo local se lee mientras llega la concesión; si la concesión dice otro hash, ese prefijo no se usa", async () => {
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    const h = harness(true, file, { accessGate: gate, manifest: manifestFor(fsha, file.length) }); await cachePrefix(h); const reads = vi.spyOn(h.cache, "get");
+    await h.client.mainPack.manifest();
+    const pending = h.client.acquireStream("f-1", "player");
+    await new Promise((r) => setTimeout(r, 0));
+    expect([h.accesses(), reads.mock.calls.length]).toEqual([1, 1]); // concesión aún en camino y lectura local ya hecha
+    open(); const lease = await pending;
+    expect(await lease.stream!).toMatchObject({ prefixUsed: true, verified: true }); expect(reads).toHaveBeenCalledTimes(1);
+    // manifiesto desfasado (otro MASTER): su prefijo, aunque esté en caché, nunca llega al audio de este archivo
+    const other = bytesOf(700_000, 4);
+    const h2 = harness(true, file, { manifest: manifestFor(sha(other), other.length) }); await cachePrefix(h2, other);
+    await h2.client.mainPack.manifest();
+    const l2 = await h2.client.acquireStream("f-1", "player");
+    expect(await l2.stream!).toMatchObject({ prefixUsed: false, verified: true }); expect(h2.ranges[0]).toBe(`bytes=0-${PREFIX_BYTES - 1}`); expect(h2.k.all()).toEqual(file);
+  });
   it("prefijo local → URL inmediata y solo el resto por rangos; sin prefijo → guarda el prefijo; repetir = memoria reciente sin red", async () => {
     let h = harness(true); await h.cache.put({ account: "acc", fileSha256: fsha, fileSize: file.length, bytes: file.slice(0, PREFIX_BYTES), source: "upload" });
     const lease = await h.client.acquireStream("f-1", "player"); expect(lease.url).toBe("blob:mse-1");

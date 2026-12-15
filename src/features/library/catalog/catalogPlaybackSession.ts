@@ -9,7 +9,10 @@
 //    conserva el target reintentable. Filtros nuevos → ronda nueva; revisión nueva → ronda reconstruida preservando consumidos; sort no
 //    cambia la ronda. Play directo/cola consumen el miembro (sin doble descuento). Al completar la ronda: repeat-off detiene el avance por
 //    ended; repeat-all abre otra ronda (excluyendo la actual si N > 1); Next manual permite nueva ronda; repeat-one repite tras la cola.
-//  - Startup ≤14 referencias (prefetch acotado por el llamador). Teardown explícito en logout/cambio de cuenta.
+//    Previous en Shuffle vuelve a la canción que sonó antes (historial de la sesión), sin sortear ni consumir la ronda.
+//  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat); la siguiente canción conocida sin consumir nada
+//    (cabeza de la cola o vecino secuencial) se precarga en segundo plano. Startup ≤14 referencias (prefetch acotado por el llamador).
+//    Teardown explícito en logout/cambio de cuenta.
 import { useSyncExternalStore } from "react";
 import { playbackFiltersIdentity } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogOrder, type CatalogQueryFilters, type CatalogSort } from "./catalogApi";
@@ -35,10 +38,11 @@ export interface PlaybackSnapshot {
 }
 export interface PlaybackApi {
   startRound(input: { setId: string; currentBeatId: string | null; consumerId: string; fromRoundId?: string | null }): Promise<{ roundId: string; status: string; remaining: number; sequence: string; setId: string }>;
-  nextInRound(input: { roundId: string; sequence: string; idempotencyKey: string }): Promise<{ beatId: string | null; version: string | null; remaining: number; sequence: string; roundComplete: boolean; replay?: boolean }>;
+  /** `fileId` = MASTER vigente del beat sorteado (servidores anteriores no lo envían: se resuelve aparte). */
+  nextInRound(input: { roundId: string; sequence: string; idempotencyKey: string }): Promise<{ beatId: string | null; version: string | null; fileId?: string | null; remaining: number; sequence: string; roundComplete: boolean; replay?: boolean }>;
   consumeInRound(input: { roundId: string; beatId: string; sequence: string; idempotencyKey: string }): Promise<{ consumed: boolean; remaining: number; sequence: string; roundComplete: boolean }>;
   releaseRound(roundId: string): Promise<unknown>;
-  neighbor(input: { setId: string; beatId: string | null; direction: "next" | "previous"; sort: CatalogSort; order: CatalogOrder }): Promise<{ beatId: string | null; version: string | null; member: boolean; total: number; edge?: string }>;
+  neighbor(input: { setId: string; beatId: string | null; direction: "next" | "previous"; sort: CatalogSort; order: CatalogOrder }): Promise<{ beatId: string | null; version: string | null; fileId?: string | null; member: boolean; total: number; edge?: string }>;
 }
 export interface PlaybackSessionOptions {
   api: PlaybackApi;
@@ -50,11 +54,14 @@ export interface PlaybackSessionOptions {
   resolveFile: (beatId: string) => Promise<{ fileId: string; version: string } | null>;
   /** Media manager (T14 cliente): arrienda la URL de la fuente para el consumidor `player`. */
   acquireSource: (fileId: string) => Promise<MediaLease>;
+  /** Prepara en segundo plano el audio de la siguiente canción conocida (sin arrendar nada); los fallos se ignoran. */
+  prefetch?: (fileId: string) => void;
   accountId: () => string;
   consumerId?: string;
   idempotencyKey?: () => string;
 }
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
+const HISTORY_MAX = 100;
 const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
@@ -69,6 +76,10 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   let generation = 0;
   let pendingBeatId: string | null = null;
   let pendingNext: { key: string; roundId: string; sequence: string } | null = null; // mismo comando en el retry
+  // Canciones que de verdad sonaron antes de la actual (la más reciente al final): Previous en Shuffle vuelve por aquí sin sortear.
+  let history: PlaybackTarget[] = [];
+  // Siguiente vecino ya pedido en segundo plano para la canción, el query y el repeat vigentes (Next lo usa sin volver a preguntar).
+  let upcoming: { beatId: string; query: PlaybackQuery; repeat: RepeatMode; target: Promise<PlaybackTarget | null> } | null = null;
   const assertGen = (g: number) => { if (g !== generation) throw Object.assign(new Error("playback session was torn down"), { code: "SESSION_TORN_DOWN" }); };
   const events: Array<(e: { kind: string; beatId: string | null }) => void> = [];
   const publish = (kind: string, beatId: string) => { for (const fn of events) fn({ kind, beatId }); };
@@ -78,7 +89,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
 
   // ---- fuente de audio: arrendada al media manager; un fallo de medios conserva el target ----
-  async function loadSource(target: PlaybackTarget, g: number): Promise<void> {
+  async function loadSource(target: PlaybackTarget, g: number, { back = false } = {}): Promise<void> {
     pendingBeatId = target.beatId;
     set({ status: "loading", error: null });
     let file;
@@ -98,8 +109,11 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     if (g !== generation) { next.release(); return; }
     pendingBeatId = null;
     const prev = lease; lease = next; prev?.release(); // la fuente anterior se libera solo tras tener la nueva (sin huecos ni revocación por evicción)
+    const played = prev ? snapshot.current : null; // con arriendo, `current` es lo que sonaba
+    if (!back && played && played.beatId !== target.beatId) history = [...history, played].slice(-HISTORY_MAX);
     set({ current: { ...target, fileId: file.fileId, version: target.version ?? file.version }, source: { url: next.url, cacheKey: next.cacheKey }, status: "playing", progress: 0 });
     publish("play", target.beatId);
+    prefetchNext();
   }
   // El conjunto de resultados está ligado a una revisión del catálogo: si otra sesión/dispositivo la sube, el servidor responde CURSOR_STALE (409).
   // Se descarta el conjunto en caché y se repite UNA vez con uno nuevo sobre la revisión vigente; cualquier otro error (o un segundo CURSOR_STALE) se propaga.
@@ -139,7 +153,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     assertGen(g); pendingNext = null;
     set({ round: { ...round, remaining: r.remaining, sequence: r.sequence, complete: r.roundComplete }, lastCommand: { kind: "next", key: cmd.key, retryable: false } });
     if (r.beatId === null) return "complete";
-    return { beatId: r.beatId, version: r.version, fileId: null };
+    return { beatId: r.beatId, version: r.version, fileId: r.fileId ?? null };
   }
   async function consumeInRound(beatId: string, g: number): Promise<void> {
     const round = snapshot.round; if (!snapshot.shuffle || !round || round.stale || round.complete) return;
@@ -157,11 +171,29 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
       if (setInfo.memberCount === 0) return null; // query vacío: no inventa resultados ni interrumpe la canción
       const n = await api.neighbor({ setId: setInfo.setId, beatId: snapshot.current?.beatId ?? null, direction, sort: q.sort, order: q.order }); assertGen(g);
       if (n.beatId === null) {
-        if (snapshot.repeat === "all") { const wrap = await api.neighbor({ setId: setInfo.setId, beatId: null, direction, sort: q.sort, order: q.order }); assertGen(g); return wrap.beatId ? { beatId: wrap.beatId, version: wrap.version, fileId: null } : null; }
+        if (snapshot.repeat === "all") { const wrap = await api.neighbor({ setId: setInfo.setId, beatId: null, direction, sort: q.sort, order: q.order }); assertGen(g); return wrap.beatId ? { beatId: wrap.beatId, version: wrap.version, fileId: wrap.fileId ?? null } : null; }
         return null;
       }
-      return { beatId: n.beatId, version: n.version, fileId: null };
+      return { beatId: n.beatId, version: n.version, fileId: n.fileId ?? null };
     });
+  }
+  // ---- precarga: solo lo que se conoce sin consumir nada (cabeza de la cola o vecino secuencial); en Shuffle el sorteo consumiría la ronda ----
+  function prefetchNext(): void {
+    upcoming = null;
+    const warm = options.prefetch; if (!warm) return;
+    const head = snapshot.queue[0];
+    if (head) { if (head.fileId) warm(head.fileId); return; }
+    const current = snapshot.current; const query = snapshot.query;
+    if (snapshot.shuffle || !current || !query) return;
+    const target = neighbor("next", generation);
+    upcoming = { beatId: current.beatId, query, repeat: snapshot.repeat, target };
+    target.then((t) => { if (t?.fileId) warm(t.fileId); }, () => {});
+  }
+  /** El vecino precargado, si sigue valiendo para la canción, el query y el repeat actuales; si falló, se pregunta de nuevo. */
+  function nextNeighbor(g: number): Promise<PlaybackTarget | null> {
+    const u = upcoming; upcoming = null;
+    const fresh = () => neighbor("next", g);
+    return u && u.beatId === snapshot.current?.beatId && u.query === snapshot.query && u.repeat === snapshot.repeat ? u.target.catch(fresh) : fresh();
   }
 
   // ---- comandos ----
@@ -170,7 +202,10 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     await loadSource(target, g); if (g !== generation) return;
     await consumeInRound(target.beatId, g); // intención explícita: puede repetir un ID ya escuchado; se retira de los candidatos
   }
-  function enqueue(target: PlaybackTarget): void { set({ queue: [...snapshot.queue, target] }); }
+  function enqueue(target: PlaybackTarget): void {
+    set({ queue: [...snapshot.queue, target] });
+    if (snapshot.queue.length === 1 && target.fileId) options.prefetch?.(target.fileId); // pasa a ser la siguiente canción
+  }
   function dequeue(beatId: string): void { set({ queue: snapshot.queue.filter((t) => t.beatId !== beatId) }); }
   function cancelPendingPlay(isPaused: boolean): void {
     if (!pendingBeatId) return;
@@ -179,6 +214,8 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   function confirmTrash(beatId: string): void {
     const queue = snapshot.queue.filter((target) => target.beatId !== beatId);
+    history = history.filter((target) => target.beatId !== beatId);
+    upcoming = null;
     const cancelled = pendingBeatId === beatId;
     if (cancelled) invalidatePlay();
     if (snapshot.current?.beatId === beatId) {
@@ -208,14 +245,15 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
       if (drawn === null) { if (reason === "ended") set({ status: "ended" }); return null; }
       await loadSource(drawn, g); return drawn;
     }
-    const n = await neighbor("next", g); if (g !== generation) return null;
+    const n = await nextNeighbor(g); if (g !== generation) return null;
     if (!n) { if (reason === "ended") set({ status: "ended" }); return null; }
     await loadSource(n, g); return n;
   }
   async function previous(): Promise<PlaybackTarget | null> {
     const g = generation;
     if (snapshot.current && snapshot.progress > PREVIOUS_SEEK_THRESHOLD) { set({ progress: 0 }); for (const fn of events) fn({ kind: "seek0", beatId: snapshot.current.beatId }); return snapshot.current; } // no consume cola ni ronda
-    if (snapshot.shuffle) { const drawn = await drawFromRound(g); if (g !== generation || drawn === null || drawn === "complete") return null; await loadSource(drawn, g); return drawn; }
+    // Shuffle: vuelve a la canción que sonó antes (sin sortear ni consumir la ronda); sin historial no cambia de pista.
+    if (snapshot.shuffle) { const back = history.pop(); if (!back) return null; await loadSource(back, g, { back: true }); return back; }
     const n = await neighbor("previous", g); if (g !== generation || !n) return null;
     await loadSource(n, g); return n;
   }
@@ -243,7 +281,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   async function teardown(): Promise<void> {
     invalidatePlay();
-    const r = snapshot.round; const l = lease; lease = null; pendingNext = null;
+    const r = snapshot.round; const l = lease; lease = null; pendingNext = null; history = []; upcoming = null;
     snapshot = { accountId: options.accountId(), current: null, source: null, queue: [], repeat: "off", shuffle: false, round: null, query: null, progress: 0, status: "idle", lastCommand: null, error: null };
     emit(); l?.release();
     if (r) await api.releaseRound(r.roundId).catch(() => {});

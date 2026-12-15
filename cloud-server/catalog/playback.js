@@ -9,8 +9,8 @@
 //    N > 1; `consume` explícito (play directo/cola) usa el inverso y el mismo swap; un consumido no se descuenta dos veces.
 //  - Cambio de filtros → ronda nueva; cambio de revisión → ronda nueva sobre el conjunto READY nuevo reconstruida en lotes ≤240
 //    preservando los consumidos por beatId (BUILDING → ACTIVE). Revisión distinta de la esperada → STALE (409), nunca mezcla.
-//  - El cliente nunca recibe la permutación ni los IDs del conjunto: solo beatId/versión del sorteo, remaining y sequence.
-//  - neighbor: siguiente/anterior en el orden del conjunto (slot ± 1); fuera del query → primero/último (r4 I2).
+//  - El cliente nunca recibe la permutación ni los IDs del conjunto: solo beatId/versión (y su MASTER vigente) del sorteo, remaining y sequence.
+//  - neighbor: siguiente/anterior en el orden del conjunto (slot ± 1); fuera del query → primero/último (r4 I2). También con su MASTER vigente.
 // Solo SQL + crypto. Sin transporte.
 
 const crypto = require('crypto');
@@ -25,6 +25,8 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const LEASE_MINUTES = 30;
 
+// Archivo MASTER vigente del miembro `m` (el que reproduce la Playbar): sorteo y vecino lo devuelven para que el cliente no pida el detalle del beat.
+const MASTER_FILE_SQL = "(SELECT cf.file_id FROM catalog_current_files cf WHERE cf.user_id = m.user_id AND cf.generation_id = m.generation_id AND cf.beat_id = m.beat_id AND cf.slot_key = 'MASTER') AS file_id";
 const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
 const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
 
@@ -100,9 +102,9 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     return drawn;
   }
   async function memberAtSlot(client, uid, setId, slot) {
-    const r = (await client.query('SELECT beat_id, expected_version::text AS version, slot::text AS slot FROM catalog_query_members WHERE user_id = $1 AND set_id = $2 AND slot = $3::bigint', [uid, setId, slot])).rows[0];
+    const r = (await client.query(`SELECT m.beat_id, m.expected_version::text AS version, m.slot::text AS slot, ${MASTER_FILE_SQL} FROM catalog_query_members m WHERE m.user_id = $1 AND m.set_id = $2 AND m.slot = $3::bigint`, [uid, setId, slot])).rows[0];
     if (!r) throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'query set member is missing for a mapped slot', { reason: 'MEMBER_MISSING', slot });
-    return { beatId: r.beat_id, version: r.version, slot: Number(r.slot) };
+    return { beatId: r.beat_id, version: r.version, slot: Number(r.slot), fileId: r.file_id ?? null };
   }
   async function slotOfBeat(client, uid, setId, beatId) { const r = (await client.query('SELECT slot::text AS slot, expected_version::text AS version FROM catalog_query_members WHERE user_id = $1 AND set_id = $2 AND beat_id = $3', [uid, setId, beatId])).rows[0]; return r ? { slot: Number(r.slot), version: r.version } : null; }
   async function consumeSlot(client, uid, round, slot, beatId, sequence, reason) {
@@ -198,7 +200,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
       const member = await memberAtSlot(client, uid, round.set_id, drawn);
       await client.query('INSERT INTO catalog_round_consumed(user_id, round_id, beat_id, slot, sequence, reason) VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6)', [uid, roundId, member.beatId, drawn, nextSequence, 'DRAW']);
       round.remaining = String(m - 1);
-      return finish(client, uid, round, { roundId, beatId: member.beatId, version: member.version, slot: drawn, remaining: m - 1, sequence: nextSequence, roundComplete: m - 1 === 0 }, 'NEXT', idempotencyKey, nextSequence);
+      return finish(client, uid, round, { roundId, beatId: member.beatId, version: member.version, fileId: member.fileId, slot: drawn, remaining: m - 1, sequence: nextSequence, roundComplete: m - 1 === 0 }, 'NEXT', idempotencyKey, nextSequence);
     });
   }
   // ---------- POST /playback/rounds/:id/consume (play directo / cola: quita ese miembro de los candidatos) ----------
@@ -267,11 +269,11 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
         const base = `FROM catalog_query_members m JOIN catalog_beats b ON b.user_id = m.user_id AND b.generation_id = m.generation_id AND b.beat_id = m.beat_id WHERE m.user_id = $1 AND m.set_id = $2`;
         const orderBy = TUPLES[sort].map((c) => `${c}${ascending ? '' : ' DESC'}`).join(', ');
         const where = cur ? ` AND ${tuple} ${ascending ? '>' : '<'} (SELECT ${TUPLES[sort].join(', ')} FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $3 AND b.beat_id = $4)` : '';
-        const r = (await client.query(`SELECT m.beat_id, m.expected_version::text AS version, m.slot::text AS slot ${base}${where} ORDER BY ${orderBy} LIMIT 1`, cur ? [uid, setId, s.generation_id, beatId] : [uid, setId])).rows[0];
+        const r = (await client.query(`SELECT m.beat_id, m.expected_version::text AS version, m.slot::text AS slot, ${MASTER_FILE_SQL} ${base}${where} ORDER BY ${orderBy} LIMIT 1`, cur ? [uid, setId, s.generation_id, beatId] : [uid, setId])).rows[0];
         if (!r) return atEdge;
-        row = { beatId: r.beat_id, version: r.version, slot: Number(r.slot) };
+        row = { beatId: r.beat_id, version: r.version, slot: Number(r.slot), fileId: r.file_id ?? null };
       }
-      return { setId, beatId: row.beatId, version: row.version, slot: row.slot, member: Boolean(cur), total: n, revision: s.base_revision, sort, order };
+      return { setId, beatId: row.beatId, version: row.version, fileId: row.fileId, slot: row.slot, member: Boolean(cur), total: n, revision: s.base_revision, sort, order };
     });
   }
 

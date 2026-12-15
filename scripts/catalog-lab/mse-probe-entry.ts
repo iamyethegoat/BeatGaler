@@ -1,6 +1,6 @@
-// E71 — Entrada del probe MSE en navegador real: usa el código de producción (feedStream + createMseSink + mp3DeclaredDuration) sin cambios.
+// E71 — Entrada del probe MSE en navegador real: usa el código de producción (feedStream + createMseSink + createMp3DurationProbe) sin cambios.
 import { createMseSink, feedStream, mseSupportsMp3 } from "../../src/features/library/catalog/catalogStreamSource";
-import { mp3DeclaredDuration } from "../../src/features/audio/mp3PlayablePrefix";
+import { createMp3DurationProbe, mp3DeclaredDuration } from "../../src/features/audio/mp3PlayablePrefix";
 import { Sha256 } from "../../src/features/library/catalog/catalogTransfer";
 
 type Case = { name: string; url: string; usePrefix: boolean; latencyMs: number; bytesPerMs: number; chunkBytes?: number; firstBytes?: number; seekTo?: number; switchAfterMs?: number; corruptAt?: number };
@@ -21,7 +21,7 @@ async function run(c: Case) {
   const controller = new AbortController();
   // Red simulada: latencia fija por petición + ancho de banda (bytes/ms). NO es red real.
   const read = async (offset: number, length: number) => { reads.push({ offset, length }); await sleep(c.latencyMs + length / c.bytesPerMs); const s = all.slice(offset, offset + length); if (c.corruptAt != null && c.corruptAt >= offset && c.corruptAt < offset + length) s[c.corruptAt - offset] ^= 0xff; return s; };
-  const feed = feedStream({ size: all.length, fileSha256: sha, prefix, read, sink, signal: controller.signal, chunkBytes: c.chunkBytes, firstBytes: c.firstBytes, durationOf: (h) => mp3DeclaredDuration(h) });
+  const feed = feedStream({ size: all.length, fileSha256: sha, prefix, read, sink, signal: controller.signal, chunkBytes: c.chunkBytes, firstBytes: c.firstBytes, durationOf: createMp3DurationProbe(all.length) });
   let feedResult: unknown = null; let feedError: string | null = null;
   const done = feed.then((r) => { feedResult = r; }, (e) => { feedError = String(e?.code || e?.message || e); });
   if (c.switchAfterMs) { await sleep(c.switchAfterMs); controller.abort(); sink.close(); await done; return { name: c.name, cancelled: true, readsAfterCancel: reads.length, feedError }; }
