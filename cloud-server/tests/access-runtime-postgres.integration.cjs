@@ -7,7 +7,7 @@ const express = require('express');
 const { Client, Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { createAccessRuntime } = require('../access-runtime');
-const { createPlanMeHandler, createAccountHandler } = require('../access-consumer-handlers');
+const { createPlanMeHandler, entryAccountPayload } = require('../access-consumer-handlers');
 
 const ADMIN_URL = process.env.BEATGALER_STEP2_TEST_ADMIN_URL || '';
 const NOW = Date.parse('2026-10-08T12:00:00Z');
@@ -31,10 +31,7 @@ test('PostgreSQL Access reads billing and grants without trusting Auth planState
     const user = { id: 'u1', username: 'step2#0001', email: 'step2@example.com', providers: {}, planState: { basePlanId: 'highest_paid', grants: [] } };
     const runtime = createAccessRuntime({ pool, now: () => NOW });
     const app = express();
-    const bearerToken = () => 'session';
-    const getUser = () => user;
-    app.get('/plans/me', createPlanMeHandler({ getUser, bearerToken, resolveUserPlan: runtime.resolveUserPlan }));
-    app.post('/auth/account', createAccountHandler({ getUser, getVault: () => null, bearerToken, resolveUserPlan: runtime.resolveUserPlan, userProvider: () => null }));
+    app.get('/plans/me', createPlanMeHandler({ getUser: () => user, resolveUserPlan: runtime.resolveUserPlan }));
     server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
     const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -53,14 +50,10 @@ test('PostgreSQL Access reads billing and grants without trusting Auth planState
     const paid = await runtime.resolveUserPlan(user);
     assert.equal(paid.effective_plan_id, 'highest_paid');
     assert.equal(paid.access.billing.cancelAtPeriodEnd, true);
-    const [planResponse, accountResponse] = await Promise.all([
-      fetch(`${base}/plans/me`),
-      fetch(`${base}/auth/account`, { method: 'POST' }),
-    ]);
+    const planResponse = await fetch(`${base}/plans/me`);
     assert.equal(planResponse.status, 200);
-    assert.equal(accountResponse.status, 200);
     assert.deepEqual((await planResponse.json()).plan, paid);
-    assert.deepEqual((await accountResponse.json()).user.plan, paid);
+    assert.deepEqual((await entryAccountPayload({ user, vault: null }, runtime.resolveUserPlan)).user.plan, paid);
 
     await pool.query("UPDATE entitlements SET revoked_at=$1,revocation_reason='support' WHERE id='welcome-u1'", [new Date(NOW)]);
     await pool.query("UPDATE billing_subscription_state SET paid_through=$1 WHERE user_id='u1'", [new Date(NOW)]);

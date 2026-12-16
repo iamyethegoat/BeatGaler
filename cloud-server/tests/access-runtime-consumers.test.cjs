@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { createAccessRuntime } = require('../access-runtime');
-const { createPlanMeHandler, createAccountHandler, accountPublicPayload } = require('../access-consumer-handlers');
+const { createPlanMeHandler, entryAccountPayload } = require('../access-consumer-handlers');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 
 const NOW = Date.parse('2026-10-08T12:00:00Z');
@@ -22,23 +22,18 @@ async function observe({ subscription = null, grants = [], now = NOW } = {}) {
   };
   const access = createAccessRuntime({ pool, now: () => now });
   const app = express();
-  const getUser = () => user;
-  const bearerToken = () => 'session';
-  app.get('/plans/me', createPlanMeHandler({ getUser, bearerToken, resolveUserPlan: access.resolveUserPlan }));
-  app.post('/auth/account', createAccountHandler({ getUser, getVault: () => null, bearerToken, resolveUserPlan: access.resolveUserPlan, userProvider: () => null, syncIdentity: async () => {} }));
+  app.get('/plans/me', createPlanMeHandler({ getUser: () => user, resolveUserPlan: access.resolveUserPlan }));
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
-    const [planResponse, accountResponse, direct] = await Promise.all([
+    const [planResponse, direct, payload] = await Promise.all([
       fetch(`${base}/plans/me`),
-      fetch(`${base}/auth/account`, { method: 'POST' }),
       access.resolveUserPlan(user),
+      entryAccountPayload({ user, vault: null }, access.resolveUserPlan),
     ]);
     assert.equal(planResponse.status, 200);
-    assert.equal(accountResponse.status, 200);
     const plan = (await planResponse.json()).plan;
-    const account = (await accountResponse.json()).user.plan;
-    assert.deepEqual(plan, account);
+    assert.deepEqual(plan, payload.user.plan);
     assert.deepEqual(plan, direct);
     return plan;
   } finally {
@@ -135,8 +130,7 @@ test('a PostgreSQL read failure never falls back to stale Auth planState', async
 
 test('Account serializer uses resolved Access', async () => {
   const access = createAccessRuntime({ pool: { query: async () => ({ rows: [] }) }, now: () => NOW });
-  const serialize = (account, vault) => accountPublicPayload(account, 'session',
-    { vault, resolveUserPlan: access.resolveUserPlan, userProvider: () => null });
+  const serialize = (account, vault) => entryAccountPayload({ user: account, vault }, access.resolveUserPlan);
   const payload = await serialize({ ...user, storageChatId: '-1001' }, null);
   assert.equal(payload.user.storage_ready, false, 'the local account does not decide the vault');
   assert.equal((await serialize(user, { telegram_chat_id: '-1001' })).user.storage_ready, true);

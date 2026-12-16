@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const test = require('node:test');
 const { buildLegacyRows } = require('../legacy-import-executor');
-const { hashPassword, verifyPassword } = require('../password-kdf');
+const { hashPassword, verifyPasswordCredential } = require('../password-kdf');
 const { loadAuthSnapshot } = require('../postgres-control-plane-runtime');
 
 test('auth migration retains the identity and password constraints in a transaction', () => {
@@ -64,7 +64,7 @@ test('legacy auth rows round-trip username identity and scrypt password material
   assert.equal(restored.usernameSource, legacyUser.usernameSource);
   assert.equal(restored.passwordHash, legacyUser.passwordHash);
   assert.equal(restored.passwordSalt, legacyUser.passwordSalt);
-  assert.equal(await verifyPassword(password, restored), true);
+  assert.equal((await verifyPasswordCredential(password, restored)).credential.hash, legacyUser.passwordHash);
   assert.equal(passwordless.id, passwordlessUser.id);
   assert.equal(passwordless.username, passwordlessUser.username);
   assert.equal(passwordless.usernameSource, passwordlessUser.usernameSource);

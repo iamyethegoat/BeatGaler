@@ -1,23 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startupCacheContext } from "../../src/features/perf/directStartupDiagnostics";
 import { observePlayStep, playTrace } from "../../src/features/playback/playTrace";
 globalThis.__BG_DIAG__ = true; // D11: estas pruebas leen las trazas, apagadas por defecto
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-describe("Issue #97 Phase 1 diagnostics", () => {
-  it("separates navigation, library cache and authoritative lease state", () => {
-    vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "navigate" }] });
-    expect(startupCacheContext("hit").startup_type).toBe("warm");
-    expect(startupCacheContext("miss").startup_type).toBe("cold");
-    expect(startupCacheContext("invalid").startup_type).toBe("unknown");
-    vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "reload" }] });
-    expect(startupCacheContext("hit")).toEqual({ navigation_type: "reload", startup_type: "reload" });
-    expect(startupCacheContext("miss")).not.toHaveProperty("server_lease");
-    vi.stubGlobal("performance", {});
-    expect(startupCacheContext("hit")).toEqual({ navigation_type: "unknown", startup_type: "warm" });
-  });
-
+describe("playTrace", () => {
   it("correlates different realm origins without subtracting their local clocks", () => {
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
     vi.stubGlobal("performance", { timeOrigin: 10_000, now: () => 1_200 });

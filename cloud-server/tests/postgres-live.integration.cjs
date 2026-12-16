@@ -9,19 +9,6 @@ const { createPostgresPool } = require('../postgres-runtime-config.js');
 const { importLegacyControlPlane, buildLegacyRows } = require('../legacy-import-executor.js');
 const { exportLegacyAccounts } = require('../legacy-exporter.js');
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope.js');
-const {
-  reconcileIndexObservation,
-  discoverOrphanUploads,
-} = require('../index-reconciliation.js');
-const {
-  enqueueGarbage,
-  claimGarbageBatch,
-  markGarbageDone,
-} = require('../garbage-journal-repository.js');
-const {
-  processGarbageBatch,
-  reconcileVault,
-} = require('../garbage-reconciliation-worker.js');
 
 const env = {
   ...process.env,
@@ -117,130 +104,20 @@ async function main() {
     keyVersion: mfa.secret_key_version,
   }, { resolveKey: () => key, aad: 'mfa:live-u1:totp' }), 'LIVE-TOTP-SECRET');
 
+  // INDEX-era ledger rows that production databases still hold: postgres-restore.verify.cjs checks they survive the
+  // dump/restore drill (2 operations, the rev-2 observation and the orphan debt referencing it).
   const vault = (await poolA.query('SELECT id FROM vaults WHERE user_id=$1', ['live-u1'])).rows[0];
-  const item = {
-    id: 'gc-live-1', idempotency_key: 'gc-live-key-1', vault_id: vault.id,
-    object_kind: 'media', object_id: 'message-777', reason: 'orphan_upload', index_commit_ref: 'index-rev-live-1',
-  };
-  await enqueueGarbage(poolA, item);
-  await enqueueGarbage(poolA, item);
-  assert.equal((await poolA.query('SELECT count(*)::int AS n FROM garbage_journal WHERE idempotency_key=$1', [item.idempotency_key])).rows[0].n, 1);
-
-  const [claimedA, claimedB] = await Promise.all([
-    claimGarbageBatch(poolA, { workerId: 'worker-a', limit: 1 }),
-    claimGarbageBatch(poolB, { workerId: 'worker-b', limit: 1 }),
-  ]);
-  assert.equal(claimedA.length + claimedB.length, 1, 'SKIP LOCKED leasing must yield one worker');
-  const winner = claimedA.length ? 'worker-a' : 'worker-b';
-  await markGarbageDone(poolA, { id: 'gc-live-1', workerId: winner });
-  assert.equal((await poolA.query('SELECT state FROM garbage_journal WHERE id=$1', ['gc-live-1'])).rows[0].state, 'done');
-
-  // Worker retry policy is durable and never stores arbitrary upstream error text.
-  await enqueueGarbage(poolA, {
-    id: 'gc-retry-live', idempotency_key: 'gc-retry-live-key', vault_id: vault.id,
-    object_kind: 'media', object_id: 'message-retry', reason: 'orphan_upload', index_commit_ref: 'index-rev-live-1',
-  });
-  const retryNow = new Date('2026-08-26T12:00:00Z');
-  const retrySummary = await processGarbageBatch(poolA, {
-    workerId: 'worker-retry', limit: 1, now: retryNow, baseRetryMs: 5000,
-    deleteObject: async () => { const error = new Error('timeout with should-not-persist-this-secret'); error.code = 'ETIMEDOUT'; throw error; },
-  });
-  assert.equal(retrySummary.retried, 1);
-  const retryRow = (await poolA.query('SELECT state,attempt_count,next_attempt_at,last_error_code,last_error_redacted FROM garbage_journal WHERE id=$1', ['gc-retry-live'])).rows[0];
-  assert.equal(retryRow.state, 'retrying');
-  assert.equal(retryRow.attempt_count, 1);
-  assert.equal(retryRow.next_attempt_at.toISOString(), '2026-08-26T12:00:05.000Z');
-  assert.equal(retryRow.last_error_code, 'ETIMEDOUT');
-  assert.equal(retryRow.last_error_redacted, 'ETIMEDOUT');
-  await poolA.query("UPDATE garbage_journal SET next_attempt_at='2030-01-01T00:00:00Z' WHERE id='gc-retry-live'");
-
-  // Crash after the external delete but before marking done: the lease expires, a second worker reclaims it,
-  // an already-missing object is treated as idempotent success, and the debt ends in done rather than resurrecting.
-  await enqueueGarbage(poolA, {
-    id: 'gc-crash-live', idempotency_key: 'gc-crash-live-key', vault_id: vault.id,
-    object_kind: 'media', object_id: 'message-crash', reason: 'permanent_delete', index_commit_ref: 'index-rev-live-1',
-  });
-  const crashAt = new Date('2026-08-26T13:00:00Z');
-  const crashedClaim = await claimGarbageBatch(poolA, { workerId: 'worker-crashed', limit: 1, leaseMs: 1000, now: crashAt });
-  assert.equal(crashedClaim.length, 1);
-  assert.equal(crashedClaim[0].id, 'gc-crash-live');
-  const recoverySummary = await processGarbageBatch(poolB, {
-    workerId: 'worker-recovery', limit: 1, leaseMs: 1000, now: new Date(crashAt.getTime() + 1001),
-    deleteObject: async item => {
-      assert.equal(item.id, 'gc-crash-live');
-      const error = new Error('400: MESSAGE_ID_INVALID');
-      error.code = 'MESSAGE_ID_INVALID';
-      throw error;
-    },
-  });
-  assert.equal(recoverySummary.recoveredAlreadyGone, 1);
-  assert.equal((await poolA.query('SELECT state FROM garbage_journal WHERE id=$1', ['gc-crash-live'])).rows[0].state, 'done');
-
-  // A known permanent permission boundary is blocked, not retried forever.
-  await enqueueGarbage(poolA, {
-    id: 'gc-block-live', idempotency_key: 'gc-block-live-key', vault_id: vault.id,
-    object_kind: 'media', object_id: 'message-old-cross-bot', reason: 'permanent_delete', index_commit_ref: 'index-rev-live-1',
-  });
-  const blockedSummary = await processGarbageBatch(poolA, {
-    workerId: 'worker-block', limit: 1, now: new Date('2026-08-26T14:00:00Z'),
-    deleteObject: async () => { const error = new Error('400: MESSAGE_DELETE_FORBIDDEN'); error.code = 'MESSAGE_DELETE_FORBIDDEN'; throw error; },
-  });
-  assert.equal(blockedSummary.blocked, 1);
-  const blockedRow = (await poolA.query('SELECT state,attempt_count,last_error_code FROM garbage_journal WHERE id=$1', ['gc-block-live'])).rows[0];
-  assert.equal(blockedRow.state, 'blocked');
-  assert.equal(blockedRow.attempt_count, 1);
-  assert.equal(blockedRow.last_error_code, 'MESSAGE_DELETE_FORBIDDEN');
-
-  // Pinned INDEX is supplied as the authority. Reconciliation only moves the PG observation to it.
-  const indexHashA = 'b'.repeat(64);
-  const indexHashB = 'c'.repeat(64);
-  const firstObservation = await reconcileIndexObservation(poolA, {
-    vaultId: vault.id, pinnedMessageId: 'index-msg-1', revision: 'rev-1', manifestSha256: indexHashA,
-  });
-  assert.equal(firstObservation.authority, 'pinned-index');
-  assert.equal(firstObservation.changed, true);
-  const secondObservation = await reconcileIndexObservation(poolA, {
-    vaultId: vault.id, pinnedMessageId: 'index-msg-2', revision: 'rev-2', manifestSha256: indexHashB,
-  });
-  assert.equal(secondObservation.previous.manifest_sha256, indexHashA);
-  assert.equal(secondObservation.current.manifest_sha256, indexHashB);
-
-  // Crash-after-external-effect simulation: produced IDs survive, INDEX omits one, and only the old unreferenced ID becomes debt.
-  // A COMMITTED operation is never scanned, even when the INDEX omits what it produced.
-  await poolA.query(`INSERT INTO direct_operations(id,idempotency_key,vault_id,operation_type,state,produced_object_ids,updated_at)
-    VALUES ('op-orphan-live','op-orphan-live-key',$1,'upload','EXTERNAL_EFFECT','["message-kept","message-orphan"]'::jsonb,now()-interval '10 minutes'),
-           ('op-good-live','op-good-live-key',$1,'replace_asset','COMMITTED','["message-new"]'::jsonb,now()-interval '10 minutes')`, [vault.id]);
-  const discoveredA = await discoverOrphanUploads(poolA, {
-    vaultId: vault.id,
-    authoritativeObjectIds: ['message-kept'],
-    indexCommitRef: indexHashB,
-    safetyBefore: new Date(Date.now() - 5 * 60 * 1000),
-  });
-  const discoveredB = await discoverOrphanUploads(poolA, {
-    vaultId: vault.id,
-    authoritativeObjectIds: ['message-kept'],
-    indexCommitRef: indexHashB,
-    safetyBefore: new Date(Date.now() - 5 * 60 * 1000),
-  });
-  assert.equal(discoveredA.length, 1);
-  assert.equal(discoveredB.length, 1, 'repeat discovery may return the same durable debt but must not duplicate it');
-  assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-orphan'")).rows[0].n, 1);
-  assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-kept'")).rows[0].n, 0);
-  assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-new'")).rows[0].n, 0);
-
-  const reconciledByWorker = await reconcileVault(poolA, {
-    vaultId: vault.id,
-    safetyBefore: new Date(Date.now() - 5 * 60 * 1000),
-    fetchAuthoritativeIndex: async requestedVaultId => {
-      assert.equal(requestedVaultId, vault.id);
-      return {
-        pinnedMessageId: 'index-msg-2', revision: 'rev-2', manifestSha256: indexHashB,
-        objectIds: ['message-kept'],
-      };
-    },
-  });
-  assert.equal(reconciledByWorker.observation.authority, 'pinned-index');
-  assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-orphan'")).rows[0].n, 1, 'worker reconciliation must remain idempotent');
+  const indexRef = 'c'.repeat(64);
+  await poolA.query(`INSERT INTO direct_operations(id,idempotency_key,vault_id,operation_type,state,produced_object_ids)
+    VALUES ('op-orphan-live','op-orphan-live-key',$1,'upload','EXTERNAL_EFFECT','["message-kept","message-orphan"]'::jsonb),
+           ('op-good-live','op-good-live-key',$1,'replace_asset','COMMITTED','["message-new"]'::jsonb)`, [vault.id]);
+  await poolA.query(`INSERT INTO index_observations(vault_id,pinned_message_id,revision,manifest_sha256)
+    VALUES ($1,'index-msg-2','rev-2',$2)`, [vault.id, indexRef]);
+  await poolA.query(`INSERT INTO garbage_journal(id,idempotency_key,vault_id,operation_id,object_kind,object_id,reason,state,
+      index_commit_ref,completed_at)
+    VALUES ('gc-live-1','gc-live-key-1',$1,NULL,'media','message-777','orphan_upload','done','index-rev-live-1',now()),
+           ('gc-orphan-live','gc-orphan-live-key',$1,'op-orphan-live','media','message-orphan','orphan_upload','pending',$2,NULL)`,
+  [vault.id, indexRef]);
 
   // Simulate an authoritative PG write after migration, then prove rollback export retains it and decrypts recoverable secrets.
   await poolA.query("INSERT INTO users(id,username,email,created_at,updated_at) VALUES('postcut-u2','postcut','postcut@example.com',now(),now())");
@@ -280,7 +157,7 @@ async function main() {
     env,
   });
 
-  console.log('PASS live PostgreSQL: migrations, encrypted import/export, INDEX reconciliation, orphan debt, garbage crash recovery/retry/blocking, no artificial four-lease cap, controlled authority cutover');
+  console.log('PASS live PostgreSQL: migrations, encrypted import/export, no artificial four-lease cap, controlled authority cutover');
 }
 
 main()

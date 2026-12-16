@@ -22,14 +22,14 @@ const sessionVaultFields = vault => ({
   vault_chat_id: vault?.telegram_chat_id ?? null, vault_title: vault?.title ?? null, vault_created_at: vault?.created_at ?? null,
 });
 
-// Puerto de sesiones, instalaciones y vaults en memoria, con la interfaz del de PostgreSQL. `calls` registra cada operación.
+// Puerto de sesiones, instalaciones y vaults en memoria: solo el subconjunto de la interfaz del de PostgreSQL que usan las
+// pruebas (resolve/issue/revoke, link/unlink y las cuatro operaciones del vault). `calls` registra cada operación.
 // `before[operación]` se espera antes de aplicarla (la respuesta de PG o el COMMIT); si rechaza, no se aplica nada.
 // `after[operación]` se espera con la operación ya aplicada: si rechaza, se pierde el acuse. `owners` es instalación →
-// usuario; `reserved`, instalación → token; `vaults`, usuario → fila del vault, y `attempts`, usuario → intento.
+// usuario; `vaults`, usuario → fila del vault, y `attempts`, usuario → intento.
 function createMemorySessionPort({ userExists = () => true } = {}) {
   const rows = new Map();
   const owners = new Map();
-  const reserved = new Map();
   const vaults = new Map();
   const attempts = new Map();
   const calls = [];
@@ -43,13 +43,10 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
     return result;
   }
   const live = row => row && row.expires_at > Date.now() && userExists(row.user_id);
-  function bind({ installationId, token = null }, userId) {
+  function bind({ installationId }, userId) {
     const ownerId = owners.get(installationId);
     if (ownerId && ownerId !== userId) throw failure('INSTALLATION_CONFLICT');
-    if (!ownerId && token !== null && reserved.get(installationId) !== token) throw failure('INSTALLATION_RESERVATION_LOST');
-    if (!ownerId && token === null && reserved.has(installationId)) throw failure('INSTALLATION_CLAIM_BUSY');
     owners.set(installationId, userId);
-    reserved.delete(installationId);
   }
   function requireLive({ userId, sessionHash }) {
     const row = rows.get(sessionHash);
@@ -58,30 +55,11 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
   }
   const unbind = ({ userId, installationId }) => owners.get(installationId) === userId && owners.delete(installationId);
   const installations = {
-    check: async ({ installationId, userId }) => owners.get(installationId) !== userId,
-    owner: id => run('owner', id, () => owners.get(id) ?? null),
-    list: userId => run('listInstallations', userId, () => [...owners].filter(([, owner]) => owner === userId).map(([id]) => id)),
-    reserve: input => run('reserve', input, () => {
-      const ownerId = owners.get(input.installationId);
-      if (ownerId) return ownerId === input.userId ? 'owned' : 'conflict';
-      if (![undefined, input.token].includes(reserved.get(input.installationId))) return 'busy';
-      reserved.set(input.installationId, input.token);
-      return 'reserved';
-    }),
-    renew: input => run('renew', input, () => {
-      const ownerId = owners.get(input.installationId);
-      if (ownerId ? ownerId !== input.userId : reserved.get(input.installationId) !== input.token) {
-        throw failure('INSTALLATION_RESERVATION_LOST');
-      }
-    }),
-    release: input => run('release', input, () => reserved.get(input.installationId) === input.token
-      && reserved.delete(input.installationId)),
     link: input => run('link', input, () => {
       const row = requireLive(input);
       bind(input.installation, input.userId);
       row.installation_id = input.installation.installationId;
     }),
-    linkNewAccount: input => run('linkNewAccount', input, () => bind(input.installation, input.userId)),
     unlink: input => run('unlink', input, () => {
       if (requireLive(input).installation_id !== input.installationId) throw failure('INSTALLATION_NOT_AUTHORIZED');
       return unbind(input);
@@ -92,7 +70,6 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
   }
   const vaultOperations = {
     read: userId => run('readVault', userId, () => (userExists(userId) && vaults.get(userId)) || null),
-    flush: () => run('flush', undefined, () => {}),
     begin: input => run('begin', input, () => {
       requireUser(input.userId);
       if (vaults.has(input.userId)) return { status: 'assigned', vault: vaults.get(input.userId) };
@@ -121,7 +98,7 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
     }),
   };
   return {
-    rows, owners, reserved, attempts, calls, before, after, installations, vaultRows: vaults, vaults: vaultOperations,
+    rows, owners, attempts, calls, before, after, installations, vaultRows: vaults, vaults: vaultOperations,
     count: operation => calls.filter(([name]) => name === operation).length,
     resolve: hash => run('resolve', hash, () => {
       const row = rows.get(hash);
@@ -131,9 +108,6 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
         ...sessionVaultFields(vaults.get(row.user_id)) };
     }),
     issue: input => run('issue', input, () => {
-      if (input.isPasswordOverrideCurrent && !input.isPasswordOverrideCurrent()) {
-        throw failure('SESSION_INVALID');
-      }
       if (input.installation) bind(input.installation, input.userId);
       const token = randomBytes(32).toString('base64url');
       rows.set(sha256String(token), {
@@ -148,43 +122,25 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
       if ((row.installation_id ?? input.installationId) === input.installationId) unbind(input);
       return Number(rows.delete(input.sessionHash));
     }),
-    revokeAll: input => run('revokeAll', input, () => [...rows.values()]
-      .filter(row => row.user_id === input.userId && row.session_key_hash !== (input.exceptHash ?? null))
-      .map(row => rows.delete(row.session_key_hash)).length),
-    list: userId => run('list', userId, () => [...rows.values()].filter(row => row.user_id === userId && live(row))),
   };
 }
 
-// Doble de `pg.Pool` para el SQL de sesiones de identity-accounts, identity-installations e identity-vaults. `rows`
-// contiene las sesiones confirmadas; `installations`, los vínculos y reservas; `vaults` y `attempts`, la fila del vault y
-// la del intento de cada usuario. No simula bloqueos: las carreras se prueban con PostgreSQL. `before.owner`,
-// `before.vault`, `before.userLock`, `before.reserve`, `before.renew`, `before.begin`, `before.assign`, `before.cancel` y
-// `before.sessionCommit` se esperan antes de la lectura, la reserva, la renovación, la primera sentencia propia de ese
-// comando del vault o un COMMIT que cambia sesiones. `after.commit` se ejecuta con un COMMIT ya aplicado: si rechaza, se
-// pierde el acuse. `acquired` cuenta los clientes pedidos y `borrowed`, los que siguen prestados.
+// Doble de `pg.Pool` para el SQL de identity-vaults (con la admisión por sesión de identity-account-auth). `rows` contiene
+// las sesiones vivas; `vaults` y `attempts`, la fila del vault y la del intento de cada usuario. No simula bloqueos: las
+// carreras se prueban con PostgreSQL. `before.vault`, `before.begin` y `before.assign` se esperan antes de la lectura o de
+// la primera sentencia propia de ese comando del vault. `after.commit` se ejecuta con un COMMIT ya aplicado: si rechaza,
+// se pierde el acuse. `acquired` cuenta los clientes pedidos y `borrowed`, los que siguen prestados.
 function createSessionPoolDouble({ userExists = () => true } = {}) {
   const rows = new Map();
-  const installations = new Map();
   const vaults = new Map();
   const attempts = new Map();
   const statements = [];
   const before = {};
   const after = {};
   const commandIds = new Map();
-  const double = { rows, installations, vaults, attempts, statements, before, after, borrowed: 0, acquired: 0 };
-  const ownerRows = installation => ({ rows: installation?.user_id ? [{ user_id: installation.user_id }] : [] });
+  const double = { rows, vaults, attempts, statements, before, after, borrowed: 0, acquired: 0 };
   double.query = async (sql, values = []) => {
     statements.push(sql);
-    if (sql.startsWith('SELECT i.user_id FROM account_installations')) {
-      await before.owner?.(values[0]);
-      return ownerRows(installations.get(values[0]));
-    }
-    if (sql.startsWith('SELECT count(*)::int AS total FROM account_installations')) {
-      return { rows: [{ total: [...installations.values()].filter(row => row.user_id === values[0]).length }] };
-    }
-    if (sql.startsWith('SELECT i.installation_id FROM account_installations')) {
-      return { rows: [...installations].filter(([, row]) => row.user_id === values[0]).map(([id]) => ({ installation_id: id })) };
-    }
     if (/^SELECT v\.telegram_chat_id[^]* FROM vaults AS v WHERE/.test(sql)) {
       await before.vault?.(values[0]);
       const vault = userExists(values[0]) && vaults.get(values[0]);
@@ -193,7 +149,8 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
     return { rows: [], rowCount: 1 };
   };
 
-  // Lo mismo para las sentencias sobre `vaults` y `vault_creations`. `staged` guarda las filas nuevas de la transacción.
+  // Aplica una sentencia sobre `vaults` o `vault_creations`; devuelve null si no es una de ellas. `staged` guarda las filas
+  // nuevas de la transacción.
   async function applyVault(text, values, staged) {
     const [userId, second, third, title, createdAt] = values;
     const current = (map, changes, id) => (changes.has(id) ? changes.get(id) : map.get(id)) ?? null;
@@ -232,7 +189,6 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
     }
     if (/^(?:DELETE|SELECT 1) FROM vault_creations/.test(text)) {
       const deletes = text.startsWith('DELETE');
-      if (deletes) await before.cancel?.(userId);
       const matches = !vault && attempt?.attempt_id === second && attempt.created_chat_id === null;
       if (matches && deletes) staged.attempts.set(userId, null);
       return one(matches ? {} : null);
@@ -240,47 +196,12 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
     return null;
   }
 
-  // Aplica una sentencia sobre `account_installations` a la copia de la transacción. Devuelve null si no es una de ellas.
-  function applyInstallation(text, values, staged) {
-    const [id, second, third] = values;
-    const row = staged.has(id) ? staged.get(id) : installations.get(id);
-    const free = !row || (!row.user_id && row.reserved_until <= Date.now());
-    const set = value => { staged.set(id, value); return { rows: [], rowCount: 1 }; };
-    const none = { rows: [], rowCount: 0 };
-    if (/^INSERT INTO account_installations AS i \(installation_id, user_id/.test(text)) {
-      return free || row.user_id === second ? set({ user_id: second, linked_at: new Date() }) : none;
-    }
-    if (/^UPDATE account_installations\s+SET user_id/.test(text)) {
-      return row && (row.user_id === second || (!row.user_id && row.reserved_by === third))
-        ? set({ user_id: second, linked_at: new Date() }) : none;
-    }
-    const reservation = () => set({ reserved_by: third, reserved_until: Date.now() + second });
-    if (text.startsWith('INSERT INTO account_installations AS i (installation_id, reserved_until')) {
-      return free || (!row.user_id && row.reserved_by === third) ? reservation() : none;
-    }
-    if (/^UPDATE account_installations SET reserved_until/.test(text)) {
-      const vigente = !text.includes('> clock_timestamp()') || row?.reserved_until > Date.now();
-      return row && !row.user_id && row.reserved_by === third && vigente ? reservation() : none;
-    }
-    if (/^DELETE FROM account_installations\s+WHERE installation_id = \$1 AND user_id IS NULL/.test(text)) {
-      return row && !row.user_id && row.reserved_by === second ? set(null) : none;
-    }
-    if (text.startsWith('DELETE FROM account_installations')) return row?.user_id === second ? set(null) : none;
-    if (text.startsWith('SELECT count(*)::int AS total FROM account_installations')) {
-      return { rows: [{ total: [...installations.values()].filter(row => row.user_id === id).length }] };
-    }
-    if (text.startsWith('SELECT i.user_id FROM account_installations')) return ownerRows(row);
-    if (text.startsWith('SELECT 1 FROM account_installations')) return { rows: [], rowCount: row ? 1 : 0 };
-    return null;
-  }
-
   double.connect = async () => {
     double.borrowed += 1;
     double.acquired += 1;
     let changes = [];
-    const staged = new Map();
-    const stagedVaults = { vaults: new Map(), attempts: new Map() };
-    const reset = () => { changes = []; for (const map of [staged, stagedVaults.vaults, stagedVaults.attempts]) map.clear(); };
+    const staged = { vaults: new Map(), attempts: new Map() };
+    const reset = () => { changes = []; staged.vaults.clear(); staged.attempts.clear(); };
     const live = row => row && row.expires_at > Date.now() && userExists(row.user_id);
     return Object.assign(new EventEmitter(), {
       async query(input, params) {
@@ -289,9 +210,6 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
         if (text.startsWith('BEGIN')) reset();
         const command = text.trim().split(/\s/)[0];
         statements.push(text);
-        if (text.startsWith('INSERT INTO account_installations AS i (installation_id, reserved_until')) await before.reserve?.(values[0]);
-        if (text.startsWith('SELECT 1 FROM account_installations')) await before.renew?.(values[0]);
-        if (text.startsWith('SELECT id FROM users')) await before.userLock?.(values[0]);
         // E5 §4.3: la admisión de begin por sesión (identity-account-auth.requireSession) lee la sesión viva del doble.
         if (text.includes('FROM auth_sessions s JOIN users u') && text.includes('s.session_key_hash = $2')) {
           const row = rows.get(values[1]);
@@ -300,44 +218,15 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
               installation_id: row.installation_id ?? null }] }
             : { command: 'SELECT', rowCount: 0, rows: [] };
         }
-        const applied = applyInstallation(text, values, staged) ?? await applyVault(text, values, stagedVaults);
+        const applied = await applyVault(text, values, staged);
         if (applied) return { command, ...applied };
-        if (text.startsWith('WITH old AS (')) {
-          const [userId, keep] = values;
-          const current = [...rows.values()].filter(row => row.user_id === userId);
-          const ended = current.filter(row => row.expires_at <= Date.now());
-          const active = current.filter(row => row.expires_at > Date.now())
-            .sort((a, b) => b.created_at - a.created_at || b.session_key_hash.localeCompare(a.session_key_hash));
-          changes.push(() => [...ended, ...active.slice(keep)].forEach(row => rows.delete(row.session_key_hash)));
-          return { command: 'UPDATE', rows: [], rowCount: 0 };
-        }
-        if (text.startsWith('INSERT INTO auth_sessions')) {
-          const [hash, userId, , installationId] = values;
-          changes.push(() => rows.set(hash, {
-            session_key_hash: hash, user_id: userId, created_at: new Date(), expires_at: new Date(Date.now() + 60_000),
-            installation_id: installationId ?? null,
-          }));
-        } else if (text.startsWith('UPDATE auth_sessions SET installation_id')) {
-          const [userId, hash, installationId] = values;
-          if (rows.get(hash)?.user_id !== userId) return { command, rows: [], rowCount: 0 };
-          changes.push(() => { if (rows.has(hash)) rows.get(hash).installation_id = installationId; });
-        } else if (text.startsWith('UPDATE users SET identity_command_id')) {
+        if (text.startsWith('UPDATE users SET identity_command_id')) {
           changes.push(() => commandIds.set(values[0], values[1]));
         } else if (text.startsWith('SELECT identity_command_id')) {
           return { command, rows: [{ identity_command_id: commandIds.get(values[0]) ?? null }], rowCount: 1 };
-        } else if (text.startsWith('SELECT installation_id FROM auth_sessions')) {
-          const row = rows.get(values[1]);
-          const own = row?.user_id === values[0] ? [{ installation_id: row.installation_id ?? null }] : [];
-          return { command, rows: own, rowCount: own.length };
-        } else if (text.startsWith('DELETE FROM auth_sessions')) {
-          const [userId, hash] = values;
-          const matches = () => [...rows.values()].filter(row => row.user_id === userId && row.session_key_hash === hash);
-          changes.push(() => { for (const row of matches()) rows.delete(row.session_key_hash); });
-          return { command, rows: matches().map(row => ({ installation_id: row.installation_id ?? null })), rowCount: matches().length };
         } else if (command === 'COMMIT') {
-          if (changes.length) await before.sessionCommit?.();
           for (const change of changes) change();
-          for (const [target, map] of [[installations, staged], [vaults, stagedVaults.vaults], [attempts, stagedVaults.attempts]]) {
+          for (const [target, map] of [[vaults, staged.vaults], [attempts, staged.attempts]]) {
             for (const [id, row] of map) { if (row) target.set(id, row); else target.delete(id); }
           }
           reset();

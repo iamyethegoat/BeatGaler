@@ -4,7 +4,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { stage1ProxyTiming, stage1ViteTiming } from "./scripts/stage1-proxy-timing.mjs";
 
 
 function findPackageRoot(entryPath: string, expectedName: string): string {
@@ -56,8 +55,17 @@ function productiveTrustBoundaryPlugin() {
   };
 }
 
+// Same-origin proxy of the dev and preview servers to the local Cloud (/beatgaler-api).
+const cloudProxy = () => ({
+  "/beatgaler-api": {
+    target: process.env.STAGE1_CLOUD_URL || "http://127.0.0.1:4000",
+    changeOrigin: true,
+    rewrite: (requestPath: string) => requestPath.replace(/^\/beatgaler-api/, ""),
+  },
+});
+
 export default defineConfig(async () => ({
-  plugins: [productiveTrustBoundaryPlugin(), react(), stage1ViteTiming()],
+  plugins: [productiveTrustBoundaryPlugin(), react()],
   base: "/",
   clearScreen: false,
   resolve: {
@@ -75,14 +83,7 @@ export default defineConfig(async () => ({
   server: {
     port: 1420,
     strictPort: true,
-    proxy: {
-      "/beatgaler-api": {
-        target: process.env.STAGE1_CLOUD_URL || "http://127.0.0.1:4000",
-        changeOrigin: true,
-        configure: stage1ProxyTiming,
-        rewrite: requestPath => requestPath.replace(/^\/beatgaler-api/, ""),
-      },
-    },
+    proxy: cloudProxy(),
     watch: {
       ignored: [
         // Packaged runtimes are not Web sources. Watching their tens of
@@ -96,14 +97,7 @@ export default defineConfig(async () => ({
     },
   },
   preview: {
-    proxy: {
-      "/beatgaler-api": {
-        target: process.env.STAGE1_CLOUD_URL || "http://127.0.0.1:4000",
-        changeOrigin: true,
-        configure: stage1ProxyTiming,
-        rewrite: requestPath => requestPath.replace(/^\/beatgaler-api/, ""),
-      },
-    },
+    proxy: cloudProxy(),
   },
   build: {
     // Web transport dependencies use native BigInt.

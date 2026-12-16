@@ -37,8 +37,6 @@ const integration = args.has("--integration");
 const { LabRefusal, adminTarget, withAdmin, verifySentinel } = integration ? requireHere("./cloud-test-pg.cjs") : {};
 const listOnly = args.has("--list");
 
-// Unitarias con sujeto del lado Cloud que viven fuera de cloud-server/tests (ruta relativa a ese directorio); usan cloud-server/node_modules.
-const EXTRA_UNIT = ["../../tests/e2e-web/stage1-cloud-timing.test.cjs"];
 // Integraciones con sujeto fuera de cloud-server/tests (misma convención: base propia creada por el runner).
 const EXTRA_INTEGRATION = ["../../scripts/catalog-bench/generator.smoke.test.cjs"];
 const NEVER = new Set(["postgres-live.integration.cjs"]);
@@ -65,7 +63,7 @@ function select() {
     }
     return ordered;
   }
-  return [...files.filter((f) => /\.test\.(cjs|mjs)$/.test(f) || f.endsWith(".runner.cjs")), ...EXTRA_UNIT];
+  return files.filter((f) => /\.test\.(cjs|mjs)$/.test(f) || f.endsWith(".runner.cjs"));
 }
 
 function baseEnv(extra = {}) {
