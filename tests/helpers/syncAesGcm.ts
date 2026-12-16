@@ -1,8 +1,9 @@
 // Ola 2 (BGE1) — Doble de AES-256-GCM para las pruebas con reloj falso. WebCrypto de Node cifra en su pool de hilos y su promesa se resuelve
 // fuera de la cola de microtareas: lo que antes terminaba al avanzar el reloj falso pasa a depender de la velocidad de la máquina. Este doble
 // cifra con node:crypto en el mismo paso (los mismos bytes que WebCrypto: IV y AAD de quien llama, etiqueta de 16 bytes al final) y resuelve
-// en microtareas. Solo sustituye AES-GCM con etiqueta de 128 bits; lo demás sigue en WebCrypto. Devuelve la función que lo retira.
-import { createCipheriv, createDecipheriv, KeyObject } from "node:crypto";
+// en microtareas. Solo sustituye AES-GCM con etiqueta de 128 bits y el resumen SHA-256 (el SHA en claro de cada parte de subida, mismos
+// bytes con node:crypto); lo demás sigue en WebCrypto. Devuelve la función que lo retira.
+import { createCipheriv, createDecipheriv, createHash, KeyObject } from "node:crypto";
 
 const TAG_BYTES = 16;
 const view = (data: BufferSource) => (ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data));
@@ -13,8 +14,13 @@ const operationError = () => new DOMException("The operation failed for an opera
 
 export function installSyncAesGcm(): () => void {
   const subtle = globalThis.crypto.subtle;
-  const own = { encrypt: Object.getOwnPropertyDescriptor(subtle, "encrypt"), decrypt: Object.getOwnPropertyDescriptor(subtle, "decrypt") };
-  const encrypt = subtle.encrypt; const decrypt = subtle.decrypt;
+  const own = { encrypt: Object.getOwnPropertyDescriptor(subtle, "encrypt"), decrypt: Object.getOwnPropertyDescriptor(subtle, "decrypt"), digest: Object.getOwnPropertyDescriptor(subtle, "digest") };
+  const encrypt = subtle.encrypt; const decrypt = subtle.decrypt; const digest = subtle.digest;
+  subtle.digest = function (algorithm: AlgorithmIdentifier, data: BufferSource) {
+    const name = typeof algorithm === "string" ? algorithm : algorithm?.name;
+    if (String(name).toUpperCase() !== "SHA-256") return digest.call(subtle, algorithm, data);
+    return Promise.resolve(toArrayBuffer(createHash("sha256").update(view(data)).digest()));
+  } as SubtleCrypto["digest"];
   subtle.encrypt = function (algorithm: AlgorithmIdentifier | AesGcmParams, key: CryptoKey, data: BufferSource) {
     if (!isGcm(algorithm)) return encrypt.call(subtle, algorithm, key, data);
     try {
@@ -34,6 +40,6 @@ export function installSyncAesGcm(): () => void {
     } catch { return Promise.reject(operationError()); }
   } as SubtleCrypto["decrypt"];
   return () => {
-    for (const name of ["encrypt", "decrypt"] as const) { const d = own[name]; if (d) Object.defineProperty(subtle, name, d); else Reflect.deleteProperty(subtle, name); }
+    for (const name of ["encrypt", "decrypt", "digest"] as const) { const d = own[name]; if (d) Object.defineProperty(subtle, name, d); else Reflect.deleteProperty(subtle, name); }
   };
 }
