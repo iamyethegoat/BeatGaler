@@ -41,6 +41,33 @@ const metadataOverrides = new Map([
   }]
 ]);
 
+// SPDX expressions: OR is satisfied by any allowed branch, AND needs every branch allowed.
+function expressionAllowed(expression) {
+  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+  let position = 0;
+  const parseOr = () => {
+    let result = parseAnd();
+    while (tokens[position] === "OR") { position++; result = parseAnd() || result; }
+    return result;
+  };
+  const parseAnd = () => {
+    let result = parseTerm();
+    while (tokens[position] === "AND") { position++; result = parseTerm() && result; }
+    return result;
+  };
+  const parseTerm = () => {
+    const token = tokens[position++];
+    if (token === "(") {
+      const inner = parseOr();
+      if (tokens[position++] !== ")") return false;
+      return inner;
+    }
+    return allowed.has(token);
+  };
+  const result = parseOr();
+  return result && position === tokens.length;
+}
+
 const packages = [];
 const failures = [];
 for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
@@ -57,7 +84,7 @@ for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
     metadataOverride: override?.evidence ?? null
   };
   packages.push(entry);
-  if (!license || !allowed.has(license)) failures.push(entry);
+  if (!license || !(allowed.has(license) || expressionAllowed(license))) failures.push(entry);
 }
 
 fs.mkdirSync(path.dirname(reportPath), { recursive: true });
