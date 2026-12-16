@@ -4,7 +4,7 @@
 /* The page. The scroller (.lab-gallery-main) is the only thing that scrolls; header, veil and dock float over it. */
 .bgs-page {
   --bgs-top: 16px;
-  height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
+  height: 100vh; height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
 }
 .bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; padding-top: 92px; padding-bottom: 190px; }
 
