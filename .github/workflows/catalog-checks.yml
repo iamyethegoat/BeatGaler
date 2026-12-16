@@ -108,7 +108,7 @@ jobs:
       CI: "true"
       SUITES: ${{ github.event_name == 'push' && 'unit faults integration T03 T05 T06 T07 T08 T09 T10 T11 T12 T13 T14 T15 T16 T17 T19' || inputs.suite }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Instalar dependencias de cloud-server sin scripts
@@ -143,7 +143,7 @@ jobs:
           exit $status
       - name: Artefactos
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: catalog-check-${{ github.run_id }}-${{ github.run_attempt }}
           path: tmp/catalog-check/

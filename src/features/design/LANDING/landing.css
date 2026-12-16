@@ -1,9 +1,9 @@
 .lab-brand-link { border:0; background:transparent; color:#f7f7f7; padding:0; font-size:clamp(25px,2vw,32px); font-weight:730; letter-spacing:-.085em; line-height:1; white-space:nowrap; }
-.lab-landing-page { background:#0c0c0c; min-height:100svh; overflow:hidden; }
+.lab-landing-page { background:#0c0c0c; min-height:100vh; min-height:100svh; overflow:hidden; }
 .lab-landing-header { height:88px; display:flex; align-items:center; justify-content:space-between; padding:0 clamp(24px,5.4vw,88px); position:relative; z-index:35; }
 .lab-login { color:#f2f2f2; border:1px solid #363a40; background:transparent; padding:11px 22px; border-radius:999px; min-height:44px; font-size:13px; }
 .lab-login:hover { background:#1a1b1d; border-color:#777; }
-.lab-landing-hero { height:calc(100svh - 88px); min-height:630px; max-height:960px; position:relative; overflow:hidden; isolation:isolate; }
+.lab-landing-hero { height:calc(100vh - 88px); height:calc(100svh - 88px); min-height:630px; max-height:960px; position:relative; overflow:hidden; isolation:isolate; }
 .lab-landing-orbit { position:absolute; inset:0; overflow:hidden; perspective:1250px; z-index:1; }
 .lab-landing-cover { position:absolute; left:0; top:0; border-radius:10px; overflow:hidden; background:#0c0c0c; border:1px solid rgba(255,255,255,.07); box-shadow:0 16px 38px rgba(0,0,0,.44); pointer-events:none; backface-visibility:hidden; transform-origin:center; will-change:transform,opacity; }
 .lab-landing-cover img { display:block; width:100%; height:100%; object-fit:cover; }
@@ -31,11 +31,11 @@
 .lab-landing-center h1 { margin-bottom:24px; }
 .lab-landing-center p { margin-bottom:31px; }
 .bg-design a { text-decoration:none; }
-.lab-landing-page { height:100svh; overflow-y:auto; }
+.lab-landing-page { height:100vh; height:100svh; overflow-y:auto; }
 .lab-orbit-pause { position:absolute; bottom:16px; right:24px; z-index:24; border:0; background:transparent; color:var(--lab-secondary); padding:12px; min-height:44px; cursor:pointer; }
 @media(max-width:720px) {
  .lab-landing-header { height:74px; } .lab-brand-link { font-size:26px; } .lab-login { font-size:12px; padding:9px 17px; }
- .lab-landing-hero { height:calc(100svh - 74px); min-height:635px; }
+ .lab-landing-hero { height:calc(100vh - 74px); height:calc(100svh - 74px); min-height:635px; }
  .lab-landing-center { top:48%; width:min(340px,83vw); } .lab-landing-center h1 { font-size:clamp(43px,10vw,55px); margin-bottom:20px; }
  .lab-landing-center p { font-size:12px; line-height:1.6; max-width:310px; margin-bottom:25px; }
  .lab-center-scrim { width:min(100vw,450px); height:345px; top:48%; }
@@ -85,7 +85,7 @@
 .bg-design .lab-login { color:#c4c4c4; border:0; background:transparent; padding:0 12px; min-height:44px; margin-top:6px; font-size:14px; font-weight:500; text-decoration:underline; text-underline-offset:4px; display:inline-flex; align-items:center; }
 .bg-design .lab-login:hover { color:#fff; }
 /* Legal texts: the page and text colours are the design system's (they follow the theme); the layout is the Landing's. */
-.lab-legal-page { min-height:100svh; height:100svh; overflow:auto; background:var(--bg-page); --lab-ink:var(--bg-text-1); --lab-secondary:var(--bg-text-2); --lab-muted:var(--bg-text-3); --lab-hairline:var(--bg-fill-2); }
+.lab-legal-page { min-height:100vh; height:100vh; min-height:100svh; height:100svh; overflow:auto; background:var(--bg-page); --lab-ink:var(--bg-text-1); --lab-secondary:var(--bg-text-2); --lab-muted:var(--bg-text-3); --lab-hairline:var(--bg-fill-2); }
 .bg-design .lab-legal-content h1 { margin:12px 0; }
 .bg-design .lab-legal-content .lab-legal-updated { margin:0 0 32px; }
 .bg-design .lab-about-features a,.bg-design .lab-legal-content a { text-decoration:underline; }

@@ -56,8 +56,8 @@ describe("BeatGaler Web no-Tauri contract", () => {
   });
 
   it("runs Web platform flows without invoking any Tauri surface", async () => {
-    await webAdapter.preferences.setIncompleteWarnings(false);
-    expect((await webAdapter.preferences.load()).incomplete_warnings_enabled).toBe(false);
+    await webAdapter.preferences.setCustomCursor(false);
+    expect((await webAdapter.preferences.load()).custom_cursor_enabled).toBe(false);
 
     for (const sentinel of Object.values(tauriSentinels)) {
       expect(sentinel).not.toHaveBeenCalled();

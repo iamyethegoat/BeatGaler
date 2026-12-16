@@ -10,8 +10,8 @@ export interface RowGeometry {
 }
 export interface RowRange { start: number; end: number } // filas globales, [start, end)
 
-// Geometría aprobada (sistema de diseño): portada de 150px, separación horizontal fija de 46px y página de un número entero de portadas,
-// de ancho min(1326px, viewport − 48px). Los mismos números viven en CSS (gallery.css: --gallery-*); aquí solo sirven hasta que se mide.
+// Geometría aprobada (sistema de diseño): portada de 150px, separación horizontal fija de 46px y tantas portadas enteras como quepan,
+// centradas, en una página de ancho min(1326px, viewport − 48px). Los mismos números viven en CSS (gallery.css: --gallery-*); aquí solo sirven hasta que se mide.
 const TILE_WIDTH = 150;
 const COLUMN_GAP = 46;
 const PAGE_MAX_WIDTH = 1326;
@@ -101,7 +101,7 @@ export function readColumnsFromTemplate(gridTemplateColumns: string | null | und
   const tracks = gridTemplateColumns.trim().split(/\s+/).filter((t) => /^[0-9.]+px$/.test(t) || /^minmax\(/.test(t) || /^[0-9.]+fr$/.test(t));
   return tracks.length > 0 ? tracks.length : null;
 }
-// Estimación de columnas por ancho útil cuando el grid aún no resolvió (la misma regla que --gallery-grid-track-width, solo como fallback declarado):
+// Estimación de columnas por ancho útil cuando el grid aún no resolvió (la misma regla que el auto-fill del grid sobre --gallery-page-width, solo como fallback declarado):
 // columnas = (ancho de página + 46) / 196, hacia abajo; nunca menos de una.
 export function estimateColumnsForViewportWidth(width: number): number {
   const page = Math.min(PAGE_MAX_WIDTH, width - PAGE_MARGIN);

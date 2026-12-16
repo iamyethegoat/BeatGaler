@@ -1,17 +1,17 @@
 /* T08 / V05 — Virtual rows of the catalog Gallery, in the approved geometry: covers of 150px, a fixed 46px between them,
-   and a page that is always a whole number of covers wide, centred. The numbers live once, in the grid variables of
-   gallery.css (--gallery-*); this file only lays the rows out with them. */
+   and as many whole covers as fit on the page, centred. The numbers live once, in the grid variables of gallery.css
+   (--gallery-*); this file only lays the rows out with them. */
 .bg-product-gallery[data-catalog-mode="postgres"] [data-library-scroll] { overflow-anchor: none; }
 /* The track is the page's column and, itself, the grid whose resolved columns the virtualizer reads (useCatalogVirtualRows:
-   never a second list of breakpoints in JS). Rows are absolute and repeat the same tracks. */
+   never a second list of breakpoints in JS). Rows are absolute and repeat the same tracks, centred the same way. */
 .bg-catalog-track {
-  position: relative; width: var(--gallery-grid-track-width); margin: 0 auto; overflow-anchor: none;
-  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); justify-content: space-between;
+  position: relative; width: var(--gallery-page-width); margin: 0 auto; overflow-anchor: none;
+  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); justify-content: center;
   column-gap: var(--gallery-grid-column-gap); row-gap: var(--gallery-grid-row-gap);
 }
 .bg-catalog-row {
   position: absolute; left: 0; right: 0;
-  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); justify-content: space-between;
+  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); justify-content: center;
   column-gap: var(--gallery-grid-column-gap);
 }
 /* Edge placeholder: the row that is still loading; it only shows something (Retry) when loading it failed. */
@@ -22,7 +22,7 @@
 .bg-catalog-status > p { margin: 0; }
 .bg-catalog-status > .bg-btn { margin-top: 20px; }
 /* Notices about the position (library changed, old link), above the track. */
-.bg-catalog-track-notice { width: var(--gallery-grid-track-width); margin: 0 auto; padding: 0 0 12px; text-align: center; font-size: 12px; color: var(--bg-text-3); }
+.bg-catalog-track-notice { width: var(--gallery-page-width); margin: 0 auto; padding: 0 0 12px; text-align: center; font-size: 12px; color: var(--bg-text-3); }
 
 /* T16/V08: el host del track ocupa el lugar de `.lab-gallery-grid` dentro de `.lab-gallery-main` (mismo ancho útil y centrado). */
 .bg-product-gallery[data-catalog-mode="postgres"] .bg-catalog-grid-host { width: 100%; }

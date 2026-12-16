@@ -64,7 +64,7 @@ export function GalleryHeader({ children }: { children: ReactNode }) {
   }, []);
   return <div ref={chromeRef} className="bg-gallery-chrome">
     <div className="bgs-veil" aria-hidden="true" />
-    <header className="bgs-header">{children}</header>
+    <header className="bgs-header"><div className="bgs-header-row">{children}</div></header>
   </div>;
 }
 

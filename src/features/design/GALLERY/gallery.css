@@ -1,24 +1,26 @@
 /* Gallery grid. The page shell (header, tag row, veil, selection dock and the scroller's
    own box) lives in src/features/library/shell/shell.css. */
-.lab-gallery-page { min-height:100svh; padding-bottom:144px; }
+.lab-gallery-page { min-height:100vh; min-height:100svh; padding-bottom:144px; }
 
 .lab-gallery-page .lab-gallery-main { max-width:1370px; margin:0 auto; padding:34px clamp(16px,3vw,42px) 60px; }
 .lab-gallery-page .lab-gallery-grid {
-  display:grid; width:var(--gallery-grid-track-width); margin:0 auto;
+  display:grid; width:var(--gallery-page-width); margin:0 auto;
   grid-template-columns:repeat(auto-fill,var(--gallery-tile-width));
   gap:var(--gallery-grid-row-gap) var(--gallery-grid-column-gap);
-  justify-content:space-between;
+  justify-content:center;
 }
 .lab-gallery-item { position:relative; min-width:0; }
 
-/* The grid's geometry, once (approved design): covers of 150px with a fixed 46px between them. The page is always a
-   whole number of covers wide — min(1326px, viewport - 48px) rounded down to whole columns — and centred, so a cover
-   that no longer fits goes to the row below and the space between covers never changes. Same width as the header's. */
+/* The grid's geometry, once (approved design): covers of 150px with a fixed 46px between them, on a page
+   min(1326px, viewport - 48px) wide and centred. The grid puts as many whole covers as fit on the page (auto-fill) and
+   centres them, so a cover that no longer fits goes to the row below and the space between covers never changes. The
+   header uses the same page and the same columns (shell.css). The browser's grid does the rounding to whole covers:
+   CSS round() is not in every browser (Chrome before 125), and without it the page lost its width and went left. */
 .lab-gallery-page {
   position:relative;
   --gallery-tile-width:150px;
   --gallery-grid-column-gap:46px;
   --gallery-grid-row-gap:16px;
-  --gallery-grid-track-width:max(var(--gallery-tile-width), calc(round(down, min(1326px, 100vw - 48px) + 46px, 196px) - 46px));
+  --gallery-page-width:max(var(--gallery-tile-width), min(1326px, 100vw - 48px));
 }
 

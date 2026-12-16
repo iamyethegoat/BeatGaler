@@ -13,7 +13,7 @@ try {
   await realClick(() => { const e = document.querySelector('button[aria-label="Profile"]'); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; }); await sleep(900);
   await realClick(finderText, 'Settings'); await sleep(5000); await shot('acct-open');
   const tabs = {};
-  for (const [tab, probe] of [['Account', /BEATGALER ACCOUNT|Account/], ['Plan', /Plan|plan/], ['Preferences', /Incomplete file warnings/]]) {
+  for (const [tab, probe] of [['Account', /BEATGALER ACCOUNT|Account/], ['Plan', /Plan|plan/], ['Preferences', /Appearance|Custom cursor/]]) {
     await realClick((t) => ({ x: 42, y: ({ Account: 92, Plan: 135, Preferences: 179 })[t] || 92 }), tab); await sleep(2500); await shot(`acct-${tab.toLowerCase()}`);
     tabs[tab] = await ex((src) => ({ rendered: new RegExp(src).test(document.body.innerText) && /Settings/.test(document.body.innerText), crashed: /Something went wrong|Unexpected Application Error/i.test(document.body.innerText), text: document.body.innerText.replace(/\s+/g, ' ').slice(120, 360) }), probe.source);
   }

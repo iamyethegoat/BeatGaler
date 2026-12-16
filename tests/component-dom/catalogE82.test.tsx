@@ -27,9 +27,10 @@ describe("E82 descarga de MP3 con metadatos", () => {
   });
   it("downloadBeatFiles etiqueta solo el MP3 (MASTER), no WAV ni PROJECT", async () => {
     const saved: Record<string, Uint8Array> = {};
+    const reads: Promise<void>[] = [];
     const dl = async () => ({ blob: new Blob([new Uint8Array([9, 9, 9])]) });
-    await downloadBeatFiles({ files: [file("MASTER"), file("WAV", { filename: "a.wav" })], kind: "ALL", beatName: "b", download: dl, save: (b, n) => { void bytes(b).then((u) => { saved[n] = u; }); }, mp3Tags: { metadata: { name: "B", rating: 3 } } });
-    await new Promise((r) => setTimeout(r, 10));
+    await downloadBeatFiles({ files: [file("MASTER"), file("WAV", { filename: "a.wav" })], kind: "ALL", beatName: "b", download: dl, save: (b, n) => { reads.push(bytes(b).then((u) => { saved[n] = u; })); }, mp3Tags: { metadata: { name: "B", rating: 3 } } });
+    await Promise.all(reads);
     expect(text(saved["beat.mp3"]).startsWith("ID3")).toBe(true); expect(Array.from(saved["a.wav"])).toEqual([9, 9, 9]);
   });
 });
