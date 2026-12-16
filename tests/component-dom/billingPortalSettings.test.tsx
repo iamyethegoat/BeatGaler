@@ -28,7 +28,7 @@ const plan = {
   access: { commercialPlanId: "paid_entry", commercialAccessPlanId: "paid_entry", commercialAccessState: "paid",
     billing: { paidThrough: null, graceUntil: null, cancelAtPeriodEnd: false, nextPlanId: null, nextPlanEffectiveAt: null } },
 };
-const props = { currentFolder: null, showIncompleteWarnings: true, onIncompleteWarningsChanged: () => {}, customCursorEnabled: true,
+const props = { currentFolder: null, customCursorEnabled: true,
   onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
   onDisconnectTelegram: async () => {}, onClose: () => {}, onFolderChanged: () => {} };
 

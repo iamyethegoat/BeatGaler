@@ -9,7 +9,7 @@ const markerKey = "beatgaler:web-session-present:v1";
 const csrfKey = "beatgaler:web-csrf:v1";
 const codes = ["rcv_00112233445566778899", "rcv_aabbccddeeff00112233", "rcv_99887766554433221100"];
 const props = {
-  currentFolder: null, showIncompleteWarnings: true, onIncompleteWarningsChanged() {},
+  currentFolder: null,
   customCursorEnabled: true, onCustomCursorChanged() {}, telegramConnected: false,
   networkOnline: true, telegramUsername: null, async onDisconnectTelegram() {},
   onClose() {}, onFolderChanged() {},

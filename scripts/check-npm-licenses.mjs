@@ -41,6 +41,14 @@ const metadataOverrides = new Map([
   }]
 ]);
 
+// Excepciones por paquete aceptadas por el propietario (2026-12-16). Solo valen
+// con el nombre y la cadena de licencia exactos; no amplian el conjunto global.
+const acceptedLicenses = new Map([
+  ["@breezystack/lamejs", { license: "LGPL-3.0", evidence: "owner accepted 2026-12-16: separate chunk, unmodified" }],
+  ["mediabunny", { license: "MPL-2.0", evidence: "owner accepted 2026-12-16: unmodified" }],
+  ["jsonify", { license: "Public Domain", evidence: "owner accepted 2026-12-16: declares Public Domain" }]
+]);
+
 // SPDX expressions: OR is satisfied by any allowed branch, AND needs every branch allowed.
 function expressionAllowed(expression) {
   const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
@@ -84,7 +92,9 @@ for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
     metadataOverride: override?.evidence ?? null
   };
   packages.push(entry);
-  if (!license || !(allowed.has(license) || expressionAllowed(license))) failures.push(entry);
+  const accepted = acceptedLicenses.get(name);
+  if (accepted?.license === license) entry.metadataOverride = accepted.evidence;
+  else if (!license || !(allowed.has(license) || expressionAllowed(license))) failures.push(entry);
 }
 
 fs.mkdirSync(path.dirname(reportPath), { recursive: true });

@@ -18,8 +18,6 @@ import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
   currentFolder: string | null;
-  showIncompleteWarnings: boolean;
-  onIncompleteWarningsChanged: (enabled: boolean) => void;
   customCursorEnabled: boolean;
   onCustomCursorChanged: (enabled: boolean) => void;
   telegramConnected: boolean;
@@ -59,7 +57,7 @@ function deletedWhen(trashedAt: number): string {
 }
 
 export default function SettingsPanel(props: Props) {
-  const { showIncompleteWarnings, onIncompleteWarningsChanged, customCursorEnabled, onCustomCursorChanged, onDisconnectTelegram, onClose, onBeatRestored, plans } = props;
+  const { customCursorEnabled, onCustomCursorChanged, onDisconnectTelegram, onClose, onBeatRestored, plans } = props;
   const plansEntry = props.plansEntry ?? SETTINGS_PLANS_ENTRY;
   const [active, setActive] = useState<Section>(props.plansEntry ? "plan" : "account");
   const [theme, setTheme] = useAppTheme();
@@ -83,12 +81,6 @@ export default function SettingsPanel(props: Props) {
     return () => { mounted = false; };
   }, []);
 
-  const toggleIncomplete = async () => {
-    if (preferenceBusy) return;
-    const next = !showIncompleteWarnings; setPreferenceBusy(true);
-    try { await platform.preferences.setIncompleteWarnings(next); onIncompleteWarningsChanged(next); }
-    finally { setPreferenceBusy(false); }
-  };
   const toggleCursor = async () => {
     if (preferenceBusy) return;
     const next = !customCursorEnabled; setPreferenceBusy(true);
@@ -191,8 +183,6 @@ export default function SettingsPanel(props: Props) {
             {active === "preferences" && <Pane title="Preferences">
               <List>
                 <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
-                <Row hover={false} title="Incomplete file warnings"
-                  end={<Switch label="Incomplete file warnings" checked={showIncompleteWarnings} onChange={() => void toggleIncomplete()} />} />
                 {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
                   end={<Switch label="Custom cursor" checked={customCursorEnabled} onChange={() => void toggleCursor()} />} />}
                 {props.localCaches && <Row hover={false} title="Cache"

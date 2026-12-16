@@ -50,9 +50,6 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const scope = useCatalogGalleryScope({ services, accountId, context });
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tagPeek = useBeatTagPeek();
-  // Preferencia «Incomplete file warnings» (se guarda en este dispositivo; por defecto activada, como en la Gallery anterior). Antes el panel la mostraba fija en OFF.
-  const [incompleteWarnings, setIncompleteWarnings] = useState(true);
-  useEffect(() => { void platform.preferences.load().then((p) => setIncompleteWarnings(p.incomplete_warnings_enabled ?? true)).catch(() => {}); }, []);
   const trashSource = useMemo(() => createCatalogTrashSource({ api: services.api, mutations: services.mutations }), [services]);
   // Una sola tabla de acciones de identidad fija (useCatalogGalleryScope): tarjetas, cabecera, barra de selección, Drawer y Playbar la toman de ahí.
   const { snapshot, interaction, playback, audio, currentBeat, notice, actions } = scope;
@@ -141,7 +138,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           mutationAllowed={scope.connectionState === "online"} maxNameChars={BEAT_NAME_MAX} onWebSave={scope.editor.saveWebDrawer} onReleaseAudio={() => {}} />
       )}
       {scope.settings.entry && (
-        <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} showIncompleteWarnings={incompleteWarnings} onIncompleteWarningsChanged={setIncompleteWarnings} customCursorEnabled onCustomCursorChanged={() => {}}
+        <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored} />
       )}
