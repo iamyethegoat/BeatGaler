@@ -4,7 +4,7 @@
 // beforeCommit hook, the closed admission of vault creation and the FOR SHARE admission of a session. No database.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { admitBegin, admitSession, createSealedCommand, lockAssignment } = require('../identity-admission');
+const { admitBegin, admitSession, createSealedCommand } = require('../identity-admission');
 const { stableUserId } = require('../signup-activation-coordinator');
 const { createIdentityVaults } = require('../identity-vaults');
 
@@ -206,11 +206,4 @@ test('admitSession waits with FOR SHARE and then reads the session in a fresh st
   const gone = scripted([[/FOR SHARE/, () => ({ rowCount: 1 })]]);
   await assert.rejects(admitSession(gone.tx.query, { userId: 'u1', sessionHash: HASH }), { code: 'SESSION_INVALID' });
   await assert.rejects(admitSession(gone.tx.query, { userId: 'u1', sessionHash: 'x' }), { code: 'SESSION_INVALID' });
-});
-
-test('the assignment takes the two-integer key (3,0)', async () => {
-  const db = scripted([]);
-  await lockAssignment(db.tx);
-  assert.deepEqual(db.log.map(entry => entry.values), [[3, 0]]);
-  assert.ok(db.log.every(entry => /pg_advisory_xact_lock\(\$1::integer, \$2::integer\)/.test(entry.sql)));
 });

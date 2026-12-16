@@ -18,7 +18,6 @@ const cases = [
   ['purge', () => require('../catalog/purge').buildCatalogPurge, base],
   ['prefixPacks', () => require('../catalog/prefix-packs').buildPrefixPacks, base],
   ['direct', () => require('../catalog/direct').buildCatalogDirect, { ...base, operations: { markDispatched() {}, putReceipt() {}, bindSenderInTx() {} }, resolveProjectAccess: async () => ({}), sessionSource: async () => ({}), bindBuilder: () => ({}) }],
-  ['transport', () => require('../catalog/native-transport-provisioning').buildNativeTransportProvisioner, { pool, assignmentStore: { withMembershipLock: async () => {} }, transport: { ensureCatalogBotMembership() {} } }],
 ];
 
 for (const [name, load, options] of cases) {
@@ -35,7 +34,7 @@ for (const [name, load, options] of cases) {
 }
 
 test('los singletons configureX/currentX ya no se exportan', () => {
-  for (const mod of ['queries', 'commands', 'operations', 'playback', 'media', 'purge', 'prefix-packs', 'direct', 'drawers', 'native-transport-provisioning']) {
+  for (const mod of ['queries', 'commands', 'operations', 'playback', 'media', 'purge', 'prefix-packs', 'direct', 'drawers', 'shared-media']) {
     const exported = Object.keys(require(`../catalog/${mod}`));
     assert.deepEqual(exported.filter((k) => /^(configure|current)[A-Z]/.test(k)), [], mod);
   }

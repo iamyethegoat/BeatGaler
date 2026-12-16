@@ -15,8 +15,6 @@ const serverEnv = {
 const directEnv = {
   transportBotsFile: () => process.env.TRANSPORT_BOTS_FILE,
   transportPoolState: () => process.env.TRANSPORT_POOL_STATE,
-  mastersFile: () => process.env.MASTERS_FILE,
-  vaultRegistryFile: () => process.env.VAULT_REGISTRY_FILE,
   heartbeatIntervalMs: () => process.env.DIRECT_HEARTBEAT_INTERVAL_MS,
   heartbeatTimeoutMs: () => process.env.DIRECT_HEARTBEAT_TIMEOUT_MS,
   managedTokenFetchRetryAttempts: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_ATTEMPTS,
@@ -25,7 +23,6 @@ const directEnv = {
   managedTokenFetchTimeoutMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_TIMEOUT_MS,
   diagnosticsDir: () => process.env.DIRECT_DIAGNOSTICS_DIR,
   transportEnabled: () => process.env.BEATGALER_DIRECT_TRANSPORT,
-  poolStateRenameAttempts: () => process.env.POOL_STATE_RENAME_ATTEMPTS,
   credentialByName: (name) => process.env[name],
 };
 
@@ -33,9 +30,6 @@ const telegramEnv = {
   apiId: () => process.env.TELEGRAM_API_ID,
   apiHash: () => process.env.TELEGRAM_API_HASH,
   beatGalerMasterSession: () => process.env.BEATGALER_MASTER_SESSION,
-  masterSession: () => process.env.MASTER_SESSION,
-  masterSessionFile: () => process.env.MASTER_SESSION_FILE,
-  masterDialogLimit: () => process.env.MASTER_DIALOG_LIMIT,
 };
 
 // Las fábricas reciben `env` explícito del compositor; sin él, error claro.

@@ -107,6 +107,18 @@ function createMasterPort({ client, masterId = 'Master01', botIdentity = poolBot
   return Object.freeze({ client, masterId, resolveChannel, resolveBot, rememberChannel: (chatId, entity) => { channels.set(String(chatId), entity); } });
 }
 
+/**
+ * Sesión MASTER acotada (master-storage.js: una conexión, sin reconexión ni espera automática por FLOOD_WAIT) → { port, close() }. La usan
+ * la CLI de operador y cada pasada del monitor de membresía del Cloud.
+ */
+async function openMasterSession({ masterId = 'Master01' } = {}) {
+  const { makeMasterClient, connectBoundedMasterClient, closeMasterClient } = require('./master-storage');
+  const { MASTER_TIMEOUTS } = require('./master-storage-transport');
+  const master = makeMasterClient(true);
+  try { await connectBoundedMasterClient(master); } catch (error) { await closeMasterClient(master, MASTER_TIMEOUTS, true, null); throw error; }
+  return { port: createMasterPort({ client: master.client, masterId }), close: () => closeMasterClient(master, MASTER_TIMEOUTS, false, true) };
+}
+
 function failure(error) {
   const c = classifyError(error);
   return { code: (error && error.code && typeof error.code === 'string' ? error.code : null) || c.code, floodMs: /^FLOOD_WAIT_/.test(c.code) ? c.retryAfterMs : 0 };
@@ -370,7 +382,8 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
   }
 
   // Registro de admins del canal (Telegram lo guarda ~48 h): borrados, ediciones y salidas hechos por bots, con los usuarios cuyo arriendo
-  // tenía ese bot en ese momento. Banear es decisión del operador. Repetirlo no duplica eventos (se reconocen por su id de Telegram).
+  // tenía ese bot en ese momento. Un arriendo liberado o traspasado sigue contando hasta expires_at: la clave temporal vinculada no se puede
+  // revocar y vive hasta entonces. Banear es decisión del operador. Repetirlo no duplica eventos (se reconocen por su id de Telegram).
   async function readAdminLog({ drawerId, dryRun = false } = {}) {
     checkDrawerId(drawerId);
     const m = needMaster();
@@ -397,7 +410,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
     }
     for (const ev of events) {
       ev.suspects = (await pool.query(`SELECT DISTINCT user_id FROM direct_session_leases WHERE bot_id = $1 AND created_at <= $2::timestamptz
-        AND coalesce(released_at, expires_at) >= $2::timestamptz ORDER BY user_id LIMIT 20`, [ev.botId, ev.at])).rows.map((r) => r.user_id);
+        AND expires_at >= $2::timestamptz ORDER BY user_id LIMIT 20`, [ev.botId, ev.at])).rows.map((r) => r.user_id);
     }
     let recorded = 0;
     if (!dryRun) {
@@ -440,4 +453,4 @@ function startMembershipMonitor({ operator, intervalMs = 600_000, log = () => {}
   };
 }
 
-module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, drawerAdminRights, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };
+module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, drawerAdminRights, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };

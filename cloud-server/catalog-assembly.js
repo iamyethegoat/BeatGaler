@@ -9,12 +9,17 @@ const catalogPurge = require('./catalog/purge');
 const { createFileDeletionJournal } = require('./catalog-deletion-journal');
 const catalogGateway = require('./catalog-gateway-runtime');
 const { getCatalogTelegramTransport } = require('./catalog-telegram-transport');
+const { writeDrawerFor, recordStored } = require('./catalog/drawers');
 
-function configureCatalogServices(config, catalogConfig) {
+// Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
+const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
+
+// fileKeys: claves de archivo envueltas con el anillo del servidor; null en el worker (sin anillo: crear operaciones → 503).
+function configureCatalogServices(config, catalogConfig, fileKeys) {
   const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig } : null);
   const commands = catalogCommands.buildCatalogCommands(config);
   // T09: la cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
-  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, resolveAccess: accessRuntime.catalogAccess } : null);
+  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys } : null);
   return { queries, commands, operations };
 }
 
@@ -27,13 +32,24 @@ function configurePurge(config, gateway, journalDir) {
   } : null);
 }
 
-async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured }) {
-  const { pool, externalWaitPool, config: catalogConfig } = ctx;
+// Monitor de membresía de los cajones: una pasada cada 10 min, cada una con su propia sesión MASTER acotada (abre, revisa, cierra).
+function membershipMonitorOperator({ pool, log }) {
+  const { createDrawerOperator, openMasterSession } = require('./drawer-operator');
+  return Object.freeze({
+    async monitorOnce() {
+      const session = await openMasterSession({ masterId: 'Master01' });
+      try { return await createDrawerOperator({ pool, master: session.port, log }).monitorOnce(); } finally { await session.close(); }
+    },
+  });
+}
+
+// keyring: el anillo de claves del servidor (server.js lo resuelve una vez con resolveSecretEnvelopeKeyring). Obligatorio con la autoridad.
+async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null }) {
+  const { pool, config: catalogConfig } = ctx;
   const { directEnabled: directFlag, journalDir, reusedBotRiskAccepted, directPrewarmBots: maxBots } = catalogConfig;
   const catalogPlayback = require('./catalog/playback');
   const catalogMedia = require('./catalog/media');
   const catalogDirect = require('./catalog/direct');
-  const catalogNativeTransport = require('./catalog/native-transport-provisioning');
   const catalogPrefixPacks = require('./catalog/prefix-packs');
   const catalogPublisherPresets = require('./catalog/publisher-presets');
   const catalogPublishPermits = require('./catalog/publish-permits');
@@ -42,7 +58,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured })
   const authority = cutover.authority === 'postgres' && pool
     ? createCatalogAuthority({ pool, catalogConfig, controlPlaneAuthority: cutover.authority }) : null;
   const config = authority ? { pool, authority } : null;
-  const { queries, commands, operations } = configureCatalogServices(config, catalogConfig);
+  const fileKeys = authority ? require('./catalog/file-keys').createFileKeys({ keyring }) : null;
+  const { queries, commands, operations } = configureCatalogServices(config, catalogConfig, fileKeys);
 
   // Owner-authorized reduced-fencing rollout: distinct from a G2 PASS.
   if (reusedBotRiskAccepted) {
@@ -62,43 +79,47 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured })
   onGatewayConfigured(gatewayRuntime);
   const mediaGateway = gatewayRuntime ? gatewayRuntime.gateway : null;
   const playback = catalogPlayback.buildCatalogPlayback(config);
-  const media = catalogMedia.buildCatalogMedia(config);
+  const media = catalogMedia.buildCatalogMedia(config && { ...config, fileKeys });
   const purge = configurePurge(config, mediaGateway, journalDir);
 
   // Direct B (E70): apagado por defecto. En producción exige el dictamen G2 o riesgo aceptado.
   if (directFlag && catalogConfig.production && !catalogConfig.g2Approved && !reusedBotRiskAccepted) {
     throw new Error('STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.');
   }
+  // Ola 2: los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
+  const drawers = directFlag && authority ? require('./catalog/drawers').createDrawers({ pool, log: console.warn }) : null;
   // E75: el gateway solo comprueba el mensaje publicado por el navegador.
   const prefixPacks = catalogPrefixPacks.buildPrefixPacks(catalogConfig.prefixPacksEnabled && authority ? {
-    pool, authority, gateway: mediaGateway, directReads: directFlag, log: console.warn,
+    pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
   } : null);
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
   const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null);
-  const direct = catalogDirect.buildCatalogDirect(directFlag && authority && operations ? {
-    pool, authority, operations,
+  const direct = catalogDirect.buildCatalogDirect(drawers && operations ? {
+    pool, authority, operations, drawers,
     resolveProjectAccess: accessRuntime.projectAccess,
-    sessionSource: ({ botId, chatId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, chatId }),
+    sessionSource: ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId }),
     bindBuilder: (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata),
     log: console.warn,
   } : null);
-  // La pertenencia al vault se verifica de forma perezosa con MASTER y el bot.
-  const transportProvisioner = catalogNativeTransport.buildNativeTransportProvisioner(
-    authority?.config.nativeEnabled && directFlag && mediaGateway
-      ? { pool, assignmentStore: require('./direct-vault-assignment').createDirectVaultAssignmentStore(pool, externalWaitPool), transport: getCatalogTelegramTransport(), log: console.warn }
-      : null);
+  // Puertas de acceso compartido: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
+  const doors = require('./catalog/shared-media').buildDoors({ enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys });
+  // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
+  const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
+  const stopMembershipMonitor = drawers
+    ? require('./drawer-operator').startMembershipMonitor({ operator: membershipMonitorOperator({ pool, log: monitorLog }), log: monitorLog })
+    : null;
 
   // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz.
   if (direct && maxBots > 0) {
     const timer = setTimeout(() => { direct.prewarm({ maxBots }).catch(() => {}); }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, transportProvisioner };
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'}`);
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, stopMembershipMonitor };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
-// schema and the live Cloud before calling this; here only the catalog is assembled.
+// schema and the live Cloud before calling this; here only the catalog is assembled. Ola 2: no keyring (fileKeys null).
 async function assembleWorkerCatalog({ ctx, env }) {
   const { pool, config: catalogConfig } = ctx;
   const authority = pool ? createCatalogAuthority({ pool, catalogConfig, controlPlaneAuthority: 'postgres' }) : null;
@@ -110,7 +131,7 @@ async function assembleWorkerCatalog({ ctx, env }) {
   await authority.availability();
   accessRuntime.configure({ pool });
   const config = { pool, authority };
-  const { queries, commands, operations } = configureCatalogServices(config, catalogConfig);
+  const { queries, commands, operations } = configureCatalogServices(config, catalogConfig, null);
   const gatewayRuntime = catalogGateway.gatewayFromEnv({ pool, env, catalogConfig, log: console });
   const mediaGateway = gatewayRuntime ? gatewayRuntime.gateway : null;
   const purge = configurePurge(config, mediaGateway, catalogConfig.journalDir);

@@ -58,6 +58,8 @@ function readCatalogConfig(env = requiredEnv()) {
     production: ['production', 'prod'].includes(trimmed(env.BEATGALER_DEPLOYMENT_ENV || env.NODE_ENV)),
     directEnabled: isTrue(env.BEATGALER_CATALOG_DIRECT_ENABLED),
     prefixPacksEnabled: isTrue(env.BEATGALER_CATALOG_PREFIX_PACKS_ENABLED),
+    // Shared-access doors stay off by default; while off the door routes answer 404.
+    doorsEnabled: isTrue(env.BEATGALER_DOORS_ENABLED),
     journalDir: String(env.BEATGALER_CATALOG_JOURNAL_DIR || '').trim(),
     directPrewarmBots: prewarm === undefined || prewarm === '' ? 3 : Number(prewarm),
     // The worker toggle historically folds case without trimming.

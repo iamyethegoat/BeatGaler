@@ -5,16 +5,14 @@
 // - `admitBegin`: the closed admission that creating a vault requires (account, signup or provider), inside the caller's
 //   transaction (identity-vaults.create).
 // - `admitSession`: `U FOR SHARE` and a fresh read of the actor session (Direct, checkout and portal; wired in PD/P10).
-// - `lockAssignment`: the two-integer advisory key `(3,0)` of §3.2 (direct-vault-assignment.js). The capacity key `(2,0)`
-//   left with the MASTER group per account (Ola 2): creating a vault no longer counts anything.
+// Ola 2: the advisory keys of the private group per account left with it (capacity `(2,0)` and bot assignment `(3,0)`):
+// creating a vault no longer counts anything and no bot is assigned per vault.
 
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
 const { stableUserId } = require('./identity-primitives');
 const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-account-auth');
 
-const ASSIGNMENT_LOCK = Object.freeze([3, 0]);
-const TWO_KEY_LOCK = 'SELECT pg_advisory_xact_lock($1::integer, $2::integer)';
 // How long an admission renews the reservation of an installation or the concession of a signup.
 const LEASE_MS = 120_000;
 const HASH = /^[0-9a-f]{64}$/;
@@ -23,10 +21,6 @@ const PROVIDER_PROVISIONAL = /^oauth:(?:google|x):[0-9a-f]{64}$/;
 // What creating a vault may answer about its admission. Everything else stays SESSION_AUTHORITY_UNAVAILABLE.
 const ADMISSION_ERRORS = Object.freeze(['IDENTITY_INPUT_INVALID', 'IDENTITY_PROOF_INVALID', 'SESSION_INVALID',
   'SIGNUP_CONCESSION_LOST', 'OAUTH_INSTALLATION_INVALID', 'OAUTH_EPOCH_INVALID', 'OAUTH_EPOCH_UNAVAILABLE']);
-
-function lockAssignment(client) {
-  return client.query(TWO_KEY_LOCK, [...ASSIGNMENT_LOCK]);
-}
 
 // The witness takes U NO KEY UPDATE (the writer's lock) in a fresh transaction. Evidence of this attempt confirms the whole
 // transaction even if another command moved the seal since; without evidence, only this command's seal does (§2 rule 2).
@@ -177,4 +171,4 @@ async function admitSession(query, { userId, sessionHash }) {
   return { userId, sessionHash, email: rows[0].email ?? null };
 }
 
-module.exports = { ADMISSION_ERRORS, ASSIGNMENT_LOCK, admitBegin, admitSession, createSealedCommand, lockAssignment };
+module.exports = { ADMISSION_ERRORS, admitBegin, admitSession, createSealedCommand };

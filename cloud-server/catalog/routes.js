@@ -13,6 +13,9 @@
 //    Direct B: send-ticket → envío del navegador → direct-receipt; GET /operations/:id/attempts muestra los intentos. Todos los cuerpos son JSON.
 //  - GET/PUT /catalog/v1/publisher/presets         presets de metadatos del Publisher (P-4b): documento por biblioteca con versión → 200 | 400 | 409 | 428
 //  - GET/POST /catalog/v1/publisher/permits         permisos de publicación (P-6/P-7): qué se publicó, uso y límites; conceder un lote → 200 | 400 | 409 | 428
+//  - Puertas (Ola 2, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND): POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?},
+//    POST /doors, POST /doors/:doorId/members, POST /doors/:doorId/members/:memberUserId/revoke, POST /doors/:doorId/revoke. Las órdenes del
+//    dueño llevan Idempotency-Key y era/época; las que cambian una puerta existente, su versión en If-Match (sin ella → 428).
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
 // Cualquier entrada con cerco legacy (410 LEGACY_CLIENT_UNSUPPORTED) no pasa por aquí: estas rutas son solo nativas.
 
@@ -51,7 +54,14 @@ function eraHeaders(req) {
 }
 const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, transportProvisioner = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, authenticate, getActor, log = () => {} } = {}) {
+// If-Match de una puerta: su versión, con o sin comillas (también W/"…"). Sin cabecera → undefined y el almacén responde 428.
+function ifMatchVersion(req) {
+  const raw = req.get('if-match');
+  if (raw === undefined) return undefined;
+  return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
+}
+
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -88,7 +98,8 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     const r = await authority.provisionLibrary({ userId });
-    if (transportProvisioner) await transportProvisioner.ensureForUser({ userId });
+    // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503.
+    if (drawers) await drawers.assertReady();
     return { status: r.created ? 201 : 200, body: { created: r.created, context: r.context && withCapabilities(r.context) } };
   }));
   router.get(`${CATALOG_PREFIX}/beats`, handle(async (req, _res, userId) => ({ body: await queries.listBeats({ userId, query: req.query }) })));
@@ -143,9 +154,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       }
       if (['IMPORT', 'REPLACE'].includes(b.kind)) {
         if (!operations) return { status: 501, body: { error: 'transfer operations are not mounted', code: 'NOT_IMPLEMENTED' } };
-        const headers = writeHeaders(req);
-        if (transportProvisioner) await transportProvisioner.ensureForUser({ userId });
-        const r = await operations.createOperation({ userId, ...headers, intent: b });
+        const r = await operations.createOperation({ userId, ...writeHeaders(req), intent: b });
         return { status: r.created ? 201 : 200, body: r };
       }
       if (!['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE', 'TAG_RENAME'].includes(b.kind)) return { status: 400, body: { error: `unknown operation kind ${String(b.kind)}`, code: 'INPUT_INVALID', detail: { reason: 'OPERATION_KIND' } } };
@@ -175,7 +184,8 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       // Direct B (E70) — plano de datos navegador↔Telegram. La sesión no entrega credenciales permanentes; el ticket fija random_id y despacho ANTES
       // del efecto; el recibo del navegador es un candidato que verifica el worker (PROVIDER). E77: único transporte de archivos (PROJECT incluido); el Cloud no recibe bytes.
       router.get(`${CATALOG_PREFIX}/operations/:id/attempts`, handle(async (req, _res, userId) => ({ body: await direct.listAttempts({ userId, operationId: req.params.id }) })));
-      router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/send-ticket`, handle(async (req, _res, userId) => ({ status: 201, body: await direct.issueSendTicket({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey }) })));
+      // El ticket ata el envío al bot del arriendo de esta sesión web (C7.8): sessionId en el cuerpo, la sesión web la pone el servidor.
+      router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/send-ticket`, handle(async (req, _res, userId, actor) => ({ status: 201, body: await direct.issueSendTicket({ userId, webSessionHash: actor.sessionHash, sessionId: body(req).sessionId ?? null, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey }) })));
       router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/send-report`, handle(async (req, _res, userId) => { const b = body(req); return { body: await direct.reportSend({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, attempt: b.attempt, outcome: b.outcome, code: b.code ?? null, retryAfterMs: b.retryAfterMs ?? null }) }; }));
       router.put(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/direct-receipt`, handle(async (req, _res, userId) => { const b = body(req); return { body: await direct.submitReceipt({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, attempt: b.attempt, receipt: b.receipt }) }; }));
     }
@@ -185,7 +195,11 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   if (prefixPacks) {
     // E75 — MAIN de prefijos: SOLO metadatos y autorización (el navegador construye y sube el documento por Direct B; el Cloud no ve sus bytes).
     router.get(`${CATALOG_PREFIX}/prefix-packs/manifest`, handle(async (_req, _res, userId) => ({ body: await prefixPacks.manifest({ userId }) })));
-    router.post(`${CATALOG_PREFIX}/prefix-packs/main`, handle(async (req, _res, userId) => { const b = body(req); return { status: 201, body: await prefixPacks.beginMain({ userId, ...eraHeaders(req), packId: b.packId, baseVersion: b.baseVersion, sizeBytes: b.sizeBytes, sha256: b.sha256, entries: b.entries }) }; }));
+    router.post(`${CATALOG_PREFIX}/prefix-packs/main`, handle(async (req, _res, userId, actor) => {
+      const b = body(req);
+      return { status: 201, body: await prefixPacks.beginMain({ userId, webSessionHash: actor.sessionHash, sessionId: b.sessionId ?? null, ...eraHeaders(req), packId: b.packId, baseVersion: b.baseVersion,
+        plainSize: b.plainSize, sizeBytes: b.sizeBytes, sha256: b.sha256, keyId: b.keyId, key: b.key, entries: b.entries }) };
+    }));
     router.post(`${CATALOG_PREFIX}/prefix-packs/main/:packId/publish`, handle(async (req, _res, userId) => ({ body: await prefixPacks.publishMain({ userId, ...eraHeaders(req), packId: req.params.packId, receipt: body(req).receipt }) })));
     router.post(`${CATALOG_PREFIX}/prefix-packs/main/:packId/cancel`, handle(async (req, _res, userId) => ({ body: await prefixPacks.cancelMain({ userId, ...eraHeaders(req), packId: req.params.packId, code: body(req).code ?? null }) })));
   }
@@ -200,13 +214,13 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     router.post(`${CATALOG_PREFIX}/publisher/permits`, handle(async (req, _res, userId) => ({ body: await publishPermits.grant({ userId, ...eraHeaders(req), beatIds: body(req).beatIds }) })));
   }
   if (direct) {
-    router.post(`${CATALOG_PREFIX}/direct/session`, handle(async (req, _res, userId) => {
-      if (transportProvisioner) await transportProvisioner.ensureForUser({ userId });
+    // Una ruta, tres cuerpos: {} reserva un arriendo; {sessionId} lo renueva (o lo traspasa); {sessionId, tempAuthMetadata} lo vincula.
+    router.post(`${CATALOG_PREFIX}/direct/session`, handle(async (req, _res, userId, actor) => {
       const b = body(req);
-      return { body: await direct.startSession({ userId, tempAuthMetadata: b.tempAuthMetadata ?? null }) };
+      return { body: await direct.startSession({ userId, webSessionHash: actor.sessionHash, sessionId: b.sessionId ?? null, tempAuthMetadata: b.tempAuthMetadata ?? null }) };
     }));
-    // La clave temporal no se puede revocar en el servidor: caduca sola (≤15 min). Parar solo reconoce el cierre; no hay estado durable.
-    router.post(`${CATALOG_PREFIX}/direct/session/stop`, handle(async () => ({ body: { ok: true } })));
+    // Libera el arriendo. La clave temporal no se puede revocar en el servidor: caduca sola (≤15 min).
+    router.post(`${CATALOG_PREFIX}/direct/session/stop`, handle(async (req, _res, userId, actor) => ({ body: await direct.stopSession({ userId, webSessionHash: actor.sessionHash, sessionId: body(req).sessionId ?? null }) })));
   }
   if (playback) {
     // T14 — rondas Shuffle persistidas (r4 §5) y vecinos de orden (I2). El cliente nunca recibe la permutación ni los IDs del conjunto.
@@ -227,6 +241,24 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     router.post(`${CATALOG_PREFIX}/files/:fileId/access`, handle(async (req, _res, userId) => ({ status: 201, body: await media.issueAccess({ userId, fileId: req.params.fileId, epoch: req.get('x-catalog-epoch') || null }) })));
     router.post(`${CATALOG_PREFIX}/files/:fileId/parts/:partIndex/bytes`, handle(async (req, _res, userId) => { const b = body(req); return { body: await media.confirmBytes({ userId, fileId: req.params.fileId, partIndex: /^[0-9]{1,6}$/.test(req.params.partIndex) ? Number(req.params.partIndex) : -1, sha256: b.sha256, size: b.size }) }; }));
   }
+  // Puertas (Ola 2): registradas siempre; con la bandera apagada (doors = null) responden 404 como un recurso que no existe.
+  const withDoors = (fn) => handle(async (req, res, userId, actor) => {
+    if (!doors) throw notFound('route');
+    return fn(req, res, userId, actor);
+  });
+  router.post(`${CATALOG_PREFIX}/shared/:ownerId/beats/:beatId/files/:slotKey/access`, withDoors(async (req, _res, userId) => ({ status: 201,
+    body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey, doorToken: body(req).doorToken ?? null }) })));
+  router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
+    const b = body(req);
+    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],
+      startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null, tokenHash: b.tokenHash ?? null }) };
+  }));
+  router.post(`${CATALOG_PREFIX}/doors/:doorId/members`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.addMember({ userId, ...writeHeaders(req),
+    doorId: req.params.doorId, memberUserId: body(req).memberUserId, expectedVersion: ifMatchVersion(req) }) })));
+  router.post(`${CATALOG_PREFIX}/doors/:doorId/members/:memberUserId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeMember({ userId, ...writeHeaders(req),
+    doorId: req.params.doorId, memberUserId: req.params.memberUserId, expectedVersion: ifMatchVersion(req) }) })));
+  router.post(`${CATALOG_PREFIX}/doors/:doorId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeDoor({ userId, ...writeHeaders(req),
+    doorId: req.params.doorId, expectedVersion: ifMatchVersion(req) }) })));
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

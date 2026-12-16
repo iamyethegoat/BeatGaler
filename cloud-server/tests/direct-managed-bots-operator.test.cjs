@@ -30,7 +30,7 @@ const ok = (result) => ({ ok: true, status: 200, async json() { return { ok: tru
 
 test('managedBots: expone los primitivos sin tocar el archivo de estado del pool', () => {
   const { managedBots } = harness(() => ok(true));
-  assert.deepEqual(Object.keys(managedBots).sort(), ['inviteAndPromote', 'loadPool', 'managerBotApiCall', 'resolveManagedToken', 'rotateManagedToken']);
+  assert.deepEqual(Object.keys(managedBots).sort(), ['loadPool', 'managerBotApiCall', 'resolveManagedToken', 'rotateManagedToken']);
   assert.deepEqual(managedBots.loadPool().map((b) => b.id), ['Bot01']);
   assert.equal(fs.existsSync(process.env.TRANSPORT_POOL_STATE), false);
 });

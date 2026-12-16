@@ -40,8 +40,6 @@ const listOnly = args.has("--list");
 // Integraciones con sujeto fuera de cloud-server/tests (misma convención: base propia creada por el runner).
 const EXTRA_INTEGRATION = ["../../scripts/catalog-bench/generator.smoke.test.cjs"];
 const NEVER = new Set(["postgres-live.integration.cjs"]);
-// Orden implícito heredado de CI: este archivo necesita el esquema que deja el anterior en la MISMA base.
-const SHARES_DB_WITH = { "direct-persistent-legacy-lazy.postgres.integration.cjs": "direct-vault-assignment.postgres.integration.cjs" };
 const ADMIN_URL_VARS = ["BEATGALER_STEP1_TEST_ADMIN_URL", "BEATGALER_STEP2_TEST_ADMIN_URL", "BILLING_CHECKOUT_TEST_ADMIN_URL",
   "BILLING_LIFECYCLE_TEST_ADMIN_URL", "BILLING_E2E_TEST_ADMIN_URL", "BILLING_RECONCILIATION_TEST_ADMIN_URL",
   "BILLING_MIGRATION_TEST_ADMIN_URL", "BILLING_WEBHOOK_TEST_ADMIN_URL"];
@@ -52,16 +50,7 @@ const ENV_ALLOW = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "windir", "WINDIR
 function select() {
   const files = readdirSync(testsDir).filter((f) => !NEVER.has(f)).sort();
   if (integration) {
-    const chosen = files.filter((f) => f.endsWith(".integration.cjs"));
-    // Los que comparten base van justo después de su predecesor.
-    const ordered = [...chosen.filter((f) => !SHARES_DB_WITH[f]), ...EXTRA_INTEGRATION];
-    for (const [after, before] of Object.entries(SHARES_DB_WITH)) {
-      if (!chosen.includes(after)) continue;
-      const i = ordered.indexOf(before);
-      if (i < 0) throw new Error(`${after} necesita ${before}, que no está en la selección`);
-      ordered.splice(i + 1, 0, after);
-    }
-    return ordered;
+    return [...files.filter((f) => f.endsWith(".integration.cjs")), ...EXTRA_INTEGRATION];
   }
   return files.filter((f) => /\.test\.(cjs|mjs)$/.test(f) || f.endsWith(".runner.cjs"));
 }
@@ -125,17 +114,12 @@ async function main() {
     await admin((client) => verifySentinel(client, target));
     const runId = `${process.pid}_${Date.now().toString(36)}`;
     const created = [];
-    const dbFor = {};
     const pgAllow = `${target.url.hostname}:${target.port}`;
     try {
       for (const [i, f] of files.entries()) {
-        let db = SHARES_DB_WITH[f] ? dbFor[SHARES_DB_WITH[f]] : null;
-        if (!db) {
-          db = `bgct_${runId}_${i}`.toLowerCase();
-          await admin((c) => c.query(`CREATE DATABASE "${db}"`));
-          created.push(db);
-        }
-        dbFor[f] = db;
+        const db = `bgct_${runId}_${i}`.toLowerCase();
+        await admin((c) => c.query(`CREATE DATABASE "${db}"`));
+        created.push(db);
         const dbUrl = new URL(target.url); dbUrl.pathname = `/${db}`;
         const extra = { DATABASE_URL: dbUrl.toString(), BEATGALER_ALLOW_DESTRUCTIVE_PG_TEST: "true", BEATGALER_TEST_PG_ALLOW: pgAllow };
         for (const k of ADMIN_URL_VARS) extra[k] = target.url.toString();

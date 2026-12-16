@@ -61,7 +61,8 @@ function modules(pool, serverOpts = {}) {
   const calls = [];
   const drawers = createDrawers({ pool });
   const direct = createCatalogDirect({ pool, authority: a, operations: ops, drawers,
-    sessionSource: async ({ botId, chatId, sessionId }) => { calls.push({ botId, chatId, sessionId }); return { ok: true, mode: 'catalog-v1-direct', session_id: sessionId, transport_id: botId, transport_user_id: botId.replace('Bot', ''), chat_id: chatId, resolver_chat_id: null,
+    // La fuente devuelve a propósito un chat suelto: la sesión pública lo quita y solo lista los cajones.
+    sessionSource: async (source) => { calls.push(source); const { botId, sessionId } = source; return { ok: true, mode: 'catalog-v1-direct', session_id: sessionId, transport_id: botId, transport_user_id: botId.replace('Bot', ''), chat_id: '-1009999999999', resolver_chat_id: null,
       bot_token: '123456789:SECRET-TOKEN-SECRET-TOKEN-SECRET-TOKEN', telegram_api_id: 1, telegram_api_hash: 'SECRET-HASH', generation: 1, credential_version: 1, heartbeat_interval_ms: 1000, heartbeat_timeout_ms: 2000, token_rotation_enabled: false, lease_state: 'ACTIVE' }; },
     bindBuilder: (session, metadata) => transformSession(session, metadata, {
       authorizePermanent: async (s) => ({ dcId: s.transport_id === 'Bot20' ? 2 : 4, apiId: 1, authorizedBotId: s.transport_id.replace('Bot', '') }),
@@ -347,7 +348,7 @@ test('sesión: un arriendo por sesión en el bot menos ocupado, cajones en lugar
     const renewed = await m.direct.startSession({ userId: A.userId, webSessionHash: webA, sessionId: boot.session_id });
     noSecrets(renewed);
     assert.deepEqual([renewed.session_id, renewed.transport_id, renewed.lease_state, renewed.handover], [boot.session_id, 'Bot20', 'ACTIVE', undefined]);
-    assert.ok(m.calls.every((c) => c.chatId === DRAWER_CHAT), 'la fuente de sesión recibe el cajón escribible, nunca el chat de una biblioteca');
+    assert.ok(m.calls.every((c) => !('chatId' in c)), 'la fuente de sesión no recibe ningún chat: solo el bot y el arriendo');
     assert.deepEqual(m.calls.map((c) => c.sessionId), [boot.session_id, other.session_id, boot.session_id, boot.session_id]);
     // cerrar la sesión suelta el arriendo: ya no admite tickets ni renovación
     assert.deepEqual(await m.direct.stopSession({ userId: A.userId, webSessionHash: webA, sessionId: boot.session_id }), { released: true });

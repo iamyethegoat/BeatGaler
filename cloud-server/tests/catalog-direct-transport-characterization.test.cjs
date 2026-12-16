@@ -51,14 +51,11 @@ function seed(dir) {
     operations: { current: { bot_id: botId } },
     active_leases: { [botId]: { chat_id: chatId, lease_id: 'legacy' } },
   });
-  const mastersFile = path.join(dir, 'masters.json');
-  write(mastersFile, [{ id: 'test-master', session: 'fake-master-session' }]);
   return {
     setPool, setState, poolFile, stateFile,
     env: {
       BEATGALER_DIRECT_TRANSPORT: 'off', TELEGRAM_API_ID: '12345', TELEGRAM_API_HASH: apiHash,
-      TRANSPORT_BOTS_FILE: poolFile, TRANSPORT_POOL_STATE: stateFile, MASTERS_FILE: mastersFile,
-      VAULT_REGISTRY_FILE: path.join(dir, 'vaults.json'), DIRECT_DIAGNOSTICS_DIR: path.join(dir, 'diag'),
+      TRANSPORT_BOTS_FILE: poolFile, TRANSPORT_POOL_STATE: stateFile, DIRECT_DIAGNOSTICS_DIR: path.join(dir, 'diag'),
     },
   };
 }
@@ -76,8 +73,6 @@ function fixture(t) {
   process.env = { NODE_ENV: 'test', ...files.env };
   const calls = [];
   const replies = {
-    getMe: { id: 2020, username: 'assigned_bot' },
-    getChat: { id: Number(chatId) },
     getManagedBotToken: 'fake-managed-token',
   };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -119,88 +114,25 @@ test('catalogBotCredential comparte peticiones al gestor por versión y vuelve a
   assert.deepEqual(f.calls, Array.from({ length: 2 }, () => ['getManagedBotToken', 'botfake-manager-token', { user_id: 2020 }]));
 });
 
-test('catalogDirectSession conserva la sesión interna y un ID estable por bot y chat', async (t) => {
+// Ola 2: la sesión interna es la del bot del arriendo; no lleva chat (el navegador recibe la lista de cajones) ni un id inventado.
+test('catalogDirectSession conserva la sesión interna del bot del arriendo, sin chat ni id propio', async (t) => {
   const { transport } = fixture(t);
-  const start = (overrides) => transport.catalogDirectSession({ botId: 202, chatId: Number(chatId), ...overrides });
+  const sessionId = 'ds-00000000-0000-4000-8000-000000000001';
+  const start = (overrides) => transport.catalogDirectSession({ botId: 202, sessionId, ...overrides });
   const session = await start();
   assert.deepEqual(session, {
-    ok: true, mode: 'catalog-v1-direct', session_id: 'cdirect-' + crypto.createHash('sha256').update(botId + '|' + chatId).digest('hex').slice(0, 24),
-    transport_id: botId, transport_user_id: '2020', transport_username: null, chat_id: chatId,
-    bot_token: botToken, telegram_api_id: 12345, telegram_api_hash: apiHash, resolver_chat_id: null,
+    ok: true, mode: 'catalog-v1-direct', session_id: sessionId,
+    transport_id: botId, transport_user_id: '2020', transport_username: null,
+    bot_token: botToken, telegram_api_id: 12345, telegram_api_hash: apiHash,
     generation: 1, credential_version: 7, heartbeat_interval_ms: 60000, heartbeat_timeout_ms: 300000,
     token_rotation_enabled: false, lease_state: 'ACTIVE',
   });
   assert.deepEqual(await start(), session);
-  assert.notEqual((await start({ botId: 'first' })).session_id, session.session_id);
-  assert.notEqual((await start({ chatId: '-1009' })).session_id, session.session_id);
-  assert.equal((await start({ sessionId: 'supplied' })).session_id, 'supplied');
+  assert.equal((await start({ botId: 'first' })).transport_id, 'first');
+  assert.equal((await start({ sessionId: null })).session_id, null, 'el precalentamiento no tiene arriendo');
   await assert.rejects(start({ botId: 'missing' }), { code: 'BOT_UNKNOWN' });
   process.env.TELEGRAM_API_ID = 'invalid';
   await assert.rejects(start(), { message: 'TELEGRAM_API_ID must be a positive integer.' });
-});
-
-test('ensureCatalogBotMembership verifica al bot asignado y acepta una invitación ya aplicada', async (t) => {
-  const telegram = require(createRequire(directPath).resolve('telegram'));
-  const calls = [];
-  const vault = { id: 1234567890, className: 'Channel' };
-  const entity = { id: 2020 };
-  let invited = false;
-  let participant = { participant: {} };
-  t.mock.getter(telegram, 'TelegramClient', () => class FakeMaster {
-    constructor(session) { assert.equal(session.value, 'fake-master-session'); }
-    async connect() { calls.push('connect'); }
-    async checkAuthorization() { return true; }
-    async *iterDialogs() { yield { entity: { id: 9, className: 'Channel' } }; yield { entity: vault }; }
-    async getEntity(name) { assert.equal(name, '@assigned_bot'); return entity; }
-    async invoke(request) {
-      assert.equal(request.channel, vault);
-      calls.push(request.className);
-      if (request.className === 'channels.InviteToChannel') {
-        assert.deepEqual(request.users, [entity]);
-        if (invited) throw new Error('USER_ALREADY_PARTICIPANT');
-        invited = true;
-      } else if (request.className === 'channels.EditAdmin') {
-        assert.equal(request.userId, entity);
-        assert.equal(request.adminRights.other, true);
-        assert.equal(request.adminRights.deleteMessages, false);
-        assert.equal(request.adminRights.editMessages, false);
-        assert.equal(request.adminRights.pinMessages, false);
-      } else {
-        assert.equal(request.className, 'channels.GetParticipant');
-        assert.equal(request.participant, entity);
-        return participant;
-      }
-    }
-    async disconnect() { calls.push('disconnect'); }
-  });
-  const sessions = createRequire(directPath)('telegram/sessions');
-  t.mock.getter(sessions, 'StringSession', () => class FakeSession {
-    constructor(value) { this.value = value; }
-  });
-  const f = fixture(t);
-  const ensure = (overrides) => f.transport.ensureCatalogBotMembership({ chatId: ' ' + chatId, botId: botId + ' ', ...overrides });
-  const masterCalls = ['connect', 'channels.InviteToChannel', 'channels.EditAdmin', 'channels.GetParticipant', 'disconnect'];
-  for (let i = 0; i < 2; i++) assert.deepEqual(await ensure(), { ready: true, botId });
-  assert.deepEqual(calls, [...masterCalls, ...masterCalls]);
-  const botCalls = [['getMe', 'bot' + botToken, {}], ['getChat', 'bot' + botToken, { chat_id: chatId }]];
-  assert.deepEqual(f.calls, [...botCalls, ...botCalls]);
-  await assert.rejects(ensure({ chatId: '-42' }), { message: 'CATALOG_TRANSPORT_TARGET_INVALID' });
-  await assert.rejects(ensure({ botId: ' ' }), { message: 'CATALOG_TRANSPORT_TARGET_INVALID' });
-  await assert.rejects(ensure({ botId: 'missing' }), { code: 'BOT_UNKNOWN' });
-  assert.deepEqual(f.calls, [...botCalls, ...botCalls]);
-  f.replies.getMe = { id: 9, username: 'wrong_bot' };
-  await assert.rejects(ensure(), { code: 'BOT_IDENTITY_MISMATCH' });
-  f.replies.getMe = { id: 2020 };
-  await assert.rejects(ensure(), { message: 'CATALOG_TRANSPORT_BOT_USERNAME_MISSING' });
-  assert.deepEqual(calls, [...masterCalls, ...masterCalls]);
-  f.replies.getMe = { id: 2020, username: 'assigned_bot' };
-  participant = {};
-  await assert.rejects(ensure(), { message: 'CATALOG_TRANSPORT_MASTER_MEMBERSHIP_UNVERIFIED' });
-  assert.deepEqual(calls.slice(-5), masterCalls);
-  assert.deepEqual(f.calls.at(-1), botCalls[0]);
-  participant = { participant: {} };
-  f.replies.getChat = { id: -1009 };
-  await assert.rejects(ensure(), { message: 'CATALOG_TRANSPORT_BOT_CHAT_MISMATCH' });
 });
 
 test('poolStatus distingue flag, credenciales y pool ausente; los leases heredados del archivo de estado quedan inertes', (t) => {
@@ -281,7 +213,7 @@ test('transformSession emite bootstrap y vínculo sin secretos', async (t) => {
   const { transport } = fixture(t);
   const imports = fakePermanentAuthorization(t);
   const { transformSession } = require('../productive-temp-auth-boundary');
-  const internal = await transport.catalogDirectSession({ botId, chatId });
+  const internal = await transport.catalogDirectSession({ botId, sessionId: 'ds-00000000-0000-4000-8000-000000000001' });
   const rejected = await transformSession({ ...internal, ok: false, credential_envelope: secretFields }, null);
   assertPublic(rejected);
   assert.equal(rejected.ok, false);
@@ -305,6 +237,55 @@ test('transformSession emite bootstrap y vínculo sin secretos', async (t) => {
   const keyId = crypto.createHash('sha1').update(permanentKey).digest().subarray(-8);
   assert.deepEqual(binding.temp_auth.binding.perm_auth_key_id, { low: keyId.readInt32LE(), high: keyId.readInt32LE(4), unsigned: false });
   assert.deepEqual(imports, [{ _: 'auth.importBotAuthorization', flags: 0, apiId: 12345, apiHash, botAuthToken: botToken }]);
+});
+
+// Ola 2: la ruta real con el servicio real y la frontera real; solo los arriendos (drawers.js) y SQL son dobles. Sustituye a la
+// caracterización de la sesión por chat CURRENT que retiró S2.
+test('POST /catalog/v1/direct/session: arriendo de la sesión web, bootstrap y vínculo reales, sin secretos ni chat suelto; stop lo libera', async (t) => {
+  const { transport } = fixture(t);
+  fakePermanentAuthorization(t);
+  const { transformSession } = require('../productive-temp-auth-boundary');
+  const { createCatalogDirect } = require('../catalog/direct');
+  const { createCatalogRouter } = require('../catalog/routes');
+  const HASH = 'a'.repeat(64);
+  const SID = 'ds-00000000-0000-4000-8000-000000000001';
+  const lease = (status) => ({ sessionId: SID, userId: 'u1', botId, familyId: 'A', status });
+  const leases = [];
+  const drawers = {
+    async reserveLease(a) { leases.push(['reserve', a]); return lease('RESERVED'); },
+    async renewLease(a) { leases.push(['renew', a]); return { lease: lease('RESERVED') }; },
+    async bindLease(a) { leases.push(['bind', { ...a, expiresAt: a.expiresAt.toISOString() }]); return lease('ACTIVE'); },
+    async releaseLease(a) { leases.push(['release', a]); return { released: true }; },
+    async liveDrawers() { return [{ chatId, writable: true }]; },
+    leaseForTicket() { throw new Error('no ticket here'); },
+  };
+  const ctx = { user_id: 'u1', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '4' };
+  const authority = { async resolveContext() { return ctx; }, async requireLibraryForMutation() { return ctx; } };
+  const pool = { async query() { return { rows: [] }; }, async connect() { throw new Error('no transaction in a session'); } };
+  const operations = { markDispatched() {}, putReceipt() {}, bindSenderInTx() {} };
+  const direct = createCatalogDirect({ pool, authority, operations, drawers, sessionSource: (a) => transport.catalogDirectSession(a), bindBuilder: transformSession });
+  const router = createCatalogRouter({ authority, queries: {}, operations, direct, authenticate: () => ({ id: 'u1' }), getActor: () => ({ userId: 'u1', sessionHash: HASH }) });
+  const post = (url, body) => observeRoute(router, 'post', url, { body, get: () => undefined });
+
+  const reserved = await post('/catalog/v1/direct/session', {});
+  assertPublic(reserved.body);
+  assert.equal(reserved.status, 200);
+  assert.deepEqual([reserved.body.session_id, reserved.body.transport_id, reserved.body.lease_state, reserved.body.temp_auth_required], [SID, botId, 'RESERVED', true]);
+  assert.deepEqual(reserved.body.drawers, [{ chatId, writable: true }]);
+  assert.equal('chat_id' in reserved.body || 'resolver_chat_id' in reserved.body, false, 'sin chat suelto: el navegador recibe la lista de cajones');
+  assert.deepEqual(leases.at(-1), ['reserve', { userId: 'u1', webSessionHash: HASH, preferBotId: null, warmBotIds: [] }]);
+
+  const expiresAt = Math.floor(Date.now() / 1000) + 300;
+  const long = (low) => ({ low, high: 0, unsigned: false });
+  const bound = await post('/catalog/v1/direct/session', { sessionId: SID, tempAuthMetadata: { expiresAt, msgId: long(4), nonce: long(1), tempAuthKeyId: long(2), tempSessionId: long(3) } });
+  assertPublic(bound.body);
+  assert.deepEqual([bound.status, bound.body.session_id, bound.body.lease_state, bound.body.temp_auth.expires_at], [200, SID, 'ACTIVE', expiresAt]);
+  assert.ok(bound.body.temp_auth.binding, 'el vínculo de la clave temporal sale de la frontera real');
+  assert.deepEqual(leases.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date(expiresAt * 1000).toISOString() }]);
+
+  const stopped = await post('/catalog/v1/direct/session/stop', { sessionId: SID });
+  assert.deepEqual(stopped, { status: 200, body: { released: true } });
+  assert.deepEqual(leases.at(-1), ['release', { userId: 'u1', webSessionHash: HASH, sessionId: SID }]);
 });
 
 test('GET /transport/status publica la identidad del pool y omite incluso las credenciales anidadas de su fixture', async () => {

@@ -225,6 +225,9 @@ test('registro de admins: borrados de un bot atribuidos a los arriendos de ese m
   await lease('u-evil', 'Bot21', new Date(at - 60_000), new Date(+at + 60_000));
   await lease('u-before', 'Bot21', new Date(at - 3_600_000), new Date(at - 1_800_000));
   await lease('u-other-bot', 'Bot20', new Date(at - 60_000), new Date(+at + 60_000));
+  // Liberado antes del borrado, pero con la clave temporal aún viva (expires_at posterior): también es sospechoso.
+  await pool.query(`INSERT INTO direct_session_leases(session_id, user_id, web_session_hash, bot_id, family_id, status, created_at, expires_at, released_at)
+    VALUES ($1, 'u-released', $2, 'Bot21', 'A', 'RELEASED', $3, $4, $5)`, [`ds-${crypto.randomUUID()}`, crypto.createHash('sha256').update('u-released').digest('hex'), new Date(at - 120_000), new Date(+at + 60_000), new Date(at - 30_000)]);
   const ev = (id, tg, className, extra = {}) => ({ id: bigInt(id), date: Math.floor(at / 1000), userId: bigInt(tg), action: { className, ...extra } });
   m.setAdminLog([
     ev(12, TG.Bot21, 'ChannelAdminLogEventActionDeleteMessage', { message: { id: 77 } }),
@@ -232,14 +235,14 @@ test('registro de admins: borrados de un bot atribuidos a los arriendos de ese m
     ev(10, MASTER_TG, 'ChannelAdminLogEventActionDeleteMessage', { message: { id: 78 } }),
   ]);
   const dry = await o.readAdminLog({ drawerId: d.drawerId, dryRun: true });
-  assert.deepEqual(dry.events.map((e) => [e.kind, e.botId, e.messageId, e.suspects]), [['ADMIN_LOG_DELETE', 'Bot21', 77, ['u-evil']], ['ADMIN_LOG_LEAVE', 'Bot21', null, ['u-evil']]]);
+  assert.deepEqual(dry.events.map((e) => [e.kind, e.botId, e.messageId, e.suspects]), [['ADMIN_LOG_DELETE', 'Bot21', 77, ['u-evil', 'u-released']], ['ADMIN_LOG_LEAVE', 'Bot21', null, ['u-evil', 'u-released']]]);
   assert.deepEqual([dry.recorded, dry.ignored], [0, 1], 'lo que hace MASTER no se atribuye');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM drawer_membership_events')).rows[0].n, 0);
   assert.equal((await o.readAdminLog({ drawerId: d.drawerId })).recorded, 2);
   assert.equal((await o.readAdminLog({ drawerId: d.drawerId })).recorded, 0, 'mismo evento de Telegram, sin duplicar');
   const rows = (await pool.query("SELECT kind, bot_id, message_id::int AS message_id, observed_at, detail FROM drawer_membership_events WHERE kind LIKE 'ADMIN_LOG_%' ORDER BY event_id")).rows;
   assert.deepEqual(rows.map((r) => [r.kind, r.bot_id, r.message_id, r.observed_at.toISOString(), JSON.parse(r.detail).suspects]),
-    [['ADMIN_LOG_DELETE', 'Bot21', 77, at.toISOString(), ['u-evil']], ['ADMIN_LOG_LEAVE', 'Bot21', null, at.toISOString(), ['u-evil']]]);
+    [['ADMIN_LOG_DELETE', 'Bot21', 77, at.toISOString(), ['u-evil', 'u-released']], ['ADMIN_LOG_LEAVE', 'Bot21', null, at.toISOString(), ['u-evil', 'u-released']]]);
 }));
 
 test('CLI contra SQL real: simulación sin efectos; --apply sin confirmar no cambia nada; confirmado abre el cajón', () => withDb(async (pool) => {
