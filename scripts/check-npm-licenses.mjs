@@ -28,7 +28,9 @@ const allowed = new Set([
   "Unlicense",
   "(MIT AND Zlib)",
   "(MIT OR CC0-1.0)",
-  "(MIT OR GPL-3.0-or-later)"
+  "(MIT OR GPL-3.0-or-later)",
+  "(MPL-2.0 OR Apache-2.0)",
+  "(Apache-2.0 AND MIT)"
 ]);
 
 // css-value 0.0.1 omits license metadata from its npm manifest, but its
@@ -49,33 +51,6 @@ const acceptedLicenses = new Map([
   ["jsonify", { license: "Public Domain", evidence: "owner accepted 2026-12-16: declares Public Domain" }]
 ]);
 
-// SPDX expressions: OR is satisfied by any allowed branch, AND needs every branch allowed.
-function expressionAllowed(expression) {
-  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
-  let position = 0;
-  const parseOr = () => {
-    let result = parseAnd();
-    while (tokens[position] === "OR") { position++; result = parseAnd() || result; }
-    return result;
-  };
-  const parseAnd = () => {
-    let result = parseTerm();
-    while (tokens[position] === "AND") { position++; result = parseTerm() && result; }
-    return result;
-  };
-  const parseTerm = () => {
-    const token = tokens[position++];
-    if (token === "(") {
-      const inner = parseOr();
-      if (tokens[position++] !== ")") return false;
-      return inner;
-    }
-    return allowed.has(token);
-  };
-  const result = parseOr();
-  return result && position === tokens.length;
-}
-
 const packages = [];
 const failures = [];
 for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
@@ -94,7 +69,7 @@ for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
   packages.push(entry);
   const accepted = acceptedLicenses.get(name);
   if (accepted?.license === license) entry.metadataOverride = accepted.evidence;
-  else if (!license || !(allowed.has(license) || expressionAllowed(license))) failures.push(entry);
+  else if (!license || !allowed.has(license)) failures.push(entry);
 }
 
 fs.mkdirSync(path.dirname(reportPath), { recursive: true });

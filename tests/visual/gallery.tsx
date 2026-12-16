@@ -77,7 +77,7 @@ function GalleryFixture() {
         <div className="lab-gallery-grid">
           {filtered.map(beat => (
             <CatalogBeatCard key={beat.id} beat={beat} tagFrequency={frequencies}
-              showIncompleteWarnings={false} playing={playing && beat.id === currentBeat?.id}
+              playing={playing && beat.id === currentBeat?.id}
               selected={selectedIds.has(beat.id)} selectedCount={selectedIds.size} selectMode={selectMode}
               networkOnline onPlay={play} onWarm={noop} onDetail={detail} onEdit={detail}
               onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={select}

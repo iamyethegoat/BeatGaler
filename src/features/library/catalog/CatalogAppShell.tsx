@@ -17,7 +17,6 @@ import SettingsPanel from "../../../components/SettingsPanel";
 import TagRenameDialog from "../../tags/components/TagRenameDialog";
 import { SelectionDock } from "../shell/SelectionDock";
 import { Button } from "../../../design-system/components";
-import { platform } from "../../../platform";
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
