@@ -18,7 +18,7 @@ const dotenv = require.resolve('dotenv');
 const express = require.resolve('express');
 
 function fixture(t, { denyWrites = false, gated = false } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-local-pg-test-'));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bg-local-pg-test-')));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
   const root = path.join(tmp, 'checkout');
   const cloud = path.join(root, 'cloud-server');
