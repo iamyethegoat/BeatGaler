@@ -7,6 +7,12 @@
  * `partIndex` es el `part_index` del catálogo (un mensaje de Telegram del slot) y `partPlainSize`, sus bytes en claro.
  */
 export interface DirectCipher { key: CryptoKey; keyId: string; partIndex: number; partPlainSize: number }
+/**
+ * Clave de un envío. `declaredSha256`: SHA-256 de los bytes cifrados que fijó el servidor; si lo subido no coincide, no se envía
+ * (PART_BYTES_MISMATCH). `plainPartSha256s`: SHA-256 en claro de cada parte de subida (UPLOAD_PART_PLAIN_BYTES), de la misma pasada que fijó
+ * lo declarado; cada parte se compara ANTES de cifrarla: si el archivo cambió, ni se cifra ni se sube.
+ */
+export type DirectSendCipher = DirectCipher & { declaredSha256: string; plainPartSha256s: readonly string[] };
 export interface DirectSendRequest {
   /** Datos EN CLARO: el Worker los cifra con `cipher` mientras sube. */
   blob: Blob;
@@ -19,8 +25,7 @@ export interface DirectSendRequest {
   transportId: string;
   /** Tamaño cifrado (= cipherSizeOf(blob.size)). */
   size: number;
-  /** `declaredSha256`: SHA-256 de los bytes cifrados; si lo subido no coincide, no se envía (PART_BYTES_MISMATCH). */
-  cipher: DirectCipher & { declaredSha256: string };
+  cipher: DirectSendCipher;
 }
 export interface DirectSendResult { messageId: number; documentId: string | null; /** Cifrado. */ size: number; senderId: string; chatId: string }
 /** Objeto guardado: `documentId` y `size` (cifrado) los fija PostgreSQL; si el mensaje no coincide, MEDIA_MISMATCH. */

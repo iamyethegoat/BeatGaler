@@ -6,8 +6,9 @@
 //   i·65.536 (alineado a 4096 y sin cruzar un límite de 1 MiB, como pide getFile) y una parte de subida de 512 KiB son 8 trozos exactos.
 // - Nonce (96 bits) = u32be(partIndex) ‖ u64be(chunkIndex), determinista. INVARIANTE: una clave cifra un solo contenido; repetir clave e índices
 //   con otros datos (u otro tamaño de parte) reutiliza el flujo de clave de GCM y expone los datos y la autenticación de todo el archivo. Lo
-//   garantizan los llamadores: clave nueva por operación de subida (sus tamaños y sha quedan fijados con ella) y, antes de enviar cada parte,
-//   comparar el sha de los bytes cifrados con el declarado.
+//   garantizan los llamadores: clave nueva por contenido, con sus tamaños y SHA fijados en una sola pasada (catalogCipherPrep), que también
+//   guarda el SHA en claro de cada parte de subida; antes de cifrar cada parte se compara su texto en claro con ese SHA y, si no coincide, no se
+//   cifra ni se sube (catalogDirectCore). Un archivo pequeño se cifra entero y se compara el SHA de lo cifrado antes de subirlo.
 // - AAD = "BGE1" ‖ keyId (16 bytes) ‖ u32be(partIndex) ‖ u64be(chunkIndex) ‖ u8(isFinal) ‖ u64be(partPlainSize): alterar, reordenar, intercambiar
 //   o truncar trozos, o descifrar con otra clave, parte o tamaño hace fallar la etiqueta.
 // - `partIndex` es el `part_index` del catálogo (un mensaje de Telegram de un slot); `chunkIndex` cuenta los trozos dentro de esa parte desde 0.

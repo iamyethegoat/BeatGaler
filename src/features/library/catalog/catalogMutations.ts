@@ -247,7 +247,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
         const c = await sealContent(s.file, keys[i]);
         const spec: TransferPartSpec = { partKey: s.partKey, slotKey: s.slotKey, role: s.role, partIndex: 0, plainSize: c.plainSize, plainSha256: c.plainSha256, size: c.cipherSize, sha256: c.cipherSha256, filename: s.file.name, mime: s.mime };
         if (s.role === "MASTER") { try { options.onMasterPrepared?.(s.file, spec); } catch { /* caché opcional */ } }
-        return { ...s, spec, cipher: { key: c.key, keyId: c.keyId, partIndex: 0 } };
+        return { ...s, spec, cipher: { key: c.key, keyId: c.keyId, partIndex: 0, cipherSha256: c.cipherSha256, plainPartSha256s: c.plainPartSha256s } };
       }));
       return { sealed, keys, wire: { parts: sealed.map((s) => s.spec), keys: sealed.map((s, i) => ({ slotKey: s.slotKey, keyId: keys[i].keyId, key: fileKeyToText(keys[i].raw), plainSha256: s.spec.plainSha256 })) } };
     } catch (error) { wipe(keys); throw error; }

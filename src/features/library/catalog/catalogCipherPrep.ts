@@ -1,6 +1,7 @@
 // Ola 2 (BGE1, W2): preparación de una parte cifrada antes de crear la operación de subida. La clave es nueva para cada operación y el
-// servidor fija con ella los tamaños y los SHA-256 que devuelve esta función; al subir, el Worker de transporte vuelve a cifrar con los mismos
-// nonces y compara el SHA de lo cifrado antes de enviar (PART_BYTES_MISMATCH). El cálculo corre en un Worker propio (catalogCipherPrep.worker.ts).
+// servidor fija con ella los tamaños y los SHA-256 que devuelve esta función; al subir, el Worker de transporte compara el SHA en claro de cada
+// parte con el de esta pasada antes de cifrarla con los mismos nonces, y no sube nada si no coincide (PART_BYTES_MISMATCH). El cálculo corre en
+// un Worker propio (catalogCipherPrep.worker.ts).
 import { CatalogCipherError } from "./catalogFileCipher";
 import { digestEncryptedPart, type CipherPrepRequest, type CipherPrepResponse, type EncryptedPartPrep } from "./catalogCipherPrep.worker";
 

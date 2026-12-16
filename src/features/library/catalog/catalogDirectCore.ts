@@ -8,13 +8,14 @@
 //  - un error RPC explícito en el envío es la respuesta a esa petición (sin efecto): FLOOD/SLOWMODE/…→ REJECTED; permisos → PERMANENT;
 //    clave/sesión revocada → REVOKED; TODO lo demás (red, timeout, respuesta sin id, error desconocido) → UNCERTAIN: el efecto pudo ocurrir y
 //    NUNCA se reenvía por iniciativa del cliente (RESEND_POLICY.uncertain = BLOCKED; reconcilia el servidor).
-// Ola 2 (BGE1): lo que llega a Telegram son los bytes CIFRADOS. El núcleo cifra cada parte de subida al leerla del archivo en claro y lleva el
-// SHA-256 ordenado de lo cifrado; justo antes del envío lo compara con el declarado en el ticket y, si no coincide, no envía
-// (PART_BYTES_MISMATCH, sin efecto): así una clave nunca cifra otro contenido con los mismos nonces.
+// Ola 2 (BGE1): lo que llega a Telegram son los bytes CIFRADOS. Una clave cifra un solo contenido: antes de cifrar cada parte de subida, el
+// núcleo compara el SHA-256 de su texto en claro con el de la pasada que fijó lo declarado y, si no coincide (el archivo cambió), ni la cifra ni
+// la sube (PART_BYTES_MISMATCH, sin efecto); así nunca salen dos contenidos con los mismos nonces. Además lleva el SHA-256 ordenado de lo
+// cifrado y no envía el mensaje si no es el declarado en el ticket.
 import { sleep } from "../../../lib/async";
 import { readBlobAsArrayBuffer } from "../../../lib/readBlob";
 import { sha256Digest } from "./catalogDigest";
-import type { DirectCipher } from "./catalogDirectTypes";
+import type { DirectCipher, DirectSendCipher } from "./catalogDirectTypes";
 import { CHUNKS_PER_UPLOAD_PART, UPLOAD_PART_PLAIN_BYTES, cipherSizeOf, encryptPart } from "./catalogFileCipher";
 import { Sha256 } from "./catalogSha256";
 
@@ -68,8 +69,7 @@ export interface DirectSendInput {
   randomId: string;
   /** Tamaño cifrado (= cipherSizeOf(file.size)). */
   size: number;
-  /** `declaredSha256`: SHA-256 (hex) de los bytes cifrados, fijado con la clave al crear la operación. */
-  cipher: DirectCipher & { declaredSha256: string };
+  cipher: DirectSendCipher;
 }
 export interface DirectSendReceipt { messageId: number; documentId: string | null; size: number }
 
@@ -111,14 +111,20 @@ const SHA_WINDOW_PARTS = 8;
  * `digest` queda fijado al encadenar la última. Vive con el progreso: si la subida vuelve a empezar desde cero, el SHA también.
  */
 interface CipherShaState { hasher: Sha256; next: number; ahead: Map<number, Uint8Array>; digest: string | null }
-export interface ResumableUploadState { fileId: unknown; keyId: string; size: number; partBytes: number; totalParts: number; done: Set<number>; sha: CipherShaState }
-const newUploadState = (fileId: unknown, size: number, keyId: string): ResumableUploadState => ({
-  fileId, keyId, size, partBytes: UPLOAD_PART_BYTES, totalParts: Math.ceil(size / UPLOAD_PART_BYTES), done: new Set<number>(),
-  sha: { hasher: new Sha256(), next: 0, ahead: new Map(), digest: null },
-});
-/** El progreso anterior solo vale para el mismo archivo cifrado con la misma clave (mismo tamaño y troceado). */
-const reusable = (state: ResumableUploadState | null, size: number, keyId: string): ResumableUploadState | null =>
-  state && state.size === size && state.keyId === keyId && state.partBytes === UPLOAD_PART_BYTES && state.totalParts === Math.ceil(size / UPLOAD_PART_BYTES) ? state : null;
+/** `plainPartSha256s`: el SHA-256 en claro de cada parte, fijado con el progreso; toda parte se compara con él antes de cifrarse. */
+export interface ResumableUploadState { fileId: unknown; keyId: string; size: number; partBytes: number; totalParts: number; plainPartSha256s: readonly string[]; done: Set<number>; sha: CipherShaState }
+type UploadCipher = DirectCipher & Pick<DirectSendCipher, "plainPartSha256s">;
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+/** El progreso anterior solo vale para el mismo contenido cifrado con la misma clave (mismo tamaño, troceado y SHA en claro por parte). */
+function resumeOrStart(previous: ResumableUploadState | null, size: number, cipher: UploadCipher, newFileId: () => unknown): ResumableUploadState {
+  const totalParts = Math.ceil(size / UPLOAD_PART_BYTES);
+  if (previous && previous.size === size && previous.keyId === cipher.keyId && previous.partBytes === UPLOAD_PART_BYTES && previous.totalParts === totalParts &&
+    sameList(previous.plainPartSha256s, cipher.plainPartSha256s)) return previous;
+  return { fileId: newFileId(), keyId: cipher.keyId, size, partBytes: UPLOAD_PART_BYTES, totalParts, plainPartSha256s: cipher.plainPartSha256s, done: new Set<number>(),
+    sha: { hasher: new Sha256(), next: 0, ahead: new Map(), digest: null } };
+}
+/** Los bytes no son los declarados (otro archivo o clave): sin efecto y sin enviar. */
+const bytesMismatch = () => new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 }, "upload: file bytes differ from the declared SHA-256");
 export interface ResumableUploadDeps {
   /** Sube UNA parte con el cliente vigente en ese momento (tras una renovación de clave es otro cliente). */
   savePart(args: { fileId: unknown; index: number; totalParts: number; bytes: Uint8Array }): Promise<void>;
@@ -129,13 +135,13 @@ export interface ResumableUploadDeps {
   concurrency?: number;
   maxAttemptsPerPart?: number;
 }
-export async function uploadResumable(deps: ResumableUploadDeps, file: Blob, cipher: DirectCipher, previous: ResumableUploadState | null, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<ResumableUploadState> {
+export async function uploadResumable(deps: ResumableUploadDeps, file: Blob, cipher: UploadCipher, previous: ResumableUploadState | null, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<ResumableUploadState> {
   const plainSize = file.size;
   if (plainSize <= 0 || plainSize !== cipher.partPlainSize) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_SIZE_MISMATCH", retryAfterMs: 0 });
   const size = cipherSizeOf(plainSize);
   const totalParts = Math.ceil(size / UPLOAD_PART_BYTES);
   if (totalParts > UPLOAD_MAX_PARTS) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_TOO_LARGE", retryAfterMs: 0 });
-  const state = reusable(previous, size, cipher.keyId) ?? newUploadState(deps.newFileId(), size, cipher.keyId);
+  const state = resumeOrStart(previous, size, cipher, deps.newFileId);
   const pause = deps.sleep ?? sleep;
   const maxAttempts = deps.maxAttemptsPerPart ?? 6;
   const uploadedBytes = () => Math.min(size, state.done.size * UPLOAD_PART_BYTES);
@@ -167,6 +173,7 @@ export async function uploadResumable(deps: ResumableUploadDeps, file: Blob, cip
       try {
         const from = index * UPLOAD_PART_PLAIN_BYTES;
         const plain = new Uint8Array(await readBlobAsArrayBuffer(file.slice(from, Math.min(plainSize, from + UPLOAD_PART_PLAIN_BYTES))));
+        if (await sha256Digest(plain) !== state.plainPartSha256s[index]) throw bytesMismatch(); // el archivo cambió: ni se cifra ni se sube
         bytes = await encryptPart(cipher.key, cipher.keyId, cipher.partIndex, plain, plainSize, index * CHUNKS_PER_UPLOAD_PART);
       } catch (error) { failure = error; wake(); return; }
       for (let attempt = 1; failure === null; attempt++) {
@@ -189,11 +196,10 @@ const RANDOM_ID_RE = /^-?(0|[1-9][0-9]{0,18})$/;
 
 const KEY_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_RE = /^[0-9a-f]{64}$/;
-const validCipher = (c: DirectSendInput["cipher"] | undefined): boolean => Boolean(c && typeof c.key === "object" && c.key !== null &&
+const validCipher = (c: DirectSendCipher | undefined): boolean => Boolean(c && typeof c.key === "object" && c.key !== null &&
   KEY_ID_RE.test(String(c.keyId)) && Number.isInteger(c.partIndex) && c.partIndex >= 0 && Number.isSafeInteger(c.partPlainSize) && c.partPlainSize > 0 &&
-  SHA256_RE.test(String(c.declaredSha256)));
-/** Los bytes cifrados no son los declarados (otro archivo o clave): sin efecto y sin enviar. */
-const bytesMismatch = () => new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 }, "upload: encrypted bytes differ from the declared SHA-256");
+  SHA256_RE.test(String(c.declaredSha256)) && Array.isArray(c.plainPartSha256s) &&
+  c.plainPartSha256s.length === Math.ceil(c.partPlainSize / UPLOAD_PART_PLAIN_BYTES) && c.plainPartSha256s.every((sha) => SHA256_RE.test(String(sha))));
 
 export async function runDirectSend(deps: DirectSendDeps, input: DirectSendInput): Promise<DirectSendReceipt> {
   if (!RANDOM_ID_RE.test(input.randomId)) throw new DirectSendError({ kind: "PERMANENT", code: "RANDOM_ID_INVALID", retryAfterMs: 0 });
@@ -209,7 +215,7 @@ export async function runDirectSend(deps: DirectSendDeps, input: DirectSendInput
   const resumable = input.size >= RESUMABLE_MIN_BYTES ? deps.resumable : undefined;
   try {
     if (resumable) {
-      const keep = reusable(resumable.load(input.randomId), input.size, cipher.keyId) ?? newUploadState(resumable.newFileId(), input.size, cipher.keyId);
+      const keep = resumeOrStart(resumable.load(input.randomId), input.size, cipher, resumable.newFileId);
       resumable.save(input.randomId, keep); // se guarda ANTES de subir: un fallo a mitad conserva lo confirmado
       const state = await uploadResumable(resumable, input.file, cipher, keep, progress);
       if (state.sha.digest !== cipher.declaredSha256) { resumable.save(input.randomId, null); throw bytesMismatch(); }

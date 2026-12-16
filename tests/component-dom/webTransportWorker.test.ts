@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import { WEB_DIRECT_MAX_FILE_BYTES, type WebTransportCatalogReadInput, type WebTransportWorkerCommand } from "../../src/features/cloud/webTransportWorkerProtocol";
 import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
-import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
+import { P, plainBytes, sameBytes, sealedPart, sendCipher, type SealedPart } from "../helpers/bge1Fixture";
 import { boundSession, dispatch, DRAWER_CHAT, fake, FakeLong, loadWorker, long, MtPeerNotFoundError, posted, request, unloadWorker } from "../helpers/fakeMtcute";
 
 vi.mock("@mtcute/web", async () => (await import("../helpers/fakeMtcute")).mtcuteModule);
@@ -134,7 +134,7 @@ describe("catalog transfers through the Web Worker", () => {
     upload ??= await sealedPart(new Uint8Array(await readBlobAsArrayBuffer(file)));
     return {
       chatId: vaultChat, transportId: "tb-4242", file, filename: "beat.mp3", mime: file.type, caption: "catalog:v1 op=op1 part=master",
-      randomId: "-4294967297", size: upload.cipherSize, cipher: { ...upload.cipher, declaredSha256: upload.sha256 }, ...overrides,
+      randomId: "-4294967297", size: upload.cipherSize, cipher: sendCipher(upload), ...overrides,
     };
   }
 
@@ -181,7 +181,7 @@ describe("catalog transfers through the Web Worker", () => {
     });
     // Otra clave con el mismo sha declarado: tampoco coincide.
     const other = await sealedPart(upload.plain);
-    await expect(client.catalogSend({ ...input, cipher: { ...other.cipher, declaredSha256: upload.sha256 } })).rejects.toMatchObject({
+    await expect(client.catalogSend({ ...input, cipher: { ...sendCipher(other), declaredSha256: upload.sha256 } })).rejects.toMatchObject({
       failure: { kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" },
     });
     expect(fake.lastClient().uploadFile).not.toHaveBeenCalled();

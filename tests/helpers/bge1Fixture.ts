@@ -1,6 +1,6 @@
 // Partes cifradas con BGE1 (catalogFileCipher, W1) para las pruebas del transporte: lo que guarda Telegram son bytes cifrados.
 import { createHash } from "node:crypto";
-import { cipherSizeOf, encryptPart, generateFileKey, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
+import { UPLOAD_PART_PLAIN_BYTES, cipherSizeOf, encryptPart, generateFileKey, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
 
 /** Datos en claro de un trozo BGE1. */
 export const P = 65_520;
@@ -30,6 +30,16 @@ export async function sealedPart(plain: Uint8Array, partIndex = 0, keyed?: { key
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
+
+/** SHA-256 en claro de cada parte de subida (UPLOAD_PART_PLAIN_BYTES), como los calcula prepareEncryptedPart. */
+export function plainPartShas(plain: Uint8Array): string[] {
+  const out: string[] = [];
+  for (let from = 0; from < plain.byteLength; from += UPLOAD_PART_PLAIN_BYTES) out.push(sha256Hex(plain.subarray(from, from + UPLOAD_PART_PLAIN_BYTES)));
+  return out;
+}
+
+/** Clave de envío de una parte cifrada: la declarada es la suya y los SHA por parte, los de su contenido. */
+export const sendCipher = (part: SealedPart) => ({ ...part.cipher, declaredSha256: part.sha256, plainPartSha256s: plainPartShas(part.plain) });
 
 /** Compara búferes grandes sin recorrerlos elemento a elemento (toEqual sobre megas tarda segundos). */
 export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

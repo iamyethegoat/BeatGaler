@@ -3,7 +3,7 @@
 // lo cifrado) y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot ni G2.
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
+import { P, plainBytes, sameBytes, sealedPart, sendCipher, type SealedPart } from "../helpers/bge1Fixture";
 import { createBge1Telegram, type Bge1Telegram, type WireEncryption } from "../helpers/bge1Telegram";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { DirectSendError, classifyDirectError, runDirectSend } from "../../src/features/library/catalog/catalogDirectCore";
@@ -49,7 +49,7 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
       },
     };
   }
-  const input = (over: Record<string, unknown> = {}) => ({ file: new Blob(["abc"]), filename: "a.mp3", mime: "audio/mpeg", caption, randomId: "-123456789012345", size: abc.cipherSize, cipher: { ...abc.cipher, declaredSha256: abc.sha256 }, ...over });
+  const input = (over: Record<string, unknown> = {}) => ({ file: new Blob(["abc"]), filename: "a.mp3", mime: "audio/mpeg", caption, randomId: "-123456789012345", size: abc.cipherSize, cipher: sendCipher(abc), ...over });
 
   it("sube primero la parte cifrada, envía con el randomId y el caption del ticket y devuelve el recibo del mensaje", async () => {
     const h = deps();
@@ -61,7 +61,8 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
     expect(r).toEqual({ messageId: 4242, documentId: "777", size: 19 });
   });
   it("entradas inválidas fallan ANTES de cualquier efecto (identidad, tamaño, caption, cifrado)", async () => {
-    for (const bad of [{ randomId: "abc" }, { randomId: "9".repeat(25) }, { size: 3 }, { size: 20 }, { caption: "hola" }, { cipher: undefined }, { cipher: { ...abc.cipher, declaredSha256: "x" } }]) {
+    for (const bad of [{ randomId: "abc" }, { randomId: "9".repeat(25) }, { size: 3 }, { size: 20 }, { caption: "hola" }, { cipher: undefined }, { cipher: { ...sendCipher(abc), declaredSha256: "x" } }, { cipher: abc.cipher },
+      { cipher: { ...sendCipher(abc), plainPartSha256s: [] } }, { cipher: { ...sendCipher(abc), plainPartSha256s: ["x"] } }]) {
       const h = deps();
       await expect(runDirectSend(h.deps as never, input(bad))).rejects.toMatchObject({ failure: { kind: "PERMANENT" } });
       expect(h.calls).toEqual([]);
@@ -110,8 +111,8 @@ const waits: number[] = [];
 const mk = (fetchImpl: typeof fetch, direct: DirectPort | null) => createCatalogTransfer({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }), sleep: async (ms) => { waits.push(ms); }, direct });
 const blob = () => new Blob([new TextEncoder().encode("abc")], { type: "audio/mpeg" });
 // Clave de la parte (BGE1): el puerto la recibe en cada envío; aquí el puerto es un doble y no cifra.
-let partCipher: { key: CryptoKey; keyId: string; partIndex: number };
-beforeAll(async () => { const sealed = await sealedPart(new TextEncoder().encode("abc")); partCipher = { key: sealed.cipher.key, keyId: sealed.cipher.keyId, partIndex: 0 }; });
+let partCipher: { key: CryptoKey; keyId: string; partIndex: number; cipherSha256: string; plainPartSha256s: string[] };
+beforeAll(async () => { const sealed = await sealedPart(new TextEncoder().encode("abc")); partCipher = { key: sealed.cipher.key, keyId: sealed.cipher.keyId, partIndex: 0, cipherSha256: "d".repeat(64), plainPartSha256s: sendCipher(sealed).plainPartSha256s }; });
 const paths = (calls: Call[]) => calls.map((c) => `${c.method} ${c.url.replace("/catalog/v1/operations/top-1/parts/m0", "")}`);
 
 describe("catalogTransfer Direct B", () => {
@@ -124,7 +125,7 @@ describe("catalogTransfer Direct B", () => {
     // El ticket nombra el arriendo; el envío va con el bot del ticket, el tamaño cifrado y la clave con el SHA cifrado que fijó el servidor.
     expect(s.calls[0].body).toEqual({ sessionId: "ds-1" });
     expect(port.sent).toHaveLength(1);
-    expect(port.sent[0]).toMatchObject({ randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", transportId: "Bot20", size: 19, filename: "a.mp3", cipher: { key: partCipher.key, keyId: partCipher.keyId, partIndex: 0, partPlainSize: 3, declaredSha256: "d".repeat(64) } });
+    expect(port.sent[0]).toMatchObject({ randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", transportId: "Bot20", size: 19, filename: "a.mp3", cipher: { key: partCipher.key, keyId: partCipher.keyId, partIndex: 0, partPlainSize: 3, declaredSha256: "d".repeat(64), plainPartSha256s: partCipher.plainPartSha256s } });
     expect(s.calls[1].body).toEqual({ attempt: 1, receipt: { messageId: 5001, documentId: "88", size: 19, senderId: "20", chatId: "-1001" } });
   });
 
@@ -231,11 +232,20 @@ describe("catalogTransfer Direct B: arriendo y bytes cifrados (Ola 2)", () => {
     expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" });
   });
 
+  it("un ticket que declara otro contenido que el preparado (reanudación con otro archivo): sin efecto, nada se cifra ni se envía", async () => {
+    let tickets = 0;
+    const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++tickets, { declaredSha256: "e".repeat(64) }) } : { status: 200, body: { state: "UPLOAD_FAILED" } }));
+    const port = fakePort();
+    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 409, code: "PART_BYTES_MISMATCH" });
+    expect(tickets).toBe(1); expect(port.sent).toHaveLength(0);
+    expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" });
+  });
+
   it("el núcleo real del Worker: otro archivo con la misma clave y el SHA declarado no se sube ni se envía (no reutiliza nonces con otros datos)", async () => {
     const declared = await sealedPart(new TextEncoder().encode("abc"));
     const calls: string[] = [];
     const deps = { client: { uploadFile: async () => { calls.push("upload"); return {}; }, sendMedia: async () => { calls.push("send"); return { id: 1 }; } }, makeMedia: (u: unknown) => u, toLong: (d: string) => d, chatId: -1 };
-    await expect(runDirectSend(deps as never, { file: new Blob(["abd"]), filename: "a.mp3", mime: "audio/mpeg", caption: "catalog:v1 op=top-1 part=m0", randomId: "-1", size: declared.cipherSize, cipher: { ...declared.cipher, declaredSha256: declared.sha256 } })).rejects.toMatchObject({ failure: { kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" } });
+    await expect(runDirectSend(deps as never, { file: new Blob(["abd"]), filename: "a.mp3", mime: "audio/mpeg", caption: "catalog:v1 op=top-1 part=m0", randomId: "-1", size: declared.cipherSize, cipher: sendCipher(declared) })).rejects.toMatchObject({ failure: { kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" } });
     expect(calls).toEqual([]);
   });
 });

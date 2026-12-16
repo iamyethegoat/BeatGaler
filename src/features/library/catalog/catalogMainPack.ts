@@ -156,13 +156,14 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     const plain = new Blob(doc.parts as BlobPart[], { type: "application/octet-stream" });
     out.entries = doc.entries.length; out.sizeBytes = doc.size;
     // 4) cifrado (D9): clave nueva para este MAIN. Se cifra una vez en su propio Worker solo para conocer el tamaño y el SHA-256 de lo cifrado,
-    //    que el ticket fija con la clave; al enviar, el Worker de transporte vuelve a cifrar y compara ese SHA antes de publicar el mensaje.
+    //    que el ticket fija con la clave; al enviar, el Worker de transporte compara cada parte en claro con esta pasada antes de cifrarla y el
+    //    SHA de lo cifrado antes de publicar el mensaje.
     const fresh = generateFileKey();
-    let key: CryptoKey; let cipherSize: number; let cipherSha256: string; let ticket: MainTicket;
+    let key: CryptoKey; let cipherSize: number; let cipherSha256: string; let plainPartSha256s: string[]; let ticket: MainTicket;
     try {
       try {
         key = await importFileKey(fresh.raw);
-        ({ cipherSize, cipherSha256 } = await prepareEncryptedPart(plain, key, fresh.keyId, 0));
+        ({ cipherSize, cipherSha256, plainPartSha256s } = await prepareEncryptedPart(plain, key, fresh.keyId, 0));
       } catch (error) {
         if (aborted(signal)) return finish("aborted");
         return finish("failed", String((error as { code?: unknown } | null)?.code ?? "ENCRYPT_FAILED"));
@@ -186,7 +187,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     let sent: { messageId: number };
     try {
       sent = await direct.send({ blob: plain, filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size: ticket.size,
-        cipher: { key, keyId: fresh.keyId, partIndex: 0, partPlainSize: doc.size, declaredSha256: cipherSha256 } }, { signal });
+        cipher: { key, keyId: fresh.keyId, partIndex: 0, partPlainSize: doc.size, declaredSha256: cipherSha256, plainPartSha256s } }, { signal });
     } catch (error) {
       const failure = error instanceof DirectSendError ? error.failure : null;
       if (failure?.kind === "UNCERTAIN") return finish("uncertain", failure.code);

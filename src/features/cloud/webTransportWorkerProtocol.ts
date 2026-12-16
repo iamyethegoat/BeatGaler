@@ -1,4 +1,4 @@
-import type { DirectCipher } from "../library/catalog/catalogDirectTypes";
+import type { DirectCipher, DirectSendCipher } from "../library/catalog/catalogDirectTypes";
 import type { WebTransportSession } from "./webTransportSession";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
 import type { TempAuthBinding, TempAuthMetadata, TempAuthSessionState } from "./webTempAuth";
@@ -26,7 +26,7 @@ export interface WebTransportCatalogSendInput extends StorageChatTarget {
   randomId: string;
   /** Tamaño cifrado. */
   size: number;
-  cipher: DirectCipher & { declaredSha256: string };
+  cipher: DirectSendCipher;
 }
 /**
  * Lectura de un rango EN CLARO de una parte cifrada: `offset` múltiplo de 65.520 y fin en múltiplo de 65.520 o en el final de la parte; como

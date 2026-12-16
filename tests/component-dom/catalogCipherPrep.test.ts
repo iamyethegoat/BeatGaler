@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { prepareEncryptedPart } from "../../src/features/library/catalog/catalogCipherPrep";
 import { CatalogCipherError, UPLOAD_PART_PLAIN_BYTES, cipherSizeOf, encryptPart, generateFileKey, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
-import { plainBytes, sha256Hex } from "../helpers/bge1Fixture";
+import { plainBytes, plainPartShas, sha256Hex } from "../helpers/bge1Fixture";
 
 describe("prepareEncryptedPart", () => {
   it("declara los tamaños y los SHA-256 en claro y cifrado de la parte, igual que cifrarla entera de una vez (varias partes de subida y una corta)", async () => {
@@ -12,7 +12,8 @@ describe("prepareEncryptedPart", () => {
     const plain = plainBytes(2 * UPLOAD_PART_PLAIN_BYTES + 1000, 4);
     const prep = await prepareEncryptedPart(new Blob([plain as BlobPart]), key, keyId, 2);
     const sealed = await encryptPart(key, keyId, 2, plain, plain.byteLength, 0);
-    expect(prep).toEqual({ plainSize: plain.byteLength, plainSha256: sha256Hex(plain), cipherSize: cipherSizeOf(plain.byteLength), cipherSha256: sha256Hex(sealed) });
+    expect(prep).toEqual({ plainSize: plain.byteLength, plainSha256: sha256Hex(plain), cipherSize: cipherSizeOf(plain.byteLength), cipherSha256: sha256Hex(sealed), plainPartSha256s: plainPartShas(plain) });
+    expect(prep.plainPartSha256s).toHaveLength(3); // dos partes de subida enteras y una corta
     expect(sealed.byteLength).toBe(prep.cipherSize);
     // Otra parte (otros nonces) da otro cifrado: el índice de la parte entra en el resumen.
     expect((await prepareEncryptedPart(new Blob([plain as BlobPart]), key, keyId, 0)).cipherSha256).not.toBe(prep.cipherSha256);
