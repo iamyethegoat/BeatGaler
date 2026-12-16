@@ -1451,6 +1451,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 900000
+        },
+        {
+          "id": "ola2-drawer-operator-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/drawer-operator.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
         }
       ]
     },

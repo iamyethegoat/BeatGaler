@@ -1,0 +1,123 @@
+'use strict';
+// Ola 2 · S5 — operador de cajones sin base de datos: derechos por papel, EditAdmin con esos derechos, ritmo de un EditAdmin cada 2 s,
+// monitor periódico y la CLI (simulación por defecto, --apply solo con confirmación). Lo que necesita SQL real está en
+// tests/catalog/drawer-operator.integration.cjs (CI). Sin Telegram: el cliente MASTER es un doble.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const op = require('../drawer-operator');
+const { createDrawersCli } = require('../operator/drawers-cli');
+
+const ACTION = ['changeInfo', 'postMessages', 'editMessages', 'deleteMessages', 'banUsers', 'inviteUsers', 'pinMessages', 'addAdmins',
+  'anonymous', 'manageCall', 'manageTopics', 'postStories', 'editStories', 'deleteStories'];
+const granted = (rights) => ACTION.filter((r) => rights[r] === true);
+
+test('permisos por papel: TRANSPORT solo publica; VISITOR ninguno (sigue siendo admin); otro papel se rechaza', () => {
+  const transport = op.drawerAdminRights('TRANSPORT');
+  assert.equal(transport.className, 'ChatAdminRights');
+  assert.deepEqual(granted(transport), ['postMessages']);
+  assert.notEqual(transport.other, true);
+  const visitor = op.drawerAdminRights('VISITOR');
+  assert.deepEqual(granted(visitor), []);
+  assert.equal(visitor.other, true, 'sin `other` Telegram le quitaría el cargo de admin');
+  for (const role of ['FORWARDER', 'MASTER', '', undefined]) assert.throws(() => op.drawerAdminRights(role), (e) => e.code === 'DRAWER_ROLE_INVALID');
+});
+
+test('promoteInDrawer: un EditAdmin al canal y al bot con los derechos del papel', async () => {
+  const calls = [];
+  const master = { async invoke(request) { calls.push(request); return {}; } };
+  const channel = { className: 'Channel', id: 1 }; const bot = { className: 'User', id: 2 };
+  await op.promoteInDrawer(master, channel, bot, 'TRANSPORT');
+  await op.promoteInDrawer(master, channel, bot, 'VISITOR');
+  assert.deepEqual(calls.map((c) => c.className), ['channels.EditAdmin', 'channels.EditAdmin']);
+  assert.equal(calls[0].channel, channel); assert.equal(calls[0].userId, bot);
+  assert.deepEqual(granted(calls[0].adminRights), ['postMessages']);
+  assert.deepEqual(granted(calls[1].adminRights), []);
+  await assert.rejects(op.promoteInDrawer(master, channel, bot, 'FORWARDER'), (e) => e.code === 'DRAWER_ROLE_INVALID');
+  assert.equal(calls.length, 2, 'un papel inválido no llega a Telegram');
+});
+
+test('ritmo: como mucho un EditAdmin cada 2 s, también con llamadas a la vez', async () => {
+  let t = 1_000; const starts = [];
+  const paced = op.createPacer({ now: () => t, sleep: async (ms) => { t += ms; } });
+  await Promise.all([1, 2, 3].map((n) => paced(async () => { starts.push(t); return n; })));
+  await paced(async () => { starts.push(t); });
+  assert.equal(op.EDIT_ADMIN_SPACING_MS, 2_000);
+  assert.deepEqual(starts, [1_000, 3_000, 5_000, 7_000]);
+  t += 10_000; const later = t;
+  await paced(async () => { starts.push(t); });
+  assert.equal(starts.at(-1), later, 'pasado el intervalo no espera');
+});
+
+test('monitor: una pasada por intervalo, nunca dos a la vez; un fallo se registra y no lo para; stop() lo detiene', async () => {
+  let runs = 0; let inFlight = 0; let overlap = false; const logs = [];
+  const operator = {
+    async monitorOnce() {
+      runs++; inFlight++; if (inFlight > 1) overlap = true;
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      if (runs === 2) throw Object.assign(new Error('boom'), { code: 'PROVIDER_TIMEOUT' });
+      return { drawers: 1, missing: [], drift: [], repaired: [], failed: [], stoppedBy: null };
+    },
+  };
+  const stop = op.startMembershipMonitor({ operator, intervalMs: 5, log: (event, fields) => logs.push({ event, ...fields }) });
+  while (runs < 3) await new Promise((r) => setTimeout(r, 5));
+  await stop();
+  const after = runs;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(runs, after, 'después de stop() no hay más pasadas');
+  assert.equal(overlap, false);
+  assert.ok(logs.some((l) => l.event === 'drawer-monitor-failed' && l.code === 'PROVIDER_TIMEOUT'));
+  assert.ok(logs.some((l) => l.event === 'drawer-monitor' && l.drawers === 1));
+  assert.throws(() => op.startMembershipMonitor({ operator: {} }), /drawer operator/);
+});
+
+// CLI con un operador doble que anota cada llamada.
+function cliHarness({ confirmed = false } = {}) {
+  const calls = []; const masters = []; const confirms = [];
+  const createOperator = ({ master }) => {
+    const rec = (name) => async (args) => { calls.push({ name, args, master: Boolean(master) }); return { name, dryRun: args.dryRun }; };
+    return { createDrawer: rec('createDrawer'), addBots: rec('addBots'), openDrawer: rec('openDrawer'), sealDrawer: rec('sealDrawer'), monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog') };
+  };
+  const openMaster = async ({ masterId }) => { const s = { masterId, closed: false }; masters.push(s); return { port: { client: {} }, close: async () => { s.closed = true; } }; };
+  const confirm = async (request) => { confirms.push(request); return confirmed; };
+  const cli = createDrawersCli({ pool: { query: async () => ({ rows: [] }) }, openMaster, confirm, createOperator });
+  return { cli, calls, masters, confirms };
+}
+
+test('CLI: simulación por defecto, sin MASTER cuando no hace falta y sin aplicar nada', async () => {
+  const h = cliHarness();
+  const out = await h.cli.run(['add-bots', '--drawer', 'dr-A-1', '--bots', 'Bot20, Bot21', '--role', 'TRANSPORT']);
+  assert.equal(out.exitCode, 0); assert.equal(out.result.mode, 'dry-run');
+  assert.deepEqual(h.calls, [{ name: 'addBots', args: { drawerId: 'dr-A-1', botIds: ['Bot20', 'Bot21'], role: 'TRANSPORT', dryRun: true }, master: false }]);
+  assert.equal(h.masters.length, 0, 'la simulación de add-bots no abre la sesión MASTER');
+  assert.equal(h.confirms.length, 0);
+  await h.cli.run(['monitor']);
+  assert.deepEqual(h.calls.at(-1), { name: 'monitorOnce', args: { dryRun: true }, master: true }, 'la simulación del monitor lee Telegram');
+  assert.ok(h.masters.every((m) => m.closed), 'la sesión MASTER siempre se cierra');
+});
+
+test('CLI: --apply sin confirmación no aplica (STOP-APPROVAL); con confirmación aplica una vez y cierra MASTER', async () => {
+  const no = cliHarness({ confirmed: false });
+  await assert.rejects(no.cli.run(['seal-drawer', '--drawer', 'dr-A-1', '--reason', 'lleno', '--apply']), (e) => {
+    const d = no.cli.describeError(e);
+    assert.deepEqual([d.stop, d.code, d.exit_code], ['STOP-APPROVAL', 'NOT_CONFIRMED', 3]);
+    return true;
+  });
+  assert.deepEqual(no.calls.map((c) => c.args.dryRun), [true], 'solo el plan; nada aplicado');
+  assert.equal(no.confirms[0].target, 'dr-A-1');
+
+  const yes = cliHarness({ confirmed: true });
+  const out = await yes.cli.run(['create-drawer', '--family', 'A', '--apply', '--master-id', 'Master02']);
+  assert.equal(out.result.mode, 'apply');
+  assert.deepEqual(yes.calls.map((c) => [c.name, c.args.dryRun, c.master]), [['createDrawer', true, true], ['createDrawer', false, true]]);
+  assert.deepEqual(yes.masters.map((m) => [m.masterId, m.closed]), [['Master02', true]]);
+});
+
+test('CLI: errores de uso (exit 2) y ayuda', async () => {
+  const h = cliHarness();
+  for (const argv of [[], ['nope'], ['add-bots', '--drawer', 'dr-A-1'], ['seal-drawer', '--drawer', 'dr-A-1'], ['monitor', 'extra']]) {
+    await assert.rejects(h.cli.run(argv), (e) => h.cli.describeError(e).exit_code === 2, JSON.stringify(argv));
+  }
+  assert.match((await h.cli.run(['--help'])).result.help, /add-bots/);
+  assert.equal(h.calls.length, 0);
+});
