@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Restricciones de 0041, 0042 y Ola 2 (0051–0054) en PostgreSQL aislado, vía catalog-check.
+// T03 — Restricciones de 0041, 0042 y Ola 2 (0051–0055) en PostgreSQL aislado, vía catalog-check.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -277,4 +277,26 @@ test('0054: the door kind decides what a door may be; owner, id and kind are fix
   assert.equal(await member(null, token(9)), 'OK');
   assert.equal(await member(null, token(9)), '23505', 'one row per e-mail hash');
   assert.equal(await member('u3', token(8)), '23514', 'an account or an e-mail hash, not both');
+}));
+
+test('0055: a part verified after the migration carries its provider document; parts verified before it stay valid', () => withDb(async (pool) => {
+  const all = mig.listMigrations();
+  await mig.applyMigrations(pool, all.filter((m) => m.version < '0055'));
+  await seedUsers(pool);
+  await nativeLibrary(pool, 'u1', 'v1', '-1001');
+  await pool.query(`INSERT INTO catalog_beats(user_id, generation_id, beat_id, state, manual_rank, legacy_json, legacy_sha256, legacy_export_bytes, name_display, name_search, key_display, key_search, bpm_display, rating_display)
+    VALUES ('u1', 'g1', 'b-1', 'ACTIVE', 1, '{}', encode(sha256(convert_to('{}', 'UTF8')), 'hex'), 2, 'Untitled', 'untitled', '', '', '', 0)`);
+  await pool.query(`INSERT INTO catalog_transfer_operations(user_id, operation_id, generation_id, authority_era, authority_epoch, kind, idempotency_key, request_hash, intent_json, beat_id, chat_id, sender_id)
+    VALUES ('u1', 'top-1', 'g1', gen_random_uuid(), 1, 'IMPORT', 'idem-1', $1, '{}', 'b-1', '-1001', 'Bot20')`, [hash]);
+  const part = (i, state, documentId) => one(pool, `INSERT INTO catalog_operation_parts(user_id, operation_id, part_key, slot_key, role, part_index, declared_size, random_id, sender_id, chat_id,
+      dispatch_state, receipt_json, provider_message_id, provider_document_id, verified_at, verified_size)
+    VALUES ('u1', 'top-1', $1, 'FILES:' || $2, 'WAV', 0, 10, $3, 'Bot20', '-1001', $4, CASE WHEN $4 = 'PENDING' THEN NULL ELSE '{}' END, CASE WHEN $4 = 'PENDING' THEN NULL ELSE 7 END, $5,
+      CASE WHEN $4 = 'VERIFIED' THEN now() END, CASE WHEN $4 = 'VERIFIED' THEN 10 END)`, [`p${i}`, String(i), String(i + 1), state, documentId]);
+  assert.equal(await part(0, 'VERIFIED', null), 'OK', 'before 0055 a verified part could lack its document');
+  await mig.applyMigrations(pool, all);
+  assert.equal(await part(1, 'VERIFIED', null), '23514', 'a new verified part needs its document');
+  assert.equal(await part(2, 'VERIFIED', '555'), 'OK');
+  assert.equal(await part(3, 'RECEIPT', null), 'OK', 'a receipt may still come without a document');
+  assert.equal(await part(4, 'PENDING', null), 'OK');
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_operation_parts WHERE part_key = 'p0'")).rows[0].n, 1, 'the old row was not rejected');
 }));

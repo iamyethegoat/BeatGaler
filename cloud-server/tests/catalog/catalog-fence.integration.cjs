@@ -94,7 +94,7 @@ test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin ve
   await pool.query('UPDATE catalog_jobs SET next_attempt_at = now() WHERE user_id = $1', [libA.userId]); // el backoff del reintento no se espera en pruebas
   const [job] = await ops.claimJobs({ owner: 'w1', kinds: ['TRANSFER_VERIFY'] });
   await pool.query("UPDATE catalog_jobs SET lease_until = now() - interval '1 second' WHERE job_id = $1", [job.jobId]);
-  const w2 = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: { async verifyMessage() { return { size: 42, sha256: null }; }, async searchByRandomId() { return []; } }, owner: 'w2', options: { renewEveryMs: 100_000 } });
+  const w2 = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: { async verifyMessage({ documentId }) { return { size: 42, sha256: null, documentId: documentId ?? '4242' }; }, async searchByRandomId() { return []; } }, owner: 'w2', options: { renewEveryMs: 100_000 } });
   const r2 = await w2.runOnce();
   assert.equal(r2.find((x) => x.jobId === job.jobId)?.outcome, 'done');
   await rejects(ops.completeJob({ jobId: job.jobId, lease: job.lease }), 'LEASE_FENCED');

@@ -272,8 +272,9 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
     const plain = crypto.createHash('sha256');
     const seen = [];
     for (const p of parts) {
+      let provider;
       try {
-        await telegram.verifyMessage({ chatId: p.chat_id, messageId: Number(p.message_id), senderId, documentId: p.document_id, operationId: move.operationId, partKey: p.part_key });
+        provider = await telegram.verifyMessage({ chatId: p.chat_id, messageId: Number(p.message_id), senderId, documentId: p.document_id, operationId: move.operationId, partKey: p.part_key });
       } catch (error) {
         if (isFatal(error)) throw error;
         // El recibo apunta a un mensaje que no está o no es esa parte: no se arregla repitiendo.
@@ -287,12 +288,12 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
         for (const piece of await decryptor.push(bytes)) plain.update(piece);
         decryptor.finish();
       } catch { throw stopData('DRAWER_DECRYPT_FAILED'); }
-      seen.push({ p, size: bytes.length, sha });
+      seen.push({ p, size: bytes.length, sha, documentId: provider.documentId });
     }
     if (plain.digest('hex') !== move.plainSha256) throw stopData('PLAIN_MISMATCH');
-    for (const { p, size, sha } of seen) {
+    for (const { p, size, sha, documentId } of seen) {
       if (p.dispatch_state !== 'RECEIPT') continue;
-      await operations.recordVerification({ userId: lib.user_id, operationId: move.operationId, partKey: p.part_key, evidence: { size, sha256: sha, provider: 'telegram', messageId: Number(p.message_id) } });
+      await operations.recordVerification({ userId: lib.user_id, operationId: move.operationId, partKey: p.part_key, evidence: { size, sha256: sha, documentId, provider: 'telegram', messageId: Number(p.message_id) } });
     }
     const done = await operations.commitOperation({ userId: lib.user_id, era: lib.era, epoch: lib.epoch, operationId: move.operationId });
     if (done.status !== 200) throw uncertain('NOT_READY');

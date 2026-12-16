@@ -72,7 +72,7 @@ async function transfer(ops, hdr, op, { verify = true, messageBase = 5000 } = {}
   for (const [i, p] of op.parts.entries()) {
     await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: p.partKey });
     await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, receipt: { messageId: messageBase + i, documentId: `${900000 + i}`, size: Number(p.declaredSize) } });
-    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256 } });
+    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256, documentId: `${900000 + i}` } });
   }
 }
 

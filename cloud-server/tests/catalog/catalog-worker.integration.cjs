@@ -74,16 +74,17 @@ const master = () => ({ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIn
 // Muestrea el pool: un cliente retenido durante el efecto remoto se vería en todas las muestras; la renovación breve del lease, no.
 const settlesIdle = async (pool, samples = 10) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
-// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado).
+// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
+// es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
 function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
   const calls = { verify: 0, search: 0, inflight: 0, maxInflight: 0 };
   let gate = null; let open = null;
   return {
     calls, messages,
     hold() { gate = new Promise((r) => { open = r; }); }, release() { open?.(); gate = null; },
-    async verifyMessage({ messageId, declaredSize }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null }; } finally { calls.inflight--; } },
+    async verifyMessage({ messageId, declaredSize, documentId = null }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null, documentId: documentId ?? String(900000 + messageId) }; } finally { calls.inflight--; } },
     async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (E5 opción A; el gateway de búsqueda real no la tiene)
-    async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, size: m.size, sha256: m.sha256 ?? null })); },
+    async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, documentId: String(900000 + m.messageId), size: m.size, sha256: m.sha256 ?? null })); },
   };
 }
 
