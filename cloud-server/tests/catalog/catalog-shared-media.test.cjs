@@ -126,11 +126,13 @@ test('every deny or absence is the same 404, never unwraps, and the owner never 
   assert.deepEqual(own.log, [], 'the owner is turned away before any read');
 });
 
-test('download follows the slot: the beat flag or a kind that overrides it (COWORK), never a LISTEN door', async () => {
+test('download follows the slot: the beat flag or a kind that overrides it (COWORK, PACK, LINK), never a LISTEN door', async () => {
   const link = (over) => door({ rights: 'LISTEN_DOWNLOAD', ...over });
   await hidden(world({ facts: { beat: beat(), doors: [door()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN door asks for a download slot');
   await hidden(world({ facts: { beat: beat({ downloadable: true }), doors: [door()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN door, downloadable beat');
-  await hidden(world({ facts: { beat: beat(), doors: [link()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN_DOWNLOAD link, beat not downloadable');
+  assert.equal((await world({ facts: { beat: beat(), doors: [link()] } }).ask({ slotKey: 'FILES:0', doorToken: TOKEN })).slotKey, 'FILES:0', 'D3: a LISTEN_DOWNLOAD link skips the beat flag');
+  const inbox = door({ kind: 'INBOX', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', members: [VIEWER] });
+  await hidden(world({ facts: { beat: beat(), doors: [inbox] } }), { slotKey: 'FILES:0' }, 'LISTEN_DOWNLOAD inbox, beat not downloadable');
   const flag = world({ facts: { beat: beat({ downloadable: true }), doors: [link()] } });
   assert.equal((await flag.ask({ slotKey: 'FILES:0', doorToken: TOKEN })).slotKey, 'FILES:0');
   const cowork = { beat: beat(), doors: [door({ kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', members: [VIEWER] })] };

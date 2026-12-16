@@ -210,6 +210,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola3-catalog-visitor-direct",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-visitor-direct.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "ola2-catalog-door-store",
           "cmd": [
             "node",
@@ -446,6 +456,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 300000
+        },
+        {
+          "id": "ola3-catalog-share-schema-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-share-schema.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
         }
       ]
     },
@@ -883,6 +905,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola3-catalog-visitor-direct",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-visitor-direct.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t11-transport-gateway",
           "cmd": [
             "node",
@@ -1051,6 +1083,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-drawers.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
+        },
+        {
+          "id": "ola3-catalog-visitor-leases-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-visitor-leases.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000

@@ -183,13 +183,12 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     const tLater = (await create(A, { kind: 'LINK', startsAt: new Date(Date.now() + 86_400_000).toISOString() })).doorToken;
     await hidden({ doorToken: tLater }, 'link not open yet');
 
-    // 7) Descarga: solo si el beat es descargable o la puerta lo salta (COWORK); una puerta de escucha nunca
+    // 7) Descarga: solo si el beat es descargable o la puerta lo salta (COWORK, PACK, LINK: D1/D3); una puerta de escucha nunca
     tDownload = (await create(A, { kind: 'LINK', rights: 'LISTEN_DOWNLOAD' })).doorToken;
-    await hidden({ doorToken: tDownload, slotKey: 'FILES:0' }, 'download link, beat not downloadable');
-    await sharing('PRIVATE', true);
     const wav = await ask({ doorToken: tDownload, slotKey: 'FILES:0' });
     assert.deepEqual([wav.slotKey, wav.role, wav.encryption.scheme], ['FILES:0', 'WAV', 'BGE1']);
     assert.notEqual(wav.encryption.keyId, got.encryption.keyId, 'each file has its own key');
+    await sharing('PRIVATE', true);
     await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'downloadable beat, LISTEN link');
     await sharing('PRIVATE', false);
     const cowork = await create(A, { kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD' });
