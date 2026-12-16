@@ -1,12 +1,12 @@
 'use strict';
-// T16/T11 — Conexión del gateway real de medios (NATIVO r2.1 §8.6) a server.js y al worker. Enrutador por chat sobre el adaptador
-// `createTelegramGateway` (T11): el chat de cada biblioteca (vaults.telegram_chat_id) determina el bot de transporte asignado
-// (vaults.transport_bot_id) y el envío/lectura/borrado se hace con la sesión MTProto de ESE bot. Ningún token sale del proceso.
+// T16/T11 + Ola 2 (S4) — Gateway real de medios (NATIVO r2.1 §8.6) para server.js y el worker: SOLO metadatos (verificar, borrar, probar
+// ausencia). Cada chat es un cajón compartido (canal de Telegram) y lo atiende un bot MIEMBRO de ese cajón: `resolveBots(chatId)` da los bots
+// listos, mejor primero (SQL es la única autoridad; en el montaje, `memberBotsForChat` de catalog/drawers.js). Ningún token sale del proceso.
 //  - Apagado por defecto: sin BEATGALER_CATALOG_GATEWAY_ENABLED=true no se monta nada (fail-closed, 503 / jobs en reintento).
 //  - En producción exige además BEATGALER_CATALOG_G2_APPROVED=true (dictamen G2): G2 sigue NOT_PROVEN, el cercado no se declara aquí.
 //  - Clientes perezosos: no se abre ninguna sesión (ni se lee ningún token) hasta la primera operación real.
-//  - Bots en cuarentena o con rotación pendiente se rechazan antes de cualquier efecto externo.
-//  - Sin `proveUniqueMatch`: toda reconciliación por búsqueda sigue en revisión manual (Opción A, E5).
+//  - Un cajón sin miembro listo (o un chat que no es cajón) falla cerrado antes de cualquier efecto externo.
+//  - D12: un bot no puede llamar a messages.Search. La reconciliación por búsqueda responde SEARCH_UNSUPPORTED y queda para MASTER.
 const { readCatalogConfig, GATEWAY_FLAG, G2_FLAG, OWNER_EXCEPTION_FLAG } = require('./catalog/config');
 const { createTelegramGateway, GatewayError } = require('./catalog/transport-gateway');
 
@@ -26,31 +26,45 @@ function assertGatewayConfigAllowed(config) {
 
 function assertGatewayAllowed(env) { return assertGatewayConfigAllowed(readCatalogConfig(env)); }
 
-function createGatewayRuntime({ pool, clientProvider, sdk, log = null, chatTtlMs = 5_000, now = () => Date.now() } = {}) {
-  if (!pool || typeof pool.query !== 'function') throw new Error('gateway runtime requires a PostgreSQL pool');
+// Un bot que dejó de ser miembro del cajón (lo sacaron o se fue) devuelve estos rechazos al leer. Otro miembro puede atender la lectura cuando
+// el monitor de S5 lo marque MISSING, así que no es un fallo permanente del archivo: la lectura se reintenta y la caché del cajón se vacía.
+const NOT_MEMBER_RE = /^(CHANNEL_PRIVATE|CHAT_ADMIN_REQUIRED|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL)$/;
+
+function createGatewayRuntime({ resolveBots, clientProvider, sdk, log = null, chatTtlMs = 5_000, now = () => Date.now() } = {}) {
+  if (typeof resolveBots !== 'function') throw new Error('gateway runtime requires resolveBots(chatId) → drawer member bots');
   if (!clientProvider || typeof clientProvider.open !== 'function') throw new Error('gateway runtime requires clientProvider.open(botId)');
   if (!sdk || !sdk.Api || typeof sdk.bigInt !== 'function') throw new Error('gateway runtime requires sdk { Api, bigInt }');
-  const chatCache = new Map(); // chatId -> { botId, until }
+  const chatCache = new Map(); // chatId -> { members, until }
   const bots = new Map(); // botId -> Promise<{ gateway, client }>
-  const metrics = { routed: 0, botsOpened: 0, botOpenFailures: 0, botsDropped: 0, rejectedBot: 0, unresolvedChat: 0 };
+  const metrics = { routed: 0, botsOpened: 0, botOpenFailures: 0, botsDropped: 0, unresolvedChat: 0, notMember: 0, searchRefused: 0 };
   const botCooldown = new Map(); // botId -> epoch ms hasta el que NO se intenta abrir sesión (FLOOD_WAIT del inicio de sesión del bot)
   // Segundos de espera pedidos por Telegram (FLOOD_WAIT_x / error 420). 0 = el fallo no es una espera de flood.
   const floodSeconds = (e) => { const n = Number(e && e.seconds); if (Number.isFinite(n) && n > 0) return Math.min(Math.ceil(n), 86_400); const m = /FLOOD_WAIT_?(\d+)/i.exec(String((e && (e.errorMessage || e.message)) || '')); if (m) return Math.min(Number(m[1]), 86_400); return Number(e && e.code) === 420 ? 60 : 0; };
   const warn = (event, fields) => { if (log && typeof log.warn === 'function') log.warn('catalog-gateway-runtime', { event, ...fields }); };
-
-  // chat → bot de transporte asignado (SQL es la única autoridad). Nunca se elige un bot "por intuición" si la fila falta.
-  async function botForChat(chatId, { fresh = false } = {}) {
+  const chatKey = (chatId) => {
     const key = String(chatId == null ? '' : chatId);
     if (!/^-?[0-9]{1,20}$/.test(key)) throw new GatewayError('CHAT_INVALID', 'chatId must be a numeric Telegram chat id', { transient: false });
+    return key;
+  };
+
+  // Bots miembros listos del cajón, mejor primero. Las lecturas toleran la caché corta (TTL); los efectos la saltan (fresh).
+  async function membersOf(key, fresh) {
     const hit = chatCache.get(key);
-    if (!fresh && hit && hit.until > now()) return hit.botId;
-    chatCache.delete(key); // cualquier rechazo o cambio posterior deja la caché sin asignación vigente
-    const r = (await pool.query('SELECT v.transport_bot_id AS bot_id, b.quarantined, b.rotation_pending FROM vaults v LEFT JOIN transport_bots b ON b.id = v.transport_bot_id WHERE v.telegram_chat_id = $1', [key])).rows[0];
-    if (!r || !r.bot_id) { metrics.unresolvedChat++; throw new GatewayError('CHAT_BOT_UNRESOLVED', 'no transport bot is assigned to this chat', { transient: false, status: 404 }); }
-    if (r.quarantined) { metrics.rejectedBot++; throw new GatewayError('BOT_QUARANTINED', 'the assigned transport bot is quarantined', { transient: false, status: 403 }); }
-    if (r.rotation_pending) { metrics.rejectedBot++; throw new GatewayError('BOT_ROTATION_PENDING', 'the assigned transport bot is being rotated', { transient: true, retryAfterMs: 60_000, status: 503 }); }
-    chatCache.set(key, { botId: String(r.bot_id), until: now() + chatTtlMs });
-    return String(r.bot_id);
+    if (!fresh && hit && hit.until > now()) return hit.members;
+    chatCache.delete(key);
+    const list = await resolveBots(key);
+    const members = Array.isArray(list) ? list.map(String).filter(Boolean) : [];
+    // Sin miembro listo (o no es un cajón) no se elige ningún bot "por intuición": falla cerrado, sin abrir sesión. Reintentable: el monitor
+    // puede devolver un miembro a ACTIVE.
+    if (!members.length) { metrics.unresolvedChat++; throw new GatewayError('CHAT_BOT_UNRESOLVED', 'no ready member bot serves this drawer', { transient: true, retryAfterMs: 60_000, status: 503 }); }
+    chatCache.set(key, { members, until: now() + chatTtlMs });
+    return members;
+  }
+
+  // Primer miembro con sesión ya abierta; si no hay ninguno, el primero que no esté en espera por flood; si todos lo están, el primero.
+  async function botForChat(chatId, { fresh = false } = {}) {
+    const members = await membersOf(chatKey(chatId), fresh);
+    return members.find((id) => bots.has(id)) || members.find((id) => !((botCooldown.get(id) || 0) > now())) || members[0];
   }
 
   async function openBot(botId) {
@@ -92,8 +106,8 @@ function createGatewayRuntime({ pool, clientProvider, sdk, log = null, chatTtlMs
     return { botId, ...(await p) };
   }
 
-  // Operaciones con efecto externo (envío, borrado): asignación y banderas SIEMPRE frescas de SQL (una consulta por la clave única del chat);
-  // las lecturas toleran la caché corta (TTL). Un envío ya en vuelo no se puede revocar: el cerco real es el control de credenciales (G2).
+  // Efectos (borrado): miembros SIEMPRE frescos de SQL; las lecturas toleran la caché corta (TTL). Un efecto ya en vuelo no se puede revocar:
+  // el cerco real es el control de credenciales (G2).
   const call = (method, { fresh = false } = {}) => async (args = {}) => {
     let route;
     try { route = await routeFor(args.chatId, fresh); } catch (error) { // ruteo/apertura: ocurre antes de delegar en el gateway → ningún efecto externo
@@ -103,12 +117,24 @@ function createGatewayRuntime({ pool, clientProvider, sdk, log = null, chatTtlMs
     const { botId, gateway } = route;
     try { return await gateway[method](args); } catch (error) {
       if (error && error.code === 'CREDENTIAL_REVOKED') { chatCache.clear(); dropBot(botId, 'CREDENTIAL_REVOKED'); }
+      const rpc = error && error.classification && error.classification.kind === 'PERMANENT' ? error.classification.code : '';
+      if (NOT_MEMBER_RE.test(rpc)) {
+        chatCache.delete(String(args.chatId)); metrics.notMember++; warn('BOT_NOT_IN_DRAWER', { botId, chatId: String(args.chatId), rpc });
+        // Solo las lecturas se reintentan; un efecto rechazado sigue siendo permanente (no se aplicó).
+        if (!fresh) throw new GatewayError('GATEWAY_BOT_NOT_MEMBER', 'the drawer bot could not read the drawer', { transient: true, retryAfterMs: 60_000, status: 503, effectPossible: false, reason: rpc });
+      }
       throw error;
     }
   };
 
+  // D12: un bot no puede llamar a messages.Search. Falla cerrado sin abrir sesión: la parte sigue en RECONCILE y la reconcilia MASTER (operador).
+  async function searchByRandomId() {
+    metrics.searchRefused++;
+    throw new GatewayError('SEARCH_UNSUPPORTED', 'a bot session cannot search messages; reconcile with MASTER', { transient: false, effectPossible: false, classification: { kind: 'PERMANENT', action: 'RECONCILE', effectPossible: false } });
+  }
+
   const gateway = Object.freeze({
-    verifyMessage: call('verifyMessage'), searchByRandomId: call('searchByRandomId'), deleteMessage: call('deleteMessage', { fresh: true }), probeAbsence: call('probeAbsence'),
+    verifyMessage: call('verifyMessage'), searchByRandomId, deleteMessage: call('deleteMessage', { fresh: true }), probeAbsence: call('probeAbsence'),
     metrics, runtime: Object.freeze({ botsOpen: () => bots.size }),
   });
   async function close() {
@@ -143,16 +169,18 @@ function createRealBotClientProvider({ credentialFor, apiCredentials, telegram =
   };
 }
 
-// Montaje desde entorno. Devuelve null si está apagado. `credentialFor` por defecto = pool de transporte vigente.
-function gatewayFromEnv({ pool, env, catalogConfig = readCatalogConfig(env), log = null, credentialFor = null, clientProvider = null, sdk = null } = {}) {
+// Montaje desde entorno. Devuelve null si está apagado. `credentialFor` por defecto = pool de transporte vigente; `resolveBots` por defecto =
+// miembros listos del cajón según catalog/drawers.js (`memberBotsForChat(queryable, chatId) → string[]`, la única regla de elegibilidad).
+function gatewayFromEnv({ pool, env, catalogConfig = readCatalogConfig(env), log = null, credentialFor = null, clientProvider = null, sdk = null, resolveBots = null } = {}) {
   if (!assertGatewayConfigAllowed(catalogConfig)) return null;
   if (!pool) throw new Error('STOP-ENV: the catalog gateway requires the PostgreSQL control plane');
+  const members = resolveBots || ((chatId) => require('./catalog/drawers').memberBotsForChat(pool, chatId));
   const sdkReal = sdk || (() => { const { Api } = require('telegram'); return { Api, bigInt: require('big-integer') }; })();
   const provider = clientProvider || createRealBotClientProvider({
     credentialFor: credentialFor || ((botId) => require('./catalog-telegram-transport').getCatalogTelegramTransport().catalogBotCredential(botId)),
     apiCredentials: () => { const apiId = Number(env.TELEGRAM_API_ID); const apiHash = String(env.TELEGRAM_API_HASH || ''); if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) throw Object.assign(new Error('Telegram API credentials are missing'), { code: 'API_CREDENTIALS_MISSING', transient: false }); return { apiId, apiHash }; },
   });
-  return createGatewayRuntime({ pool, clientProvider: provider, sdk: sdkReal, log });
+  return createGatewayRuntime({ resolveBots: members, clientProvider: provider, sdk: sdkReal, log });
 }
 
 module.exports = Object.freeze({ GATEWAY_FLAG, G2_FLAG, OWNER_EXCEPTION_FLAG, gatewayEnabled, assertGatewayAllowed, createGatewayRuntime, createRealBotClientProvider, gatewayFromEnv });
