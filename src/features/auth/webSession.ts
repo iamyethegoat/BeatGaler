@@ -2,8 +2,8 @@ import { platform } from "../../platform";
 import { playTrace } from "../playback/playTrace";
 import { getWebAccountGeneration, setActiveWebAccountId } from "./activeWebAccount";
 import { installWebFetchBoundary } from "./webFetchBoundary";
-import { rotateWebClientId } from "../../lib/webClientId";
-import { WEB_SESSION_MARKER_KEY, WEB_CSRF_SESSION_KEY as CSRF_KEY } from "./webSessionBootstrap";
+import { adoptWebClientId, rotateWebClientId } from "../../lib/webClientId";
+import { WEB_SESSION_ENDED, WEB_SESSION_MARKER_KEY, WEB_CSRF_SESSION_KEY as CSRF_KEY, hasPossibleWebSession } from "./webSessionBootstrap";
 
 const TOKEN_KEY = "beatgaler:account-session:v1";
 const BROWSER_SESSION_SENTINEL = "browser-cookie-session";
@@ -163,7 +163,7 @@ export async function getBeatGalerInstallationId(): Promise<string> {
 // on a new installation, as it would after clearing the browser data.
 function clearLocalSessionState(): void {
   localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(WEB_SESSION_MARKER_KEY);
+  localStorage.setItem(WEB_SESSION_MARKER_KEY, WEB_SESSION_ENDED);
   try { sessionStorage.removeItem(CSRF_KEY); } catch {}
   rotateWebClientId();
 }
@@ -318,12 +318,19 @@ export function restoreBeatGalerSession(): Promise<BeatGalerAccount | null> {
   const pending = (async (): Promise<BeatGalerAccount | null> => {
     const generation = getWebAccountGeneration();
     const legacyToken = localStorage.getItem(TOKEN_KEY);
-    const hasWebMarker = localStorage.getItem(WEB_SESSION_MARKER_KEY) === "1";
-    const token = legacyToken || (hasWebMarker ? BROWSER_SESSION_SENTINEL : null);
+    const token = legacyToken || (hasPossibleWebSession() ? BROWSER_SESSION_SENTINEL : null);
     if (!token) return null;
+    // Only the cookie shows the session: this browser lost its local storage, and its installation id with it. It asks
+    // for the installation the session holds instead of adding a new one to the account.
+    const adoptInstallation = !legacyToken && localStorage.getItem(WEB_SESSION_MARKER_KEY) !== "1";
     try {
-      const result = await authRequest("/auth/session", { beatgalerUserId: await getBeatGalerInstallationId() }, token);
+      const result = await authRequest("/auth/session", {
+        beatgalerUserId: await getBeatGalerInstallationId(), ...(adoptInstallation ? { adoptInstallation: true } : {}),
+      }, token);
       if (generation !== getWebAccountGeneration()) return null;
+      if (adoptInstallation && typeof result?.installation_id === "string" && result.installation_id) {
+        adoptWebClientId(result.installation_id);
+      }
       const confirmation = prepareWebSessionConfirmation(result, "restore");
       if (!confirmation.finish()) return null;
       return result.user;
@@ -543,7 +550,7 @@ export function logoutBeatGalerAccount(): Promise<void> {
   setActiveWebAccountId(null);
   window.dispatchEvent(new Event("beatgaler:account-logged-out"));
   localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(WEB_SESSION_MARKER_KEY);
+  localStorage.setItem(WEB_SESSION_MARKER_KEY, WEB_SESSION_ENDED);
   const pending = (async () => {
     const remote = (async () => {
       try { if (token) await authRequest("/auth/logout", { beatgalerUserId: await getBeatGalerInstallationId() }, token); } catch {}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveWebAccountId, setActiveWebAccountId } from "../../src/features/auth/activeWebAccount";
 import { loginBeatGalerAccount } from "../../src/features/auth/webSignIn";
 import {
@@ -127,7 +127,8 @@ describe("Web session", () => {
 
     await expect(restoreBeatGalerSession()).resolves.toBeNull();
     expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
-    expect(localStorage.getItem(WEB_SESSION_MARKER_KEY)).toBeNull();
+    expect(localStorage.getItem(WEB_SESSION_MARKER_KEY)).toBe("0");
+    expect(getBeatGalerAuthToken()).toBeNull();
   });
 
   it("keeps the saved session on offline/network failure instead of treating it as expiry", async () => {
@@ -191,6 +192,75 @@ describe("Web session", () => {
     await expect(revokeAllBeatGalerSessions()).resolves.toBe(2);
     expect(await getBeatGalerInstallationId()).not.toBe(first);
     vi.unstubAllGlobals();
+  });
+});
+
+// The browser lost its local storage (marker and installation id) but kept the session cookies. jsdom refuses __Host-
+// cookies on http://localhost, so the test owns document.cookie.
+describe("Web session kept only by its cookie", () => {
+  let cookie = "";
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem(API_KEY, SAME_ORIGIN_API);
+    cookie = "__Host-beatgaler_csrf=csrf-cookie";
+    Object.defineProperty(document, "cookie", { configurable: true, get: () => cookie, set: () => {} });
+  });
+  afterEach(() => {
+    delete (document as Document & { cookie?: string }).cookie;
+    vi.unstubAllGlobals();
+  });
+  function sessionServer(answer: () => Response) {
+    const sent: Array<[string, Record<string, unknown>]> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const route = String(input).slice(SAME_ORIGIN_API.length);
+      sent.push([route, JSON.parse(String(init?.body || "{}"))]);
+      return route === "/auth/session" ? answer() : new Response(JSON.stringify({ ok: true }));
+    }));
+    return sent;
+  }
+  const kept = { id: "kept-user", username: "kept#0001", storage_ready: true };
+
+  it("asks the server, takes back the installation the session holds and remembers the session", async () => {
+    const fresh = await getBeatGalerInstallationId();
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept, installation_id: "beatgaler-web-held", csrf_token: "c" })));
+    await expect(restoreBeatGalerSession()).resolves.toEqual(kept);
+    expect(sent).toEqual([["/auth/session", { beatgalerUserId: fresh, adoptInstallation: true }]]);
+    expect(await getBeatGalerInstallationId()).toBe("beatgaler-web-held");
+    expect([localStorage.getItem(WEB_SESSION_MARKER_KEY), getBeatGalerAuthToken()]).toEqual(["1", "browser-cookie-session"]);
+  });
+
+  it("with its marker the browser keeps its own installation and does not ask for another", async () => {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    const own = await getBeatGalerInstallationId();
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept, installation_id: own, csrf_token: "c" })));
+    await expect(restoreBeatGalerSession()).resolves.toEqual(kept);
+    expect(sent).toEqual([["/auth/session", { beatgalerUserId: own }]]);
+    expect(await getBeatGalerInstallationId()).toBe(own);
+  });
+
+  it("clears an expired session once: the ended marker outweighs a cookie the server could not clear", async () => {
+    const sent = sessionServer(() => new Response(JSON.stringify({ code: "SESSION_INVALID" }), { status: 401 }));
+    await expect(restoreBeatGalerSession()).resolves.toBeNull();
+    await expect(restoreBeatGalerSession()).resolves.toBeNull();
+    expect(sent.map(([route]) => route)).toEqual(["/auth/session"]);
+    expect(localStorage.getItem(WEB_SESSION_MARKER_KEY)).toBe("0");
+  });
+
+  it("a sign-out the server never received does not come back through the cookie it left", async () => {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network unavailable"); }));
+    await logoutBeatGalerAccount();
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept })));
+    await expect(restoreBeatGalerSession()).resolves.toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it("without the cookie or the marker nothing is asked", async () => {
+    cookie = "";
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept })));
+    await expect(restoreBeatGalerSession()).resolves.toBeNull();
+    expect(sent).toEqual([]);
   });
 });
 

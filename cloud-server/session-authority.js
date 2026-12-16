@@ -1,6 +1,8 @@
 'use strict';
 
+// A session lasts SESSION_TTL_MS from its last restore (/auth/session), and never past SESSION_MAX_AGE_MS from its sign-in.
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 const INVALID = 'SESSION_INVALID';
 const UNAVAILABLE = 'SESSION_AUTHORITY_UNAVAILABLE';
 const INSTALLATION_REFUSALS = new Map([
@@ -119,6 +121,6 @@ function createSessionAuthority(port, { accounts = port.accounts, installations 
 }
 
 module.exports = {
-  SESSION_TTL_MS, createSessionAuthority, actorFromRequest, requestSession, sendAuthorityFailure, sendSessionInvalid,
-  sendSessionUnavailable, sessionVault,
+  SESSION_MAX_AGE_MS, SESSION_TTL_MS, createSessionAuthority, actorFromRequest, requestSession, sendAuthorityFailure,
+  sendSessionInvalid, sendSessionUnavailable, sessionVault,
 };

@@ -174,7 +174,8 @@ test('M7.5n-n0 · login, restauración, contraseña, MFA, correo heredado y logo
 
     const resumed = await cloud.request('session', { body: { beatgalerUserId: account.installation }, headers: session.headers });
     const resumedJson = json(resumed, 200, null);
-    accountPayload(resumedJson, account, 'csrf_token session_transport');
+    accountPayload(resumedJson, account, 'csrf_token session_transport installation_id');
+    assert.equal(resumedJson.installation_id, account.installation);
     const restored = cookieSession(resumed, resumedJson);
     assert.equal(restored.token, session.token);
     assert.deepEqual(await sessionHashes(pool, account), [sha256(session.token)]);
@@ -608,7 +609,8 @@ test('M7.5n-n0 · syncXIdentity no llega a guardar en postgres; PG decide cuánd
     assert.equal(xMeCalls, 1);
     await cloud.send({ advanceMs: 6 * 60 * 1000 });
     const later = web(await cloud.request('session', { headers: auth, body: { beatgalerUserId: 'install_golden_sync' } }), 200);
-    keys(later, 'ok token user csrf_token session_transport');
+    keys(later, 'ok token user csrf_token session_transport installation_id');
+    assert.equal(later.installation_id, 'install_golden_sync');
     // Hecho actual: el puente adopta la identidad X desde PG sin tokens, así que pasados 5 min no hay token
     // ni refresh, syncXIdentity sale antes de llamar a X y no hay saveAuthData.
     assert.equal((await cloud.send({})).xMeCalls, 1);

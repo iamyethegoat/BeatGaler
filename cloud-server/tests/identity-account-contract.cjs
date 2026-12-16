@@ -6,7 +6,8 @@
 //
 // A fixture from `await create()` gives: `port` ({ sessions, accounts }), `reopen()` (another port over the same stored
 // data: restart or second writer), async `seed.{user,installation,vault,capability,provider,token}`, `capabilityStatus(id)`,
-// `tokenExists(hash)`, `alerts` (what the port's alert received, when the adapter has one), `epoch` (the live OAuth guard epoch), `vaults` (identity-vaults) and `locks`. Each adapter declares what it leaves PENDING.
+// `tokenExists(hash)`, `ageSession(hash, { startedMsAgo, expiresInMs })` (moves a session's sign-in and expiry relative to
+// the store's clock), `alerts` (what the port's alert received, when the adapter has one), `epoch` (the live OAuth guard epoch), `vaults` (identity-vaults) and `locks`. Each adapter declares what it leaves PENDING.
 // The memory adapter has no locks (`locks: false`): this suite proves results, isolation, revocation, tombstones, secrets
 // and no loss, NOT lock order, waits or races. Those stay with the PostgreSQL probes and P9-B.
 
@@ -480,6 +481,38 @@ covers(['link', 'unlink', 'revoke', 'resolve'], 'link and unlink the actor insta
   assert.ok((await f.port.sessions.resolve(stranger.sessionHash)).installation_linked_at);
   await assert.rejects(f.port.sessions.revoke({ actor: stranger, target: actor.sessionHash, installationId }),
     code('IDENTITY_INPUT_INVALID'));
+});
+
+covers(['link', 'list', 'resolve'], 'a restored session slides to 30 days from now, never past a year from sign-in; an unused one expires as before', async f => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const time = value => new Date(value).getTime();
+  const actor = await signIn(f.port, (await account(f, 'sliding')).email);
+  const installationId = id('install-sliding');
+  const row = async () => (await f.port.sessions.list(actor.userId)).find(item => item.session_key_hash === actor.sessionHash);
+
+  await f.ageSession(actor.sessionHash, { startedMsAgo: 100 * DAY, expiresInMs: DAY });
+  assert.equal(await f.port.sessions.link({ actor, installationId }), true);
+  const used = await row();
+  assert.equal(time(used.expires_at), time(used.last_seen_at) + 30 * DAY, 'in use: 30 days from this restore');
+
+  await f.ageSession(actor.sessionHash, { startedMsAgo: 350 * DAY, expiresInMs: DAY });
+  await f.port.sessions.link({ actor, installationId });
+  const capped = await row();
+  assert.equal(time(capped.expires_at), time(capped.created_at) + 365 * DAY, 'never past a year from the sign-in');
+
+  await f.ageSession(actor.sessionHash, { startedMsAgo: 400 * DAY, expiresInMs: DAY });
+  const left = time((await row()).expires_at);
+  await f.port.sessions.link({ actor, installationId });
+  assert.equal(time((await row()).expires_at), left, 'past the cap a restore never shortens what is left');
+
+  await f.ageSession(actor.sessionHash, { startedMsAgo: 10 * DAY, expiresInMs: 20 * DAY });
+  const unused = time((await row()).expires_at);
+  assert.ok(await f.port.sessions.resolve(actor.sessionHash));
+  assert.equal(time((await row()).expires_at), unused, 'reading a session does not renew it');
+  await f.ageSession(actor.sessionHash, { startedMsAgo: 30 * DAY, expiresInMs: -1 });
+  assert.equal(await f.port.sessions.resolve(actor.sessionHash), null, 'it ends at its expiry');
+  await assert.rejects(f.port.sessions.link({ actor, installationId }), code('SESSION_INVALID'));
+  assert.equal(await f.port.sessions.resolve(actor.sessionHash), null, 'a restore does not bring it back');
 });
 
 covers(['issue'], 'a login turns only its own live reservation into the link (§2.1, §4.2)', async f => {

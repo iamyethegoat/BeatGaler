@@ -11,8 +11,8 @@ const { sha256String } = require('../../auth-helpers');
 const { failure } = require('../../identity-command');
 const { contractError } = require('../../identity-accounts');
 const { accountExport } = require('../../account-projection');
+const { SESSION_MAX_AGE_MS, SESSION_TTL_MS } = require('../../session-authority');
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const REAUTH_TTL_MS = 300_000;
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -147,6 +147,9 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       const session = s.sessions.get(actor.sessionHash);
       session.installationId = installationId;
       if (clientName !== null) session.clientName = clientName;
+      // In use, the session slides to SESSION_TTL_MS from now, never past SESSION_MAX_AGE_MS from its sign-in.
+      session.lastSeenAt = now();
+      session.expiresAt = Math.max(session.expiresAt, Math.min(now() + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS));
       return true;
     }),
     unlink: ({ actor, installationId }) => command(s => {
@@ -303,6 +306,11 @@ function createMemoryFixture({ pending = [] } = {}) {
     reopen: open,
     seed,
     capabilityStatus: id => store.data.capabilities.get(id)?.status ?? null,
+    ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
+      const session = store.data.sessions.get(sessionHash);
+      session.createdAt = clock - startedMsAgo;
+      session.expiresAt = clock + expiresInMs;
+    },
     advance: ms => { clock += ms; },
   };
 }

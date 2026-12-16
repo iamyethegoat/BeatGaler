@@ -95,7 +95,7 @@ async function fixture(t, overrides = {}) {
     }
     return { post, sessions, token, base };
   }
-  return { ...await open(f.port), open: () => open(f.reopen()), userId, calls, denied, seed: f.seed };
+  return { ...await open(f.port), open: () => open(f.reopen()), userId, calls, denied, seed: f.seed, advance: f.advance };
 }
 
 const signup = { email: 'new@example.test', username_base: 'new_member', password: 'new member password' };
@@ -288,6 +288,28 @@ test('lifecycle status and the account carry email_verified_at from the port (IS
   const account = await f.post('/auth/account', {}, headers);
   assert.equal(account.status, 200);
   assert.equal(account.body.user.email_verified_at, status.body.email_verified_at);
+});
+
+test('/auth/session renews the session in use and gives a browser that lost its storage the installation it holds', async t => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const f = await fixture(t);
+  const restore = body => f.post('/auth/session', body, cookieAuth(f.token));
+  const current = async () => (await f.post('/auth/sessions', {}, cookieAuth(f.token))).body.sessions.find(row => row.current);
+  const signedIn = Date.parse((await current()).expires_at);
+
+  f.advance(20 * DAY);
+  const adopted = await restore({ beatgalerUserId: 'inst-fresh', adoptInstallation: true });
+  assert.equal(adopted.status, 200);
+  assert.equal(adopted.body.installation_id, 'inst-a', 'the installation the session holds');
+  assert.equal((await f.sessions.resolve(sha256String(f.token))).installation_id, 'inst-a');
+  const renewed = await current();
+  assert.equal(Date.parse(renewed.expires_at), Date.parse(renewed.last_seen_at) + 30 * DAY);
+  assert.equal(Date.parse(renewed.expires_at), signedIn + 20 * DAY);
+
+  // Without the request, or once the account no longer holds that installation, the browser's own id is linked as before.
+  assert.equal((await restore({ beatgalerUserId: 'inst-b' })).body.installation_id, 'inst-b');
+  assert.equal((await f.post('/telegram/disconnect', { beatgalerUserId: 'inst-b' }, cookieAuth(f.token))).status, 200);
+  assert.equal((await restore({ beatgalerUserId: 'inst-c', adoptInstallation: true })).body.installation_id, 'inst-c');
 });
 
 test('a password change paused in KDF rechecks the actor after another runtime revokes it', async t => {

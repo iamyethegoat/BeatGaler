@@ -167,7 +167,7 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     await click("Sign out", scope("sessions").querySelector('[data-session-id="s-current"]')!);
     expect(payloads("/auth/sessions/revoke")).toEqual([{ session_id: "s-current" }]);
     expect(signedOut()).toBe(1);
-    expect(localStorage.getItem(markerKey)).toBeNull();
+    expect(localStorage.getItem(markerKey)).toBe("0");
   });
 
   it("cierra solo las demás sesiones una a una, y «en todas partes» usa revoke-all y sale", async () => {
@@ -183,7 +183,7 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     await click("Sign out everywhere");
     expect(payloads("/auth/sessions/revoke-all")).toEqual([{}]);
     expect(signedOut()).toBe(1);
-    expect(localStorage.getItem(markerKey)).toBeNull();
+    expect(localStorage.getItem(markerKey)).toBe("0");
   });
 
   it("exporta los datos con un permiso nuevo y descarga JSON; sin identidad o con permiso caducado no descarga", async () => {
@@ -293,7 +293,7 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     expect(payloads("/auth/reauth")).toEqual([{ password, mfaCode: "123456" }, { password, mfaCode: "123456" }]);
     expect(payloads("/auth/account/delete")).toEqual([{ reauthToken: permit }, { reauthToken: permit }]);
     expect(signedOut()).toBe(1);
-    expect(localStorage.getItem(markerKey)).toBeNull();
+    expect(localStorage.getItem(markerKey)).toBe("0");
   });
 
   it("desactivar MFA acepta un código de 6 cifras y el email nuevo puede contener «s»", async () => {
