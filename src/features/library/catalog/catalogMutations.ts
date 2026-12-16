@@ -13,7 +13,8 @@ import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
 import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
-import { encodeFileKey, newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
+import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
+import { fileKeyToText } from "./catalogFileCipher";
 
 export type MutationStage = "preparing" | "master" | "wav" | "artwork" | "project" | "library";
 export interface MutationProgress { stage: MutationStage; uploadedBytes: number; totalBytes: number }
@@ -248,7 +249,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
         if (s.role === "MASTER") { try { options.onMasterPrepared?.(s.file, spec); } catch { /* caché opcional */ } }
         return { ...s, spec, cipher: { key: c.key, keyId: c.keyId, partIndex: 0 } };
       }));
-      return { sealed, keys, wire: { parts: sealed.map((s) => s.spec), keys: sealed.map((s, i) => ({ slotKey: s.slotKey, keyId: keys[i].keyId, key: encodeFileKey(keys[i].raw), plainSha256: s.spec.plainSha256 })) } };
+      return { sealed, keys, wire: { parts: sealed.map((s) => s.spec), keys: sealed.map((s, i) => ({ slotKey: s.slotKey, keyId: keys[i].keyId, key: fileKeyToText(keys[i].raw), plainSha256: s.spec.plainSha256 })) } };
     } catch (error) { wipe(keys); throw error; }
   }
   function outcomeOf(result: CommitResult, operationId: string, beatId: string): TransferOutcome {

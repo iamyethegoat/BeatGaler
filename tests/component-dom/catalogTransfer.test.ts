@@ -1,18 +1,14 @@
 // T12 — Cliente de transferencias por capacidad: SHA-256 incremental, capacidad → PUT con reintento solo ante rechazo sin efecto
 // (Retry-After, nueva capacidad, misma parte), nunca reenvío tras 202/PART_UNCERTAIN, reselección distinta → error, commit con
-// observación hasta estado terminal. Ola 2 (BGE1): sellado de un contenido antes de declararlo y MAIN de prefijos cifrado con su propia clave.
-// Sin red: fetch inyectado; el «Worker» es el núcleo real de envío (runDirectSend) con un Telegram de mentira.
+// observación hasta estado terminal. Ola 2 (BGE1): sellado de un contenido antes de declararlo. Sin red: fetch inyectado.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
-import { runDirectSend } from "../../src/features/library/catalog/catalogDirectCore";
-import type { DirectPort, DirectSendRequest } from "../../src/features/library/catalog/catalogDirectTypes";
 import { CipherStreamDecryptor, cipherSizeOf, encryptPart, generateFileKey, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
-import { encodeMainPack } from "../../src/features/library/catalog/catalogMainPack";
-import { createCatalogTransfer, encodeFileKey, sealContent, sealMainPack, type MainSendTicket } from "../../src/features/library/catalog/catalogTransfer";
+import { createCatalogTransfer, sealContent } from "../../src/features/library/catalog/catalogTransfer";
 import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 import { sha256Hex } from "../../src/features/library/catalog/catalogDigest";
-import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
+import { installSyncAesGcm } from "../helpers/syncAesGcm";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 function fakeFetch(handler: (call: Call, n: number) => { status: number; body?: unknown; headers?: Record<string, string> } | Error) {
@@ -60,8 +56,22 @@ describe("catalogTransfer", () => {
       expect({ ...sealed, key: null }).toEqual({ keyId: fileKey.keyId, key: null, plainSize: n, plainSha256: createHash("sha256").update(plain).digest("hex"), cipherSize: cipherSizeOf(n), cipherSha256: createHash("sha256").update(whole).digest("hex") });
       expect(sealed.key.extractable).toBe(false);
     }
-    const raw = generateFileKey().raw;
-    expect(encodeFileKey(raw)).toBe(Buffer.from(raw).toString("base64url"));
+  });
+
+  it("el doble síncrono de AES-GCM de las pruebas con reloj falso cifra y descifra con los mismos bytes que WebCrypto, y rechaza un byte alterado", async () => {
+    const plain = new Uint8Array(70_000); for (let i = 0; i < plain.length; i++) plain[i] = (i * 7 + 5) & 0xff;
+    const fileKey = generateFileKey(); const key = await importFileKey(fileKey.raw);
+    const real = await encryptPart(key, fileKey.keyId, 2, plain, plain.length, 0);
+    const remove = installSyncAesGcm();
+    try {
+      expect(Buffer.from(await encryptPart(key, fileKey.keyId, 2, plain, plain.length, 0)).equals(Buffer.from(real))).toBe(true);
+      const open = new CipherStreamDecryptor(key, fileKey.keyId, 2, plain.length);
+      expect(Buffer.concat(await open.push(real)).equals(Buffer.from(plain))).toBe(true); open.finish();
+      const bad = real.slice(); bad[10] ^= 1;
+      const fails = new CipherStreamDecryptor(key, fileKey.keyId, 2, plain.length);
+      await expect(fails.push(bad)).rejects.toThrow();
+    } finally { remove(); }
+    expect(Object.prototype.hasOwnProperty.call(crypto.subtle, "encrypt")).toBe(false);
   });
 
   it("createOperation envía Idempotency-Key, era/época, CSRF y bearer; uploadPart sin puerto directo → DIRECT_UNAVAILABLE sin ninguna llamada (E77: el Cloud no recibe bytes)", async () => {
@@ -99,65 +109,3 @@ describe("catalogTransfer", () => {
   });
 });
 
-// ---------- MAIN de prefijos cifrado (§2.5, D9) ----------
-/** «Worker» de transporte: el núcleo real de envío (cifra, compara el SHA declarado y solo entonces envía) sobre un Telegram de mentira. */
-function telegramPort(lease = { sessionId: "ds-7", transportId: "Bot7" }) {
-  const stored: Array<{ bytes: Uint8Array; caption: string; transportId: string }> = []; let uploaded: Uint8Array | null = null;
-  const deps = {
-    client: {
-      uploadFile: async (p: { file: Blob }) => { uploaded = new Uint8Array(await readBlobAsArrayBuffer(p.file)); return { uploaded: true }; },
-      sendMedia: async () => ({ id: 700 + stored.length, media: { fileSize: uploaded!.byteLength, raw: { id: { toString: () => "88" } } } }),
-    },
-    makeMedia: (u: unknown) => u, toLong: (d: string) => d, chatId: -1001,
-  };
-  const port: Pick<DirectPort, "lease" | "send"> = {
-    lease: () => lease,
-    send: async (input: DirectSendRequest) => {
-      const r = await runDirectSend(deps as never, { file: input.blob, filename: input.filename, mime: input.mime, caption: input.caption, randomId: input.randomId, size: input.size, cipher: input.cipher });
-      stored.push({ bytes: uploaded!, caption: input.caption, transportId: input.transportId });
-      return { messageId: r.messageId, documentId: r.documentId, size: r.size, senderId: "7", chatId: input.chatId };
-    },
-  };
-  return { port, stored };
-}
-const mainTicket = (size: number): MainSendTicket => ({ randomId: "-42", caption: "catalog:v1 pack=pk-0123456789ab", chatId: "-1001", botId: "Bot7", filename: "pk-0123456789ab.bgpack", mime: "application/octet-stream", size });
-const open = async (sealed: Uint8Array, key: string, keyId: string, plainSize: number) => {
-  const d = new CipherStreamDecryptor(await importFileKey(new Uint8Array(Buffer.from(key, "base64url"))), keyId, 0, plainSize);
-  const out = await d.push(sealed); d.finish();
-  return new Uint8Array(Buffer.concat(out));
-};
-
-describe("MAIN de prefijos cifrado", () => {
-  const prefix = (seed: number) => { const b = new Uint8Array(131_040); for (let i = 0; i < b.length; i++) b[i] = (i * seed + 3) & 0xff; return b; };
-  const items = [1, 2, 3].map((n) => ({ fileId: `f-${n}`, fileSha256: String(n).repeat(64), fileSize: 900_000 + n, prefixSha256: createHash("sha256").update(prefix(n)).digest("hex"), bytes: prefix(n) }));
-
-  it("el documento construido en el navegador viaja cifrado con una clave propia de cada construcción, por el bot del arriendo; el Cloud recibe la clave y nada más", async () => {
-    const doc = encodeMainPack({ packId: "pk-0123456789ab", generationId: "g1", prefixBytes: 131_040, items });
-    const document = new Blob(doc.parts as BlobPart[]);
-    const plain = new Uint8Array(await readBlobAsArrayBuffer(document));
-    const { port, stored } = telegramPort();
-    const first = await sealMainPack(document, port);
-    expect(first.fields).toMatchObject({ sessionId: "ds-7", plainSize: doc.size, sizeBytes: cipherSizeOf(doc.size) });
-    expect(first.fields.key).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    const sent = await port.send(first.sendRequest(mainTicket(first.fields.sizeBytes)));
-    expect(sent.size).toBe(cipherSizeOf(doc.size));
-    // Lo que guarda Telegram: el documento cifrado (ni un prefijo en claro), con el SHA declarado; abre con la clave que recibió el Cloud.
-    const [message] = stored;
-    expect(message.transportId).toBe("Bot7");
-    expect(createHash("sha256").update(message.bytes).digest("hex")).toBe(first.fields.sha256);
-    expect(Buffer.from(message.bytes).includes(Buffer.from(items[0].bytes.subarray(0, 64)))).toBe(false);
-    expect(Buffer.from(await open(message.bytes, first.fields.key, first.fields.keyId, doc.size)).equals(Buffer.from(plain))).toBe(true);
-    // Otra construcción del mismo documento: otra clave y otros bytes.
-    const second = await sealMainPack(document, port);
-    expect([second.fields.keyId === first.fields.keyId, second.fields.key === first.fields.key, second.fields.sha256 === first.fields.sha256]).toEqual([false, false, false]);
-  });
-
-  it("sin arriendo no se sella nada; un ticket con otro tamaño cifrado no da envío (PART_BYTES_MISMATCH)", async () => {
-    const document = new Blob([new Uint8Array(5000).fill(9)]);
-    await expect(sealMainPack(document, { lease: () => null })).rejects.toMatchObject({ name: "DirectUnavailableError" });
-    const { port, stored } = telegramPort();
-    const sealed = await sealMainPack(document, port);
-    expect(() => sealed.sendRequest(mainTicket(5000))).toThrow(expect.objectContaining({ code: "PART_BYTES_MISMATCH" }));
-    expect(stored).toHaveLength(0);
-  });
-});

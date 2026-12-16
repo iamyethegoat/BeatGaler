@@ -354,12 +354,9 @@ describe("I7 · la tarjeta de subida aparece y desaparece en la secuencia actual
     return { tl, b };
   }
   it("éxito: revisión abierta → (se cierra y aparece la tarjeta con aviso «Subiendo»; overlay ocupado) → sube al 100 % → aviso «importado» con la tarjeta aún → la tarjeta se retira", async () => {
-    // Ola 2: cifrar antes de enviar usa WebCrypto real (fuera de los temporizadores falsos), así que el 0 % puede verse o no según la máquina;
-    // se retiene el envío un paso para que la secuencia sea siempre la misma.
-    h = await mountEditHarness(); const { tl, b } = await timeline(() => gateSend());
+    h = await mountEditHarness(); const { tl, b } = await timeline();
     expect(tl).toEqual([
       "revisión=Tarjeta subiendo=- tarjetas=- aviso=-",
-      "revisión=- subiendo=Tarjeta tarjetas=Tarjeta aviso=Uploading \"Tarjeta\"… 0%",
       "revisión=- subiendo=Tarjeta tarjetas=Tarjeta aviso=Uploading \"Tarjeta\"… 100%",
       "revisión=- subiendo=- tarjetas=Tarjeta aviso=\"Tarjeta\" imported.",
       "revisión=- subiendo=- tarjetas=- aviso=\"Tarjeta\" imported.",

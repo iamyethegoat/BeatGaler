@@ -6,10 +6,10 @@
 //  - 202 UNCERTAIN o 409 PART_UNCERTAIN → nunca reenviar: la reconciliación la hace el worker; el cliente solo observa la operación;
 //  - 409 PART_BYTES_MISMATCH → el archivo reseleccionado no es el declarado: se pide reselección (C7.9), sin efecto en el proveedor;
 //  - 403 (capacidad inválida/expirada, permanente, cerco) → error visible; no se improvisa otra identidad.
-// Ola 2 (BGE1): todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación y otra por cada MAIN). Antes de
-// crear la operación se cifra una vez sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker) para fijar tamaños y SHA-256; el Worker
-// de transporte vuelve a cifrar al subir y no envía si su SHA no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud
-// en el cuerpo de su API (POST /operations, beginMain) y nunca entra en un error ni en un log.
+// Ola 2 (BGE1): todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación; el MAIN cifra el suyo en
+// catalogMainPack). Antes de crear la operación se cifra una vez sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker) para fijar
+// tamaños y SHA-256; el Worker de transporte vuelve a cifrar al subir y no envía si su SHA no es el declarado (PART_BYTES_MISMATCH). La clave en
+// crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca entra en un error ni en un log.
 import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
@@ -106,12 +106,6 @@ export function newSlotKey(slotKey: string): SlotKey {
   const { keyId, raw } = generateFileKey();
   return { slotKey, keyId, raw };
 }
-/** La clave en crudo en base64url sin relleno, como la recibe el Cloud. */
-export function encodeFileKey(raw: Uint8Array): string {
-  let text = "";
-  for (const byte of raw) text += String.fromCharCode(byte);
-  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 /** Un contenido listo para subir cifrado: su clave (CryptoKey no exportable) y los tamaños y SHA-256 en claro y cifrado fijados con ella. */
 export interface SealedContent { keyId: string; key: CryptoKey; plainSize: number; plainSha256: string; cipherSize: number; cipherSha256: string }
 /**
@@ -123,31 +117,6 @@ export async function sealContent(blob: Blob, fileKey: { keyId: string; raw: Uin
   return { keyId: fileKey.keyId, key, ...(await prepareEncryptedPart(blob, key, fileKey.keyId, 0)) };
 }
 const bytesMismatch = (detail: Record<string, unknown>) => new CatalogApiError(409, "PART_BYTES_MISMATCH", "The selected file doesn't match the declared one; select the same file again.", detail);
-
-/** Ticket del MAIN (beginMain): el bot del arriendo y el tamaño cifrado del documento. */
-export interface MainSendTicket { randomId: string; caption: string; chatId: string; botId: string; filename: string; mime: string; size: number }
-/** Campos BGE1 que `beginMain` recibe además de packId, baseVersion y entries (§2.5). `key` es la clave en crudo en base64url. */
-export interface SealedMainFields { sessionId: string; plainSize: number; sizeBytes: number; sha256: string; keyId: string; key: string }
-/**
- * MAIN de prefijos cifrado (§2.5, D9): el documento que construye este navegador (encodeMainPack) se cifra con una clave NUEVA en cada
- * construcción y viaja por el bot del arriendo vigente. `fields` son los campos de beginMain (la clave en crudo ya está a cero: solo queda su
- * base64url para esa petición); `sendRequest(ticket)` es el envío por Direct B y no sale nada si el ticket no declara el tamaño cifrado del documento.
- */
-export async function sealMainPack(document: Blob, direct: Pick<DirectPort, "lease">): Promise<{ fields: SealedMainFields; sendRequest(ticket: MainSendTicket): DirectSendRequest }> {
-  const lease = direct.lease();
-  if (!lease) throw new DirectUnavailableError("SESSION");
-  const fileKey = generateFileKey();
-  let sealed: SealedContent; let key: string;
-  try { sealed = await sealContent(document, fileKey); key = encodeFileKey(fileKey.raw); } finally { fileKey.raw.fill(0); }
-  return {
-    fields: { sessionId: lease.sessionId, plainSize: sealed.plainSize, sizeBytes: sealed.cipherSize, sha256: sealed.cipherSha256, keyId: sealed.keyId, key },
-    sendRequest(ticket) {
-      if (Number(ticket.size) !== sealed.cipherSize) throw bytesMismatch({ declared: ticket.size, received: sealed.cipherSize });
-      return { blob: document, filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size: sealed.cipherSize,
-        cipher: { key: sealed.key, keyId: sealed.keyId, partIndex: 0, partPlainSize: sealed.plainSize, declaredSha256: sealed.cipherSha256 } };
-    },
-  };
-}
 
 const operationPath = (operationId: string, tail = "") => `/catalog/v1/operations/${encodeURIComponent(operationId)}${tail}`;
 
