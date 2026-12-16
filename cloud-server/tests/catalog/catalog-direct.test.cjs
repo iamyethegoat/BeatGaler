@@ -89,43 +89,124 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
   } finally { b.server.close(); }
 });
 
-test('direct.js: argumentos inválidos se rechazan antes de tocar PostgreSQL; sin transporte configurado la sesión no existe', async () => {
-  const never = () => { throw new Error('no debe tocar SQL'); };
-  const d = createCatalogDirect({ pool: { connect: never, query: never }, authority: { requireLibraryForMutation: never, availability: never }, operations: { markDispatched: never, putReceipt: never } });
+const never = () => { throw new Error('no debe tocar SQL'); };
+const sqlFree = { authority: { requireLibraryForMutation: never, availability: never, resolveContext: never }, operations: { markDispatched: never, putReceipt: never, bindSenderInTx: never } };
+const HASH = 'a'.repeat(64);
+const SID = 'ds-00000000-0000-4000-8000-000000000001';
+
+test('direct.js: argumentos inválidos se rechazan antes de tocar PostgreSQL; sin transporte o sin cajones no hay sesión ni ticket', async () => {
+  const d = createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never } });
+  const ticket = { userId: 'u1', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1' };
   for (const bad of [{ operationId: '', partKey: 'm0' }, { operationId: 'top-1', partKey: 'a b' }, { operationId: 'x'.repeat(65), partKey: 'm0' }]) {
-    await assert.rejects(d.issueSendTicket({ userId: 'u1', era: 'e', epoch: '1', ...bad }), (e) => e.code === 'INPUT_INVALID');
+    await assert.rejects(d.issueSendTicket({ ...ticket, ...bad }), (e) => e.code === 'INPUT_INVALID');
   }
+  for (const bad of [{ webSessionHash: 'x' }, { webSessionHash: undefined }, { sessionId: 'cdirect-abc' }, { sessionId: 7 }]) {
+    await assert.rejects(d.issueSendTicket({ ...ticket, operationId: 'top-1', partKey: 'm0', ...bad }), (e) => e.code === 'INPUT_INVALID', JSON.stringify(bad));
+  }
+  await assert.rejects(d.issueSendTicket({ ...ticket, operationId: 'top-1', partKey: 'm0' }), (e) => e.code === 'DRAWERS_NOT_READY' && e.status === 503, 'sin cajones no hay ticket');
   await assert.rejects(d.reportSend({ userId: 'u1', era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm0', attempt: 0, outcome: 'REJECTED' }), (e) => e.code === 'INPUT_INVALID');
   for (const outcome of ['SENT', 'ok', '', undefined, null]) await assert.rejects(d.reportSend({ userId: 'u1', era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm0', attempt: 1, outcome }), (e) => e.code === 'INPUT_INVALID', String(outcome));
   await assert.rejects(d.submitReceipt({ userId: 'u1', era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm0', attempt: 1.5, receipt: {} }), (e) => e.code === 'INPUT_INVALID');
-  await assert.rejects(d.startSession({ userId: 'u1' }), (e) => e.code === 'TRANSFER_UNAVAILABLE');
+  await assert.rejects(d.startSession({ userId: 'u1', webSessionHash: HASH }), (e) => e.code === 'TRANSFER_UNAVAILABLE');
+  const t = createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, sessionSource: never, bindBuilder: never });
+  await assert.rejects(t.startSession({ userId: 'u1', webSessionHash: HASH }), (e) => e.code === 'DRAWERS_NOT_READY' && e.status === 503);
+  await assert.rejects(t.startSession({ userId: 'u1', webSessionHash: 'A'.repeat(64) }), (e) => e.code === 'INPUT_INVALID');
+  await assert.rejects(t.startSession({ userId: 'u1', webSessionHash: HASH, tempAuthMetadata: { expiresAt: 1 } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SESSION_ID', 'vincular exige un arriendo');
+  await assert.rejects(t.stopSession({ userId: 'u1', webSessionHash: HASH }), (e) => e.code === 'INPUT_INVALID');
   assert.throws(() => createCatalogDirect({}), /requires a pool/);
+  assert.throws(() => createCatalogDirect({ ...sqlFree, pool: { connect: never }, operations: { markDispatched: never, putReceipt: never } }), /requires catalog operations/, 'el ticket necesita bindSenderInTx');
+  assert.throws(() => createCatalogDirect({ ...sqlFree, pool: { connect: never }, drawers: {} }), /leaseForTicket/);
 });
 
-// E73 (C): precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los bots con bibliotecas nativas.
-test('direct.js prewarm: solo los bots devueltos por SQL (límite), sin vinculación, secuencial con pausa, se detiene en el primer fallo y nunca lanza', async () => {
-  const never = () => { throw new Error('no debe usarse'); };
-  const base = { authority: { requireLibraryForMutation: never, availability: never }, operations: { markDispatched: never, putReceipt: never } };
-  const rows = [{ bot_id: 'Bot20', chat_id: '-1001' }, { bot_id: 'Bot21', chat_id: '-1002' }, { bot_id: 'Bot22', chat_id: '-1003' }];
-  const sql = []; const sourced = []; const bound = []; const sleeps = []; let active = 0; let maxActive = 0;
-  const pool = { connect: never, query: async (text, params) => { sql.push({ text, params }); return { rows: rows.slice(0, params[0]) }; } };
-  const mk = (over = {}) => createCatalogDirect({ ...base, pool, sessionSource: async (a) => { sourced.push(a); return { ok: true, transport_id: a.botId }; },
+// Sesión con los cajones y la frontera de autorización temporal reales en lo que importa: transformSession quita las credenciales
+// permanentes (con la autorización del bot y el bloque de vinculación simulados); drawers es un doble que registra las llamadas.
+function sessionHarness({ eligible = true, handoverBot = 'Bot21' } = {}) {
+  const { transformSession } = require('../../productive-temp-auth-boundary.js');
+  const calls = []; const sourced = [];
+  const lease = (over = {}) => ({ sessionId: SID, userId: 'u1', botId: 'Bot20', familyId: 'A', status: 'RESERVED', replaces: null, ...over });
+  const drawers = {
+    async reserveLease(a) { calls.push(['reserve', a]); return lease(); },
+    async renewLease(a) { calls.push(['renew', a]); return eligible ? { lease: lease({ status: 'ACTIVE' }) } : { handover: lease({ sessionId: 'ds-00000000-0000-4000-8000-000000000002', botId: handoverBot, replaces: a.sessionId }) }; },
+    async bindLease(a) { calls.push(['bind', a]); return lease({ status: 'ACTIVE' }); },
+    async releaseLease(a) { calls.push(['release', a]); return { released: true }; },
+    async leaseForTicket() { throw new Error('no es un ticket'); },
+    async liveDrawers() { return [{ chatId: '-1009000000001', writable: true }, { chatId: '-1009000000002', writable: false }]; },
+    async prewarmCandidates() { return []; },
+  };
+  const pool = { connect: never, query: async (sql, params) => { calls.push(['sql', sql, params]); return { rows: [{ sender_id: 'Bot22' }] }; } };
+  const authority = { ...sqlFree.authority, async resolveContext({ userId }) { return { user_id: userId, migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '4', chat_id: '-100555' }; } };
+  const d = createCatalogDirect({ pool, authority, operations: sqlFree.operations, drawers, now: () => new Date(1_800_000_000_000),
+    sessionSource: async (a) => { sourced.push(a); return { ok: true, mode: 'catalog-v1-direct', session_id: a.sessionId, transport_id: a.botId, transport_user_id: '20', chat_id: a.chatId, resolver_chat_id: null,
+      bot_token: '123456789:SECRET-TOKEN-SECRET-TOKEN-SECRET-TOKEN', telegram_api_id: 1, telegram_api_hash: 'SECRET-HASH', generation: 1, credential_version: 1, heartbeat_interval_ms: 1, heartbeat_timeout_ms: 2, token_rotation_enabled: false, lease_state: 'ACTIVE' }; },
+    bindBuilder: (session, metadata) => transformSession(session, metadata, {
+      authorizePermanent: async (s) => ({ dcId: s.transport_id === 'Bot20' ? 2 : 4, apiId: 1, authorizedBotId: s.transport_id === 'Bot20' ? '20' : '21' }),
+      buildBindingEnvelope: async () => ({ perm_auth_key_id: { low: 1, high: 2, unsigned: false }, encrypted_message: 'AA==' }) }) });
+  return { d, calls, sourced };
+}
+const noSecrets = (body) => { const blob = JSON.stringify(body); for (const s of ['SECRET-TOKEN', 'SECRET-HASH', 'bot_token', 'telegram_api_hash', 'api_hash', 'chat_id', 'resolver_chat_id', 'index_pointer']) assert.ok(!blob.includes(s), `la sesión no debe contener ${s}`); };
+
+test('direct.js sesión: {} reserva (bot preferido de una parte pendiente), {sessionId} renueva o releva, {sessionId, tempAuthMetadata} vincula; cajones en lugar de chat y nunca bot_token', async () => {
+  const { d, calls, sourced } = sessionHarness();
+  const boot = await d.startSession({ userId: 'u1', webSessionHash: HASH });
+  noSecrets(boot);
+  assert.deepEqual([boot.session_id, boot.transport_id, boot.lease_state, boot.temp_auth_required, boot.temp_auth.expected_bot_id, boot.temp_auth.dc_id, boot.handover], [SID, 'Bot20', 'RESERVED', true, '20', 2, undefined]);
+  assert.deepEqual(boot.drawers, [{ chatId: '-1009000000001', writable: true }, { chatId: '-1009000000002', writable: false }]);
+  assert.deepEqual([boot.protocol, boot.catalog], ['catalog-v1-direct', { authority_era: 'era-1', authority_epoch: '4' }]);
+  assert.match(calls[0][1], /PART_MAY_HAVE_SENT|dispatch_state IN \('PENDING', 'DISPATCHED'\)/);
+  assert.deepEqual(calls[1], ['reserve', { userId: 'u1', webSessionHash: HASH, preferBotId: 'Bot22', warmBotIds: [] }], 'prefiere el bot de una parte que pudo enviarse');
+  assert.deepEqual(sourced[0], { botId: 'Bot20', chatId: '-1009000000001', sessionId: SID }, 'la fuente recibe el bot del arriendo y el primer cajón escribible');
+  // renovación con el bot elegible: el mismo arriendo; el bot ya está precalentado en este proceso
+  const same = await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID });
+  noSecrets(same);
+  assert.deepEqual([same.session_id, same.transport_id, same.lease_state, same.handover], [SID, 'Bot20', 'ACTIVE', undefined]);
+  assert.deepEqual(calls.at(-1), ['renew', { userId: 'u1', webSessionHash: HASH, sessionId: SID }]);
+  // vínculo: ventana de 30 s … 15 min sobre el reloj inyectado; fija la caducidad del arriendo
+  const t = 1_800_000_000;
+  const bound = await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: t + 600 } });
+  noSecrets(bound);
+  assert.deepEqual([bound.temp_auth_required, bound.temp_auth.expires_at, bound.lease_state, Boolean(bound.temp_auth.binding)], [false, t + 600, 'ACTIVE', true]);
+  assert.deepEqual(calls.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date((t + 600) * 1000) }]);
+  for (const exp of [t + 30, t + 901, 'x']) await assert.rejects(d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: exp } }), (e) => e.code === 'INPUT_INVALID', String(exp));
+  assert.equal(calls.filter((c) => c[0] === 'bind').length, 1, 'fuera de la ventana no se toca el arriendo');
+  // segundo arriendo nuevo: prefiere un bot ya precalentado
+  await d.startSession({ userId: 'u1', webSessionHash: HASH });
+  assert.deepEqual(calls.at(-1)[1].warmBotIds, ['Bot20']);
+  assert.deepEqual(await d.stopSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID }), { released: true });
+  assert.deepEqual(calls.at(-1), ['release', { userId: 'u1', webSessionHash: HASH, sessionId: SID }]);
+});
+
+test('direct.js sesión: si el bot deja de ser elegible, la renovación devuelve el arriendo nuevo con handover {replaces, session_id, expected_bot_id, dc_id}', async () => {
+  const { d, sourced } = sessionHarness({ eligible: false });
+  const r = await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID });
+  noSecrets(r);
+  assert.deepEqual([r.session_id, r.transport_id, r.lease_state], ['ds-00000000-0000-4000-8000-000000000002', 'Bot21', 'RESERVED']);
+  assert.deepEqual(r.handover, { replaces: SID, session_id: 'ds-00000000-0000-4000-8000-000000000002', expected_bot_id: '21', dc_id: 4 });
+  assert.deepEqual(sourced.at(-1), { botId: 'Bot21', chatId: '-1009000000001', sessionId: 'ds-00000000-0000-4000-8000-000000000002' });
+  assert.equal(d.metrics.handovers, 1);
+});
+
+// E73 (C): precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los próximos bots que tomaría un arriendo.
+test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, secuencial con pausa, se detiene en el primer fallo y nunca lanza', async () => {
+  const asked = []; const sourced = []; const bound = []; const sleeps = []; let active = 0; let maxActive = 0;
+  const drawers = { leaseForTicket: never, async prewarmCandidates(n) { asked.push(n); return ['Bot20', 'Bot21', 'Bot22'].slice(0, n); }, async liveDrawers() { return [{ chatId: '-1002', writable: false }, { chatId: '-1001', writable: true }]; } };
+  const mk = (over = {}) => createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, drawers, sessionSource: async (a) => { sourced.push(a); return { ok: true, transport_id: a.botId }; },
     bindBuilder: async (session, metadata) => { active++; maxActive = Math.max(maxActive, active); await new Promise((r) => setTimeout(r, 5)); active--; bound.push({ bot: session.transport_id, metadata }); return {}; }, ...over });
   let d = mk();
   let out = await d.prewarm({ maxBots: 2, gapMs: 7, sleep: async (ms) => { sleeps.push(ms); } });
   assert.deepEqual(out.map((x) => [x.botId, x.ok]), [['Bot20', true], ['Bot21', true]]);
-  assert.deepEqual(sql[0].params, [2]); assert.match(sql[0].text, /authority = 'POSTGRES'/); assert.match(sql[0].text, /quarantined/);
+  assert.deepEqual(asked, [2]);
   assert.deepEqual(bound, [{ bot: 'Bot20', metadata: null }, { bot: 'Bot21', metadata: null }]); // metadata null: sin clave temporal ni vinculación
-  assert.deepEqual(sourced.map((s) => [s.botId, s.chatId]), [['Bot20', '-1001'], ['Bot21', '-1002']]);
+  assert.deepEqual(sourced.map((s) => [s.botId, s.chatId]), [['Bot20', '-1001'], ['Bot21', '-1001']], 'el primer cajón escribible');
   assert.deepEqual(sleeps, [7]); assert.equal(maxActive, 1); assert.equal(d.metrics.prewarmed, 2);
   // límite duro (8), 0 lo apaga, y un fallo detiene la tanda sin lanzar
   assert.deepEqual(await d.prewarm({ maxBots: 0 }), []);
-  await d.prewarm({ maxBots: 99, gapMs: 0, sleep: async () => {} }); assert.deepEqual(sql.at(-1).params, [8]);
+  await d.prewarm({ maxBots: 99, gapMs: 0, sleep: async () => {} }); assert.equal(asked.at(-1), 8);
   bound.length = 0;
   d = mk({ bindBuilder: async (session) => { bound.push(session.transport_id); if (session.transport_id === 'Bot21') throw Object.assign(new Error('FLOOD_WAIT_30'), { code: 'FLOOD_WAIT' }); return {}; } });
   out = await d.prewarm({ maxBots: 3, gapMs: 0, sleep: async () => {} });
   assert.deepEqual(out.map((x) => [x.botId, x.ok, x.code || null]), [['Bot20', true, null], ['Bot21', false, 'FLOOD_WAIT']]); assert.deepEqual(bound, ['Bot20', 'Bot21']);
-  // SQL caído o transporte sin configurar: lista vacía, sin excepción
-  assert.deepEqual(await createCatalogDirect({ ...base, pool: { connect: never, query: async () => { throw Object.assign(new Error('down'), { code: '57P01' }); } }, sessionSource: never, bindBuilder: never }).prewarm(), []);
-  assert.deepEqual(await createCatalogDirect({ ...base, pool: { connect: never, query: never } }).prewarm(), []);
+  // SQL caído, sin cajones o transporte sin configurar: lista vacía, sin excepción
+  assert.deepEqual(await mk({ drawers: { ...drawers, prewarmCandidates: async () => { throw Object.assign(new Error('down'), { code: 'CATALOG_UNAVAILABLE' }); } } }).prewarm(), []);
+  assert.deepEqual(await mk({ drawers: null }).prewarm(), []);
+  assert.deepEqual(await createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, drawers }).prewarm(), []);
 });

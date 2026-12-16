@@ -3,24 +3,27 @@
 // excepción aprobada por el propietario: el cliente Web SÍ conoce chat y message_id; nunca recibe bot_token, api_hash ni la clave
 // permanente del bot). PostgreSQL sigue siendo la única autoridad; no hay INDEX, puntero ni ruteo en Telegram.
 //
-//  - Sesión: reutiliza el límite de autorización temporal del legacy (el navegador genera su clave MTProto temporal; el servidor solo
-//    entrega el bloque cifrado que la vincula a la clave permanente del bot ya asignado a la biblioteca: vaults.transport_bot_id).
-//    El bot de la biblioteca es el MISMO que usa el gateway; no se reasigna ni se limita su reparto (D1 aprobado: sin límites nuevos).
+//  - Sesión (Ola 2): un arriendo de un bot de transporte (drawers.js), sin bot por biblioteca ni chat propio. El navegador genera su clave
+//    MTProto temporal y el servidor solo entrega el bloque cifrado que la vincula a la clave permanente del bot del arriendo. Un arriendo
+//    nuevo toma el bot elegible menos ocupado; la renovación conserva el bot y, si deja de ser elegible, responde con un relevo (handover).
+//    La sesión lista los cajones vivos: los bytes cifrados de todas las bibliotecas van a cajones compartidos.
 //  - E77: es el ÚNICO transporte de archivos (MASTER, WAV, portada, PROJECT y MAIN). El Cloud no envía ni descarga bytes.
-//  - Envío: el servidor persiste ANTES del efecto la identidad (random_id, remitente, chat) y marca el despacho; el navegador envía con
-//    ese random_id y el caption `catalog:v1 op=… part=…`; después PUT recibo. La verificación independiente del mensaje (worker T10,
-//    nivel PROVIDER) y el commit no cambian. Un recibo del navegador es un candidato, nunca una prueba (C7.4).
-//  - Reintentos: tras un fallo SIN efecto (rechazo/flood/subida fallida) se pide otro ticket y se conserva el mismo random_id.
-//    Un envío incierto, un ticket sin informe o un recibo no persistido → RECONCILE; NO se reenvía (RESEND_POLICY.uncertain = BLOCKED,
-//    C7.8; ver E70: el contrato vigente impide reenviar tras una incertidumbre hasta el dictamen de Sol).
+//  - Envío: el ticket ata la parte al bot del arriendo de la sesión y el servidor persiste ANTES del efecto la identidad (random_id,
+//    remitente, cajón) y marca el despacho; el navegador envía con ese random_id y el caption `catalog:v1 op=… part=…`; después PUT recibo.
+//    La verificación independiente del mensaje (worker T10, nivel PROVIDER) y el commit no cambian. Un recibo del navegador es un
+//    candidato, nunca una prueba (C7.4).
+//  - Reintentos: tras un fallo SIN efecto (rechazo/flood/subida fallida) se pide otro ticket; con el mismo bot se conserva el random_id y con
+//    otro bot (relevo) la parte cambia de remitente con un random_id nuevo, porque nunca pudo llegar al proveedor. Un envío incierto, un ticket
+//    sin informe o un recibo no persistido → RECONCILE; NO se reenvía (C7.8). Una parte que pudo enviarse queda fijada a su bot (PART_SENDER_PINNED).
 //  - Duplicados tardíos: un segundo mensaje con el mismo marcador nunca se convierte en referencia: putReceipt rechaza un recibo
 //    distinto (RECEIPT_CONFLICT) y la operación ya cerrada rechaza cualquier recibo (OPERATION_TRANSITION_INVALID).
 const crypto = require('crypto');
 const { requireUserId, partJobId } = require('./contract');
-const { sha256Hex } = require('./authority');
+const { sha256Hex, stripDirectPublicJson } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { captionFor } = require('./transport-gateway');
+const { UNBOUND, PART_MAY_HAVE_SENT_SQL } = require('./operations');
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PART_RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -30,16 +33,27 @@ const NO_EFFECT = Object.freeze({ REJECTED: 'REJECTED', UPLOAD_FAILED: 'UPLOAD_F
 const SESSION_PROTOCOL = 'catalog-v1-direct';
 const TICKET_TTL_MS = 30 * 60_000;
 
-const PART_SQL = `SELECT p.part_key, p.role, p.filename, p.mime, p.declared_size::text AS declared_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state, p.attempts,
+const HASH_RE = /^[0-9a-f]{64}$/;
+const SESSION_RE = /^ds-[0-9a-f-]{36}$/;
+
+const PART_SQL = `SELECT p.part_key, p.role, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state, p.attempts,
     o.status AS op_status, o.authority_epoch::text AS op_epoch
   FROM catalog_operation_parts p JOIN catalog_transfer_operations o ON o.user_id = p.user_id AND o.operation_id = p.operation_id
   WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3`;
+// Remitente de una parte no terminada que pudo llegar al proveedor: el arriendo nuevo prefiere ese bot para no fijarla a otro (C7.8).
+const PENDING_SENDER_SQL = `SELECT p.sender_id FROM catalog_operation_parts p JOIN catalog_transfer_operations o ON o.user_id = p.user_id AND o.operation_id = p.operation_id
+  WHERE p.user_id = $1 AND o.status IN ('PREPARED', 'TRANSFERRING', 'VERIFYING') AND p.dispatch_state IN ('PENDING', 'DISPATCHED') AND p.sender_id <> '${UNBOUND}'
+    AND ${PART_MAY_HAVE_SENT_SQL} ORDER BY p.dispatched_at DESC NULLS LAST LIMIT 1`;
 
-function createCatalogDirect({ pool = null, authority = null, operations = null, sessionSource = null, bindBuilder = null, resolveProjectAccess = null, sessionTtlCapS = 15 * 60, now = () => new Date(), randomBytes = crypto.randomBytes, randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
+// drawers: createDrawers (drawers.js). Sin él no hay sesión ni ticket (503 DRAWERS_NOT_READY).
+function createCatalogDirect({ pool = null, authority = null, operations = null, drawers = null, sessionSource = null, bindBuilder = null, resolveProjectAccess = null, sessionTtlCapS = 15 * 60, now = () => new Date(), randomBytes = crypto.randomBytes, log = () => {} } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createCatalogDirect requires a pool');
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogDirect requires the catalog authority');
-  if (!operations || typeof operations.markDispatched !== 'function' || typeof operations.putReceipt !== 'function') throw new Error('createCatalogDirect requires catalog operations');
-  const metrics = { sessions: 0, sessionRejected: 0, tickets: 0, reported: 0, receipts: 0, uncertain: 0, conflicts: 0, prewarmed: 0, lastSessionMs: 0 };
+  if (!operations || ['markDispatched', 'putReceipt', 'bindSenderInTx'].some((f) => typeof operations[f] !== 'function')) throw new Error('createCatalogDirect requires catalog operations');
+  if (drawers && typeof drawers.leaseForTicket !== 'function') throw new Error('createCatalogDirect drawers require leaseForTicket');
+  const metrics = { sessions: 0, sessionRejected: 0, handovers: 0, released: 0, tickets: 0, reported: 0, receipts: 0, uncertain: 0, conflicts: 0, prewarmed: 0, lastSessionMs: 0 };
+  // Bots con la autorización permanente ya hecha en este proceso: a igual carga, el arriendo nuevo prefiere uno de ellos (E73).
+  const warm = new Set();
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'direct' });
   const { translateError: sqlError } = libraryTx;
@@ -50,6 +64,17 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     return r.rows[0];
   }
   const checkIds = (operationId, partKey) => { if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string' || !PART_RE.test(partKey)) throw inputInvalid('OPERATION_OR_PART'); };
+  const drawer = (fn) => {
+    if (!drawers || typeof drawers[fn] !== 'function') throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not configured', { reason: 'NO_DRAWERS' });
+    return drawers[fn];
+  };
+  const requireTransport = () => { if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function') throw new CatalogQueryError('TRANSFER_UNAVAILABLE', 503, 'direct transport is not configured', { reason: 'NO_DIRECT' }); };
+  function checkSession({ webSessionHash, sessionId }, { required }) {
+    if (typeof webSessionHash !== 'string' || !HASH_RE.test(webSessionHash)) throw inputInvalid('WEB_SESSION');
+    if (sessionId === null || sessionId === undefined) { if (required) throw inputInvalid('SESSION_ID'); return null; }
+    if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) throw inputInvalid('SESSION_ID');
+    return sessionId;
+  }
   async function enqueueReconcile(uid, operationId, partKey) {
     const jobId = partJobId('reconcile', operationId, partKey);
     try {
@@ -58,52 +83,79 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
   }
 
   // ---------- POST /catalog/v1/direct/session ----------
-  // Sin tempAuthMetadata → bootstrap (dc, api_id, bot esperado); con él → bloque de vinculación. Sin lease legacy, sin INDEX, sin MASTER.
-  async function startSession({ userId, tempAuthMetadata = null } = {}) {
-    if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function') throw new CatalogQueryError('TRANSFER_UNAVAILABLE', 503, 'direct transport is not configured', { reason: 'NO_DIRECT' });
+  // `{}` reserva un arriendo (RESERVED); `{sessionId}` comprueba la renovación (el mismo arriendo, o uno nuevo con `handover`);
+  // `{sessionId, tempAuthMetadata}` vincula la clave temporal al bot del arriendo (ACTIVE). Nunca sale una credencial permanente.
+  async function startSession({ userId, webSessionHash, sessionId = null, tempAuthMetadata = null } = {}) {
+    requireTransport();
     const uid = requireUserId(userId);
-    const ctx = await authority.resolveContext({ userId: uid }); // 404/409 fail-closed si no hay biblioteca nativa
-    if (ctx.migration_state !== 'IDLE') throw new CatalogQueryError('LIBRARY_FROZEN', 409, 'library is not accepting transfers', { migration_state: ctx.migration_state });
-    if (!ctx.chat_id) throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'library has no CURRENT chat', { reason: 'NO_CURRENT_CHAT' });
-    let v;
-    try { v = (await pool.query('SELECT v.transport_bot_id AS bot_id, b.quarantined, b.rotation_pending FROM vaults v LEFT JOIN transport_bots b ON b.id = v.transport_bot_id WHERE v.user_id = $1', [uid])).rows[0]; } catch (error) { throw sqlError(error); }
-    if (!v || !v.bot_id) throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'library has no transport bot assigned', { reason: 'NO_SENDER' });
-    if (v.quarantined || v.rotation_pending) { metrics.sessionRejected++; throw new CatalogQueryError('TRANSFER_UNAVAILABLE', v.quarantined ? 403 : 503, 'the assigned transport bot is unavailable', { reason: v.quarantined ? 'BOT_QUARANTINED' : 'BOT_ROTATION_PENDING' }); }
+    const sid = checkSession({ webSessionHash, sessionId }, { required: tempAuthMetadata !== null });
+    let expiresAt = null;
     if (tempAuthMetadata !== null) {
-      // Misma ventana que el límite legacy (30 s … 15 min); fuera de ella no se emite ningún bloque de vinculación.
+      // Misma ventana que el límite legacy (30 s … sessionTtlCapS); fuera de ella no se emite ningún bloque de vinculación.
       const exp = Number(tempAuthMetadata && tempAuthMetadata.expiresAt); const t = Math.floor(now().getTime() / 1000);
       if (!Number.isInteger(exp) || exp <= t + 30 || exp > t + sessionTtlCapS) { metrics.sessionRejected++; throw inputInvalid('TEMP_AUTH_EXPIRY'); }
+      expiresAt = new Date(exp * 1000);
     }
+    const [reserve, renew, bind, liveDrawers] = ['reserveLease', 'renewLease', 'bindLease', 'liveDrawers'].map(drawer);
+    const ctx = await authority.resolveContext({ userId: uid }); // 404/409 fail-closed si no hay biblioteca nativa
+    if (ctx.migration_state !== 'IDLE') throw new CatalogQueryError('LIBRARY_FROZEN', 409, 'library is not accepting transfers', { migration_state: ctx.migration_state });
+    let lease; let replaced = null;
+    if (sid === null) {
+      const pending = (await journal(PENDING_SENDER_SQL, [uid])).rows[0];
+      lease = await reserve({ userId: uid, webSessionHash, preferBotId: pending ? String(pending.sender_id) : null, warmBotIds: [...warm] });
+    } else if (expiresAt === null) {
+      const r = await renew({ userId: uid, webSessionHash, sessionId: sid });
+      lease = r.handover || r.lease;
+      if (r.handover) { replaced = sid; metrics.handovers++; }
+    } else {
+      lease = await bind({ userId: uid, webSessionHash, sessionId: sid, expiresAt });
+    }
+    const live = await liveDrawers();
+    const first = live.find((d) => d.writable);
+    if (!first) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: 'NO_OPEN_DRAWER' });
     const t0 = Date.now();
-    const session = await sessionSource({ botId: String(v.bot_id), chatId: String(ctx.chat_id), userId: uid });
-    const out = await bindBuilder(session, tempAuthMetadata);
+    const out = await bindBuilder(await sessionSource({ botId: lease.botId, chatId: first.chatId, sessionId: lease.sessionId }), tempAuthMetadata);
+    warm.add(lease.botId);
     metrics.sessions++; metrics.lastSessionMs = Date.now() - t0;
     // E73: una autorización lenta delata un bot sin precalentar (handshake permanente dentro de la petición del usuario).
     if (metrics.lastSessionMs >= 2000) log(`[catalog-direct] slow session authorization ms=${metrics.lastSessionMs} bind=${tempAuthMetadata !== null}`);
-    return { ...out, protocol: SESSION_PROTOCOL, catalog: { authority_era: ctx.authority_era, authority_epoch: ctx.authority_epoch, chat_id: String(ctx.chat_id) }, index_pointer: null };
+    // Sin chat único: la sesión lista los cajones. stripDirectPublicJson quita cualquier credencial permanente que se colara en la salida.
+    const { chat_id: _chat, resolver_chat_id: _resolver, ...safe } = out;
+    const tempAuth = safe.temp_auth || {};
+    return stripDirectPublicJson({
+      ...safe, session_id: lease.sessionId, transport_id: String(lease.botId), lease_state: lease.status, drawers: live,
+      ...(replaced ? { handover: { replaces: replaced, session_id: lease.sessionId, expected_bot_id: tempAuth.expected_bot_id ?? null, dc_id: tempAuth.dc_id ?? null } } : {}),
+      protocol: SESSION_PROTOCOL, catalog: { authority_era: ctx.authority_era, authority_epoch: ctx.authority_epoch },
+    }, []);
   }
 
-  // E73 (C): precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los bots que YA sirven bibliotecas
-  // nativas — nunca el pool completo. Sin vinculación (metadata null): no emite claves temporales ni toca chats. Secuencial, espaciado y fail-soft:
-  // el primer fallo (flood, red, credencial) detiene la tanda para no insistir contra Telegram; el arranque y /readyz no dependen de esto.
+  // ---------- POST /catalog/v1/direct/session/stop ----------
+  async function stopSession({ userId, webSessionHash, sessionId } = {}) {
+    const uid = requireUserId(userId);
+    const sid = checkSession({ webSessionHash, sessionId }, { required: true });
+    const r = await drawer('releaseLease')({ userId: uid, webSessionHash, sessionId: sid });
+    if (r.released) metrics.released++;
+    return { released: r.released };
+  }
+
+  // E73 (C): precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los próximos bots que tomaría un
+  // arriendo nuevo. Sin vinculación (metadata null): no emite claves temporales. Secuencial, espaciado y fail-soft: el primer fallo (flood,
+  // red, credencial) detiene la tanda para no insistir contra Telegram; el arranque y /readyz no dependen de esto.
   async function prewarm({ maxBots = 3, gapMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-    if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function') return [];
+    if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function' || !drawers) return [];
     const n = Math.max(0, Math.min(8, Math.floor(Number(maxBots) || 0)));
     if (!n) return [];
-    let rows;
+    let bots; let first;
     try {
-      rows = (await pool.query(`SELECT v.transport_bot_id AS bot_id, count(*)::int AS libraries, min(c.chat_id) AS chat_id
-        FROM catalog_libraries l JOIN vaults v ON v.user_id = l.user_id
-        JOIN catalog_library_chats c ON c.user_id = l.user_id AND c.state = 'CURRENT'
-        LEFT JOIN transport_bots b ON b.id = v.transport_bot_id
-        WHERE l.authority = 'POSTGRES' AND v.transport_bot_id IS NOT NULL AND coalesce(b.quarantined, false) = false AND coalesce(b.rotation_pending, false) = false
-        GROUP BY v.transport_bot_id ORDER BY libraries DESC, v.transport_bot_id LIMIT $1`, [n])).rows;
+      bots = await drawers.prewarmCandidates(n);
+      first = (await drawers.liveDrawers()).find((d) => d.writable);
     } catch (error) { log(`[catalog-direct] prewarm skipped code=${String((error && error.code) || 'ERROR').slice(0, 40)}`); return []; }
+    if (!first) return [];
     const out = [];
-    for (let i = 0; i < rows.length; i++) {
+    for (let i = 0; i < bots.length; i++) {
       if (i) await sleep(gapMs);
-      const botId = String(rows[i].bot_id); const t0 = Date.now();
-      try { await bindBuilder(await sessionSource({ botId, chatId: String(rows[i].chat_id) }), null); metrics.prewarmed++; out.push({ botId, ok: true, ms: Date.now() - t0 }); }
+      const botId = String(bots[i]); const t0 = Date.now();
+      try { await bindBuilder(await sessionSource({ botId, chatId: first.chatId, sessionId: null }), null); warm.add(botId); metrics.prewarmed++; out.push({ botId, ok: true, ms: Date.now() - t0 }); }
       catch (error) { out.push({ botId, ok: false, ms: Date.now() - t0, code: String((error && (error.code || error.name)) || 'ERROR').slice(0, 60), detail: String((error && error.message) || '').replace(/\d{6,12}:[A-Za-z0-9_-]{30,}/g, '<token>').slice(0, 160) }); break; }
     }
     log(`[catalog-direct] prewarm ${JSON.stringify(out)}`);
@@ -126,8 +178,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
 
   // ---------- POST /operations/:id/parts/:partKey/send-ticket ----------
   // Equivale a emitir y redimir una capacidad de subida: un solo ticket vivo por parte; markDispatched ANTES de devolver la identidad.
-  async function issueSendTicket({ userId, era, epoch, operationId, partKey } = {}) {
+  async function issueSendTicket({ userId, webSessionHash, sessionId, era, epoch, operationId, partKey } = {}) {
     checkIds(operationId, partKey);
+    checkSession({ webSessionHash, sessionId }, { required: false });
+    const leaseForTicket = drawer('leaseForTicket');
     await assertProjectAllowed(requireUserId(userId), operationId, partKey);
     const hash = sha256Hex(randomBytes(32));
     const planned = await libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {
@@ -141,12 +195,15 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
         await enqueue({ jobId: partJobId('reconcile', operationId, partKey), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
         throw Object.assign(new CatalogQueryError('PART_UNCERTAIN', 409, 'a previous dispatch of this part has no reported outcome or is uncertain; reconciliation is pending and no resend is allowed', { partKey, reconcile: true, attempts: open.rows.length }), { commit: true });
       }
+      // C7.8: el bot del arriendo de ESTA sesión envía la parte. Se ata antes de crear la capacidad, que ya contaría como posible envío.
+      const lease = await leaseForTicket(client, { userId: uid, webSessionHash, sessionId });
+      await operations.bindSenderInTx(client, { uid, operationId, partKey, senderId: lease.botId });
       await client.query(`UPDATE catalog_transfer_capabilities SET status = 'REVOKED', resolved_at = now(), last_error = 'SUPERSEDED' WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND status = 'ISSUED'`, [uid, operationId, partKey]);
       const attempt = (await client.query('SELECT coalesce(max(attempt), 0)::int + 1 AS n FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2 AND part_key = $3', [uid, operationId, partKey])).rows[0].n;
       const ttlS = Math.round(TICKET_TTL_MS / 1000);
       await client.query(`INSERT INTO catalog_transfer_capabilities(capability_hash, user_id, operation_id, part_key, direction, authority_epoch, attempt, status, redeemed_at, expires_at)
         VALUES ($1, $2, $3, $4, 'UPLOAD', $5::bigint, $6, 'REDEEMED', now(), now() + make_interval(secs => $7))`, [hash, uid, operationId, partKey, ctx.authority_epoch, attempt, ttlS]);
-      return { part, attempt };
+      return { part, attempt, lease };
     });
     let d;
     try { d = await operations.markDispatched({ userId, era, epoch, operationId, partKey }); } catch (error) {
@@ -154,10 +211,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
       throw error;
     }
     metrics.tickets++;
-    const { part, attempt } = planned;
+    const { part, attempt, lease } = planned;
     return {
-      operationId, partKey, attempt, randomId: d.randomId, caption: captionFor({ operationId, partKey }), chatId: String(part.chat_id), botId: String(part.sender_id),
-      filename: part.filename, mime: part.mime || 'application/octet-stream', size: Number(part.declared_size), declaredSha256: part.declared_sha256 || null, level: 'CLIENT',
+      operationId, partKey, attempt, randomId: d.randomId, caption: captionFor({ operationId, partKey }), chatId: String(part.chat_id), botId: String(lease.botId), sessionId: lease.sessionId,
+      filename: part.filename, mime: part.mime || 'application/octet-stream', size: Number(part.declared_size), plainSize: Number(part.plain_size), declaredSha256: part.declared_sha256, level: 'CLIENT',
     };
   }
 
@@ -211,7 +268,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     return { operationId, attempts: q.rows.map((a) => ({ partKey: a.part_key, attempt: a.attempt, status: a.status, outcome: a.outcome, issuedAt: a.issued_at, resolvedAt: a.resolved_at })) };
   }
 
-  return Object.freeze({ startSession, prewarm, issueSendTicket, reportSend, submitReceipt, listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS });
+  return Object.freeze({ startSession, stopSession, prewarm, issueSendTicket, reportSend, submitReceipt, listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS });
 }
 
 function buildCatalogDirect(options = null) { return options && options.pool && options.authority && options.operations ? createCatalogDirect(options) : null; }

@@ -669,4 +669,4 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
 
 function buildCatalogOperations(options = null) { return options && options.pool && options.authority && options.resolveAccess ? createCatalogOperations(options) : null; }
 
-module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, UNBOUND, randomInt64String, int64, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };
+module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, UNBOUND, PART_MAY_HAVE_SENT_SQL, randomInt64String, int64, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };
