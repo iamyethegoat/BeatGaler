@@ -169,6 +169,11 @@ function fixture(oauth) {
     vaults: createIdentityVaults({ pool: state.pool, transactions: createIdentityTransactions({ pool: state.pool }) }),
     capabilityStatus: async hash => (await q('SELECT status FROM direct_capabilities WHERE capability_hash = $1', [hash]))
       .rows[0]?.status ?? null,
+    ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
+      await q(`UPDATE auth_sessions SET created_at = statement_timestamp() - interval '1 millisecond' * $2,
+        expires_at = statement_timestamp() + interval '1 millisecond' * $3 WHERE session_key_hash = $1`,
+      [sessionHash, startedMsAgo, expiresInMs]);
+    },
     // E2: ages the account's reset code and email-change request past their expiry (sql feature).
     expireAccountCodes: async userId => {
       await q(`UPDATE account_tokens SET issued_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'

@@ -85,9 +85,9 @@ describe("SettingsPanel Web · credenciales de cuenta", () => {
     sessionStorage.clear();
     expect(unexpected).toEqual([]);
     for (const write of writes) {
-      // E5: when the session ends the browser starts a new installation id.
+      // E5: when the session ends the browser starts a new installation id, and marks the session ended here.
       if (write[0] === clientIdKey) expect(write[1]).toMatch(/^beatgaler-web-/);
-      else expect([[apiKey, apiBase], [csrfKey, rotatedCsrf]]).toContainEqual(write);
+      else expect([[apiKey, apiBase], [csrfKey, rotatedCsrf], [markerKey, "0"]]).toContainEqual(write);
     }
   });
 
@@ -218,7 +218,8 @@ describe("SettingsPanel Web · credenciales de cuenta", () => {
     expect(field("New email").value).toBe("");
     expect(field("Type new email again").value).toBe("");
     expect(loggedOut.mock.calls.filter(([event]) => event.type === "beatgaler:account-logged-out")).toHaveLength(1);
-    expect(browserStorage(localStorage)).toEqual({ [apiKey]: apiBase, [clientIdKey]: expect.stringMatching(/^beatgaler-web-/) });
+    expect(browserStorage(localStorage)).toEqual({ [apiKey]: apiBase, [clientIdKey]: expect.stringMatching(/^beatgaler-web-/),
+      [markerKey]: "0" });
     expect(browserStorage(sessionStorage)).toEqual({});
   });
 
