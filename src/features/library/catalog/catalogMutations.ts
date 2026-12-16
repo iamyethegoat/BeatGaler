@@ -235,10 +235,10 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   const wipe = (keys: readonly SlotKey[]) => { for (const k of keys) k.raw.fill(0); };
   /**
    * BGE1: antes de crear la operación cada slot se cifra una vez con su clave —la de la reanudación o una nueva: una clave cifra un solo
-   * contenido— y la intención declara los tamaños y SHA-256 resultantes, más la clave en crudo, que solo viaja en el cuerpo de POST /operations.
-   * Las claves nuevas de una reanudación se guardan antes (D11). Devuelve copias propias de las claves, que runTransfer pone a cero.
+   * contenido— y la intención declara los tamaños y SHA-256 resultantes. Las claves nuevas de una reanudación se guardan antes (D11). Devuelve
+   * copias propias de las claves, que runTransfer pone a cero tras crear la operación.
    */
-  async function sealSlots(slots: UploadSlot[], resume?: ImportResume): Promise<{ sealed: SealedSlot[]; keys: SlotKey[]; wire: Pick<TransferIntent, "parts" | "keys"> }> {
+  async function sealSlots(slots: UploadSlot[], resume?: ImportResume): Promise<{ sealed: SealedSlot[]; keys: SlotKey[]; wire: Pick<TransferIntent, "parts"> }> {
     const given = new Map((resume?.keys ?? []).map((k) => [k.slotKey, k]));
     const keys = slots.map((s) => { const k = given.get(s.slotKey); return k ? { slotKey: k.slotKey, keyId: k.keyId, raw: k.raw.slice() } : newSlotKey(s.slotKey); });
     try {
@@ -249,7 +249,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
         if (s.role === "MASTER") { try { options.onMasterPrepared?.(s.file, spec); } catch { /* caché opcional */ } }
         return { ...s, spec, cipher: { key: c.key, keyId: c.keyId, partIndex: 0, cipherSha256: c.cipherSha256, plainPartSha256s: c.plainPartSha256s } };
       }));
-      return { sealed, keys, wire: { parts: sealed.map((s) => s.spec), keys: sealed.map((s, i) => ({ slotKey: s.slotKey, keyId: keys[i].keyId, key: fileKeyToText(keys[i].raw), plainSha256: s.spec.plainSha256 })) } };
+      return { sealed, keys, wire: { parts: sealed.map((s) => s.spec) } };
     } catch (error) { wipe(keys); throw error; }
   }
   function outcomeOf(result: CommitResult, operationId: string, beatId: string): TransferOutcome {
@@ -258,12 +258,16 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const map = { CONFLICT: "conflict", BLOCKED: "blocked", FAILED: "failed", CANCELED: "canceled", RECONCILE: "blocked" } as const;
     return { status: map[result.status], operationId, beatId, operation: result.operation, retained: result.status !== "CANCELED", error: result.error };
   }
-  async function runTransferInner(intent: TransferIntent, parts: SealedSlot[], { onProgress, kind, beatId: knownBeatId, label, resume, keys }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string; keys: SlotKey[] }): Promise<TransferOutcome> {
+  async function runTransferInner(intent: Omit<TransferIntent, "keys">, parts: SealedSlot[], { onProgress, kind, beatId: knownBeatId, label, resume, keys }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string; keys: SlotKey[] }): Promise<TransferOutcome> {
     const totalBytes = parts.reduce((n, p) => n + p.file.size, 0);
     onProgress?.({ stage: "preparing", uploadedBytes: 0, totalBytes });
     let op: TransferOperationDto;
-    // La clave en crudo ya no hace falta en cuanto el Cloud responde (o no llega): el envío usa la CryptoKey y una reanudación trae la suya.
-    try { op = await transfer.createOperation(intent, { idempotencyKey: resume?.idempotencyKey ?? newKey(), signal: options.signal }); } finally { wipe(keys); }
+    // La clave en crudo (en base64url) solo existe en el cuerpo de esta petición, sin ninguna referencia que la sobreviva; sus bytes se ponen a
+    // cero en cuanto el Cloud responde (o no llega): el envío usa la CryptoKey y una reanudación trae la suya.
+    try {
+      op = await transfer.createOperation({ ...intent, keys: keys.map((k, i) => ({ slotKey: k.slotKey, keyId: k.keyId, key: fileKeyToText(k.raw), plainSha256: parts[i].spec.plainSha256 })) },
+        { idempotencyKey: resume?.idempotencyKey ?? newKey(), signal: options.signal });
+    } finally { wipe(keys); }
     const beatId = knownBeatId ?? op.beatId;
     // Reanudación: la misma clave devuelve la operación de antes. Si ya se confirmó, el beat existe y no hay nada que subir.
     if (resume && op.status === "COMMITTED") { forgetOperation(op.operationId); return outcomeOf({ status: "COMMITTED", operation: op }, op.operationId, beatId); }
