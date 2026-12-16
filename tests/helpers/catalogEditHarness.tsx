@@ -2,7 +2,8 @@
 // Monta el hook REAL `useCatalogGalleryScope` sobre servicios reales (`createCatalogServices`) cuyo único «exterior» son los dobles
 // ya existentes: `catalogFakeApi` (lecturas) y `catalogFakeCommands` (fetch + Puerto Direct falso). Solo observa desde fuera:
 // peticiones al Cloud falso, llamadas al Puerto Direct falso, avisos, evento de tarjeta ocupada y refrescos (listBeats).
-// Requiere `vi.useFakeTimers()` activo en la prueba (el commit sondea cada 1,5 s y agota a los 10 min).
+// Requiere `vi.useFakeTimers()` activo en la prueba (el commit sondea cada 1,5 s y agota a los 10 min). Ola 2: AES-GCM resuelve en microtareas
+// (syncAesGcm) para que cifrar al subir avance con el reloj falso igual en cualquier máquina.
 import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
@@ -10,6 +11,7 @@ import { createCatalogServices } from "../../src/features/library/catalog/catalo
 import { useCatalogGalleryScope } from "../../src/features/library/catalog/useCatalogGalleryScope";
 import { createCatalogFakeApi } from "./catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "./catalogFakeCommands";
+import { installSyncAesGcm } from "./syncAesGcm";
 
 export type Scope = ReturnType<typeof useCatalogGalleryScope>;
 export interface EditReq { method: string; path: string; headers: Record<string, string>; body: any }
@@ -24,6 +26,7 @@ function Probe({ options, onScope }: { options: Parameters<typeof useCatalogGall
 export interface EditHarnessOptions { n?: number; transferVerifyAfterPolls?: number; /** Deja la tonalidad heredada «Cm» (el Drawer la normaliza a «cm»). Por defecto «cm»: sin normalización espuria. */ legacyKey?: boolean }
 
 export async function mountEditHarness(options: EditHarnessOptions = {}, renderGallery?: (props: Parameters<typeof useCatalogGalleryScope>[0]) => React.ReactNode) {
+  const removeSyncAesGcm = installSyncAesGcm();
   const beats = fakeBeats(options.n ?? 4).map((b) => (options.legacyKey ? b : { ...b, key: "cm" }));
   const server = createCatalogFakeCommands({ beats, transferVerifyAfterPolls: options.transferVerifyAfterPolls });
   const api = createCatalogFakeApi({ n: beats.length, generate: (i) => ({ ...beats[i], state: "ACTIVE", manualRank: beats[i].rank }) });
@@ -76,6 +79,7 @@ export async function mountEditHarness(options: EditHarnessOptions = {}, renderG
       window.removeEventListener("beatgaler:beat-cloud-busy", onBusy);
       act(() => root.unmount()); await services.teardown(); host.remove();
       window.history.replaceState(originalHistory, "", originalHref);
+      removeSyncAesGcm();
     },
   };
 }

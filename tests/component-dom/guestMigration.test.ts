@@ -133,11 +133,32 @@ describe("migración del invitado", () => {
   it("si el beat ya quedó confirmado y la caja no llegó a borrarlo, no se sube otra vez ni se duplica", async () => {
     const h = harness();
     const beat = await h.box.add({ file: mp3(100), fileName: "uno.mp3", meta: meta("Uno") });
-    const first = await h.mutations.importBeat({ beat: { ...beat.meta, tags: ["trap"], image_base64: null }, files: { master: new File([beat.file], beat.fileName, { type: "audio/mpeg" }), wav: null }, resume: { idempotencyKey: beat.idempotencyKey, guest: true } });
+    // Como en la migración, las claves de archivo quedan con el beat antes de crear la operación (D11).
+    const first = await h.mutations.importBeat({ beat: { ...beat.meta, tags: ["trap"], image_base64: null }, files: { master: new File([beat.file], beat.fileName, { type: "audio/mpeg" }), wav: null }, resume: { idempotencyKey: beat.idempotencyKey, guest: true, persistKeys: async (keys) => { await h.box.update(beat.id, { fileKeys: keys }); } } });
     expect(first.status).toBe("committed");
     expect(await migrateGuestBeats(h.ports)).toEqual({ imported: ["Uno"], waiting: 0, limit: false });
     expect(h.sent()).toEqual(["uno.mp3"]);
     expect(await h.box.list()).toEqual([]);
+  });
+  it("tras recargar a mitad, la misma importación sigue cifrando con las claves guardadas con el beat (D11): ni operación nueva ni reenvío", async () => {
+    const disk = new Map();
+    const h = harness({}, createFakeIndexedDb(disk));
+    await h.box.add({ file: mp3(200), fileName: "dos.mp3", wav: { file: wav(300), fileName: "dos.wav" }, meta: meta("Dos") });
+    const send = h.server.directPort.send; let calls = 0; let down = true;
+    h.server.directPort.send = async (input, opts) => { if (++calls >= 2 && down) throw new DirectUnavailableError("SESSION"); return send(input, opts); };
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: [], waiting: 1, limit: false });
+    // La pestaña se cierra. Lo que queda en el navegador: el beat con su cuenta y las claves de su importación, una por archivo.
+    const reloaded = createGuestBeatBox({ idb: createFakeIndexedDb(disk) as unknown as IDBFactory, capacity: 2 });
+    const [kept] = await reloaded.list();
+    expect(kept.fileKeys!.map((k) => [k.slotKey, k.raw.byteLength])).toEqual([["MASTER", 32], ["FILES:0", 32]]);
+    const [op] = h.server.transfers();
+    expect(h.server.transferKeys.get(op.operationId)!.map((k) => [k.keyId, k.key])).toEqual(kept.fileKeys!.map((k) => [k.keyId, Buffer.from(k.raw).toString("base64url")]));
+    down = false;
+    expect(await migrateGuestBeats({ ...h.ports, box: reloaded })).toEqual({ imported: ["Dos"], waiting: 0, limit: false });
+    expect(h.server.transfers()).toHaveLength(1);
+    expect(h.server.directSent.map((m) => [m.filename, m.keyId])).toEqual([["dos.mp3", kept.fileKeys![0].keyId], ["dos.wav", kept.fileKeys![1].keyId]]);
+    for (const m of h.server.directSent) expect((await h.server.openSent(m)).byteLength).toBe(m.size);
+    expect(await reloaded.list()).toEqual([]);
   });
   it("cuenta llena: entra un beat por encima del límite; el siguiente se queda en la caja y se avisa del límite", async () => {
     const h = harness({ beats: [{ id: "g0", version: 1, name: "Ya estaba", bpm: "90", key: "Am", tags: [], rating: 0, state: "ACTIVE" } as never], quotaMax: 1 });
@@ -167,16 +188,20 @@ describe("migración del invitado: decisiones", () => {
     expect(await migrateGuestBeats({ ...base, accountId: "acc-1", importBeat })).toEqual({ imported: ["Vanta 2"], waiting: 0, limit: false });
     expect(importBeat.mock.calls.map(([input]) => [input.beat.name, input.resume.idempotencyKey, input.resume.guest])).toEqual([["Vanta", "id-2", true], ["Vanta 2", "key-3", true]]);
   });
-  it("una operación terminada sin beat se repite con clave nueva; una incierta espera con la misma", async () => {
+  it("una operación terminada sin beat se repite con clave nueva y claves de archivo nuevas; una incierta espera con las mismas", async () => {
     const base = await ready();
     const failed = { status: "failed", operationId: "op", beatId: "b", operation: null, retained: true, error: null } as TransferOutcome;
-    const importBeat = vi.fn<GuestMigrationPorts["importBeat"]>().mockResolvedValueOnce(failed).mockResolvedValueOnce({ status: "uncertain", operationId: "op2", beatId: "b", parts: ["MASTER:0"], operation: null });
+    const fileKey = (keyId: string) => [{ slotKey: "MASTER", keyId, raw: new Uint8Array(32).fill(1) }];
+    // Cada importación guarda sus claves antes de crear la operación (lo hace importBeat por `persistKeys`).
+    const importBeat = vi.fn<GuestMigrationPorts["importBeat"]>()
+      .mockImplementationOnce(async ({ resume }) => { await resume.persistKeys!(fileKey("k-1")); return failed; })
+      .mockImplementationOnce(async ({ resume }) => { await resume.persistKeys!(fileKey("k-2")); return { status: "uncertain", operationId: "op2", beatId: "b", parts: ["MASTER:0"], operation: null }; });
     expect(await migrateGuestBeats({ ...base, accountId: "acc-1", importBeat })).toEqual({ imported: [], waiting: 1, limit: false });
-    expect(importBeat.mock.calls.map(([input]) => input.resume.idempotencyKey)).toEqual(["id-2", "key-3"]);
-    expect((await base.box.list())[0].idempotencyKey).toBe("key-3");
+    expect(importBeat.mock.calls.map(([input]) => [input.resume.idempotencyKey, input.resume.keys?.map((k) => k.keyId) ?? null])).toEqual([["id-2", null], ["key-3", null]]);
+    expect((await base.box.list())[0]).toMatchObject({ idempotencyKey: "key-3", fileKeys: fileKey("k-2") });
     importBeat.mockResolvedValueOnce(committed);
     await migrateGuestBeats({ ...base, accountId: "acc-1", importBeat });
-    expect(importBeat.mock.calls[2][0].resume.idempotencyKey).toBe("key-3");
+    expect([importBeat.mock.calls[2][0].resume.idempotencyKey, importBeat.mock.calls[2][0].resume.keys]).toEqual(["key-3", fileKey("k-2")]);
   });
   it("solo una pestaña importa a la vez", async () => {
     const base = await ready();

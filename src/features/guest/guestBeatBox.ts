@@ -2,6 +2,7 @@
 // up and the beats are imported. Nothing here talks to the network. At most two beats: the first one is the guest
 // gallery; the second one only waits for the sign-up.
 import { CATALOG_IDB_TIMEOUTS, createIdbConnection, resolveIdbFactory } from "../library/catalog/catalogIdb";
+import type { SlotKey } from "../library/catalog/catalogTransfer";
 import type { Beat } from "../../types";
 
 export const GUEST_BOX_DB = "beatgaler-guest-box";
@@ -35,6 +36,12 @@ export interface GuestBeat {
   readonly meta: GuestBeatMeta;
   /** The same key on every try of this beat's import, so that it is never imported twice. */
   readonly idempotencyKey: string;
+  /**
+   * The keys its files are encrypted with on that import, kept before the import starts so that every try encrypts the same way (D11). They
+   * sit next to the beat's own unencrypted files, so keeping them here exposes nothing more. A new import key goes with new file keys (null).
+   * Beats kept before encryption have none (undefined).
+   */
+  readonly fileKeys?: readonly SlotKey[] | null;
   /** The account this beat was handed to when its import started; it is not imported into another one. */
   readonly accountId: string | null;
 }
@@ -134,10 +141,10 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
       return beat;
     },
     /**
-     * Changes a beat's metadata, the account it is assigned to, or its import key (only once the import made with the
-     * old key ended without a beat). Returns the beat as it is now, or null if it is gone.
+     * Changes a beat's metadata, the account it is assigned to, its import key (only once the import made with the
+     * old key ended without a beat) or the file keys of that import. Returns the beat as it is now, or null if it is gone.
      */
-    async update(id: string, patch: { meta?: GuestBeatMeta; accountId?: string | null; idempotencyKey?: string }): Promise<GuestBeat | null> {
+    async update(id: string, patch: { meta?: GuestBeatMeta; accountId?: string | null; idempotencyKey?: string; fileKeys?: readonly SlotKey[] | null }): Promise<GuestBeat | null> {
       return change(id, (found) => ({ ...found, ...patch }));
     },
     /**

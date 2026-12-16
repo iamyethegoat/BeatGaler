@@ -13,7 +13,8 @@ import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
 import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
-import { describePart, type CatalogTransfer, type CommitResult, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
+import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
+import { fileKeyToText } from "./catalogFileCipher";
 
 export type MutationStage = "preparing" | "master" | "wav" | "artwork" | "project" | "library";
 export interface MutationProgress { stage: MutationStage; uploadedBytes: number; totalBytes: number }
@@ -35,8 +36,19 @@ export type TransferOutcome =
   | { status: "committed"; operationId: string; beatId: string; version: string; revision: string; operation: TransferOperationDto }
   | { status: "uncertain"; operationId: string; beatId: string; parts: string[]; operation: TransferOperationDto | null }
   | { status: "conflict" | "blocked" | "failed" | "canceled" | "timeout"; operationId: string; beatId: string; operation: TransferOperationDto | null; retained: boolean; error: CatalogApiError | null };
-/** Importar con una clave fija, para poder repetir el intento tras un corte sin duplicar el beat ni reenviar lo ya recibido. */
-export interface ImportResume { idempotencyKey: string; /** El beat de un invitado (regla límite + 1). */ guest?: boolean }
+/**
+ * Importar con una clave fija, para poder repetir el intento tras un corte sin duplicar el beat ni reenviar lo ya recibido. La misma operación
+ * se cifra con las mismas claves de archivo: las que traiga `keys` y, para los slots sin clave, unas nuevas que `persistKeys` guarda ANTES de
+ * crear la operación (D11: el invitado las guarda con su beat). Una clave de idempotencia nueva va con claves nuevas.
+ */
+export interface ImportResume {
+  idempotencyKey: string;
+  /** El beat de un invitado (regla límite + 1). */
+  guest?: boolean;
+  keys?: readonly SlotKey[];
+  /** Recibe copias: este cliente pone a cero las suyas en cuanto el Cloud responde. */
+  persistKeys?: (keys: SlotKey[]) => Promise<void>;
+}
 export interface OperationRef { operationId: string; kind: "IMPORT" | "REPLACE" | "BULK_TRASH" | "BULK_RESTORE" | "BULK_PATCH" | "TAG_RENAME" | "PURGE"; beatId: string | null; createdAt: number; label: string; /** IMPORT: nombre normalizado (trim + minúsculas), para no duplicar la subida del mismo beat. */ nameKey?: string }
 export interface OperationRefStore { load(accountId: string): OperationRef[]; save(accountId: string, refs: OperationRef[]): void }
 
@@ -49,7 +61,7 @@ export interface CatalogMutationsOptions {
   now?: () => number;
   /** Preparación de archivos del cliente (strip ID3 del MASTER, ZIP del PROJECT); inyectable para pruebas. */
   prepareFiles?: (files: TransferFiles, beatName: string) => Promise<PreparedTransferFiles>;
-  /** E71: el MASTER preparado (bytes originales sin ID3) y su especificación con SHA-256, para guardar el prefijo local sin red. */
+  /** E71: el MASTER preparado (bytes originales sin ID3) y su especificación (`plainSha256` lo identifica), para guardar el prefijo local sin red. */
   onMasterPrepared?: (file: Blob, spec: TransferPartSpec) => void;
   /** E75: inicio/fin de cada transferencia (importación o reemplazo); `committedMasterMp3` = confirmada en PostgreSQL con un MASTER MP3. */
   onTransferActivity?: (event: { phase: "start" } | { phase: "end"; committedMasterMp3: boolean }) => void;
@@ -214,13 +226,31 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   }
 
   // ---- import / reemplazo por operaciones C7 ----
-  function partSpecs(prepared: PreparedTransferFiles): Array<{ spec: Promise<TransferPartSpec>; file: File; stage: MutationStage; role: TransferRole }> {
-    const out: Array<{ spec: Promise<TransferPartSpec>; file: File; stage: MutationStage; role: TransferRole }> = [];
-    if (prepared.master) { const master = prepared.master; out.push({ file: master, stage: "master", role: "MASTER", spec: describePart(master, { partKey: "MASTER:0", slotKey: "MASTER", role: "MASTER", filename: master.name, mime: master.type || "audio/mpeg" }).then((sp) => { try { options.onMasterPrepared?.(master, sp); } catch { /* caché opcional */ } return sp; }) }); }
-    if (prepared.wav) out.push({ file: prepared.wav, stage: "wav", role: "WAV", spec: describePart(prepared.wav, { partKey: "FILES:0:0", slotKey: "FILES:0", role: "WAV", filename: prepared.wav.name, mime: prepared.wav.type || "audio/wav" }) });
-    if (prepared.artwork) out.push({ file: prepared.artwork, stage: "artwork", role: "ARTWORK", spec: describePart(prepared.artwork, { partKey: "ARTWORK:0", slotKey: "ARTWORK", role: "ARTWORK", filename: prepared.artwork.name, mime: prepared.artwork.type || "image/png" }) });
-    if (prepared.project) out.push({ file: prepared.project, stage: "project", role: "PROJECT", spec: describePart(prepared.project, { partKey: "PROJECT:0", slotKey: "PROJECT", role: "PROJECT", filename: prepared.project.name, mime: prepared.project.type || "application/zip" }) });
-    return out;
+  interface UploadSlot { file: File; stage: MutationStage; role: TransferRole; slotKey: string; partKey: string; mime: string }
+  interface SealedSlot extends UploadSlot { spec: TransferPartSpec; cipher: PartCipher }
+  function uploadSlots(prepared: PreparedTransferFiles): UploadSlot[] {
+    const slot = (file: File | null | undefined, stage: MutationStage, role: TransferRole, slotKey: string, mime: string): UploadSlot[] => (file ? [{ file, stage, role, slotKey, partKey: `${slotKey}:0`, mime: file.type || mime }] : []);
+    return [...slot(prepared.master, "master", "MASTER", "MASTER", "audio/mpeg"), ...slot(prepared.wav, "wav", "WAV", "FILES:0", "audio/wav"), ...slot(prepared.artwork, "artwork", "ARTWORK", "ARTWORK", "image/png"), ...slot(prepared.project, "project", "PROJECT", "PROJECT", "application/zip")];
+  }
+  const wipe = (keys: readonly SlotKey[]) => { for (const k of keys) k.raw.fill(0); };
+  /**
+   * BGE1: antes de crear la operación cada slot se cifra una vez con su clave —la de la reanudación o una nueva: una clave cifra un solo
+   * contenido— y la intención declara los tamaños y SHA-256 resultantes, más la clave en crudo, que solo viaja en el cuerpo de POST /operations.
+   * Las claves nuevas de una reanudación se guardan antes (D11). Devuelve copias propias de las claves, que runTransfer pone a cero.
+   */
+  async function sealSlots(slots: UploadSlot[], resume?: ImportResume): Promise<{ sealed: SealedSlot[]; keys: SlotKey[]; wire: Pick<TransferIntent, "parts" | "keys"> }> {
+    const given = new Map((resume?.keys ?? []).map((k) => [k.slotKey, k]));
+    const keys = slots.map((s) => { const k = given.get(s.slotKey); return k ? { slotKey: k.slotKey, keyId: k.keyId, raw: k.raw.slice() } : newSlotKey(s.slotKey); });
+    try {
+      if (resume?.persistKeys && keys.some((k) => !given.has(k.slotKey))) await resume.persistKeys(keys.map((k) => ({ ...k, raw: k.raw.slice() })));
+      const sealed = await Promise.all(slots.map(async (s, i): Promise<SealedSlot> => {
+        const c = await sealContent(s.file, keys[i]);
+        const spec: TransferPartSpec = { partKey: s.partKey, slotKey: s.slotKey, role: s.role, partIndex: 0, plainSize: c.plainSize, plainSha256: c.plainSha256, size: c.cipherSize, sha256: c.cipherSha256, filename: s.file.name, mime: s.mime };
+        if (s.role === "MASTER") { try { options.onMasterPrepared?.(s.file, spec); } catch { /* caché opcional */ } }
+        return { ...s, spec, cipher: { key: c.key, keyId: c.keyId, partIndex: 0 } };
+      }));
+      return { sealed, keys, wire: { parts: sealed.map((s) => s.spec), keys: sealed.map((s, i) => ({ slotKey: s.slotKey, keyId: keys[i].keyId, key: fileKeyToText(keys[i].raw), plainSha256: s.spec.plainSha256 })) } };
+    } catch (error) { wipe(keys); throw error; }
   }
   function outcomeOf(result: CommitResult, operationId: string, beatId: string): TransferOutcome {
     if (result.status === "COMMITTED") return { status: "committed", operationId, beatId, version: result.operation.result?.version ?? "", revision: result.operation.result?.revision ?? "", operation: result.operation };
@@ -228,10 +258,12 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const map = { CONFLICT: "conflict", BLOCKED: "blocked", FAILED: "failed", CANCELED: "canceled", RECONCILE: "blocked" } as const;
     return { status: map[result.status], operationId, beatId, operation: result.operation, retained: result.status !== "CANCELED", error: result.error };
   }
-  async function runTransferInner(intent: TransferIntent, parts: Array<{ file: File; stage: MutationStage; role: TransferRole; spec: TransferPartSpec }>, { onProgress, kind, beatId: knownBeatId, label, resume }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string }): Promise<TransferOutcome> {
+  async function runTransferInner(intent: TransferIntent, parts: SealedSlot[], { onProgress, kind, beatId: knownBeatId, label, resume, keys }: { resume?: ImportResume; onProgress?: (p: MutationProgress) => void; kind: "IMPORT" | "REPLACE"; beatId: string | null; label: string; keys: SlotKey[] }): Promise<TransferOutcome> {
     const totalBytes = parts.reduce((n, p) => n + p.file.size, 0);
     onProgress?.({ stage: "preparing", uploadedBytes: 0, totalBytes });
-    const op = await transfer.createOperation(intent, { idempotencyKey: resume?.idempotencyKey ?? newKey(), signal: options.signal });
+    let op: TransferOperationDto;
+    // La clave en crudo ya no hace falta en cuanto el Cloud responde (o no llega): el envío usa la CryptoKey y una reanudación trae la suya.
+    try { op = await transfer.createOperation(intent, { idempotencyKey: resume?.idempotencyKey ?? newKey(), signal: options.signal }); } finally { wipe(keys); }
     const beatId = knownBeatId ?? op.beatId;
     // Reanudación: la misma clave devuelve la operación de antes. Si ya se confirmó, el beat existe y no hay nada que subir.
     if (resume && op.status === "COMMITTED") { forgetOperation(op.operationId); return outcomeOf({ status: "COMMITTED", operation: op }, op.operationId, beatId); }
@@ -262,7 +294,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     } finally { stopRenewing(); }
   }
   /** Envía las partes que faltan por Direct B; devuelve las de envío incierto (nunca se reenvían). */
-  async function sendParts(operationId: string, parts: Array<{ file: File; stage: MutationStage; spec: TransferPartSpec }>, received: ReadonlySet<string>, totalBytes: number, onProgress?: (p: MutationProgress) => void): Promise<string[]> {
+  async function sendParts(operationId: string, parts: SealedSlot[], received: ReadonlySet<string>, totalBytes: number, onProgress?: (p: MutationProgress) => void): Promise<string[]> {
     let uploaded = 0; const uncertain: string[] = [];
     for (const p of parts) {
       if (received.has(p.spec.partKey)) { uploaded += p.file.size; continue; }
@@ -271,7 +303,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
       let partBest = 0; const before = uploaded;
       const onPartProgress = onProgress ? (bytes: number) => { if (bytes <= partBest) return; partBest = Math.min(p.file.size, bytes); onProgress({ stage: p.stage, uploadedBytes: before + partBest, totalBytes }); } : undefined;
       // E77: todas las partes (PROJECT incluido) van navegador → Telegram por Direct B; el Cloud no recibe bytes.
-      const r: UploadPartResult = await transfer.uploadPart({ operationId, partKey: p.spec.partKey, blob: p.file, signal: options.signal, onProgress: onPartProgress });
+      const r: UploadPartResult = await transfer.uploadPart({ operationId, partKey: p.spec.partKey, blob: p.file, cipher: p.cipher, signal: options.signal, onProgress: onPartProgress });
       if (r.state === "UNCERTAIN") uncertain.push(p.spec.partKey);
       uploaded += p.file.size;
       onProgress?.({ stage: p.stage, uploadedBytes: uploaded, totalBytes });
@@ -292,21 +324,21 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     // Una reanudación es la misma operación pendiente: su clave la identifica y no se confunde con otra importación del mismo nombre.
     if (!resume) { const key = importNameKey(beat.name); await assertNoUnresolvedTransfer((r) => r.kind === "IMPORT" && r.nameKey === key); }
     const prepared = await prepareFiles({ ...files, artwork: files.artwork ?? (beat.image_base64 ? dataUrlToFile(beat.image_base64, beat.name) : null) }, beat.name);
-    const specs = partSpecs(prepared); const resolved = await Promise.all(specs.map(async (s) => ({ ...s, spec: await s.spec })));
     const metadata: Record<string, unknown> = { name: beat.name.trim(), bpm: beat.bpm, key: beat.key, tags: [...beat.tags], rating: beat.rating };
     if (beat.color) metadata.color = beat.color; if (beat.color2) metadata.color2 = beat.color2;
-    return runTransfer({ kind: "IMPORT", parts: resolved.map((r) => r.spec), metadata, ...(resume?.guest ? { guest: true as const } : {}) }, resolved, { onProgress, kind: "IMPORT", beatId: null, label: beat.name, resume });
+    const { sealed, keys, wire } = await sealSlots(uploadSlots(prepared), resume);
+    return runTransfer({ kind: "IMPORT", ...wire, metadata, ...(resume?.guest ? { guest: true as const } : {}) }, sealed, { onProgress, kind: "IMPORT", beatId: null, label: beat.name, resume, keys });
   }
   async function replaceBeat({ beatId, expectedVersion, original, updated, files, onProgress }: { beatId: string; expectedVersion: string; original: Pick<Beat, "name" | "bpm" | "key" | "tags" | "rating" | "color" | "color2">; updated: Pick<Beat, "name" | "bpm" | "key" | "tags" | "rating" | "color" | "color2">; files: TransferFiles; onProgress?: (p: MutationProgress) => void }): Promise<TransferOutcome | (PatchOutcome & { idempotencyKey: string })> {
     const patch = metadataPatch(original, updated);
     assertBeatNameWithinLimit(patch.name);
     const prepared = await prepareFiles(files, updated.name || original.name);
-    const specs = partSpecs(prepared);
+    const slots = uploadSlots(prepared);
     // Sin archivos nuevos → metadata-only → PATCH (nunca una operación de transferencia vacía).
-    if (specs.length === 0) return patchBeat({ beatId, expectedVersion, patch });
+    if (slots.length === 0) return patchBeat({ beatId, expectedVersion, patch });
     await assertNoUnresolvedTransfer((r) => r.kind === "REPLACE" && r.beatId === beatId);
-    const resolved = await Promise.all(specs.map(async (s) => ({ ...s, spec: await s.spec })));
-    return runTransfer({ kind: "REPLACE", beatId, expectedVersion, parts: resolved.map((r) => r.spec), metadata: Object.keys(patch).length ? patch : null }, resolved, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name });
+    const { sealed, keys, wire } = await sealSlots(slots);
+    return runTransfer({ kind: "REPLACE", beatId, expectedVersion, ...wire, metadata: Object.keys(patch).length ? patch : null }, sealed, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name, keys });
   }
 
   return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),

@@ -1,12 +1,14 @@
 // T12 — Cliente de transferencias por capacidad: SHA-256 incremental, capacidad → PUT con reintento solo ante rechazo sin efecto
 // (Retry-After, nueva capacidad, misma parte), nunca reenvío tras 202/PART_UNCERTAIN, reselección distinta → error, commit con
-// observación hasta estado terminal. Sin red: fetch inyectado.
+// observación hasta estado terminal. Ola 2 (BGE1): sellado de un contenido antes de declararlo. Sin red: fetch inyectado.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
-import { createCatalogTransfer, describePart } from "../../src/features/library/catalog/catalogTransfer";
+import { CipherStreamDecryptor, cipherSizeOf, encryptPart, generateFileKey, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
+import { createCatalogTransfer, sealContent } from "../../src/features/library/catalog/catalogTransfer";
 import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 import { sha256Hex } from "../../src/features/library/catalog/catalogDigest";
+import { installSyncAesGcm } from "../helpers/syncAesGcm";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 function fakeFetch(handler: (call: Call, n: number) => { status: number; body?: unknown; headers?: Record<string, string> } | Error) {
@@ -43,19 +45,45 @@ describe("catalogTransfer", () => {
       const text = Array.from({ length: n }, (_, i) => String.fromCharCode(97 + (i % 26))).join("");
       expect(await sha256Hex(new Blob([text]), 1000)).toBe(createHash("sha256").update(text, "utf8").digest("hex"));
     }
-    const part = await describePart(new Blob(["abc"], { type: "audio/mpeg" }), { partKey: "m0", slotKey: "MASTER", role: "MASTER", filename: "a.mp3" });
-    expect(part).toEqual({ partKey: "m0", slotKey: "MASTER", role: "MASTER", partIndex: 0, size: 3, sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", filename: "a.mp3", mime: "audio/mpeg" });
+  });
+
+  it("sealContent fija con la clave lo que se declara: tamaños y SHA-256 en claro y cifrado, iguales a cifrar la parte entera con esa clave", async () => {
+    for (const n of [1, 3, 65_520, 65_521, 524_160 + 7]) {
+      const plain = new Uint8Array(n); for (let i = 0; i < n; i++) plain[i] = (i * 13 + 1) & 0xff;
+      const fileKey = generateFileKey();
+      const sealed = await sealContent(new Blob([plain]), fileKey);
+      const whole = await encryptPart(await importFileKey(fileKey.raw), fileKey.keyId, 0, plain, n, 0);
+      expect({ ...sealed, key: null }).toEqual({ keyId: fileKey.keyId, key: null, plainSize: n, plainSha256: createHash("sha256").update(plain).digest("hex"), cipherSize: cipherSizeOf(n), cipherSha256: createHash("sha256").update(whole).digest("hex") });
+      expect(sealed.key.extractable).toBe(false);
+    }
+  });
+
+  it("el doble síncrono de AES-GCM de las pruebas con reloj falso cifra y descifra con los mismos bytes que WebCrypto, y rechaza un byte alterado", async () => {
+    const plain = new Uint8Array(70_000); for (let i = 0; i < plain.length; i++) plain[i] = (i * 7 + 5) & 0xff;
+    const fileKey = generateFileKey(); const key = await importFileKey(fileKey.raw);
+    const real = await encryptPart(key, fileKey.keyId, 2, plain, plain.length, 0);
+    const remove = installSyncAesGcm();
+    try {
+      expect(Buffer.from(await encryptPart(key, fileKey.keyId, 2, plain, plain.length, 0)).equals(Buffer.from(real))).toBe(true);
+      const open = new CipherStreamDecryptor(key, fileKey.keyId, 2, plain.length);
+      expect(Buffer.concat(await open.push(real)).equals(Buffer.from(plain))).toBe(true); open.finish();
+      const bad = real.slice(); bad[10] ^= 1;
+      const fails = new CipherStreamDecryptor(key, fileKey.keyId, 2, plain.length);
+      await expect(fails.push(bad)).rejects.toThrow();
+    } finally { remove(); }
+    expect(Object.prototype.hasOwnProperty.call(crypto.subtle, "encrypt")).toBe(false);
   });
 
   it("createOperation envía Idempotency-Key, era/época, CSRF y bearer; uploadPart sin puerto directo → DIRECT_UNAVAILABLE sin ninguna llamada (E77: el Cloud no recibe bytes)", async () => {
     const blob = new Blob([new TextEncoder().encode("abc")], { type: "audio/mpeg" });
     const f = fakeFetch((c) => (c.url.endsWith("/catalog/v1/operations") ? { status: 201, body: op("PREPARED", { created: true }) } : { status: 404, body: { code: "NOT_FOUND" } }));
     const t = mk(f.fetchImpl);
-    const created = await t.createOperation({ kind: "IMPORT", parts: [{ partKey: "m0", slotKey: "MASTER", role: "MASTER", partIndex: 0, size: 3, sha256: null }], metadata: { name: "x" } });
+    const created = await t.createOperation({ kind: "IMPORT", parts: [{ partKey: "m0", slotKey: "MASTER", role: "MASTER", partIndex: 0, plainSize: 3, plainSha256: "a".repeat(64), size: 19, sha256: "b".repeat(64) }], keys: [{ slotKey: "MASTER", keyId: "00000000-0000-4000-8000-000000000000", key: "k".repeat(43), plainSha256: "a".repeat(64) }], metadata: { name: "x" } });
     expect(created.created).toBe(true);
     const h0 = f.calls[0].headers;
     expect([h0["Idempotency-Key"], h0["X-Catalog-Era"], h0["X-Catalog-Epoch"], h0["X-BeatGaler-CSRF"], h0.Authorization]).toEqual(["idem-1", "e1", "7", "csrf-1", "Bearer tok"]);
-    await expect(t.uploadPart({ operationId: "top-1", partKey: "m0", blob })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE", detail: { reason: "NO_DIRECT" } });
+    const sealed = await sealContent(blob, generateFileKey());
+    await expect(t.uploadPart({ operationId: "top-1", partKey: "m0", blob, cipher: { key: sealed.key, keyId: sealed.keyId, partIndex: 0 } })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE", detail: { reason: "NO_DIRECT" } });
     expect(f.calls).toHaveLength(1); // solo la creación de la operación: ni capacidad, ni PUT de bytes
     expect(Object.keys(t).sort()).toEqual(["cancel", "commit", "createOperation", "getOperation", "renewReservation", "uploadPart"]); // sin issueCapability ni uploadProject
   });
@@ -80,3 +108,4 @@ describe("catalogTransfer", () => {
     expect(r4.status).toBe("TIMEOUT");
   });
 });
+
