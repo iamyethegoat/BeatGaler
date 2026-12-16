@@ -9,6 +9,7 @@ import { createCatalogTransfer, sealContent } from "../../src/features/library/c
 import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 import { sha256Hex } from "../../src/features/library/catalog/catalogDigest";
 import { installSyncAesGcm } from "../helpers/syncAesGcm";
+import { plainPartShas } from "../helpers/bge1Fixture";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 function fakeFetch(handler: (call: Call, n: number) => { status: number; body?: unknown; headers?: Record<string, string> } | Error) {
@@ -53,7 +54,7 @@ describe("catalogTransfer", () => {
       const fileKey = generateFileKey();
       const sealed = await sealContent(new Blob([plain]), fileKey);
       const whole = await encryptPart(await importFileKey(fileKey.raw), fileKey.keyId, 0, plain, n, 0);
-      expect({ ...sealed, key: null }).toEqual({ keyId: fileKey.keyId, key: null, plainSize: n, plainSha256: createHash("sha256").update(plain).digest("hex"), cipherSize: cipherSizeOf(n), cipherSha256: createHash("sha256").update(whole).digest("hex") });
+      expect({ ...sealed, key: null }).toEqual({ keyId: fileKey.keyId, key: null, plainSize: n, plainSha256: createHash("sha256").update(plain).digest("hex"), cipherSize: cipherSizeOf(n), cipherSha256: createHash("sha256").update(whole).digest("hex"), plainPartSha256s: plainPartShas(plain) });
       expect(sealed.key.extractable).toBe(false);
     }
   });

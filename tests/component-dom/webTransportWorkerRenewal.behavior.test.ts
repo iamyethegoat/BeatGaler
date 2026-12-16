@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
+import { P, plainBytes, sameBytes, sealedPart, sendCipher, type SealedPart } from "../helpers/bge1Fixture";
 import { awaitResponse, boundSession, dispatch, DRAWER_CHAT, fake, loadWorker, long, request, responseOf, transferOf, unloadWorker, vaultMessages } from "../helpers/fakeMtcute";
 
 // Worker real con un cliente MTProto simulado POR INSTANCIA: comprueba la renovación sin cortes de la clave temporal (una lectura en curso
@@ -230,7 +230,7 @@ describe("Worker: relevo a otro bot (handover)", () => {
     const sealed = await sealedPart(new Uint8Array([98, 101, 97, 116]));
     const input = {
       chatId: DRAWER_CHAT, transportId: "tb-4242", file: blob, filename: "b.mp3", mime: "audio/mpeg", caption: "catalog:v1 op=op1 part=master",
-      randomId: "1", size: sealed.cipherSize, cipher: { ...sealed.cipher, declaredSha256: sealed.sha256 },
+      randomId: "1", size: sealed.cipherSize, cipher: sendCipher(sealed),
     };
     expect(await request({ requestId: "old-ticket", op: "catalog_send", input }))
       .toMatchObject({ ok: false, failure: { kind: "UPLOAD_FAILED", code: "SESSION_BOT_MISMATCH" } });

@@ -1,4 +1,4 @@
-import type { DirectCipher } from "../library/catalog/catalogDirectTypes";
+import type { DirectCipher, DirectSendCipher } from "../library/catalog/catalogDirectTypes";
 import type { WebTransportSession } from "./webTransportSession";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
 import type { TempAuthBinding, TempAuthMetadata, TempAuthSessionState } from "./webTempAuth";
@@ -9,7 +9,7 @@ export interface WebTransportTempAuthBound { authKey: Uint8Array; primaryDcs: un
 
 /** Cajón (canal de almacenamiento compartido) de la sesión. `peer`: el que la página recuerda para el bot de la sesión, si lo hay. */
 interface WebTransportDrawer { chatId: string; writable: boolean; peer: WebVaultPeerRef | null }
-/** Lo que resuelve `verify`: el peer de cada cajón escribible, para que la página lo recuerde por bot y chat. */
+/** Peers de cajones resueltos por el Worker, para que la página los recuerde por bot y chat: `verify` devuelve los escribibles. */
 export type WebTransportVerifiedPeers = Array<{ chatId: string; peer: WebVaultPeerRef }>;
 
 /** Chat de almacenamiento de cada lectura y envío: un cajón de la sesión; el Worker rechaza sin tocar Telegram uno ajeno a ella. */
@@ -26,7 +26,7 @@ export interface WebTransportCatalogSendInput extends StorageChatTarget {
   randomId: string;
   /** Tamaño cifrado. */
   size: number;
-  cipher: DirectCipher & { declaredSha256: string };
+  cipher: DirectSendCipher;
 }
 /**
  * Lectura de un rango EN CLARO de una parte cifrada: `offset` múltiplo de 65.520 y fin en múltiplo de 65.520 o en el final de la parte; como
@@ -129,4 +129,6 @@ export type WebTransportWorkerResponse =
   | { requestId: string; ok: false; error: string; code?: WebTransportErrorCode; failure?: WebTransportDirectFailure }
   | { requestId: string; event: "progress"; progress: WebTransportProgress }
   /** Latido de una lectura del catálogo: bytes cifrados de esta llamada ya recibidos (también al obtener carril). Mide la inactividad, no el plazo total. */
-  | { requestId: string; event: "read-progress"; loadedBytes: number };
+  | { requestId: string; event: "read-progress"; loadedBytes: number }
+  /** Sin petición: tras `verify`, los peers de los cajones de solo lectura (SEALED) que el Worker resolvió en segundo plano para `botId`. */
+  | { event: "drawer-peers"; botId: string; peers: WebTransportVerifiedPeers };

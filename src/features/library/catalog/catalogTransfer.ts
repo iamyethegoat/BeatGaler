@@ -8,14 +8,15 @@
 //  - 403 (capacidad inválida/expirada, permanente, cerco) → error visible; no se improvisa otra identidad.
 // Ola 2 (BGE1): todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación; el MAIN cifra el suyo en
 // catalogMainPack). Antes de crear la operación se cifra una vez sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker) para fijar
-// tamaños y SHA-256; el Worker de transporte vuelve a cifrar al subir y no envía si su SHA no es el declarado (PART_BYTES_MISMATCH). La clave en
-// crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca entra en un error ni en un log.
+// tamaños y SHA-256, más el SHA-256 en claro de cada parte de subida; el Worker de transporte compara cada parte antes de cifrarla y no sube
+// nada si el contenido no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca
+// entra en un error ni en un log.
 import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type DirectPort, type DirectSendRequest } from "./catalogDirectTypes";
-import { prepareEncryptedPart } from "./catalogCipherPrep";
+import { prepareEncryptedPart, type EncryptedPartPrep } from "./catalogCipherPrep";
 import { cipherSizeOf, generateFileKey, importFileKey } from "./catalogFileCipher";
 import { abortError, sleep as wait } from "../../../lib/async";
 
@@ -76,8 +77,11 @@ type UploadOutcome = { state: "RECEIPT"; partKey: string; attempt: number; level
  * nombra la petición (`botId`); `size` y `declaredSha256` son los de los bytes cifrados.
  */
 export interface SendTicket { operationId: string; partKey: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; sessionId?: string; filename: string | null; mime: string; size: number; plainSize?: number; declaredSha256: string; level: "CLIENT" }
-/** Clave BGE1 de una parte al subirla: la CryptoKey no es exportable; `partIndex` es el de la parte dentro de su slot. */
-export interface PartCipher { key: CryptoKey; keyId: string; partIndex: number }
+/**
+ * Clave BGE1 de una parte al subirla: la CryptoKey no es exportable; `partIndex` es el de la parte dentro de su slot. `cipherSha256` y
+ * `plainPartSha256s` salen de la misma pasada (sealContent): solo se sube si el ticket declara ese `cipherSha256`.
+ */
+export interface PartCipher { key: CryptoKey; keyId: string; partIndex: number; cipherSha256: string; plainPartSha256s: readonly string[] }
 export type UploadPartResult = { state: "RECEIPT"; attempt: number; operation: TransferOperationDto } | { state: "UNCERTAIN"; attempt: number; operation: TransferOperationDto | null };
 export type CommitResult = { status: "COMMITTED"; operation: TransferOperationDto } | { status: "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE"; operation: TransferOperationDto; error: CatalogApiError | null } | { status: "TIMEOUT"; operation: TransferOperationDto | null };
 
@@ -107,7 +111,7 @@ export function newSlotKey(slotKey: string): SlotKey {
   return { slotKey, keyId, raw };
 }
 /** Un contenido listo para subir cifrado: su clave (CryptoKey no exportable) y los tamaños y SHA-256 en claro y cifrado fijados con ella. */
-export interface SealedContent { keyId: string; key: CryptoKey; plainSize: number; plainSha256: string; cipherSize: number; cipherSha256: string }
+export interface SealedContent extends EncryptedPartPrep { keyId: string; key: CryptoKey }
 /**
  * Cifra el contenido una vez, sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker), para declarar sus tamaños y SHA-256 antes de
  * crear la operación. Parte 0 de su slot: hoy cada slot sube en una sola parte.
@@ -186,6 +190,11 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       if (Number(ticket.size) !== size) {
         await report("UPLOAD_FAILED", "BYTES_MISMATCH", 0);
         throw bytesMismatch({ declared: ticket.size, received: size });
+      }
+      // Lo declarado es otro contenido (p. ej. una reanudación con otro archivo): sus SHA por parte no lo protegen; no se cifra ni se sube nada.
+      if (ticket.declaredSha256 !== cipher.cipherSha256) {
+        await report("UPLOAD_FAILED", "PART_BYTES_MISMATCH", 0);
+        throw bytesMismatch({ declared: ticket.declaredSha256, partKey });
       }
       let sent;
       try {

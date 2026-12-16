@@ -117,6 +117,11 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   private onMessage(message: WebTransportWorkerResponse): void {
+    if (!("requestId" in message)) {
+      // Peers de cajones de solo lectura resueltos tras `verify`: se recuerdan por bot, como los escribibles.
+      for (const { chatId, peer } of message.peers) writeWebVaultPeer(message.botId, chatId, peer);
+      return;
+    }
     const pending = this.pending.get(message.requestId);
     if (!pending) return;
     if ("event" in message) {

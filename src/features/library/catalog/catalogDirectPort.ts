@@ -63,6 +63,9 @@ export const DIRECT_DEFAULTS = Object.freeze({
   // Espera tras la 1.ª, 2.ª, 3.ª… apertura fallida seguida (con tope retryAfterFailureMs). Una apertura buena la reinicia.
   retryBackoffMs: Object.freeze([5_000, 15_000, 30_000, 60_000]),
   readChunkAttempts: 4,
+  // Un cajón cuyo peer no se resuelve (PEER_NOT_RESOLVED) gasta en el Worker el plazo entero de la resolución: un solo reintento, que vuelve a
+  // resolverlo, y después el error.
+  peerReadAttempts: 2,
   renewMarginS: 120,
 });
 
@@ -71,7 +74,7 @@ export const DIRECT_DEFAULTS = Object.freeze({
 const PERMANENT_READ_CODES = new Set(["ROUTE_MISSING", "MEDIA_UNAVAILABLE", "TRANSFER_FAILED", "MEDIA_MISMATCH", "DECRYPT_FAILED"]);
 /** Datos en claro de una llamada al Worker: como mucho 256 trozos BGE1 (WEB_CATALOG_READ_MAX_BYTES cifrados). */
 const READ_BLOCK_PLAIN_BYTES = (WEB_CATALOG_READ_MAX_BYTES / CIPHER_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
-const isPermanentReadError = (error: unknown) => PERMANENT_READ_CODES.has(String((error as { code?: unknown } | null)?.code ?? ""));
+const readErrorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 
 /** API de control del catálogo: reserva y vínculo de la clave temporal por las rutas del catálogo (sin lease, INDEX ni activación). */
 export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.renewMarginS, prepareTempAuth }: {
@@ -265,7 +268,9 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
           const requestId = crypto.randomUUID(); activeIds.add(requestId);
           try { result = await r.catalogRead(input, requestId); } catch (error) {
             if (opts.signal?.aborted) throw abortError();
-            if (attempt >= DIRECT_DEFAULTS.readChunkAttempts || closed || isPermanentReadError(error)) throw error;
+            const code = readErrorCode(error);
+            const attempts = code === "PEER_NOT_RESOLVED" ? DIRECT_DEFAULTS.peerReadAttempts : DIRECT_DEFAULTS.readChunkAttempts;
+            if (attempt >= attempts || closed || PERMANENT_READ_CODES.has(code)) throw error;
             await sleep(300 * attempt, opts.signal);
             r = await recoverRead(r, opts.signal); // la sesión se suspendió o se rehízo: se sigue con la nueva
           } finally { activeIds.delete(requestId); }

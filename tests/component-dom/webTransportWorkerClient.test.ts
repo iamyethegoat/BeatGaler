@@ -58,12 +58,15 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
     const peer = { channelId: 1234567890, accessHash: { low: 42, high: 7 } };
     firstWorker.respond([{ chatId: "-1001234567890", peer }]);
     await verification;
+    // Después, sin petición, el Worker entrega el peer del cajón sellado que resolvió en segundo plano: también se recuerda por bot.
+    const sealedPeer = { channelId: 9876543210, accessHash: { low: 9, high: 3 } };
+    firstWorker.onmessage?.({ data: { event: "drawer-peers", botId: "4242", peers: [{ chatId: "-1009876543210", peer: sealedPeer }] } } as MessageEvent);
     firstWorker.onerror?.({} as ErrorEvent);
 
     const replacement = client.initialize(session);
     const secondWorker = FakeWorker.instances[1];
     expect(secondWorker.postMessage.mock.calls.at(-1)?.[0].session.drawers).toEqual([
-      { chatId: "-1001234567890", writable: true, peer }, { chatId: "-1009876543210", writable: false, peer: null },
+      { chatId: "-1001234567890", writable: true, peer }, { chatId: "-1009876543210", writable: false, peer: sealedPeer },
     ]);
     secondWorker.respond();
     await replacement;

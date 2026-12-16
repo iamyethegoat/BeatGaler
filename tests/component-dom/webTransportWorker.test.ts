@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import { WEB_DIRECT_MAX_FILE_BYTES, type WebTransportCatalogReadInput, type WebTransportWorkerCommand } from "../../src/features/cloud/webTransportWorkerProtocol";
 import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
-import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
+import { P, plainBytes, sameBytes, sealedPart, sendCipher, type SealedPart } from "../helpers/bge1Fixture";
 import { boundSession, dispatch, DRAWER_CHAT, fake, FakeLong, loadWorker, long, MtPeerNotFoundError, posted, request, unloadWorker } from "../helpers/fakeMtcute";
 
 vi.mock("@mtcute/web", async () => (await import("../helpers/fakeMtcute")).mtcuteModule);
@@ -123,6 +123,7 @@ async function stored(messageId: number, plainSize: number, chatId = vaultChat):
 }
 
 const plainOf = (result: { buffer: ArrayBuffer }) => new Uint8Array(result.buffer);
+const sealedPeer = { channelId: 9876543210, accessHash: { low: 42, high: 0 } };
 
 describe("catalog transfers through the Web Worker", () => {
   const chatId = -1001234567890;
@@ -134,7 +135,7 @@ describe("catalog transfers through the Web Worker", () => {
     upload ??= await sealedPart(new Uint8Array(await readBlobAsArrayBuffer(file)));
     return {
       chatId: vaultChat, transportId: "tb-4242", file, filename: "beat.mp3", mime: file.type, caption: "catalog:v1 op=op1 part=master",
-      randomId: "-4294967297", size: upload.cipherSize, cipher: { ...upload.cipher, declaredSha256: upload.sha256 }, ...overrides,
+      randomId: "-4294967297", size: upload.cipherSize, cipher: sendCipher(upload), ...overrides,
     };
   }
 
@@ -181,7 +182,7 @@ describe("catalog transfers through the Web Worker", () => {
     });
     // Otra clave con el mismo sha declarado: tampoco coincide.
     const other = await sealedPart(upload.plain);
-    await expect(client.catalogSend({ ...input, cipher: { ...other.cipher, declaredSha256: upload.sha256 } })).rejects.toMatchObject({
+    await expect(client.catalogSend({ ...input, cipher: { ...sendCipher(other), declaredSha256: upload.sha256 } })).rejects.toMatchObject({
       failure: { kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" },
     });
     expect(fake.lastClient().uploadFile).not.toHaveBeenCalled();
@@ -361,14 +362,38 @@ describe("catalog transfers through the Web Worker", () => {
     });
   });
 
-  it("resolves a sealed drawer's peer lazily on its first read, once", async () => {
+  it("resolves the sealed drawer's peer in the background after verify, hands it to the page and the first read reuses it", async () => {
     const { call } = fake.lastClient();
-    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ id: [expect.objectContaining({ channelId: 9876543210 })] }));
+    const sealedDiscoveries = () => call.mock.calls.filter(([rpc]: any[]) => rpc.id?.[0]?.channelId === 9876543210);
+    await vi.waitFor(() => expect(sealedDiscoveries()).toHaveLength(1));
+    await vi.waitFor(() => expect(posted).toContainEqual({ event: "drawer-peers", botId: "4242", peers: [{ chatId: sealedChat, peer: sealedPeer }] }));
     const { part, input } = await stored(830, P, sealedChat);
     expect(sameBytes(plainOf(await client.catalogRead(input)), part.plain)).toBe(true);
     await client.catalogRead(input);
-    expect(call.mock.calls.filter(([rpc]: any[]) => rpc.id?.[0]?.channelId === 9876543210)).toHaveLength(1);
+    expect(sealedDiscoveries()).toHaveLength(1);
     expect(fake.lastClient().getMessages).toHaveBeenCalledWith(-1009876543210, [830]);
+  });
+
+  it("a sealed drawer whose peer cannot be resolved fails its read with a clear PEER_NOT_RESOLVED once the resolution deadline passes", async () => {
+    const { call } = fake.lastClient();
+    const realNow = Date.now; let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    const lostChat = "-1005555555555";
+    try {
+      await send({ requestId: "lost-init", op: "initialize", session: workerSession({ drawers: [{ chatId: vaultChat, writable: true, peer: null }, { chatId: lostChat, writable: false, peer: null }] }) });
+      const lost = fake.lastClient();
+      lost.call.mockImplementation(async (rpc: any) => {
+        if (rpc.id?.[0]?.channelId === 5555555555) { skew += 30_000; throw new Error("CHANNEL_PRIVATE"); }
+        return call.getMockImplementation()!(rpc);
+      });
+      await send({ requestId: "lost-verify", op: "verify" });
+      const { input } = await stored(840, P, lostChat);
+      await expect(client.catalogRead(input)).rejects.toMatchObject({ code: "PEER_NOT_RESOLVED", message: "Galer Cloud storage for this file is not reachable right now." });
+    } finally {
+      clock.mockRestore();
+      await send({ requestId: "lost-restore-init", op: "initialize", session: workerSession() });
+      await send({ requestId: "lost-restore-verify", op: "verify" });
+    }
   });
 
   it("cancels the targeted in-flight catalog read with the shared cancel command", async () => {
@@ -456,34 +481,70 @@ describe("Galer Cloud single-file Web Worker", () => {
     expect(await send({ requestId: "peer-init-fresh", op: "initialize", session }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-init-fresh", ok: true }));
     const firstClient = fake.lastClient();
+    // El descubrimiento del cajón sellado queda colgado: ni la verificación ni el primer Play lo esperan.
+    let releaseSealed!: () => void; const sealedGate = new Promise<void>(resolve => { releaseSealed = resolve; });
+    const discover = firstClient.call.getMockImplementation()!;
+    firstClient.call.mockImplementation(async (rpc: any) => { if (rpc.id?.[0]?.channelId === 9876543210) await sealedGate; return discover(rpc); });
+    const mark = posted.length;
     expect(await send({ requestId: "peer-identity-fresh", op: "verify_identity" }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-identity-fresh", ok: true }));
     const verified = (await send({ requestId: "peer-verify-fresh", op: "verify" }, 1500)).find(message => message.ok === true);
-    // Solo los cajones escribibles se resuelven al verificar; el sellado espera a su primera lectura.
+    // `verify` devuelve los escribibles; el sellado se resuelve después, en segundo plano.
     expect(verified.result).toEqual([{ chatId: vaultChat, peer: { channelId: 1234567890, accessHash: { low: 42, high: 0 } } }]);
-    expect(firstClient.call).toHaveBeenCalledExactlyOnceWith({
+    expect(firstClient.call).toHaveBeenCalledWith({
       _: "channels.getChannels",
       id: [expect.objectContaining({ _: "inputChannel", channelId: 1234567890, accessHash: expect.objectContaining({ low: 0, high: 0 }) })],
     });
+    expect(firstClient.call).toHaveBeenCalledWith(expect.objectContaining({ id: [expect.objectContaining({ channelId: 9876543210 })] }));
     expect(firstClient.getChat).not.toHaveBeenCalled();
     expect(firstClient.getMessages).not.toHaveBeenCalled();
     expect(await send({ requestId: "peer-read-fresh", op: "catalog_read", input }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-read-fresh", ok: true }));
     expect(firstClient.getMessages).toHaveBeenCalledWith(-1001234567890, [701]);
     expect(firstClient.getFullChat).not.toHaveBeenCalled();
+    expect(posted.slice(mark).some(message => message.event === "drawer-peers")).toBe(false);
+    releaseSealed();
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ event: "drawer-peers", botId: "4242", peers: [{ chatId: sealedChat, peer: sealedPeer }] }));
 
     await send({ requestId: "peer-shutdown-fresh", op: "shutdown" });
     known.clear(); // A replacement Worker has no local peer cache.
-    const hinted = { ...session, drawers: [{ chatId: vaultChat, writable: true, peer: verified.result[0].peer }, { chatId: sealedChat, writable: false, peer: null }] };
+    // La página le pasa los peers que recuerda de los dos cajones: el Worker nuevo no repite ningún descubrimiento.
+    const hinted = { ...session, drawers: [{ chatId: vaultChat, writable: true, peer: verified.result[0].peer }, { chatId: sealedChat, writable: false, peer: sealedPeer }] };
     await send({ requestId: "peer-init-replacement", op: "initialize", session: hinted });
     const replacement = fake.lastClient();
     const restored = await send({ requestId: "peer-verify-replacement", op: "verify" });
     expect(restored.find(message => message.ok === true)?.result).toEqual(verified.result);
     expect(replacement.getChat).toHaveBeenCalledWith(expect.objectContaining({ _: "inputPeerChannel", channelId: 1234567890 }));
+    await vi.waitFor(() => expect(replacement.getChat).toHaveBeenCalledWith(expect.objectContaining({ _: "inputPeerChannel", channelId: 9876543210 })));
     expect(replacement.call).not.toHaveBeenCalled();
     expect(await send({ requestId: "peer-read-replacement", op: "catalog_read", input }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-read-replacement", ok: true }));
     expect(replacement.getFullChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps the sealed drawer's peer across a key renewal of the same bot: the new client only checks it, with no new discovery", async () => {
+    await send({ requestId: "renew-shutdown-old", op: "shutdown" });
+    known.clear();
+    await send({ requestId: "renew-init-fresh", op: "initialize", session: workerSession() });
+    await send({ requestId: "renew-identity-fresh", op: "verify_identity" });
+    await send({ requestId: "renew-verify-fresh", op: "verify" });
+    const before = fake.lastClient();
+    await vi.waitFor(() => expect(before.call).toHaveBeenCalledWith(expect.objectContaining({ id: [expect.objectContaining({ channelId: 9876543210 })] })));
+    await vi.waitFor(() => expect(posted.at(-1)).toMatchObject({ event: "drawer-peers", peers: [{ chatId: sealedChat, peer: sealedPeer }] }));
+
+    expect(await send({ requestId: "renew-staged", op: "initialize", renewal: true, session: workerSession({ temp_session_id: long(654321, 789) }) }))
+      .toContainEqual(expect.objectContaining({ requestId: "renew-staged", ok: true }));
+    const renewed = fake.lastClient();
+    expect(renewed).not.toBe(before);
+    await send({ requestId: "renew-identity", op: "verify_identity" });
+    await send({ requestId: "renew-verify", op: "verify" });
+    await vi.waitFor(() => expect(renewed.getChat).toHaveBeenCalledWith(expect.objectContaining({ _: "inputPeerChannel", channelId: 9876543210 })));
+    expect(renewed.call).not.toHaveBeenCalled();
+    const { part, input } = await stored(850, P, sealedChat);
+    const read = (await send({ requestId: "renew-read-sealed", op: "catalog_read", input })).find(message => message.requestId === "renew-read-sealed" && "ok" in message);
+    expect(read).toMatchObject({ ok: true }); expect(sameBytes(plainOf(read.result), part.plain)).toBe(true);
+    expect(renewed.getMessages).toHaveBeenCalledWith(-1009876543210, [850]);
+    expect(renewed.call).not.toHaveBeenCalled();
   });
 });
 

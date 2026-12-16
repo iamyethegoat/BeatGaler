@@ -3,6 +3,8 @@
 // (strip ID3 / ZIP inyectados), referencias de operación por cuenta (reload, cambio de cuenta), cuota, archivos retenidos tras conflicto;
 // purge pendiente hasta T15; get_index/replace_index = 0 en todas las mutaciones POSTGRES.
 import { createHash, randomUUID } from "node:crypto";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
@@ -309,6 +311,17 @@ describe("subida cifrada (BGE1, Ola 2)", () => {
     // Otras claves con la misma clave de idempotencia declaran otro contenido: el Cloud lo rechaza y no sale nada.
     await expect(h.mutations.importBeat({ beat: meta("Vuelve"), files, resume: { idempotencyKey: "guest-1", guest: true } })).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
     expect(h.server.directSent).toHaveLength(2);
+  });
+
+  it("la clave en crudo no sobrevive a la creación de la operación: durante el envío nada retiene el cuerpo que la llevaba", async () => {
+    setFlagsFromString("--expose-gc"); const gc = runInNewContext("gc") as () => void;
+    const h = harness(); let body: WeakRef<object> | null = null; const alive: boolean[] = [];
+    const transfer = { ...h.transfer,
+      createOperation: (intent: Parameters<typeof h.transfer.createOperation>[0], o: Parameters<typeof h.transfer.createOperation>[1]) => { expect(intent.keys).toHaveLength(1); body = new WeakRef(intent); return h.transfer.createOperation(intent, o); },
+      uploadPart: async (args: Parameters<typeof h.transfer.uploadPart>[0]) => { await new Promise((r) => setTimeout(r, 0)); gc(); await new Promise((r) => setTimeout(r, 0)); alive.push(body?.deref() !== undefined); return h.transfer.uploadPart(args); } };
+    const mutations = createCatalogMutations({ commands: h.commands, transfer, accountId: () => "acc-1", refStore: createLocalOperationRefStore(memoryStorage()), idempotencyKey: () => "idem-raw" });
+    expect((await mutations.importBeat({ beat: meta("Sin clave"), files: { master: blob(900) } })).status).toBe("committed");
+    expect(alive).toEqual([false]);
   });
 
   it("si lo cifrado al subir no es lo declarado, el Worker no envía nada (PART_BYTES_MISMATCH) y la clave no aparece en logs, errores ni almacenamiento", async () => {
