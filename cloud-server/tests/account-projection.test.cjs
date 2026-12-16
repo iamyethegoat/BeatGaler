@@ -1,10 +1,9 @@
 'use strict';
 
-// E5 · P6. The projection must give exactly the two current formats: the payload of `accountPublicPayload` (with the
-// lifecycle status on the routes that add it) and the body of `/auth/account/export`. The goldens run the current code.
+// E5 · P6. The projection must give exactly the two public formats: the account payload (with the lifecycle status on
+// the routes that add it) and the body of `/auth/account/export`.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { accountPublicPayload } = require('../access-consumer-handlers');
 const { accountPayload, accountExport, EXPORTED_ACCOUNT_FIELDS, EXPORTED_PROVIDER_FIELDS } = require('../account-projection');
 const { withCloud, account } = require('./helpers/composition-cloud.cjs');
 
@@ -13,12 +12,6 @@ const SECRETS = {
   pendingMfaSecret: 'KRSXG5CTMVRXEZLU', accessToken: 'secret-access-token-0003', refreshToken: 'secret-refresh-token-0004',
   ciphertext: 'secret-ciphertext-0005', recovery: 'BGR-SECRET-0006', tokenHash: 'f'.repeat(64),
 };
-
-// Same rule as server-core.js:251-254 (`userProvider`), which is not exported.
-function userProvider(user, provider) {
-  const value = user?.providers?.[provider];
-  return value && value.id ? value : null;
-}
 
 // Current account object (what the code reads today), with secrets that the formats must not show.
 function currentUser(overrides = {}) {
@@ -54,11 +47,25 @@ const VARIANTS = [
 ];
 const PLAN = { id: 'free', limits: { beats: 50 }, features: ['a'] };
 
-test('payload: golden against the current accountPublicPayload (fields, order, types and nulls)', async () => {
-  for (const [name, user, vault] of VARIANTS) {
-    const current = await accountPublicPayload(user, 'session-token', { vault, resolveUserPlan: async () => PLAN, userProvider });
-    const projected = accountPayload(sourceOf(user, { plan: PLAN, token: 'session-token', vault }));
-    assert.equal(JSON.stringify(projected), JSON.stringify(current), name);
+// Full payload of every shape, compared as JSON (fields, order, types and nulls; no status without a lifecycle route).
+// A provider counts only with an id; a missing name source is 'beatgaler'; an empty or missing email is null.
+test('payload: literal golden for every account shape', () => {
+  const linked = { google: { connected: true, email: 'proj@gmail.test', name: 'Proj' },
+    x: { connected: true, username: 'projx', name: 'Proj X' } };
+  const unlinked = { google: { connected: false }, x: { connected: false } };
+  const user = fields => ({ ok: true, token: 'session-token', user: { id: 'usr_projection', username: 'proj#0001',
+    username_source: 'beatgaler', official_username: false, email: 'proj@example.test', storage_ready: false, has_password: true,
+    mfa_enabled: true, plan: PLAN, providers: linked, ...fields } });
+  const expected = [
+    user({ storage_ready: true }),
+    user({ username_source: 'x', official_username: true }),
+    user({ has_password: false, mfa_enabled: false, providers: unlinked }),
+    user({ email: null, providers: unlinked }),
+    user({ email: null, providers: unlinked }),
+  ];
+  for (const [index, [name, account, vault]] of VARIANTS.entries()) {
+    assert.equal(JSON.stringify(accountPayload(sourceOf(account, { plan: PLAN, token: 'session-token', vault }))),
+      JSON.stringify(expected[index]), name);
   }
 });
 

@@ -16,8 +16,6 @@ function makeRoot(t) {
   cpSync(path.join(repoRoot, 'scripts', 'run-cloud-tests.mjs'), path.join(root, 'scripts', 'run-cloud-tests.mjs'));
   const tests = path.join(root, 'cloud-server', 'tests');
   cpSync(path.join(repoRoot, 'cloud-server', 'tests', 'helpers'), path.join(tests, 'helpers'), { recursive: true });
-  mkdirSync(path.join(root, 'tests', 'e2e-web'), { recursive: true });
-  writeFileSync(path.join(root, 'tests', 'e2e-web', 'stage1-cloud-timing.test.cjs'), 'console.log("ok");\n');
   writeFileSync(path.join(tests, 'aa-pass.test.cjs'), 'console.log("PASS-MARK");\n');
   const lines = Array.from({ length: 80 }, (_, i) => `console.log("LINEA-${i}");`).join('\n');
   writeFileSync(path.join(tests, 'bb-fail.test.cjs'), `${lines}\nconsole.error("ERR-FINAL");\nprocess.exit(3);\n`);

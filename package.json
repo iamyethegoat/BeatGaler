@@ -36,7 +36,7 @@
     "test:integration": "vitest run tests/integration --environment jsdom",
     "test:typecheck": "tsc --noEmit",
     "test:web": "npm run test:typecheck && npm run test:unit:ts && npm run test:component:dom && npm run test:integration && npm run test:node && npm run test:regressions:v1",
-    "test:node": "node --test tests/apply-dependency-patches.test.mjs tests/v1-deploy-preflight.test.mjs tests/v1-observability-preflight.test.mjs tests/v1-public-browser-guard.test.mjs tests/v1-public-canary.test.mjs tests/v1-temp-storage-check.test.mjs tests/playback-f/transport-boundary.test.mjs tests/web-platform-entry.test.mjs tests/metrics-ratchet.test.mjs tests/run-cloud-tests.test.mjs tests/vite-dev-proxy.test.mjs tests/e2e-web/stage1-vite-watch.test.mjs",
+    "test:node": "node --test tests/apply-dependency-patches.test.mjs tests/v1-deploy-preflight.test.mjs tests/v1-observability-preflight.test.mjs tests/v1-public-browser-guard.test.mjs tests/v1-public-canary.test.mjs tests/v1-temp-storage-check.test.mjs tests/playback-f/transport-boundary.test.mjs tests/web-platform-entry.test.mjs tests/metrics-ratchet.test.mjs tests/run-cloud-tests.test.mjs tests/vite-dev-proxy.test.mjs tests/vite-watch.test.mjs",
     "test:regressions:v1": "node scripts/run-regressions.mjs && node scripts/regression-direct-manager-only.test.mjs --v1 && node scripts/regression-task-5.1-hardening.mjs && node scripts/regression-http-containment.mjs",
     "test:cloud": "npm run test:unit:cloud && node scripts/catalog-check.cjs unit && node scripts/catalog-check.cjs faults",
     "test:cloud:integration": "node scripts/run-cloud-tests.mjs --integration"

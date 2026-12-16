@@ -39,7 +39,6 @@ const { account, identity } = cloudBoot;
 const { sessions, security } = account;
 // Before any CORS header is written: it adds the session/CSRF headers and credentials to the CORS answer.
 app.use(security.cors);
-const criticalPathTrace = require("./stage1-critical-path-trace");
 const { operationsRuntime } = require('./operations-runtime');
 
 // Diagnostic request IDs. Never logs bot tokens or file contents.
@@ -59,7 +58,6 @@ app.use((req, res, next) => {
   });
   next();
 });
-criticalPathTrace.install(app);
 
 const ALLOWED_ORIGINS = new Set(
   String(process.env.BEATGALER_ALLOWED_ORIGINS || "")

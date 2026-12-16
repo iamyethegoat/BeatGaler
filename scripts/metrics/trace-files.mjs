@@ -1,7 +1,7 @@
 // trace-files.mjs <repo> [list]
 // "Files a reader must open to follow one request end to end" for 3 fixed scenarios.
 // Each hop is [file, anchor]: the hop is only counted if the file exists AND contains the anchor string that proves
-// it takes part in the path at this SHA. The lists were derived by static reading/grep at 3f009a7 (scenario A re-derived at 312fad4) (no runtime trace),
+// it takes part in the path at this SHA. The lists were derived by static reading/grep at 3f009a7 (scenario A re-derived at 312fad4 and again after c97ac76) (no runtime trace),
 // so they are LOWER BOUNDS: generic interposers that do not name the route are included only where an anchor shows
 // they wrap every request. After a refactor: hops whose anchor disappeared are reported as STALE -> re-derive.
 // Read-only.
@@ -24,10 +24,14 @@ const SC = {
     ['cloud-server/account-modules-mount.js', 'function mountAccountModules'],
     ['cloud-server/cloud-account-composition.js', 'POST /auth/login'],
     ['cloud-server/account-entry-routes.js', "add('/auth/login'"],
-    ['cloud-server/stage1-critical-path-trace.js', '/auth/login'],
-    ['cloud-server/password-kdf.js', 'verifyPassword'],
+    ['cloud-server/session-authority.js', 'function createSessionAuthority'],
+    ['cloud-server/identity-accounts.js', 'loginCandidate: email'],
+    ['cloud-server/identity-account-auth.js', 'async function loginCandidate'],
+    ['cloud-server/identity-account-mfa.js', 'async function provePassword'],
+    ['cloud-server/password-kdf.js', 'function hashPassword'],
     ['cloud-server/user-storage-lifecycle.js', 'createUserStorageLifecycle'],
-    ['cloud-server/access-consumer-handlers.js', 'accountPublicPayload'],
+    ['cloud-server/access-consumer-handlers.js', 'entryAccountPayload'],
+    ['cloud-server/account-projection.js', 'function accountPayload'],
   ],
   'B  Edit a beat\'s metadata (Drawer Save -> SQL UPDATE)': [
     ['src/components/Drawer.tsx', 'onWebSave'],

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const test = require("node:test");
-const { hashPassword, verifyPassword, SCRYPT_KEY_LENGTH } = require("../password-kdf");
+const { hashPassword, verifyPasswordCredential, SCRYPT_KEY_LENGTH } = require("../password-kdf");
 
 test("hashPassword waits for the asynchronous scrypt result", async t => {
   const derivedKey = Buffer.alloc(SCRYPT_KEY_LENGTH, 42);
@@ -42,14 +42,13 @@ test("hash and verify preserve legacy scrypt hashes without synchronous derivati
 
   const actual = await hashPassword(password, saltHex);
   assert.equal(actual, expected, "async KDF must preserve existing scrypt hash compatibility");
-  assert.equal(await verifyPassword(password, { passwordSalt: saltHex, passwordHash: expected }), true);
-  assert.equal(await verifyPassword("wrong password", { passwordSalt: saltHex, passwordHash: expected }), false);
+  assert.equal((await verifyPasswordCredential(password, { passwordSalt: saltHex, passwordHash: expected })).credential.hash, expected);
+  assert.equal(await verifyPasswordCredential("wrong password", { passwordSalt: saltHex, passwordHash: expected }), null);
   assert.equal(sync.mock.callCount(), 0);
 });
 
 
 test("verification uses the credential supplied by the authority for each attempt", async () => {
-  const { verifyPasswordCredential } = require("../password-kdf");
   const salt = "11".repeat(16);
   const first = { passwordSalt: salt, passwordHash: await hashPassword("before reset", salt) };
   const second = { passwordSalt: salt, passwordHash: await hashPassword("after reset", salt) };

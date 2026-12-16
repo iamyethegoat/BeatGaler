@@ -31,7 +31,7 @@ function requireUser(source) {
   return user;
 }
 
-// Same rule as `userProvider` (server-core.js): a provider counts only with an id.
+// A provider counts as linked only with an id.
 function linkedProvider(user, provider) {
   const value = user.providers?.[provider];
   return value && value.id ? value : null;
