@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { defineConfig } from "vite";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 
@@ -55,6 +55,20 @@ function productiveTrustBoundaryPlugin() {
   };
 }
 
+// The links /p/<token> and /l/<token> open the share entry, as nginx does in production (deploy/web/beatgaler.com.conf).
+const SHARE_PATH_RE = /^\/[pl]\//;
+function shareEntryRewrite(): Plugin {
+  const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
+    if (req.url && SHARE_PATH_RE.test(req.url)) req.url = "/share.html";
+    next();
+  };
+  return {
+    name: "beatgaler-share-entry",
+    configureServer(server) { server.middlewares.use(rewrite); },
+    configurePreviewServer(server) { server.middlewares.use(rewrite); },
+  };
+}
+
 // Same-origin proxy of the dev and preview servers to the local Cloud (/beatgaler-api).
 const cloudProxy = () => ({
   "/beatgaler-api": {
@@ -65,7 +79,7 @@ const cloudProxy = () => ({
 });
 
 export default defineConfig(async () => ({
-  plugins: [productiveTrustBoundaryPlugin(), react()],
+  plugins: [productiveTrustBoundaryPlugin(), shareEntryRewrite(), react()],
   base: "/",
   clearScreen: false,
   resolve: {
@@ -102,5 +116,12 @@ export default defineConfig(async () => ({
   build: {
     // Web transport dependencies use native BigInt.
     target: "es2020",
+    // Two pages: the app and the light page of a shared link (share.html, without the gallery or a session).
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL("index.html", import.meta.url)),
+        share: fileURLToPath(new URL("share.html", import.meta.url)),
+      },
+    },
   },
 }));
