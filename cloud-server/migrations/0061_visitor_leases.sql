@@ -8,7 +8,7 @@ ALTER TABLE direct_session_leases
   ADD COLUMN principal text NOT NULL DEFAULT 'USER' CHECK (principal IN ('USER', 'VISITOR')),
   ADD COLUMN door_id text CHECK (door_id ~ '^door-[0-9a-f-]{36}$'),
   ADD COLUMN origin_hash text CHECK (origin_hash ~ '^[0-9a-f]{64}$'),
-  ADD CONSTRAINT direct_session_leases_visitor_check CHECK ((principal = 'VISITOR') = (door_id IS NOT NULL AND origin_hash IS NOT NULL));
+  ADD CONSTRAINT direct_session_leases_visitor_check CHECK ((principal = 'VISITOR') = (door_id IS NOT NULL) AND (principal = 'VISITOR') = (origin_hash IS NOT NULL));
 CREATE INDEX direct_session_leases_visitor_live_idx ON direct_session_leases(door_id, origin_hash, expires_at)
   WHERE principal = 'VISITOR' AND status IN ('RESERVED', 'ACTIVE');
 

@@ -136,6 +136,7 @@ test('0061: un arriendo de visitante usa un bot VISITOR y uno de cuenta un TRANS
   assert.equal(await lease('VISITOR', 'Bot90', { door: null }), '23514', 'un visitante entra por una puerta');
   assert.equal(await lease('VISITOR', 'Bot90', { origin: null }), '23514', 'y con su origen');
   assert.equal(await lease('USER', 'Bot20', { door: doorId(1) }), '23514', 'una cuenta no lleva puerta');
+  assert.equal(await lease('USER', 'Bot20', { origin: sha('ip') }), '23514', 'ni origen');
   assert.equal(await lease('VISITOR', 'Bot90', { origin: 'not-a-hash' }), '23514');
   assert.equal(await lease('VISITOR', 'Bot90', { door: 'door-x' }), '23514');
   assert.equal(await lease('VISITOR', 'Bot99'), '23503', 'un bot que no existe lo rechaza la clave ajena');
