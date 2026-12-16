@@ -86,7 +86,7 @@ try {
   if (phase === 'upload-one') { const N = process.env.UPLOAD_NAME || 'E72 Beat D'; const D = Buffer.concat([mp3.subarray(0, 200000), Buffer.from('E72-' + N)]); const r = await importBeat(N, D); rec('UPLOAD-D', r.saved ? 'PASS' : 'FAIL', r); }
   const find = async (k) => (await beats()).find((b) => b.name === nameOf[k]);
   const argv = (k, d) => { const i = args.rest.indexOf(k); return i >= 0 ? args.rest[i + 1] : d; };
-  const manifestBrief = async () => { const m = (await api('/prefix-packs/manifest')).body || {}; return { main: m.main ? { version: m.main.version, sizeBytes: m.main.sizeBytes } : null, entries: (m.entries || []).length, pendingCount: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current }; };
+  const manifestBrief = async () => { const m = (await api('/prefix-packs/manifest')).body || {}; return { main: m.main ? { version: m.main.version, plainSize: m.main.plainSize } : null, entries: (m.entries || []).length, pendingCount: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current }; };
   const traces = (re) => ex((src) => (window.__pt || []).filter((x) => new RegExp(src).test(x.stage)).map((x) => ({ s: x.stage, t: Math.round(x.t) })), re);
   // Espera a la siguiente renovación de clave (latido cada 60 s; la antelación forzada hace que cada latido renueve) y vuelve `leadMs` después:
   // el siguiente latido cae entonces durante lo que se lance a continuación.
@@ -206,7 +206,7 @@ try {
     const e0 = await idbEntries();
     const got = await waitFor(async () => { const n = await idbEntries(); return n > e0 ? n : null; }, { timeout: 90000, msg: 'prefix restore' }).catch(() => -1);
     await sleep(3000); const m = await since(s0); const man = (await api('/prefix-packs/manifest')).body;
-    rec('PACKS-FRESH-PROFILE', got > 0 ? 'PASS' : 'FAIL', { entriesBefore: e0, entriesAfter: await idbEntries(), msToFirstEntry: Date.now() - t0, manifest: man && { main: man.main && { version: man.main.version, sizeBytes: man.main.sizeBytes }, entries: (man.entries || []).length, pendingCount: man.pendingCount, rebuild: man.rebuild }, ...m });
+    rec('PACKS-FRESH-PROFILE', got > 0 ? 'PASS' : 'FAIL', { entriesBefore: e0, entriesAfter: await idbEntries(), msToFirstEntry: Date.now() - t0, manifest: man && { main: man.main && { version: man.main.version, plainSize: man.main.plainSize }, entries: (man.entries || []).length, pendingCount: man.pendingCount, rebuild: man.rebuild }, ...m });
     const b = (await beats())[0]; if (b) { const s1 = await snap(); const p = await playMeasured(b.id); rec('PACKS-PLAY-RESTORED', p.timeout ? 'FAIL' : 'PASS', { measure: p, ...(await since(s1)) }); }
   }
   if (phase === 'e73') {

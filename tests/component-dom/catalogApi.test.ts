@@ -16,7 +16,7 @@ function fakeFetch(routes: Record<string, (call: Call) => { status: number; body
   }) as typeof fetch;
   return { fetchImpl, calls };
 }
-const ctx = { authority: "POSTGRES", user_id: "u1", vault_id: "v1", chat_id: "-1", authority_era: "e", authority_epoch: "1", revision: "1", generation_id: "g", generation_origin: "NATIVE", migration_state: "IDLE", counts: { active: 0, trash: 0, purging: 0, pending: 0 }, restore_hold: true, cleanup_enabled: false };
+const ctx = { authority: "POSTGRES", user_id: "u1", vault_id: "v1", authority_era: "e", authority_epoch: "1", revision: "1", generation_id: "g", generation_origin: "NATIVE", migration_state: "IDLE", counts: { active: 0, trash: 0, purging: 0, pending: 0 }, restore_hold: true, cleanup_enabled: false };
 
 describe("catalogApi", () => {
   it("404 LIBRARY_NOT_PROVISIONED → POST provision una sola vez → ready; bearer + cookies; CSRF solo en POST", async () => {

@@ -19,7 +19,7 @@ let roots: Root[] = [];
 afterEach(() => { for (const r of roots) act(() => r.unmount()); roots = []; document.body.innerHTML = ""; });
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 function mount(node: React.ReactNode) { const el = document.createElement("div"); document.body.appendChild(el); const root = createRoot(el); roots.push(root); act(() => root.render(node)); return el; }
-const ctx = { authority: "POSTGRES" as const, user_id: "u1", vault_id: "v1", chat_id: "-1", authority_era: "e1", authority_epoch: "7", revision: "3", generation_id: "g", generation_origin: "NATIVE", migration_state: "IDLE", counts: { active: 1, trash: 0, purging: 0, pending: 0 }, restore_hold: true, cleanup_enabled: false };
+const ctx = { authority: "POSTGRES" as const, user_id: "u1", vault_id: "v1", authority_era: "e1", authority_epoch: "7", revision: "3", generation_id: "g", generation_origin: "NATIVE", migration_state: "IDLE", counts: { active: 1, trash: 0, purging: 0, pending: 0 }, restore_hold: true, cleanup_enabled: false };
 const resolved = (composition: LibraryComposition, key = "k"): LibraryCompositionState => ({ status: "resolved", composition, key });
 
 describe("LibraryCompositionGate", () => {

@@ -28,6 +28,9 @@ const CLOUD = path.join(C.root, 'cloud-server');
 const cloud = createRequire(path.join(CLOUD, 'package.json'));
 const HELPERS = path.join(__dirname, '..', '..', 'cloud-server', 'tests', 'helpers');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+// Ola 2 (cajones compartidos, claves de archivo y arriendos Direct), si el árbol que se ejecuta la trae.
+const OLA2 = fs.existsSync(path.join(CLOUD, 'catalog', 'drawers.js'));
+const DRAWER_CHAT = '-1009000000900';
 process.on('message', message => { if (message === 'shutdown') process.emit('SIGTERM'); });
 process.once('disconnect', () => process.exit(1));
 
@@ -73,8 +76,11 @@ function installTelegram(pool, onDirect) {
   const direct = cloud('./catalog/direct');
   const name = ['buildCatalogDirect', 'configureCatalogDirect'].find(n => typeof direct[n] === 'function');
   const orig = direct[name];
+  // Ola 2: sin MASTER (el monitor de membresía falla sin tocar nada) y sesión del arriendo sin credenciales ni clave temporal.
+  if (OLA2) cloud('./drawer-operator').openMasterSession = async () => { throw Object.assign(new Error('drill: sin MASTER'), { code: 'NO_MASTER' }); };
+  const ola2Session = OLA2 ? { sessionSource: async () => ({ ok: true, mode: 'drill' }), bindBuilder: async session => session } : {};
   direct[name] = options => {
-    const inst = orig(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }) });
+    const inst = orig(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }), ...ola2Session });
     if (inst && onDirect) setTimeout(() => onDirect({ direct: inst, made, gateway, browser, server, current: {
       operations: () => made.operations || ops.currentCatalogOperations?.(),
       commands: () => made.commands || cloud('./catalog/commands').currentCatalogCommands?.(),
@@ -110,13 +116,22 @@ async function prepareProductionLike(pool) {
   const staged = await stagePostgresCutover(pool, { authRaw, persistentRaw, cryptoConfig, externalBundleSha256: null });
   await commitStagedPostgresCutover(pool, { expectedSnapshotSha256: staged.snapshot.manifest_sha256, currentAuthRaw: authRaw, currentPersistentRaw: persistentRaw });
   process.env.BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256 = staged.snapshot.manifest_sha256;
-  await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
+  if (OLA2) {
+    // Un cajón compartido OPEN con Bot20 como miembro ACTIVE de su familia (las bibliotecas nacen sin chat).
+    await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
+    await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ('dr-drill-1', 'A', $1, 'drill-master', 'OPEN', now())", [DRAWER_CHAT]);
+    await pool.query("INSERT INTO transport_bots(id, family_id, telegram_user_id) VALUES ('Bot20', 'A', '20')");
+    await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ('dr-drill-1', 'Bot20', 'ACTIVE', 'POST_ONLY', now())");
+  } else {
+    await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
+  }
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory)
     VALUES ('drill-prod', 'drill-prod-1', '["Bot20"]', 'FRESH_BOTS', $1, '[{"id":"none","stopped":true}]')`, [sha('drill-prod-activation')]);
   const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
   for (const account of C.accounts.filter(acc => acc.chatId)) {
     // Vaults insertados tras la activación → elegibles; todas las bibliotecas provisionadas (como producción).
-    await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id, index_bootstrap_pending) VALUES ($1, $2, $3, 'Bot20', true)",
+    if (OLA2) await pool.query('INSERT INTO vaults(id, user_id, index_bootstrap_pending) VALUES ($1, $2, true)', [`vlt_drill_${account.key}`, account.userId]);
+    else await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id, index_bootstrap_pending) VALUES ($1, $2, $3, 'Bot20', true)",
       [`vlt_drill_${account.key}`, account.userId, account.chatId]);
     await a.provisionLibrary({ userId: account.userId });
   }
@@ -127,6 +142,20 @@ function silentMp3(seconds) {
   const frame = Buffer.alloc(417);
   frame[0] = 0xff; frame[1] = 0xfb; frame[2] = 0x90;
   return Buffer.concat(Array.from({ length: Math.max(1, Math.round(seconds / 0.026122)) }, () => frame));
+}
+// Ola 2: cada parte va cifrada (BGE1) con una clave nueva que se declara con la operación; antes, en claro y sin claves.
+function partsFor(i, bytes) {
+  const specs = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, filename: `beat-${i}.mp3`, mime: 'audio/mpeg', plain: bytes }];
+  if (i % 3 === 0) specs.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, filename: 'cover.png', mime: 'image/png', plain: PNG });
+  if (!OLA2) return { parts: specs.map(({ plain, ...p }) => ({ ...p, size: plain.length, sha256: sha(plain), payload: plain })), keys: undefined };
+  const { bge1Encrypt } = require(path.join(HELPERS, 'catalog-file-keys.cjs'));
+  const keys = [];
+  const parts = specs.map(({ plain, ...p }) => {
+    const keyId = crypto.randomUUID(); const raw = crypto.randomBytes(32); const payload = bge1Encrypt(raw, keyId, plain);
+    keys.push({ slotKey: p.slotKey, keyId, key: raw.toString('base64url'), plainSha256: sha(plain) });
+    return { ...p, plainSize: plain.length, size: payload.length, sha256: sha(payload), payload };
+  });
+  return { parts, keys };
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -142,16 +171,23 @@ async function seedLibrary(pool, { direct, browser, gateway, current }) {
   const tags = ['trap', 'drill', 'lofi', 'boombap', 'house', 'ambient', 'rnb', 'afro'];
   const keys = ['Cm', 'Am', 'F#m', 'G', 'Dm', 'Bb', 'E', 'Abm'];
   const big = silentMp3(20); const small = silentMp3(3);
+  // Ola 2: arriendo de la siembra con una «sesión web» sintética (reserva y vínculo); los tickets lo nombran.
+  let lease = {};
+  if (OLA2) {
+    const webSessionHash = sha('drill-seed-session');
+    const { session_id: sessionId } = await direct.startSession({ userId, webSessionHash });
+    await direct.startSession({ userId, webSessionHash, sessionId, tempAuthMetadata: { expiresAt: Math.floor(Date.now() / 1000) + 600 } });
+    lease = { webSessionHash, sessionId };
+  }
   for (let i = 0; i < C.beats; i++) {
     const bytes = i < 3 ? big : small;
-    const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: bytes.length, sha256: sha(bytes), filename: `beat-${i}.mp3`, mime: 'audio/mpeg' }];
-    if (i % 3 === 0) parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, size: PNG.length, sha256: sha(PNG), filename: 'cover.png', mime: 'image/png' });
+    const { parts, keys: fileKeys } = partsFor(i, bytes);
     const metadata = { name: `Drill Beat ${String(i).padStart(3, '0')}`, bpm: String(80 + (i * 7) % 90), key: keys[i % keys.length],
       tags: [tags[i % tags.length], ...(i % 5 === 0 ? [tags[(i + 3) % tags.length]] : [])], rating: i % 6, color: '#3a3a3a', color2: '#777777' };
-    const op = await ops.createOperation({ ...hdr, idempotencyKey: `drill-seed-${i}`, intent: { kind: 'IMPORT', parts, metadata } });
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: `drill-seed-${i}`, intent: { kind: 'IMPORT', parts: parts.map(({ payload, ...spec }) => spec), ...(fileKeys ? { keys: fileKeys } : {}), metadata } });
     for (const p of parts) {
-      const payload = p.role === 'ARTWORK' ? PNG : bytes;
-      const t = await direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: p.partKey });
+      const { payload } = p;
+      const t = await direct.issueSendTicket({ ...hdr, ...lease, operationId: op.operationId, partKey: p.partKey });
       const sent = await browser.sendPart({ operationId: op.operationId, partKey: p.partKey, randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: payload.length, buffer: payload }, mimeType: t.mime, fileName: t.filename });
       await direct.submitReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
     }

@@ -3,10 +3,14 @@
 // «Telegram» en memoria que levanta scripts/catalog-lab/lab-preload.cjs (un proceso de pruebas, no el Cloud). Mismo contrato que el puerto real:
 // el Cloud sigue sin ver bytes. Nunca entra en un build de producción (la rama que lo carga exige import.meta.env.DEV).
 // Ola 2 (BGE1): el «Telegram» del LAB guarda bytes cifrados; como aquí no hay Worker, este doble cifra y descifra en la página con W1.
+// Ola 2 (arriendos): la sesión es un arriendo real del Cloud (reserva y vínculo por /catalog/v1/direct/session); solo la clave temporal
+// MTProto es simulada (el Cloud del LAB no la construye), así que los tickets nombran la sesión igual que con el puerto real.
 import { readBlobAsArrayBuffer } from "../../../lib/readBlob";
+import { catalogDirectControlRequest } from "../../cloud/webTransportSession";
 import { sha256Digest } from "./catalogDigest";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
-import { DirectUnavailableError, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
+import { DirectUnavailableError, type DirectLease, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
+import { DIRECT_SESSION_PATH, DIRECT_STOP_PATH } from "./catalogDirectPort";
 import { CatalogCipherError, CipherStreamDecryptor, cipherSizeOf, encryptPart } from "./catalogFileCipher";
 
 // POST del envío con los eventos de bytes enviados del propio transporte (XMLHttpRequest.upload): el aviso de subida del LAB avanza con bytes
@@ -23,13 +27,40 @@ function labPost(target: string, body: Blob, onProgress?: (uploadedBytes: number
   });
 }
 
+// Vida pedida para el vínculo del arriendo (dentro del tope del Cloud) y antelación con la que se prolonga.
+const LAB_LEASE_S = 600;
+const LAB_RENEW_MARGIN_S = 120;
+interface LabSession { session_id?: string; transport_id?: string }
+
 export function createLabDirectPort(base: string): DirectPort {
   const url = (path: string, q: Record<string, string | number>) => `${base.replace(/\/$/, "")}/lab-telegram/${path}?${new URLSearchParams(Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)])))}`;
+  let current: (DirectLease & { expiresAt: number }) | null = null;
+  let opening: Promise<boolean> | null = null;
+  let closed = false;
+  const nowS = () => Math.floor(Date.now() / 1000);
+  // Reserva (si no hay arriendo vivo) y vincula; vincular de nuevo el mismo arriendo solo alarga su vida.
+  async function open(): Promise<boolean> {
+    const sessionId = current && current.expiresAt > nowS() + 30 ? current.sessionId : String((await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id ?? "");
+    if (!sessionId) return false;
+    const expiresAt = nowS() + LAB_LEASE_S;
+    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt } });
+    if (closed || bound.session_id !== sessionId) return false;
+    current = { sessionId, transportId: String(bound.transport_id ?? ""), expiresAt };
+    return true;
+  }
   const port: DirectPort = {
-    ready: async () => true,
-    close: async () => {},
-    // El LAB no tiene arriendo Direct: sus tickets no nombran sesión.
-    lease: () => null,
+    async ready() {
+      if (closed) return false;
+      if (current && current.expiresAt - LAB_RENEW_MARGIN_S > nowS()) return true;
+      opening ??= open().catch(() => false).finally(() => { opening = null; });
+      return opening;
+    },
+    async close() {
+      closed = true;
+      const last = current; current = null;
+      if (last) await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId: last.sessionId }).catch(() => {});
+    },
+    lease: () => (current && current.expiresAt > nowS() ? { sessionId: current.sessionId, transportId: current.transportId } : null),
     async read(ref: DirectReadRef, o: DirectReadOptions = {}) {
       const { key, keyId, partIndex, partPlainSize } = ref.cipher;
       const offset = Math.max(0, o.offset ?? 0); const length = Math.min(o.length ?? partPlainSize - offset, partPlainSize - offset);

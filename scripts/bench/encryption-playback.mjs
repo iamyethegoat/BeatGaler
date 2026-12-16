@@ -74,7 +74,7 @@ const profiles = values.perfiles.split(',').map((p) => {
 // Se ejecuta en la página o en un Worker de Chrome y se envía como texto: sin referencias externas. `mods` = { cipher, stream }, del repositorio.
 async function benchPlayback({ cipher: c, stream: s }, o) {
   const now = () => performance.now();
-  const P = c.PLAIN_CHUNK_BYTES, PREFIX = 128 * 1024; // PREFIX = PREFIX_BYTES de catalogPrefixCache (prefijo y primera lectura de hoy)
+  const P = c.PLAIN_CHUNK_BYTES, PREFIX = 2 * P; // PREFIX = PREFIX_BYTES de catalogPrefixCache (dos trozos BGE1: 131.040 bytes en claro)
   const size = o.fileBytes;
   let state = o.seed >>> 0; // mulberry32: los mismos saltos en cada ejecución, perfil y brazo
   const random = () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
