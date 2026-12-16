@@ -10,13 +10,18 @@ import { createCatalogTransfer } from "../../src/features/library/catalog/catalo
 import { DirectUnavailableError } from "../../src/features/library/catalog/catalogDirectTypes";
 import { createGuestBeatBox, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";
 import { migrateGuestBeats, startGuestMigration, type GuestMigrationPorts } from "../../src/features/guest/guestMigration";
+import { createWebWavMaster } from "../../src/features/import/webWavMaster";
+import { UnconvertibleWavError } from "../../src/features/import/unconvertibleWavError";
 import { createCatalogFakeCommands, type FakeCommandsOptions } from "../helpers/catalogFakeCommands";
+import { createFakeIndexedDb, quotaError } from "../helpers/fakeIndexedDb";
+
+vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
 
 const meta = (name: string): GuestBeatMeta => ({ name, bpm: "98", key: "Dm", tags: ["trap"], rating: 4, color: "#111111", color2: "#222222", image_base64: "" });
 const mp3 = (n: number) => new Blob([new Uint8Array(n)], { type: "audio/mpeg" });
 const wav = (n: number) => new Blob([new Uint8Array(n)], { type: "audio/wav" });
 
-function harness(options: FakeCommandsOptions = {}) {
+function harness(options: FakeCommandsOptions = {}, idb: ReturnType<typeof createFakeIndexedDb> | null = null) {
   const server = createCatalogFakeCommands({ beats: [], ...options });
   const common = { fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }) };
   const transfer = createCatalogTransfer({ ...common, direct: server.directPort, sleep: async () => {}, pollIntervalMs: 1 });
@@ -24,7 +29,7 @@ function harness(options: FakeCommandsOptions = {}) {
   const mutations = createCatalogMutations({ commands: createCatalogCommandsApi(common), transfer, accountId: () => "acc-1", refStore: createLocalOperationRefStore({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => { stored.set(k, v); } }), prepareFiles: async (files) => files });
   let n = 0;
   // La migración vale para cualquier número de beats guardados, aunque hoy un invitado guarde uno.
-  const box = createGuestBeatBox({ idb: null, capacity: 2, newId: () => `id-${++n}` });
+  const box = createGuestBeatBox({ idb: idb as unknown as IDBFactory | null, capacity: 2, newId: () => `id-${++n}` });
   const ports: GuestMigrationPorts = { box, accountId: "acc-1", importBeat: mutations.importBeat, newKey: () => `key-${++n}` };
   const sent = () => server.directSent.map((message) => message.filename);
   return { server, mutations, box, ports, sent };
@@ -41,6 +46,73 @@ describe("migración del invitado", () => {
     // Otra pasada no tiene nada que hacer.
     expect(await migrateGuestBeats(h.ports)).toEqual({ imported: [], waiting: 0, limit: false });
     expect(h.sent()).toHaveLength(3);
+  });
+  it("un WAV que se guardó sin su MP3 (se cerró la galería antes) lo recibe y lo guarda antes de enviar nada", async () => {
+    const h = harness();
+    const original = new File([new Uint8Array(300)], "tres.wav", { type: "audio/wav" });
+    await h.box.add({ file: null, fileName: "", wav: { file: original, fileName: "tres.wav" }, meta: meta("Tres") });
+    // Si hoy no se puede hacer, el beat espera en la caja y no sale nada.
+    vi.mocked(createWebWavMaster).mockRejectedValueOnce(new Error("decode failed"));
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: [], waiting: 1, limit: false });
+    expect(h.sent()).toEqual([]);
+    expect((await h.box.list())[0]).toMatchObject({ file: null, accountId: "acc-1" });
+
+    const master = new File([new Uint8Array(120)], "tres.mp3", { type: "audio/mpeg" });
+    vi.mocked(createWebWavMaster).mockResolvedValueOnce(master);
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: ["Tres"], waiting: 0, limit: false });
+    expect(vi.mocked(createWebWavMaster).mock.calls.map(([wav]) => [wav.name, wav.size])).toEqual([["tres.wav", 300], ["tres.wav", 300]]);
+    expect(h.sent()).toEqual(["tres.mp3", "tres.wav"]);
+    expect(await h.box.list()).toEqual([]);
+  });
+  it("un WAV que nunca se podrá convertir sale de la caja una sola vez, con su motivo, y no se vuelve a intentar", async () => {
+    const h = harness();
+    vi.mocked(createWebWavMaster).mockClear();
+    await h.box.add({ file: null, fileName: "", wav: { file: new File([new Uint8Array(300)], "roto.wav", { type: "audio/wav" }), fileName: "roto.wav" }, meta: meta("Roto") });
+    vi.mocked(createWebWavMaster).mockRejectedValue(new UnconvertibleWavError("Could not convert WAV to MASTER MP3 at 320 kbps. Unable to decode audio data"));
+    const landed: Array<[string, string | null]> = []; const failed: string[][] = []; const results: unknown[] = []; const waits: number[] = [];
+    const run = startGuestMigration({ ...h.ports, onLanded: (id, beatId) => landed.push([id, beatId]), onFailed: (name, reason) => failed.push([name, reason]) }, (result) => results.push(result), { set: (_fn, ms) => waits.push(ms), clear: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(results).toEqual([{ imported: [], waiting: 0, limit: false }]);
+    expect(failed).toEqual([["Roto", "Could not convert WAV to MASTER MP3 at 320 kbps. Unable to decode audio data"]]);
+    expect(await h.box.list()).toEqual([]);
+    expect(landed).toEqual([["id-1", null]]);
+    // Nada pendiente: no hay otra vuelta ni otra decodificación.
+    expect(waits).toEqual([]);
+    run.again(); await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(createWebWavMaster).toHaveBeenCalledTimes(1);
+    expect(h.sent()).toEqual([]);
+    run.stop();
+    vi.mocked(createWebWavMaster).mockReset();
+  });
+  it("el aviso de un WAV que no se puede convertir no se pierde aunque la migración se detenga a mitad de la pasada", async () => {
+    const h = harness();
+    await h.box.add({ file: null, fileName: "", wav: { file: new File([new Uint8Array(300)], "roto.wav", { type: "audio/wav" }), fileName: "roto.wav" }, meta: meta("Roto") });
+    let refuse!: (error: Error) => void;
+    vi.mocked(createWebWavMaster).mockReturnValueOnce(new Promise<File>((_resolve, reject) => { refuse = reject; }));
+    const failed: string[] = []; const results: unknown[] = [];
+    const run = startGuestMigration({ ...h.ports, onFailed: (name) => failed.push(name) }, (result) => results.push(result), { set: () => 0, clear: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Se sale de la galería mientras se decodifica el WAV.
+    run.stop();
+    refuse(new UnconvertibleWavError("Could not convert WAV to MASTER MP3 at 320 kbps. Unable to decode audio data"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await h.box.list()).toEqual([]);
+    expect(results).toEqual([]);
+    expect(failed).toEqual(["Roto"]);
+  });
+  it("sin sitio en el navegador para el MP3 recién hecho, el beat entra igual con ese MP3 y no se queda esperando", async () => {
+    const idb = createFakeIndexedDb();
+    const h = harness({}, idb);
+    const original = new File([new Uint8Array(300)], "cuatro.wav", { type: "audio/wav" });
+    const added = await h.box.add({ file: null, fileName: "", wav: { file: original, fileName: "cuatro.wav" }, meta: meta("Cuatro") });
+    await h.box.update(added.id, { accountId: "acc-1" });
+    // A partir de aquí el navegador no admite ninguna escritura.
+    idb.faults.abortTx = ({ mode }) => (mode === "readwrite" ? quotaError() : null);
+    const master = new File([new Uint8Array(120)], "cuatro.mp3", { type: "audio/mpeg" });
+    vi.mocked(createWebWavMaster).mockResolvedValueOnce(master);
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: ["Cuatro"], waiting: 0, limit: false });
+    expect(h.server.directSent.map((message) => [message.filename, message.size])).toEqual([["cuatro.mp3", 120], ["cuatro.wav", 300]]);
+    expect(await h.box.list()).toEqual([]);
   });
   it("un corte a mitad deja el beat en la caja con su cuenta anotada; al reintentar sigue la misma operación y no reenvía lo ya recibido", async () => {
     const h = harness();

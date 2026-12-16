@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Beat } from "../../types";
 import { track } from "../analytics/analytics";
+import { appAlert } from "../../lib/dialog";
 import { browserGuestBeatBox, guestAsBeat } from "./guestBeatBox";
 import { startGuestMigration, type GuestMigrationPorts } from "./guestMigration";
 
@@ -31,7 +32,12 @@ export function useGuestMigration({ accountId, ready, importBeat, onImported, on
     let failureCounted = false;
     const run = startGuestMigration(
       { box: browserGuestBeatBox(), accountId, importBeat: (input) => ports.current.importBeat(input), locks: typeof navigator !== "undefined" ? navigator.locks ?? null : null,
-        onLanded: (guestId, beatId) => setCards((now) => (beatId ? now.map((card) => (card.id === guestId ? { ...card, realId: beatId } : card)) : now.filter((card) => card.id !== guestId))) },
+        onLanded: (guestId, beatId) => setCards((now) => (beatId ? now.map((card) => (card.id === guestId ? { ...card, realId: beatId } : card)) : now.filter((card) => card.id !== guestId))),
+        // A beat that can never be imported has left the box: the same notice as a failed import anywhere else.
+        onFailed: (name, reason) => {
+          track("guest_migration_failed", { beats: 1, reason: "unconvertible" });
+          void appAlert({ title: "Import failed", message: `"${name}" could not be added to your account. ${reason}`, danger: true });
+        } },
       (result) => {
         if (result.imported.length) { track("guest_migration_completed", { beats: result.imported.length }); ports.current.onImported(); }
         // Counted once, however many retries follow; the reason tells a full plan from something to retry.

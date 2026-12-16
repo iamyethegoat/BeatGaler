@@ -16,7 +16,7 @@ import { CatalogBeatCard } from "../library/catalog/CatalogBeatCards";
 import { CatalogDropHint } from "../library/catalog/CatalogDropHint";
 import { routeDrop } from "../library/catalog/catalogDropRouting";
 import { useCatalogFileDrop } from "../library/catalog/useCatalogFileDrop";
-import { browserGuestBeatBox, GUEST_BOX_CAPACITY, guestAsBeat, type GuestBeat, type GuestBeatBox, type GuestBeatMeta } from "./guestBeatBox";
+import { browserGuestBeatBox, GUEST_BOX_CAPACITY, guestAsBeat, guestPlayback, type GuestBeat, type GuestBeatBox, type GuestBeatMeta } from "./guestBeatBox";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Button, GlassObject } from "../../design-system/components";
@@ -42,17 +42,38 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   // Asking for the account is the step the funnel counts as "wanted a second beat".
   useEffect(() => { if (askAccount) track("guest_second_beat_attempted"); }, [askAccount]);
 
-  // One address per stored file, for the player; released when the beat or the page goes away.
-  const urls = useRef(new Map<string, string>());
+  // One address per stored file, for the player; released when the beat or the page goes away. A WAV's address lives as
+  // long as its beat, so that when its MP3 arrives what is already playing goes on without a cut.
+  const urls = useRef(new Map<Blob, string>());
   const beats = useMemo(() => {
-    const kept = new Set((stored ?? []).map((guest) => guest.id));
-    for (const [id, url] of urls.current) if (!kept.has(id)) { URL.revokeObjectURL(url); urls.current.delete(id); }
+    const kept = new Set((stored ?? []).flatMap((guest) => [guest.file, guest.wav?.file]));
+    for (const [file, url] of urls.current) if (!kept.has(file)) { URL.revokeObjectURL(url); urls.current.delete(file); }
     return (stored ?? []).map((guest) => {
-      if (!urls.current.has(guest.id)) urls.current.set(guest.id, URL.createObjectURL(guest.file));
-      return guestAsBeat(guest, urls.current.get(guest.id)!);
+      const { file } = guestPlayback(guest);
+      if (!urls.current.has(file)) urls.current.set(file, URL.createObjectURL(file));
+      return guestAsBeat(guest, urls.current.get(file)!);
     });
   }, [stored]);
   useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); }, []);
+  // A beat that leaves the gallery stops playing.
+  const { playingId } = audio.state; const { releaseFile } = audio;
+  useEffect(() => { if (playingId && stored && !stored.some((guest) => guest.id === playingId)) releaseFile(); }, [playingId, stored, releaseFile]);
+
+  // A WAV is kept before its MP3 is made, and plays from the WAV meanwhile: its conversion goes on while this page is
+  // open and the MP3 is kept when ready. Leaving the page stops it; the account's import then makes it (guestMigration).
+  const converting = useRef(new Set<string>());
+  useEffect(() => () => {
+    const left = [...converting.current]; converting.current.clear();
+    for (const id of left) platform.importer.releaseBeat(id);
+  }, []);
+  const keepMasterWhenReady = async (importId: string, guestId: string) => {
+    converting.current.add(importId);
+    const prepared = await platform.importer.preparedFiles(importId).catch(() => null);
+    if (prepared?.MASTER) await box.keepMaster(guestId, prepared.MASTER);
+    // A WAV that cannot be converted cannot go into an account either: it leaves (Add beat's "Import failed" says why).
+    else if (!prepared && converting.current.has(importId)) await box.remove(guestId);
+    if (converting.current.delete(importId)) { platform.importer.releaseBeat(importId); await refresh(); }
+  };
 
   const tagFrequency = useMemo(() => {
     const counts = new Map<string, number>();
@@ -86,8 +107,6 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const step = (by: number) => { if (current && beats.length > 1) play(beats[(beats.indexOf(current) + by + beats.length) % beats.length]); };
   const remove = async (beat: Beat) => {
     if (!window.confirm(`Remove ${beat.name}? It only exists in this browser.`)) return;
-    if (audio.state.playingId === beat.id) audio.releaseFile();
-    if (currentId === beat.id) setCurrentId(null);
     await box.remove(beat.id);
     await refresh();
   };
@@ -100,11 +119,14 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
 
   const save: WebDrawerSave = async (request) => {
     if (request.kind === "review") {
-      // What is kept is what will be imported later: the MP3 (already converted, for a WAV) and the original WAV.
-      const { MASTER: master, WAV: wav } = platform.importer.slotFilesForBeat(request.updated.id);
-      if (!master) throw new Error("The file is still being prepared or is no longer available. Try again.");
-      await box.add({ file: master, fileName: master.name, wav: wav ? { file: wav, fileName: wav.name } : null, meta: metaOf(request.updated) });
-      platform.importer.releaseBeat(request.updated.id);
+      // What is kept is what will be imported later: the MP3 and, for a WAV, the original WAV, even before its MP3 is made.
+      const importId = request.updated.id;
+      const { MASTER: master, WAV: wav } = platform.importer.slotFilesForBeat(importId);
+      if (!master && !wav) throw new Error("The file is no longer available. Try again.");
+      // A WAV whose conversion already failed is not kept: the review shows why.
+      if (!master) { const failure = platform.importer.preparationFailure(importId); if (failure) throw failure; }
+      const guest = await box.add({ file: master ?? null, fileName: master?.name ?? "", wav: wav ? { file: wav, fileName: wav.name } : null, meta: metaOf(request.updated) });
+      if (master) platform.importer.releaseBeat(importId); else void keepMasterWhenReady(importId, guest.id);
       setReview(null);
       track("guest_beat_added", { position: (await box.list()).length });
       await refresh();
