@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -35,6 +36,7 @@ async function withDb(fn) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [sha('x')]).catch(() => {});
+    await seedDrawer(pool);
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -48,11 +50,11 @@ function modules(pool, { projectAccess = async () => ({ maxBytes: 1_000_000 }) }
   const serverGw = new Proxy({ ...cloudGateway, verifyMessage: async (x) => { cloud.verifyMessage++; return cloudGateway.verifyMessage(x); } }, { get: (t, k) => { if (k === 'sendPart' || k === 'downloadPart' || k === 'sendDocument') cloud.byteCalls.push(String(k)); return t[k]; } });
   const browser = telegramOp.createOperatorTelegram({ client: server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer }); // el navegador: misma identidad de bot, otra sesión
   const access = { fn: projectAccess };
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
   const direct = createCatalogDirect({ pool, authority: a, operations: ops, resolveProjectAccess: (uid) => access.fn(uid) });
-  const media = mediaMod.createCatalogMedia({ pool, authority: a });
+  const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys: testFileKeys() });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: serverGw, purge: null, owner: 'w', options: { globalConcurrency: 4, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   return { pool, ops, q, cmd, direct, media, worker, server, cloud, browser, access, cloudGateway };
 }
@@ -109,10 +111,11 @@ test('IMPORT completo por Direct B (MASTER, WAV, portada y PROJECT con el bot): 
     const partOf = { ARTWORK: 'ARTWORK:0', 'FILES:0': 'FILES:0:0', MASTER: 'MASTER:0', PROJECT: 'PROJECT:0' };
     for (const row of current) {
       const access = await m.media.issueAccess({ userId: lib.userId, fileId: row.file_id });
-      assert.equal(access.parts.length, 1); const p = access.parts[0];
-      assert.deepEqual(Object.keys(p).sort(), ['bytesVerified', 'direct', 'hashVerified', 'partIndex', 'sha256', 'size', 'verificationLevel'], 'sin token ni URL de medios');
+      assert.equal(access.encryption.parts.length, 1); const p = access.encryption.parts[0];
+      assert.deepEqual(Object.keys(p).sort(), ['bytesVerified', 'chatId', 'cipherSha256', 'cipherSize', 'documentId', 'messageId', 'partIndex', 'plainSize'], 'sin token ni URL de medios');
+      assert.equal(p.chatId, DRAWER_CHAT, 'los bytes están en el cajón');
       const want = files[partOf[row.slot_key]];
-      assert.ok((await browserRead(m, p.direct, p.size)).equals(want), `bytes íntegros de ${row.slot_key}`);
+      assert.ok((await browserRead(m, p, p.cipherSize)).equals(want), `bytes íntegros de ${row.slot_key}`);
       assert.deepEqual(await m.media.confirmBytes({ userId: lib.userId, fileId: row.file_id, partIndex: 0, sha256: sha(want), size: want.length }), { partIndex: 0, level: 'BYTES', bytesVerified: true });
     }
     // otro usuario no obtiene referencias

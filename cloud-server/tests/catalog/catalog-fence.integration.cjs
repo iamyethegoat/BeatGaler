@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -28,6 +29,7 @@ async function withDb(fn, { max = 10 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -67,16 +69,16 @@ test('flag apagado → API nativa 503 NATIVE_FLAG_DISABLED sin tocar datos; flag
 
 test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin verificador los jobs de verificación en reintento visible, metadata y mutaciones siguen; cuarentena aislada: solo esa biblioteca queda cerrada; reinicio del worker: lease vencido → otro worker termina y el viejo queda fenced', () => withDb(async (pool) => {
   const a = authOn(pool); const libA = await user(pool); const libB = await user(pool);
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
   const hdrA = { userId: libA.userId, era: libA.era, epoch: libA.epoch }; const hdrB = { userId: libB.userId, era: libB.era, epoch: libB.epoch };
   // metadata OK sin transporte
   assert.equal((await q.listBeats({ userId: libA.userId, query: {} })).items.length, 0);
-  const op = await ops.createOperation({ ...hdrA, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 10 }], metadata: { name: 'Offline' } } });
+  const op = await ops.createOperation({ ...hdrA, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 42, sha256: 'f'.repeat(64) }], metadata: { name: 'Offline' } } });
   // un recibo externo (p. ej. reconciliado) deja un job de verificación que, sin gateway, reintenta de forma visible (nunca se da por verificado)
   await ops.markDispatched({ ...hdrA, operationId: op.operationId, partKey: 'm0' });
-  await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 5, size: 10 } });
+  await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 5, size: 42 } });
   const w1 = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: null, owner: 'w1', options: { renewEveryMs: 100_000 } });
   const r1 = await w1.runOnce();
   assert.deepEqual(r1.map((x) => [x.outcome, x.error]), [['retry', 'TRANSPORT_UNAVAILABLE']]);
@@ -92,7 +94,7 @@ test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin ve
   await pool.query('UPDATE catalog_jobs SET next_attempt_at = now() WHERE user_id = $1', [libA.userId]); // el backoff del reintento no se espera en pruebas
   const [job] = await ops.claimJobs({ owner: 'w1', kinds: ['TRANSFER_VERIFY'] });
   await pool.query("UPDATE catalog_jobs SET lease_until = now() - interval '1 second' WHERE job_id = $1", [job.jobId]);
-  const w2 = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: { async verifyMessage() { return { size: 10, sha256: null }; }, async searchByRandomId() { return []; } }, owner: 'w2', options: { renewEveryMs: 100_000 } });
+  const w2 = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: { async verifyMessage() { return { size: 42, sha256: null }; }, async searchByRandomId() { return []; } }, owner: 'w2', options: { renewEveryMs: 100_000 } });
   const r2 = await w2.runOnce();
   assert.equal(r2.find((x) => x.jobId === job.jobId)?.outcome, 'done');
   await rejects(ops.completeJob({ jobId: job.jobId, lease: job.lease }), 'LEASE_FENCED');
