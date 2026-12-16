@@ -83,6 +83,10 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
       await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id, index_bootstrap_pending) VALUES ($1, $2, $3, 'Bot20', true)",
         ['v-' + id, id, '-100' + (10000 + n)]);
       await authority.provisionLibrary({ userId: id });
+      // Ola 2: provisionLibrary ya no registra chat. El aprovisionamiento por chat (D13, de S8) aún lo exige: aquí es una
+      // biblioteca anterior a la Ola 2, con su chat CURRENT.
+      await pool.query("INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state) VALUES ('telegram', $1, $2, $3, 'CURRENT')",
+        ['-100' + (10000 + n), id, 'v-' + id]);
     }
     return { id, email };
   }
