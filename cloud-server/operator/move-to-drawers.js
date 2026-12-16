@@ -19,6 +19,7 @@ const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogAuthorityError, createCatalogAuthority } = require('../catalog/authority');
 const { createCatalogOperations } = require('../catalog/operations');
 const { createFileKeys } = require('../catalog/file-keys');
+const { getRuntimeEnv } = require('../runtime-env');
 const { writeDrawerFor, recordStored } = require('../catalog/drawers');
 const { sharedTx } = require('../catalog/library-tx');
 const { loadAccessRow } = require('../catalog/media');
@@ -479,7 +480,7 @@ async function main(argv) {
   const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-move-to-drawers' });
   pool.on('error', () => {});
   const log = (event, fields) => process.stderr.write(`${JSON.stringify({ event, ...fields })}\n`);
-  const cli = createMoveToDrawersCli({ pool, openMaster: openMasterSession, loadKeyring: () => resolveSecretEnvelopeKeyring(process.env), confirm: confirmOnTerminal, log });
+  const cli = createMoveToDrawersCli({ pool, openMaster: openMasterSession, loadKeyring: () => resolveSecretEnvelopeKeyring(getRuntimeEnv()), confirm: confirmOnTerminal, log });
   try {
     const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
     process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);
