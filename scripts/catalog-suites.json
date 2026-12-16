@@ -190,6 +190,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola2-catalog-file-keys",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-file-keys.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t10-catalog-worker",
           "cmd": [
             "node",

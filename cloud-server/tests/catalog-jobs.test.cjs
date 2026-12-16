@@ -104,6 +104,7 @@ const cases = [
 // Baseline from git show 2aa481f for job INSERTs, and 4279a2e for complete traces (including M4.3b).
 // Ola 1b: one INSERT text. Direct and purge bound the same kind they used to inline ('TRANSFER_RECONCILE', 'PURGE') as $3,
 // and the worker form only lost the compact placeholder spacing; connections, order and the rest of every trace are unchanged.
+// Ola 2 S3: transfer verify/commit/reconcile only add p.plain_size to the part read, and verify joins transport_bots for the bound bot's user id.
 const deduplicatedSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (job_id) DO NOTHING";
 const directSql = deduplicatedSql;
 const purgeSql = deduplicatedSql;
@@ -128,14 +129,14 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-verify-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_VERIFY", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    'c6382156795cf7cd9e32d771de5b735f326a1a173e2822fea16fecf16fb3b13e',
+    '50c36fedc356dbeac0cc7c9337c3a8d7815d28c2f236f7f4fc9eca3220d9e253',
   ],
   'transfer commit': [
     [
       ['client', deduplicatedSql,
         [ "job-commit-top-00000000-0000-4000-8000-000000000001", "u", "TRANSFER_COMMIT", "top-00000000-0000-4000-8000-000000000001", "{\"reason\":\"CLIENT_COMMIT\"}" ]],
     ],
-    '6c2b03e94db20ba37736162d2c165b1106caed4222e634159eb4a97b14bb5a2b',
+    '67328edd37f785ea43b903459c9a946f5cd80d3bd6e632ca7909e7f5d20da8a9',
   ],
   'transfer reconcile': [
     [
@@ -144,7 +145,7 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-00000-69754a4732b8489e", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:segment.segment.segment.segment.segment.segment.0\"}" ]],
     ],
-    '3290c899bcf7dcaaa3c44cbc4e3c948d271ca9b1404e3164961b9a6e4a3bf6c0',
+    '8730e44bc2c3f613cbeef5df969bf198053bb19129554963cf42f5b828dae645',
   ],
   'direct reconcile': [
     [

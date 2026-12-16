@@ -2,11 +2,14 @@
 // T09 — Intenciones de transferencia, reservas y máquina de estados (CONTRATO C7/C8, C1.10; NATIVO r2.1 §10 T09 simplificada).
 //  - IMPORT/REPLACE crean una operación durable en SQL bajo el lock de la biblioteca: cuota = active+trash+purging+pending < Access
 //    (resolver inyectado), tombstone, Access; reserva de 15 min renovable hasta 24 h; partes con random_id (int64 firmado como texto),
-//    sender, chat, partKey, tamaño y hash declarado persistidos ANTES de cualquier envío. Nunca bootstrap desde INDEX ni ledger legacy.
+//    cajón (drawers.writeDrawerFor), partKey, tamaños en claro y cifrado y hash cifrado, y la clave BGE1 de cada slot envuelta (file-keys.js),
+//    persistidos ANTES de cualquier envío. El remitente nace 'UNBOUND' y se fija en el ticket (bindSenderInTx) o con bindSender (operador).
+//    Nunca bootstrap desde INDEX ni ledger legacy.
 //  - Recibo candidato (RECEIPT) ≠ verificación (VERIFIED): el verificador (gateway T11) registra la evidencia con fencing
 //    epoch/lease_generation/operation. Mismo recibo → replay; distinto → 409 RECEIPT_CONFLICT.
 //  - commit: idempotente; 202 si falta verificación; 200 COMMITTED (instala archivos/objetos, beat nuevo o versión nueva, contadores,
-//    reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto (objetos nuevos conservados sin vincular).
+//    claves de archivo, contadores del cajón, reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto
+//    (objetos nuevos conservados sin vincular).
 //  - cancel: no revierte COMMITTED; con posible envío (PART_MAY_HAVE_SENT_SQL) → RECONCILE con objetos retenidos; si no → CANCELED y la
 //    reserva se libera. Una reserva HELD vencida no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión);
 //    el worker termina CANCELED las importaciones abandonadas (reserva vencida y nada enviado) con expireAbandonedImports.
@@ -22,6 +25,7 @@ const { createLibraryTx, STATEMENT_TIMEOUT_MS } = require('./library-tx');
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
 const rules = require('./metadata-rules');
 const { assertNameFree } = require('./name-uniqueness');
+const fileKeysMod = require('./file-keys');
 
 const RESERVATION_TTL_MS = 15 * 60_000;
 const RESERVATION_MAX_MS = 24 * 60 * 60_000;
@@ -37,6 +41,9 @@ const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
 const ROLES = Object.freeze(['MASTER', 'WAV', 'ARTWORK', 'PROJECT', 'SAMPLES', 'STEMS', 'LOOP']);
 const SLOT_ROLE = Object.freeze({ MASTER: ['MASTER'], ARTWORK: ['ARTWORK'], PROJECT: ['PROJECT'] });
 const SHA_RE = /^[0-9a-f]{64}$/;
+const SENDER_RE = /^[A-Za-z0-9_:-]{1,128}$/;
+// D6: remitente de una operación y de sus partes antes del ticket. Una parte sin atar no se despacha.
+const UNBOUND = 'UNBOUND';
 
 // Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
 const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
@@ -58,6 +65,8 @@ function randomInt64String(bytes = crypto.randomBytes) {
 const int64 = (s) => typeof s === 'string' && /^-?[0-9]{1,19}$/.test(s) && BigInt(s) >= -(2n ** 63n) && BigInt(s) <= 2n ** 63n - 1n;
 
 // ---------- validación de la intención (C5/C7) ----------
+// BGE1: cada parte declara su tamaño en claro y su tamaño y hash cifrados (los bytes que guarda Telegram). Dentro de un slot las partes van
+// de 0 a n-1 y la parte i lleva el claro [Σ plainSize_j<i, +plainSize_i), cifrado con su partIndex y la clave del slot.
 function validateParts(parts) {
   if (!Array.isArray(parts) || parts.length < 1) throw inputInvalid('PARTS_EMPTY');
   if (parts.length > PARTS_MAX) throw inputInvalid('PARTS_TOO_MANY', { max: PARTS_MAX });
@@ -72,22 +81,43 @@ function validateParts(parts) {
     const partIndex = p.partIndex ?? 0;
     if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex > 999_999) throw inputInvalid('PART_INDEX', { index: i });
     if (!Number.isSafeInteger(p.size) || p.size <= 0) throw inputInvalid('PART_SIZE', { index: i });
-    if (p.sha256 !== undefined && p.sha256 !== null && !(typeof p.sha256 === 'string' && SHA_RE.test(p.sha256))) throw inputInvalid('PART_SHA256', { index: i });
+    if (!Number.isSafeInteger(p.plainSize) || p.plainSize <= 0) throw inputInvalid('PLAIN_SIZE', { index: i });
+    if (p.size !== fileKeysMod.cipherSizeOf(p.plainSize)) throw inputInvalid('CIPHER_SIZE', { index: i });
+    if (typeof p.sha256 !== 'string' || !SHA_RE.test(p.sha256)) throw inputInvalid('PART_SHA256', { index: i });
     if (p.filename !== undefined && p.filename !== null && (typeof p.filename !== 'string' || p.filename.length > 512)) throw inputInvalid('PART_FILENAME', { index: i });
     if (p.mime !== undefined && p.mime !== null && (typeof p.mime !== 'string' || p.mime.length > 128)) throw inputInvalid('PART_MIME', { index: i });
     if (seenKeys.has(partKey)) throw inputInvalid('PART_KEY_DUPLICATE', { partKey });
     const slotIdx = `${p.slotKey}#${partIndex}`;
     if (seenSlot.has(slotIdx)) throw inputInvalid('PART_SLOT_DUPLICATE', { slotKey: p.slotKey, partIndex });
     seenKeys.add(partKey); seenSlot.add(slotIdx);
-    out.push({ partKey, slotKey: p.slotKey, role: p.role, partIndex, size: p.size, sha256: p.sha256 ?? null, filename: p.filename ?? null, mime: p.mime ?? null });
+    out.push({ partKey, slotKey: p.slotKey, role: p.role, partIndex, plainSize: p.plainSize, size: p.size, sha256: p.sha256, filename: p.filename ?? null, mime: p.mime ?? null });
   }
+  const counts = new Map();
+  for (const p of out) counts.set(p.slotKey, (counts.get(p.slotKey) || 0) + 1);
+  for (const p of out) if (p.partIndex >= counts.get(p.slotKey)) throw inputInvalid('PART_INDEX_GAP', { slotKey: p.slotKey });
   return out;
+}
+// Una clave por slot, ni más ni menos. La clave en crudo se valida aquí, pero no entra en la intención, en su hash ni en intent_json.
+function validateKeys(keys, parts) {
+  const slots = new Set(parts.map((p) => p.slotKey));
+  if (!Array.isArray(keys) || keys.length !== slots.size) throw inputInvalid('KEYS');
+  const seenSlot = new Set(); const seenId = new Set(); const out = [];
+  for (const k of keys) {
+    if (!k || typeof k !== 'object' || !slots.has(k.slotKey) || seenSlot.has(k.slotKey)) throw inputInvalid('KEYS');
+    if (!fileKeysMod.isKeyId(k.keyId) || seenId.has(k.keyId)) throw inputInvalid('KEY_ID', { slotKey: k.slotKey });
+    if (!fileKeysMod.decodeRawKey(k.key)) throw inputInvalid('KEY_BYTES', { slotKey: k.slotKey });
+    if (typeof k.plainSha256 !== 'string' || !SHA_RE.test(k.plainSha256)) throw inputInvalid('PLAIN_SHA256', { slotKey: k.slotKey });
+    seenSlot.add(k.slotKey); seenId.add(k.keyId);
+    out.push({ slotKey: k.slotKey, keyId: k.keyId, plainSha256: k.plainSha256 });
+  }
+  return out.sort((a, b) => (a.slotKey < b.slotKey ? -1 : 1));
 }
 function validateIntent(input) {
   const kind = input?.kind;
   if (!['IMPORT', 'REPLACE', 'PURGE'].includes(kind)) throw inputInvalid('OPERATION_KIND');
   if (kind === 'PURGE') throw new CatalogQueryError('INPUT_INVALID', 400, 'PURGE is a durable purge intent handled by catalog/purge.js (POST /operations {kind: PURGE})', { reason: 'PURGE_ROUTE' });
   const parts = validateParts(input.parts);
+  const keys = validateKeys(input.keys, parts);
   if (kind === 'IMPORT' && !parts.some((p) => p.slotKey === 'MASTER')) throw inputInvalid('IMPORT_REQUIRES_MASTER');
   let metadata = null;
   if (input.metadata !== undefined && input.metadata !== null) {
@@ -106,14 +136,19 @@ function validateIntent(input) {
   // T5 (límite + 1): el beat que un invitado trae al crear su cuenta entra aunque la biblioteca esté llena, hasta un beat por encima del límite y
   // nunca más. La marca viaja en el intent (y en su hash) solo cuando es cierta, así que un import corriente no cambia.
   if (input.guest !== undefined && (typeof input.guest !== 'boolean' || kind !== 'IMPORT')) throw inputInvalid('GUEST');
-  const intent = { kind, parts, metadata, beatId, expectedVersion, ...(input.guest === true ? { guest: true } : {}) };
+  const intent = { kind, parts, keys, metadata, beatId, expectedVersion, ...(input.guest === true ? { guest: true } : {}) };
   if (Buffer.byteLength(JSON.stringify(intent), 'utf8') > INTENT_MAX_BYTES) throw new CatalogQueryError('PAYLOAD_TOO_LARGE', 413, 'intent exceeds 64 KiB', { max_bytes: INTENT_MAX_BYTES });
   return intent;
 }
 
-function createCatalogOperations({ pool = null, authority = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes } = {}) {
+// drawers: { writeDrawerFor, recordStored } (cajones, drawers.js). fileKeys: createFileKeys (null en el worker: crear operaciones → 503).
+// Sin cajones no se crea ni se confirma ninguna operación (503 DRAWERS_NOT_READY).
+function createCatalogOperations({ pool = null, authority = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes, drawers = null, fileKeys = null } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogOperations requires the catalog authority');
   if (typeof resolveAccess !== 'function') throw new Error('createCatalogOperations requires resolveAccess(userId) → { maxBeats: number|null }');
+  if (drawers && (typeof drawers.writeDrawerFor !== 'function' || typeof drawers.recordStored !== 'function')) throw new Error('createCatalogOperations drawers require writeDrawerFor and recordStored');
+  if (fileKeys && typeof fileKeys.wrapFileKey !== 'function') throw new Error('createCatalogOperations fileKeys require wrapFileKey');
+  const requireDrawers = () => { if (!drawers) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not configured', { reason: 'NO_DRAWERS' }); return drawers; };
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'operations' });
   const { translateError: sqlError } = libraryTx;
@@ -121,7 +156,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   const OP_SQL = `SELECT o.operation_id, o.kind, o.status, o.beat_id, o.expected_version::text AS expected_version, o.generation_id, o.authority_era::text AS authority_era, o.authority_epoch::text AS authority_epoch,
     o.idempotency_key, o.request_hash, o.intent_json, o.result_json, o.chat_id, o.sender_id, o.reservation_id, o.declared_bytes::text AS declared_bytes, o.last_error, o.created_at, o.updated_at, o.completed_at
     FROM catalog_transfer_operations o WHERE o.user_id = $1 AND o.operation_id = $2`;
-  const PARTS_SQL = `SELECT p.part_key, p.slot_key, p.role, p.part_index, p.filename, p.mime, p.declared_size::text AS declared_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state,
+  const PARTS_SQL = `SELECT p.part_key, p.slot_key, p.role, p.part_index, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state,
     p.dispatched_at, p.receipt_json, p.receipt_hash, p.provider_message_id::text AS provider_message_id, p.provider_document_id, p.verified_size::text AS verified_size, p.verified_sha256, p.verified_at, p.attempts
     FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2 ORDER BY p.slot_key, p.part_index`;
   const RES_SQL = 'SELECT reservation_id, state, expires_at, max_until, renewals, created_at FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2';
@@ -159,18 +194,20 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
     if (max !== null && used >= max + quotaExtra(intent)) throw new CatalogQueryError('QUOTA_EXCEEDED', 409, 'library quota is exhausted', { used, max, counts: { active: c.a, trash: c.t, purging: c.p, pending: c.n } });
     return { used, max };
   }
-  async function senderFor(client, uid, ctx) {
-    const v = (await client.query('SELECT v.transport_bot_id FROM vaults v WHERE v.user_id = $1', [uid])).rows[0];
-    if (!v || !v.transport_bot_id) throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'library has no transport bot assigned', { reason: 'NO_SENDER' });
-    if (!ctx.chat_id) throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'library has no CURRENT chat', { reason: 'NO_CURRENT_CHAT' });
-    return { senderId: String(v.transport_bot_id), chatId: String(ctx.chat_id) };
-  }
-
   // ---------- POST /catalog/v1/operations (IMPORT | REPLACE) ----------
+  // La única vez que la clave en crudo viaja: se envuelve (solo CPU) antes de la transacción y se pone a cero; una repetición idempotente no
+  // vuelve a prepararla. Otro tamaño, otro sha u otro keyId con la misma clave de idempotencia → IDEMPOTENCY_MISMATCH.
   async function createOperation({ userId, era, epoch, idempotencyKey, intent } = {}) {
     const v = validateIntent(intent);
-    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+    if (!fileKeys) throw fileKeysMod.noKeyring();
+    const { writeDrawerFor } = requireDrawers();
+    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, keys: v.keys, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
+    const owner = requireUserId(userId);
+    const staged = v.keys.map((k) => {
+      const raw = fileKeysMod.decodeRawKey(intent.keys.find((x) => x.slotKey === k.slotKey).key);
+      try { return { ...k, ...fileKeys.wrapFileKey({ keyId: k.keyId, ownerId: owner, raw }) }; } finally { raw.fill(0); }
+    });
+    return libraryTx.mutate(owner, { era, epoch }, async ({ client, ctx, uid }) => {
       const replay = await idempotent(client, uid, idempotencyKey, hash);
       if (replay) return opDto(client, uid, replay, { replay: true, created: false });
       const gen = ctx.generation_id;
@@ -190,17 +227,19 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         if (b.version !== v.expectedVersion) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version does not match', { current_version: b.version, expected_version: v.expectedVersion });
         if (v.metadata && typeof v.metadata.name === 'string') await assertNameFree(client, uid, gen, v.metadata.name, beatId);
       }
-      const { senderId, chatId } = await senderFor(client, uid, ctx);
+      const { chatId } = await writeDrawerFor(client);
       const operationId = `top-${randomUUID()}`;
       const declaredBytes = v.parts.reduce((n, p) => n + p.size, 0);
+      // D6: sender_id de la operación es inmutable (0030), así que nace 'UNBOUND'; cada parte se ata al bot en su ticket.
       await client.query(`INSERT INTO catalog_transfer_operations(user_id, operation_id, generation_id, authority_era, authority_epoch, kind, idempotency_key, request_hash, intent_json, status, beat_id, expected_version, chat_id, sender_id, declared_bytes)
         VALUES ($1, $2, $3, $4::uuid, $5::bigint, $6, $7, $8, $9, 'PREPARED', $10, $11::bigint, $12, $13, $14::bigint)`,
-      [uid, operationId, gen, ctx.authority_era, ctx.authority_epoch, v.kind, idempotencyKey, hash, canonicalJson(v), beatId, v.expectedVersion, chatId, senderId, declaredBytes]);
-      // C7.3: identidad de envío por parte ANTES de cualquier efecto. UNIQUE (sender_id, random_id): un retry recupera la identidad; una operación nueva obtiene otra.
+      [uid, operationId, gen, ctx.authority_era, ctx.authority_epoch, v.kind, idempotencyKey, hash, canonicalJson(v), beatId, v.expectedVersion, chatId, UNBOUND, declaredBytes]);
+      // C7.3/C7.8: identidad de envío por parte ANTES de cualquier efecto. UNIQUE (sender_id, random_id): un retry recupera la identidad; una operación nueva obtiene otra.
       for (const p of v.parts) {
-        await client.query(`INSERT INTO catalog_operation_parts(user_id, operation_id, part_key, slot_key, role, part_index, filename, mime, declared_size, declared_sha256, random_id, sender_id, chat_id)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,$11,$12,$13)`, [uid, operationId, p.partKey, p.slotKey, p.role, p.partIndex, p.filename, p.mime, p.size, p.sha256, randomInt64String(randomBytes), senderId, chatId]);
+        await client.query(`INSERT INTO catalog_operation_parts(user_id, operation_id, part_key, slot_key, role, part_index, filename, mime, declared_size, plain_size, declared_sha256, random_id, sender_id, chat_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10::bigint,$11,$12,$13,$14)`, [uid, operationId, p.partKey, p.slotKey, p.role, p.partIndex, p.filename, p.mime, p.size, p.plainSize, p.sha256, randomInt64String(randomBytes), UNBOUND, chatId]);
       }
+      await fileKeysMod.stageOperationKeys(client, { userId: uid, operationId, keys: staged });
       if (v.kind === 'IMPORT') {
         // Reserva atomizada por biblioteca (bajo el lock): pending_count+1 cuenta una vez; se consume una vez en el commit.
         const reservationId = `res-${randomUUID()}`;
@@ -228,29 +267,36 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
       if (!['PREPARED', 'TRANSFERRING', 'VERIFYING'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      // C7.8: solo una parte con remitente fijado (ticket u operador) se despacha.
       const r = await client.query(`UPDATE catalog_operation_parts SET dispatch_state = 'DISPATCHED', dispatched_at = coalesce(dispatched_at, now()), attempts = attempts + 1
-        WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND dispatch_state IN ('PENDING', 'DISPATCHED') RETURNING random_id`, [uid, operationId, partKey]);
+        WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND dispatch_state IN ('PENDING', 'DISPATCHED') AND sender_id <> '${UNBOUND}' RETURNING random_id`, [uid, operationId, partKey]);
       if (!r.rows.length) throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'part is not dispatchable', {});
       if (o.status === 'PREPARED') await client.query("UPDATE catalog_transfer_operations SET status = 'TRANSFERRING' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
       return { operationId, partKey, randomId: r.rows[0].random_id };
     });
   }
 
-  // T12 (D-T09-4): el gateway/MASTER puede fijar el remitente real de una parte solo ANTES del primer despacho; nueva identidad = nuevo random_id.
-  async function assignSender({ userId, era, epoch, operationId, partKey, senderId } = {}) {
+  // Ata la parte al bot que la va a enviar, dentro de la transacción del llamador (el ticket, con la parte ya bloqueada o no). Una parte que
+  // nunca pudo llegar al proveedor cambia de remitente con un random_id nuevo; una que pudo enviarse queda fijada a su bot (C7.8).
+  async function bindSenderInTx(client, { uid, operationId, partKey, senderId } = {}) {
+    if (typeof senderId !== 'string' || !SENDER_RE.test(senderId) || senderId === UNBOUND) throw inputInvalid('SENDER_ID');
+    const p = (await client.query('SELECT sender_id, random_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
+    if (!p) throw notFound('part');
+    if (p.sender_id === senderId) return { senderId, randomId: p.random_id, changed: false };
+    const sent = (await client.query(`SELECT 1 FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3 AND ${PART_MAY_HAVE_SENT_SQL}`, [uid, operationId, partKey])).rows.length > 0;
+    if (sent) throw new CatalogQueryError('PART_SENDER_PINNED', 409, 'the part may have been sent by another bot', { botId: p.sender_id });
+    const randomId = randomInt64String(randomBytes);
+    await client.query('UPDATE catalog_operation_parts SET sender_id = $4, random_id = $5 WHERE user_id = $1 AND operation_id = $2 AND part_key = $3', [uid, operationId, partKey, senderId, randomId]);
+    return { senderId, randomId, changed: true };
+  }
+  // Lo mismo en su propia transacción (operador: envío con MASTER).
+  async function bindSender({ userId, era, epoch, operationId, partKey, senderId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
-    if (typeof senderId !== 'string' || !/^[A-Za-z0-9_:-]{1,128}$/.test(senderId)) throw inputInvalid('SENDER_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
       if (!['PREPARED', 'TRANSFERRING', 'VERIFYING'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
-      const p = (await client.query('SELECT dispatch_state, attempts, sender_id, random_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
-      if (!p) throw notFound('part');
-      if (p.sender_id === senderId) return { operationId, partKey, senderId, randomId: p.random_id, changed: false };
-      if (p.dispatch_state !== 'PENDING' || p.attempts > 0) throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'sender identity is frozen after the first dispatch', { dispatch_state: p.dispatch_state, attempts: p.attempts });
-      const randomId = randomInt64String(randomBytes);
-      await client.query('UPDATE catalog_operation_parts SET sender_id = $4, random_id = $5 WHERE user_id = $1 AND operation_id = $2 AND part_key = $3', [uid, operationId, partKey, senderId, randomId]);
-      return { operationId, partKey, senderId, randomId, changed: true };
+      return { operationId, partKey, ...(await bindSenderInTx(client, { uid, operationId, partKey, senderId })) };
     });
   }
 
@@ -276,13 +322,16 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
       }
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
-      const p = (await client.query('SELECT dispatch_state, receipt_hash, declared_size::text AS declared_size, sender_id, chat_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
+      const p = (await client.query(`SELECT p.dispatch_state, p.receipt_hash, p.declared_size::text AS declared_size, p.sender_id, p.chat_id, b.telegram_user_id AS bot_user_id
+        FROM catalog_operation_parts p LEFT JOIN transport_bots b ON b.id = p.sender_id WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3 FOR UPDATE OF p`, [uid, operationId, partKey])).rows[0];
       if (!p) throw notFound('part');
       // Recibo de otra cuenta/vault/parte se rechaza: sender y chat deben coincidir con la identidad persistida (C7.5).
       if (receipt.senderId != null && !/^-?[0-9]{1,20}$/.test(String(receipt.senderId))) throw inputInvalid('RECEIPT_SENDER_ID');
       if (receipt.chatId != null && String(receipt.chatId) !== p.chat_id) throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt chat does not match the operation chat', {});
       // T12: si la identidad persistida ya es un id numérico del proveedor (p. ej. MASTER asignado), el remitente del recibo debe coincidir.
       if (receipt.senderId != null && /^-?[0-9]{1,20}$/.test(p.sender_id) && String(receipt.senderId) !== p.sender_id) throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt sender does not match the persisted sender identity', {});
+      // Ola 2: un bot con id de Telegram conocido exige ese id en el recibo (en un cajón un canal no siempre muestra el remitente).
+      if (p.bot_user_id != null && String(receipt.senderId ?? '') !== p.bot_user_id) throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt sender does not match the bot bound to the part', {});
       if (p.receipt_hash) {
         if (p.receipt_hash === hash) return opDto(client, uid, operationId, { replay: true, partKey });
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'a different receipt was already recorded for this part', { partKey });
@@ -404,7 +453,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
           const providerSender = (() => { try { const r = JSON.parse(p.receipt_json || '{}'); return r && r.senderId != null && /^-?[0-9]{1,20}$/.test(String(r.senderId)) ? String(r.senderId) : null; } catch { return null; } })();
           await client.query(`INSERT INTO catalog_media_objects(user_id, object_id, provider, chat_id, message_id, document_id, sender_id, verified_at, status)
             VALUES ($1, $2, 'telegram', $3, $4::bigint, $5, $6, now(), 'PRESENT') ON CONFLICT (user_id, object_id) DO UPDATE SET status = 'PRESENT', verified_at = now()`, [uid, objectId, p.chat_id, p.provider_message_id, p.provider_document_id, providerSender]);
-          await client.query('INSERT INTO catalog_file_parts(user_id, generation_id, file_id, part_index, size_bytes, declared_sha256, verified_sha256) VALUES ($1,$2,$3,$4,$5::bigint,$6,$7) ON CONFLICT DO NOTHING', [uid, gen, fileId, p.part_index, p.verified_size, p.declared_sha256, p.verified_sha256]);
+          await client.query('INSERT INTO catalog_file_parts(user_id, generation_id, file_id, part_index, size_bytes, plain_size, declared_sha256, verified_sha256) VALUES ($1,$2,$3,$4,$5::bigint,$6::bigint,$7,$8) ON CONFLICT DO NOTHING', [uid, gen, fileId, p.part_index, p.verified_size, p.plain_size, p.declared_sha256, p.verified_sha256]);
           await client.query(`INSERT INTO catalog_part_locations(user_id, generation_id, file_id, part_index, location, reference_class, object_id, provider, locator, verification_level, checksum_sha256, verified_at)
             VALUES ($1,$2,$3,$4,'PRIMARY','KNOWN',$5,'telegram',$6,'PROVIDER',$7,now()) ON CONFLICT DO NOTHING`, [uid, gen, fileId, p.part_index, objectId, `direct:${p.provider_message_id}`, p.verified_sha256]);
         }
@@ -417,6 +466,11 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         }
         installed.push({ slotKey, fileId, retired: prev && prev.file_id !== fileId ? prev.file_id : null });
       }
+      // Ola 2: cada archivo instalado recibe la clave preparada con la operación; los cajones cuentan sus objetos y bytes guardados (cifrados).
+      await fileKeysMod.installKeysAtCommit(client, { userId: uid, operationId, generationId: gen, files: installed.map((i) => ({ slotKey: i.slotKey, fileId: i.fileId, beatId: o.beat_id })) });
+      const stored = new Map();
+      for (const p of parts) { const s = stored.get(p.chat_id) || { chatId: p.chat_id, objects: 0, bytes: 0 }; s.objects++; s.bytes += Number(p.verified_size); stored.set(p.chat_id, s); }
+      await requireDrawers().recordStored(client, [...stored.values()]);
       // Contadores, reserva consumida una vez, revisión, evento y resultado en la misma transacción.
       const { revision } = await publish({ counters: o.kind === 'IMPORT' ? { active: 1, pending: -1 } : { active: 0, pending: 0 } });
       if (o.kind === 'IMPORT') await client.query("UPDATE catalog_reservations SET state = 'CONSUMED', resolved_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
@@ -607,7 +661,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   }
 
   return Object.freeze({
-    createOperation, markDispatched, assignSender, putReceipt, recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
+    createOperation, markDispatched, bindSender, bindSenderInTx, putReceipt, recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
     enqueueJob, claimJobs, renewJobLease, completeJob, failJob, backoffMs,
     limits: Object.freeze({ RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX }),
   });
@@ -615,4 +669,4 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
 
 function buildCatalogOperations(options = null) { return options && options.pool && options.authority && options.resolveAccess ? createCatalogOperations(options) : null; }
 
-module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, randomInt64String, int64, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };
+module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, UNBOUND, randomInt64String, int64, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };

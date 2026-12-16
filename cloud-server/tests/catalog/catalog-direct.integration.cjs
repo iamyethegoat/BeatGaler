@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -38,6 +39,7 @@ async function withDb(fn) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [sha('x')]).catch(() => {});
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -49,7 +51,7 @@ function modules(pool, serverOpts = {}) {
   const serverClient = server.session({ selfId: '20' }); // sesión del gateway del SERVIDOR (solo verifica/reconcilia)
   const gateway = { ...telegramOp.createOperatorTelegram({ client: serverClient, sdk, senderId: '20', botId: 'Bot20', resolvePeer }), client: serverClient };
   const browserClient = server.session({ selfId: '20' }); // «navegador»: misma identidad de bot, otra clave
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
   const calls = [];
@@ -104,7 +106,7 @@ test('camino feliz: ticket → envío del «navegador» → recibo → verificac
     const a = await sendPartDirect(m, lib, op.operationId, 'm0', master); const b = await sendPartDirect(m, lib, op.operationId, 'a0', art);
     // identidad persistida ANTES del efecto: el ticket entrega exactamente el random_id guardado en createOperation
     assert.deepEqual([a.t.randomId, b.t.randomId].sort(), before.rows.map((r) => r.random_id).sort());
-    assert.equal(a.t.caption, `catalog:v1 op=${op.operationId} part=m0`); assert.equal(a.t.chatId, lib.chatId); assert.equal(a.t.botId, 'Bot20');
+    assert.equal(a.t.caption, `catalog:v1 op=${op.operationId} part=m0`); assert.equal(a.t.chatId, DRAWER_CHAT, 'Ola 2: el ticket va al cajón'); assert.equal(a.t.botId, 'Bot20');
     assert.ok(!('bot_token' in a.t) && !('token' in a.t));
     assert.equal((await partRow(pool, lib, op.operationId, 'm0')).dispatch_state, 'RECEIPT');
     // el servidor no subió ni envió nada: solo hay envíos del «navegador»; las lecturas del servidor son verificaciones
@@ -325,24 +327,24 @@ test('lectura directa: el acceso entrega la referencia chat/message_id (sin conc
     const beat = (await m.q.listBeats({ userId: A.userId, limit: 5 })).items[0];
     const fileId = (await pool.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND slot_key = 'MASTER'", [A.userId])).rows[0].file_id; assert.ok(beat && fileId);
     const a = auth(pool);
-    const mediaOn = createCatalogMedia({ pool, authority: a });
+    const mediaOn = createCatalogMedia({ pool, authority: a, fileKeys: testFileKeys() });
     const acc = await mediaOn.issueAccess({ userId: A.userId, fileId });
-    assert.equal(JSON.stringify(acc).includes('/media/'), false, 'sin URL de medios'); assert.equal(acc.parts[0].token, undefined, 'sin token de bytes');
-    const p0 = acc.parts[0]; assert.deepEqual(p0.direct, { chatId: A.chatId, messageId: s.sent.messageId }); assert.equal(p0.bytesVerified, false); assert.equal(p0.sha256, sha(master)); assert.equal(p0.hashVerified, false, 'solo hash DECLARADO');
+    assert.equal(JSON.stringify(acc).includes('/media/'), false, 'sin URL de medios'); assert.equal(acc.encryption.parts[0].token, undefined, 'sin token de bytes');
+    const p0 = acc.encryption.parts[0]; assert.deepEqual([p0.chatId, p0.messageId], [DRAWER_CHAT, s.sent.messageId]); assert.equal(p0.bytesVerified, false); assert.equal(p0.cipherSha256, sha(master));
     // el «navegador» descarga de Telegram con su propia sesión y calcula el hash de lo recibido
-    const dl = []; const msg = (await m.browserClient.invoke(g.buildGetMessages(sdk, { peer: peerOf(A.chatId), messageId: p0.direct.messageId, channel: true }))).messages[0];
+    const dl = []; const msg = (await m.browserClient.invoke(g.buildGetMessages(sdk, { peer: peerOf(p0.chatId), messageId: p0.messageId, channel: true }))).messages[0];
     for await (const c of m.browserClient.iterDownload({ file: msg.media, offset: 0, limit: null, requestSize: 1024 })) dl.push(Buffer.from(c));
-    const got = Buffer.concat(dl); assert.equal(sha(got), p0.sha256);
+    const got = Buffer.concat(dl); assert.equal(sha(got), p0.cipherSha256);
     assert.equal(m.server.counters().downloadBytes, master.length, 'solo el «navegador» leyó los bytes; el servidor no descargó nada');
     // discrepancia: 409 y ningún cambio de nivel
     await rejects(mediaOn.confirmBytes({ userId: A.userId, fileId, partIndex: 0, sha256: sha(Buffer.from('otro')), size: master.length }), 'BYTES_MISMATCH');
     await rejects(mediaOn.confirmBytes({ userId: A.userId, fileId, partIndex: 0, sha256: sha(master), size: master.length + 1 }), 'BYTES_MISMATCH');
-    assert.equal((await mediaOn.issueAccess({ userId: A.userId, fileId })).parts[0].bytesVerified, false);
+    assert.equal((await mediaOn.issueAccess({ userId: A.userId, fileId })).encryption.parts[0].bytesVerified, false);
     // otro usuario no puede atestiguar ni leer la parte
     await rejects(mediaOn.confirmBytes({ userId: B.userId, fileId, partIndex: 0, sha256: sha(master), size: master.length }), 'LIBRARY_NOT_PROVISIONED').catch(async () => rejects(mediaOn.confirmBytes({ userId: B.userId, fileId, partIndex: 0, sha256: sha(master), size: master.length }), 'NOT_FOUND'));
     const ok = await mediaOn.confirmBytes({ userId: A.userId, fileId, partIndex: 0, sha256: sha(got), size: got.length }); assert.equal(ok.level, 'BYTES');
     assert.equal((await mediaOn.confirmBytes({ userId: A.userId, fileId, partIndex: 0, sha256: sha(got), size: got.length })).replay, true);
-    const after = await mediaOn.issueAccess({ userId: A.userId, fileId, direct: true }); assert.equal(after.parts[0].bytesVerified, true); assert.equal(after.parts[0].verificationLevel, 'BYTES');
+    const after = await mediaOn.issueAccess({ userId: A.userId, fileId }); assert.equal(after.encryption.parts[0].bytesVerified, true);
     // el gateway del servidor sigue sirviendo (respaldo)
     assert.equal(mediaOn.stream, undefined, 'el Cloud no transmite bytes: no existe stream de medios');
   });

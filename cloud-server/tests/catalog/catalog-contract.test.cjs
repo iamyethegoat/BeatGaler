@@ -75,8 +75,10 @@ test('catalog/ no importa transporte ni red', () => {
     // T05-N: ./authority es módulo interno del catálogo (solo SQL + crypto); sigue prohibido importar transporte o red.
     // T06: ./cursor y ./queries son módulos internos (SQL + HMAC); routes.js es el único que requiere express (servidor HTTP, no cliente de red).
     // M4.3: ./library-tx es módulo interno (política de transacción + SQL); sin transporte ni red.
-    const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx'];
+    // Ola 2: ./file-keys es módulo interno (SQL + envolver claves con ../secret-envelope, que solo usa crypto); sin transporte ni red.
+    const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys'];
     if (f === 'config.js') allowed.push('../runtime-env');
+    if (f === 'file-keys.js') allowed.push('../secret-envelope');
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');
     if (f === 'worker.js') allowed.length = 1; // transporte inyectado, nunca importado
     if (f === 'transport-gateway.js') allowed.length = 1; // T11: solo crypto; el SDK (telegram/big-integer) y el cliente se inyectan

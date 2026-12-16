@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const commands = require('../../catalog/commands.js');
@@ -28,12 +29,13 @@ async function withDb(fn, { max = 8 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 const mkCommands = (pool) => commands.createCatalogCommands({ pool, authority: auth(pool) });
-const mkOperations = (pool) => operations.createCatalogOperations({ pool, authority: auth(pool), resolveAccess: async () => ({ maxBeats: null }) });
+const mkOperations = (pool) => keyedOperations(operations, { pool, authority: auth(pool), resolveAccess: async () => ({ maxBeats: null }) });
 
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;

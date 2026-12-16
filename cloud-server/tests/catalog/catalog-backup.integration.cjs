@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -45,6 +46,7 @@ async function withDb(fn, { max = 10 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -54,12 +56,12 @@ function modules(pool, { server = createFakeTelegramServer(), journal = journalM
   const a = auth(pool);
   const client = server.session({ selfId: '20' });
   const gateway = gatewayWrap({ ...telegramOp.createOperatorTelegram({ client, sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) }), client });
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
   const transport = createDirectSeeder({ pool, authority: a, operations: ops, browser: gateway });
   const purge = purgeMod.createCatalogPurge({ pool, authority: a, gateway, journal });
-  const media = mediaMod.createCatalogMedia({ pool, authority: a });
+  const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys: testFileKeys() });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, purge, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   return { a, pool, ops, q, cmd, gateway, transport, worker, purge, media, server, journal, client };
 }
@@ -145,7 +147,7 @@ test('backup en A → purge posterior → restore aislado: estado de A, restore_
     assert.equal((await dst.query("SELECT count(*)::int AS n FROM catalog_transfer_capabilities WHERE status IN ('ISSUED', 'REDEEMED')")).rows[0].n, 0);
     assert.equal((await dst.query("SELECT count(*)::int AS n FROM catalog_transfer_capabilities WHERE status = 'CONSUMED' AND outcome = 'UNCERTAIN' AND last_error = 'RESTORE'")).rows[0].n, 1, 'el ticket directo en curso queda incierto (sin reenvío)');
     const m2 = modules(dst, { server: S.m.server, journal: S.m.journal });
-    await assert.rejects(m2.ops.createOperation({ ...S.hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('x', Buffer.alloc(10, 1))], metadata: { name: 'old-client' } } }), (e) => { assert.match(String(e.code), /EPOCH|STALE|AUTHORITY/, `código inesperado ${e.code}`); return true; });
+    await assert.rejects(m2.ops.createOperation({ ...S.hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('x', Buffer.alloc(100, 1))], metadata: { name: 'old-client' } } }), (e) => { assert.match(String(e.code), /EPOCH|STALE|AUTHORITY/, `código inesperado ${e.code}`); return true; });
     await dst.query("INSERT INTO catalog_jobs(job_id, user_id, kind, payload_json) VALUES ('held-job', $1, 'OPERATION_STEP', '{}')", [S.lib.userId]);
     assert.deepEqual(await m2.ops.claimJobs({ owner: 'w' }), [], 'workers apagados mientras la corrida está HELD');
     assert.deepEqual((await dbk.openRuns()).map((x) => x.status), ['HELD']);
