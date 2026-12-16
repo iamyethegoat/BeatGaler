@@ -1,0 +1,208 @@
+'use strict';
+// Ola 2 · S6b — acceso compartido sin base de datos: dobles de la lectura del dueño, del almacén de puertas y de la fila de acceso de S3.
+// La regla (doors.decideAccess), el DTO (media.toAccessDto) y las claves (file-keys) son los reales. El SQL de las puertas se prueba contra
+// PostgreSQL en catalog-doors.integration.cjs (CI).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const { createSharedMedia, buildDoors } = require('../../catalog/shared-media.js');
+const media = require('../../catalog/media.js');
+const { DOOR_KINDS, DoorInputError } = require('../../catalog/doors.js');
+const { CatalogAuthorityError } = require('../../catalog/authority.js');
+const { CatalogQueryError } = require('../../catalog/cursor.js');
+const { testFileKeys, testKeyring } = require('../helpers/catalog-file-keys.cjs');
+
+const OWNER = 'u-owner';
+const VIEWER = 'u-viewer';
+const BEAT = 'b-1';
+const KEY_ID = '0b5c6a52-8a43-4f39-9d55-2f0a6f3c1e01';
+const RAW = crypto.randomBytes(32);
+const RAW_B64 = RAW.toString('base64url');
+const fileKeys = testFileKeys();
+const WRAPPED = fileKeys.wrapFileKey({ keyId: KEY_ID, ownerId: OWNER, raw: RAW });
+const TOKEN = crypto.randomBytes(32).toString('base64url');
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const NOW = Date.UTC(2026, 11, 16, 12);
+const HOUR = 3_600_000;
+
+// Fila de acceso con la forma de media.loadAccessRow (S3).
+function accessRow({ slotKey = 'MASTER', problem = null } = {}) {
+  return {
+    ownerId: OWNER, generationId: 'native-g', fileId: `f-${slotKey}`, beatId: BEAT, role: slotKey === 'MASTER' ? 'MASTER' : 'WAV', slotKey, revision: '3', filename: 'x.mp3', mime: 'audio/mpeg',
+    purpose: media.purposeOf(slotKey),
+    parts: [{ part_index: 0, size_bytes: '1000', plain_size: '984', sha256: 'a'.repeat(64), object_id: 'o-1', verification_level: 'PROVIDER', object_status: 'PRESENT', chat_id: '-1009000000001', message_id: '77', document_id: '555' }],
+    key: { keyId: KEY_ID, scheme: 'BGE1', wrappedKey: WRAPPED.wrappedKey, kekVersion: WRAPPED.kekVersion, plainSha256: 'b'.repeat(64), state: 'ACTIVE' },
+    problem,
+  };
+}
+const beat = (over = {}) => ({ ownerId: OWNER, state: 'ACTIVE', profileVisible: false, downloadable: false, ...over });
+// Puerta de prueba: `tokenHash` y `members` son del doble; loadFacts los convierte en tokenMatch/memberMatch como hace el SQL.
+const door = (over = {}) => ({ doorId: 'door-1', ownerId: OWNER, kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE', startsAt: null, expiresAt: null,
+  coversBeat: true, tokenHash: sha(TOKEN), members: [], ...over });
+
+function world({ facts = { beat: beat(), doors: [] }, rows = { MASTER: accessRow(), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) }, readError = null, keys = fileKeys } = {}) {
+  const log = [];
+  const libraryTx = {
+    async read(ownerId, fn) {
+      log.push(`BEGIN ${ownerId}`);
+      if (readError) throw readError;
+      const out = await fn({ client: { tag: 'owner-snapshot' }, uid: ownerId });
+      log.push('COMMIT');
+      return out;
+    },
+  };
+  const doorStore = {
+    async loadFacts(client, args) {
+      assert.equal(client.tag, 'owner-snapshot', 'los hechos salen de la lectura del dueño');
+      log.push({ facts: args });
+      const doors = facts.doors.map(({ tokenHash, members, ...d }) => ({ ...d,
+        tokenMatch: args.doorTokenHash !== null && args.doorTokenHash === tokenHash, memberMatch: args.viewerId !== null && members.includes(args.viewerId) }));
+      return { beat: facts.beat, doors, kinds: new Map(Object.entries(DOOR_KINDS)) };
+    },
+  };
+  const loader = {
+    async loadAccessRow(client, { ownerId, beatId, slotKey }) {
+      assert.equal(client.tag, 'owner-snapshot', 'la fila del archivo sale de la misma lectura');
+      log.push(`ROW ${ownerId}/${beatId}/${slotKey}`);
+      return rows[slotKey] || null;
+    },
+    toAccessDto: media.toAccessDto,
+  };
+  const spyKeys = { unwrapFileKey(a) { log.push('UNWRAP'); return keys.unwrapFileKey(a); } };
+  const shared = createSharedMedia({ libraryTx, doorStore, fileKeys: spyKeys, media: loader, now: () => NOW });
+  const ask = (over = {}) => shared.issueSharedAccess({ viewerId: VIEWER, ownerId: OWNER, beatId: BEAT, slotKey: 'MASTER', ...over });
+  return { log, shared, ask };
+}
+
+let hiddenMessage = null;
+// Toda denegación es el mismo 404 sin detalle y no desenvuelve ninguna clave.
+async function hidden(w, over, label) {
+  await assert.rejects(w.ask(over), (e) => {
+    assert.ok(e instanceof CatalogQueryError, label);
+    assert.deepEqual([e.code, e.status, e.detail], ['NOT_FOUND', 404, {}], label);
+    hiddenMessage ??= e.message;
+    assert.equal(e.message, hiddenMessage, `${label}: same message for every deny`);
+    return true;
+  }, label);
+  assert.equal(w.log.includes('UNWRAP'), false, `${label}: no key unwrapped`);
+}
+
+test('grant through a LINK token: one owner read, key unwrapped after COMMIT, the owner DTO without epoch or revisionLibrary', async () => {
+  const w = world({ facts: { beat: beat(), doors: [door()] } });
+  const dto = await w.ask({ doorToken: TOKEN });
+  assert.deepEqual(w.log.map((l) => (typeof l === 'string' ? l : 'FACTS')), [`BEGIN ${OWNER}`, 'FACTS', `ROW ${OWNER}/${BEAT}/MASTER`, 'COMMIT', 'UNWRAP']);
+  assert.deepEqual(w.log[1].facts, { ownerId: OWNER, beatId: BEAT, viewerId: VIEWER, doorTokenHash: sha(TOKEN) });
+  assert.equal(JSON.stringify(w.log).includes(TOKEN), false, 'only the hash of the token reaches the store');
+  const cacheKey = `${OWNER}:${KEY_ID}:3`;
+  assert.deepEqual(dto, media.toAccessDto(accessRow(), { rawKey: RAW, cacheKey }));
+  assert.equal(dto.encryption.key, RAW_B64);
+  assert.equal(dto.cacheKey, cacheKey);
+  assert.ok(!('epoch' in dto) && !('revisionLibrary' in dto));
+  assert.equal(w.shared.metrics.accesses, 1);
+});
+
+test('every deny or absence is the same 404, never unwraps, and the owner never comes through here (D4)', async () => {
+  const past = NOW - HOUR; const future = NOW + HOUR;
+  const cases = [
+    ['private beat without doors', {}, {}],
+    ['no beat', { facts: { beat: null, doors: [] } }, {}],
+    ['link without its token', { facts: { beat: beat(), doors: [door()] } }, {}],
+    ['link with a wrong token', { facts: { beat: beat(), doors: [door()] } }, { doorToken: 'w'.repeat(43) }],
+    ['link that does not cover the beat', { facts: { beat: beat(), doors: [door({ coversBeat: false })] } }, { doorToken: TOKEN }],
+    ['revoked link', { facts: { beat: beat(), doors: [door({ state: 'REVOKED' })] } }, { doorToken: TOKEN }],
+    ['expired link', { facts: { beat: beat(), doors: [door({ expiresAt: new Date(past) })] } }, { doorToken: TOKEN }],
+    ['link not open yet', { facts: { beat: beat(), doors: [door({ startsAt: new Date(future) })] } }, { doorToken: TOKEN }],
+    ['restricted cowork, viewer not a member', { facts: { beat: beat(), doors: [door({ kind: 'COWORK', mode: 'RESTRICTED', members: ['u-else'] })] } }, {}],
+    ['trashed beat with an open door', { facts: { beat: beat({ state: 'TRASH' }), doors: [door()] } }, { doorToken: TOKEN }],
+    ['no file in the slot', { facts: { beat: beat(), doors: [door()] }, rows: {} }, { doorToken: TOKEN }],
+    ['file not servable (S3 says ACCESS_DENIED)', { facts: { beat: beat(), doors: [door()] }, rows: { MASTER: accessRow({ problem: { code: 'ACCESS_DENIED', reason: 'PURGE_PENDING', detail: {} } }) } }, { doorToken: TOKEN }],
+    ['owner library not provisioned', { readError: new CatalogAuthorityError('LIBRARY_NOT_PROVISIONED', 404, 'x') }, {}],
+    ['owner library needs a reset', { readError: new CatalogAuthorityError('LIBRARY_RESET_REQUIRED', 409, 'x') }, {}],
+    ['owner quarantined', { readError: new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'x') }, {}],
+  ];
+  for (const [label, setup, over] of cases) await hidden(world(setup), over, label);
+  const own = world({ facts: { beat: beat(), doors: [door()] } });
+  await hidden(own, { viewerId: OWNER, doorToken: TOKEN }, 'the owner as viewer');
+  assert.deepEqual(own.log, [], 'the owner is turned away before any read');
+});
+
+test('download follows the slot: the beat flag or a kind that overrides it (COWORK), never a LISTEN door', async () => {
+  const link = (over) => door({ rights: 'LISTEN_DOWNLOAD', ...over });
+  await hidden(world({ facts: { beat: beat(), doors: [door()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN door asks for a download slot');
+  await hidden(world({ facts: { beat: beat({ downloadable: true }), doors: [door()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN door, downloadable beat');
+  await hidden(world({ facts: { beat: beat(), doors: [link()] } }), { slotKey: 'FILES:0', doorToken: TOKEN }, 'LISTEN_DOWNLOAD link, beat not downloadable');
+  const flag = world({ facts: { beat: beat({ downloadable: true }), doors: [link()] } });
+  assert.equal((await flag.ask({ slotKey: 'FILES:0', doorToken: TOKEN })).slotKey, 'FILES:0');
+  const cowork = { beat: beat(), doors: [door({ kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', members: [VIEWER] })] };
+  assert.equal((await world({ facts: cowork }).ask({ slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK skips the beat flag');
+  await hidden(world({ facts: cowork }), { slotKey: 'FILES:0', viewerId: 'u-else' }, 'COWORK, not a member');
+  // listening needs no download right
+  assert.equal((await world({ facts: { beat: beat(), doors: [door()] } }).ask({ doorToken: TOKEN })).slotKey, 'MASTER');
+});
+
+test('PROFILE: a public beat opens to anyone, a private one to nobody; PACK needs its token; anonymous never passes a RESTRICTED door', async () => {
+  const profile = door({ doorId: 'door-p', kind: 'PROFILE', coversBeat: undefined, tokenHash: null });
+  assert.equal((await world({ facts: { beat: beat({ profileVisible: true }), doors: [profile] } }).ask({ viewerId: null })).beatId, BEAT);
+  assert.equal((await world({ facts: { beat: beat({ profileVisible: true }), doors: [profile] } }).ask()).beatId, BEAT);
+  await hidden(world({ facts: { beat: beat({ profileVisible: false }), doors: [profile] } }), { viewerId: null }, 'profile door, private beat');
+  const pack = door({ doorId: 'door-k', kind: 'PACK' });
+  assert.equal((await world({ facts: { beat: beat(), doors: [pack] } }).ask({ doorToken: TOKEN })).beatId, BEAT, 'a PRIVATE beat inside an open pack');
+  await hidden(world({ facts: { beat: beat(), doors: [pack] } }), {}, 'pack without its token');
+  await hidden(world({ facts: { beat: beat(), doors: [door({ kind: 'INBOX', mode: 'RESTRICTED', members: [VIEWER] })] } }), { viewerId: null }, 'anonymous on an inbox');
+});
+
+test('input is checked before any read (400); the token length is bounded', async () => {
+  const w = world();
+  const bad = [
+    [{ viewerId: '' }, 'VIEWER_ID'], [{ viewerId: 7 }, 'VIEWER_ID'], [{ ownerId: '' }, 'OWNER_ID'], [{ ownerId: 'x'.repeat(257) }, 'OWNER_ID'],
+    [{ beatId: '' }, 'BEAT_ID'], [{ slotKey: 'WAV' }, 'SLOT_KEY'], [{ slotKey: 'FILES:x' }, 'SLOT_KEY'], [{ slotKey: undefined }, 'SLOT_KEY'],
+    [{ doorToken: 'short' }, 'DOOR_TOKEN'], [{ doorToken: 'x'.repeat(513) }, 'DOOR_TOKEN'], [{ doorToken: 42 }, 'DOOR_TOKEN'],
+  ];
+  for (const [over, reason] of bad) {
+    await assert.rejects(w.ask(over), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, reason);
+  }
+  assert.deepEqual(w.log, []);
+});
+
+test('failures that are not about access pass through; the key is in no error and no log', async () => {
+  const logged = [];
+  const saved = { error: console.error, warn: console.warn, log: console.log, info: console.info };
+  for (const k of Object.keys(saved)) console[k] = (...a) => logged.push(a.map((x) => (x instanceof Error ? `${x.message} ${JSON.stringify(x)}` : JSON.stringify(x))).join(' '));
+  const errors = [];
+  const keep = (e) => { errors.push(e); return true; };
+  try {
+    const open = { facts: { beat: beat(), doors: [door()] } };
+    await assert.rejects(world({ ...open, readError: new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'x', { reason: 'SQL_ERROR' }) }).ask({ doorToken: TOKEN }),
+      (e) => keep(e) && e.code === 'CATALOG_UNAVAILABLE' && e.status === 503, 'unavailable is not hidden as 404');
+    // the visitor already has access: a broken key is an integrity failure, not a 404
+    await assert.rejects(world({ ...open, rows: { MASTER: accessRow({ problem: { code: 'FILE_KEY_MISSING', reason: 'NO_PLAIN_SIZE' } }) } }).ask({ doorToken: TOKEN }),
+      (e) => keep(e) && e.code === 'FILE_KEY_MISSING' && e.status === 500 && e.detail.reason === 'NO_PLAIN_SIZE');
+    // ...but only after the door said yes
+    await hidden(world({ facts: { beat: beat(), doors: [] }, rows: { MASTER: accessRow({ problem: { code: 'FILE_KEY_MISSING', reason: 'NO_KEY' } }) } }), {}, 'missing key behind a closed door');
+    // a server with another keyring cannot unwrap: no key material in the error
+    const elsewhere = world({ ...open, keys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
+    await assert.rejects(elsewhere.ask({ doorToken: TOKEN }), (e) => keep(e) && e.code === 'FILE_KEY_UNAVAILABLE' && e.status === 500);
+    // no keyring at all
+    const noKeys = createSharedMedia({ libraryTx: { read: assert.fail }, doorStore: { loadFacts: assert.fail }, fileKeys: null });
+    await assert.rejects(noKeys.issueSharedAccess({ viewerId: VIEWER, ownerId: OWNER, beatId: BEAT, slotKey: 'MASTER' }), (e) => keep(e) && e.code === 'FILE_KEY_UNAVAILABLE' && e.status === 503);
+    // malformed facts are a server bug: they surface (500 in the router), never as a quiet 404
+    await assert.rejects(world({ facts: { beat: beat(), doors: [door({ ownerId: 'u-someone-else' })] } }).ask({ doorToken: TOKEN }), (e) => keep(e) && e instanceof DoorInputError);
+    // a grant, so the key has existed in this process while logging was spied
+    const dto = await world(open).ask({ doorToken: TOKEN });
+    assert.equal(dto.encryption.key, RAW_B64);
+  } finally { Object.assign(console, saved); }
+  const text = [...logged, ...errors.map((e) => `${e.message} ${JSON.stringify(e)} ${e.stack}`)].join('\n');
+  for (const secret of [RAW_B64, RAW.toString('hex'), WRAPPED.wrappedKey, TOKEN]) assert.equal(text.includes(secret), false, 'no key, wrapped key or token in errors or logs');
+});
+
+test('buildDoors: off unless the flag is exactly true; off builds nothing and touches no pool', () => {
+  const pool = { connect: () => assert.fail('no connection with the flag off'), query: () => assert.fail('no query with the flag off') };
+  const authority = { availability: () => assert.fail('no authority call with the flag off'), requireLibraryForMutation: () => assert.fail() };
+  for (const enabled of [undefined, false, 'true', 1, 'on', null]) assert.equal(buildDoors({ enabled, pool, authority, fileKeys }), null, String(enabled));
+  assert.equal(buildDoors(), null);
+  const on = buildDoors({ enabled: true, pool, authority, fileKeys });
+  assert.ok(Object.isFrozen(on));
+  assert.deepEqual(Object.keys(on.doorStore).sort(), ['addMember', 'createDoor', 'loadFacts', 'revokeDoor', 'revokeMember']);
+  assert.equal(typeof on.sharedMedia.issueSharedAccess, 'function');
+  assert.throws(() => buildDoors({ enabled: true }), /requires pool and authority/);
+});
