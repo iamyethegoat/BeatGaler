@@ -48,11 +48,11 @@ jobs:
         image: postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: beatgaler_ci
+          POSTGRES_DB: bgct_9_ext_1
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d beatgaler_ci"
+          --health-cmd "pg_isready -U postgres -d bgct_9_ext_1"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
@@ -69,7 +69,11 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
-      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/beatgaler_ci
+      # postgres-live runs postgres-cutover, whose account helper only accepts a disposable database with this name
+      # pattern, on this exact address (the contract of scripts/run-cloud-tests.mjs).
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_9_ext_1
+      BEATGALER_TEST_PG_ALLOW: 127.0.0.1:5432
+      BEATGALER_ALLOW_DESTRUCTIVE_PG_TEST: "true"
       RESTORE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5433/beatgaler_restore
       BEATGALER_POSTGRES_ENABLED: "true"
       BEATGALER_POSTGRES_SSL_MODE: disable
@@ -99,7 +103,7 @@ jobs:
           PG_IMAGE='postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109'
           docker run --rm --network host -e PGPASSWORD=postgres "$PG_IMAGE" \
             pg_dump --no-owner --no-privileges --format=plain \
-            -h 127.0.0.1 -p 5432 -U postgres -d beatgaler_ci > /tmp/beatgaler-control-plane.sql
+            -h 127.0.0.1 -p 5432 -U postgres -d bgct_9_ext_1 > /tmp/beatgaler-control-plane.sql
           sha256sum /tmp/beatgaler-control-plane.sql > artifacts/recovery/plaintext-dump.sha256
 
           BACKUP_KEY=$(openssl rand -hex 32)
@@ -267,6 +271,9 @@ jobs:
       - name: Install locked npm graph
         run: npm ci
 
+      - name: Install locked cloud-server graph
+        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+
       - name: Run Windows Web and Cloud checks
         run: |
           npm run test:typecheck
@@ -298,6 +305,9 @@ jobs:
 
       - name: Install locked npm graph
         run: npm ci
+
+      - name: Install locked cloud-server graph
+        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
 
       - name: Run macOS Web and Cloud checks
         run: |
