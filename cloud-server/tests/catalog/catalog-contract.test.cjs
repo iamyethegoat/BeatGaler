@@ -19,31 +19,36 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
   // P-4b añade 0048_catalog_publisher_presets.sql (catálogo, aditiva): presets del Publisher.
   // P-6/P-7 añade 0049_catalog_publish_permits.sql (catálogo, aditiva): permisos de publicación.
   // 0050_session_client_name.sql (identidad, aditiva): nombre del navegador de cada sesión.
-  assert.equal(all.length, 50);
-  assert.deepEqual(all.map((m) => m.version), Array.from({ length: 50 }, (_, i) => String(i + 1).padStart(4, '0')));
-  assert.equal(all.at(-1).name, '0050_session_client_name.sql');
-  assert.equal(all.at(-2).name, '0049_catalog_publish_permits.sql');
-  assert.equal(all.at(-3).name, '0048_catalog_publisher_presets.sql');
-  assert.equal(all.at(-4).name, '0047_account_authority.sql');
-  assert.equal(all.at(-5).name, '0046_vault_creations.sql');
-  assert.equal(all.at(-6).name, '0045_account_installations.sql');
-  assert.equal(all.at(-7).name, '0044_identity_command_id.sql');
-  assert.equal(all.at(-8).name, '0043_account_tombstones.sql');
-  assert.equal(all.at(-9).name, '0042_catalog_reused_bots.sql');
-  assert.equal(all.at(-10).name, '0041_catalog_prefix_packs.sql');
-  assert.equal(all.at(-11).name, '0040_catalog_autovacuum.sql');
-  assert.equal(all.at(-12).name, '0039_catalog_search_gram_counts.sql');
-  assert.equal(all.at(-13).name, '0038_catalog_search_indexes.sql');
-  assert.equal(all.at(-14).name, '0037_catalog_search_text.sql');
-  assert.equal(all.at(-15).name, '0036_catalog_beat_tags_label_stats.sql');
-  assert.equal(all.at(-16).name, '0035_catalog_restore.sql');
-  assert.equal(all.at(-17).name, '0034_catalog_native_cli.sql');
-  assert.equal(all.at(-18).name, '0033_catalog_purge.sql');
-  assert.equal(all.at(-19).name, '0032_catalog_playback.sql');
-  assert.equal(all.at(-20).name, '0031_catalog_transfer_capabilities.sql');
-  assert.equal(all.at(-21).name, '0030_catalog_transfer_operations.sql');
-  assert.equal(all.at(-22).name, '0029_catalog_commands.sql');
-  assert.equal(all.at(-23).name, '0028_catalog_queries.sql');
+  // Ola 2 (additive, inert until switched on): drawers, BGE1 file keys, drawer storage and access doors.
+  assert.equal(all.length, 54);
+  assert.deepEqual(all.map((m) => m.version), Array.from({ length: 54 }, (_, i) => String(i + 1).padStart(4, '0')));
+  assert.equal(all.at(-1).name, '0054_access_doors.sql');
+  assert.equal(all.at(-2).name, '0053_drawer_storage.sql');
+  assert.equal(all.at(-3).name, '0052_catalog_file_keys.sql');
+  assert.equal(all.at(-4).name, '0051_transport_drawers.sql');
+  assert.equal(all.at(-5).name, '0050_session_client_name.sql');
+  assert.equal(all.at(-6).name, '0049_catalog_publish_permits.sql');
+  assert.equal(all.at(-7).name, '0048_catalog_publisher_presets.sql');
+  assert.equal(all.at(-8).name, '0047_account_authority.sql');
+  assert.equal(all.at(-9).name, '0046_vault_creations.sql');
+  assert.equal(all.at(-10).name, '0045_account_installations.sql');
+  assert.equal(all.at(-11).name, '0044_identity_command_id.sql');
+  assert.equal(all.at(-12).name, '0043_account_tombstones.sql');
+  assert.equal(all.at(-13).name, '0042_catalog_reused_bots.sql');
+  assert.equal(all.at(-14).name, '0041_catalog_prefix_packs.sql');
+  assert.equal(all.at(-15).name, '0040_catalog_autovacuum.sql');
+  assert.equal(all.at(-16).name, '0039_catalog_search_gram_counts.sql');
+  assert.equal(all.at(-17).name, '0038_catalog_search_indexes.sql');
+  assert.equal(all.at(-18).name, '0037_catalog_search_text.sql');
+  assert.equal(all.at(-19).name, '0036_catalog_beat_tags_label_stats.sql');
+  assert.equal(all.at(-20).name, '0035_catalog_restore.sql');
+  assert.equal(all.at(-21).name, '0034_catalog_native_cli.sql');
+  assert.equal(all.at(-22).name, '0033_catalog_purge.sql');
+  assert.equal(all.at(-23).name, '0032_catalog_playback.sql');
+  assert.equal(all.at(-24).name, '0031_catalog_transfer_capabilities.sql');
+  assert.equal(all.at(-25).name, '0030_catalog_transfer_operations.sql');
+  assert.equal(all.at(-26).name, '0029_catalog_commands.sql');
+  assert.equal(all.at(-27).name, '0028_catalog_queries.sql');
   mig.assertInitialSchemaContract(all);
 });
 

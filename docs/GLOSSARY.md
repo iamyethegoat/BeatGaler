@@ -35,6 +35,17 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 - **MANAGER** — Bot gestor que obtiene mediante la API de bots los tokens de los bots gestionados del pool (`managerBotApiCall` en `cloud-server/direct-transport-control.js`).
 - **C7.8** — Regla de integridad que persiste la identidad antes de enviar y reconcilia un envío incierto sin reenviarlo a ciegas (`cloud-server/catalog/direct.js`, `src/features/library/catalog/catalogTransfer.ts`).
 
+## Cajones, cifrado y puertas
+
+Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). Salvo `catalogFileCipher.ts` y `doors.js`, los módulos y las tablas citados aún no existen.
+
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
+- **Familia de cajones** — Grupo de cajones con los mismos bots miembros. Un canal admite 50 administradores, así que una familia tiene como mucho MASTER y 49 bots (`transport_drawer_families`, `transport_drawer_members`; `cloud-server/catalog/drawers.js`) «(Ola 2, en construcción)».
+- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct.js`, `src/features/cloud/webTransport.worker.ts`) «(Ola 2, en construcción)».
+- **Clave de archivo** — Clave AES-256 aleatoria de cada versión de archivo, con su `keyId` (UUID), en formato BGE1. Se genera en el navegador y se persiste antes de cualquier envío (C7.8). El Cloud solo la guarda envuelta con su KEK y la entrega con el acceso (`src/features/library/catalog/catalogFileCipher.ts`; `catalog_operation_keys`, `catalog_file_keys`; `cloud-server/catalog/file-keys.js`) «(Ola 2, en construcción)».
+- **Puerta** — Vía por la que alguien que no es el dueño puede escuchar o descargar un beat (PROFILE, LINK, PACK, INBOX, COWORK o PURCHASE). Cada tipo fija su alcance, si es solo restringido y si pide el token del enlace (LINK y PACK). Una sola regla pura decide (`decideAccess` en `cloud-server/catalog/doors.js`; hechos SQL en `cloud-server/catalog/door-store.js`; acceso compartido en `cloud-server/catalog/shared-media.js`) «(Ola 2, en construcción)».
+- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
+
 ## Plano de control y arranque del Cloud
 
 - **Plano de control** — Identidad, sesiones, cuentas, derechos y facturación del Cloud, distinto del catálogo. Desde E6 lo sirve el puerto de cuentas P9-B (`cloud-server/identity-authority.js`, `identity-accounts.js`) con un comando SQL por mutación; `postgres-control-plane-runtime.js` solo conserva utilidades históricas de staging/restauración.

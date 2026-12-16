@@ -144,7 +144,7 @@ test('autoridad del vault con PostgreSQL efímero verificado por el runner', { t
       await a.query('INSERT INTO users (id) VALUES ($1)', [userId]);
       await a.query('INSERT INTO vaults (id, user_id, telegram_chat_id) VALUES ($1, $1, $2)', [userId, chatId]);
       const original = await A.read(userId);
-      assert.deepEqual((await applyMigrations(a)).applied, ['0046', '0047', '0048', '0049', '0050']);
+      assert.deepEqual((await applyMigrations(a)).applied, ['0046', '0047', '0048', '0049', '0050', '0051', '0052', '0053', '0054']);
       assert.deepEqual((await applyMigrations(a)).applied, []);
       assert.deepEqual(await A.read(userId), original);
       assert.equal((await a.query('SELECT 1 FROM vault_creations')).rowCount, 0);
