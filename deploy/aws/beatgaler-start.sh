@@ -4,6 +4,10 @@
 # Operador, con el Cloud parado (si no, se niega) y el usuario del servicio (docs/operations/DEPLOY-AWS.md):
 #   sudo -u ec2-user /usr/local/bin/beatgaler-start close-sessions [--execute]
 # Sin --execute solo cuenta. Usa el mismo entorno que el Cloud y no muestra ningún valor.
+#   sudo -u ec2-user /usr/local/bin/beatgaler-start drawers <comando> [opciones] [--apply --confirm <destino>]
+# CLI de cajones y bots (cloud-server/operator/drawers-cli.js) con el pool, MANAGER y MASTER del Cloud; la URL de PostgreSQL le llega
+# por nombre de variable (nunca en la línea de órdenes). Simulación sin --apply. Con el Cloud en marcha: el cerrojo MASTER los turna.
+#   sudo -u ec2-user /usr/local/bin/beatgaler-start native <comando> [opciones]   (CLI nativa, p. ej. allow-bots; igual de explícita)
 # NO contiene secretos: los lee de archivos del host (root/ec2-user, 0600/0640) y de AWS Secrets Manager.
 #   /etc/beatgaler-direct.env       Telegram API (app de producción) + token MANAGER + flags Direct legacy
 #   /etc/beatgaler-production.env   entorno de producción (rutas runtime, billing, alertas, SES, registro)
@@ -74,11 +78,11 @@ export BEATGALER_CONTROL_PLANE_AUTHORITY="postgres"
 export BEATGALER_POSTGRES_SSL_MODE="require"
 export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 
-# El comando de cierre no usa el catálogo; se lanza fuera de systemd, sin LoadCredential.
-if [ "$ROLE" != close-sessions ]; then
+# El cierre de sesiones y las CLI de operador se lanzan fuera de systemd, sin LoadCredential: no la necesitan.
+case "$ROLE" in close-sessions|drawers|native) ;; *)
   [ -f "${CREDENTIALS_DIRECTORY:-}/catalog-runtime-db.env" ] || { echo "STOP: catalog runtime credential absent" >&2; exit 2; }
-  set -a; source "$CREDENTIALS_DIRECTORY/catalog-runtime-db.env"; set +a
-fi
+  set -a; source "$CREDENTIALS_DIRECTORY/catalog-runtime-db.env"; set +a ;;
+esac
 
 # Catálogo nativo PostgreSQL (mismos flags funcionales que LOCAL; ver docs/operations/DEPLOY-AWS.md).
 export BEATGALER_CATALOG_NATIVE_ENABLED=true
@@ -99,5 +103,7 @@ case "$ROLE" in
     export BEATGALER_CATALOG_WORKER_POLL_MS=1000
     exec node cloud-server/catalog-worker.js ;;
   close-sessions) exec node cloud-server/scripts/close-all-sessions.cjs "${@:2}" ;;
-  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]" >&2; exit 64 ;;
+  drawers) exec node cloud-server/operator/drawers-cli.js --database-url-env DATABASE_URL "${@:2}" ;;
+  native) exec node cloud-server/scripts/catalog-native.cjs --database-url-env DATABASE_URL "${@:2}" ;;
+  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>" >&2; exit 64 ;;
 esac
