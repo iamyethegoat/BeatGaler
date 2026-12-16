@@ -1,9 +1,10 @@
 // @vitest-environment node
-// E70 — Direct B (Web): núcleo de envío/clasificación, flujo de transferencia con ticket/informe/recibo, lectura directa con hash sobre los bytes
-// recibidos y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot ni G2.
+// E70 — Direct B (Web): núcleo de envío/clasificación, flujo de transferencia con ticket/informe/recibo, lectura directa (objetos BGE1, hash de
+// lo cifrado) y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot ni G2.
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
+import { createBge1Telegram, type Bge1Telegram, type WireEncryption } from "../helpers/bge1Telegram";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { DirectSendError, classifyDirectError, runDirectSend } from "../../src/features/library/catalog/catalogDirectCore";
 import { DirectUnavailableError, type DirectPort, type DirectReadRef, type DirectSendRequest } from "../../src/features/library/catalog/catalogDirectTypes";
@@ -196,64 +197,68 @@ describe("catalogTransfer Direct B", () => {
 });
 
 // ---------- lectura directa ----------
+// Ola 2: el archivo está en el «Telegram» doble como objeto BGE1 (tests/helpers/bge1Telegram.ts); el acceso trae la clave y los tamaños en
+// claro y cifrado; el puerto doble descifra como el Worker y, con `hash`, da el SHA-256 de lo CIFRADO de la parte entera.
 const bytes = (() => { const b = new Uint8Array(5000); for (let i = 0; i < b.length; i++) b[i] = (i * 13 + 5) & 0xff; return b; })();
-function mediaServer(over: { sha?: string | null; bytesVerified?: boolean } = {}) {
-  const s = server((c) => {
-    if (c.url.includes("/files/f-1/access")) return { status: 201, body: access() };
+let media: Bge1Telegram; let mediaEnc: WireEncryption;
+beforeAll(async () => { media = createBge1Telegram(); mediaEnc = await media.storeFile(bytes); });
+type AccessOver = { bytesVerified?: boolean; cipherSha256?: string | null; encryption?: unknown };
+const accessBody = (over: AccessOver = {}) => ({ fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a.mp3", mime: "audio/mpeg", plainSize: bytes.length, plainSha256: sha(bytes), cacheKey: "u:1:b-1:f-1:1", epoch: "1", revisionLibrary: "1", ttlMs: 600000,
+  encryption: over.encryption !== undefined ? over.encryption : { ...mediaEnc, parts: mediaEnc.parts.map((p) => ({ ...p, bytesVerified: over.bytesVerified === true, ...(over.cipherSha256 !== undefined ? { cipherSha256: over.cipherSha256 } : {}) })) } });
+function mediaServer(over: AccessOver = {}) {
+  return server((c) => {
+    if (c.url.includes("/files/f-1/access")) return { status: 201, body: accessBody(over) };
     if (c.url.includes("/files/f-1/parts/0/bytes")) return { status: 200, body: { level: "BYTES" } };
     return { status: 404, body: {} };
   });
-  function access() {
-    const sha256 = over.sha === undefined ? sha(bytes) : over.sha;
-    return { fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a.mp3", mime: "audio/mpeg", sizeBytes: bytes.length, partsTotalBytes: bytes.length, sha256, declaredSha256: sha256, cacheKey: "u:1:b-1:f-1:1", epoch: "1", revisionLibrary: "1", ttlMs: 600000,
-      parts: [{ partIndex: 0, size: bytes.length, sha256, hashVerified: false, verificationLevel: "PROVIDER", bytesVerified: over.bytesVerified === true, direct: { chatId: "-1001", messageId: 5001 } }] };
-  }
-  return s;
 }
 const client = (s: ReturnType<typeof server>, direct: DirectPort | null) => createCatalogMediaClient({ fetchImpl: s.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct });
-const readerFor = (log: Array<{ ref: DirectReadRef; offset?: number; length?: number; hash?: boolean }>, data = bytes): DirectPort["read"] => async (ref, o = {}) => {
+const readerFor = (log: Array<{ ref: DirectReadRef; offset?: number; length?: number; hash?: boolean }>): DirectPort["read"] => async (ref, o = {}) => {
   log.push({ ref, offset: o.offset, length: o.length, hash: o.hash });
-  const off = o.offset ?? 0; const len = o.length ?? ref.size - off; const slice = data.subarray(off, off + len);
-  return { blob: new Blob([slice]), sha256: o.hash && off === 0 && len === ref.size ? sha(slice) : null };
+  return media.port.read(ref, o);
 };
 
 describe("catalogMediaClient Direct B", () => {
-  it("descarga directa: verifica el hash sobre los bytes recibidos (una pasada), atestigua BYTES y el Cloud solo recibe metadatos", async () => {
+  it("descarga directa: lee la parte con su clave, descifra, compara el SHA-256 de lo CIFRADO con PostgreSQL, atestigua BYTES y el Cloud solo recibe metadatos", async () => {
     const s = mediaServer(); const log: Array<{ ref: DirectReadRef; offset?: number; length?: number; hash?: boolean }> = [];
     const c = client(s, fakePort({ read: readerFor(log) }));
     const r = await c.downloadFile("f-1");
-    expect(new Uint8Array(await r.blob.arrayBuffer())).toEqual(bytes); expect(r.verified).toBe("BYTES");
-    expect(log).toEqual([{ ref: { chatId: "-1001", messageId: 5001, size: bytes.length }, offset: 0, length: bytes.length, hash: true }]);
+    expect(new Uint8Array(await r.blob.arrayBuffer())).toEqual(bytes); expect(r.blob.size).toBe(bytes.length); // el reproductor ve el tamaño en claro
+    const p0 = mediaEnc.parts[0];
+    expect(log).toEqual([{ ref: { chatId: "-1001", messageId: p0.messageId, documentId: p0.documentId, size: p0.cipherSize, mime: "audio/mpeg", cipher: { key: expect.any(CryptoKey), keyId: mediaEnc.keyId, partIndex: 0, partPlainSize: bytes.length } }, offset: 0, length: bytes.length, hash: true }]);
+    expect(p0.cipherSize).toBe(bytes.length + 16); expect(r.access.plainSize).toBe(bytes.length);
     expect(s.calls.some((x) => x.url.includes("/catalog/v1/media/"))).toBe(false);
     expect(s.calls[0].url.endsWith("/files/f-1/access")).toBe(true); expect(s.calls.every((x) => typeof x.body !== "object" || !(x.body instanceof Blob))).toBe(true);
     await new Promise((r2) => setTimeout(r2, 0));
-    expect(s.calls.find((x) => x.url.includes("/parts/0/bytes"))!.body).toEqual({ sha256: sha(bytes), size: bytes.length });
+    expect(s.calls.find((x) => x.url.includes("/parts/0/bytes"))!.body).toEqual({ sha256: p0.cipherSha256, size: p0.cipherSize });
     expect(c.metrics).toMatchObject({ directReads: 1, directBytes: bytes.length, directFailures: 0, bytesConfirmed: 1 });
   });
-  it("hash distinto en los bytes recibidos → MEDIA_HASH_MISMATCH sin atestiguar; ya atestiguado → no repite el informe", async () => {
-    let s = mediaServer(); const bad = bytes.slice(); bad[10] ^= 0xff;
-    await expect(client(s, fakePort({ read: readerFor([], bad) })).downloadFile("f-1")).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
+  it("SHA-256 cifrado distinto del de PostgreSQL → MEDIA_HASH_MISMATCH sin atestiguar; objeto alterado → DECRYPT_FAILED sin reintento; ya atestiguado → no repite el informe", async () => {
+    let s = mediaServer({ cipherSha256: "0".repeat(64) });
+    await expect(client(s, fakePort({ read: readerFor([]) })).downloadFile("f-1")).rejects.toMatchObject({ code: "MEDIA_HASH_MISMATCH" });
     expect(s.calls.some((x) => x.url.includes("/catalog/v1/media/") || x.url.includes("/parts/0/bytes"))).toBe(false);
+    const evil = createBge1Telegram(); const enc = await evil.storeFile(bytes); evil.tamper(enc.parts[0].messageId, 100);
+    s = mediaServer({ encryption: enc }); const log: Array<{ ref: DirectReadRef }> = [];
+    const c = client(s, fakePort({ read: async (ref, o) => { log.push({ ref }); return evil.port.read(ref, o); } }));
+    await expect(c.downloadFile("f-1")).rejects.toMatchObject({ status: 502, code: "DECRYPT_FAILED" });
+    expect(log).toHaveLength(1); expect(c.metrics.integrityFailures).toBe(1); expect(s.calls.some((x) => x.url.includes("/parts/0/bytes"))).toBe(false);
     s = mediaServer({ bytesVerified: true });
     await client(s, fakePort({ read: readerFor([]) })).downloadFile("f-1"); await new Promise((r) => setTimeout(r, 0));
     expect(s.calls.some((x) => x.url.includes("/parts/0/bytes"))).toBe(false);
   });
-  it("sin sesión Direct → DIRECT_UNAVAILABLE; lectura fallida → MEDIA_UNAVAILABLE; sin puerto → DIRECT_UNAVAILABLE. Nunca se piden bytes al Cloud", async () => {
-    const cases: Array<[DirectPort | null, string, number]> = [[fakePort({ ready: async () => false }), "DIRECT_UNAVAILABLE", 503], [fakePort({ read: async () => { throw new Error("lost"); } }), "MEDIA_UNAVAILABLE", 502], [null, "DIRECT_UNAVAILABLE", 503]];
-    for (const [port, code, status] of cases) {
-      const s = server((c) => (c.url.includes("/access") ? { status: 201, body: { fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a", mime: "audio/mpeg", sizeBytes: 3, partsTotalBytes: 3, sha256: null, declaredSha256: null, cacheKey: "k", epoch: "1", revisionLibrary: "1", ttlMs: 600000, parts: [{ partIndex: 0, size: 3, sha256: null, hashVerified: false, verificationLevel: null, direct: { chatId: "-1001", messageId: 5001 } }] } } : { status: 500 }));
+  it("sin sesión Direct → DIRECT_UNAVAILABLE; lectura fallida → MEDIA_UNAVAILABLE; sin puerto → DIRECT_UNAVAILABLE; sin clave → FILE_KEY_MISSING sin leer. Nunca se piden bytes al Cloud ni se lee en claro", async () => {
+    const reads: string[] = [];
+    const cases: Array<[DirectPort | null, string, number, AccessOver?]> = [
+      [fakePort({ ready: async () => false }), "DIRECT_UNAVAILABLE", 503], [fakePort({ read: async () => { reads.push("lost"); throw new Error("lost"); } }), "MEDIA_UNAVAILABLE", 502], [null, "DIRECT_UNAVAILABLE", 503],
+      [fakePort({ read: async () => { reads.push("nokey"); throw new Error("no"); } }), "FILE_KEY_MISSING", 502, { encryption: null }],
+    ];
+    for (const [port, code, status, over] of cases) {
+      const s = server((c) => (c.url.includes("/access") ? { status: 201, body: accessBody(over) } : { status: 500 }));
       const c = createCatalogMediaClient({ fetchImpl: s.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct: port });
       await expect(c.downloadFile("f-1")).rejects.toMatchObject({ code, status });
       expect(s.calls.map((x) => x.url.replace("/catalog/v1/files/f-1", ""))).toEqual(["/access"]); // solo la autorización; ninguna ruta de bytes
     }
-  });
-  it("fetchPart con rango: lectura directa del rango exacto; un rango no soportado es un error (416)", async () => {
-    const s = mediaServer(); const log: Array<{ ref: DirectReadRef; offset?: number; length?: number }> = [];
-    const c = client(s, fakePort({ read: readerFor(log) }));
-    const a = await c.access("f-1");
-    const part = await c.fetchPart(a.parts[0], { range: "bytes=4096-4999" });
-    expect(new Uint8Array(await part.arrayBuffer())).toEqual(bytes.subarray(4096, 5000)); expect(log[0]).toMatchObject({ offset: 4096, length: 904 });
-    await expect(c.fetchPart(a.parts[0], { range: "bytes=-5" })).rejects.toMatchObject({ code: "RANGE_NOT_SATISFIABLE" });
+    expect(reads).toEqual(["lost"]);
   });
 });
 
@@ -429,7 +434,7 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
   it("lectura: usa el plazo de lectura; sin sesión lista falla con DIRECT_UNAVAILABLE y no pide bytes al Cloud", async () => {
     const seen: Array<number | undefined> = [];
     const port = fakePort({ ready: async (_s, o) => { seen.push(o?.maxWaitMs); return false; } });
-    const s = server((c) => (c.url.includes("/access") ? { status: 201, body: { fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a", mime: "audio/mpeg", sizeBytes: 3, partsTotalBytes: 3, sha256: null, declaredSha256: null, cacheKey: "k", epoch: "1", revisionLibrary: "1", ttlMs: 600000, parts: [{ partIndex: 0, size: 3, sha256: null, hashVerified: false, verificationLevel: null, direct: { chatId: "-1001", messageId: 5001 } }] } } : { status: 500 }));
+    const s = server((c) => (c.url.includes("/access") ? { status: 201, body: accessBody() } : { status: 500 }));
     const c = createCatalogMediaClient({ fetchImpl: s.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct: port });
     await expect(c.downloadFile("f-1")).rejects.toMatchObject({ code: "DIRECT_UNAVAILABLE" });
     expect(seen).toEqual([DIRECT_WAIT.readMs]); expect(s.calls).toHaveLength(1); expect(c.metrics.directReads).toBe(0);

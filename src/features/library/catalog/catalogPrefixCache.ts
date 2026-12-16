@@ -1,15 +1,19 @@
-// E71 — Caché local de prefijos de audio (primeros 128 KiB de cada MP3), Documento Maestro §7.3.
-// Clave = (cuenta, SHA-256 del archivo COMPLETO): direccionada por contenido, una versión nueva de un MP3 tiene otro hash y por tanto otra entrada;
-// es imposible mezclar versiones o cuentas. Cada entrada guarda además el SHA-256 de sus propios bytes y el tamaño del archivo; el reproductor
-// vuelve a verificar el archivo entero mientras suena (SHA progresivo) y una discrepancia borra la entrada.
+// E71/Ola 2 — Caché local de prefijos de audio (los 2 primeros trozos BGE1 de cada MP3, 131.040 bytes), Documento Maestro §7.3.
+// Guarda datos YA DESCIFRADOS (regla del propietario): el prefijo es la primera lectura del streaming, así que un acierto ahorra exactamente
+// esa lectura y la siguiente empieza en un límite de trozo. Una entrada de otro tamaño (las de 128 KiB de antes) no se valida y se descarta.
+// Clave = (cuenta, SHA-256 del archivo COMPLETO EN CLARO): direccionada por contenido, una versión nueva de un MP3 tiene otro hash y por tanto
+// otra entrada; es imposible mezclar versiones o cuentas. Cada entrada guarda además el SHA-256 de sus propios bytes y el tamaño en claro del
+// archivo; el reproductor vuelve a verificar el archivo entero mientras suena (SHA progresivo) y una discrepancia borra la entrada.
 // Memoria y disco acotados: LRU por bytes (límite configurable); en memoria solo un índice pequeño, los bytes viven en IndexedDB.
-// El índice se construye solo con las CLAVES (sin leer los 128 KiB de cada entrada): las entradas de visitas anteriores cuentan como
+// El índice se construye solo con las CLAVES (sin leer los bytes de cada entrada): las entradas de visitas anteriores cuentan como
 // PREFIX_BYTES (el tamaño de casi todas) y como las menos usadas (más antiguas que cualquiera usada en esta visita).
 // Fallos de IndexedDB (privado, cuota, bloqueo) = caché vacía: nunca bloquean la reproducción.
 import { CATALOG_IDB_TIMEOUTS, IdbTimeoutError, createIdbConnection, evictLeastRecentlyUsed, resolveIdbFactory, safe } from "./catalogIdb";
+import { PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
 import { Sha256 } from "./catalogSha256";
 
-export const PREFIX_BYTES = 128 * 1024;
+/** Bytes en claro de un prefijo: 2 trozos BGE1 (131.040). Igual que `PREFIX_BYTES` del servidor (prefix-packs.js). */
+export const PREFIX_BYTES = 2 * PLAIN_CHUNK_BYTES;
 export const PREFIX_CACHE_DEFAULTS = Object.freeze({ maxBytes: 256 * 1024 * 1024, timeouts: CATALOG_IDB_TIMEOUTS.prefix, dbName: "beatgaler-catalog-prefix", store: "prefixes" });
 
 export interface PrefixEntry { account: string; fileSha256: string; fileSize: number; prefixSha256: string; bytes: Uint8Array; storedAt: number; lastUsed: number; source: "upload" | "pack" | "stream" }
@@ -17,7 +21,7 @@ export interface PrefixCacheMetrics { hits: number; misses: number; puts: number
 export interface PrefixCache {
   get(account: string, fileSha256: string): Promise<PrefixEntry | null>;
   has(account: string, fileSha256: string): Promise<boolean>;
-  /** Guarda un prefijo ya validado (o lo valida si no trae prefixSha256). Devuelve false si se rechaza. */
+  /** Guarda un prefijo en claro de exactamente min(PREFIX_BYTES, fileSize) bytes; con `prefixSha256`, solo si coincide. Devuelve false si se rechaza. */
   put(input: { account: string; fileSha256: string; fileSize: number; bytes: Uint8Array; prefixSha256?: string | null; source: PrefixEntry["source"] }): Promise<boolean>;
   /** Desde los bytes ORIGINALES del archivo (subida/reemplazo): sin red. */
   putFromBlob(input: { account: string; fileSha256: string; blob: Blob }): Promise<boolean>;
@@ -32,7 +36,9 @@ export interface PrefixCache {
 
 const keyOf = (account: string, fileSha256: string) => `${account}|${fileSha256}`;
 const SHA_RE = /^[0-9a-f]{64}$/;
-// 128 KiB: ~1 ms en JavaScript, síncrono (sin saltos de bucle de eventos); se comprueba al guardar y al leer (nunca suena un prefijo dañado).
+/** Longitud exacta del prefijo de un archivo de `fileSize` bytes en claro. */
+const prefixLengthOf = (fileSize: number) => Math.min(PREFIX_BYTES, fileSize);
+// 131.040 bytes: ~1 ms en JavaScript, síncrono (sin saltos de bucle de eventos); se comprueba al guardar y al leer (nunca suena un prefijo dañado).
 const hashOf = (b: Uint8Array) => new Sha256().update(b).digestHex();
 const entryOfKey = (key: string) => { const cut = key.lastIndexOf("|"); return { key, size: PREFIX_BYTES, lastUsed: 0, account: key.slice(0, cut), fileSha256: key.slice(cut + 1) }; };
 
@@ -109,7 +115,7 @@ export function createPrefixCache(options: { maxBytes?: number; backend?: "memor
     if (!account || !SHA_RE.test(fileSha256)) return null;
     const k = keyOf(account, fileSha256);
     const v = await safe(() => backend.get(k), null);
-    if (!v || v.account !== account || v.fileSha256 !== fileSha256 || hashOf(v.bytes) !== v.prefixSha256) { if (v) await drop(account, fileSha256); metrics.misses++; return null; }
+    if (!v || v.account !== account || v.fileSha256 !== fileSha256 || v.bytes.byteLength !== prefixLengthOf(v.fileSize) || hashOf(v.bytes) !== v.prefixSha256) { if (v) await drop(account, fileSha256); metrics.misses++; return null; }
     metrics.hits++;
     // Un acierto no espera el índice: el último uso se anota cuando el índice esté (carga compartida, con su propio plazo).
     const used = now(); void loadIndex().then((idx) => { const e = idx.get(k); if (e) e.lastUsed = used; });
@@ -117,10 +123,9 @@ export function createPrefixCache(options: { maxBytes?: number; backend?: "memor
   }
   async function put(input: { account: string; fileSha256: string; fileSize: number; bytes: Uint8Array; prefixSha256?: string | null; source: PrefixEntry["source"] }): Promise<boolean> {
     const { account, fileSha256, fileSize, source } = input;
-    const bytes = input.bytes.byteLength > PREFIX_BYTES ? input.bytes.slice(0, PREFIX_BYTES) : input.bytes.slice();
-    const expectLen = Math.min(PREFIX_BYTES, fileSize);
+    const bytes = input.bytes.slice(); // copia propia: quien llama puede reutilizar su búfer
     const own = hashOf(bytes);
-    if (!account || !SHA_RE.test(fileSha256) || !Number.isSafeInteger(fileSize) || fileSize <= 0 || bytes.byteLength !== expectLen || (input.prefixSha256 && input.prefixSha256 !== own)) { metrics.rejected++; return false; }
+    if (!account || !SHA_RE.test(fileSha256) || !Number.isSafeInteger(fileSize) || fileSize <= 0 || bytes.byteLength !== prefixLengthOf(fileSize) || (input.prefixSha256 && input.prefixSha256 !== own)) { metrics.rejected++; return false; }
     const k = keyOf(account, fileSha256);
     const entry: PrefixEntry = { account, fileSha256, fileSize, prefixSha256: own, bytes, storedAt: now(), lastUsed: now(), source };
     const idx = await loadIndex();

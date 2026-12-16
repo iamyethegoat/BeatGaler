@@ -1,9 +1,15 @@
-// T14 — Cliente de medios por referencia SQL (NATIVO r2.1 §8.6; TAREAS §T14.1–3; MATRIZ-V V06-B/D).
-//  - `access(fileId)`: POST /files/:id/access → concesiones opacas por parte (nunca chat/message/token de bot). Caché de concesiones por
+// T14/Ola 2 — Cliente de medios por referencia SQL (NATIVO r2.1 §8.6; TAREAS §T14.1–3; MATRIZ-V V06-B/D).
+//  - `access(fileId)`: POST /files/:id/access → la clave BGE1 del archivo y, por parte, tamaños en claro y cifrado, hash de lo cifrado y la
+//    referencia del objeto (cajón, mensaje y documento que fija PostgreSQL; nunca token de bot). La clave se importa UNA vez como CryptoKey no
+//    exportable y la cadena se descarta; sin clave no hay acceso (nunca una lectura en claro). Caché de accesos por
 //    `cacheKey = (user, epoch, beat, fileId, revision)`: se invalida por versión/época, no solo por id de beat.
+//  - Todo lo que ve el reproductor y guardan las cachés (prefijos, audios recientes, portadas) son datos YA DESCIFRADOS y su tamaño es el tamaño
+//    en claro (regla del propietario). Descifra el Worker de transporte; un objeto que no es el del catálogo (MEDIA_MISMATCH) o que no pasa BGE1
+//    (DECRYPT_FAILED) es un error definitivo: no se repite en silencio.
 //  - Media manager con refcount por consumidor (grid/player/editor): la URL de objeto solo se revoca cuando el refcount llega a 0; la
 //    evicción de una tarjeta o de un DTO NUNCA revoca (el dueño del recurso es el consumidor, no la ventana).
-//  - Descargas: todas las partes en orden, tamaño total y hash verificados cuando existen (sin comportamiento de "primera parte").
+//  - Descargas: todas las partes en orden; tamaño en claro verificado y, con la parte leída entera, hash de lo cifrado comparado con el de
+//    PostgreSQL y atestiguado (BYTES). Rangos (streaming): el desplazamiento global se reparte por la suma de los tamaños en claro de las partes.
 //  - Artwork perezoso: ≤4 descargas concurrentes, LRU por bytes (objetivo 32 MiB), nunca bloquea la Gallery. E79: la portada vigente se busca
 //    primero en memoria y en la caché persistente (IndexedDB) por (cuenta, época, archivo, revisión) — sin petición al Cloud ni a Telegram —.
 //    En la cola de descargas pasan antes las tarjetas montadas más recientemente (las que se ven tras un desplazamiento) y se descarta, con
@@ -14,20 +20,49 @@
 //    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (sin Telegram ni arriendos).
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
-import { sha256Digest } from "./catalogDigest";
 import { notePlay } from "../../perf/perfMonitor";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort, type DirectReadPriority, type DirectReadRef, type DirectReadResult } from "./catalogDirectTypes";
-import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
+import { BGE1_SCHEME, cipherSizeOf, importFileKeyText } from "./catalogFileCipher";
+import { PREFIX_BYTES, type PrefixCache, type PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
 import { createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
 import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
 import { abortError, trimOldest } from "../../../lib/async";
 
-export interface MediaPartGrant { partIndex: number; size: number; sha256: string | null; hashVerified: boolean; verificationLevel: "PROVIDER" | "BYTES" | null; /** El hash de los bytes recibidos de Telegram ya fue atestiguado. */ bytesVerified?: boolean; /** E77: referencia directa (chat y mensaje); el navegador lee los bytes de Telegram, el Cloud no los sirve. */ direct?: { chatId: string; messageId: number } }
-export interface MediaAccess { fileId: string; beatId: string; role: string; slotKey: string; revision: string; filename: string | null; mime: string | null; sizeBytes: number; partsTotalBytes: number; sha256: string | null; declaredSha256: string | null; cacheKey: string; epoch: string; parts: MediaPartGrant[]; ttlMs: number }
+/** Parte de un archivo (§2.4): un mensaje de Telegram del slot. El navegador lee sus bytes de Telegram; el Cloud no los sirve. */
+export interface MediaPart {
+  partIndex: number; plainSize: number; cipherSize: number; /** SHA-256 de los bytes CIFRADOS guardados. */ cipherSha256: string | null;
+  /** Documento y tamaño cifrado que fija PostgreSQL: si el mensaje no coincide, MEDIA_MISMATCH. */ documentId: string | null; chatId: string; messageId: number;
+  /** El hash de los bytes recibidos de Telegram ya fue atestiguado. */ bytesVerified: boolean;
+}
+/** Cifrado de un objeto (§2.4/§2.5). En el cable la clave es base64url; en memoria, la CryptoKey no exportable. */
+export interface MediaEncryption<K = CryptoKey> { scheme: typeof BGE1_SCHEME; keyId: string; key: K; parts: MediaPart[] }
+/** Acceso del dueño a un archivo (§2.4), con la clave ya importada. Tamaños y hash del archivo, en claro. */
+export interface MediaAccess {
+  fileId: string; beatId: string; role: string; slotKey: string; revision: string; filename: string | null; mime: string | null;
+  plainSize: number; plainSha256: string | null; cacheKey: string; epoch?: string; revisionLibrary?: string; ttlMs: number; encryption: MediaEncryption;
+}
+type MediaAccessWire = Omit<MediaAccess, "encryption"> & { encryption: MediaEncryption<string> | null };
+/** Respuesta sin clave, con otro esquema o con tamaños incoherentes: nunca se lee nada en claro. */
+const keyMissing = (reason: string) => new CatalogApiError(502, "FILE_KEY_MISSING", "Couldn't read the file from Galer Cloud. Try again later.", { reason });
+
+/** Importa la clave de un objeto cifrado y valida sus partes (en orden, sin huecos, tamaño cifrado = cipherSizeOf(claro)). */
+async function importMediaEncryption(wire: MediaEncryption<string> | null | undefined): Promise<MediaEncryption> {
+  if (!wire || wire.scheme !== BGE1_SCHEME || typeof wire.key !== "string") throw keyMissing("NO_KEY");
+  const parts = [...(wire.parts ?? [])].sort((a, b) => a.partIndex - b.partIndex);
+  if (!parts.length || parts.some((p, i) => p.partIndex !== i || !Number.isSafeInteger(p.plainSize) || p.plainSize <= 0 || p.cipherSize !== cipherSizeOf(p.plainSize))) throw keyMissing("PARTS");
+  return { scheme: BGE1_SCHEME, keyId: wire.keyId, key: await importFileKeyText(wire.key).catch(() => { throw keyMissing("KEY"); }), parts };
+}
+/** Referencia de lectura de una parte: objeto fijado por PostgreSQL (documento y tamaño cifrado) y su clave. */
+const readRefOf = (enc: MediaEncryption, part: MediaPart, documentId: string, mime: string | null): DirectReadRef => ({
+  chatId: part.chatId, messageId: part.messageId, documentId, size: part.cipherSize, mime,
+  cipher: { key: enc.key, keyId: enc.keyId, partIndex: part.partIndex, partPlainSize: part.plainSize },
+});
+/** Manifiesto MAIN tal como llega del Cloud (§2.5): el documento MAIN es un objeto BGE1 con su propia clave. */
+type MainManifestWire = Omit<MainManifest, "main"> & { main: { packId: string; version: string; plainSize: number; encryption: MediaEncryption<string> } | null };
 export interface MediaLease { url: string; cacheKey: string; bytes: number; release(): void }
-export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque ya no las esperaba nadie. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
+export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque ya no las esperaba nadie. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; /** Lecturas con un objeto que no es el del catálogo o que no pasa BGE1 (definitivas). */ integrityFailures: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
 
 export interface CatalogMediaClientOptions {
   fetchImpl?: typeof fetch;
@@ -45,7 +80,7 @@ export interface CatalogMediaClientOptions {
   revokeObjectURL?: (url: string) => void;
   /** Direct B: lectura navegador ← Telegram. E77: única vía de lectura de bytes; sin él (o sin sesión) las lecturas fallan con DIRECT_UNAVAILABLE. */
   direct?: DirectPort | null;
-  /** E71: caché local de prefijos (clave = cuenta + SHA-256 del archivo completo). */
+  /** E71: caché local de prefijos en claro (clave = cuenta + SHA-256 del archivo completo en claro). */
   prefixCache?: PrefixCache | null;
   /** E79: caché persistente de portadas originales. */
   artworkCache?: ArtworkCache | null;
@@ -82,7 +117,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   const revokeURL = options.revokeObjectURL ?? ((u: string) => URL.revokeObjectURL(u));
 
   const artworkQueue: Array<{ job: ArtworkJob; start: () => void; drop: (error: Error) => void }> = [];
-  const metrics: MediaClientMetrics = { accesses: 0, leasesActive: 0, urlsAlive: 0, urlsRevoked: 0, artworkBytes: 0, artworkEntries: 0, artworkEvictions: 0, artworkStored: 0, artworkDownloads: 0, artworkRunning: 0, get artworkQueued() { return artworkQueue.length; }, artworkDropped: 0, denied: 0, hashMismatches: 0, directReads: 0, directBytes: 0, directFailures: 0, bytesConfirmed: 0, streams: 0, prefixHits: 0, prefixMisses: 0, recentHits: 0 };
+  const metrics: MediaClientMetrics = { accesses: 0, leasesActive: 0, urlsAlive: 0, urlsRevoked: 0, artworkBytes: 0, artworkEntries: 0, artworkEvictions: 0, artworkStored: 0, artworkDownloads: 0, artworkRunning: 0, get artworkQueued() { return artworkQueue.length; }, artworkDropped: 0, denied: 0, hashMismatches: 0, integrityFailures: 0, directReads: 0, directBytes: 0, directFailures: 0, bytesConfirmed: 0, streams: 0, prefixHits: 0, prefixMisses: 0, recentHits: 0 };
   const prefixCache = options.prefixCache ?? null;
   const recentBudget = options.recentBudgetBytes ?? 48 * 1024 * 1024;
   let account = options.accountId();
@@ -114,92 +149,76 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return { status: response.status, json: (await response.json()) as T };
   }
 
-  /** Autorización y referencias de un archivo (una petición por archivo mientras no caduque; invalidada por versión/época en el servidor). */
+  /** Autorización, clave y referencias de un archivo (una petición por archivo mientras no caduque; invalidada por versión/época en el servidor). */
   async function access(fileId: string, { signal, force = false }: { signal?: AbortSignal; force?: boolean } = {}): Promise<MediaAccess> {
     assertAccount();
     const hit = accessCache.get(fileId);
     if (!force && hit && hit.expiresAt - skew > now()) return hit.access;
     if (force) accessLoading.delete(fileId);
-    const load = () => {
+    const load = async () => {
       metrics.accesses++;
-      return request<MediaAccess>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal }).then((r) => {
-        const a = r.json!;
-        accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
-        return a;
-      });
+      const wire = (await request<MediaAccessWire>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/access`, { signal })).json!;
+      // La clave se importa una sola vez (CryptoKey no exportable) y la cadena base64url se descarta con la respuesta.
+      const a: MediaAccess = { ...wire, encryption: await importMediaEncryption(wire.encryption) };
+      if (a.plainSize !== a.encryption.parts.reduce((n, p) => n + p.plainSize, 0)) throw keyMissing("PLAIN_SIZE");
+      accessCache.set(fileId, { access: a, expiresAt: now() + a.ttlMs });
+      return a;
     };
     // Play/Next llega mientras la precarga pide la misma concesión: una sola petición. Una con señal propia aprovecha la que ya esté en
     // curso, pero la suya no se comparte (su cancelación no afectaría a otros).
     return signal ? accessLoading.get(fileId)?.promise ?? load() : shareInFlight(accessLoading, fileId, () => ({ promise: load() })).promise;
   }
-  /** `bytes=a-b` → desplazamiento y longitud (un solo rango). */
-  function parseByteRange(range: string | null | undefined, size: number): { offset: number; length: number } {
-    if (range == null) return { offset: 0, length: size };
-    const m = /^bytes=(\d+)-(\d*)$/.exec(range.trim());
-    const start = m ? Number(m[1]) : NaN; const end = m ? (m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1)) : NaN;
-    if (!Number.isSafeInteger(start) || !(start <= end)) throw new CatalogApiError(416, "RANGE_NOT_SATISFIABLE", "byte range is not supported", { range });
-    return { offset: start, length: end - start + 1 };
-  }
   const unavailable = (reason: string) => new CatalogApiError(503, "DIRECT_UNAVAILABLE", DIRECT_UNAVAILABLE_MESSAGE, { reason });
+  /** Fallo de lectura: el objeto no es el del catálogo o no pasa BGE1 → definitivo (nunca se repite en silencio); lo demás, reintentable. */
+  function readFailure(error: unknown, part: MediaPart): CatalogApiError {
+    const code = String((error as { code?: unknown } | null)?.code ?? "");
+    if (code !== "MEDIA_MISMATCH" && code !== "DECRYPT_FAILED") return new CatalogApiError(502, "MEDIA_UNAVAILABLE", "Couldn't read the file from Galer Cloud. Try again.", { reason: "DIRECT_READ_FAILED" });
+    metrics.integrityFailures++;
+    return new CatalogApiError(502, code, "This file in Galer Cloud failed its integrity check, so it wasn't used.", { partIndex: part.partIndex });
+  }
   /**
-   * E77 — ÚNICA vía de lectura de bytes: navegador ← Telegram (Direct B). Sin sesión directa en el plazo, o si la lectura falla, se devuelve un
-   * error claro; el Cloud nunca sirve bytes. El SHA-256 se calcula sobre los bytes recibidos durante esta misma lectura.
+   * E77/Ola 2 — ÚNICA vía de lectura de bytes: navegador ← Telegram (Direct B). Rango EN CLARO de una parte; el Worker lee trozos BGE1 enteros,
+   * comprueba que el mensaje es el documento y el tamaño cifrado que fija PostgreSQL, descifra y, con `wantHash` y la parte entera, da el SHA-256
+   * de los bytes CIFRADOS recibidos. Sin sesión directa en el plazo, o si la lectura falla, se devuelve un error claro; el Cloud nunca sirve bytes.
    */
-  async function readDirect(part: MediaPartGrant, offset: number, length: number, wantHash: boolean, signal?: AbortSignal, priority: DirectReadPriority = "background"): Promise<DirectReadResult> {
+  async function readDirect(a: MediaAccess, part: MediaPart, offset: number, length: number, wantHash: boolean, signal?: AbortSignal, priority: DirectReadPriority = "background"): Promise<DirectReadResult> {
     if (!direct) throw unavailable("NO_DIRECT");
-    if (!part.direct) throw unavailable("NO_REFERENCE");
+    if (!part.documentId) throw unavailable("NO_REFERENCE");
     if (!(await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.readMs }))) throw unavailable("SESSION_NOT_READY");
     try {
-      const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size } as DirectReadRef /* Ola 2: W4 añade documentId y cipher */, { offset, length, hash: wantHash, signal, priority });
+      const out = await direct.read(readRefOf(a.encryption, part, part.documentId, a.mime), { offset, length, hash: wantHash, signal, priority });
       metrics.directReads++; metrics.directBytes += out.bytes?.byteLength ?? out.blob.size; // `blob` puede ser perezoso: no se crea solo para medir
       return out;
     } catch (error) {
       if (signal?.aborted) throw error;
       metrics.directFailures++;
-      throw new CatalogApiError(502, "MEDIA_UNAVAILABLE", "Couldn't read the file from Galer Cloud. Try again.", { reason: "DIRECT_READ_FAILED" });
+      throw readFailure(error, part);
     }
   }
-  /** Bytes de una parte (opcionalmente un rango). */
-  async function fetchPart(part: MediaPartGrant, { range = null, signal }: { range?: string | null; signal?: AbortSignal } = {}): Promise<Blob> {
-    assertAccount();
-    const r = parseByteRange(range, part.size);
-    return (await readDirect(part, r.offset, r.length, false, signal)).blob;
-  }
-  /** E70 (D4): atestigua en PostgreSQL que los bytes recibidos de Telegram tienen el hash declarado (no bloquea la descarga). */
-  function confirmBytes(fileId: string, part: MediaPartGrant, sha256: string): void {
-    if (part.bytesVerified) return;
-    void request<unknown>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/parts/${part.partIndex}/bytes`, { body: { sha256, size: part.size } })
+  /** E70 (D4): atestigua en PostgreSQL que los bytes CIFRADOS recibidos de Telegram tienen el hash declarado (no bloquea la descarga). */
+  function confirmBytes(fileId: string, part: MediaPart): void {
+    if (part.bytesVerified || !part.cipherSha256) return;
+    void request<unknown>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/parts/${part.partIndex}/bytes`, { body: { sha256: part.cipherSha256, size: part.cipherSize } })
       .then(() => { metrics.bytesConfirmed++; part.bytesVerified = true; }).catch(() => { /* informativo: no afecta a la descarga */ });
   }
-  /** Archivo completo: todas las partes en orden; verifica tamaño total y hash (archivo o por parte) cuando existe. */
-  async function downloadFile(fileId: string, { signal, priority }: { signal?: AbortSignal; priority?: DirectReadPriority } = {}): Promise<{ blob: Blob; access: MediaAccess; verified: "BYTES" | "SIZE" }> {
+  /**
+   * Archivo completo en claro: todas las partes en orden. Cada parte se lee entera y el Worker calcula, en la misma pasada, el SHA-256 de los
+   * bytes CIFRADOS que llegan: si no es el de PostgreSQL, MEDIA_HASH_MISMATCH; si lo es, se atestigua (BYTES). Sin ese resumen (Worker reiniciado
+   * entre bloques) la integridad la da BGE1: cada trozo está autenticado con su posición y el tamaño de la parte.
+   */
+  async function downloadFile(fileId: string, { signal, priority }: { signal?: AbortSignal; priority?: DirectReadPriority } = {}): Promise<{ blob: Blob; access: MediaAccess }> {
     const a = await access(fileId, { signal });
-    const parts = [...a.parts].sort((x, y) => x.partIndex - y.partIndex);
-    const blobs: Blob[] = []; let partHashes = true;
-    let singleHash: string | null = null; // hash de la única parte, ya calculado: el del archivo no se vuelve a recorrer
-    for (const p of parts) {
-      // El hash se calcula SOBRE LOS BYTES QUE LLEGAN de Telegram (una sola pasada, en el transporte) y se atestigua en PostgreSQL. Si el
-      // puerto no lo da, se calcula aquí con WebCrypto (nativo, sin bloquear la página) y no se atestigua.
-      const d = await readDirect(p, 0, p.size, true, signal, priority);
-      const b = d.blob;
-      if (b.size !== p.size) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", `part ${p.partIndex} returned ${b.size} bytes, expected ${p.size}`, { partIndex: p.partIndex, expected: p.size, received: b.size });
-      if (p.sha256) {
-        const h = d.sha256 ?? await sha256Digest(d.bytes ?? b);
-        if (h !== p.sha256) { metrics.hashMismatches++; throw new CatalogApiError(502, "MEDIA_HASH_MISMATCH", `part ${p.partIndex} hash differs`, { partIndex: p.partIndex }); }
-        if (d.sha256) confirmBytes(fileId, p, h);
-        if (parts.length === 1) singleHash = h;
-      } else partHashes = false;
-      blobs.push(b);
+    const blobs: Blob[] = [];
+    for (const p of a.encryption.parts) {
+      const d = await readDirect(a, p, 0, p.plainSize, true, signal, priority);
+      if (d.blob.size !== p.plainSize) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", `part ${p.partIndex} returned ${d.blob.size} bytes, expected ${p.plainSize}`, { partIndex: p.partIndex, expected: p.plainSize, received: d.blob.size });
+      if (d.sha256 && p.cipherSha256) {
+        if (d.sha256 !== p.cipherSha256) { metrics.hashMismatches++; throw new CatalogApiError(502, "MEDIA_HASH_MISMATCH", `part ${p.partIndex} hash differs`, { partIndex: p.partIndex }); }
+        confirmBytes(fileId, p);
+      }
+      blobs.push(d.blob);
     }
-    const blob = new Blob(blobs, { type: a.mime ?? "application/octet-stream" });
-    if (blob.size !== a.partsTotalBytes) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", "assembled size differs from the declared total", { expected: a.partsTotalBytes, received: blob.size });
-    let verified: "BYTES" | "SIZE" = partHashes ? "BYTES" : "SIZE";
-    if (a.sha256) {
-      const h = singleHash ?? await sha256Digest(blob);
-      if (h !== a.sha256) { metrics.hashMismatches++; throw new CatalogApiError(502, "MEDIA_HASH_MISMATCH", "file hash differs from the verified hash", {}); }
-      verified = "BYTES";
-    }
-    return { blob, access: a, verified };
+    return { blob: new Blob(blobs, { type: a.mime ?? "application/octet-stream" }), access: a };
   }
 
   // ---- media manager: URL de objeto con refcount por consumidor; liberación solo con refcount 0 ----
@@ -219,12 +238,21 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return { url: e.url, cacheKey: e.cacheKey, bytes: e.bytes, release() { if (released) return; released = true; metrics.leasesActive--; const n = (e.refs.get(consumer) ?? 1) - 1; if (n <= 0) e.refs.delete(consumer); else e.refs.set(consumer, n); maybeRevoke(e.cacheKey); } };
   }
   // ---- E71: streaming MSE + caché de prefijos ----
-  // Rango [offset, offset+length) del archivo, leído de Telegram por Direct B.
-  async function readFileRange(a: MediaAccess, offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-    const out = await readDirect(a.parts[0], offset, length, false, signal, "audio"); // lo que va a sonar: carriles reservados
-    return out.bytes ?? new Uint8Array(await out.blob.arrayBuffer());
+  // Rango [offset, offset+length) del archivo EN CLARO, leído de Telegram por Direct B. El desplazamiento global se reparte por la suma de los
+  // tamaños en claro de las partes (lo habitual es una sola parte: sus bytes llegan sin copiar).
+  async function readPlainRange(a: MediaAccess, offset: number, length: number, signal: AbortSignal | undefined, priority: DirectReadPriority): Promise<Uint8Array> {
+    const pieces: Uint8Array[] = []; let base = 0;
+    for (const p of a.encryption.parts) {
+      const from = Math.max(offset, base); const to = Math.min(offset + length, base + p.plainSize);
+      if (from < to) { const out = await readDirect(a, p, from - base, to - from, false, signal, priority); pieces.push(out.bytes ?? new Uint8Array(await out.blob.arrayBuffer())); }
+      base += p.plainSize;
+    }
+    if (pieces.length === 1) return pieces[0];
+    const all = new Uint8Array(pieces.reduce((n, b) => n + b.byteLength, 0)); let at = 0;
+    for (const b of pieces) { all.set(b, at); at += b.byteLength; }
+    return all;
   }
-  // Últimos audios completos y verificados de la sesión (Anterior / repetir sin red), acotados por bytes.
+  // Últimos audios completos y verificados de la sesión (Anterior / repetir sin red), acotados por bytes. Datos en claro.
   const recent = new Map<string, { blob: Blob; at: number }>(); let recentBytes = 0;
   const rememberRecent = (key: string, blob: Blob) => {
     if (blob.size > recentBudget) return;
@@ -233,9 +261,10 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     while (recentBytes > recentBudget && recent.size > 1) { const [k, v] = recent.entries().next().value as [string, { blob: Blob }]; recent.delete(k); recentBytes -= v.blob.size; }
   };
   /**
-   * Fuente de audio para la Playbar: si el navegador admite MSE `audio/mpeg` y el archivo es un MP3 de una parte, devuelve una URL inmediata y
-   * alimenta el SourceBuffer en segundo plano (prefijo local primero, luego el resto por rangos). Si no, la descarga completa de siempre.
-   * La liberación del arriendo cancela la alimentación: una respuesta antigua nunca llega al audio nuevo (cada fuente tiene su propio MediaSource).
+   * Fuente de audio para la Playbar: si el navegador admite MSE `audio/mpeg` y el archivo es un MP3, devuelve una URL inmediata y alimenta el
+   * SourceBuffer en segundo plano (prefijo local primero, luego el resto por rangos de trozos enteros). Si no, la descarga completa de siempre.
+   * Lo que ve el reproductor es el archivo en claro (tamaño y hash en claro). La liberación del arriendo cancela la alimentación: una respuesta
+   * antigua nunca llega al audio nuevo (cada fuente tiene su propio MediaSource).
    */
   async function acquireStream(fileId: string, consumer: string, { signal }: { signal?: AbortSignal } = {}): Promise<MediaLease & { stream?: Promise<FeedResult> }> {
     const note = notePlay(); // latencia de la reproducción para el informe de rendimiento
@@ -245,27 +274,28 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     const isMp3 = /^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "");
     const kept = recent.get(a.cacheKey);
     if (kept) { note.set({ mode: "recent" }); recent.delete(a.cacheKey); recent.set(a.cacheKey, kept); metrics.recentHits++; const url = createURL(kept.blob); let done = false; return { url, cacheKey: a.cacheKey, bytes: kept.blob.size, release() { if (done) return; done = true; revokeURL(url); } }; }
-    if (!isMp3 || a.parts.length !== 1 || !(options.mseSupported ?? mseSupportsMp3)()) { note.set({ mode: "full" }); return acquire(fileId, consumer, { signal }); }
-    const sha = a.declaredSha256 ?? a.sha256 ?? null;
-    const prefix = sha ? await takePrefix(sha, a.sizeBytes) : null; // solo el del hash y tamaño que confirma la concesión
+    if (!isMp3 || !(options.mseSupported ?? mseSupportsMp3)()) { note.set({ mode: "full" }); return acquire(fileId, consumer, { signal }); }
+    const sha = a.plainSha256; const size = a.plainSize;
+    const prefix = sha ? await takePrefix(sha, size) : null; // solo el del hash y tamaño que confirma la concesión
     note.set({ mode: "stream", prefix: prefix ? "hit" : sha ? "miss" : "none" });
     let firstAppendMs: number | undefined;
     const sink = (options.createSink ?? createMseSink)();
     const controller = new AbortController(); const stop = () => controller.abort(); signal?.addEventListener("abort", stop, { once: true });
     metrics.streams++; if (prefix) metrics.prefixHits++; else metrics.prefixMisses++;
     const stream = feedStream({
-      size: a.sizeBytes, fileSha256: sha, prefix, sink, signal: controller.signal, read: (off, len, sg) => readFileRange(a, off, len, sg), durationOf: createMp3DurationProbe(a.sizeBytes),
+      size, fileSha256: sha, prefix, sink, signal: controller.signal, read: (off, len, sg) => readPlainRange(a, off, len, sg, "audio"), durationOf: createMp3DurationProbe(size), // lo que va a sonar: carriles reservados
       onProgress: () => { if (firstAppendMs === undefined) note.set({ firstAppendMs: firstAppendMs = note.elapsed() }); },
-      onPrefix: (head) => { if (sha && prefixCache) void prefixCache.put({ account, fileSha256: sha, fileSize: a.sizeBytes, bytes: head, source: "stream" }).catch(() => {}); },
-      onIntegrity: (ok) => { if (!ok) { metrics.hashMismatches++; if (sha && prefixCache) void prefixCache.drop(account, sha).catch(() => {}); } else if (sha) confirmBytes(fileId, a.parts[0], sha); },
+      onPrefix: (head) => { if (sha && prefixCache) void prefixCache.put({ account, fileSha256: sha, fileSize: size, bytes: head, source: "stream" }).catch(() => {}); },
+      // Lecturas por rangos: no hay resumen de lo cifrado que atestiguar (BGE1 ya autenticó cada trozo); el hash en claro protege el prefijo local.
+      onIntegrity: (ok) => { if (!ok) { metrics.hashMismatches++; if (sha && prefixCache) void prefixCache.drop(account, sha).catch(() => {}); } },
       // Archivo completo y verificado → memoria reciente (Anterior/repetir sin red), si cabe.
-      onFile: a.sizeBytes <= recentBudget ? (bytes) => rememberRecent(a.cacheKey, new Blob([bytes as BlobPart], { type: a.mime ?? "audio/mpeg" })) : undefined,
+      onFile: size <= recentBudget ? (bytes) => rememberRecent(a.cacheKey, new Blob([bytes as BlobPart], { type: a.mime ?? "audio/mpeg" })) : undefined,
     });
     stream.catch(() => {}); // el llamador puede no esperar la alimentación: su fallo ya llega al audio por el sumidero
     let released = false;
-    return { url: sink.url, cacheKey: a.cacheKey, bytes: a.sizeBytes, stream, release() { if (released) return; released = true; stop(); signal?.removeEventListener("abort", stop); sink.close(); } };
+    return { url: sink.url, cacheKey: a.cacheKey, bytes: size, stream, release() { if (released) return; released = true; stop(); signal?.removeEventListener("abort", stop); sink.close(); } };
   }
-  // Prefijos locales ya leídos (o en lectura) para la canción que viene: hash del archivo → entrada de la caché. Pocas y pequeñas (128 KiB).
+  // Prefijos locales ya leídos (o en lectura) para la canción que viene: hash del archivo → entrada de la caché. Pocas y pequeñas (2 trozos).
   const warm = new Map<string, Promise<PrefixEntry | null>>();
   function warmPrefix(sha: string): void {
     if (!prefixCache || warm.has(sha)) return;
@@ -280,19 +310,27 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     const hit = p ? await p : null;
     return hit && hit.fileSize === size ? hit.bytes : null;
   }
-  /** Precarga de la siguiente canción (Next sin esperas): concesión y prefijo local en memoria. Sin lecturas de Telegram ni arriendos. */
+  /** Precarga de la siguiente canción (Next sin esperas): concesión (con su clave ya importada) y prefijo local en memoria. Sin Telegram. */
   async function prefetch(fileId: string): Promise<void> {
     const hinted = knownSha.get(fileId); if (hinted) warmPrefix(hinted);
     const a = await access(fileId);
-    const sha = a.declaredSha256 ?? a.sha256 ?? null;
-    if (sha && !recent.has(a.cacheKey)) warmPrefix(sha);
+    if (a.plainSha256 && !recent.has(a.cacheKey)) warmPrefix(a.plainSha256);
   }
-  // E75 — MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación). Los bytes van navegador ↔ Telegram.
+  // E75/Ola 2 — MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación) y la lectura del prefijo de un pendiente.
+  // Los bytes van navegador ↔ Telegram. La clave del MAIN llega con el manifiesto y se importa aquí, como la de un archivo.
   const mainPack: MainPackApi = {
     manifest: async (signal) => {
-      const m = (await request<MainManifest>("GET", "/catalog/v1/prefix-packs/manifest", { signal })).json!;
-      for (const e of [...m.entries, ...m.pending]) knownSha.set(e.fileId, e.fileSha256);
-      return m;
+      const wire = (await request<MainManifestWire>("GET", "/catalog/v1/prefix-packs/manifest", { signal })).json!;
+      for (const e of [...wire.entries, ...wire.pending]) knownSha.set(e.fileId, e.fileSha256);
+      if (!wire.main) return { ...wire, main: null };
+      const { packId, version, plainSize, encryption } = wire.main;
+      const enc = await importMediaEncryption(encryption);
+      const part = enc.parts[0];
+      return { ...wire, main: { packId, version, plainSize, ref: part.documentId ? readRefOf(enc, part, part.documentId, "application/octet-stream") : null } };
+    },
+    prefix: async (fileId, signal) => {
+      const a = await access(fileId, { signal });
+      return { fileSha256: a.plainSha256, fileSize: a.plainSize, bytes: await readPlainRange(a, 0, Math.min(PREFIX_BYTES, a.plainSize), signal, "background") };
     },
     begin: async (body, signal) => (await request<MainTicket>("POST", "/catalog/v1/prefix-packs/main", { body, signal })).json!,
     publish: async (packId, receipt, signal) => (await request<{ packId: string; version: string }>("POST", `/catalog/v1/prefix-packs/main/${encodeURIComponent(packId)}/publish`, { body: { receipt }, signal })).json!,
@@ -384,6 +422,6 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     account = options.accountId();
   }
 
-  return Object.freeze({ access, fetchPart, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
+  return Object.freeze({ access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
 }
 export type CatalogMediaClient = ReturnType<typeof createCatalogMediaClient>;
