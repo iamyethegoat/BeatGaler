@@ -89,7 +89,7 @@ async function withAccountsPostgres(exercise, { characterizeMultipleClouds = fal
       DIRECT_DIAGNOSTICS_DIR: path.join(stateDir, 'diag'),
       AWS_CONFIG_FILE: path.join(stateDir, 'no-aws-config'), AWS_SHARED_CREDENTIALS_FILE: path.join(stateDir, 'no-aws-credentials'),
       AWS_EC2_METADATA_DISABLED: 'true',
-      BEATGALER_VAULT_CREATION: 'open', BEATGALER_OAUTH_PUBLIC_BASE: oauthBase, ...extraEnv,
+      BEATGALER_OAUTH_PUBLIC_BASE: oauthBase, ...extraEnv,
     });
     const preloads = ['catalog-net-guard.cjs', 'no-dotenv.cjs', 'pg-port-guard.cjs'];
     if (catalogWorker) Object.assign(env, {

@@ -180,7 +180,7 @@ test('OAuth nuevo reserva entre procesos: ni un login ni otro OAuth ni un alta c
     const winner = await startOAuth(a, 'reserve-winner', 'reserve-installation');
     const rival = await startOAuth(b, 'reserve-rival', 'reserve-installation');
     const signup = await startSignup(b, 'reserve-signup', 'reserve-installation');
-    const paused = barriers.hold('telegram:');
+    const paused = barriers.hold('vault:');
     const callback = winner.callback();
     await paused.reach(callback);
     await noneBorrowed(a);
@@ -208,14 +208,14 @@ test('OAuth nuevo reserva entre procesos: ni un login ni otro OAuth ni un alta c
   });
 });
 
-test('un alta en Telegram conserva su reserva frente a OAuth y login de otro proceso; al terminar es la dueña', { timeout: 120_000 }, async () => {
+test('un alta detenida tras crear su bóveda conserva su reserva frente a OAuth y login de otro proceso; al terminar es la dueña', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const account = await seedAccount(pool, 'activation-login', 210);
     const a = await cloud('activation-a');
     const b = await cloud('activation-b');
     const signup = await startSignup(a, 'activation-signup', 'activation-installation');
     const oauth = await startOAuth(b, 'activation-oauth', 'activation-installation');
-    const paused = barriers.hold(`telegram:${signup.userId}`);
+    const paused = barriers.hold(`vault:${signup.userId}`);
     const verifying = signup.verify();
     await paused.reach(verifying);
     assert.deepEqual(await row(pool, 'activation-installation'), { user_id: null, reserved_by: await signup.reservationToken(pool), live: true });
@@ -231,7 +231,7 @@ test('un alta en Telegram conserva su reserva frente a OAuth y login de otro pro
   });
 });
 
-test('defecto 3: cerrar HTTP durante Telegram no libera la reserva ni permite vincular sin ella', { timeout: 120_000 }, async () => {
+test('defecto 3: cerrar HTTP tras crear la bóveda no libera la reserva ni permite vincular sin ella', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const account = await seedAccount(pool, 'closed-login', 211);
     const a = await cloud('closed-a');
@@ -239,7 +239,7 @@ test('defecto 3: cerrar HTTP durante Telegram no libera la reserva ni permite vi
 
     // Con la reserva vigente, el flujo termina y el poll entrega su resultado.
     const kept = await startOAuth(a, 'closed-kept', 'closed-kept');
-    let paused = barriers.hold('telegram:');
+    let paused = barriers.hold('vault:');
     await abandon(a, paused, kept.callback);
     await noneBorrowed(a);
     assert.deepEqual(await row(pool, 'closed-kept'), { user_id: null, reserved_by: kept.token, live: true });
@@ -251,9 +251,9 @@ test('defecto 3: cerrar HTTP durante Telegram no libera la reserva ni permite vi
     }, 'el flujo no terminó');
     assert.equal(await owner(pool, 'closed-kept'), delivered.user.id);
 
-    // Telegram tarda más que el plazo y otra cuenta ocupa la instalación: el flujo falla y nunca la sobrescribe.
+    // El flujo se detiene más que el plazo y otra cuenta ocupa la instalación: falla y nunca la sobrescribe.
     const late = await startOAuth(a, 'closed-late', 'closed-late');
-    paused = barriers.hold('telegram:');
+    paused = barriers.hold('vault:');
     await abandon(a, paused, late.callback);
     await pool.query("UPDATE account_installations SET reserved_until = now() - interval '1 second' WHERE installation_id = 'closed-late'");
     const winner = await signIn(b, account, 'closed-late');
@@ -269,7 +269,7 @@ test('defecto 3: cerrar HTTP durante Telegram no libera la reserva ni permite vi
 
     // Incluso sin rival, una reserva vencida ya no autoriza el vínculo (§1.5).
     const expired = await startOAuth(a, 'closed-expired', 'closed-expired');
-    paused = barriers.hold('telegram:');
+    paused = barriers.hold('vault:');
     const callback = expired.callback();
     await paused.reach(callback);
     await pool.query("UPDATE account_installations SET reserved_until = now() - interval '1 second' WHERE installation_id = 'closed-expired'");
@@ -292,14 +292,14 @@ test('defecto 3: cerrar HTTP durante Telegram no libera la reserva ni permite vi
   });
 });
 
-test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, proveedor o grupo', { timeout: 180_000 }, async () => {
+test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, proveedor o bóveda', { timeout: 180_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const rival = await seedAccount(pool, 'renewal-login', 212);
     const linking = await seedAccount(pool, 'renewal-linking', 214);
     await pool.query('INSERT INTO user_email_verifications(user_id,email_hash,verified_at) VALUES($1,$2,now())', [linking.id, sha256(linking.email)]);
     const a = await cloud('renewal-a');
     const b = await cloud('renewal-b');
-    const telegram = barriers.hold('telegram:');
+    const vault = barriers.hold('vault:');
     // Cada espera del proveedor, para una cuenta nueva y para una existente. `prepareX` confirma en cuanto llega el perfil.
     for (const [provider, step] of [['google', 'provider'], ['x', 'provider'], ['x', 'x-profile']]) {
       for (const existing of [false, true]) {
@@ -319,8 +319,8 @@ test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, 
         assert.equal(await row(pool, id), null, 'sin reserva durante el intercambio de perfil');
         const token = await signIn(b, rival, id);
         paused.release();
-        const outcome = await Promise.race([callback.then(({ status }) => status), telegram.arrived]);
-        assert.equal(outcome, 400, `${id}: sin reserva no se llega a Telegram`);
+        const outcome = await Promise.race([callback.then(({ status }) => status), vault.arrived]);
+        assert.equal(outcome, 400, `${id}: sin reserva no se crea la bóveda`);
         assert.deepEqual(await traces(pool, id), before, `${id}: no crea ni cambia nada`);
         assert.equal(await owner(pool, id), rival.id);
         json(await b.call('POST', '/events/ticket', { token }));
@@ -329,11 +329,11 @@ test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, 
     }
     const { rows: [{ username }] } = await pool.query('SELECT username FROM users WHERE id = $1', [linking.id]);
     assert.equal(username, 'renewallinking#0001', 'la cuenta existente no cambió');
-    telegram.release();
+    vault.release();
   });
 });
 
-test('si la reserva se pierde tras preparar X, el núcleo no guarda nada ni contacta con Telegram', { timeout: 120_000 }, async () => {
+test('si la reserva se pierde tras preparar X, el núcleo no guarda nada ni crea la bóveda', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const rival = await seedAccount(pool, 'prepared-login', 216);
     const a = await cloud('prepared-a');
@@ -345,66 +345,65 @@ test('si la reserva se pierde tras preparar X, el núcleo no guarda nada ni cont
     // `prepareX` ya confirmó la identidad (E5). Lo siguiente que confirmaría un proveedor es el núcleo.
     const prepared = await traces(pool, 'prepared-user');
     const saving = barriers.hold('commit:provider');
-    const telegram = barriers.hold('telegram:');
+    const vault = barriers.hold('vault:');
     await expireReservation(pool, 'prepared-installation');
     await signIn(b, rival, 'prepared-installation');
     paused.release();
-    const outcome = await Promise.race([callback.then(({ status }) => status), saving.arrived, telegram.arrived]);
+    const outcome = await Promise.race([callback.then(({ status }) => status), saving.arrived, vault.arrived]);
     assert.equal(outcome, 400, 'el núcleo siguió sin su reserva');
     assert.deepEqual(await traces(pool, 'prepared-user'), prepared);
     assert.equal(await owner(pool, 'prepared-installation'), rival.id);
     saving.release();
-    telegram.release();
+    vault.release();
     assert.equal(json(await flow.poll(), 400).error, 'OAuth sign-in request expired. Start again.');
   });
 });
 
-test('si la reserva se pierde mientras se guarda la cuenta, OAuth no crea el grupo', { timeout: 120_000 }, async () => {
+test('si la reserva se pierde mientras se guarda la cuenta, OAuth no crea la bóveda', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const rival = await seedAccount(pool, 'saving-login', 215);
     const a = await cloud('saving-a');
     const b = await cloud('saving-b');
     const flow = await startOAuth(a, 'saving-user', 'saving-installation');
     const saving = barriers.hold('google-prepared:saving-user');
-    const telegram = barriers.hold('telegram:');
+    const vault = barriers.hold('vault:');
     const callback = flow.callback();
     await saving.reach(callback);
     await expireReservation(pool, 'saving-installation');
     await signIn(b, rival, 'saving-installation');
     saving.release();
-    // Si enviara la creación, quedaría detenido allí: la carrera termina con el nombre de ese paso.
-    const outcome = await Promise.race([callback.then(({ status }) => status), telegram.arrived]);
-    assert.equal(outcome, 400, 'envió la creación sin su reserva');
-    telegram.release();
+    // Si creara la bóveda, quedaría detenido allí: la carrera termina con el nombre de ese paso.
+    const outcome = await Promise.race([callback.then(({ status }) => status), vault.arrived]);
+    assert.equal(outcome, 400, 'creó la bóveda sin su reserva');
+    vault.release();
     assert.equal(json(await flow.poll(), 400).error, 'OAuth sign-in request expired. Start again.');
     assert.deepEqual(await usersWithEmail(pool, flow.email), [], 'la cuenta no se vuelve usable');
     const provisional = `oauth:google:${sha256('saving-user')}`;
     const { rows: [created] } = await pool.query('SELECT id FROM users WHERE provisional_id=$1', [provisional]);
     assert.ok(created);
     assert.equal(await vaults(pool, created.id), 0);
-    assert.equal((await pool.query('SELECT 1 FROM vault_creations WHERE user_id = $1', [created.id])).rowCount, 0, 'ni intento');
     assert.equal(await owner(pool, 'saving-installation'), rival.id);
   });
 });
 
-test('una concesión viva en Telegram conserva instalación e intento frente a un segundo Cloud', { timeout: 120_000 }, async () => {
+test('una concesión viva conserva la instalación y la creación de su bóveda frente a un segundo Cloud', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const [a, b] = [await cloud('lease-a'), await cloud('lease-b')];
     const installation = 'wait-installation';
     const signup = await startSignup(a, 'wait-signup', installation);
-    const paused = barriers.hold(`telegram:${signup.userId}`);
+    const paused = barriers.hold(`create:${signup.userId}`);
     const first = signup.verify();
     await paused.reach(first);
     const token = await signup.reservationToken(pool);
     const snapshot = async () => ({
       signup: await signup.state(pool),
       installation: await row(pool, installation),
-      attempts: (await pool.query('SELECT * FROM vault_creations WHERE user_id=$1', [signup.userId])).rows,
+      vaults: await vaults(pool, signup.userId),
     });
     const before = await snapshot();
     assert.equal(before.signup, 'PROVISIONING');
     assert.deepEqual(before.installation, { user_id: null, reserved_by: token, live: true });
-    assert.equal(before.attempts.length, 1);
+    assert.equal(before.vaults, 0);
     assert.equal(json(await b.call('POST', '/auth/signup/status', { body: signup.credentials })).status, 'PROVISIONING');
     assert.deepEqual(await snapshot(), before);
     await noneBorrowed(a);
@@ -413,7 +412,6 @@ test('una concesión viva en Telegram conserva instalación e intento frente a u
     assert.equal(json(await first).status, 'ACTIVE');
     assert.equal(await owner(pool, installation), signup.userId);
     assert.equal(await vaults(pool, signup.userId), 1);
-    assert.equal(barriers.sentTo({ id: signup.userId }), 1);
   });
 });
 
@@ -422,26 +420,24 @@ test('una concesión vencida no puede crear ni liberar la reserva de la activaci
     const [a, b] = [await cloud('stale-a'), await cloud('stale-b')];
     const installation = 'lock-installation';
     const signup = await startSignup(a, 'lock-signup', installation);
-    const search = barriers.hold(`search:${signup.userId}`);
+    const create = barriers.hold(`create:${signup.userId}`);
     const expired = signup.verify();
-    await search.reach(expired);
+    await create.reach(expired);
     const old = await signup.reservationToken(pool);
     await signup.expireLease(pool);
     const next = b.call('POST', '/auth/signup/status', { body: signup.credentials });
-    await search.reach(next, 2);
+    await create.reach(next, 2);
     const current = await signup.reservationToken(pool);
     assert.notEqual(current, old);
-    search.answerFirst('go');
+    create.answerFirst('go');
     assert.equal(json(await expired, 202).status, 'PROVISIONING');
     assert.deepEqual(await row(pool, installation), { user_id: null, reserved_by: current, live: true });
     assert.equal(await signup.state(pool), 'PROVISIONING');
     assert.equal(await vaults(pool, signup.userId), 0);
-    assert.equal(barriers.sentTo({ id: signup.userId }), 0);
-    search.release();
+    create.release();
     assert.equal(json(await next).status, 'ACTIVE');
     assert.equal(await owner(pool, installation), signup.userId);
     assert.equal(await vaults(pool, signup.userId), 1);
-    assert.equal(barriers.sentTo({ id: signup.userId }), 1);
   });
 });
 
@@ -491,13 +487,13 @@ test('SSE: tras disconnect y el vínculo de otra cuenta, ni el ticket ni el stre
   });
 });
 
-test('tras una caída en Telegram, OAuth espera al vencimiento y la misma alta reanuda con su reserva', { timeout: 180_000 }, async () => {
+test('tras una caída con la bóveda creada, OAuth espera al vencimiento y la misma alta reanuda con su reserva y su bóveda', { timeout: 180_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const account = await seedAccount(pool, 'crash-login', 213);
     const a = await cloud('crash-a');
     const signup = await startSignup(a, 'crash-signup', 'crash-signup');
     const oauth = await startOAuth(a, 'crash-oauth', 'crash-oauth');
-    const paused = barriers.hold('telegram:');
+    const paused = barriers.hold('vault:');
     // La conexión se corta al matar el proceso.
     const pending = [signup.verify(), oauth.callback()].map(request => request.then(response => ({ response }), error => ({ error })));
     await until(async () => (await row(pool, 'crash-signup'))?.live && (await row(pool, 'crash-oauth'))?.live, 'faltan las reservas');
@@ -515,19 +511,13 @@ test('tras una caída en Telegram, OAuth espera al vencimiento y la misma alta r
     // La reserva del alta sigue vigente y no impide reanudar la misma alta.
     assert.deepEqual(await row(pool, 'crash-signup'), { user_id: null, reserved_by: await signup.reservationToken(pool), live: true });
     assert.equal(json(await login(b, account, 'crash-signup'), 403).error, busy);
+    assert.equal(await vaults(pool, signup.userId), 1, 'la bóveda quedó confirmada antes de la caída');
     await signup.expireLease(pool);
-    // El intento confirmado antes de la caída impide crear otro grupo (E4c). El alta queda recuperable, con un código conocido.
-    const pendingVault = await b.call('POST', '/auth/signup/status', { body: signup.credentials });
-    assert.equal(json(pendingVault).status, 'PROVISIONING');
-    assert.equal(await signup.state(pool), 'PROVISIONING');
-    assert.equal(barriers.sentTo({ id: signup.userId }), 1);
-    // Cuando la búsqueda encuentra el grupo, la misma alta termina sin otro envío.
-    barriers.groups.set(signup.userId, '-10011000799999');
-    await signup.expireLease(pool);
+    // La misma alta reanuda y adopta esa bóveda: ni otra ni un chat.
     assert.equal(json(await b.call('POST', '/auth/signup/status', { body: signup.credentials })).status, 'ACTIVE');
     assert.equal(await owner(pool, 'crash-signup'), signup.userId);
-    assert.equal(await vaults(pool, signup.userId), 1);
-    assert.equal(barriers.sentTo({ id: signup.userId }), 1);
+    assert.deepEqual((await pool.query('SELECT telegram_chat_id FROM vaults WHERE user_id = $1', [signup.userId])).rows,
+      [{ telegram_chat_id: null }]);
   });
 });
 
@@ -536,10 +526,10 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
     const bystander = await seedAccount(pool, 'pool-bystander', 220);
     const groups = {};
     for (const [offset, count] of [[0, 10], [20, 12]]) {
-      groups[count] = { kdf: [], telegram: [] };
+      groups[count] = { kdf: [], vault: [] };
       for (let i = 0; i < count; i++) {
         groups[count].kdf.push(await seedAccount(pool, `pool-kdf-${count}-${i}`, 300 + offset + i));
-        groups[count].telegram.push(await seedWithoutVault(pool, `pool-telegram-${count}-${i}`, 400 + offset + i));
+        groups[count].vault.push(await seedWithoutVault(pool, `pool-vault-${count}-${i}`, 400 + offset + i));
       }
     }
     const signups = 3;
@@ -564,9 +554,9 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
     }
 
     for (const count of [10, 12]) {
-      const { kdf, telegram } = groups[count];
+      const { kdf, vault } = groups[count];
       await whilePaused('kdf:usr_pool-kdf-', count, () => kdf.map(account => login(a, account, account.installation)));
-      await whilePaused('telegram:usr_pool-telegram-', count, () => telegram.map(account => login(a, account, account.installation)));
+      await whilePaused('vault:usr_pool-vault-', count, () => vault.map(account => login(a, account, account.installation)));
       const flows = [];
       for (let i = 0; i < count; i++) flows.push(await startOAuth(a, `pool-oauth-${count}-${i}`, `pool-oauth-${count}-${i}`));
       await whilePaused('provider:pool-oauth-', count, () => flows.map(flow => flow.callback()));
@@ -590,11 +580,11 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
     // Las activaciones conservan el cliente de su cerrojo hasta E5. Solo se mide: esto no es un PASS de R1.
     const activations = [];
     for (let i = 0; i < signups; i++) activations.push(await startSignup(a, `pool-signup-${i}`, `pool-signup-${i}`));
-    const paused = barriers.hold('telegram:');
+    const paused = barriers.hold('vault:');
     const verifying = activations.map(signup => signup.verify());
     await paused.reach(verifying, signups);
     const { borrowed } = await a.stats();
-    t.diagnostic(`activaciones detenidas en Telegram: ${signups}; clientes retenidos: ${borrowed} (límite hasta E5, sin PASS)`);
+    t.diagnostic(`activaciones detenidas tras crear la bóveda: ${signups}; clientes retenidos: ${borrowed} (límite hasta E5, sin PASS)`);
     paused.release();
     for (const response of await Promise.all(verifying)) assert.equal(json(response).status, 'ACTIVE');
   });

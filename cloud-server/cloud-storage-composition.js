@@ -1,30 +1,21 @@
 'use strict';
 
-// E5 · P10 (unión 2, U1): the single user-storage lifecycle (MASTER private group per user) over the vaults of the
-// account authority. Moved out of server-core so A (ensureVault) and B (ensureProviderVault) provision through the same
-// instance, and server-core keeps no account state.
+// E5 · P10 (unión 2, U1): the vault of an account over the vaults of the account authority, one instance for A
+// (ensureVault) and B (ensureProviderVault). Ola 2: a vault has no private group (its files go to shared drawers), so
+// creating one is SQL only (identity-vaults.create) and nothing here talks to Telegram or MASTER.
 
-const { createPrivateUserStorageGroup } = require('./master-storage');
-const { createUserStorageLifecycle } = require('./user-storage-lifecycle');
-
-function botApiChatIdFromStored(value) {
-  const text = String(value || '').trim();
-  if (!/^-100\d+$/.test(text)) throw new Error('Invalid Telegram storage chat id.');
-  const numeric = Number(text);
-  if (!Number.isSafeInteger(numeric)) throw new Error('Telegram storage chat id is outside JavaScript safe integer range.');
-  return numeric;
-}
-
-function createCloudStorage({ vaults, env = {}, logger = console } = {}) {
-  return createUserStorageLifecycle({
-    validateStoredChatId: botApiChatIdFromStored,
-    createPrivateUserStorageGroup: input => createPrivateUserStorageGroup(input),
-    // Read at call time: tests replace master-storage's readiness on the module.
-    masterStorageReady: () => require('./master-storage').masterStorageReady(),
-    storageGroupLimit: Math.max(1, Math.min(450, Number(env.BEATGALER_MASTER_GROUP_LIMIT || 450))),
-    vaults,
-    logger,
+function createCloudStorage({ vaults } = {}) {
+  for (const name of ['read', 'create']) {
+    if (typeof vaults?.[name] !== 'function') throw new TypeError(`vaults.${name} must be a function.`);
+  }
+  return Object.freeze({
+    // The vault that the authority holds for the user. Only a user without one needs `admission` (E5 §4.3).
+    async ensureAssigned(user, { admission } = {}) {
+      const userId = String(user?.id || '').trim();
+      if (!userId) throw new Error('BeatGaler user id is required for storage provisioning.');
+      return (await vaults.read(userId)) ?? vaults.create({ userId, admission });
+    },
   });
 }
 
-module.exports = { botApiChatIdFromStored, createCloudStorage };
+module.exports = { createCloudStorage };

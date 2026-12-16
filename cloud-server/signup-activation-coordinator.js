@@ -31,7 +31,7 @@ function createSignupActivationCoordinator({ sessions, ensureVault, now = Date.n
     try {
       vault = await ensureVault({ userId, admission });
     } catch (error) {
-      // An uncertain Telegram or COMMIT result stays attached to the attempt for review.
+      // An uncertain COMMIT keeps the concession: a later retry adopts the vault it may have created.
       if (error?.code !== 'VAULT_DEFINITELY_NOT_SENT') return pending;
       const failed = await accounts.failSignup({ signupId, activationId, kind: 'retry', code: 'SIGNUP_ACTIVATION_FAILED' });
       return { status: failed.status, verified: true };

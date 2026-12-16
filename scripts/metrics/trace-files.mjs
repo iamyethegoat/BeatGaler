@@ -29,7 +29,7 @@ const SC = {
     ['cloud-server/identity-account-auth.js', 'async function loginCandidate'],
     ['cloud-server/identity-account-mfa.js', 'async function provePassword'],
     ['cloud-server/password-kdf.js', 'function hashPassword'],
-    ['cloud-server/user-storage-lifecycle.js', 'createUserStorageLifecycle'],
+    ['cloud-server/cloud-storage-composition.js', 'function createCloudStorage'],
     ['cloud-server/access-consumer-handlers.js', 'entryAccountPayload'],
     ['cloud-server/account-projection.js', 'function accountPayload'],
   ],

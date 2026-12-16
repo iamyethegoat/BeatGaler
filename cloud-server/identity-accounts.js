@@ -244,11 +244,9 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
     'email', lower(btrim(u.email)), 'generation', u.auth_generation::text, 'provisionalId', u.provisional_id,
     'deleted', EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id),
     'xSubject', (SELECT p.provider_subject FROM provider_identities p WHERE p.user_id = u.id AND p.provider = 'x'))`;
-  // A vault is ready for a provisional when it is the only claim on its chat and nothing has used the account yet.
+  // A vault is ready for a provisional while nothing has used the account yet (Ola 2: a vault has no chat to share).
   const vaultUse = user => `EXISTS (SELECT 1 FROM vaults vv WHERE vv.user_id = ${user}) AND (
-    EXISTS (SELECT 1 FROM vault_creations c JOIN vaults vv ON vv.user_id = ${user}
-      WHERE c.created_chat_id = vv.telegram_chat_id AND c.user_id <> ${user})
-    OR EXISTS (SELECT 1 FROM catalog_libraries x WHERE x.user_id = ${user})
+    EXISTS (SELECT 1 FROM catalog_libraries x WHERE x.user_id = ${user})
     OR EXISTS (SELECT 1 FROM library_beats x WHERE x.user_id = ${user})
     OR EXISTS (SELECT 1 FROM entitlements x WHERE x.user_id = ${user})
     OR EXISTS (SELECT 1 FROM billing_customers x WHERE x.user_id = ${user})
@@ -442,11 +440,8 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
         (SELECT to_jsonb(x) FROM (SELECT id, provisional_id, email, username, username_source, password_hash, password_salt,
           password_hash_algorithm FROM users WHERE id = $2) x) AS "user",
         EXISTS (SELECT 1 FROM account_tombstones WHERE user_id = $2) AS tombstone,
-        (SELECT jsonb_build_object('user_id', v.user_id, 'telegram_chat_id', v.telegram_chat_id, 'exclusive',
-          NOT EXISTS (SELECT 1 FROM vault_creations c WHERE c.created_chat_id = v.telegram_chat_id AND c.user_id <> v.user_id),
-          'used', ${vaultUse('$2')}) FROM vaults v WHERE v.user_id = $2) AS vault,
-        (SELECT jsonb_build_object('user_id', c.user_id, 'attempt_id', c.attempt_id, 'telegram_chat_id', c.created_chat_id)
-          FROM vault_creations c WHERE c.user_id = $2) AS attempt,
+        (SELECT jsonb_build_object('user_id', v.user_id, 'telegram_chat_id', v.telegram_chat_id, 'used', ${vaultUse('$2')})
+          FROM vaults v WHERE v.user_id = $2) AS vault,
         (SELECT jsonb_build_object('installation_id', i.installation_id, 'user_id', i.user_id, 'token', i.reserved_by)
           FROM account_installations i WHERE i.installation_id = $3) AS installation,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('step', l.step, 'state', l.state, 'attempt_count', l.attempt_count,
@@ -456,8 +451,7 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
         (EXISTS (SELECT 1 FROM auth_sessions WHERE user_id = $2) OR EXISTS (SELECT 1 FROM provider_identities WHERE user_id = $2)
           OR EXISTS (SELECT 1 FROM account_tokens WHERE user_id = $2)) AS "otherEffects"`,
       [signupId, userId, installationId ?? null]);
-      return { ...row, user: row.user ?? null, vault: row.vault ?? null, attempt: row.attempt ?? null,
-        installation: row.installation ?? null };
+      return { ...row, user: row.user ?? null, vault: row.vault ?? null, installation: row.installation ?? null };
     },
     async codeFailures(tx, { scope, email, windowMs }) {
       const row = await one(tx, `SELECT request_count FROM auth_rate_limit_buckets WHERE scope = $1 AND key_hash = $2
@@ -839,7 +833,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
 
   const sessions = {
     resolve: sessionHash => read(async query => (await query(`SELECT s.user_id, s.expires_at, u.username, u.username_source,
-        u.email, s.installation_id, i.linked_at AS installation_linked_at, v.telegram_chat_id AS vault_chat_id,
+        u.email, s.installation_id, i.linked_at AS installation_linked_at, v.id AS vault_id,
         v.title AS vault_title, v.created_at AS vault_created_at ${LIVE_SESSION} AND s.session_key_hash = $1`,
     [sessionHash])).rows[0] ?? null),
     list: userId => read(async query => (await query(`SELECT s.session_key_hash, s.created_at, s.expires_at,
@@ -940,7 +934,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
           u.password_hash IS NOT NULL AS has_password, ${UNIQUE_EMAIL} AS unique_email, ver.email_hash, ver.verified_at,
           EXISTS (SELECT 1 FROM mfa_factors m WHERE m.user_id = u.id AND m.enabled) AS mfa_enabled,
           (SELECT count(*)::int FROM mfa_recovery_codes c WHERE c.user_id = u.id) AS recovery_remaining,
-          v.telegram_chat_id, v.title,
+          v.id AS vault_id, v.title,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('provider', p.provider, 'id', p.provider_subject, 'profile', p.profile,
             'tokenExpiresAt', ${ms('p.token_expires_at')}) ORDER BY p.provider) FROM provider_identities p
             WHERE p.user_id = u.id), '[]'::jsonb) AS providers
@@ -960,7 +954,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
       const verified = Boolean(row.email && row.unique_email && row.email_hash === sha256String(normalizeEmail(row.email)));
       return { user: { id: row.id, username: row.username, usernameSource: row.username_source, email: row.email,
         createdAt: row.created_at, hasPassword: row.has_password, mfaEnabled: row.mfa_enabled, providers },
-      vault: row.telegram_chat_id == null ? null : { telegram_chat_id: row.telegram_chat_id, title: row.title },
+      vault: row.vault_id == null ? null : { id: row.vault_id, title: row.title },
       status: { email_verified: verified, email_verified_at: verified ? new Date(row.verified_at).toISOString() : null,
         mfa_recovery_remaining: row.recovery_remaining } };
     }),

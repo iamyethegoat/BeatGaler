@@ -241,7 +241,7 @@ test('M7.5n-n0 · login, restauración, contraseña, MFA, correo heredado y logo
 
 test('M7.5n-n0 · alta pendiente con el puente, MASTER y correo dobles', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
-    const cloud = await start('signup', { worker, args: ['--chat-base=1000000120'] });
+    const cloud = await start('signup', { worker });
     const email = 'golden-signup@example.test';
     const installationId = 'install_golden_signup';
     const registered = web(await cloud.request('register', {
@@ -281,7 +281,7 @@ test('M7.5n-n0 · alta pendiente con el puente, MASTER y correo dobles', async (
     assert.equal(record.password_salt, null);
     assert.equal(durable.password_hash, await hashPassword(password, durable.password_salt));
     assert.deepEqual((await pool.query('SELECT telegram_chat_id,title FROM vaults WHERE user_id=$1', [id])).rows,
-      [{ telegram_chat_id: '-10011000000121', title: 'Vault [BG:' + id + ']' }]);
+      [{ telegram_chat_id: null, title: null }]);
     assert.equal(await installationOwner(pool, installationId), id);
     assert.deepEqual(await sessionHashes(pool, { id }), [sha256(activated.token)]);
     assert.equal(activated.user.storage_ready, true);
@@ -298,7 +298,7 @@ test('M7.5n-n0 · alta pendiente con el puente, MASTER y correo dobles', async (
 
 test('E2/X125 · el alta Web entrega la sesión solo en la cookie, y esa sesión ya está en PostgreSQL', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
-    const cloud = await start('signup-web', { worker, args: ['--chat-base=1000000520'] });
+    const cloud = await start('signup-web', { worker });
     const email = 'golden-signup-web@example.test';
     const registered = await cloud.request('register', { headers: browser, body: {
       email, username_base: 'goldenweb', password, beatgalerUserId: 'install_golden_signup_web',
@@ -328,7 +328,7 @@ test('E2/X126 · una sesión revocada no vincula Google ni X; solo la sesión in
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-link', 60);
     await markVerifiedEmail(pool, account.id, account.email);
-    const cloud = await start('oauth-link', { worker, args: ['--chat-base=1000000620'] });
+    const cloud = await start('oauth-link', { worker });
     await cloud.send({ xProfile: { code: 'link', profile: { id: 'golden-x-link', username: 'goldenlink', name: 'X Link' } } });
     const before = await userRow(pool, account.id);
     const linked = async () => (await pool.query('SELECT provider,provider_subject FROM provider_identities WHERE user_id=$1', [account.id])).rows;
@@ -389,7 +389,7 @@ test('M7.5n-n0 · OAuth Google/X, adopción, reconciliación de handle y descone
   await withAccountsPostgres(async ({ pool, start }) => {
     const second = await seedAccount(pool, 'golden-x-existing', 52);
     await markVerifiedEmail(pool, second.id, second.email);
-    let a = await start('oauth-a', { worker, args: ['--chat-base=1000000220'] });
+    let a = await start('oauth-a', { worker });
 
     const providers = async id => (await pool.query('SELECT provider,provider_subject,profile,access_token_ciphertext,access_token_nonce,refresh_token_ciphertext,refresh_token_nonce,secret_key_version FROM provider_identities WHERE user_id=$1 ORDER BY provider', [id])).rows;
     const googleEmail = 'google-golden@example.test';
@@ -425,7 +425,7 @@ test('M7.5n-n0 · OAuth Google/X, adopción, reconciliación de handle y descone
     assert.equal(await installationOwner(pool, 'install_golden_google_poll'), null);
 
     await a.stop();
-    const b = await start('oauth-b', { worker, args: ['--chat-base=1000000320'] });
+    const b = await start('oauth-b', { worker });
     const returningGoogle = await startOAuth(b, 'google', 'install_golden_google_b');
     await callback(b, 'google', returningGoogle, 'google');
     const returned = web(await b.request('oauth/poll', { body: { flowId: returningGoogle.flowId, beatgalerUserId: 'install_golden_google_b' }, headers: withFlow(returningGoogle) }), 200);
@@ -434,7 +434,7 @@ test('M7.5n-n0 · OAuth Google/X, adopción, reconciliación de handle y descone
     assert.equal((await sessionHashes(pool, googleUser)).length, 2);
 
     await b.stop();
-    a = await start('oauth-a-resumed', { worker, args: ['--chat-base=1000000420'] });
+    a = await start('oauth-a-resumed', { worker });
     const xFirst = await startOAuth(a, 'x', 'install_golden_x_first');
     await callback(a, 'x', xFirst, 'first');
     const first = (await pool.query("SELECT id, email FROM users WHERE username='goldenhandle'")).rows[0];
@@ -593,7 +593,7 @@ test('a rejected login or MFA commit stays isolated and a committed session surv
 
 test('M7.5n-n0 · syncXIdentity no llega a guardar en postgres; PG decide cuándo vence la sesión y conserva su fila', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
-    const cloud = await start('sync', { worker, args: ['--chat-base=1000000720'] });
+    const cloud = await start('sync', { worker });
     await cloud.send({ xProfile: { code: 'sync', profile: { id: 'golden-x-sync', username: 'goldensync', name: 'X Sync' } } });
     const flow = await startOAuth(cloud, 'x', 'install_golden_sync');
     await callback(cloud, 'x', flow, 'sync');

@@ -2,8 +2,6 @@
 
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
-const fs = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { promisify } = require('node:util');
@@ -42,36 +40,32 @@ async function assertDurable(pool, input, installationId) {
   assert.deepEqual(row, { status: 'ACTIVE', owner: id, sessions: 1, vaults: 1, verified: 1, accounts: 1 });
 }
 
-test('P4: muerte de un proceso después de CreateChannel conserva la concesión y la evidencia; el siguiente adopta el grupo', async () => {
+const vaultRows = async (pool, id) => (await pool.query('SELECT telegram_chat_id FROM vaults WHERE user_id=$1', [id])).rows;
+
+test('P4: si el proceso muere tras crear el vault, la concesión sigue y el siguiente adopta ese vault sin crear otro', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const { accounts } = openAccounts(pool);
     const installationId = 'install_activation_crash';
     const input = await verifiedSignup(accounts, 'activation-crash', installationId);
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'u4b-signup-'));
-    const groupFile = path.join(root, 'telegram-group.json');
     const worker = path.join(__dirname, 'signup-activation-postgres.worker.cjs');
     const run = crash => execute(process.execPath, [
       ...['no-dotenv.cjs', 'catalog-net-guard.cjs', 'pg-port-guard.cjs'].flatMap(file => ['--require', path.join(__dirname, 'helpers', file)]),
-      worker, JSON.stringify({ input, groupFile, crash }),
+      worker, JSON.stringify({ input, crash }),
     ], { timeout: 20_000 });
-    try {
-      await assert.rejects(run(true), { code: 82 });
-      const before = await stateOf(pool, input);
-      assert.equal(before.status, 'PROVISIONING');
-      const id = stableUserId(input.signupId);
-      assert.equal((await pool.query('SELECT 1 FROM vault_creations WHERE user_id=$1', [id])).rowCount, 1);
-      assert.equal((await pool.query('SELECT 1 FROM vaults WHERE user_id=$1', [id])).rowCount, 0);
-      let competingSends = 0;
-      const paused = await activation(pool, { send() { competingSends++; throw new Error('envío duplicado'); } })(input);
-      assert.equal(competingSends, 0);
-      assert.equal(paused.status, 'PROVISIONING');
-      assert.deepEqual(await stateOf(pool, input), before, 'la concesión vigente no cambia tras el reintento');
-      await expireLease(pool, input);
-      assert.deepEqual(JSON.parse((await run(false)).stdout), { status: 'ACTIVE', userId: id, sends: 0 });
-      await assertDurable(pool, input, installationId);
-    } finally {
-      await fs.rm(root, { recursive: true, force: true });
-    }
+    await assert.rejects(run(true), { code: 82 });
+    const before = await stateOf(pool, input);
+    assert.equal(before.status, 'PROVISIONING');
+    const id = stableUserId(input.signupId);
+    assert.deepEqual(await vaultRows(pool, id), [{ telegram_chat_id: null }], 'el vault nace sin chat');
+    let competing = 0;
+    const paused = await activation(pool, { beforeCreate() { competing++; } })(input);
+    assert.equal(competing, 0);
+    assert.equal(paused.status, 'PROVISIONING');
+    assert.deepEqual(await stateOf(pool, input), before, 'la concesión vigente no cambia tras el reintento');
+    await expireLease(pool, input);
+    assert.deepEqual(JSON.parse((await run(false)).stdout), { status: 'ACTIVE', userId: id, creates: 0 });
+    await assertDurable(pool, input, installationId);
+    assert.deepEqual(await vaultRows(pool, id), [{ telegram_chat_id: null }]);
   });
 });
 
@@ -84,15 +78,14 @@ test('P4: otro dueño y una activación concurrente quedan cercados; una sola se
     const input = await verifiedSignup(accounts, 'activation-race', installationId);
     const installations = createIdentityInstallations({ pool });
     const reservation = { installationId, token: 'oauth:rival' };
-    let sends = 0;
+    let creates = 0;
     const entered = Promise.withResolvers();
     const release = Promise.withResolvers();
     const activate = activation(pool, {
-      async send() {
-        sends++;
+      async beforeCreate() {
+        creates++;
         entered.resolve();
         await release.promise;
-        return { botApiChatId: -1009000002 };
       },
     });
     let first;
@@ -101,15 +94,15 @@ test('P4: otro dueño y una activación concurrente quedan cercados; una sola se
       await assert.rejects(activate(input), { code: 'INSTALLATION_CLAIM_BUSY' });
       assert.equal((await stateOf(pool, input)).status, 'VERIFIED');
       assert.equal((await pool.query('SELECT 1 FROM users WHERE id=$1', [stableUserId(input.signupId)])).rowCount, 0);
-      assert.equal(sends, 0);
+      assert.equal(creates, 0);
       assert.equal(await installations.release(reservation), true);
       first = activate(input);
       first.catch(entered.reject);
       await entered.promise;
       assert.equal((await activation(rivalPool, {
-        send() { assert.fail('la activación concurrente no puede enviar'); },
+        beforeCreate() { assert.fail('la activación concurrente no puede crear el vault'); },
       })(input)).status, 'PROVISIONING');
-      assert.equal(sends, 1);
+      assert.equal(creates, 1);
       release.resolve();
       assert.equal((await first).status, 'ACTIVE');
       assert.equal((await activation(rivalPool)(input)).status, 'ACTIVE');
@@ -125,21 +118,20 @@ test('P4: otro dueño y una activación concurrente quedan cercados; una sola se
   });
 });
 
-
-test('P4: recupera después de persistir el vault y después de confirmar ACTIVE sin repetir envío ni sesión', async () => {
+test('P4: recupera después de crear el vault y después de confirmar ACTIVE sin crear otro vault ni otra sesión', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const { accounts } = openAccounts(pool);
-    for (const [index, step] of ['afterAssign', 'afterFinish'].entries()) {
+    for (const [index, step] of ['afterCreate', 'afterFinish'].entries()) {
       const installation = `install_activation_step_${index}`;
       const input = await verifiedSignup(accounts, `activation-step-${index}`, installation);
-      let sends = 0;
+      let creates = 0;
       const failure = new Error(`interrupción en ${step}`);
       let effect = false;
       const activate = activation(pool, {
-        async send() { sends++; return { botApiChatId: -1009000010 - index }; },
+        beforeCreate() { creates++; },
         [step]() { effect = true; throw failure; },
       });
-      if (step === 'afterAssign') {
+      if (step === 'afterCreate') {
         assert.equal((await activate(input)).status, 'PROVISIONING');
         assert.equal((await stateOf(pool, input)).status, 'PROVISIONING');
         const id = stableUserId(input.signupId);
@@ -151,10 +143,10 @@ test('P4: recupera después de persistir el vault y después de confirmar ACTIVE
       }
       assert.equal(effect, true);
       let repeats = 0;
-      const retried = await activation(pool, { send() { repeats++; throw new Error('segundo envío'); } })(input);
+      const retried = await activation(pool, { beforeCreate() { repeats++; } })(input);
       assert.equal(retried.status, 'ACTIVE');
       assert.equal(repeats, 0);
-      assert.equal(sends, 1);
+      assert.equal(creates, 1);
       await assertDurable(pool, input, installation);
     }
   });

@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { after, before, describe, test } = require('node:test');
 const { createHmac, randomBytes, randomUUID } = require('node:crypto');
 const { sha256String } = require('../auth-helpers');
+const { deterministicId } = require('../identity-primitives');
 
 const SESSION_PORT_METHODS = Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link', 'unlink']);
 const ACCOUNT_PORT_METHODS = Object.freeze([
@@ -74,7 +75,7 @@ const covers = (methods, name, body, needs = []) => CASES.push({ methods, name, 
 covers(['issue', 'resolve', 'list', 'loginCandidate', 'profile'], 'a password proof issues a live session with its installation and vault', async f => {
   const { userId, email } = await account(f, 'issuer');
   await f.seed.installation(userId, 'install-issuer');
-  await f.seed.vault(userId, { chatId: -1001234, title: 'Vault issuer' });
+  await f.seed.vault(userId, { title: 'Vault issuer' });
   const actor = await signIn(f.port, email);
   const candidate = await f.port.accounts.loginCandidate(email);
   const token = await f.port.sessions.issue({ userId, proof: actor.proof, installationId: 'install-issuer' });
@@ -82,7 +83,7 @@ covers(['issue', 'resolve', 'list', 'loginCandidate', 'profile'], 'a password pr
   assert.equal(row.user_id, userId);
   assert.equal(row.installation_id, 'install-issuer');
   assert.ok(row.installation_linked_at);
-  assert.equal(String(row.vault_chat_id), '-1001234');
+  assert.equal(row.vault_id, deterministicId('vlt', userId));
   assert.equal(row.vault_title, 'Vault issuer');
   assert.equal((await f.port.sessions.resolve(actor.sessionHash)).installation_id, null);
   const listed = await f.port.sessions.list(userId);
@@ -200,7 +201,7 @@ covers(['changePassword'], 'a rejected command changes nothing', async f => {
 covers(['issueReauth', 'exportAccount', 'notices'], 'export spends one permit of the same session and shows no secret', async f => {
   const { userId, email } = await account(f, 'exporter');
   await f.seed.installation(userId, 'install-exporter');
-  await f.seed.vault(userId, { chatId: -100777, title: 'Vault exporter' });
+  await f.seed.vault(userId, { title: 'Vault exporter' });
   const actor = await signIn(f.port, email);
   const other = await signIn(f.port, email);
   const granted = await permit(f.port, actor);
@@ -209,7 +210,7 @@ covers(['issueReauth', 'exportAccount', 'notices'], 'export spends one permit of
   const receiptId = id('receipt');
   const exported = await f.port.accounts.exportAccount({ actor: granted, receiptId });
   assert.equal(exported.receipt_id, receiptId);
-  // The user's data is exactly the allowed fields: the account id, the installation and the storage chat stay inside.
+  // The user's data is exactly the allowed fields: the account id, the installation and the vault stay inside.
   assert.deepEqual(Object.keys(exported).sort(), ['export', 'exported_at', 'ok', 'receipt_id']);
   assert.deepEqual(Object.keys(exported.export), ['account', 'providers']);
   assert.deepEqual(Object.keys(exported.export.account), ['username', 'email', 'created_at', 'email_verified', 'mfa_enabled']);
@@ -419,15 +420,13 @@ covers(['register', 'signupGate', 'verifySignup', 'resendSignup', 'signupStatus'
   const activationId = randomUUID();
   const claimed = await f.port.accounts.claimSignup({ ...input, activationId });
   assert.equal(claimed.status, 'PROVISIONING');
-  // §4.3: the vault is created under the signup admission (begin + assign) before the signup may finish.
-  const attemptId = randomUUID();
+  // §4.3: the vault is created under the signup admission before the signup may finish. Ola 2: one SQL command, no chat.
   const vaultAdmission = { kind: 'signup', signupId: input.signupId, activationId };
-  assert.equal((await f.vaults.begin({ userId: claimed.userId, attemptId, limit: 1_000,
+  assert.equal((await f.vaults.create({ userId: claimed.userId,
     admission: { ...vaultAdmission, activationId: randomUUID() } }).catch(error => error)).code, 'SIGNUP_CONCESSION_LOST');
-  assert.equal((await f.vaults.begin({ userId: claimed.userId, attemptId, limit: 1_000, admission: vaultAdmission })).status,
-    'create');
-  assert.equal((await f.vaults.assign({ userId: claimed.userId, chatId: `-100${Date.now()}`, title: 'Vault signup',
-    attemptId })).status, 'assigned');
+  assert.equal(await f.vaults.read(claimed.userId), null, 'a refused admission creates nothing');
+  assert.equal((await f.vaults.create({ userId: claimed.userId, admission: vaultAdmission })).id,
+    deterministicId('vlt', claimed.userId));
   const sessionHash = freshHash();
   await f.port.accounts.finishSignup({ signupId: input.signupId, activationId, sessionHash,
     sessionExpiresAt: Date.now() + 3_600_000 });
@@ -585,12 +584,9 @@ covers(['providerCandidate', 'prepareProvider', 'completeProvider', 'confirmProv
   assert.equal(candidate.userId, null);
   const prepared = await f.port.accounts.prepareProvider({ claim: flow.claim, candidate });
   assert.ok(prepared.userId);
-  const attemptId = randomUUID();
   const admission = { kind: 'provider', provisionalId: prepared.provisionalId, installationId: flow.installationId,
     token: `oauth:${flow.flowId}`, authorityEpoch: f.epoch };
-  assert.equal((await f.vaults.begin({ userId: prepared.userId, attemptId, limit: 1_000, admission })).status, 'create');
-  assert.equal((await f.vaults.assign({ userId: prepared.userId, chatId: `-100${Date.now()}`, title: 'Vault oauth',
-    attemptId })).status, 'assigned');
+  assert.equal((await f.vaults.create({ userId: prepared.userId, admission })).id, deterministicId('vlt', prepared.userId));
   const result = await f.port.accounts.completeProvider({ claim: flow.claim, candidate: prepared });
   assert.equal(result.userId, prepared.userId);
   assert.equal(result.generation, String(BigInt(prepared.generation) + 1n), 'the provisional bumps once');

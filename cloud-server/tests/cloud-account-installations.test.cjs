@@ -26,7 +26,7 @@ test('composed login cannot take another account installation or emit a credenti
       const salt = 'abcdef0123456789abcdef0123456789';
       const password = { hash: await hashPassword(account.password, salt), salt, algorithm: PASSWORD_HASH_ALGORITHM };
       otherId = seed.user({ username: 'other', email, password });
-      seed.vault(otherId, { chatId: '-100456', title: 'Otro vault' });
+      seed.vault(otherId, { title: 'Otro vault' });
       seed.installation(otherId, foreignInstallation);
     },
   });

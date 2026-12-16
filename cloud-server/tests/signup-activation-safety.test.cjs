@@ -2,20 +2,13 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { stableUserId, usernameSeed } = require('../signup-activation-coordinator');
-const { storageAccountMarker, storageGroupTitle, storageGroupMatchesAccount } = require('../master-storage');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 
-test('a signup marker identifies only its own account and username seed is stable', () => {
+test('a signup user id and its username seed are stable', () => {
   const first = stableUserId('signup-first');
   assert.equal(first, stableUserId('signup-first'));
   const second = stableUserId('signup-second');
   assert.notEqual(first, second);
-  const tag = storageAccountMarker(first);
-  const title = storageGroupTitle('p'.repeat(150), first);
-  assert.ok(title.endsWith(tag));
-  assert.ok(title.length <= 120);
-  assert.equal(storageGroupMatchesAccount({ title }, first), true);
-  assert.equal(storageGroupMatchesAccount({ title }, second), false);
   assert.ok(Number.isInteger(usernameSeed(first)) && usernameSeed(first) >= 0 && usernameSeed(first) < 10_000);
 });
 

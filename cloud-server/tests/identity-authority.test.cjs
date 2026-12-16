@@ -63,8 +63,9 @@ test('sin pool, época, H4, pimienta o llavero no hay autoridad: el arranque se 
 test('assertCompletePort rechaza el adaptador JSON y cualquier método ausente, nombrándolo', () => {
   const { authority } = compose();
   assert.throws(() => assertCompletePort({ ...authority.port, json: true }), /JSON account authority is retired/);
-  const { vaults: { cancel: _cancel, ...vaults } } = authority.port;
-  assert.throws(() => assertCompletePort({ ...authority.port, vaults }), /vaults\.cancel/);
+  const { vaults: { create: _create, ...vaults } } = authority.port;
+  assert.throws(() => assertCompletePort({ ...authority.port, vaults }), /vaults\.create/);
+  assert.deepEqual(Object.keys(authority.port.vaults).sort(), ['create', 'read'], 'Ola 2: the vaults port only reads and creates');
   const { issue: _issue, ...sessions } = authority.port;
   assert.throws(() => assertCompletePort(sessions), /sessions\.issue/);
   const { accounts: { completeDelivery: _done, ...accounts } } = authority.port;

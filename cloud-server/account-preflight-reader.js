@@ -15,14 +15,13 @@ const SECTIONS = Object.freeze({
   outbox: 'SELECT signup_id, kind, state FROM auth_delivery_outbox',
   emailChanges: 'SELECT state, old_notice_sent_at FROM auth_email_changes',
   vaults: 'SELECT user_id FROM vaults',
-  vaultCreations: 'SELECT user_id FROM vault_creations',
   payments: 'SELECT user_id FROM billing_payments',
 });
 
 // Tables created by migrations that the P7 preflight may run BEFORE: it runs while 0047 is pending, and the database being
 // upgraded can be older than 0043 (production runs 0042). Such a table holds no rows yet, so its section is empty, but only
 // while its migration is not applied: an applied migration whose table is missing still fails closed on the query.
-const INTRODUCED_BY = Object.freeze({ tombstones: ['account_tombstones', '0043'], vaultCreations: ['vault_creations', '0046'] });
+const INTRODUCED_BY = Object.freeze({ tombstones: ['account_tombstones', '0043'] });
 
 async function pendingAndAbsent(client, [table, version]) {
   const { rows: [row] } = await client.query(`SELECT to_regclass($1) IS NULL AS absent,

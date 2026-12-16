@@ -140,32 +140,17 @@ function installDoubles(pool) {
     outer.use(inner);
     return outer;
   };
-  // MASTER: cada cuenta nueva recibe un grupo privado falso; el vault queda con el bot de la activación (Bot20).
-  const { createMasterDouble } = require(path.join(HELPERS, 'master-double.cjs'));
-  const master = cloud('./master-storage');
-  const groups = new Map();
-  let nextChat = 0;
-  master.masterStorageReady = () => true;
-  master.createPrivateUserStorageGroup = createMasterDouble({
-    search: async id => groups.get(id) ?? null,
-    send: async id => {
-      const group = { botApiChatId: Number(`-1007${String(++nextChat).padStart(8, '0')}`) };
-      groups.set(id, { ...group, title: `Prueba [BG:${id}]` });
-      return group;
-    },
-  });
+  // Cada cuenta nueva recibe su vault (Ola 2: solo una fila, sin grupo) con el bot de la activación (Bot20).
   const storage = cloud('./cloud-storage-composition');
   const createStorage = storage.createCloudStorage;
   storage.createCloudStorage = options => {
     const vaults = options.vaults;
-    const assign = async input => {
-      const result = await vaults.assign(input);
-      if (result?.status === 'assigned') {
-        await pool.query("UPDATE vaults SET transport_bot_id = 'Bot20' WHERE user_id = $1 AND transport_bot_id IS NULL", [input.userId]);
-      }
-      return result;
+    const create = async input => {
+      const vault = await vaults.create(input);
+      await pool.query("UPDATE vaults SET transport_bot_id = 'Bot20' WHERE user_id = $1 AND transport_bot_id IS NULL", [input.userId]);
+      return vault;
     };
-    return createStorage({ ...options, vaults: Object.freeze({ ...vaults, assign }) });
+    return createStorage({ ...options, vaults: Object.freeze({ ...vaults, create }) });
   };
   // Cobro: sin proveedor (Polar) en la prueba manual.
   cloud('./billing-web-runtime').configure = async () => ({ ready: false, failureCode: 'PRUEBA_MANUAL_SIN_COBRO' });

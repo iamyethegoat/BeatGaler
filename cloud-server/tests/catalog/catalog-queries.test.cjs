@@ -213,7 +213,7 @@ test('cursor y order: dirección distinta → 400 CURSOR_INVALID/REQUEST_MISMATC
 });
 
 test('sin biblioteca POSTGRES delega en resolveContext (404/409), error SQL → 503, timeout SQL → 503 CATALOG_QUERY_TIMEOUT, página > 2 MiB → 413, cuarentena → 409', async () => {
-  const vault = { id: 'v1', user_id: 'u1', telegram_chat_id: '-1', catalog_native_eligible: true, index_bootstrap_pending: true, transport_bot_id: 'Bot20', chat_known: false };
+  const vault = { id: 'v1', user_id: 'u1', catalog_native_eligible: true, index_bootstrap_pending: true, transport_bot_id: 'Bot20' };
   const noLib = fakePool({ lib: null, onQuery: (sql) => (/FROM vaults v WHERE/.test(sql) ? { rows: [vault] } : null) });
   await assert.rejects(make(noLib).listBeats({ userId: 'u1' }), (e) => e.code === 'LIBRARY_NOT_PROVISIONED' && e.status === 404);
   const seq = noLib.statements.map((s) => s.sql);

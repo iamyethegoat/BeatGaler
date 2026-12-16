@@ -34,7 +34,7 @@ async function fixture(t, overrides = {}) {
   const userId = f.seed.user({ username: 'member#1234', email, password: {
     hash: await (overrides.seedDerive ?? derive)(initialPassword, salt), salt, algorithm: 'scrypt-v1',
   } });
-  f.seed.vault(userId, { chatId: -100123, title: 'Private library' });
+  f.seed.vault(userId, { title: 'Private library' });
   const calls = [];
   const denied = new Set();
   async function open(port) {

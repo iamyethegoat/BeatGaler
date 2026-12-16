@@ -9,6 +9,7 @@
 const { randomBytes } = require('node:crypto');
 const { sha256String } = require('../../auth-helpers');
 const { failure } = require('../../identity-command');
+const { deterministicId } = require('../../identity-primitives');
 const { contractError } = require('../../identity-accounts');
 const { accountExport } = require('../../account-projection');
 
@@ -102,7 +103,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       return { user_id: user.id, expires_at: new Date(session.expiresAt), username: user.username,
         username_source: user.usernameSource, email: user.email, installation_id: session.installationId,
         installation_linked_at: installation?.userId === user.id ? new Date(installation.linkedAt) : null,
-        vault_chat_id: vault?.chatId ?? null, vault_title: vault?.title ?? null,
+        vault_id: vault?.id ?? null, vault_title: vault?.title ?? null,
         vault_created_at: vault ? new Date(vault.createdAt) : null };
     }),
     list: userId => read(s => (live(s, userId) ? [...s.sessions.entries()] : [])
@@ -183,7 +184,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       const vault = s.vaults.get(user.id);
       return { user: { id: user.id, username: user.username, usernameSource: user.usernameSource, email: user.email,
         createdAt: user.createdAt, hasPassword: Boolean(user.password), mfaEnabled: false, providers: {} },
-      vault: vault ? { telegram_chat_id: vault.chatId, title: vault.title } : null,
+      vault: vault ? { id: vault.id, title: vault.title } : null,
       // Como el puerto PostgreSQL (identity-accounts.profile): la fecha de la verificación vigente, o null.
       status: { email_verified: verified(s, user),
         email_verified_at: verified(s, user) ? new Date(user.verifiedAt ?? 0).toISOString() : null, mfa_recovery_remaining: 0 } };
@@ -288,8 +289,11 @@ function createMemoryFixture({ pending = [] } = {}) {
     installation(userId, installationId) {
       store.data.installations.set(installationId, { userId, linkedAt: clock });
     },
-    vault(userId, { chatId, title }) {
-      store.data.vaults.set(userId, { chatId: String(chatId), title, createdAt: clock });
+    vault(userId, { title = null } = {}) {
+      store.data.vaults.set(userId, { id: deterministicId('vlt', userId), title, createdAt: clock });
+    },
+    dropVault(userId) {
+      store.data.vaults.delete(userId);
     },
     capability(userId, sessionHash) {
       const id = `mem-cap-${++ids}`;

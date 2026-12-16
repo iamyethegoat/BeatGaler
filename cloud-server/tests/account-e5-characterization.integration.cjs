@@ -39,12 +39,11 @@ const { emailKey } = require('../identity-keys');
 const { login, password, seedAccount, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { json, startOAuth, until } = require('./helpers/identity-clouds.cjs');
 
-// Barreras: sin una pausa que coincida, cada paso continúa al momento. `found:` responde «sin grupo» (MASTER falso).
+// Barreras: sin una pausa que coincida, cada paso continúa al momento.
 async function startBarriers() {
   const holds = new Set();
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(req.url.slice(1));
-    if (name.startsWith('found:')) return res.end('');
     const hold = [...holds].find(candidate => name.startsWith(candidate.prefix));
     if (!hold) return res.end('go');
     hold.waiting.push(res);
@@ -78,16 +77,14 @@ async function startBarriers() {
   };
 }
 
-let chatBase = 1_000_900_000;
 // `seed` va antes de arrancar el Cloud: server.js carga las cuentas de PostgreSQL al arrancar y no ve las que se crean después.
 function withCloud(exercise, { seed = async () => null } = {}) {
   return withAccountsPostgres(async ({ pool, start }) => {
     const seeded = await seed(pool);
     const barriers = await startBarriers();
     try {
-      chatBase += 1000;
       const cloud = await start('e5', { worker: '../account-e5-characterization.integration.cjs',
-        args: [`--barrier=${barriers.port}`, `--chat-base=${chatBase}`, '--e5-worker'] });
+        args: [`--barrier=${barriers.port}`, '--e5-worker'] });
       cloud.call = (method, path, { token, body, headers, signal } = {}) => cloud.request(path.slice('/auth/'.length), {
         method, body, signal, headers: { ...headers, ...(token && { authorization: 'Bearer ' + token }) },
       });
@@ -271,9 +268,9 @@ test('§3.2 (P10): la KDF del registro no retiene cerrojos de PostgreSQL; otro r
   });
 });
 
-// P10 INVIERTE (§3.2, §4): sin cerrojo de alta: la activación se reserva con una concesión con plazo (activation_until) y
-// `begin` toma la capacidad `(2, 0)` en su propia transacción.
-test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de sesión, mientras `begin` toma la capacidad', { timeout: 150_000 }, async () => {
+// P10 INVIERTE (§3.2, §4): sin cerrojo de alta: la activación se reserva con una concesión con plazo (activation_until).
+// Ola 2: crear la bóveda ya no toma la capacidad `(2, 0)` (no hay grupos que contar).
+test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de sesión ni de capacidad, mientras crea su bóveda', { timeout: 150_000 }, async () => {
   await withCloud(async ({ pool, barriers, cloud }) => {
     const name = 'e5-lock-activate';
     const { email, response } = await register(cloud, name, 'e5-lock-install-3');
@@ -281,7 +278,7 @@ test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de 
     await settledDeliveries(pool, registered.signup_id);
     const [message] = (await cloud.delivered()).filter(mail => mail.kind === 'email_verification' && mail.to === email);
     assert.ok(message, 'sin correo del alta');
-    const paused = barriers.hold('commit:begin');
+    const paused = barriers.hold('commit:vault');
     const verifying = cloud.call('POST', '/auth/signup/verify', {
       body: { signup_id: registered.signup_id, continuation_secret: registered.continuation_secret, code: message.token },
     });
@@ -293,7 +290,7 @@ test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de 
     const [capacity] = (await pool.query(`SELECT l.pid, l.granted FROM pg_locks AS l WHERE l.locktype = 'advisory'
       AND l.objsubid = 2 AND l.classid = 2 AND l.objid = 0
       AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`)).rows;
-    assert.equal(capacity?.granted, true, 'begin tiene la capacidad antes de su COMMIT');
+    assert.equal(capacity, undefined, 'crear la bóveda no toma la capacidad');
     paused.release();
     await verifying;
   });
