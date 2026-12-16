@@ -51,10 +51,11 @@ const provider = gatewayRuntime.createRealBotClientProvider({
   apiCredentials: () => ({ apiId, apiHash }),
 });
 let runtime = null; let gateway = null;
-const getGateway = (pool) => {
+const getGateway = () => {
   if (gateway) return gateway;
-  runtime = gatewayRuntime.createGatewayRuntime({ pool, clientProvider: provider, sdk, log: console });
-  gateway = runtime.gateway; // E77: solo metadatos (verificar, reconciliar, purgar, MAIN); los envíos son del navegador y no pasan por aquí
+  // Ola 2: el único cajón del LAB real es el chat del descriptor y su único miembro, el bot del descriptor.
+  runtime = gatewayRuntime.createGatewayRuntime({ resolveBots: async (chatId) => (String(chatId) === String(d.chats[0]) ? [d.bot.id] : []), clientProvider: provider, sdk, log: console });
+  gateway = runtime.gateway; // E77: solo metadatos (verificar, purgar, MAIN; la búsqueda es de MASTER, D12); los envíos son del navegador y no pasan por aquí
   return gateway;
 };
 
