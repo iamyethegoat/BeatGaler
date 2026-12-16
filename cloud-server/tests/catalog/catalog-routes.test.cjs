@@ -381,10 +381,12 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
 
     const provisioned = await call('POST', '/catalog/v1/library/provision');
     assert.equal(provisioned.status, 200);
-    assert.deepEqual(calls.slice(-2), [['provision', 'ua'], ['drawers-ready']], 'la biblioteca se aprovisiona y después se comprueban los cajones (solo SQL)');
+    assert.deepEqual(calls.slice(-2), [['drawers-ready'], ['provision', 'ua']], 'primero se comprueban los cajones (solo SQL) y después se aprovisiona la biblioteca');
     drawersReady = false;
+    const asked = calls.length;
     const notReady = await call('POST', '/catalog/v1/library/provision');
     assert.deepEqual([notReady.status, notReady.body.code, notReady.body.detail.reason], [503, 'DRAWERS_NOT_READY', 'NO_OPEN_DRAWER']);
+    assert.deepEqual(calls.slice(asked), [['drawers-ready']], 'sin cajones listos no se crea la biblioteca');
 
     const before = calls.length;
     const imported = await call('POST', '/catalog/v1/operations', { 'idempotency-key': 'k-i', ...E }, { kind: 'IMPORT', beatId: 'b9' });
@@ -425,9 +427,9 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
     assert.deepEqual(calls.at(-1), ['shared', { viewerId: 'ua', ownerId: 'uo', beatId: 'b1', slotKey: 'MASTER', doorToken: 't'.repeat(20) }], 'el visitante es el de la sesión');
 
     assert.equal((await call('POST', '/catalog/v1/doors', {}, { kind: 'ITEMS' })).status, 428);
-    const created = await call('POST', '/catalog/v1/doors', W, { kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], userId: 'ub' });
+    const created = await call('POST', '/catalog/v1/doors', W, { kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], userId: 'ub', tokenHash: 'c'.repeat(64) });
     assert.equal(created.status, 201);
-    assert.deepEqual(calls.at(-1), ['create', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], startsAt: null, expiresAt: null, tokenHash: null }]);
+    assert.deepEqual(calls.at(-1), ['create', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], startsAt: null, expiresAt: null }]);
 
     assert.equal((await call('POST', '/catalog/v1/doors/door-1/members', { 'if-match': '"1"' }, { memberUserId: 'ub' })).status, 428, 'sin era/época');
     await call('POST', '/catalog/v1/doors/door-1/members', W, { memberUserId: 'ub' });

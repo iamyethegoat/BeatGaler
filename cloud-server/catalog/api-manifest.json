@@ -915,14 +915,14 @@
       "method": "POST",
       "path": "/doors",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{kind, mode, rights, beatIds[]?, startsAt?, expiresAt?, tokenHash?}",
-      "response": "201 {door{doorId, kind, mode, rights, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay}",
+      "body": "{kind, mode, rights, beatIds[]?, startsAt?, expiresAt?}",
+      "response": "201 {door{doorId, kind, mode, rights, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay, doorToken?}",
       "errors": [
         "400 INPUT_INVALID",
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "Sin If-Match: la puerta aún no tiene versión."
+      "notes": "Sin If-Match: la puerta aún no tiene versión. doorToken (LINK/PACK): lo crea el servidor y solo viaja en la respuesta que crea la puerta; se guarda su sha256 y una repetición no lo trae."
     },
     {
       "status": "delivered",

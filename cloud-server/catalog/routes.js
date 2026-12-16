@@ -97,9 +97,10 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
-    const r = await authority.provisionLibrary({ userId });
-    // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503.
+    // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
+    // se crea nada.
     if (drawers) await drawers.assertReady();
+    const r = await authority.provisionLibrary({ userId });
     return { status: r.created ? 201 : 200, body: { created: r.created, context: r.context && withCapabilities(r.context) } };
   }));
   router.get(`${CATALOG_PREFIX}/beats`, handle(async (req, _res, userId) => ({ body: await queries.listBeats({ userId, query: req.query }) })));
@@ -251,7 +252,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
     const b = body(req);
     return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],
-      startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null, tokenHash: b.tokenHash ?? null }) };
+      startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null }) };
   }));
   router.post(`${CATALOG_PREFIX}/doors/:doorId/members`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.addMember({ userId, ...writeHeaders(req),
     doorId: req.params.doorId, memberUserId: body(req).memberUserId, expectedVersion: ifMatchVersion(req) }) })));

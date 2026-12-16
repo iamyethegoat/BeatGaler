@@ -71,7 +71,7 @@ function versionOf(expectedVersion) {
   return v;
 }
 
-function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
+function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomToken = () => crypto.randomBytes(32).toString('base64url') } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createDoorStore requires the library transaction');
   let kindsCache = null; // caché de proceso: un tipo nuevo llega con una migración y un despliegue
 
@@ -128,9 +128,10 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     WHERE owner_user_id = $1 AND door_id = $2 RETURNING ${DOOR_COLUMNS}`, [uid, doorId])).rows[0];
 
   // ---------- POST /doors ----------
-  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). tokenHash: sha256 hex del token
-  // que genera el cliente (LINK/PACK); el servidor no ve el token al crear ni lo guarda, así que una repetición no puede devolverlo.
-  async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null, tokenHash = null } = {}) {
+  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). Si el tipo pide token (LINK/PACK) el
+  // servidor lo crea (32 bytes aleatorios, base64url), guarda solo su sha256 y lo devuelve una sola vez, en `doorToken` de la respuesta que
+  // crea la puerta: una repetición idempotente no lo trae (no se guarda en ningún sitio).
+  async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null } = {}) {
     if (typeof kind !== 'string' || !KIND_RE.test(kind)) throw inputInvalid('KIND');
     if (!MODES.has(mode)) throw inputInvalid('MODE');
     if (!RIGHTS.has(rights)) throw inputInvalid('RIGHTS');
@@ -138,9 +139,10 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     const starts = instantOf(startsAt, 'STARTS_AT');
     const expires = instantOf(expiresAt, 'EXPIRES_AT');
     if (expires !== null && (Date.parse(expires) <= new Date(now()).getTime() || (starts !== null && Date.parse(expires) <= Date.parse(starts)))) throw inputInvalid('EXPIRES_AT');
-    if (tokenHash !== null && !(typeof tokenHash === 'string' && HASH_RE.test(tokenHash))) throw inputInvalid('TOKEN_HASH');
-    const request = { kind, mode, rights, beatIds, startsAt: starts, expiresAt: expires, tokenHash };
-    return command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid, ctx) => {
+    const request = { kind, mode, rights, beatIds, startsAt: starts, expiresAt: expires };
+    const token = randomToken();
+    let issued = false;
+    const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid, ctx) => {
       const k = (await kindsOf(client)).get(kind);
       if (!k) throw inputInvalid('KIND');
       if ((k.scope === 'ITEMS') !== (beatIds.length > 0)) throw inputInvalid('BEAT_IDS', { scope: k.scope });
@@ -150,21 +152,16 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
         if (found !== beatIds.length) throw notFound('beat');
       }
       const doorId = `door-${randomUUID()}`;
-      let door;
-      try {
-        door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, starts_at, expires_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz) RETURNING ${DOOR_COLUMNS}`, [uid, doorId, kind, mode, rights, tokenHash, starts, expires])).rows[0];
-      } catch (error) {
-        // El hash de token es único entre todos los dueños: uno repetido es un token que no es nuevo.
-        if (error && error.code === '23505' && error.constraint === 'access_doors_token_hash_key') throw inputInvalid('TOKEN_HASH');
-        throw error;
-      }
+      issued = k.needsToken;
+      const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, starts_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz) RETURNING ${DOOR_COLUMNS}`, [uid, doorId, kind, mode, rights, issued ? sha256Hex(token) : null, starts, expires])).rows[0];
       if (beatIds.length) {
         await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
           SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
       }
       return { door: doorDto(door), beatCount: beatIds.length };
     });
+    return issued && !out.replay ? { ...out, doorToken: token } : out;
   }
 
   // ---------- POST /doors/:doorId/members ----------
