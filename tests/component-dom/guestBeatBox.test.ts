@@ -20,7 +20,7 @@ describe("caja del invitado", () => {
     const reloaded = box(createFakeIndexedDb(disk));
     const [kept] = await reloaded.list();
     expect(kept).toMatchObject({ id: added.id, order: 0, fileName: "vanta.mp3", idempotencyKey: added.idempotencyKey, accountId: null, meta: { name: "Vanta II", rating: 5 } });
-    expect([kept.file instanceof Blob, kept.file.size, kept.file.type]).toEqual([true, 5, "audio/mpeg"]);
+    expect([kept.file instanceof Blob, kept.file!.size, kept.file!.type]).toEqual([true, 5, "audio/mpeg"]);
   });
   it("la caja de un invitado guarda un beat y ninguno más", async () => {
     const guest = box(null);
@@ -48,6 +48,23 @@ describe("caja del invitado", () => {
     expect(await guest.update(a.id, { accountId: "cuenta-1" })).toMatchObject({ accountId: "cuenta-1", meta: { name: "A" } });
     expect((await box(createFakeIndexedDb(disk)).list())[0].accountId).toBe("cuenta-1");
     expect(await guest.update("no-existe", { accountId: "x" })).toBeNull();
+  });
+  it("un WAV se guarda antes de tener su MP3; el MP3 se guarda una sola vez y sobrevive a la recarga", async () => {
+    const disk = new Map();
+    const guest = box(createFakeIndexedDb(disk));
+    const wav = { file: new Blob(["wav"], { type: "audio/wav" }), fileName: "a.wav" };
+    const a = await guest.add({ file: null, fileName: "", wav, meta: meta("A") });
+    expect((await box(createFakeIndexedDb(disk)).list())[0]).toMatchObject({ file: null, fileName: "", wav: { fileName: "a.wav" } });
+    // Una edición y la llegada del MP3 a la vez: ninguna pisa a la otra.
+    const master = new File(["mp3"], "a.mp3", { type: "audio/mpeg" });
+    await Promise.all([guest.update(a.id, { meta: meta("A2") }), guest.keepMaster(a.id, master)]);
+    expect(await guest.list()).toEqual([expect.objectContaining({ file: master, fileName: "a.mp3", meta: meta("A2") })]);
+    // Ya tiene MP3: otro no lo sustituye.
+    await guest.keepMaster(a.id, new File(["otro"], "b.mp3", { type: "audio/mpeg" }));
+    const [kept] = await box(createFakeIndexedDb(disk)).list();
+    expect([kept.fileName, kept.meta.name, kept.file!.size]).toEqual(["a.mp3", "A2", 3]);
+    expect(await guest.keepMaster("no-existe", master)).toBeNull();
+    await expect(guest.add({ file: null, fileName: "", meta: meta("B") })).rejects.toThrow("MP3 or its WAV");
   });
   it("sin espacio o sin IndexedDB el beat vive en la pestaña y la caja dice que no sobrevivirá a la recarga", async () => {
     const idb = createFakeIndexedDb();

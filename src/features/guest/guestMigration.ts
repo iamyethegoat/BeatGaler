@@ -4,6 +4,7 @@
 import { CatalogApiError } from "../library/catalog/catalogHttp";
 import type { ImportResume, TransferFiles, TransferOutcome } from "../library/catalog/catalogMutations";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
+import { createWebWavMaster } from "../import/webWavMaster";
 import type { GuestBeat, GuestBeatBox, GuestBeatMeta } from "./guestBeatBox";
 
 export interface GuestMigrationPorts {
@@ -29,10 +30,13 @@ const LOCK = "beatgaler:guest-migration";
 const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
 /** Another name for a beat whose name is taken in the account, within the name limit. */
 const renamed = (name: string) => `${Array.from(name).slice(0, BEAT_NAME_MAX - 2).join("")} 2`;
-const filesOf = (beat: GuestBeat): TransferFiles => ({
-  master: new File([beat.file], beat.fileName, { type: beat.file.type || "audio/mpeg" }),
-  wav: beat.wav ? new File([beat.wav.file], beat.wav.fileName, { type: beat.wav.file.type || "audio/wav" }) : null,
+const wavOf = (beat: GuestBeat) => (beat.wav ? new File([beat.wav.file], beat.wav.fileName, { type: beat.wav.file.type || "audio/wav" }) : null);
+const filesOf = (beat: GuestBeat, master: Blob): TransferFiles => ({
+  master: new File([master], beat.fileName, { type: master.type || "audio/mpeg" }),
+  wav: wavOf(beat),
 });
+/** The beat with the MP3 of its WAV made and kept; null when it cannot be made now (the beat waits for another try). */
+const keptMaster = (box: GuestBeatBox, beat: GuestBeat) => createWebWavMaster(wavOf(beat)!).then((master) => box.keepMaster(beat.id, master), () => null);
 
 async function migrate({ box, accountId, importBeat, onLanded, newKey = () => crypto.randomUUID() }: GuestMigrationPorts): Promise<GuestMigrationResult> {
   const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false };
@@ -43,12 +47,14 @@ async function migrate({ box, accountId, importBeat, onLanded, newKey = () => cr
     if (result.limit) { result.waiting++; onLanded?.(stored.id, null); continue; }
     // The account is written down before anything is sent.
     let beat = stored.accountId ? stored : await box.update(stored.id, { accountId });
+    // A WAV kept before its MP3 was made (the guest gallery was closed first) gets it now, kept before anything is sent.
+    if (beat && !beat.file) beat = await keptMaster(box, beat);
     let done = false;
     // A second try only after what makes it a different import: a new name or a new key.
-    for (let attempt = 0; beat && !done && attempt < 2; attempt++) {
+    for (let attempt = 0; beat?.file && !done && attempt < 2; attempt++) {
       let again: Parameters<GuestBeatBox["update"]>[1] | null = null;
       try {
-        const outcome = await importBeat({ beat: { ...beat.meta, tags: [...beat.meta.tags], image_base64: beat.meta.image_base64 || null }, files: filesOf(beat), resume: { idempotencyKey: beat.idempotencyKey, guest: true } });
+        const outcome = await importBeat({ beat: { ...beat.meta, tags: [...beat.meta.tags], image_base64: beat.meta.image_base64 || null }, files: filesOf(beat, beat.file), resume: { idempotencyKey: beat.idempotencyKey, guest: true } });
         if (outcome.status === "committed") { result.imported.push(beat.meta.name); await box.remove(beat.id); done = true; onLanded?.(beat.id, outcome.beatId ?? null); }
         else if (outcome.status === "conflict" && outcome.error?.code === "NAME_TAKEN") again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, idempotencyKey: newKey() };
         // The import ended without a beat: the next one is a new operation.

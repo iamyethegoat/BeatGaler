@@ -10,7 +10,10 @@ import { createCatalogTransfer } from "../../src/features/library/catalog/catalo
 import { DirectUnavailableError } from "../../src/features/library/catalog/catalogDirectTypes";
 import { createGuestBeatBox, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";
 import { migrateGuestBeats, startGuestMigration, type GuestMigrationPorts } from "../../src/features/guest/guestMigration";
+import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 import { createCatalogFakeCommands, type FakeCommandsOptions } from "../helpers/catalogFakeCommands";
+
+vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
 
 const meta = (name: string): GuestBeatMeta => ({ name, bpm: "98", key: "Dm", tags: ["trap"], rating: 4, color: "#111111", color2: "#222222", image_base64: "" });
 const mp3 = (n: number) => new Blob([new Uint8Array(n)], { type: "audio/mpeg" });
@@ -41,6 +44,23 @@ describe("migración del invitado", () => {
     // Otra pasada no tiene nada que hacer.
     expect(await migrateGuestBeats(h.ports)).toEqual({ imported: [], waiting: 0, limit: false });
     expect(h.sent()).toHaveLength(3);
+  });
+  it("un WAV que se guardó sin su MP3 (se cerró la galería antes) lo recibe y lo guarda antes de enviar nada", async () => {
+    const h = harness();
+    const original = new File([new Uint8Array(300)], "tres.wav", { type: "audio/wav" });
+    await h.box.add({ file: null, fileName: "", wav: { file: original, fileName: "tres.wav" }, meta: meta("Tres") });
+    // Si hoy no se puede hacer, el beat espera en la caja y no sale nada.
+    vi.mocked(createWebWavMaster).mockRejectedValueOnce(new Error("decode failed"));
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: [], waiting: 1, limit: false });
+    expect(h.sent()).toEqual([]);
+    expect((await h.box.list())[0]).toMatchObject({ file: null, accountId: "acc-1" });
+
+    const master = new File([new Uint8Array(120)], "tres.mp3", { type: "audio/mpeg" });
+    vi.mocked(createWebWavMaster).mockResolvedValueOnce(master);
+    expect(await migrateGuestBeats(h.ports)).toEqual({ imported: ["Tres"], waiting: 0, limit: false });
+    expect(vi.mocked(createWebWavMaster).mock.calls.map(([wav]) => [wav.name, wav.size])).toEqual([["tres.wav", 300], ["tres.wav", 300]]);
+    expect(h.sent()).toEqual(["tres.mp3", "tres.wav"]);
+    expect(await h.box.list()).toEqual([]);
   });
   it("un corte a mitad deja el beat en la caja con su cuenta anotada; al reintentar sigue la misma operación y no reenvía lo ya recibido", async () => {
     const h = harness();

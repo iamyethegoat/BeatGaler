@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWebImportCandidate, waitForWebImportFiles, webImportPort } from "../../src/platform/webImport";
+import { createWebImportCandidate, webImportPort } from "../../src/platform/webImport";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 
 vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
@@ -68,7 +68,7 @@ describe("BeatGaler Web single-beat import", () => {
     vi.mocked(createWebWavMaster).mockRejectedValueOnce(new Error("conversion failed"));
     const candidate = createWebImportCandidate(new File(["bad"], "Broken.wav", { type: "audio/wav" }));
     await expect(candidate.hydrated).rejects.toThrow("conversion failed");
-    await expect(waitForWebImportFiles(candidate.beat.id)).rejects.toThrow("conversion failed");
+    await expect(webImportPort.preparedFiles(candidate.beat.id)).rejects.toThrow("conversion failed");
     webImportPort.releaseBeat(candidate.beat.id);
     expect(webImportPort.slotFilesForBeat(candidate.beat.id)).toEqual({});
     expect(webImportPort.fileForBeat(candidate.beat.id)).toBeNull();
@@ -85,7 +85,7 @@ describe("BeatGaler Web single-beat import", () => {
     const candidate = (await picked)!;
     expect(candidate.beat.mp3_path).toBe("");
     expect(webImportPort.slotFilesForBeat(candidate.beat.id).WAV).toBe(source);
-    const waiting = waitForWebImportFiles(candidate.beat.id);
+    const waiting = webImportPort.preparedFiles(candidate.beat.id);
     webImportPort.releaseBeat(candidate.beat.id);
     const master = new File(["mp3"], "Selected.mp3", { type: "audio/mpeg" });
     finish(master);

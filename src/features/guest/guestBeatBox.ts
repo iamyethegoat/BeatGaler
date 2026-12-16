@@ -23,8 +23,12 @@ export interface GuestBeat {
   readonly id: string;
   /** Position in the gallery: the first beat added is 0. */
   readonly order: number;
-  /** The MP3 the beat plays from and is imported with. For a WAV it is the converted MP3, made once: converting again may not give the same bytes. */
-  readonly file: Blob;
+  /**
+   * The MP3 the beat plays from and is imported with. For a WAV it is the converted MP3, made once: converting again may
+   * not give the same bytes. A WAV is kept before its MP3 is made: until then this is null (and fileName empty) and the
+   * beat plays its WAV.
+   */
+  readonly file: Blob | null;
   readonly fileName: string;
   /** The original WAV, when the beat was added from one. */
   readonly wav: { readonly file: Blob; readonly fileName: string } | null;
@@ -82,13 +86,25 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
       unsaved.delete(beat.id);
     } catch { unsaved.add(beat.id); }
   }
+  async function change(id: string, next: (beat: GuestBeat) => GuestBeat): Promise<GuestBeat | null> {
+    await list();
+    // Read after the wait: another change (the MP3 arriving, an edit) may have landed meanwhile.
+    const found = beats!.find((beat) => beat.id === id);
+    if (!found) return null;
+    const changed = next(found);
+    if (changed === found) return found;
+    beats = beats!.map((beat) => (beat.id === id ? changed : beat));
+    await keep(changed);
+    return changed;
+  }
 
   return {
     list,
     /** Whether this beat will still be there after a reload. */
     persisted: (id: string) => !unsaved.has(id),
     /** Adds a beat after the ones already there. Throws GuestBoxFull when the box is at its capacity. */
-    async add(input: { file: Blob; fileName: string; wav?: GuestBeat["wav"]; meta: GuestBeatMeta }): Promise<GuestBeat> {
+    async add(input: { file: Blob | null; fileName: string; wav?: GuestBeat["wav"]; meta: GuestBeatMeta }): Promise<GuestBeat> {
+      if (!input.file && !input.wav) throw new Error("A beat needs its MP3 or its WAV.");
       const current = await list();
       if (current.length >= capacity) throw new GuestBoxFull();
       const beat: GuestBeat = { id: newId(), order: current.length ? current[current.length - 1].order + 1 : 0, file: input.file, fileName: input.fileName, wav: input.wav ?? null, meta: input.meta, idempotencyKey: newId(), accountId: null };
@@ -101,13 +117,11 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
      * old key ended without a beat). Returns the beat as it is now, or null if it is gone.
      */
     async update(id: string, patch: { meta?: GuestBeatMeta; accountId?: string | null; idempotencyKey?: string }): Promise<GuestBeat | null> {
-      const current = await list();
-      const found = current.find((beat) => beat.id === id);
-      if (!found) return null;
-      const next: GuestBeat = { ...found, ...patch };
-      beats = current.map((beat) => (beat.id === id ? next : beat));
-      await keep(next);
-      return next;
+      return change(id, (found) => ({ ...found, ...patch }));
+    },
+    /** Keeps the MP3 made from a beat's WAV. It is made once: a beat that already has one keeps it. */
+    async keepMaster(id: string, master: File): Promise<GuestBeat | null> {
+      return change(id, (found) => (found.file ? found : { ...found, file: master, fileName: master.name }));
     },
     /** Forgets a beat. During the migration this is called only once the beat is confirmed in the account. */
     async remove(id: string): Promise<void> {
@@ -119,11 +133,16 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
 }
 export type GuestBeatBox = ReturnType<typeof createGuestBeatBox>;
 
-/** The stored beat in the shape the card, the player and the editor work with. `url` plays its file, when there is one to play. */
+/** The file a stored beat plays: its MP3, or its WAV while that MP3 is still being made. */
+export function guestPlayback(guest: GuestBeat): { readonly file: Blob; readonly fileName: string } {
+  return guest.file ? { file: guest.file, fileName: guest.fileName } : guest.wav!;
+}
+
+/** The stored beat in the shape the card, the player and the editor work with. `url` plays `guestPlayback(guest)`, when there is one to play. */
 export function guestAsBeat(guest: GuestBeat, url: string): Beat {
   const { meta } = guest;
   return {
-    id: guest.id, name: meta.name, folder_path: `guest://${guest.id}`, mp3_path: guest.fileName, wav_path: null, playback_path: url,
+    id: guest.id, name: meta.name, folder_path: `guest://${guest.id}`, mp3_path: guestPlayback(guest).fileName, wav_path: null, playback_path: url,
     bpm: meta.bpm, key: meta.key, needs_resolution: false, tags: [...meta.tags], rating: meta.rating, image_base64: meta.image_base64 || null,
     has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null,
     other_files: [], color: meta.color, color2: meta.color2, has_loop: false, loop_path: null,

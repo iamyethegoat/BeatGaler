@@ -70,6 +70,8 @@ export interface PlatformImportPort {
   fromFile(file: File): PlatformImportCandidate;
   fileForBeat(beatId: string): File | null;
   slotFilesForBeat(beatId: string): PlatformImportSlotFiles;
+  /** The beat's files once the browser has prepared them (the MP3 of a WAV); rejects if that failed or the beat was released. */
+  preparedFiles(beatId: string): Promise<PlatformImportSlotFiles>;
   pickSlotFile(beatId: string, kind: PlatformImportSlotKind): Promise<File | null>;
   releaseBeat(beatId: string): void;
 }

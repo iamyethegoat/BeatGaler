@@ -6,14 +6,6 @@ import { PROJECT_DAW_ACCEPT } from "../features/projects/projectFileTypes";
 
 const webFiles = new Map<string, { file: File; objectUrl: string; slots: PlatformImportSlotFiles; ready: Promise<void>; controller: AbortController }>();
 
-export async function waitForWebImportFiles(id: string): Promise<PlatformImportSlotFiles> {
-  const entry = webFiles.get(id);
-  if (!entry) throw new Error("The import was cancelled.");
-  await entry.ready;
-  if (webFiles.get(id) !== entry) throw new Error("The import was cancelled.");
-  return { ...entry.slots };
-}
-
 function createId(): string {
   const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
@@ -163,6 +155,13 @@ export const webImportPort: PlatformImportPort = {
   },
   slotFilesForBeat(id) {
     return { ...(webFiles.get(id)?.slots || {}) };
+  },
+  async preparedFiles(id) {
+    const entry = webFiles.get(id);
+    if (!entry) throw new Error("The import was cancelled.");
+    await entry.ready;
+    if (webFiles.get(id) !== entry) throw new Error("The import was cancelled.");
+    return { ...entry.slots };
   },
   async pickSlotFile(id, kind) {
     const entry = webFiles.get(id);
