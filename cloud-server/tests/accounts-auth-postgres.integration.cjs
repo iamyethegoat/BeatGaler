@@ -169,9 +169,10 @@ test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio, l�
 
     const { rows } = await pool.query('SELECT DISTINCT op, sql FROM e2b_session_writes');
     const allowed = [
-      // Puerto P8-A: vincular la instalación también marca last_seen_at (y /auth/session anota el nombre del navegador); la emisión guarda client_kind y last_seen_at.
+      // Puerto P8-A: vincular la instalación también marca last_seen_at (y /auth/session anota el nombre del navegador y renueva la
+      // caducidad, como mucho hasta un año desde la entrada); la emisión guarda client_kind y last_seen_at.
       /^UPDATE auth_sessions SET installation_id = \$3, last_seen_at = statement_timestamp\(\)\s+WHERE user_id = \$1 AND session_key_hash = \$2 AND expires_at > statement_timestamp\(\)$/,
-      /^UPDATE auth_sessions SET installation_id = \$3, client_name = COALESCE\(\$4, client_name\),\s+last_seen_at = statement_timestamp\(\)\s+WHERE user_id = \$1 AND session_key_hash = \$2 AND expires_at > statement_timestamp\(\)$/,
+      /^UPDATE auth_sessions SET installation_id = \$3, client_name = COALESCE\(\$4, client_name\),\s+last_seen_at = statement_timestamp\(\),\s+expires_at = GREATEST\(expires_at, LEAST\(statement_timestamp\(\) \+ interval '1 millisecond' \* \$5,\s+created_at \+ interval '1 millisecond' \* \$6\)\)\s+WHERE user_id = \$1 AND session_key_hash = \$2 AND expires_at > statement_timestamp\(\)$/,
       /^INSERT INTO auth_sessions \(session_key_hash, user_id, created_at, expires_at,\s+installation_id, client_kind, last_seen_at\)\s+VALUES \(\$1, \$2, statement_timestamp\(\)/,
       /^DELETE FROM auth_sessions WHERE user_id = \$1 AND session_key_hash = \$2\s+RETURNING installation_id$/,
       // S1 (main 7acbd44): al emitir, las caducadas y las que pasan de 500 de esa cuenta se cierran con sus capacidades.
