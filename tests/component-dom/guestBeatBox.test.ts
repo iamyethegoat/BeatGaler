@@ -66,14 +66,15 @@ describe("caja del invitado", () => {
     expect(await guest.keepMaster("no-existe", master)).toBeNull();
     await expect(guest.add({ file: null, fileName: "", meta: meta("B") })).rejects.toThrow("MP3 or its WAV");
   });
-  it("sin sitio para el MP3, el beat sigue guardado con su WAV y sin MP3, y no se avisa de que se perderá", async () => {
+  it("sin sitio para el MP3, la pestaña lo conserva y el navegador sigue guardando el beat con su WAV, sin avisar de que se perderá", async () => {
     const idb = createFakeIndexedDb();
     const guest = box(idb);
     const a = await guest.add({ file: null, fileName: "", wav: { file: new Blob(["wav"], { type: "audio/wav" }), fileName: "a.wav" }, meta: meta("A") });
     idb.faults.abortTx = ({ mode }) => (mode === "readwrite" ? quotaError() : null);
-    expect(await guest.keepMaster(a.id, new File(["mp3"], "a.mp3", { type: "audio/mpeg" }))).toMatchObject({ file: null, fileName: "" });
+    const master = new File(["mp3"], "a.mp3", { type: "audio/mpeg" });
+    expect(await guest.keepMaster(a.id, master)).toMatchObject({ file: master, fileName: "a.mp3" });
     expect(guest.persisted(a.id)).toBe(true);
-    expect((await guest.list())[0]).toMatchObject({ file: null, wav: { fileName: "a.wav" } });
+    expect((await guest.list())[0]).toMatchObject({ file: master, wav: { fileName: "a.wav" } });
     idb.faults.abortTx = undefined;
     expect([...idb.dump(GUEST_BOX_DB, "beats")!.values()]).toEqual([expect.objectContaining({ id: a.id, file: null })]);
   });

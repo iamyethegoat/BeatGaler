@@ -17,6 +17,8 @@ export interface GuestMigrationPorts {
   newKey?: () => string;
   /** A beat of the box stopped being on its way: it is in the account as `beatId`, or (null) the plan has no room for it or it cannot be imported. */
   onLanded?(guestId: string, beatId: string | null): void;
+  /** A beat that can never be imported (its WAV cannot be converted to the MP3) has left the box: its name and why. */
+  onFailed?(name: string, reason: string): void;
 }
 export interface GuestMigrationResult {
   /** Names of the beats now in the account. */
@@ -25,8 +27,6 @@ export interface GuestMigrationResult {
   waiting: number;
   /** The plan does not admit more beats. */
   limit: boolean;
-  /** Beats that can never be imported (their WAV cannot be converted to the MP3): they left the box, and why. */
-  failed: { name: string; reason: string }[];
 }
 
 const LOCK = "beatgaler:guest-migration";
@@ -44,8 +44,8 @@ async function withMaster(box: GuestBeatBox, beat: GuestBeat): Promise<GuestBeat
   catch (error) { return error instanceof UnconvertibleWavError ? error : null; }
 }
 
-async function migrate({ box, accountId, importBeat, onLanded, newKey = () => crypto.randomUUID() }: GuestMigrationPorts): Promise<GuestMigrationResult> {
-  const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false, failed: [] };
+async function migrate({ box, accountId, importBeat, onLanded, onFailed, newKey = () => crypto.randomUUID() }: GuestMigrationPorts): Promise<GuestMigrationResult> {
+  const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false };
   // Newest first: the beat that was waiting for the account goes up before the one already in the guest gallery.
   for (const stored of [...(await box.list())].reverse()) {
     // A beat handed to another account stays for that account.
@@ -54,10 +54,11 @@ async function migrate({ box, accountId, importBeat, onLanded, newKey = () => cr
     // The account is written down before anything is sent.
     let beat = stored.accountId ? stored : await box.update(stored.id, { accountId });
     // A WAV kept before its MP3 was made (the guest gallery was closed first) gets it now, kept before anything is sent.
-    // One that can never be converted leaves the box at once, so that it is not decoded again on every try.
+    // One that can never be converted leaves the box at once, so that it is not decoded again on every try; it says so
+    // right then, as the pass's result is not delivered once the migration is stopped.
     if (beat && !beat.file) {
       const made = await withMaster(box, beat);
-      if (made instanceof UnconvertibleWavError) { await box.remove(beat.id); result.failed.push({ name: beat.meta.name, reason: made.message }); onLanded?.(beat.id, null); continue; }
+      if (made instanceof UnconvertibleWavError) { await box.remove(beat.id); onFailed?.(beat.meta.name, made.message); onLanded?.(beat.id, null); continue; }
       beat = made;
     }
     let done = false;

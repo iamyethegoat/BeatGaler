@@ -143,8 +143,8 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
     /**
      * Keeps the MP3 made from a beat's WAV. It is made once: a beat that already has one keeps it. The browser's copy
      * decides, as other tabs share it: if it already has an MP3 this tab takes that one, and if the beat is gone there
-     * (imported or removed elsewhere) it is gone here too. If the browser has no room for the MP3, the beat stays as it
-     * was, still saved with its WAV, and the MP3 is made again when it is needed. Returns the beat as it is now, or null.
+     * (imported or removed elsewhere) it is gone here too. If the browser has no room for the MP3, this tab keeps it (and
+     * imports with it) while the browser keeps the beat saved with its WAV. Returns the beat as it is now, or null.
      */
     async keepMaster(id: string, master: File): Promise<GuestBeat | null> {
       await list();
@@ -156,7 +156,7 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
       // A beat the browser could not keep lives only in this tab: it is saved whole, now that there may be room.
       if (!backend || unsaved.has(id)) { const now = beats!.find((beat) => beat.id === id)!; await keep(now); return now; }
       try { set(await write((to) => to.keepMaster(id, master))); }
-      catch { set({ ...found, file: null, fileName: "" }); }
+      catch { /* no room: the MP3 stays in this tab only, and the beat stays saved with its WAV */ }
       return beats!.find((beat) => beat.id === id) ?? null;
     },
     /** Forgets a beat. During the migration this is called only once the beat is confirmed in the account. */

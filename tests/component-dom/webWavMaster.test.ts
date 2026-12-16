@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
+import { UnconvertibleWavError } from "../../src/features/import/unconvertibleWavError";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -42,5 +43,32 @@ describe("Web WAV MASTER encoder", () => {
     });
     await expect(createWebWavMaster(new File(["bad"], "Broken.wav")))
       .rejects.toThrow("Could not convert WAV to MASTER MP3 at 320 kbps. Invalid WAV");
+  });
+
+  // Lo definitivo (el navegador no puede decodificarlo, o no es mono ni estéreo) no se reintenta; lo demás sí.
+  const failure = async (decode: () => Promise<unknown>, signal?: AbortSignal) => {
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = decode; });
+    return createWebWavMaster(new File(["bad"], "Broken.wav"), signal).then(() => null, (error: Error) => error);
+  };
+  it("an undecodable WAV or one with more than two channels is unconvertible for good", async () => {
+    const undecodable = await failure(async () => { throw new DOMException("Unable to decode audio data", "EncodingError"); });
+    expect(undecodable).toBeInstanceOf(UnconvertibleWavError);
+    // jsdom antepone el nombre del DOMException; el navegador no.
+    expect(undecodable?.message).toMatch(/^Could not convert WAV to MASTER MP3 at 320 kbps\. (EncodingError: )?Unable to decode audio data$/);
+    const surround = await failure(async () => ({ length: 10, numberOfChannels: 6, sampleRate: 44100, getChannelData: () => new Float32Array(10) }));
+    expect(surround).toBeInstanceOf(UnconvertibleWavError);
+    expect(surround?.message).toBe("Could not convert WAV to MASTER MP3 at 320 kbps. The WAV must contain mono or stereo audio.");
+  });
+  it("any other failure (no memory, a cancellation, another decoding error) may pass and is not unconvertible", async () => {
+    const outOfMemory = await failure(async () => { throw new RangeError("Array buffer allocation failed"); });
+    const otherDecode = await failure(async () => { throw new DOMException("The operation was aborted.", "AbortError"); });
+    const controller = new AbortController(); controller.abort();
+    const cancelled = await failure(async () => { throw new Error("not reached"); }, controller.signal);
+    for (const [error, message] of [[outOfMemory, "Array buffer allocation failed"], [otherDecode, "The operation was aborted."], [cancelled, "aborted"]] as const) {
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(UnconvertibleWavError);
+      expect(error?.message).toMatch(/^Could not convert WAV to MASTER MP3 at 320 kbps\. /);
+      expect(error?.message).toContain(message);
+    }
   });
 });
