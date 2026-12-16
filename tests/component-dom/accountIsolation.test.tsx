@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platformMocks = vi.hoisted(() => ({
-  syncSession: vi.fn(async () => {}),
   disconnect: vi.fn(async () => {}),
 }));
 
@@ -12,7 +11,6 @@ vi.mock("../../src/platform", () => ({
   platform: {
     kind: "web",
     account: { getInstallationId: async () => "installation-test" },
-    cloudAuth: { syncSession: platformMocks.syncSession },
     cloudData: { disconnect: platformMocks.disconnect },
   },
 }));
@@ -62,7 +60,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   setActiveWebAccountId(null);
-  platformMocks.syncSession.mockClear();
   platformMocks.disconnect.mockClear();
   localStorage.setItem("beatgaler:web-session-present:v1", "1");
 });

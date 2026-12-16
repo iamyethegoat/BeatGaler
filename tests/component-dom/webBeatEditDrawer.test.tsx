@@ -8,11 +8,6 @@ const { editorCommit } = vi.hoisted(() => ({ editorCommit: vi.fn() }));
 vi.mock("../../src/platform", () => ({
   platform: {
     kind: "web",
-    capabilities: {
-      reviewBeatCloudCommit: false,
-      browserCloudEditing: true,
-      directGalerCloudTransport: false,
-    },
     importer: {
       slotFilesForBeat: () => ({}),
       pickSlotFile: vi.fn(async () => null),

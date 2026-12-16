@@ -51,12 +51,10 @@ describe("catalogApi", () => {
       const r = await api.resolveContext();
       expect(r.status).toBe(expected);
       expect(f.calls.some((c) => c.url.includes("provision"))).toBe(false);
-      const comp = await chooseLibraryComposition({ enabled: true, api });
+      const comp = await chooseLibraryComposition({ api });
       expect(comp.mode).toBe("blocked");
       expect(compositionMessage(comp)).toBeTruthy();
     }
-    const off = await chooseLibraryComposition({ enabled: false, api: createCatalogApi({ fetchImpl: fakeFetch({}).fetchImpl, baseUrl: () => "x", token: () => null }) });
-    expect(off).toEqual({ mode: "legacy", reason: "flag-off" });
   });
 
   it("listBeats construye la query C5 (tags repetibles, cursor, edge, includeTotal) y mapea errores JSON a CatalogApiError; legacy valida el offset antes de la red", async () => {

@@ -124,4 +124,3 @@ export function createGalleryDownloadsStore(ports: () => GalleryDownloadsPorts) 
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
 }
-type GalleryDownloadsStore = ReturnType<typeof createGalleryDownloadsStore>;

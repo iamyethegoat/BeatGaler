@@ -8,10 +8,9 @@ vi.mock("../../src/lib/webClientId", () => ({
 vi.mock("../../src/features/auth/webSession", () => ({
   getBeatGalerAuthToken: () => "test-token",
   getResolvedCloudApiBase: () => "https://cloud.test",
-  restoreBeatGalerSession: vi.fn(async () => ({ id: 'test-user' })),
 }));
 
-import { webTransportRequestBody } from "../../src/features/cloud/webTransportSession";
+import { bindWebTransportSession, catalogDirectControlRequest, webTransportRequestBody, type WebTransportSessionPublic } from "../../src/features/cloud/webTransportSession";
 
 describe("Web transport control-plane identity", () => {
   it("attaches the authorized browser installation id to every request body", () => {
@@ -30,26 +29,6 @@ describe("Web transport control-plane identity", () => {
 });
 
 describe("Web transport control-plane liveness (M10: comportamiento)", () => {
-  it("restores the shared Web account before the Direct session start request", async () => {
-    const order: string[] = [];
-    const web = await import("../../src/features/auth/webSession");
-    vi.mocked(web.restoreBeatGalerSession).mockImplementationOnce(async () => {
-      order.push("restore");
-      return { id: "test-user" } as never;
-    });
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      order.push("start");
-      return new Response(JSON.stringify({ error: "stop here" }), { status: 400 });
-    }));
-    try {
-      const { reserveWebTransportSession } = await import("../../src/features/cloud/webTransportSession");
-      await expect(reserveWebTransportSession()).rejects.toThrow("stop here");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-    expect(order).toEqual(["restore", "start"]);
-  });
-
   it("aborts a control request that never answers so singleflight callers can settle", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
@@ -60,8 +39,7 @@ describe("Web transport control-plane liveness (M10: comportamiento)", () => {
       });
     }));
     try {
-      const { catalogDirectControlRequest } = await import("../../src/features/cloud/webTransportSession");
-      const request = catalogDirectControlRequest("/transport/session/heartbeat", {});
+      const request = catalogDirectControlRequest("/catalog/v1/direct/session", {});
       const rejection = expect(request).rejects.toThrow("Galer Cloud transport control request timed out.");
       await vi.advanceTimersByTimeAsync(69_999);
       expect(signal?.aborted).toBe(false);
@@ -76,15 +54,42 @@ describe("Web transport control-plane liveness (M10: comportamiento)", () => {
 });
 
 describe("Web transport permanent-credential guard (X28: comportamiento)", () => {
+  const lease = {
+    mode: "galer-direct-temp-mtproto", session_id: "lease-1", transport_id: "bot-1", generation: 4,
+    temp_auth: { version: 1, dc_id: 2, api_id: 1, expected_bot_id: "1", expires_at: null, binding: null },
+  } as unknown as WebTransportSessionPublic;
+  const options = () => ({
+    startPath: "/catalog/v1/direct/session",
+    prepareTempAuth: vi.fn(async () => ({
+      dcId: 2,
+      metadata: { expiresAt: 5000, tempSessionId: { low: 1, high: 0, unsigned: false } },
+      bind: vi.fn(async () => { throw new Error("must not bind"); }),
+      destroy: vi.fn(async () => undefined),
+    }) as never),
+  });
+
   for (const key of ["telegram_api_hash", "api_hash", "bot_token", "telegram_api_id", "credential_envelope"]) {
     it(`refuses a session response carrying "${key}"`, async () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(
-        JSON.stringify({ mode: "galer-direct-temp-mtproto", temp_auth: { dc_id: 2, api_id: 1, expected_bot_id: 1 }, nested: { [key]: "secret" } }),
+        JSON.stringify({ ...lease, temp_auth: { ...lease.temp_auth, expires_at: 5000, binding: {} }, nested: { [key]: "secret" } }),
         { status: 200, headers: { "content-type": "application/json" } },
       )));
       try {
-        const { reserveWebTransportSession } = await import("../../src/features/cloud/webTransportSession");
-        await expect(reserveWebTransportSession()).rejects.toThrow("Galer Cloud refused an unsafe transport credential response.");
+        await expect(bindWebTransportSession(lease, options())).rejects.toThrow("Galer Cloud refused an unsafe transport credential response.");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it(`refuses a reserved lease carrying "${key}" before any handshake`, async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const opts = options();
+      try {
+        await expect(bindWebTransportSession({ ...lease, nested: { [key]: "secret" } } as never, opts))
+          .rejects.toThrow("Galer Cloud refused an unsafe transport credential response.");
+        expect(opts.prepareTempAuth).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
       } finally {
         vi.unstubAllGlobals();
       }

@@ -12,6 +12,7 @@ import { DirectSendError } from "./catalogDirectCore";
 import type { DirectPort } from "./catalogDirectTypes";
 import type { PrefixCache } from "./catalogPrefixCache";
 import { Sha256 } from "./catalogSha256";
+import { sleep } from "../../../lib/async";
 
 export interface MainEntry { fileId: string; fileSha256: string; fileSize: number; prefixSha256: string; offset: number; length: number }
 export interface MainPending { fileId: string; fileSha256: string; fileSize: number; prefixLength: number; direct?: { chatId: string; messageId: number; partSize: number } }
@@ -33,7 +34,7 @@ export interface MainPackApi {
 
 export const MAIN_PACK_DEFAULTS = Object.freeze({ mergeGapBytes: 64 * 1024, maxSpanBytes: 16 * 1024 * 1024, idleMs: 3000, openDelayMs: 4000 });
 const MAGIC = new TextEncoder().encode("BGPACK01");
-const yieldToLoop = () => new Promise<void>((r) => setTimeout(r, 0));
+const yieldToLoop = () => sleep(0);
 const aborted = (signal?: AbortSignal) => signal?.aborted === true;
 
 // ---------- documento BGPACK01: 8 bytes mágicos, u32 BE con la longitud de la cabecera JSON, cabecera y datos ----------
@@ -161,7 +162,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
         if (aborted(signal)) return finish("aborted");
         if (error instanceof CatalogApiError && error.status === 409) return finish("conflict", error.code);
         if (attempt >= 3) return finish("failed", error instanceof CatalogApiError ? error.code : "PUBLISH_FAILED");
-        await new Promise((r) => setTimeout(r, 400 * attempt));
+        await sleep(400 * attempt);
       }
     }
   } catch (error) {

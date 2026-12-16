@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
-globalThis.__BG_DIAG__ = true; // D11: estas pruebas leen las trazas, apagadas por defecto
 
 class FakeWorker {
   static instances: FakeWorker[] = [];
@@ -15,7 +14,7 @@ class FakeWorker {
   }
 
   respond(result: unknown = undefined): void {
-    const request = this.postMessage.mock.calls.findLast(call => call[0]?.op !== "prefetch_batch_cancel")?.[0] as { requestId?: string } | undefined;
+    const request = this.postMessage.mock.calls.at(-1)?.[0] as { requestId?: string } | undefined;
     if (!request?.requestId) throw new Error("Fake Worker has no request to answer.");
     this.onmessage?.({ data: { requestId: request.requestId, ok: true, result } } as MessageEvent);
   }
@@ -42,7 +41,7 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
   it("passes a verified vault peer to a replacement Worker without repeating discovery", async () => {
     const client = new WebTransportWorkerClient(1000);
     const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
-    const initial = client.initialize(session, []);
+    const initial = client.initialize(session);
     const firstWorker = FakeWorker.instances[0];
     expect(firstWorker.postMessage.mock.calls.at(-1)?.[0].session.vault_peer).toBeNull();
     firstWorker.respond();
@@ -54,7 +53,7 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
     await verification;
     firstWorker.onerror?.({} as ErrorEvent);
 
-    const replacement = client.initialize(session, []);
+    const replacement = client.initialize(session);
     const secondWorker = FakeWorker.instances[1];
     expect(secondWorker.postMessage.mock.calls.at(-1)?.[0].session.vault_peer).toEqual(peer);
     secondWorker.respond();
@@ -88,265 +87,6 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
 
     await expect(secondRequest).resolves.toBeUndefined();
   });
-
-  it("reapplies the latest focus after initialize before reporting readiness", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const focus = client.focusPlayback(77, 42);
-    const worker = FakeWorker.instances[0];
-    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ op: "playback_focus", messageId: 77, traceIntentId: 42 }));
-    worker.respond();
-    await focus;
-
-    const initialize = client.initialize({
-      chat_id: -100123,
-      transport_user_id: "transport-1",
-      temp_auth: { expected_bot_id: "77", api_id: 1 },
-    } as any, [11, 12]);
-
-    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({
-      op: "initialize",
-      startupMessageIds: [11, 12],
-    }));
-    worker.respond();
-    await Promise.resolve();
-
-    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({
-      op: "playback_focus",
-      messageId: 77,
-      traceIntentId: 42,
-    }));
-    let settled = false;
-    void initialize.then(() => { settled = true; });
-    await Promise.resolve();
-    expect(settled).toBe(false);
-
-    worker.respond();
-    await expect(initialize).resolves.toBeUndefined();
-  });
-
-  it("does not let a rejected older focus clear the newer same-message intent", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const older = client.focusPlayback(77, 41);
-    const worker = FakeWorker.instances[0];
-    const olderCommand = worker.postMessage.mock.calls.at(-1)?.[0];
-    const current = client.focusPlayback(77, 42);
-    const currentCommand = worker.postMessage.mock.calls.at(-1)?.[0];
-
-    worker.onmessage?.({ data: { requestId: olderCommand.requestId, ok: false, error: "old focus failed" } } as MessageEvent);
-    await expect(older).rejects.toThrow("old focus failed");
-    expect((client as any).playbackCritical).toBe(true);
-    expect((client as any).desiredPlaybackIntentId).toBe(42);
-
-    worker.onmessage?.({ data: { requestId: currentCommand.requestId, ok: true } } as MessageEvent);
-    await expect(current).resolves.toBeUndefined();
-    const stable = client.markPlaybackStable(77, 42);
-    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({
-      op: "playback_stable",
-      messageId: 77,
-      traceIntentId: 42,
-    });
-    worker.respond();
-    await expect(stable).resolves.toBeUndefined();
-  });
-
-  it("correlates a foreground prefix request with its main-thread delivery", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    try {
-      const client = new WebTransportWorkerClient(1000);
-      const request = client.prefetch({ messageId: 777, mimeType: "audio/mpeg", offsetBytes: 0, traceIntentId: 42 });
-      const worker = FakeWorker.instances[0];
-      const command = worker.postMessage.mock.calls[0][0];
-      expect(command).toMatchObject({ op: "prefetch", input: { messageId: 777, traceIntentId: 42 } });
-      worker.respond({ messageId: 777, totalBytes: 200_000, mimeType: "audio/mpeg", prefix: new ArrayBuffer(65_536), playableSeconds: 0, targetMet: true });
-      await request;
-
-      const rows = info.mock.calls
-        .map(([value]) => String(value))
-        .filter(value => value.startsWith("[play-trace] "))
-        .map(value => JSON.parse(value.slice("[play-trace] ".length)))
-        .filter(row => row.request_id === command.requestId);
-      expect(rows.map(row => row.stage)).toEqual(expect.arrayContaining(["WORKER_PLAYBACK_REQUEST_POSTED", "WORKER_PREFIX_RESPONSE_RECEIVED_MAIN"]));
-      for (const row of rows) {
-        expect(row.message_id).toBe(777);
-        expect(row.intent_id).toBe(42);
-        expect(Number.isFinite(row.ts_ms)).toBe(true);
-      }
-    } finally {
-      info.mockRestore();
-    }
-  });
-
-  it("routes warm-prefix progress and cancels one batch member without cancelling the batch", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const onChunk = vi.fn();
-    const handle = client.prefetchBatch({ inputs: [
-      { messageId: 11, mimeType: "audio/mpeg" },
-      { messageId: 12, mimeType: "audio/mpeg" },
-    ] }, onChunk);
-    const worker = FakeWorker.instances[0];
-    const batchRequest = worker.postMessage.mock.calls[0][0];
-
-    worker.onmessage?.({
-      data: {
-        requestId: batchRequest.requestId,
-        event: "prefetch-chunk",
-        progress: {
-          messageId: 11,
-          totalBytes: 200000,
-          mimeType: "audio/mpeg",
-          offsetBytes: 0,
-          chunk: new ArrayBuffer(65536),
-          downloadedBytes: 65536,
-          playableSeconds: 0.7,
-          targetMet: false,
-        },
-      },
-    } as MessageEvent);
-    handle.cancelMessage(11);
-
-    expect(onChunk).toHaveBeenCalledWith(expect.objectContaining({ messageId: 11, downloadedBytes: 65536 }));
-    expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      op: "prefetch_batch_cancel",
-      targetRequestId: batchRequest.requestId,
-      messageId: 11,
-    }));
-
-    worker.onmessage?.({ data: { requestId: batchRequest.requestId, ok: true, result: { results: [] } } } as MessageEvent);
-    await expect(handle.completed).resolves.toEqual({ results: [] });
-  });
-
-  it("rejects a foreground partial prefix that cannot resume without repeating offset zero", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const request = client.prefetch({ messageId: 21, mimeType: "audio/mpeg", offsetBytes: 0 });
-    const worker = FakeWorker.instances[0];
-    const posted = worker.postMessage.mock.calls[0][0];
-
-    worker.onmessage?.({
-      data: {
-        requestId: posted.requestId,
-        ok: true,
-        result: {
-          messageId: 21,
-          totalBytes: 200000,
-          mimeType: "audio/mpeg",
-          prefix: new ArrayBuffer(60000),
-          playableSeconds: 0,
-          targetMet: true,
-        },
-      },
-    } as MessageEvent);
-
-    await expect(request).rejects.toMatchObject({ code: "TRANSFER_FAILED" });
-  });
-
-  it("accepts aligned partial prefixes and short EOF prefixes", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const aligned = client.prefetch({ messageId: 22, mimeType: "audio/mpeg", offsetBytes: 0 });
-    const worker = FakeWorker.instances[0];
-    let posted = worker.postMessage.mock.calls.at(-1)?.[0];
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      ok: true,
-      result: {
-        messageId: 22,
-        totalBytes: 200000,
-        mimeType: "audio/mpeg",
-        prefix: new ArrayBuffer(65536),
-        playableSeconds: 0,
-        targetMet: true,
-      },
-    } } as MessageEvent);
-    await expect(aligned).resolves.toMatchObject({ messageId: 22 });
-
-    const eof = client.prefetch({ messageId: 23, mimeType: "audio/mpeg", offsetBytes: 0 });
-    posted = worker.postMessage.mock.calls.at(-1)?.[0];
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      ok: true,
-      result: {
-        messageId: 23,
-        totalBytes: 60000,
-        mimeType: "audio/mpeg",
-        prefix: new ArrayBuffer(60000),
-        playableSeconds: 0,
-        targetMet: true,
-      },
-    } } as MessageEvent);
-    await expect(eof).resolves.toMatchObject({ messageId: 23 });
-  });
-
-  it("fails only the non-resumable member of a warm batch and never publishes its bytes", async () => {
-    const client = new WebTransportWorkerClient(1000);
-    const onChunk = vi.fn();
-    const onTerminal = vi.fn();
-    const handle = client.prefetchBatch({ inputs: [
-      { messageId: 31, mimeType: "audio/mpeg" },
-      { messageId: 32, mimeType: "audio/mpeg" },
-    ] }, onChunk, onTerminal);
-    const worker = FakeWorker.instances[0];
-    const posted = worker.postMessage.mock.calls[0][0];
-
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      event: "prefetch-chunk",
-      progress: {
-        messageId: 31,
-        totalBytes: 200000,
-        mimeType: "audio/mpeg",
-        offsetBytes: 0,
-        chunk: new ArrayBuffer(60000),
-        downloadedBytes: 60000,
-        playableSeconds: 0,
-        targetMet: true,
-      },
-    } } as MessageEvent);
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      event: "prefetch-chunk",
-      progress: {
-        messageId: 32,
-        totalBytes: 200000,
-        mimeType: "audio/mpeg",
-        offsetBytes: 0,
-        chunk: new ArrayBuffer(65536),
-        downloadedBytes: 65536,
-        playableSeconds: 0,
-        targetMet: true,
-      },
-    } } as MessageEvent);
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      event: "prefetch-terminal",
-      terminal: { messageId: 31, status: "READY" },
-    } } as MessageEvent);
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      event: "prefetch-terminal",
-      terminal: { messageId: 32, status: "READY" },
-    } } as MessageEvent);
-    worker.onmessage?.({ data: {
-      requestId: posted.requestId,
-      ok: true,
-      result: {
-        results: [
-          { ok: true, result: { messageId: 31, totalBytes: 200000, mimeType: "audio/mpeg", prefix: new ArrayBuffer(60000), playableSeconds: 0, targetMet: true } },
-          { ok: true, result: { messageId: 32, totalBytes: 200000, mimeType: "audio/mpeg", prefix: new ArrayBuffer(65536), playableSeconds: 0, targetMet: true } },
-        ],
-      },
-    } } as MessageEvent);
-
-    expect(onChunk).toHaveBeenCalledTimes(1);
-    expect(onChunk).toHaveBeenCalledWith(expect.objectContaining({ messageId: 32, downloadedBytes: 65536 }));
-    expect(onTerminal).toHaveBeenCalledTimes(2);
-    expect(onTerminal).toHaveBeenCalledWith(expect.objectContaining({ messageId: 31, status: "FAILED", code: "TRANSFER_FAILED" }));
-    expect(onTerminal).toHaveBeenCalledWith(expect.objectContaining({ messageId: 32, status: "READY" }));
-    await expect(handle.completed).resolves.toEqual({
-      results: [
-        expect.objectContaining({ ok: false, messageId: 31, code: "TRANSFER_FAILED" }),
-        expect.objectContaining({ ok: true, result: expect.objectContaining({ messageId: 32 }) }),
-      ],
-    });
-  });
 });
 
 describe("Galer Cloud Web transport invalidation publication (M10: comportamiento)", () => {
@@ -377,7 +117,7 @@ describe("Galer Cloud Web transport invalidation publication (M10: comportamient
 
   it("does not publish an invalidation for a worker that never initialized the data plane", async () => {
     const client = new WebTransportWorkerClient(1000);
-    const pending = client.initialize(session, []);
+    const pending = client.initialize(session);
     const rejection = expect(pending).rejects.toThrow();
     FakeWorker.instances[0].onerror?.({} as ErrorEvent);
     await rejection;
@@ -387,7 +127,7 @@ describe("Galer Cloud Web transport invalidation publication (M10: comportamient
 
   it("publishes exactly one invalidation after an initialized data plane is lost", async () => {
     const client = new WebTransportWorkerClient(1000);
-    const pending = client.initialize(session, []);
+    const pending = client.initialize(session);
     FakeWorker.instances[0].respond();
     await pending;
     expect(invalidated).toBe(0);
@@ -461,7 +201,7 @@ describe("Galer Cloud Web transport: lecturas del catálogo y clave temporal en 
   it("solo una renovación de credenciales pide el relevo sin cortes; una inicialización normal no", async () => {
     const client = new WebTransportWorkerClient(1000);
     const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
-    const initial = client.initialize(session, []);
+    const initial = client.initialize(session);
     const worker = FakeWorker.instances[0];
     expect(worker.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty("renewal");
     worker.respond(); await initial;

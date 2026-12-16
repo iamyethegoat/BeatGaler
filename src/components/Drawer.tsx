@@ -92,7 +92,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<PlatformCloudCommitProgress | null>(null);
   const [reviewSlotNames, setReviewSlotNames] = useState<Partial<Record<PlatformImportSlotKind, string>>>(() => {
-    const slots = platform.capabilities.reviewBeatCloudCommit ? platform.importer.slotFilesForBeat(beat.id) : {};
+    const slots = platform.importer.slotFilesForBeat(beat.id);
     return Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name]));
   });
   const [error, setError] = useState<string | null>(null);
@@ -127,10 +127,8 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
       setData({ ...beat, tags: [] });
       return;
     }
-    if (platform.capabilities.reviewBeatCloudCommit) {
-      const slots = platform.importer.slotFilesForBeat(beat.id);
-      setReviewSlotNames(Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name])));
-    }
+    const slots = platform.importer.slotFilesForBeat(beat.id);
+    setReviewSlotNames(Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name])));
     if (displayedBeatIdRef.current === beat.id) {
       setData(current => ({
         ...current,
@@ -251,7 +249,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
     setSaveProgress(null);
     setError(null);
     try {
-      if (platform.capabilities.reviewBeatCloudCommit && reviewInfo) {
+      if (reviewInfo) {
         const updated = { ...validatedData, cloud_status: "PENDING_UPLOAD" };
         if (reviewAction === "all" && onSaveAll) await onSaveAll(updated);
         else {
@@ -268,7 +266,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
         if (closeAfterSave) onClose();
         return;
       }
-      if (platform.capabilities.browserCloudEditing && !reviewInfo && !onCloudMutationCommit) {
+      if (!reviewInfo && !onCloudMutationCommit) {
         const committed = await platform.editor.commit(
           beat,
           validatedData,
@@ -467,7 +465,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                 </div>
               )}
 
-              {reviewInfo && platform.capabilities.reviewBeatCloudCommit && <>
+              {reviewInfo && <>
                 <List>
                   {FILE_SLOTS.map(({ kind, title }) => {
                     const filename = reviewSlotNames[kind];
@@ -477,7 +475,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                 <p className="bgo-note">Each file is stored as one Cloud file. Nothing is uploaded until you save.</p>
               </>}
 
-              {!reviewInfo && platform.capabilities.browserCloudEditing && <>
+              {!reviewInfo && <>
                 <List>
                   {FILE_SLOTS.map(({ kind, title }) => {
                     const queued = pendingWebEdit[kind];

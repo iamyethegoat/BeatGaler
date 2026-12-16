@@ -57,15 +57,3 @@ export function useTagColors(): TagColorMap {
   return state;
 }
 
-// Moves a persisted color when a tag is renamed globally.
-export function renameTagColor(oldTag: string, newTag: string) {
-  const oldKey = key(oldTag);
-  const newKey = key(newTag);
-  if (!oldKey || !newKey || oldKey === newKey) return;
-  const next = { ...colors };
-  if (next[oldKey] && !next[newKey]) next[newKey] = next[oldKey];
-  delete next[oldKey];
-  colors = next;
-  persist();
-  notify();
-}

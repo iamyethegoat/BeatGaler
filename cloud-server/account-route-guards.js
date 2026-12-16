@@ -7,7 +7,6 @@ const { wrapRuntimeUse } = require('./runtime-operability');
 const { wrapSecurityHeadersUse } = require('./security-headers');
 const { wrapLegacyMediaUploadPost } = require('./legacy-media-upload-disable');
 const { wrapHttpContainmentPost, wrapHttpContainmentGet } = require('./http-containment');
-const { wrapProductiveTempAuthPost } = require('./productive-temp-auth-boundary');
 const { createAccountRouteGuards } = require('./account-request-adapter');
 
 // Each guard delegates to the entries installed before it, ending at the original Express method.
@@ -17,7 +16,6 @@ const ROUTE_GUARD_TABLE = Object.freeze([
   { id: 'legacy-media-upload-disable', method: 'post', wrap: wrapLegacyMediaUploadPost },
   { id: 'http-containment', method: 'post', wrap: wrapHttpContainmentPost },
   { id: 'http-containment', method: 'get', wrap: wrapHttpContainmentGet },
-  { id: 'productive-temp-auth-boundary', method: 'post', wrap: wrapProductiveTempAuthPost },
 ]);
 
 // Per-instance guard state: install* write entries, wraps read them lazily at registration time.

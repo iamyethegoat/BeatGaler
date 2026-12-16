@@ -4,12 +4,10 @@ on:
   pull_request:
     paths:
       - 'cloud-server/billing-webhook-durable.js'
-      - 'cloud-server/billing-webhook.js'
       - 'cloud-server/billing-polar-sandbox.js'
       - 'cloud-server/migrations/**'
       - 'cloud-server/postgres-migrations.js'
       - 'cloud-server/tests/billing-webhook-durable.integration.cjs'
-      - 'cloud-server/tests/billing-webhook.test.cjs'
       - 'cloud-server/tests/billing-v1-migrations.integration.cjs'
       - 'cloud-server/package.json'
       - 'cloud-server/package-lock.json'

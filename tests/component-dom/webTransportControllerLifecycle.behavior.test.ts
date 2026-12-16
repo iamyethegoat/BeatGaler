@@ -67,11 +67,7 @@ function harness() {
   const api: WebTransportControlApi = {
     reserve: vi.fn(async () => bootstrap()),
     bind: vi.fn(async () => session()),
-    activate: vi.fn(async () => {}),
-    heartbeat: vi.fn(async () => ({ expired: false, credentialRefresh: null })),
-    authorize: vi.fn(async () => {}),
-    begin: vi.fn(async () => ({ expired: false, waitMs: null, credentialRefresh: null, operationId: "op-1" })),
-    end: vi.fn(async () => {}),
+    heartbeat: vi.fn(async () => ({ credentialRefresh: null })),
     stop: vi.fn(async () => {}),
   };
   return { runtime, api, controller: new WebTransportController(runtime, api) };
@@ -95,7 +91,6 @@ describe("WebTransportController lifecycle behavior", () => {
     const pending = controller.waitForVaultPeerReady().then(() => { vaultReady = true; });
     await Promise.resolve();
     expect(vaultReady).toBe(false);
-    expect(api.begin).not.toHaveBeenCalled();
 
     identity.resolve();
     await Promise.resolve();
@@ -108,8 +103,8 @@ describe("WebTransportController lifecycle behavior", () => {
     await controller.disconnect();
   });
 
-  it("resolves playback connect while getMe/getChat remain pending and blocks writes until both finish", async () => {
-    const { runtime, api, controller } = harness();
+  it("keeps vault operations waiting for getMe even when getChat finishes first", async () => {
+    const { runtime, controller } = harness();
     const identity = deferred<void>();
     const chat = deferred<void>();
     vi.mocked(runtime.verifyIdentity).mockReturnValue(identity.promise);
@@ -120,23 +115,19 @@ describe("WebTransportController lifecycle behavior", () => {
     expect(runtime.verifyIdentity).toHaveBeenCalledOnce();
     expect(runtime.verifyReady).toHaveBeenCalledOnce();
 
-    const write = controller.beginOperation("commit_edit", { objectType: "beat", objectIds: ["beat-1"] });
-    await Promise.resolve();
-    expect(api.begin).not.toHaveBeenCalled();
-    expect(api.authorize).not.toHaveBeenCalled();
-
-    identity.resolve();
-    await Promise.resolve();
-    expect(api.begin).not.toHaveBeenCalled();
+    let vaultReady = false;
+    const pending = controller.waitForVaultPeerReady().then(() => { vaultReady = true; });
     chat.resolve();
-
-    await expect(write).resolves.toMatchObject({ operationId: "op-1" });
-    expect(api.begin).toHaveBeenCalledOnce();
-    expect(api.authorize).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vaultReady).toBe(false);
+    identity.resolve();
+    await pending;
+    expect(vaultReady).toBe(true);
     await controller.disconnect();
   });
 
-  it.each(["identity", "chat"] as const)("fails closed when background %s verification fails after playback readiness", async failed => {
+  it.each(["identity", "chat"] as const)("fails closed when background %s verification fails after session readiness", async failed => {
     const { runtime, api, controller } = harness();
     const identity = deferred<void>();
     const chat = deferred<void>();
@@ -153,10 +144,9 @@ describe("WebTransportController lifecycle behavior", () => {
     }
 
     await vi.waitFor(() => expect(runtime.shutdown).toHaveBeenCalled());
-    expect(api.stop).toHaveBeenCalledWith(expect.objectContaining({ session_id: "session-1" }));
-    await expect(controller.beginOperation("commit_edit", { objectType: "beat", objectIds: ["beat-1"] }))
-      .rejects.toThrow();
-    expect(api.authorize).not.toHaveBeenCalled();
+    expect(api.stop).toHaveBeenCalledOnce();
+    expect(controller.currentSession).toBeNull();
+    await expect(controller.waitForVaultPeerReady()).rejects.toThrow();
   });
 
   it("keeps a healthy session and Worker when only the vault peer is unresolved, then retries verification", async () => {
@@ -165,18 +155,15 @@ describe("WebTransportController lifecycle behavior", () => {
     vi.mocked(runtime.verifyReady).mockRejectedValueOnce(peerMiss).mockRejectedValueOnce(peerMiss).mockResolvedValue(undefined);
 
     const connected = await controller.connect();
-    await expect(controller.beginOperation("get_index", { objectType: "index", objectIds: ["pinned"] }))
-      .rejects.toMatchObject({ code: "PEER_NOT_RESOLVED" });
+    await expect(controller.waitForVaultPeerReady()).rejects.toMatchObject({ code: "PEER_NOT_RESOLVED" });
     expect(runtime.shutdown).not.toHaveBeenCalled();
     expect(api.stop).not.toHaveBeenCalled();
-    expect(api.begin).not.toHaveBeenCalled();
+    expect(controller.currentSession).toBe(connected);
 
-    const lease = await controller.beginOperation("get_index", { objectType: "index", objectIds: ["pinned"] });
-    expect(lease.operationId).toBe("op-1");
+    await expect(controller.waitForVaultPeerReady()).resolves.toBeUndefined();
     expect(vi.mocked(runtime.verifyReady)).toHaveBeenCalledTimes(3);
     expect(api.reserve).toHaveBeenCalledOnce();
     expect(await controller.connect()).toBe(connected);
-    await controller.endOperation(lease);
     await controller.disconnect();
   });
 
@@ -188,8 +175,8 @@ describe("WebTransportController lifecycle behavior", () => {
 
     await controller.connect();
     await vi.waitFor(() => expect(runtime.shutdown).toHaveBeenCalledOnce());
-    expect(api.stop).toHaveBeenCalledWith(expect.objectContaining({ session_id: "session-1" }));
-    expect(api.begin).not.toHaveBeenCalled();
+    expect(api.stop).toHaveBeenCalledOnce();
+    expect(controller.currentSession).toBeNull();
   });
 
   it("does not publish a late session when logout wins during reserve", async () => {
@@ -208,23 +195,21 @@ describe("WebTransportController lifecycle behavior", () => {
     await expect(controller.connect()).rejects.toThrow("closed");
   });
 
-  it("does not publish a late session when logout wins during bind/activate", async () => {
+  it("does not publish a late session when logout wins during bind", async () => {
     const { runtime, api, controller } = harness();
     const binding = deferred<WebTransportSession>();
-    const activation = deferred<void>();
     vi.mocked(api.bind).mockReturnValue(binding.promise);
-    vi.mocked(api.activate).mockReturnValue(activation.promise);
 
     const connect = controller.connect();
     await vi.waitFor(() => expect(api.bind).toHaveBeenCalledOnce());
     const disconnect = controller.disconnect();
     binding.resolve(session());
-    activation.resolve();
 
     await expect(connect).rejects.toThrow("superseded");
     await disconnect;
     expect(runtime.initialize).not.toHaveBeenCalled();
     expect(runtime.verifyIdentity).not.toHaveBeenCalled();
+    expect(controller.currentSession).toBeNull();
   });
 
   it("does not publish a late session when logout wins during Worker initialize", async () => {
@@ -241,105 +226,48 @@ describe("WebTransportController lifecycle behavior", () => {
     await disconnect;
     expect(runtime.verifyIdentity).not.toHaveBeenCalled();
     expect(runtime.verifyReady).not.toHaveBeenCalled();
+    expect(controller.currentSession).toBeNull();
   });
 
   it("does not revive an older generation when logout races a credential refresh", async () => {
+    vi.useFakeTimers();
     const { runtime, api, controller } = harness();
     await controller.connect();
     await vi.waitFor(() => expect(runtime.verifyReady).toHaveBeenCalled());
 
     const replacing = deferred<void>();
     vi.mocked(runtime.replaceCredentials).mockReturnValueOnce(replacing.promise);
-    vi.mocked(api.begin)
-      .mockResolvedValueOnce({ expired: false, waitMs: null, credentialRefresh: session(2), operationId: null })
-      .mockResolvedValueOnce({ expired: false, waitMs: null, credentialRefresh: null, operationId: "old-generation-write" });
+    vi.mocked(api.heartbeat).mockResolvedValueOnce({ credentialRefresh: session(2) });
 
-    const write = controller.beginOperation("commit_edit", { objectType: "beat", objectIds: ["beat-1"] });
+    await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(() => expect(runtime.replaceCredentials).toHaveBeenCalledOnce());
     const disconnect = controller.disconnect();
     replacing.resolve();
 
-    await expect(write).rejects.toThrow();
     await disconnect;
-    expect(api.authorize).not.toHaveBeenCalledWith(
-      expect.anything(), "old-generation-write", expect.anything(), expect.anything(),
-    );
+    expect(controller.currentSession).toBeNull();
     await expect(controller.connect()).rejects.toThrow("closed");
+    await expect(controller.waitForVaultPeerReady()).rejects.toThrow("closed");
+    expect(api.reserve).toHaveBeenCalledOnce();
   });
 
-  it("treats heartbeat expiry as integral local invalidation and denies subsequent reuse", async () => {
+  it("drops the session, stops the Worker and stops renewing when a key renewal fails; the next open is a new session", async () => {
     vi.useFakeTimers();
     const { runtime, api, controller } = harness();
-    vi.mocked(api.heartbeat).mockResolvedValueOnce({ expired: true, credentialRefresh: null });
-
     await controller.connect();
+    vi.mocked(api.heartbeat).mockResolvedValueOnce({ credentialRefresh: session(2) });
+    vi.mocked(runtime.replaceCredentials).mockRejectedValueOnce(new Error("AUTH_KEY_UNREGISTERED"));
+
     await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(api.heartbeat).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(runtime.shutdown).toHaveBeenCalled());
+    await vi.waitFor(() => expect(runtime.shutdown).toHaveBeenCalledOnce());
+    expect(controller.currentSession).toBeNull();
+    const heartbeats = vi.mocked(api.heartbeat).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.heartbeat).toHaveBeenCalledTimes(heartbeats);
 
-    // Expiry clears the old local generation. A later operation can only create
-    // a brand-new session; it cannot authorize against the expired object.
-    expect(api.authorize).not.toHaveBeenCalled();
-    await controller.disconnect();
-  });
-
-  it("renews an active operation lease and stops renewing it at disconnect", async () => {
-    vi.useFakeTimers();
-    const { api, controller } = harness();
-    api.renew = vi.fn(async () => ({ expired: false }));
-    await controller.connect();
-    await vi.advanceTimersByTimeAsync(1);
-    await controller.beginOperation("get_index", { objectType: "index", objectIds: ["pinned"] });
-
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(api.renew).toHaveBeenCalledWith(expect.objectContaining({ session_id: "session-1" }), "op-1");
-    await controller.disconnect();
-    const renewalsAtDisconnect = vi.mocked(api.renew).mock.calls.length;
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(api.renew).toHaveBeenCalledTimes(renewalsAtDisconnect);
-  });
-
-  it("fences an isolated replace_index Worker before the server can hand its lease to another installation", async () => {
-    vi.useFakeTimers();
-    const { runtime, api, controller } = harness();
-    const workerWrite = deferred<void>();
-    let workerHasWriteAuthority = true;
-    let bWasGranted = false;
-    const authorityAtGrant: boolean[] = [];
-
-    vi.mocked(runtime.abortImmediately!).mockImplementation(() => {
-      workerHasWriteAuthority = false;
-      workerWrite.reject(new Error("Worker terminated after liveness loss"));
-    });
-    api.renew = vi.fn(async () => { throw new Error("network partition"); });
-
-    // The fake Cloud refuses B until the 15s server lease ends. At that point
-    // it records whether A still has a usable Worker; this models the only
-    // dangerous handoff boundary for a pinned-index replacement.
-    setTimeout(() => {
-      authorityAtGrant.push(workerHasWriteAuthority);
-      bWasGranted = !workerHasWriteAuthority;
-    }, 15_000);
-
-    const writeA = controller.withOperation(
-      "replace_index",
-      { objectType: "index", objectIds: ["pinned"] },
-      async () => workerWrite.promise,
-    );
-    // The Worker is intentionally aborted by the watchdog before this test
-    // awaits the operation below; mark the expected rejection handled now.
-    void writeA.catch(() => {});
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(api.renew).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(6_000);
-
-    expect(runtime.abortImmediately).toHaveBeenCalledOnce();
-    expect(workerHasWriteAuthority).toBe(false);
-    await expect(writeA).rejects.toThrow("Worker terminated");
-
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(bWasGranted).toBe(true);
-    expect(authorityAtGrant).toEqual([false]);
+    const reopened = await controller.connect();
+    expect(api.reserve).toHaveBeenCalledTimes(2);
+    expect(controller.currentSession).toBe(reopened);
     await controller.disconnect();
   });
 });

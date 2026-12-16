@@ -18,20 +18,14 @@
     "helpers/testHarness.ts",
     "unit/metadataValidation.test.ts",
     "unit/playbackReadiness.test.ts",
-    "unit/beatRuntimeState.test.ts",
-    "unit/dragDropLogic.test.ts",
     "unit/securityFuzz.test.ts",
     "unit/proceduralBeatBackground.test.ts",
     "../src/lib/metadataValidation.ts",
     "../src/features/playback/playbackReadiness.ts",
-    "../src/features/state/beatRuntimeState.ts",
-    "../src/features/dragdrop/externalDropEffect.ts",
     "../src/lib/proceduralBeatBackground.ts",
     "component/componentLogic.test.ts",
     "../src/features/components/componentLogic.ts",
     "unit/userVisibleError.test.ts",
-    "../src/lib/userVisibleError.ts",
-    "unit/platformCapabilities.test.ts",
-    "../src/platform/capabilities.ts"
+    "../src/lib/userVisibleError.ts"
   ]
 }

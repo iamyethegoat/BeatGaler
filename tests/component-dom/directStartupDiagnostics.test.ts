@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readDirectStartupDiagnostics, startupCacheContext } from "../../src/features/perf/directStartupDiagnostics";
+import { startupCacheContext } from "../../src/features/perf/directStartupDiagnostics";
 import { observePlayStep, playTrace } from "../../src/features/playback/playTrace";
 globalThis.__BG_DIAG__ = true; // D11: estas pruebas leen las trazas, apagadas por defecto
 
@@ -35,20 +35,5 @@ describe("Issue #97 Phase 1 diagnostics", () => {
     await expect(observePlayStep("SUCCESS", async () => result)).resolves.toBe(result);
     const error = new Error("private-error-payload");
     await expect(observePlayStep("FAILURE", async () => { throw error; })).rejects.toBe(error);
-  });
-
-  it("drops secret and unexpected fields from the optional server header", () => {
-    const result = readDirectStartupDiagnostics(JSON.stringify({
-      request_id: "12345678-1234-1234-1234-123456789abc", outcome: "done", elapsed_ms: 125,
-      token: "secret", session_id: "sensitive-id",
-      events: [{ stage: "LEASE_SELECTED", server_lease: "reused", lease_state: "ACTIVE", auth_key: "secret" },
-        { stage: "unexpected-secret", t_ms: 20 }],
-    }));
-    expect(result?.server_events).toHaveLength(1);
-    expect(result?.server_events[0]).toMatchObject({ server_lease: "reused", lease_state: "ACTIVE" });
-    expect(JSON.stringify(result)).not.toMatch(/secret|sensitive-id|auth_key/);
-    expect(readDirectStartupDiagnostics(null)).toBeNull();
-    expect(readDirectStartupDiagnostics("not-json")).toBeNull();
-    expect(readDirectStartupDiagnostics("x".repeat(12_001))).toBeNull();
   });
 });

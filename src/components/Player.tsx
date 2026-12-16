@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalSto
 import ReactDOM from "react-dom";
 import type { Beat } from "../types";
 import { Artwork } from "./ui";
-import { platform } from "../platform";
 import shufflePng from "../assets/player-icons/shuffle.png";
 import repeatPng from "../assets/player-icons/repeat.png";
 import backwardFillPng from "../assets/player-icons/backward.fill.png";
@@ -50,7 +49,6 @@ interface Props {
   onCycleRepeat: () => void;
   onToggleQueue: () => void;
   onPlayQueueIndex: (index: number) => void;
-  canAddBeat: boolean;
   onAddBeat: () => void;
   onDetail: (beat: Beat) => void;
   onEdit: (beat: Beat) => void;
@@ -59,11 +57,11 @@ interface Props {
 }
 
 /** The current beat's actions, opened from "More": the system's menu, anchored over the playbar. */
-function ContextMenu({ anchor, onEdit, onDetail, onAddToQueue, onDelete, canReveal, onReveal, onClose }: {
+function ContextMenu({ anchor, onEdit, onDetail, onAddToQueue, onDelete, onClose }: {
   anchor: { right: number; top: number };
   onEdit: () => void; onDetail: () => void;
   onAddToQueue: () => void;
-  onDelete: () => void; canReveal: boolean; onReveal: () => void; onClose: () => void;
+  onDelete: () => void; onClose: () => void;
 }) {
   React.useEffect(() => {
     const onAnyClick = () => onClose();
@@ -83,15 +81,11 @@ function ContextMenu({ anchor, onEdit, onDetail, onAddToQueue, onDelete, canReve
     };
   }, []);
 
-  const actions: Record<string, () => void> = { edit: onEdit, detail: onDetail, queue: onAddToQueue, reveal: onReveal, remove: onDelete };
+  const actions: Record<string, () => void> = { edit: onEdit, detail: onDetail, queue: onAddToQueue, remove: onDelete };
   const items: MenuItem[] = [
     { id: "edit", label: "Edit metadata", icon: "edit" },
     { id: "detail", label: "View detail", icon: "grid" },
     { id: "queue", label: "Add to queue", icon: "plus" },
-    ...(canReveal ? [{
-      id: "reveal", icon: "folder" as const,
-      label: typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "Reveal in Finder" : "Reveal in Explorer",
-    }] : []),
     { id: "remove", label: "Remove from library", icon: "trash", danger: true },
   ];
   // The system's menu: 240px wide, 44px rows, 8px padding. It opens upwards from the button, inside the window.
@@ -259,7 +253,6 @@ export default function Player({
   onCycleRepeat,
   onToggleQueue,
   onPlayQueueIndex,
-  canAddBeat,
   onAddBeat,
   onDetail,
   onEdit,
@@ -434,9 +427,9 @@ export default function Player({
       {/* RIGHT: Auxiliary Controls */}
       <div className="bg-playbar-aux">
         {/* The way to add a beat while something plays: green, so it is seen. */}
-        {canAddBeat && <button type="button" className="bg-playbar-btn" data-tone="add" onClick={onAddBeat} title="Add beat">
+        <button type="button" className="bg-playbar-btn" data-tone="add" onClick={onAddBeat} title="Add beat">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>}
+        </button>
         <button
           type="button"
           className="bg-playbar-btn"
@@ -510,8 +503,6 @@ export default function Player({
           onDetail={() => onDetail(beat)}
           onAddToQueue={() => onAddToQueue(beat)}
           onDelete={() => onDelete(beat)}
-          canReveal={platform.capabilities.revealLocalFile}
-          onReveal={() => void platform.system.revealPath(beat.folder_path)}
           onClose={() => setMenu(null)}
         />
       )}

@@ -13,7 +13,6 @@ const { pickFile } = vi.hoisted(() => ({ pickFile: vi.fn(async (): Promise<File 
 vi.mock("../../src/platform", () => ({
   platform: {
     kind: "web",
-    capabilities: { reviewBeatCloudCommit: true, browserCloudEditing: true, directGalerCloudTransport: false },
     importer: { slotFilesForBeat: () => ({}), pickSlotFile: vi.fn(async () => null) },
     editor: { pickFile, commit: vi.fn(async () => { throw new Error("legacy web editor must not be used by the catalog"); }) },
   },

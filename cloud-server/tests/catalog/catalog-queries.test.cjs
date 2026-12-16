@@ -217,7 +217,7 @@ test('sin biblioteca POSTGRES delega en resolveContext (404/409), error SQL → 
   const noLib = fakePool({ lib: null, onQuery: (sql) => (/FROM vaults v WHERE/.test(sql) ? { rows: [vault] } : null) });
   await assert.rejects(make(noLib).listBeats({ userId: 'u1' }), (e) => e.code === 'LIBRARY_NOT_PROVISIONED' && e.status === 404);
   const seq = noLib.statements.map((s) => s.sql);
-  assert.ok(seq.indexOf('COMMIT') < seq.indexOf('BEGIN READ ONLY'), 'la transacción de lectura se cierra antes de resolveContext');
+  assert.ok(seq.slice(0, seq.indexOf('BEGIN READ ONLY')).includes('ROLLBACK'), 'la transacción de lectura se cierra antes de resolveContext');
   assert.equal(noLib.client.released, 2, 'ambos clientes (lista + contexto) liberados');
   const legacy = fakePool({ lib: { ...LIB, authority: 'LEGACY' } });
   await assert.rejects(make(legacy).listBeats({ userId: 'u1' }), (e) => e.code === 'LIBRARY_RESET_REQUIRED' && e.status === 409);

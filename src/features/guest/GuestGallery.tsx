@@ -138,9 +138,9 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
           <div className="lab-gallery-grid">
             {beats.map((beat) => (
               <div key={beat.id} data-card={beat.id}>
-                <CatalogBeatCard beat={beat} playbackInteractive tagFrequency={tagFrequency} showIncompleteWarnings={false}
-                  playing={audio.state.playingId === beat.id && audio.state.isPlaying} selected={false} selectedCount={0} selectMode={false} networkOnline
-                  onBulkEdit={noop} onBulkDelete={noop} onPlay={play} onWarm={noop}
+                <CatalogBeatCard beat={beat}
+                  playing={audio.state.playingId === beat.id && audio.state.isPlaying} selected={false} selectedCount={0} selectMode={false}
+                  onBulkEdit={noop} onBulkDelete={noop} onPlay={play}
                   onDetail={(b) => setDrawer({ beatId: b.id, mode: "detail" })} onEdit={(b) => setDrawer({ beatId: b.id, mode: "edit" })}
                   onDelete={(b) => void remove(b)} onAddToQueue={play} onCloudFiles={download} onToggleSelect={noop} />
               </div>
@@ -178,7 +178,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
         <Player beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
           showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
           onToggle={audio.togglePause} onSeek={audio.seek} onPrev={() => step(-1)} onNext={() => step(1)} onVolumeChange={audio.setVolume}
-          onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} canAddBeat onAddBeat={openAdd}
+          onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} onAddBeat={openAdd}
           onDetail={(b) => setDrawer({ beatId: b.id, mode: "detail" })} onEdit={(b) => setDrawer({ beatId: b.id, mode: "edit" })} onDelete={(b) => void remove(b)} onAddToQueue={noop} />
       )}
     </div>

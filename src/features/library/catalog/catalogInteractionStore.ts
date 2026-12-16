@@ -1,3 +1,4 @@
+import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import type { Beat } from "../../../types";
 // T13 / V07-A — InteractionStore por cuenta (plan B §3; r4 §4 y §6; MATRIZ-V V07 §11–§12; RV4).
 // Selección GLOBAL server-side: el navegador guarda solo token (selectionId), selectionVersion (CAS), count y flags de los DTO residentes;
@@ -9,6 +10,7 @@ import type { Beat } from "../../../types";
 // confirmación → operación durable → progreso; un resultado parcial nunca se presenta como éxito total. Sin reorden manual Web.
 import { useSyncExternalStore } from "react";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../../lib/notice";
+import { sleep as wait, trimOldest } from "../../../lib/async";
 import { CatalogApiError, type CatalogApi, type CatalogFacetsPage, type CatalogQueryFilters, type CatalogSort, type CatalogState } from "./catalogApi";
 import { type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
 
@@ -51,7 +53,6 @@ export interface InteractionStoreOptions {
 export const SELECTION_CLEARED_NOTICE = infoNotice("Selection cleared because the filters changed");
 const TERMINAL: ReadonlySet<CatalogBulkStatus> = new Set(["COMPLETED", "PARTIAL", "CONFLICT", "CANCELLED", "FAILED", "BLOCKED"]);
 const BLOCKED_NOTICE = "The operation was blocked and did not finish. Check your connection or try again.";
-const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const emptySelection = (): SelectionState => ({ status: "none", selectionId: null, selectionVersion: null, setId: null, sort: null, defaultSelected: false, count: 0, baseRevision: null, flags: {}, anchor: null, notice: null, error: null });
 const reportOf = (op: CatalogBulkOperation): BulkReport => ({ total: op.progress.total, confirmed: op.progress.confirmed, notExecuted: op.progress.notExecuted, cancelled: op.progress.cancelled, conflictBatchSeq: op.progress.conflictBatchSeq, completed: op.status === "COMPLETED" && op.progress.confirmed === op.progress.total });
 const bulkOf = (op: CatalogBulkOperation): BulkState => ({ operationId: op.operationId, kind: op.kind, status: op.status, report: reportOf(op), expectedRevision: op.expectedRevision, error: op.status === "BLOCKED" ? BLOCKED_NOTICE : null });
@@ -59,9 +60,9 @@ const messageOf = (error: unknown): string => (error instanceof CatalogApiError 
 
 export function createCatalogInteractionStore(options: InteractionStoreOptions) {
   const { commands, api } = options;
-  const newKey = options.idempotencyKey ?? defaultKey;
+  const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
   const now = options.now ?? (() => Date.now());
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = options.sleep ?? wait;
   const pollIntervalMs = options.pollIntervalMs ?? 1000;
   const maxPollMs = options.maxPollMs ?? 10 * 60_000;
   const setReadyTimeoutMs = options.setReadyTimeoutMs ?? 60_000;
@@ -239,7 +240,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     const gen = generation;
     const page = await api.facets({ scope, q: q || undefined, limit }); assertAccount(gen);
     facets.set(key, { page, at: now() });
-    while (facets.size > facetsCacheMax) facets.delete(facets.keys().next().value as string);
+    trimOldest(facets, facetsCacheMax);
     set({ facetsCacheSize: facets.size });
     return page;
   }

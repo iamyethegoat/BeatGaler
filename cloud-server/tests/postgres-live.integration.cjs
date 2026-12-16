@@ -10,12 +10,6 @@ const { importLegacyControlPlane, buildLegacyRows } = require('../legacy-import-
 const { exportLegacyAccounts } = require('../legacy-exporter.js');
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope.js');
 const {
-  beginDirectOperation,
-  recordExternalEffect,
-  markIndexCommitted,
-  markOperationCommitted,
-} = require('../direct-operation-repository.js');
-const {
   reconcileIndexObservation,
   discoverOrphanUploads,
 } = require('../index-reconciliation.js');
@@ -212,13 +206,10 @@ async function main() {
   assert.equal(secondObservation.current.manifest_sha256, indexHashB);
 
   // Crash-after-external-effect simulation: produced IDs survive, INDEX omits one, and only the old unreferenced ID becomes debt.
-  await beginDirectOperation(poolA, {
-    id: 'op-orphan-live', idempotencyKey: 'op-orphan-live-key', vaultId: vault.id, operationType: 'upload',
-  });
-  await recordExternalEffect(poolA, {
-    idempotencyKey: 'op-orphan-live-key', producedObjectIds: ['message-kept', 'message-orphan'],
-  });
-  await poolA.query("UPDATE direct_operations SET updated_at=now()-interval '10 minutes' WHERE idempotency_key='op-orphan-live-key'");
+  // A COMMITTED operation is never scanned, even when the INDEX omits what it produced.
+  await poolA.query(`INSERT INTO direct_operations(id,idempotency_key,vault_id,operation_type,state,produced_object_ids,updated_at)
+    VALUES ('op-orphan-live','op-orphan-live-key',$1,'upload','EXTERNAL_EFFECT','["message-kept","message-orphan"]'::jsonb,now()-interval '10 minutes'),
+           ('op-good-live','op-good-live-key',$1,'replace_asset','COMMITTED','["message-new"]'::jsonb,now()-interval '10 minutes')`, [vault.id]);
   const discoveredA = await discoverOrphanUploads(poolA, {
     vaultId: vault.id,
     authoritativeObjectIds: ['message-kept'],
@@ -235,6 +226,7 @@ async function main() {
   assert.equal(discoveredB.length, 1, 'repeat discovery may return the same durable debt but must not duplicate it');
   assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-orphan'")).rows[0].n, 1);
   assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-kept'")).rows[0].n, 0);
+  assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-new'")).rows[0].n, 0);
 
   const reconciledByWorker = await reconcileVault(poolA, {
     vaultId: vault.id,
@@ -249,21 +241,6 @@ async function main() {
   });
   assert.equal(reconciledByWorker.observation.authority, 'pinned-index');
   assert.equal((await poolA.query("SELECT count(*)::int AS n FROM garbage_journal WHERE object_id='message-orphan'")).rows[0].n, 1, 'worker reconciliation must remain idempotent');
-
-  // Normal saga transition is monotonic and replay-safe.
-  await beginDirectOperation(poolA, {
-    id: 'op-good-live', idempotencyKey: 'op-good-live-key', vaultId: vault.id, operationType: 'replace_asset',
-  });
-  await recordExternalEffect(poolA, { idempotencyKey: 'op-good-live-key', producedObjectIds: ['message-new'] });
-  await markIndexCommitted(poolA, { idempotencyKey: 'op-good-live-key' });
-  const committed = await markOperationCommitted(poolA, { idempotencyKey: 'op-good-live-key' });
-  assert.equal(committed.state, 'COMMITTED');
-  const committedReplay = await markOperationCommitted(poolA, { idempotencyKey: 'op-good-live-key' });
-  assert.equal(committedReplay.state, 'COMMITTED');
-  await assert.rejects(
-    () => recordExternalEffect(poolA, { idempotencyKey: 'op-good-live-key', producedObjectIds: ['message-other'] }),
-    /Illegal Direct operation transition/,
-  );
 
   // Simulate an authoritative PG write after migration, then prove rollback export retains it and decrypts recoverable secrets.
   await poolA.query("INSERT INTO users(id,username,email,created_at,updated_at) VALUES('postcut-u2','postcut','postcut@example.com',now(),now())");
@@ -303,7 +280,7 @@ async function main() {
     env,
   });
 
-  console.log('PASS live PostgreSQL: migrations, encrypted import/export, INDEX reconciliation, orphan debt, garbage crash recovery/retry/blocking, saga states, no artificial four-lease cap, controlled authority cutover');
+  console.log('PASS live PostgreSQL: migrations, encrypted import/export, INDEX reconciliation, orphan debt, garbage crash recovery/retry/blocking, no artificial four-lease cap, controlled authority cutover');
 }
 
 main()

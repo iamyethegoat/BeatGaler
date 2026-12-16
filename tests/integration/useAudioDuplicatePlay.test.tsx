@@ -68,7 +68,6 @@ describe("useAudio duplicate Play protection", () => {
           resolveUrl: (path: string) => path,
           releasePlayback: vi.fn(),
         },
-        diagnostics: { audioEvent: vi.fn(async () => undefined) },
       },
     }));
 

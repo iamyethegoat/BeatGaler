@@ -67,7 +67,6 @@ function fixture(t, { timeouts, limit = 450, vaultCreationOpen = true } = {}) {
     validateStoredChatId: Number,
     storageGroupLimit: limit,
     vaults: createIdentityVaults({ pool, transactions: createIdentityTransactions({ pool }), creationOpen: vaultCreationOpen }),
-    ensureEmptyIndexForStorage: async () => null,
     retry: { windowMs: 60, delayMs: 5 },
   });
   // E5 §4.3: begin exige admisión; el usuario tiene una sesión viva en el doble y la petición la presenta.

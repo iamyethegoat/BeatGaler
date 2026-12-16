@@ -7,16 +7,11 @@
 //  El Cloud no transmite bytes: no hay concesiones por token, URLs de medios ni gateway de lectura. Multipart: todas las partes en orden.
 // Solo SQL.
 
-const { requireUserId } = require('./contract');
-const { CatalogQueryError } = require('./cursor');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 
 const ACCESS_TTL_MS = 15 * 60_000; // validez orientativa de la respuesta en la caché del cliente (las referencias cambian con la versión)
 const FILE_ID_RE = /^[A-Za-z0-9._:@+-]{1,256}$/;
-
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
-const LIB_SQL = `SELECT l.authority, l.authority_era::text AS authority_era, l.authority_epoch::text AS authority_epoch, l.revision::text AS revision, l.active_generation_id FROM catalog_libraries l WHERE l.user_id = $1`;
 
 function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCESS_TTL_MS } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createCatalogMedia requires a pool');
@@ -25,18 +20,12 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'media' });
   const { translateError: sqlError } = libraryTx;
-  async function libraryOf(client, uid) {
-    const lib = (await client.query(LIB_SQL, [uid])).rows[0];
-    if (!lib || lib.authority !== 'POSTGRES' || !lib.active_generation_id) throw new CatalogQueryError('LIBRARY_NOT_PROVISIONED', 404, 'library is not native', {});
-    return lib;
-  }
   const denied = (reason, extra = {}) => { metrics.denied++; return new CatalogQueryError('ACCESS_DENIED', 403, `media access denied (${reason})`, { ...extra, reason }); };
 
   // ---------- POST /files/:fileId/access ----------
   async function issueAccess({ userId, fileId, epoch = null } = {}) {
     if (typeof fileId !== 'string' || !FILE_ID_RE.test(fileId)) throw inputInvalid('FILE_ID');
-    const plan = await libraryTx.read(userId, async ({ client, uid }) => {
-      const lib = await libraryOf(client, uid);
+    const plan = await libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       if (epoch !== null && String(epoch) !== lib.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'client epoch differs from the library epoch', { current_epoch: lib.authority_epoch });
       const gen = lib.active_generation_id;
       const fv = (await client.query(`SELECT fv.file_id, fv.beat_id, fv.role, fv.revision::text AS revision, fv.filename, fv.mime, fv.size_bytes::text AS size_bytes, fv.verified_sha256, fv.declared_sha256, fv.status,
@@ -60,16 +49,15 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
         if (p.object_status !== 'PRESENT') throw denied('OBJECT_NOT_PRESENT', { part_index: p.part_index, status: p.object_status });
         if (!p.size_bytes) throw denied('PART_SIZE_UNKNOWN', { part_index: p.part_index });
       }
-      return { lib, gen, fv, parts };
+      return { uid, lib, gen, fv, parts };
     });
-    const uid = requireUserId(userId);
     const issued = plan.parts.map((p) => ({ partIndex: p.part_index, size: Number(p.size_bytes), sha256: p.sha256, hashVerified: p.hash_verified, verificationLevel: p.verification_level, bytesVerified: p.verification_level === 'BYTES', direct: { chatId: String(p.object_chat_id), messageId: Number(p.object_message_id) } }));
     metrics.accesses++;
     const total = plan.parts.reduce((n, p) => n + Number(p.size_bytes), 0);
     return {
       fileId, beatId: plan.fv.beat_id, role: plan.fv.role, slotKey: plan.fv.slot_key, revision: plan.fv.revision, filename: plan.fv.filename, mime: plan.fv.mime,
       sizeBytes: plan.fv.size_bytes ? Number(plan.fv.size_bytes) : total, partsTotalBytes: total, sha256: plan.fv.verified_sha256 ?? null, declaredSha256: plan.fv.declared_sha256 ?? null,
-      cacheKey: `${uid}:${plan.lib.authority_epoch}:${plan.fv.beat_id}:${fileId}:${plan.fv.revision}`, epoch: plan.lib.authority_epoch, revisionLibrary: plan.lib.revision, parts: issued, ttlMs: accessTtlMs,
+      cacheKey: `${plan.uid}:${plan.lib.authority_epoch}:${plan.fv.beat_id}:${fileId}:${plan.fv.revision}`, epoch: plan.lib.authority_epoch, revisionLibrary: plan.lib.revision, parts: issued, ttlMs: accessTtlMs,
     };
   }
 
@@ -82,15 +70,13 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
     if (!Number.isSafeInteger(partIndex) || partIndex < 0) throw inputInvalid('PART_INDEX');
     if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw inputInvalid('SHA256');
     if (!Number.isSafeInteger(size) || size <= 0) throw inputInvalid('SIZE');
-    const uid = requireUserId(userId);
-    const row = await libraryTx.read(uid, async ({ client }) => {
-      const lib = await libraryOf(client, uid);
+    const row = await libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const found = (await client.query(`SELECT p.size_bytes::text AS size_bytes, coalesce(p.verified_sha256, p.declared_sha256) AS expected, l.verification_level, fv.status, b.state AS beat_state
         FROM catalog_file_parts p JOIN catalog_file_versions fv ON fv.user_id = p.user_id AND fv.generation_id = p.generation_id AND fv.file_id = p.file_id
         JOIN catalog_beats b ON b.user_id = fv.user_id AND b.generation_id = fv.generation_id AND b.beat_id = fv.beat_id
         JOIN catalog_part_locations l ON l.user_id = p.user_id AND l.generation_id = p.generation_id AND l.file_id = p.file_id AND l.part_index = p.part_index AND l.location = 'PRIMARY' AND l.reference_class = 'KNOWN'
         WHERE p.user_id = $1 AND p.generation_id = $2 AND p.file_id = $3 AND p.part_index = $4`, [uid, lib.active_generation_id, fileId, partIndex])).rows[0] || null;
-      return found ? { ...found, gen: lib.active_generation_id } : null;
+      return found ? { ...found, uid, gen: lib.active_generation_id } : null;
     });
     if (!row) throw notFound('file part');
     if (row.status !== 'VERIFIED') throw denied('FILE_NOT_VERIFIED', { status: row.status });
@@ -99,7 +85,7 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
     if (row.verification_level === 'BYTES') return { partIndex, level: 'BYTES', bytesVerified: true, replay: true };
     try {
       await pool.query(`UPDATE catalog_part_locations SET verification_level = 'BYTES', checksum_sha256 = $5, verified_at = now()
-        WHERE user_id = $1 AND file_id = $2 AND part_index = $3 AND location = 'PRIMARY' AND generation_id = $4 AND verification_level IS DISTINCT FROM 'BYTES'`, [uid, fileId, partIndex, row.gen, sha256]);
+        WHERE user_id = $1 AND file_id = $2 AND part_index = $3 AND location = 'PRIMARY' AND generation_id = $4 AND verification_level IS DISTINCT FROM 'BYTES'`, [row.uid, fileId, partIndex, row.gen, sha256]);
     } catch (error) { throw sqlError(error); }
     metrics.bytesConfirmed = (metrics.bytesConfirmed || 0) + 1;
     return { partIndex, level: 'BYTES', bytesVerified: true };

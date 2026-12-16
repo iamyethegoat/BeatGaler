@@ -121,9 +121,10 @@ test('Direct espera capacidad sin invitar y descarta la sesión si falla el unlo
   const vault = () => ({ telegram_chat_id: '-100123', transport_bot_id: 'Bot01', transport_membership_state: membership });
   const pool = { connect: () => unexpected('principal connect'), async query(sql) {
     if (sql.includes('FROM catalog_libraries')) return row({ chat_id: '-100123', telegram_chat_id: '-100123' });
-    if (sql.includes('FROM catalog_native_activation')) return row({ transport_bot_ids: '["Bot01"]' });
+    // The eligibility rule also names catalog_native_activation: match it first (Bot01 is allow-listed and healthy).
+    if (sql.includes('FROM transport_bots tb WHERE tb.id=$1')) return row({});
+    if (sql.includes('FROM catalog_native_activation')) return row({});
     if (sql.includes('FROM vaults')) return row(vault());
-    if (sql.includes('FROM transport_bots')) return row({ quarantined: false, rotation_pending: false });
     if (sql.includes('UPDATE vaults')) { membership = 'ready'; return row(vault()); }
     return unexpected(sql);
   } };
@@ -326,7 +327,6 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
       assembleServerCatalog: async ({ ctx }) => { configure('catalog')(ctx); return {}; },
     },
     './operations-runtime': { operationsRuntime: { recordCondition() {} } },
-    './direct-persistent-assignment-runtime': { configure: configure('direct') },
     './billing-web-runtime': { configure: configure('billing'), provider: () => provider },
     './billing-web-checkout-runtime': { configure: configure('checkout') },
     './billing-web-portal-runtime': { configure() { return { ready: true }; } },
@@ -398,7 +398,7 @@ test('server.js entrega los dos pools distintos a sus consumidores y los cierra'
   assert.equal(externalWaitPool.options.max, 1);
   assert.equal(externalWaitPool.options.application_name, 'beatgaler-cloud-external-wait');
   assert.equal(configured.get('operability').pool, principal);
-  for (const name of ['direct', 'catalog', 'checkout', 'webhook', 'reconciliation']) {
+  for (const name of ['catalog', 'checkout', 'webhook', 'reconciliation']) {
     assert.equal(configured.get(name).pool, principal, name);
     assert.equal(configured.get(name).externalWaitPool, externalWaitPool, name);
   }

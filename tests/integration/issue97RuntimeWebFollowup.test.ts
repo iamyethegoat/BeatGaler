@@ -46,7 +46,6 @@ describe("Issue #97 production runtime follow-up", () => {
     expect(main).toContain('import WebExperience from "./app/WebExperience";');
     expect(main).not.toContain("preconnectRememberedWebDirect();");
     expect(main).not.toContain('void import("./features/playback/webStartupPlaybackCoordinator").then(');
-    expect(main).not.toContain("platform.cloudAuth.syncSession(null, \"\")");
     expect(main).not.toContain("new WebGalerCloudTransport");
 
     expect(experience).toContain('path === "/" ? <LandingPage />');
@@ -67,47 +66,35 @@ describe("Issue #97 production runtime follow-up", () => {
     expect(sessionBootstrap).toContain("window.sessionStorage.getItem(WEB_CSRF_SESSION_KEY)");
     expect(sessionBootstrap).toContain("readWebCookieValue(document.cookie, WEB_CSRF_COOKIE_NAME)");
 
-    expect(webSession).toContain("sync: (base = getResolvedCloudApiBase()) => platform.cloudAuth.syncSession(null, base)");
-    expect(webSession).toContain("await confirmation.sync();");
 
     expect(workerClient).toContain("prewarm(): void {");
     expect(workerClient).toContain('playTrace("WORKER_PREWARM_BEGIN")');
     expect(workerClient).toContain("this.ensureWorker();");
-    expect(workerClient).toContain("this.desiredPlaybackMessageId = id;");
-    expect(workerClient).toContain('op: "playback_focus", messageId: desiredPlaybackMessageId');
 
     expect(sessionControl).toContain("const csrf = readWebCsrfToken();");
     expect(sessionControl).toContain('if (csrf) headers["X-BeatGaler-CSRF"] = csrf;');
     expect(sessionControl).toContain('credentials: "include"');
-    expect(sessionControl).toContain("export async function reserveWebTransportSession(): Promise<WebTransportSessionPublic>");
-    // Direct B (E7x) añadió un segundo parámetro opcional (TemporarySessionOptions); se fija solo el primero.
     expect(sessionControl).toContain("export async function bindWebTransportSession(bootstrap: WebTransportSessionPublic");
-    expect(sessionControl).toContain("return bindWebTransportSession(await reserveWebTransportSession());");
     expect(sessionControl).not.toContain("startupBeatIds");
 
     const reserveIndex = controller.indexOf("bootstrap = await this.api.reserve();");
-    const activateIndex = controller.indexOf('observePlayStep("DIRECT_ACTIVATE"');
     const bindIndex = controller.indexOf("this.api.bind(bootstrap!)");
-    const mediaGateIndex = controller.indexOf('playTrace("CONTROLLER_SESSION_MEDIA_GATE_OPEN")');
     const initializeIndex = controller.indexOf('observePlayStep("DIRECT_INITIALIZE"');
     const publishIndex = controller.indexOf("this.session = session;", initializeIndex);
-    const backgroundIndex = controller.indexOf("this.startBackgroundVerification(session, lifecycleGeneration, activation?.membership || null);", publishIndex);
+    const backgroundIndex = controller.indexOf("this.startBackgroundVerification(session, lifecycleGeneration);", publishIndex);
     const readyIndex = controller.indexOf('playTrace("CONTROLLER_SESSION_DATA_PLANE_READY"', backgroundIndex);
     expect(reserveIndex).toBeGreaterThanOrEqual(0);
     expect(controller).not.toContain("startupBeatIds");
     expect(reserveIndex).toBeLessThan(bindIndex);
     expect(bindIndex).toBeLessThan(initializeIndex);
-    expect(initializeIndex).toBeLessThan(activateIndex);
-    expect(activateIndex).toBeLessThan(mediaGateIndex);
-    expect(mediaGateIndex).toBeLessThan(publishIndex);
+    expect(initializeIndex).toBeLessThan(publishIndex);
     expect(publishIndex).toBeLessThan(backgroundIndex);
     expect(backgroundIndex).toBeLessThan(readyIndex);
     expect(controller).toContain('observePlayStep("DIRECT_BACKGROUND_GET_ME"');
     expect(controller).toContain('observePlayStep("DIRECT_BACKGROUND_GET_CHAT"');
     expect(controller).not.toContain('observePlayStep("DIRECT_VERIFY"');
-    expect(controller).not.toContain("const [activationResult, initializeResult] = await Promise.all([");
     expect(controller).toContain('if (!this.isCurrentLifecycle(lifecycleGeneration)) throw new Error("Galer Cloud Web transport startup was superseded.");');
-    expect(controller).toContain("if (bootstrap) await this.api.stop(bootstrap).catch(() => {});");
+    expect(controller).toContain("if (bootstrap) await this.api.stop().catch(() => {});");
   });
 
   it("keeps the retired beat-topic resolution out of the Cloud", () => {

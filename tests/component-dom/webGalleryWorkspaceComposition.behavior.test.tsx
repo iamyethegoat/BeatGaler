@@ -19,8 +19,8 @@ vi.mock("../../src/features/auth/activeWebAccount", () => ({ getActiveWebAccount
 vi.mock("../../src/features/library/catalog/catalogLibraryProvider", () => ({
   useLibraryComposition: (options: unknown) => { mocks.useLibraryComposition(options); return mocks.composition; },
 }));
-vi.mock("../../src/features/library/catalog/CatalogGalleryWorkspace", () => ({
-  CatalogGalleryWorkspace: (props: Record<string, unknown>) => {
+vi.mock("../../src/features/library/catalog/CatalogAppShell", () => ({
+  CatalogAppShell: (props: Record<string, unknown>) => {
     mocks.workspaceProps.push(props);
     return React.createElement("section", { "data-test-catalog-workspace": true });
   },
@@ -68,15 +68,6 @@ describe("WebGalleryWorkspace tras T25 (catálogo PostgreSQL como única autorid
     await render();
     expect(mocks.useLibraryComposition).toHaveBeenCalledWith({ accountId: "acc-1" });
     expect(host!.querySelector('[data-library-composition="resolving"]')).not.toBeNull();
-    expect(host!.querySelector("[data-test-catalog-workspace]")).toBeNull();
-  });
-
-  it("una composición LEGACY (flag forzado) muestra el estado retirado, fail-closed, sin montar la biblioteca INDEX", async () => {
-    mocks.composition = { state: { status: "resolved", key: "legacy", composition: { mode: "legacy", reason: "flag-off" } }, services: null };
-    await render();
-    const retired = host!.querySelector('[data-catalog-mode="legacy-retired"]');
-    expect(retired).not.toBeNull();
-    expect(retired!.getAttribute("role")).toBe("status");
     expect(host!.querySelector("[data-test-catalog-workspace]")).toBeNull();
   });
 

@@ -38,7 +38,6 @@ const ICONS = {
   more: <><circle cx="4.500" cy="10" r="1.200" fill="currentColor" /><circle cx="10" cy="10" r="1.200" fill="currentColor" /><circle cx="15.500" cy="10" r="1.200" fill="currentColor" /></>,
 } as const;
 export type IconName = keyof typeof ICONS;
-export const ICON_NAMES = Object.keys(ICONS) as IconName[];
 const SOLID: ReadonlySet<IconName> = new Set(["play", "pause", "xlogo"]);
 export function Icon({ name }: { name: IconName }) {
   return <svg className="bg-icon" viewBox="0 0 20 20" aria-hidden="true" data-solid={SOLID.has(name) ? "" : undefined}>{ICONS[name]}</svg>;
@@ -237,16 +236,11 @@ export function PriceField({ value, onChange, label = "Price" }: { value: number
 
 /** A tag with a colour takes a light tint of it. */
 export const Chip = ({ children, small, color }: { children: ReactNode; small?: boolean; color?: string }) => <span className="bg-chip" data-size={small ? 20 : undefined} data-tinted={color ? "" : undefined} style={color ? { "--tint": color } as CSSProperties : undefined}>{children}</span>;
-export type Visibility = "private" | "shared" | "public";
-/** Green = public. Yellow = other people can see it (cowork, Quick Pack). Private beats carry no dot. */
-export const Dot = ({ tone }: { tone: Visibility }) => <i className="bg-dot" data-tone={tone} role="img" aria-label={tone === "public" ? "Public" : tone === "shared" ? "Shared" : "Private"} />;
 export function Stars({ value }: { value: number }) {
   const full = Math.max(0, Math.min(5, Math.round(value)));
   return <span className="bg-stars" role="img" aria-label={`${full} of 5 stars`}>{[0, 1, 2, 3, 4].map((index) => <svg key={index} viewBox="0 0 24 24" data-off={index >= full ? "" : undefined} aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z" /></svg>)}</span>;
 }
 
-/* Beat card. Name, «···» and stars always; BPM, key and tags only under the pointer. */
-export interface CardBeat { id: string; title: string; cover: string | null; stars: number; bpm: number; key: string; tags: readonly string[]; visibility: Visibility; price?: number }
 /* Tags of a card never get cut: the ones that fit show their name, the rest become a dot — of the tag's colour if it has one. */
 let ruler: CanvasRenderingContext2D | null | undefined;
 const textWidth = (text: string) => {
@@ -264,52 +258,5 @@ export function packTags(tags: readonly string[], colors: Readonly<Record<string
   }
   return { names: [], dots: [] };
 }
-export function BeatCard({ beat, playing, selectable, selected, forceHover, showPrice, tagColors = {}, onPlay, onOpen, onMore, onContext, onSelect }: {
-  tagColors?: Readonly<Record<string, string>>; onContext?: (x: number, y: number) => void;
-  beat: CardBeat; playing?: boolean; selectable?: boolean; selected?: boolean; forceHover?: boolean; /** Where beats are offered (a profile): the price, when the beat has one, takes the place of BPM and key. */ showPrice?: boolean;
-  onPlay?: () => void; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void; onSelect?: () => void;
-}) {
-  return (
-    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined} data-beat={beat.id} data-playing={playing ? "" : undefined} data-selectable={selectable ? "" : undefined} data-selected={selected ? "" : undefined} data-hover={forceHover ? "" : undefined}>
-      <button type="button" className="bg-card-cover" aria-label={selectable ? `Select ${beat.title}` : `${playing ? "Pause" : "Play"} ${beat.title}`} aria-pressed={selectable ? !!selected : undefined} onClick={selectable ? onSelect : onPlay}>
-        {beat.cover && <img src={beat.cover} alt="" draggable={false} />}
-        <Icon name={playing ? "pause" : "play"} />
-      </button>
-      <div className="bg-card-name">
-        {beat.visibility !== "private" && <Dot tone={beat.visibility} />}
-        <span onClick={onOpen} style={onOpen ? { cursor: "pointer" } : undefined}>{beat.title}</span>
-        <button type="button" className="bg-card-more" aria-label={`More options for ${beat.title}`} onClick={(event) => onMore?.(event.currentTarget)}>···</button>
-      </div>
-      <div className="bg-card-line"><Stars value={beat.stars} />{showPrice && beat.price ? <span className="bg-card-price">${beat.price}</span> : <span className="bg-card-meta">{beat.bpm} · {shortKey(beat.key)}</span>}</div>
-      <CardTags tags={beat.tags} colors={tagColors} />
-    </article>
-  );
-}
-function CardTags({ tags, colors }: { tags: readonly string[]; colors: Readonly<Record<string, string>> }) {
-  const { names, dots } = packTags(tags, colors);
-  return (
-    <div className="bg-card-tags" aria-label={tags.join(", ")}>
-      {names.map((tag) => <Chip small key={tag} color={colors[tag]}>{tag.toLowerCase()}</Chip>)}
-      {dots.map((color, index) => <i className="bg-tagdot" key={index} style={{ background: color }} />)}
-    </div>
-  );
-}
 /** "D minor" → "Dm", "G major" → "G". */
 export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(/\s*major$/i, "");
-
-/* Folders and Quick Packs: the beat card with a pile of covers. */
-export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
-  return (
-    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined}>
-      <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
-        {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
-      </button>
-      <div className="bg-card-name">
-        {tone && tone !== "private" && <Dot tone={tone} />}
-        <span>{title}</span>
-        {onMore && <button type="button" className="bg-card-more" aria-label={`More options for ${title}`} onClick={(event) => onMore(event.currentTarget)}>···</button>}
-      </div>
-      <div className="bg-card-sub">{note}</div>
-    </article>
-  );
-}

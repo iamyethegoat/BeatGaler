@@ -3,6 +3,7 @@
 import { startBeatGalerCheckout } from "../auth/webSession";
 import { POLAR_HOSTS } from "./billingPortal";
 import type { CurrentPlan } from "./billingPresentation";
+import { sleep } from "../../lib/async";
 
 const EMBED_LOAD_TIMEOUT_MS = 15_000;
 const PLAN_POLL_MS = 2_000;
@@ -90,7 +91,7 @@ export async function awaitPaidPlan(
   refresh: () => Promise<CurrentPlan | null>,
   isPaid: (plan: CurrentPlan) => boolean,
   abandoned: () => boolean,
-  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); }),
+  wait: (ms: number) => Promise<void> = sleep,
 ): Promise<CurrentPlan | null> {
   for (let attempt = 0; attempt < PLAN_POLL_ATTEMPTS && !abandoned(); attempt += 1) {
     const plan = await refresh();

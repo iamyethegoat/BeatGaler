@@ -18,10 +18,14 @@
 
 const express = require('express');
 const { CatalogAuthorityError } = require('./authority');
-const { CatalogQueryError } = require('./cursor');
+const { CatalogQueryError, notFound } = require('./cursor');
+const { LIMITS } = require('./queries');
+const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./commands');
 
 const CATALOG_PREFIX = '/catalog/v1';
-const API_LIMITS = Object.freeze({ listDefault: 100, listMax: 240, filesMax: 100, facetsMax: 240, batchMax: 50, bodyMetadataBytes: 64 * 1024, bodyBatchBytes: 256 * 1024, pageBytes: 2 * 1024 * 1024, legacyOffsetMax: 10000 });
+// Límites anunciados en /context: los mismos que aplican queries y commands.
+const API_LIMITS = Object.freeze({ listDefault: LIMITS.LIMIT_DEFAULT, listMax: LIMITS.LIMIT_MAX, filesMax: LIMITS.FILES_LIMIT_MAX, facetsMax: LIMITS.FACETS_LIMIT_MAX, batchMax: BATCH_MAX,
+  bodyMetadataBytes: BODY_METADATA_BYTES, bodyBatchBytes: BODY_BATCH_BYTES, pageBytes: LIMITS.PAGE_MAX_BYTES, legacyOffsetMax: LIMITS.LEGACY_OFFSET_MAX });
 
 function respondError(res, error) {
   if (error instanceof CatalogAuthorityError || error instanceof CatalogQueryError) {
@@ -60,6 +64,9 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     return router;
   }
 
+  // Único punto que decide qué biblioteca se toca: hoy siempre la del usuario de la sesión, y cada servicio limita su SQL a ese tenant.
+  // Las futuras «puertas» de lectura (perfil, enlace, pack, inbox, cowork, compra) se resolverán aquí, no dentro de cada servicio.
+  const tenantOf = (actor) => actor.userId;
   const handle = (fn) => async (req, res) => {
     const user = authenticate(req, res);
     if (!user) return; // 401 ya respondido por la autenticación existente
@@ -68,7 +75,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       return res.status(401).json({ error: 'Session expired. Sign in again.' });
     }
     try {
-      const result = await fn(req, res, String(user.id), actor);
+      const result = await fn(req, res, tenantOf(actor), actor);
       if (result && !res.headersSent) res.status(result.status || 200).json(result.body);
     } catch (error) {
       if (!(error instanceof CatalogAuthorityError) && !(error instanceof CatalogQueryError)) log('[catalog] unexpected error', error?.message || error);
@@ -148,8 +155,8 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     const isTransfer = (id) => typeof id === 'string' && id.startsWith('top-');
     const isPurge = (id) => typeof id === 'string' && id.startsWith('op-purge-');
     router.get(`${CATALOG_PREFIX}/operations/:id`, handle(async (req, _res, userId) => {
-      if (isPurge(req.params.id)) { if (!purge) throw new CatalogQueryError('NOT_FOUND', 404, 'operation is not accessible', {}); return { body: await purge.getPurge({ userId, purgeId: req.params.id }) }; }
-      if (isTransfer(req.params.id)) { if (!operations) throw new CatalogQueryError('NOT_FOUND', 404, 'operation is not accessible', {}); return { body: await operations.getOperation({ userId, operationId: req.params.id }) }; }
+      if (isPurge(req.params.id)) { if (!purge) throw notFound('operation'); return { body: await purge.getPurge({ userId, purgeId: req.params.id }) }; }
+      if (isTransfer(req.params.id)) { if (!operations) throw notFound('operation'); return { body: await operations.getOperation({ userId, operationId: req.params.id }) }; }
       return { body: await commands.getOperation({ userId, operationId: req.params.id, detailsAfter: typeof req.query.detailsAfter === 'string' ? req.query.detailsAfter : null }) };
     }));
     router.post(`${CATALOG_PREFIX}/operations/:id/cancel`, handle(async (req, _res, userId) => {

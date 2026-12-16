@@ -16,13 +16,12 @@
 
 const crypto = require('crypto');
 const { requireUserId, partJobId } = require('./contract');
-const { canonicalJson } = require('./authority');
-const { CatalogQueryError } = require('./cursor');
-const { createLibraryTx } = require('./library-tx');
+const { canonicalJson, sha256Hex } = require('./authority');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { createLibraryTx, STATEMENT_TIMEOUT_MS } = require('./library-tx');
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
 const rules = require('./metadata-rules');
-const { STATEMENT_TIMEOUT_MS } = require('./queries');
-const { nameKey, assertNameFree } = require('./name-uniqueness');
+const { assertNameFree } = require('./name-uniqueness');
 
 const RESERVATION_TTL_MS = 15 * 60_000;
 const RESERVATION_MAX_MS = 24 * 60 * 60_000;
@@ -39,8 +38,6 @@ const ROLES = Object.freeze(['MASTER', 'WAV', 'ARTWORK', 'PROJECT', 'SAMPLES', '
 const SLOT_ROLE = Object.freeze({ MASTER: ['MASTER'], ARTWORK: ['ARTWORK'], PROJECT: ['PROJECT'] });
 const SHA_RE = /^[0-9a-f]{64}$/;
 
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
 // Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
 const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
 
@@ -52,7 +49,6 @@ const PART_MAY_HAVE_SENT_SQL = `(p.dispatch_state NOT IN ('PENDING', 'DISPATCHED
     OR (SELECT count(*) FILTER (WHERE c.status <> 'FAILED') > 0 OR p.attempts > count(*) FILTER (WHERE c.status = 'FAILED')
       FROM catalog_transfer_capabilities c WHERE c.user_id = p.user_id AND c.operation_id = p.operation_id AND c.part_key = p.part_key))`;
 const SENT_PARTS_SQL = `SELECT p.part_key, p.dispatch_state FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2 AND ${PART_MAY_HAVE_SENT_SQL}`;
-const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
 // random_id de Telegram: entero firmado de 64 bits, uniforme, como string decimal (C7.3). Se persiste antes del efecto.
 function randomInt64String(bytes = crypto.randomBytes) {
@@ -526,7 +522,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   // volver a añadir el beat. Solo se consulta en los estados donde puede ser cierto (no en el sondeo de VERIFYING/READY del commit).
   async function getOperation({ userId, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.read(userId, async ({ client, uid }) => {
+    return libraryTx.status(userId, async ({ client, uid }) => {
       const dto = await opDto(client, uid, operationId);
       return { ...dto, discardable: DISCARDABLE_STATUSES.includes(dto.status) && !(await sentParts(client, uid, operationId)).length };
     });

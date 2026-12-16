@@ -51,7 +51,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, pref
   const metrics = { tickets: 0, published: 0, conflicts: 0, busy: 0, cancelled: 0, verifyFailed: 0 };
   const canVerify = () => Boolean(gateway && typeof gateway.verifyMessage === 'function');
 
-  const libraryTx = createLibraryTx({ pool, authority, variant: 'prefixPacks' });
+  const libraryTx = createLibraryTx({ pool, authority, variant: 'prefixPacks', timeoutMs: 5000 });
   const { translateError: sqlError } = libraryTx;
 
   async function lockVaultChat(client, uid) {
@@ -61,18 +61,12 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, pref
     if (!lib || !lib.active_generation_id) throw new CatalogQueryError('LIBRARY_NOT_PROVISIONED', 404, 'library is not native', {});
     return lib;
   }
-  async function libraryOf(client, uid) {
-    const lib = (await client.query('SELECT authority, active_generation_id FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
-    if (!lib || lib.authority !== 'POSTGRES' || !lib.active_generation_id) throw new CatalogQueryError('LIBRARY_NOT_PROVISIONED', 404, 'library is not native', {});
-    return lib;
-  }
   const currentMain = async (client, uid, generationId) => (await client.query(MAIN_SQL, [uid, generationId])).rows[0] || null;
 
   // ---------- GET /catalog/v1/prefix-packs/manifest ----------
   // `entries`: prefijos vigentes que el MAIN cubre (dónde leerlos). `pending`: archivos vigentes que el MAIN no cubre (el contador de cambios).
   async function manifest({ userId } = {}) {
-    return libraryTx.read(userId, async ({ client, uid }) => {
-      const lib = await libraryOf(client, uid);
+    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const cands = (await client.query(CANDIDATES_SQL, [uid, lib.active_generation_id])).rows;
       const main = await currentMain(client, uid, lib.active_generation_id);
       const covered = new Map(main ? (await client.query(ENTRIES_SQL, [uid, main.pack_id])).rows.map((r) => [r.file_id, r]) : []);

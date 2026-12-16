@@ -75,9 +75,10 @@ cloud-server/vault-registry.json
 cloud-server/transport-bots.json
 cloud-server/transport-bots.local.json
 cloud-server/transport-pool-state*.json
-!cloud-server/transport-pool-state.example.json
 cloud-server/transport-pool-state*.lock
 cloud-server/transport-pool-state*.tmp*
+# Direct control diagnostics (default DIRECT_DIAGNOSTICS_DIR; production writes under the state dir)
+cloud-server/diagnostics/
 
 # Automated test build output
 .unit-build/

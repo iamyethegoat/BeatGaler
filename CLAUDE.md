@@ -6,7 +6,7 @@
 
 Aplicación Web para organizar beats (metadatos, tags, carátulas, reproducción, descargas) con cuentas y planes de pago. **En producción (`beatgaler.com`) desde el 20-nov-2026 sobre catálogo PostgreSQL nativo.** El INDEX de Telegram fue **retirado del runtime** (T25/E89, merge `1a4b48c`).
 
-- **Web** (`src/`, Vite/React): `main.tsx → WebExperience → AuthExperienceGate → Gallery PostgreSQL` (`src/features/library/catalog/`, build con `VITE_CATALOG_API_ENABLED=true`).
+- **Web** (`src/`, Vite/React): `main.tsx → WebExperience → AuthExperienceGate → Gallery PostgreSQL` (`src/features/library/catalog/`; desde la Ola 1 no hay modo sin catálogo ni flag de build).
 - **Cloud** (`cloud-server/`, Node/Express): `server.js` + `server-core.js` unidos por `cloud-boot.js` (contexto por instancia: `createGuardContext`, `install*(ctx)`; catálogo por cloud-boot, sin `configure*/current*` ni parche de `listen`); auth/sesiones/CSRF, control-plane, pagos (Polar), `/catalog/v1/*` (`cloud-server/catalog/`).
 - **Worker** separado (`catalog-worker.js` → `catalog/worker.js`): verificación/commit de transferencias, purga. Sin él las subidas no terminan.
 - **Autoridad por dato:** PostgreSQL = identidad, catálogo, versiones, permisos, operaciones, referencias, derechos. **Telegram = solo bytes** (audio, PROJECT, portada, MAIN). Polar = hechos comerciales. Navegador = UI y cachés (IndexedDB).
@@ -57,7 +57,7 @@ Ante contradicción material: registrarla, no elegir por intuición, no asumir P
 - **`cloud-server/` del checkout principal contiene credenciales reales ignoradas por git** (`.env`, `.env.telegram-test`, `master-session.txt`, `transport-bots.local.json` con Bot20). Ejecutar pruebas desde un **worktree limpio** o con el arnés `scripts/catalog-check.cjs` (entorno por allowlist + guard de red), nunca con variables heredadas.
 - Sin autorización: nada de AWS, RDS, Telegram real, Polar real, bots, cuentas, chats ni producción. LAB real (Bot20/testborrar) solo con permiso.
 - **Nunca** usar el clúster PostgreSQL de desarrollo de WSL (`18/main`, puerto 5432, `beatgaler_gallery_test`) para pruebas. Nunca ejecutar `postgres-live.integration.cjs`. Bases de prueba: solo efímeras propias o el service container de CI.
-- `cloud-server/diagnostics/telegram-direct-control.txt` está versionado: fijar `DIRECT_DIAGNOSTICS_DIR` fuera del repo al probar; si se modifica, `git restore` antes de desplegar.
+- `cloud-server/diagnostics/` está ignorado por git desde la Ola 1. Al probar, fijar igualmente `DIRECT_DIAGNOSTICS_DIR` fuera del repo.
 - No desactivar tests, checks ni guardas para forzar PASS; las pruebas nuevas miden comportamiento.
 
 ## 7. Invariantes que no se relajan

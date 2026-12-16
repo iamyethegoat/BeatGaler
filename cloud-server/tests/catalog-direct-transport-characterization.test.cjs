@@ -46,8 +46,10 @@ function seed(dir) {
   setPool(pool);
   setState({
     bots: { [botId]: { credential_version: 7, rotation_pending: true, quarantined: true } },
+    // Restos de releases anteriores: el Cloud ya no los lee ni los escribe.
     leases: { current: { bot_id: botId, status: 'ACTIVE' }, cleaned: { bot_id: botId, status: 'CLEANED' } },
     operations: { current: { bot_id: botId } },
+    active_leases: { [botId]: { chat_id: chatId, lease_id: 'legacy' } },
   });
   const mastersFile = path.join(dir, 'masters.json');
   write(mastersFile, [{ id: 'test-master', session: 'fake-master-session' }]);
@@ -201,28 +203,27 @@ test('ensureCatalogBotMembership verifica al bot asignado y acepta una invitaci�
   await assert.rejects(ensure(), { message: 'CATALOG_TRANSPORT_BOT_CHAT_MISMATCH' });
 });
 
-test('enabled y poolStatus distinguen flag, credenciales, pool ausente y contadores efímeros', (t) => {
+test('poolStatus distingue flag, credenciales y pool ausente; los leases heredados del archivo de estado quedan inertes', (t) => {
   const f = fixture(t);
-  assert.equal(f.control.enabled(), false);
+  const stateBefore = fs.readFileSync(f.stateFile, 'utf8');
   assert.equal(f.control.poolStatus().configured, false);
   process.env.BEATGALER_DIRECT_TRANSPORT = 'true';
-  assert.equal(f.control.enabled(), true);
   const status = f.control.poolStatus();
   assertPublic(status);
   assert.deepEqual(status, {
-    configured: true, heartbeat_interval_ms: 60000, heartbeat_timeout_ms: 300000,
-    sessions: 2, operations: 1, queue: [],
+    configured: true,
     bots: [
-      { id: 'first', label: 'first', managed: false, active_vaults: 0, active_operations: 0, credential_version: 1, rotation_pending: false, quarantined: false },
-      { id: botId, label: 'Assigned', managed: false, active_vaults: 1, active_operations: 1, credential_version: 7, rotation_pending: true, quarantined: true },
+      { id: 'first', label: 'first', managed: false, credential_version: 1 },
+      { id: botId, label: 'Assigned', managed: false, credential_version: 7 },
     ],
   });
+  assert.equal(fs.readFileSync(f.stateFile, 'utf8'), stateBefore, 'leer el estado no lo reescribe');
+  assert.deepEqual(fs.readdirSync(path.dirname(f.stateFile)).filter(name => /\.lock$|\.tmp-/.test(name)), []);
   delete process.env.TELEGRAM_API_HASH;
-  assert.equal(f.control.enabled(), false);
+  assert.equal(f.control.poolStatus().configured, false);
   fs.unlinkSync(f.poolFile);
   process.env.TELEGRAM_API_HASH = apiHash;
-  assert.equal(f.control.enabled(), false);
-  assert.deepEqual(f.control.poolStatus(), { configured: false, bots: [], sessions: 0, operations: 0 });
+  assert.deepEqual(f.control.poolStatus(), { configured: false, bots: [] });
 });
 
 test('stripDirectCredentials elimina las credenciales planas de su entrada vigente', () => {
@@ -349,7 +350,7 @@ test('transformSession y POST /catalog/v1/direct/session emiten bootstrap y vín
   assertPublic(invalid.body);
 });
 
-test('GET /transport/status publica contadores del pool y omite incluso las credenciales anidadas de su fixture', async () => {
+test('GET /transport/status publica la identidad del pool y omite incluso las credenciales anidadas de su fixture', async () => {
   const { withCloud } = require('./helpers/composition-cloud.cjs');
   let files;
   await withCloud(async (app) => {
@@ -359,7 +360,8 @@ test('GET /transport/status publica contadores del pool y omite incluso las cred
     const response = await status('127.0.0.1');
     assert.equal(response.status, 200);
     assertPublic(response.body);
-    assert.deepEqual([response.body.ok, response.body.direct, response.body.sessions, response.body.operations], [true, true, 2, 1]);
+    assert.deepEqual(Object.keys(response.body).sort(), ['bots', 'direct', 'ok']);
+    assert.deepEqual([response.body.ok, response.body.direct], [true, true]);
     assert.deepEqual(response.body.bots.map(bot => [bot.id, bot.credential_version]), [['first', 1], [botId, 7]]);
     files.setPool([]);
     const invalid = await status('127.0.0.1');

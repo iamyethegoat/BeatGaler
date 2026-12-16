@@ -1,4 +1,5 @@
 import { readBlobAsArrayBuffer } from "../audio/mp3Metadata";
+import { sleep } from "../../lib/async";
 
 /** Decode/resample locally, then create the playback MASTER without modifying the HQ WAV. */
 export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promise<File> {
@@ -28,7 +29,7 @@ export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promi
       const encoded = encoder.encodeBuffer(pcm[0], pcm[1]);
       if (encoded.length) parts.push(new Uint8Array(encoded).buffer);
       // Let the import indicator paint and keep the UI responsive during long beats.
-      if (offset % (blockSize * 32) === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      if (offset % (blockSize * 32) === 0) await sleep(0);
     }
     const tail = encoder.flush();
     if (tail.length) parts.push(new Uint8Array(tail).buffer);

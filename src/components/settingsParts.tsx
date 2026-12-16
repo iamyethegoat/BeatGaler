@@ -38,7 +38,6 @@ export const PlaceStatus = ({ status, place }: { status: { place: string; messag
 export const FormBlock = ({ name, children }: { name: string; children: ReactNode }) => <div className="bgst-form" data-account-form={name}>{children}</div>;
 export const FormNote = ({ tone, children }: { tone?: "warn"; children: ReactNode }) => <p className="bgst-form-note" data-tone={tone}>{children}</p>;
 export const FormActions = ({ children }: { children: ReactNode }) => <div className="bgst-form-actions">{children}</div>;
-export const PaneLabel = ({ children }: { children: ReactNode }) => <h3 className="bgst-label">{children}</h3>;
 
 /** One pane of Settings: its heading (with an optional control at the end) and its footer stay; only what is between them scrolls. */
 export function Pane({ title, action, footer, children }: { title: string; action?: ReactNode; footer?: ReactNode; children: ReactNode }) {

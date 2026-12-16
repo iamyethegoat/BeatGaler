@@ -5,7 +5,7 @@ const Module = require('node:module');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const test = require('node:test');
 const { Api, errors } = require('telegram');
-const { createPrivateUserStorageGroup: create, ensurePrivateUserStorageBotAbsent } = require('../master-storage');
+const { createPrivateUserStorageGroup: create } = require('../master-storage');
 
 const account = { username: 'test-user', accountId: 'usr_safety', async beforeSend() {} };
 const title = 'test-user [BG:usr_safety]';
@@ -69,19 +69,6 @@ function fixture(t, options = {}) {
   });
   return calls;
 }
-
-test('manager removal keeps its usual client and dialog lookup', async t => {
-  const calls = fixture(t, {
-    dialogs: [group], total: 2,
-    configure(options) {
-      assert.equal(options.connectionRetries, 5);
-      assert.equal(options.autoReconnect, true);
-      assert.equal(options.networkSocket, undefined);
-    },
-  });
-  assert.equal(await ensurePrivateUserStorageBotAbsent({ botApiChatId: -100123, botUsername: '@manager' }), true);
-  assert.deepEqual(calls, ['connect', 'search', 'manager', 'channels.EditBanned', 'channels.EditBanned', 'disconnect']);
-});
 
 test('creating and adopting do not depend on a count request', async t => {
   for (const dialogs of [[group], []]) {

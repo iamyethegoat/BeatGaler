@@ -12,26 +12,21 @@ const { requireUserId } = require('./contract');
 const { readCatalogConfig, NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV } = require('./config');
 
 // Alta nativa y reset de la CLI comparten las sentencias, con sus variantes de retorno y procedencia.
-function libraryBirthSql({ eraColumn, origin, revokeReason, valuesIndent, revokeJoin }) {
+function libraryBirthSql({ eraColumn, origin, revokeReason }) {
   return Object.freeze({
     insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
-            active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
-          VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING ${eraColumn}`,
+      active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
+      VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING ${eraColumn}`,
     insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
-${valuesIndent}VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), '${origin}')`,
+      VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), '${origin}')`,
     insertCurrentChat: "INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state) VALUES ('telegram', $1, $2, $3, 'CURRENT')",
-    revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = '${revokeReason}'${revokeJoin}WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
+    revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = '${revokeReason}' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
     finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
   });
 }
-const PROVISION_LIBRARY_SQL = libraryBirthSql({
-  eraColumn: 'authority_era', origin: 'NATIVE', revokeReason: 'CATALOG_NATIVE', valuesIndent: '          ', revokeJoin: '\n          ',
-});
-const RESET_LIBRARY_SQL = libraryBirthSql({
-  eraColumn: 'authority_era::text AS era', origin: 'RESET', revokeReason: 'CATALOG_RESET', valuesIndent: '        ', revokeJoin: ' ',
-});
+const PROVISION_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era', origin: 'NATIVE', revokeReason: 'CATALOG_NATIVE' });
+const RESET_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era::text AS era', origin: 'RESET', revokeReason: 'CATALOG_RESET' });
 
-const CATALOG_SESSION_PROTOCOL = 'catalog-v1';
 const INDEX_OPERATION_TYPES = Object.freeze(['get_index', 'replace_index', 'delete_messages']);
 // §8.5: ningún cliente nativo recibe credenciales de Telegram.
 const DIRECT_CREDENTIAL_KEYS = Object.freeze(['bot_token', 'telegram_api_id', 'telegram_api_hash', 'api_id', 'api_hash']);
@@ -176,9 +171,10 @@ async function readActivation(client) {
   const row = r.rows[0];
   return Object.freeze({ environmentId: row.environment_id, runId: row.run_id, transportBotIds: parseTransportBotIds(row.transport_bot_ids), directTokenExposure: row.direct_token_exposure, activatedAt: row.activated_at });
 }
-async function isQuarantined(client, userId) {
+// §6.2.3 Fail-closed por usuario: en cuarentena del flush nadie lee ni escribe un valor dudoso, con o sin biblioteca.
+async function assertNotQuarantined(client, userId) {
   const r = await client.query('SELECT 1 FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL LIMIT 1', [userId]);
-  return r.rows.length > 0;
+  if (r.rows.length) throw new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'vault is quarantined by the control-plane flush', {});
 }
 
 function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogConfig(env), controlPlaneAuthority = null, randomUUID = () => crypto.randomUUID() } = {}) {
@@ -205,8 +201,7 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
     try {
       await client.query('BEGIN READ ONLY');
       try {
-        // §6.2.3 Fail-closed por usuario: en cuarentena nadie usa un valor dudoso, con o sin biblioteca.
-        if (await isQuarantined(client, uid)) throw new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'vault is quarantined by the control-plane flush', {});
+        await assertNotQuarantined(client, uid);
         const lib = (await client.query(LIBRARY_SQL(false), [uid])).rows[0] || null;
         if (lib) {
           if (lib.authority === 'POSTGRES') return contextOf(lib);
@@ -240,7 +235,7 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
         //    anterior al COMMIT del rival; separar lock y predicado garantiza ver el ledger que ese rival dejó.
         await client.query('SELECT id FROM vaults WHERE user_id = $1 FOR UPDATE', [uid]);
         const vault = (await client.query(VAULT_PREDICATE_SQL(false), [uid, INDEX_OPERATION_TYPES])).rows[0] || null;
-        if (await isQuarantined(client, uid)) throw new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'vault is quarantined by the control-plane flush', {});
+        await assertNotQuarantined(client, uid);
         // 3. Fila existente.
         const existing = (await client.query(LIBRARY_SQL(true), [uid])).rows[0] || null;
         if (existing) {
@@ -327,7 +322,7 @@ async function assertNoNativeActivation(pool, action = 'control-plane cutover') 
 
 module.exports = {
   RESET_LIBRARY_SQL,
-  NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV, CATALOG_SESSION_PROTOCOL, DIRECT_CREDENTIAL_KEYS, SQLSTATE,
-  CatalogAuthorityError, catalogNativeConfig, createCatalogAuthority, evaluateNativePredicate, nativeGenerationDescriptor, canonicalJson,
+  NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV, DIRECT_CREDENTIAL_KEYS, SQLSTATE,
+  CatalogAuthorityError, catalogNativeConfig, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
   stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials, assertNativeStartupCompatible, assertNoNativeActivation,
 };

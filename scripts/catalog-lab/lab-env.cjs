@@ -10,7 +10,6 @@ const PORTS = {
   pg: num(process.env.LAB_PG_PORT, 54339),
   cloud: num(process.env.LAB_CLOUD_PORT, 4140),
   webPostgres: num(process.env.LAB_WEB_PORT, 1440),
-  webLegacy: num(process.env.LAB_WEB_LEGACY_PORT, 1441),
 };
 const PG_DIR = process.env.LAB_PG_DIR || '/tmp/bg-catlab-browser'; // ruta dentro de WSL
 const WSL_DISTRO = process.env.LAB_WSL_DISTRO || 'Ubuntu';

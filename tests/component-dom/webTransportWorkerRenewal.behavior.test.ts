@@ -56,7 +56,7 @@ async function verify(tag: string): Promise<void> {
 
 async function openFresh(): Promise<any> {
   const id = ++serial;
-  expect(await request({ requestId: `init-${id}`, op: "initialize", startupMessageIds: [], session: session(1000 + id) })).toMatchObject({ ok: true });
+  expect(await request({ requestId: `init-${id}`, op: "initialize", session: session(1000 + id) })).toMatchObject({ ok: true });
   await verify(`${id}`);
   return fake.lastClient();
 }
@@ -64,7 +64,7 @@ async function openFresh(): Promise<any> {
 /** initialize de una renovación: el cliente nuevo queda preparado al lado del vigente, sin verificar. Devuelve la etiqueta para `verify`. */
 async function renew(sessionBase: number): Promise<string> {
   const id = ++serial;
-  expect(await request({ requestId: `renew-${id}`, op: "initialize", renewal: true, startupMessageIds: [], session: session(sessionBase + id) }))
+  expect(await request({ requestId: `renew-${id}`, op: "initialize", renewal: true, session: session(sessionBase + id) }))
     .toMatchObject({ ok: true });
   return `renew-${id}`;
 }

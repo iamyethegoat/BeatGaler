@@ -147,10 +147,8 @@ test('rechazo en origen §6.2.1: el núcleo nunca sustituye un vault ni toca Tel
   const unexpected = async () => assert.fail('operación inesperada');
   const vault = { telegram_chat_id: '-1001' };
   const lifecycle = createUserStorageLifecycle({
-    validateStoredChatId: (v) => v, createPrivateUserStorageGroup: unexpected, verifyPrivateUserStorageGroup: unexpected,
-    ensurePrivateUserStorageBotAbsent: unexpected, masterStorageReady: () => assert.fail('no consulta MASTER'), storageGroupLimit: 10,
-    vaults: { read: async () => vault, flush: unexpected, begin: unexpected, assign: unexpected, cancel: unexpected },
-    ensureEmptyIndexForStorage: unexpected,
+    validateStoredChatId: (v) => v, createPrivateUserStorageGroup: unexpected, masterStorageReady: () => assert.fail('no consulta MASTER'), storageGroupLimit: 10,
+    vaults: { read: async () => vault, begin: unexpected, assign: unexpected, cancel: unexpected },
   });
   // E4c retiró `recoverMissing`: solo `rebind-chat` cambia el chat de un vault.
   assert.equal(lifecycle.recoverMissing, undefined);

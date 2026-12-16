@@ -98,7 +98,7 @@ describe("Playbar con el reloj del motor", () => {
       return (
         <Player beat={beat} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
           showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off" onToggle={noop} onSeek={noop} onPrev={noop} onNext={noop}
-          onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} canAddBeat={false} onAddBeat={noop}
+          onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} onAddBeat={noop}
           onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} />
       );
     }

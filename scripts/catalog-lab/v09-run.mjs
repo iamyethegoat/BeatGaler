@@ -1,7 +1,7 @@
 // V09 — Regresión en navegador real contra el LAB (Cloud real + gateway FAKE + PG efímero). Uso:
 //   node scripts/catalog-lab/v09-run.mjs [--browser chrome|edge] [--out DIR] [--only ID,ID] [--skip ID] [--headed]
 // Casos (IDs para --only): ENV GEOM SCROLL FOCUS QUERY INTERACTION MEDIA RESOURCES BULKTAGS ZOOM200 REDUCEDMOTION TOUCH LEGACY AUTH
-// (MOUNT corre siempre.) 14 casos originales V09 + BULKTAGS/ZOOM200/REDUCEDMOTION/TOUCH, estos 3 últimos EMULADOS por CDP (no hardware real).
+// (MOUNT corre siempre.) 13 casos originales V09 (LEGACY-FLAGOFF se retiró con la composición LEGACY) + BULKTAGS/ZOOM200/REDUCEDMOTION/TOUCH, estos 3 últimos EMULADOS por CDP (no hardware real).
 // Los estados son: PASS | FAIL | INFO | RECORDED | NO EJECUTADO | ERROR. Un PASS aquí es evidencia LAB, jamás de un gate.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { parseArgs, createRun, edgeInstalled } from './browser-common.mjs';
 const args = parseArgs();
 const R = await createRun({ kind: 'v09', args });
 if (!R) { process.exit(0); }
-const { browser, rec, want, ex, shot, waitFor, sleep, cdp, setViewport, login, logout, galleryState, installAudioCapture, audioState, typeSearch, openTagBar, scrollTo, drainNet, apiReqs, NET, POSTGRES, LEGACY, cfg, N, OUT } = R;
+const { browser, rec, want, ex, shot, waitFor, sleep, cdp, setViewport, login, logout, galleryState, installAudioCapture, audioState, typeSearch, openTagBar, scrollTo, drainNet, apiReqs, NET, POSTGRES, cfg, N, OUT } = R;
 const expectBounded = (s) => s.cards > 0 && s.cards <= s.columns * (Math.ceil(s.clientHeight / (s.rowHeight + 28)) + 2 * 8 + 3);
 const EM = 'EMULADO'; // etiqueta explícita de casos emulados
 const searchHits = Math.max(0, Math.min(N, 20) - 10); // "V09 Beat 01" → nombres 010..019
@@ -338,19 +338,6 @@ try {
     const blobs = await ex(() => [...document.querySelectorAll('img, audio')].filter((e) => (e.currentSrc || e.src || '').startsWith('blob:')).length);
     rec('C12-V-AUTH', bState.mode === 'postgres' && leak === 0 && bState.cards === 0 && bodyText.includes('Empty Gallery') && blobs === 0 && mediaForA === 0 ? 'PASS' : 'FAIL', { mediaRequestsAfterSwitch: mediaForA, catalogRequestsAfterSwitch: reqsAfterSwitch.length, accountA: aState.cards, accountB: { cards: bState.cards, storeStatus: bState.storeStatus }, leakedIds: leak, blobUrlsVisible: blobs, emptyCopy: bodyText.includes('Empty Gallery') });
     await logout();
-  }
-
-  // ---------- C12-V-LEGACY: flag apagado ----------
-  if (want('LEGACY')) {
-    if (cfg.ports.webLegacy && await fetch(LEGACY).then(() => true, () => false)) {
-      await login(LEGACY, cfg.account); await sleep(4000);
-      const l = await galleryState(); const body = await ex(() => document.body.innerText);
-      const netBefore = NET.length; await drainNet();
-      const catalogRequests2 = NET.slice(netBefore).filter((u) => u.includes(`127.0.0.1:${cfg.ports.webLegacy}`) && u.includes('/catalog/v1/')).length;
-      await shot('10-legacy-flag-off');
-      rec('C12-V-LEGACY-FLAGOFF', l.composition === 'legacy' && catalogRequests2 === 0 && l.mode !== 'postgres' ? 'PASS' : 'FAIL', { composition: l.composition, catalogRequests: catalogRequests2, pager: l.pager, mode: l.mode, bodySample: body.slice(0, 160) });
-      await logout();
-    } else rec('C12-V-LEGACY-FLAGOFF', 'NO EJECUTADO', { reason: 'Vite LEGACY no levantado (lab up --no-legacy)' });
   }
 
   // ---------- no automatizados ----------

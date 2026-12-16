@@ -239,7 +239,7 @@ try {
   if (!process.env.STAGE1_COHORT_ID || !process.env.STAGE1_COHORT_PASSWORD) throw new Error('Existing Stage1 credentials required in .env.stage1');
   execFileSync(option('ffmpeg', 'ffmpeg'), ['-version'], { stdio: 'ignore', windowsHide: true });
   summary.git_head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  summary.production_sha256 = Object.fromEntries(['src/features/cloud/webTransport.worker.ts', 'src/features/cloud/playbackGetFileTrace.ts', 'src/features/cloud/webTempAuth.ts'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
+  summary.production_sha256 = Object.fromEntries(['src/features/cloud/webTransport.worker.ts', 'src/features/cloud/webTempAuth.ts'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
   summary.harness_sha256 = Object.fromEntries(['scripts/run-playback-direct.mjs', 'tests/playback-direct/worker.mjs', 'tests/playback-direct/report.mjs', 'tests/playback-direct/build.mjs', 'tests/playback-c/instrument.mjs', 'tests/playback-d/instrument.mjs'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
   const buildDir = path.join(out, 'build');
   await buildHarness(buildDir);

@@ -122,15 +122,6 @@ async function readStorageDialogs(client) {
   return { dialogs, total };
 }
 
-function storageDialogScanIsComplete(count, scanCount, length) {
-  return count === length && Number.isSafeInteger(scanCount) &&
-    scanCount >= 0 && scanCount <= length && length < DIALOG_LIMIT;
-}
-
-function requireCompleteStorageDialogs(complete) {
-  if (!complete) throw incompleteStorageDialogsError();
-}
-
 function incompleteStorageDialogsError(cause) {
   return Object.assign(new Error("Telegram storage reconciliation did not inspect every dialog.", { cause }), {
     code: "STORAGE_RECONCILIATION_INCOMPLETE",
@@ -170,16 +161,6 @@ function makeMasterClient(bounded = false) {
   });
   try { client.setLogLevel?.("none"); } catch (_) {}
   return { client, Api, transport, RPCError };
-}
-
-async function openMasterClient() {
-  const { client, Api } = makeMasterClient();
-  await client.connect();
-  if (!(await client.checkAuthorization())) {
-    await client.disconnect();
-    throw new Error("Saved master Telegram session is no longer authorized.");
-  }
-  return { client, Api };
 }
 
 async function connectBoundedMasterClient({ client, Api, RPCError }) {
@@ -309,118 +290,6 @@ async function createPrivateUserStorageGroup({ username, accountId, beforeSend, 
   }
 }
 
-function storageChannelId(botApiChatId) {
-  const text = String(botApiChatId || "").trim();
-  if (!/^-100\d+$/.test(text)) throw new Error("Invalid stored Telegram storage chat id.");
-  return text.slice(4);
-}
-
-function missingStorageGroupError() {
-  return new Error("The private storage group could not be found by MASTER.");
-}
-
-async function verifyPrivateUserStorageGroup({ botApiChatId, timeouts: overrides }) {
-  const timeouts = { ...MASTER_TIMEOUTS, ...overrides };
-  const master = makeMasterClient(true);
-  let failed, result;
-  try {
-    await withMasterDeadline("connect", timeouts, () => connectBoundedMasterClient(master));
-    const channelId = storageChannelId(botApiChatId);
-    const channelType = await withMasterDeadline("search", timeouts, async () => {
-      try {
-        const dialogs = master.client.iterDialogs({ limit: DIALOG_LIMIT });
-        let length = 0;
-        let scanCount = 0;
-        for await (const item of dialogs) {
-          const entity = item?.entity;
-          if ((entity?.className === "Channel" || entity?.className === "ChannelForbidden") &&
-              String(entity.id) === channelId) return entity.className;
-          scanCount = Math.max(scanCount, dialogs.total);
-          length += 1;
-        }
-        const { total } = await master.client.getDialogs({ limit: -1 });
-        requireCompleteStorageDialogs(storageDialogScanIsComplete(total, Math.max(scanCount, dialogs.total), length));
-        return null;
-      } catch (error) {
-        // Recovery's missing-vault matcher also recognizes unscoped RPC text.
-        if (error?.code === "STORAGE_RECONCILIATION_INCOMPLETE") throw error;
-        throw incompleteStorageDialogsError(error);
-      }
-    });
-    if (!channelType) throw missingStorageGroupError();
-    if (channelType === "ChannelForbidden") {
-      throw Object.assign(new Error("Telegram MASTER cannot verify the storage channel."), {
-        code: "STORAGE_RECONCILIATION_UNAVAILABLE",
-      });
-    }
-    result = true;
-    return result;
-  } catch (error) {
-    failed = true;
-    throw error;
-  } finally {
-    await closeMasterClient(master, timeouts, failed, result);
-  }
-}
-
-async function ensurePrivateUserStorageBotAbsent({ botApiChatId, botUsername }) {
-  const username = String(botUsername || "").replace(/^@/, "").trim();
-  if (!username) return false;
-  const { client, Api } = await openMasterClient();
-  try {
-    const channelId = storageChannelId(botApiChatId);
-    const dialogs = await client.getDialogs({ limit: DIALOG_LIMIT });
-    const channel = dialogs.find(item => String(item?.entity?.id || "") === channelId)?.entity;
-    if (!channel) throw missingStorageGroupError();
-    const botPeer = await client.getInputEntity(username);
-    try {
-      await client.invoke(new Api.channels.EditBanned({
-        channel,
-        participant: botPeer,
-        bannedRights: new Api.ChatBannedRights({
-          untilDate: 0,
-          viewMessages: true,
-          sendMessages: true,
-          sendMedia: true,
-          sendStickers: true,
-          sendGifs: true,
-          sendGames: true,
-          sendInline: true,
-          embedLinks: true,
-          sendPolls: true,
-          changeInfo: true,
-          inviteUsers: true,
-          pinMessages: true,
-          manageTopics: true,
-          sendPhotos: true,
-          sendVideos: true,
-          sendRoundvideos: true,
-          sendAudios: true,
-          sendVoices: true,
-          sendDocs: true,
-          sendPlain: true,
-        }),
-      }));
-    } catch (error) {
-      const message = String(error?.errorMessage || error?.message || error);
-      if (!/USER_NOT_PARTICIPANT|PARTICIPANT_ID_INVALID|USER_ID_INVALID/i.test(message)) throw error;
-    }
-
-    // Clear the ban after removal so this bot is not retained as a banned
-    // participant. It still remains completely outside the vault.
-    try {
-      await client.invoke(new Api.channels.EditBanned({
-        channel,
-        participant: botPeer,
-        bannedRights: new Api.ChatBannedRights({ untilDate: 0 }),
-      }));
-    } catch (_) {}
-    return true;
-  } finally {
-    await client.disconnect();
-  }
-}
-
 module.exports = {
   STORAGE_TITLE_LIMIT,
   storageAccountMarker,
@@ -429,8 +298,6 @@ module.exports = {
   storageGroupResult,
   findStorageChannelByAccountId,
   createPrivateUserStorageGroup,
-  ensurePrivateUserStorageBotAbsent,
-  verifyPrivateUserStorageGroup,
   masterStorageReady,
   // Bounded MASTER client for operator tools (scripts/bot-pool-probe.cjs): one connection, no reconnect, no flood auto-sleep.
   makeMasterClient,

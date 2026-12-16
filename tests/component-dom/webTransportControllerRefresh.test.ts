@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   WebTransportController,
   type WebTransportControlApi,
@@ -59,65 +59,54 @@ function boundSession(generation: number, credentialVersion: number): WebTranspo
   } as WebTransportSession;
 }
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe("WebTransportController credential refresh", () => {
-  it("re-verifies refreshed Worker credentials before authorizing the next sensitive write", async () => {
+  it("re-verifies renewed Worker credentials before the next vault operation and only then publishes them", async () => {
+    vi.useFakeTimers();
     const initial = boundSession(1, 1);
     const refreshed = boundSession(1, 2);
     const events: string[] = [];
+    let finishReplace!: () => void;
+    const replacing = new Promise<void>(resolve => { finishReplace = resolve; });
     const runtime: WebTransportRuntime = {
       initialize: vi.fn(async session => { events.push(`initialize:${session.credential_version}`); }),
-      replaceCredentials: vi.fn(async session => { events.push(`replace:${session.credential_version}`); }),
+      replaceCredentials: vi.fn(async session => { events.push(`replace:${session.credential_version}`); await replacing; }),
       verifyIdentity: vi.fn(async session => { events.push(`identity:${session.credential_version}`); }),
       verifyReady: vi.fn(async session => { events.push(`verify:${session.credential_version}`); }),
       shutdown: vi.fn(async () => { events.push("shutdown"); }),
     };
-    let beginCalls = 0;
     const api: WebTransportControlApi = {
       reserve: vi.fn(async () => bootstrap(1, 1)),
       bind: vi.fn(async () => initial),
-      activate: vi.fn(async () => {}),
-      heartbeat: vi.fn(async () => ({ expired: false, credentialRefresh: null })),
-      authorize: vi.fn(async () => { events.push("authorize"); }),
-      begin: vi.fn(async () => {
-        beginCalls += 1;
-        if (beginCalls === 1) {
-          return {
-            expired: false,
-            waitMs: null,
-            credentialRefresh: refreshed,
-            operationId: null,
-          };
-        }
-        return {
-          expired: false,
-          waitMs: null,
-          credentialRefresh: null,
-          operationId: "operation-1",
-        };
-      }),
-      end: vi.fn(async () => {}),
+      heartbeat: vi.fn(async () => ({ credentialRefresh: events.includes("replace:2") ? null : refreshed })),
       stop: vi.fn(async () => {}),
     };
 
     const controller = new WebTransportController(runtime, api);
-    const lease = await controller.beginOperation("commit_edit", {
-      objectType: "beat",
-      objectIds: ["beat-123"],
-    });
+    await controller.waitForVaultPeerReady();
+    expect(controller.currentSession).toBe(initial);
 
-    expect(lease.operationId).toBe("operation-1");
-    expect(events).toContain("replace:2");
-    expect(events).toContain("identity:2");
-    expect(events).toContain("verify:2");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(runtime.replaceCredentials).toHaveBeenCalledOnce());
+    let vaultReady = false;
+    const next = controller.waitForVaultPeerReady().then(() => { events.push("vault-ready"); vaultReady = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vaultReady).toBe(false);
+
+    finishReplace();
+    await next;
+    expect(controller.currentSession).toBe(refreshed);
     expect(events.indexOf("replace:2")).toBeLessThan(events.indexOf("identity:2"));
     expect(events.indexOf("replace:2")).toBeLessThan(events.indexOf("verify:2"));
-    expect(events.indexOf("identity:2")).toBeLessThan(events.indexOf("authorize"));
-    expect(events.indexOf("verify:2")).toBeLessThan(events.indexOf("authorize"));
+    expect(events.indexOf("identity:2")).toBeLessThan(events.indexOf("vault-ready"));
+    expect(events.indexOf("verify:2")).toBeLessThan(events.indexOf("vault-ready"));
+    expect(events).not.toContain("shutdown");
     expect(runtime.replaceCredentials).toHaveBeenCalledTimes(1);
     expect(runtime.verifyIdentity).toHaveBeenCalledTimes(2);
     expect(runtime.verifyReady).toHaveBeenCalledTimes(2);
+    expect(api.reserve).toHaveBeenCalledOnce();
 
-    await controller.endOperation(lease);
     await controller.disconnect();
   });
 });

@@ -8,7 +8,6 @@ on:
       - scripts/regression-direct-manager-only.mjs
       - scripts/regression-direct-manager-only.test.mjs
       - cloud-server/direct-transport-control.js
-      - cloud-server/direct-persistent-assignment-runtime.js
       - cloud-server/direct-vault-assignment.js
       - cloud-server/server.js
       - cloud-server/server-core.js
@@ -19,15 +18,9 @@ on:
       - cloud-server/package.json
       - src/features/**
       - tests/**
-      - cloud-server/atomic-library-index.js
-      - cloud-server/tests/atomic-library-index.test.cjs
       - cloud-server/migrations/**
-      - cloud-server/tests/direct-allocator-no-cap.test.cjs
       - cloud-server/tests/direct-membership-provisioning-primitive.test.cjs
-      - cloud-server/tests/direct-persistent-assignment-runtime.test.cjs
-      - cloud-server/tests/direct-persistent-cleanup.test.cjs
       - cloud-server/tests/direct-persistent-legacy-lazy.postgres.integration.cjs
-      - cloud-server/tests/helpers/prepare-assigned-lease.cjs
       - cloud-server/tests/direct-vault-assignment*
       - cloud-server/tests/postgres-live.integration.cjs
       - .github/workflows/direct-persistent-vault-assignment.yml
@@ -63,14 +56,10 @@ jobs:
       - name: Check persistent assignment sources
         run: |
           node --check cloud-server/direct-transport-control.js
-          node --check cloud-server/direct-persistent-assignment-runtime.js
           node --check cloud-server/direct-vault-assignment.js
           node --check cloud-server/server.js
           node --check cloud-server/server-core.js
-          node --check cloud-server/tests/direct-allocator-no-cap.test.cjs
           node --check cloud-server/tests/direct-membership-provisioning-primitive.test.cjs
-          node --check cloud-server/tests/direct-persistent-assignment-runtime.test.cjs
-          node --check cloud-server/tests/direct-persistent-cleanup.test.cjs
           node --check cloud-server/tests/direct-persistent-legacy-lazy.postgres.integration.cjs
           node --check cloud-server/tests/direct-vault-assignment.test.cjs
           node --check cloud-server/tests/direct-vault-assignment.postgres.integration.cjs
@@ -131,9 +120,6 @@ jobs:
       - name: Run existing PostgreSQL live integration
         run: node cloud-server/tests/postgres-live.integration.cjs
 
-      - name: Run PostgreSQL Direct capability contract
-        run: node cloud-server/tests/direct-capability-postgres.integration.cjs
-
   direct_clients:
     name: Direct data plane and Web regression gate
     runs-on: ubuntu-24.04
@@ -150,8 +136,6 @@ jobs:
         run: |
           npm ci
           npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-      - name: Execute Web Direct data plane
-        run: npm run test:direct:data-plane
       - name: TypeScript unit, component and integration suites
         run: |
           npm run test:typecheck

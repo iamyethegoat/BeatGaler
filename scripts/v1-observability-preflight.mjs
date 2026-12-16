@@ -12,7 +12,6 @@ export const CONDITIONS = Object.freeze([
   'auth_failure_spike', 'api_error_spike', 'postgres_unavailable',
   'billing_reconciliation_exception', 'provider_failure', 'pool_exhausted',
   'queue_backlog', 'release_failure', 'backup_failure', 'direct_unavailable',
-  'master_upload_failure', 'project_failure', 'index_publish_failure',
   'billing_webhook_failure', 'api_latency_spike', 'migration_failure',
   'temp_storage_pressure',
 ]);
@@ -34,7 +33,7 @@ export function assessObservability(env = process.env) {
     routes, missingRoutes, killSwitches: switches, structuredEventSanitized: true,
     localMetricCounted: true, runtimeSignalsWired: ['auth_failure_spike', 'api_error_spike', 'postgres_unavailable',
       'billing_reconciliation_exception', 'provider_failure', 'pool_exhausted', 'queue_backlog',
-      'direct_unavailable', 'master_upload_failure', 'project_failure', 'index_publish_failure',
+      'direct_unavailable',
       'billing_webhook_failure', 'api_latency_spike', 'migration_failure'],
     externalSignalsUnwired: ['release_failure', 'backup_failure', 'temp_storage_pressure'], alertDeliveryProven: false,
     backendRetentionProven: false, onCallProven: false };

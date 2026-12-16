@@ -51,10 +51,11 @@ function fakePool() {
           counts.set(row.transport_bot_id, counts.get(row.transport_bot_id) + 1);
         }
       }
-      // Mirrors the SQL: with an activation row, only its allow-listed bots are candidates.
+      // Mirrors the SQL: with an activation row, only its allow-listed bots are candidates; isEligible asks for one bot.
       const allowed = sql.includes('catalog_native_activation') && pool.activation ? new Set(pool.activation) : null;
+      const only = sql.includes('tb.id=$1') ? String(params[0]) : null;
       const candidates = [...bots.values()]
-        .filter(row => !row.quarantined && !row.rotation_pending && (!allowed || allowed.has(row.id)))
+        .filter(row => !row.quarantined && !row.rotation_pending && (!allowed || allowed.has(row.id)) && (!only || row.id === only))
         .map(row => ({ id: row.id, assignment_count: String(counts.get(row.id) || 0) }))
         .sort((a, b) => Number(a.assignment_count) - Number(b.assignment_count) || a.id.localeCompare(b.id));
       return { rows: candidates.slice(0, 1) };
@@ -130,6 +131,10 @@ function addVault(pool, id, chatId) {
   assert.equal((await store.assignIfMissing({ vaultId: 'vault-b' })).transportBotId, 'Bot02', 'minimum persistent assignment count must win');
   assert.equal((await store.assignIfMissing({ vaultId: 'vault-c' })).transportBotId, 'Bot01', 'ties must remain deterministic');
   assert.ok(![...pool.vaults.values()].some(row => row.transport_bot_id === 'BotBlocked'));
+  // Before activation the lazy provisioning check accepts any healthy bot, never a quarantined one.
+  assert.equal(await store.isEligible('Bot02'), true);
+  assert.equal(await store.isEligible('BotBlocked'), false);
+  assert.equal(await store.isEligible('BotUnknown'), false);
 
   const restartedStore = createDirectVaultAssignmentStore(pool, pool);
   assert.equal((await restartedStore.getAssignment('-1001')).transportBotId, 'Bot01', 'assignment must survive store recreation / Cloud restart');
@@ -167,6 +172,12 @@ function addVault(pool, id, chatId) {
   addVault(activatedPool, 'vault-y', '-3002');
   assert.equal((await activatedStore.assignIfMissing({ vaultId: 'vault-x' })).transportBotId, 'Bot02');
   assert.equal((await activatedStore.assignIfMissing({ vaultId: 'vault-y' })).transportBotId, 'Bot02', 'a less loaded but non-activated bot must not win');
+  // The lazy provisioning check applies the same rule as the first assignment.
+  assert.equal(await activatedStore.isEligible('Bot02'), true);
+  assert.equal(await activatedStore.isEligible('Bot01'), false, 'a healthy bot outside the activation is not eligible');
+  activatedPool.bots.get('Bot02').rotation_pending = true;
+  assert.equal(await activatedStore.isEligible('Bot02'), false, 'an activated bot with a rotation pending is not eligible');
+  activatedPool.bots.get('Bot02').rotation_pending = false;
   activatedPool.activation = [];
   addVault(activatedPool, 'vault-z', '-3003');
   await assert.rejects(() => activatedStore.assignIfMissing({ vaultId: 'vault-z' }), error => error.code === 'TRANSPORT_ASSIGNMENT_NO_BOTS');

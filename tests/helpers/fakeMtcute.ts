@@ -50,14 +50,13 @@ export class SessionConnection {
       initConnectionCalled: session.initConnectionCalled,
     };
   }
-  reset(): void { this._session.initConnectionCalled = false; }
 }
 
 export const AUDIO_BYTES = 200_000;
 
-/** Mensajes del vault con un audio cada uno (null si el id está en `fake.missingIds`). */
+/** Mensajes del vault con un audio cada uno. */
 export function vaultMessages(ids: number[], fileSize = AUDIO_BYTES): any[] {
-  return ids.map(id => fake.missingIds.has(id) ? null : { id, text: "", media: { type: "audio", mimeType: "audio/mpeg", fileSize, messageId: id } });
+  return ids.map(id => ({ id, text: "", media: { type: "audio", mimeType: "audio/mpeg", fileSize, messageId: id } }));
 }
 
 export class TelegramClient {
@@ -66,8 +65,6 @@ export class TelegramClient {
   readonly connection = new SessionConnection();
   readonly mt: any;
   destroyed = false;
-  onConnectionState = { add: vi.fn(), remove: vi.fn() };
-  onError = { add: vi.fn(), remove: vi.fn() };
   importSession = vi.fn(async (_session: unknown, _force?: boolean) => undefined);
   connect = vi.fn(async () => { this.connection.connect(); });
   startUpdatesLoop = vi.fn(async () => undefined);
@@ -76,7 +73,6 @@ export class TelegramClient {
   getChat = vi.fn(async (_peer?: unknown): Promise<any> => ({ id: -1001234567890 }));
   resolvePeer = vi.fn(async (_peer?: unknown): Promise<any> => ({ _: "inputPeerChannel", channelId: 1234567890, accessHash: new FakeLong(42, 0) }));
   getMessages = vi.fn(async (_chat: unknown, ids: number[]): Promise<any[]> => vaultMessages(ids));
-  downloadChunk = vi.fn(async (_options: any): Promise<Uint8Array> => new Uint8Array(65_536));
   [method: string]: any;
 
   constructor(options: any) {
@@ -84,7 +80,7 @@ export class TelegramClient {
     this.storage = options?.storage;
     // Como en mtcute: las conexiones del cliente llevan su proveedor criptográfico en `params.crypto` (el gancho de la sesión vinculada lo usa).
     this.connection.params.crypto = options?.crypto;
-    this.mt = { network: { _dcConnections: new Map([[2, { main: { _connections: [this.connection], onUsable: { add: vi.fn() } } }]]) } };
+    this.mt = { network: { _dcConnections: new Map([[2, { main: { _connections: [this.connection] } }]]) } };
     fake.clients.push(this);
     fake.setup?.(this);
   }
@@ -93,8 +89,6 @@ export class TelegramClient {
 export const fake = {
   /** Clientes creados por el Worker, en orden. */
   clients: [] as TelegramClient[],
-  /** Mensajes que `getMessages` da por inexistentes (null). */
-  missingIds: new Set<number>(),
   /** Se llama con cada cliente nuevo, antes de que el Worker lo use. */
   setup: null as ((client: TelegramClient) => void) | null,
   lastClient: (): TelegramClient => fake.clients[fake.clients.length - 1],

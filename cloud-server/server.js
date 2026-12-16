@@ -8,7 +8,6 @@ const { createGuardContext } = require("./account-route-guards");
 const { installLegacyMediaUploadDisable } = require("./legacy-media-upload-disable");
 const { assertProductionStateDir, STATE_DIR } = require("./state-dir");
 const { installHttpContainment } = require("./http-containment");
-const { createDirectCapabilityStore } = require("./direct-capability-boundary");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
 const { installProductiveTempAuthBoundary } = require("./productive-temp-auth-boundary");
@@ -33,7 +32,6 @@ const { createPurchaseReporter } = require("./billing-purchase-analytics");
 const reconciliationRuntime = require("./billing-reconciliation-runtime");
 const { installRuntimeOperability, configureRuntimeDependencies } = require("./runtime-operability");
 const { operationsRuntime } = require('./operations-runtime');
-const directPersistentAssignments = require("./direct-persistent-assignment-runtime");
 
 const { assembleServerCatalog } = require("./catalog-assembly");
 const { readCatalogConfig } = require("./catalog/config");
@@ -117,7 +115,6 @@ async function start(boot) {
     throw new Error("Production requires the PostgreSQL account authority and its pools.");
   }
   configureRuntimeDependencies({ pool, postgresRequired: Boolean(pool) });
-  directPersistentAssignments.configure({ pool, externalWaitPool });
   accessGrants.configure({ pool });
   accessRuntime.configure({ pool });
 
@@ -133,10 +130,7 @@ async function start(boot) {
   installProductiveTempAuthBoundary(guardContext);
   // Direct containment of the core routes (uploads, installation owner, topics) on the session the resolver accepted.
   installHttpContainment(guardContext, { dataDir: STATE_DIR, env });
-  // Direct capabilities (PostgreSQL with a pool; process memory only for the injected test authority). Password,
-  // email, session and account commands revoke them inside their own P2-A transaction.
-  const directCapabilities = createDirectCapabilityStore({ pool, env });
-  prepareCloudBoot({ guards: guardContext, identity, account, directCapabilities });
+  prepareCloudBoot({ guards: guardContext, identity, account });
 
   const catalogContext = Object.freeze({ pool, externalWaitPool, config: readCatalogConfig(env), postgres: pgConfig });
   const catalogServices = await assembleServerCatalog({

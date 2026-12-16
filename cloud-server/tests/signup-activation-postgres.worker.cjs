@@ -26,9 +26,6 @@ function activation(pool, { search, send, afterAssign, afterFinish } = {}) {
     validateStoredChatId: Number,
     masterStorageReady: () => true,
     storageGroupLimit: 450,
-    verifyPrivateUserStorageGroup: async () => {},
-    ensurePrivateUserStorageBotAbsent: async () => {},
-    ensureEmptyIndexForStorage: async () => {},
     logger: { warn() {} },
   });
   return createSignupActivationCoordinator({

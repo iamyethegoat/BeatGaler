@@ -280,8 +280,8 @@
       [200,"webJson",{"beatgaler_account_id":"string","beatgaler_username":"string","connected":"boolean","connected_at":"number","reachable":"boolean","storage_chat_id":"string","storage_chat_title":"string","storage_ready":"boolean","telegram_user_id":"string","telegram_username":"string"}]
     ],
     "GET /transport/status": [
-      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean","operations":"number","sessions":"number"}],
-      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean","operations":"number","sessions":"number"}]
+      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean"}],
+      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean"}]
     ]
   },
   "fallback": {

@@ -12,7 +12,7 @@ import {
 } from "../../src/features/library/catalog/catalogFirstBlockCache";
 import { createCatalogQueryStore } from "../../src/features/library/catalog/catalogQueryStore";
 import { createCatalogServices, useLibraryComposition } from "../../src/features/library/catalog/catalogLibraryProvider";
-import { CatalogGalleryWorkspace } from "../../src/features/library/catalog/CatalogGalleryWorkspace";
+import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
@@ -183,7 +183,7 @@ describe("store: siembra provisional y revalidación", () => {
 });
 
 function Probe({ accountId, api, cache, onState, search = "" }: { accountId: string | null; api: ReturnType<typeof createCatalogFakeApi>; cache: ReturnType<typeof createFirstBlockCache>; onState: (s: ReturnType<typeof useLibraryComposition>) => void; search?: string }) {
-  const r = useLibraryComposition({ accountId, enabled: true, api: api as never, firstBlockCache: cache, initialSearch: () => search });
+  const r = useLibraryComposition({ accountId, api: api as never, firstBlockCache: cache, initialSearch: () => search });
   onState(r);
   return null;
 }
@@ -273,7 +273,7 @@ describe("Shell con copia provisional", () => {
     const services = createCatalogServices({ api: api as never, accountId: "u1", context: { authority_era: "era-fake", authority_epoch: "1" }, fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c" });
     services.store.seedFirst({ filters: DEFAULT_FILTERS, sort: "rating", revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, page });
     api.fake.hold(); const facetsBefore = api.fake.counters.facets ?? 0;
-    const { el } = mount(<div style={{ height: 800 }}><CatalogGalleryWorkspace services={services} accountId="u1" context={{ authority_era: "era-fake", authority_epoch: "1", revision: page.revision }} viewportHeightFallback={800} /></div>);
+    const { el } = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "era-fake", authority_epoch: "1", revision: page.revision }} viewportHeightFallback={800} /></div>);
     await flush(6);
     const root = el.querySelector("[data-catalog-mode='postgres'][data-account]")!;
     expect(root.getAttribute("data-catalog-provisional")).toBe("true"); expect(root.hasAttribute("inert")).toBe(true); expect(root.getAttribute("aria-busy")).toBe("true");

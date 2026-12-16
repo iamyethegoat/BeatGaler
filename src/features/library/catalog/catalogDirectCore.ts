@@ -8,6 +8,7 @@
 //  - un error RPC explícito en el envío es la respuesta a esa petición (sin efecto): FLOOD/SLOWMODE/…→ REJECTED; permisos → PERMANENT;
 //    clave/sesión revocada → REVOKED; TODO lo demás (red, timeout, respuesta sin id, error desconocido) → UNCERTAIN: el efecto pudo ocurrir y
 //    NUNCA se reenvía por iniciativa del cliente (RESEND_POLICY.uncertain = BLOCKED; reconcilia el servidor).
+import { sleep } from "../../../lib/async";
 
 export type DirectFailureKind = "REJECTED" | "UPLOAD_FAILED" | "PERMANENT" | "REVOKED" | "UNCERTAIN";
 export interface DirectFailure { kind: DirectFailureKind; code: string; retryAfterMs: number }
@@ -90,6 +91,7 @@ export const RESUMABLE_MIN_BYTES = 10 * 1024 * 1024; // por debajo, la subida si
 export const UPLOAD_PART_BYTES = 512 * 1024;
 export const UPLOAD_MAX_PARTS = 4000; // límite del proveedor (≈ 2000 MiB con partes de 512 KiB; el tope de PROJECT del plan es 1,9 GB)
 export interface ResumableUploadState { fileId: unknown; size: number; partBytes: number; totalParts: number; done: Set<number> }
+const newUploadState = (fileId: unknown, size: number): ResumableUploadState => ({ fileId, size, partBytes: UPLOAD_PART_BYTES, totalParts: Math.ceil(size / UPLOAD_PART_BYTES), done: new Set<number>() });
 export interface ResumableUploadDeps {
   /** Sube UNA parte con el cliente vigente en ese momento (tras una renovación de clave es otro cliente). */
   savePart(args: { fileId: unknown; index: number; totalParts: number; bytes: Uint8Array }): Promise<void>;
@@ -105,8 +107,8 @@ export async function uploadResumable(deps: ResumableUploadDeps, file: Blob, pre
   if (file.size <= 0 || totalParts > UPLOAD_MAX_PARTS) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_TOO_LARGE", retryAfterMs: 0 });
   // El progreso anterior solo vale para el mismo archivo (mismo tamaño y troceado); si no, identidad nueva.
   const state: ResumableUploadState = previous && previous.size === file.size && previous.partBytes === UPLOAD_PART_BYTES && previous.totalParts === totalParts
-    ? previous : { fileId: deps.newFileId(), size: file.size, partBytes: UPLOAD_PART_BYTES, totalParts, done: new Set<number>() };
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+    ? previous : newUploadState(deps.newFileId(), file.size);
+  const pause = deps.sleep ?? sleep;
   const maxAttempts = deps.maxAttemptsPerPart ?? 6;
   const uploadedBytes = () => Math.min(file.size, state.done.size * UPLOAD_PART_BYTES);
   onProgress?.(uploadedBytes(), file.size);
@@ -120,7 +122,7 @@ export async function uploadResumable(deps: ResumableUploadDeps, file: Blob, pre
           const c = classifyDirectError(error, "upload");
           if (c.kind === "PERMANENT" || c.kind === "REVOKED" || attempt >= maxAttempts) { failure = error; return; }
           // Rechazo temporal, corte de red o sustitución del cliente: se espera a que haya cliente listo y se REPITE la misma parte (idempotente).
-          await sleep(Math.min(5_000, c.retryAfterMs > 0 && c.kind === "REJECTED" ? c.retryAfterMs : 300 * attempt));
+          await pause(Math.min(5_000, c.retryAfterMs > 0 && c.kind === "REJECTED" ? c.retryAfterMs : 300 * attempt));
           try { await deps.waitReady(); } catch (notReady) { failure = notReady; return; }
         }
       }
@@ -144,7 +146,7 @@ export async function runDirectSend(deps: DirectSendDeps, input: DirectSendInput
   let state: ResumableUploadState | null = resumable ? resumable.load(input.randomId) : null;
   try {
     if (resumable) {
-      const keep = state ?? { fileId: resumable.newFileId(), size: input.size, partBytes: UPLOAD_PART_BYTES, totalParts: Math.ceil(input.size / UPLOAD_PART_BYTES), done: new Set<number>() };
+      const keep = state ?? newUploadState(resumable.newFileId(), input.size);
       resumable.save(input.randomId, keep); // se guarda ANTES de subir: un fallo a mitad conserva lo confirmado
       state = await uploadResumable(resumable, input.file, keep, progress);
       await resumable.waitReady(); // el envío final usa el cliente vigente (pudo renovarse la clave durante la subida)

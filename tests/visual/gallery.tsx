@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
 import Player from "../../src/components/Player";
-import { useTagFilters } from "../../src/features/tags/useTagFilters";
+import { useTagFilterState } from "../helpers/useTagFilterState";
 import { useTagColors } from "../../src/lib/tagColors";
 import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
@@ -32,7 +32,7 @@ if (new URLSearchParams(window.location.search).has("noWebgl")) {
   } as any;
 }
 function GalleryFixture() {
-  const filter=useTagFilters(); const tagColors=useTagColors();
+  const filter=useTagFilterState(); const tagColors=useTagColors();
   const [search,setSearch]=useState("");const [sortBy,setSortBy]=useState<SortKey>("manual");const [sortOrder,setSortOrder]=useState<"asc"|"desc">("asc");
   const [selectMode,setSelectMode]=useState(false);const [selectedIds,setSelected]=useState(new Set<string>());
   const [currentBeat,setCurrentBeat]=useState<Beat|null>(beats[0]);const [playing,setPlaying]=useState(false);

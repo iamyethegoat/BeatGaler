@@ -6,6 +6,13 @@ const { lockAssignment } = require('./identity-admission');
 
 const MEMBERSHIP_LOCK_PREFIX = 'beatgaler:direct-vault-membership:v1';
 const MEMBERSHIP_STATES = Object.freeze(['pending', 'ready', 'repair']);
+// The one eligibility rule for transport bot `tb`, shared by the first assignment and the lazy provisioning check: not
+// quarantined, no rotation pending and, once the native catalog is activated, in its allow-list (otherwise the library
+// would be born on a bot outside the activation). Before activation there is no row: any healthy bot. The allow-list is
+// written only by the native CLI, which validates every id.
+const ELIGIBLE_BOT_SQL = `tb.quarantined=false AND tb.rotation_pending=false
+  AND (NOT EXISTS (SELECT 1 FROM catalog_native_activation)
+       OR tb.id IN (SELECT jsonb_array_elements_text(a.transport_bot_ids::jsonb) FROM catalog_native_activation a))`;
 
 function requiredPool(pool) {
   if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function') {
@@ -139,11 +146,7 @@ class DirectVaultAssignmentStore {
         `SELECT tb.id,COUNT(v.id)::bigint AS assignment_count
          FROM transport_bots tb
          LEFT JOIN vaults v ON v.transport_bot_id=tb.id
-         WHERE tb.quarantined=false AND tb.rotation_pending=false
-           -- With the native catalog activated, only its allow-listed bots may serve a library (otherwise the
-           -- library is born with BOT_NOT_IN_NATIVE_ACTIVATION). Before activation there is no row: any bot.
-           AND (NOT EXISTS (SELECT 1 FROM catalog_native_activation)
-                OR tb.id IN (SELECT jsonb_array_elements_text(a.transport_bot_ids::jsonb) FROM catalog_native_activation a))
+         WHERE ${ELIGIBLE_BOT_SQL}
          GROUP BY tb.id
          ORDER BY COUNT(v.id) ASC,tb.id ASC
          LIMIT 1`,
@@ -171,6 +174,13 @@ class DirectVaultAssignmentStore {
     } finally {
       client.release();
     }
+  }
+
+  // Whether an assigned bot may still serve its vault: the same rule as a first assignment.
+  async isEligible(transportBotId) {
+    const result = await this.pool.query(`SELECT 1 FROM transport_bots tb WHERE tb.id=$1 AND ${ELIGIBLE_BOT_SQL}`,
+      [String(transportBotId)]);
+    return result.rows.length === 1;
   }
 
   async withMembershipLock(vault, callback) {

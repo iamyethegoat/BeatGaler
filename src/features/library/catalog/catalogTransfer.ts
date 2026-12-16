@@ -7,11 +7,13 @@
 //  - 409 PART_BYTES_MISMATCH → el archivo reseleccionado no es el declarado: se pide reselección (C7.9), sin efecto en el proveedor;
 //  - 403 (capacidad inválida/expirada, permanente, cerco) → error visible; no se improvisa otra identidad.
 // Los hashes declarados se calculan en streaming (SHA-256 incremental, sin cargar el archivo completo en memoria).
+import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type DirectPort } from "./catalogDirectTypes";
 import { sha256Digest } from "./catalogDigest";
+import { abortError, sleep as wait } from "../../../lib/async";
 
 type TransferKind = "IMPORT" | "REPLACE";
 export type TransferRole = "MASTER" | "WAV" | "ARTWORK" | "PROJECT" | "SAMPLES" | "STEMS" | "LOOP";
@@ -84,22 +86,15 @@ export async function describePart(blob: Blob, spec: { partKey: string; slotKey:
   return { partKey: spec.partKey, slotKey: spec.slotKey, role: spec.role, partIndex: spec.partIndex ?? 0, size: blob.size, sha256: await sha256Digest(blob), filename: spec.filename ?? null, mime: spec.mime ?? (blob.type || null) };
 }
 
-const retryAfterMs = (error: CatalogApiError, header: string | null): number => {
-  const fromDetail = Number(error.detail.retry_after_ms);
-  if (Number.isFinite(fromDetail) && fromDetail > 0) return fromDetail;
-  const fromHeader = Number(header);
-  if (Number.isFinite(fromHeader) && fromHeader > 0) return fromHeader * 1000;
-  return 5000;
-};
-const defaultKey = (): string => (globalThis.crypto && "randomUUID" in globalThis.crypto ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+const operationPath = (operationId: string, tail = "") => `/catalog/v1/operations/${encodeURIComponent(operationId)}${tail}`;
 
 export function createCatalogTransfer(options: CatalogTransferOptions) {
   const http = createCatalogHttp(options, TRANSFER_DEFAULTS.timeoutMs);
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = options.sleep ?? wait;
   const maxSendAttempts = options.maxSendAttempts ?? TRANSFER_DEFAULTS.maxSendAttempts;
   const pollIntervalMs = options.pollIntervalMs ?? TRANSFER_DEFAULTS.pollIntervalMs;
   const maxPollMs = options.maxPollMs ?? TRANSFER_DEFAULTS.maxPollMs;
-  const newKey = options.idempotencyKey ?? defaultKey;
+  const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
 
   interface Reply<T> { status: number; body: T; headers: Headers }
   // Política: toda escritura lleva CSRF y era/época; Content-Type si hay cuerpo; cabeceras propias del comando (Idempotency-Key…).
@@ -128,7 +123,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     return (await request<TransferOperationDto>("POST", "/catalog/v1/operations", { body: intent, signal, extraHeaders: { "Idempotency-Key": idempotencyKey } })).body;
   }
   async function getOperation(operationId: string, signal?: AbortSignal): Promise<TransferOperationDto> {
-    return (await request<TransferOperationDto>("GET", `/catalog/v1/operations/${encodeURIComponent(operationId)}`, { signal })).body;
+    return (await request<TransferOperationDto>("GET", operationPath(operationId), { signal })).body;
   }
   /**
    * E70 — envío directo de una parte: ticket (identidad persistida y despacho ANTES del efecto) → envío del navegador a Telegram → recibo.
@@ -137,7 +132,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
    *  - PERMANENT/REVOKED → error visible. El recibo es un candidato; el commit exige la verificación del proveedor.
    */
   async function uploadPartDirect(direct: DirectPort, { operationId, partKey, blob, signal, onProgress }: { operationId: string; partKey: string; blob: Blob; signal?: AbortSignal; onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
-    const base = `/catalog/v1/operations/${encodeURIComponent(operationId)}/parts/${encodeURIComponent(partKey)}`;
+    const base = operationPath(operationId, `/parts/${encodeURIComponent(partKey)}`);
     const uncertain = async (attempt: number): Promise<UploadPartResult> => ({ state: "UNCERTAIN", attempt, operation: await getOperation(operationId, signal).catch(() => null) });
     let lastError: CatalogApiError | null = null;
     for (let attempt = 1; attempt <= maxSendAttempts; attempt++) {
@@ -155,7 +150,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       }
       let sent;
       try {
-        if (signal?.aborted) throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+        if (signal?.aborted) throw abortError();
         // E80: el avance son los bytes que el transporte Direct B confirma haber enviado (eventos del propio envío, sin estimaciones).
         sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: blob.size }, { signal, onProgress: onProgress ? (uploaded) => onProgress(Math.max(0, Math.min(blob.size, uploaded))) : undefined });
       } catch (error) {
@@ -207,10 +202,10 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       if (!INFLIGHT.has(op.status)) return { status: op.status as "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE", operation: op, error };
       return null;
     };
+    const postCommit = async () => (await request<TransferOperationDto>("POST", operationPath(operationId, "/commit"), { signal })).body;
     let op: TransferOperationDto | null = null;
     try {
-      const r = await request<TransferOperationDto>("POST", `/catalog/v1/operations/${encodeURIComponent(operationId)}/commit`, { signal });
-      op = r.body;
+      op = await postCommit();
       const t = terminal(op, null); if (t) return t;
     } catch (error) {
       if (!(error instanceof CatalogApiError) || !["VERSION_CONFLICT", "OPERATION_TRANSITION_INVALID", "RESERVATION_INVALID", "QUOTA_EXCEEDED", "NAME_TAKEN"].includes(error.code)) throw error;
@@ -223,7 +218,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       op = await getOperation(operationId, signal);
       const t = terminal(op, null); if (t) return t;
       if (op.status === "READY") {
-        try { const r = await request<TransferOperationDto>("POST", `/catalog/v1/operations/${encodeURIComponent(operationId)}/commit`, { signal }); const t2 = terminal(r.body, null); if (t2) return t2; } catch (error) {
+        try { const t2 = terminal(await postCommit(), null); if (t2) return t2; } catch (error) {
           if (!(error instanceof CatalogApiError)) throw error;
           const current = await getOperation(operationId, signal);
           const t3 = terminal(current, error); if (t3) return t3;
@@ -233,10 +228,10 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     return { status: "TIMEOUT", operation: op };
   }
   async function cancel(operationId: string, signal?: AbortSignal): Promise<TransferOperationDto> {
-    return (await request<TransferOperationDto>("POST", `/catalog/v1/operations/${encodeURIComponent(operationId)}/cancel`, { signal })).body;
+    return (await request<TransferOperationDto>("POST", operationPath(operationId, "/cancel"), { signal })).body;
   }
   async function renewReservation(operationId: string, signal?: AbortSignal): Promise<TransferOperationDto> {
-    return (await request<TransferOperationDto>("POST", `/catalog/v1/operations/${encodeURIComponent(operationId)}/reservation/renew`, { signal })).body;
+    return (await request<TransferOperationDto>("POST", operationPath(operationId, "/reservation/renew"), { signal })).body;
   }
 
   return Object.freeze({ createOperation, getOperation, uploadPart, commit, cancel, renewReservation });

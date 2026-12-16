@@ -1,13 +1,12 @@
 // T16 / V08-A — Resolución de la composición por autoridad y servicios del provider POSTGRES (plan B §3; NATIVO r2.1 §2/§3.3).
-// Con el flag apagado explícitamente no se hace ninguna petición y se devuelve `mode: legacy`. Con el flag encendido se resuelve
-// GET /context ANTES de elegir adaptador: `ready` → POSTGRES (store acotado V04, InteractionStore V07-A, sesión musical V06, medios T14,
+// Se resuelve GET /context ANTES de elegir adaptador: `ready` → POSTGRES (store acotado V04, InteractionStore V07-A, sesión musical V06, medios T14,
 // mutaciones T13, transferencias T12); cualquier otro estado → bloqueado (fail-closed, sin fallback a INDEX). El cambio de cuenta
 // invalida y remonta: todos los servicios tienen teardown por cuenta.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CatalogApiError, createCatalogApi, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
+import { createCatalogApi, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
-import { chooseLibraryComposition, isCatalogClientEnabled, type LibraryComposition } from "./catalogComposition";
+import { chooseLibraryComposition, type LibraryComposition } from "./catalogComposition";
 import { isMp3Master } from "./catalogFileKinds";
 import { createCatalogCommandsApi } from "./catalogCommandsApi";
 import { createCatalogInteractionStore, type CatalogInteractionStore } from "./catalogInteractionStore";
@@ -43,7 +42,6 @@ export interface CatalogServices {
 }
 export interface UseLibraryCompositionOptions {
   accountId: string | null;
-  enabled?: boolean;
   api?: CatalogApi;
   fetchImpl?: typeof fetch;
   baseUrl?: () => string;
@@ -142,23 +140,21 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   });
 }
 
-/** Hook de composición: resuelve la autoridad por cuenta y expone los servicios POSTGRES o el modo LEGACY. */
+/** Hook de composición: resuelve la autoridad por cuenta y expone los servicios POSTGRES o el estado bloqueado. */
 export function useLibraryComposition(options: UseLibraryCompositionOptions): { state: LibraryCompositionState; services: CatalogServices | null } {
-  const enabled = options.enabled ?? isCatalogClientEnabled();
   const api = useMemo(() => options.api ?? createCatalogApi({ fetchImpl: options.fetchImpl, baseUrl: options.baseUrl, token: options.token, csrf: options.csrf }), [options.api, options.fetchImpl, options.baseUrl, options.token, options.csrf]);
-  const [state, setState] = useState<LibraryCompositionState>(() => (enabled ? { status: "resolving" } : { status: "resolved", composition: { mode: "legacy", reason: "flag-off" }, key: "legacy" }));
+  const [state, setState] = useState<LibraryCompositionState>({ status: "resolving" });
   const servicesRef = useRef<CatalogServices | null>(null);
   const [services, setServices] = useState<CatalogServices | null>(null);
   useEffect(() => {
     let cancelled = false; const controller = new AbortController();
-    if (!enabled) { setState({ status: "resolved", composition: { mode: "legacy", reason: "flag-off" }, key: "legacy" }); return () => {}; }
     setState({ status: "resolving" });
     void (async () => {
       const cache = options.firstBlockCache ?? browserFirstBlockCache();
       // Copias locales de esta cuenta leídas en paralelo a /context (no se usan ni muestran hasta que la autoridad responda `ready`).
       const localCandidates = options.accountId && cache.available ? cache.candidates(options.accountId) : null;
       let composition: LibraryComposition;
-      try { composition = await chooseLibraryComposition({ enabled: true, api, signal: controller.signal }); } catch (error) {
+      try { composition = await chooseLibraryComposition({ api, signal: controller.signal }); } catch (error) {
         composition = { mode: "blocked", resolution: { status: "offline", error: error instanceof Error ? error : new Error(String(error)) } };
       }
       if (cancelled) return;
@@ -186,9 +182,9 @@ export function useLibraryComposition(options: UseLibraryCompositionOptions): { 
       } else {
         // Biblioteca bloqueada por la autoridad (reinicio/cuarentena): ninguna copia local de esa cuenta sigue siendo utilizable.
         if (composition.mode === "blocked" && options.accountId && (composition.resolution.status === "reset_required" || composition.resolution.status === "quarantined")) void cache.invalidateAccount(options.accountId);
-        setServices(null); setState({ status: "resolved", composition, key: composition.mode === "legacy" ? "legacy" : `blocked:${options.accountId ?? "anon"}` }); }
+        setServices(null); setState({ status: "resolved", composition, key: `blocked:${options.accountId ?? "anon"}` }); }
     })();
     return () => { cancelled = true; controller.abort(); const prev = servicesRef.current; servicesRef.current = null; if (prev) void prev.teardown(); setServices(null); };
-  }, [enabled, api, options.accountId]);
+  }, [api, options.accountId]);
   return { state, services };
 }

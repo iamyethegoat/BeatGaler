@@ -20,7 +20,7 @@ const loginBody = {
 // Literales de http-containment.js (UPLOAD_ROUTES, BODY_OWNER_ROUTES,
 // INSTALLATION_POST_ROUTES, INSTALLATION_GET_ROUTES y las ramas de
 // patchedPost/patchedGet), legacy-media-upload-disable.js
-// (LEGACY_MEDIA_UPLOAD_ROUTES) y productive-temp-auth-boundary.js (TARGET_ROUTES).
+// (LEGACY_MEDIA_UPLOAD_ROUTES) y las rutas /transport/* retiradas del transporte antiguo.
 const POST_LITERALS = [
   '/library/upsert', '/auth/register', '/auth/login', '/auth/session', '/auth/oauth/start',
   '/auth/oauth/poll', '/auth/logout', '/transport/project/upload',

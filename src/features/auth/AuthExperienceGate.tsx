@@ -20,7 +20,6 @@ import "../../design-system/tokens.css";
 import "../../design-system/system.css";
 import { AuthField, AuthNote, AuthSpinner, SubmitButton } from "./authEntryParts";
 import { sanitizeUserVisibleText } from "../../lib/userVisibleError";
-import { platform } from "../../platform";
 import { setActiveWebAccountId } from "./activeWebAccount";
 import { formatSignupVerificationCode } from "./signupVerificationCode";
 import { forgetAccount, identifyAccount, track } from "../analytics/analytics";

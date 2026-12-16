@@ -52,9 +52,7 @@ test('request route failures and latency emit specific sanitized conditions', ()
   const lines = [];
   const runtime = createOperationsRuntime({ env: process.env, logger: { log: line => lines.push(JSON.parse(line)) } });
   for (const [path, condition] of [
-    ['/transport/project/upload', 'project_failure'], ['/beats/upload', 'master_upload_failure'],
-    ['/transport/index/publish', 'index_publish_failure'], ['/webhooks/polar', 'billing_webhook_failure'],
-    ['/transport/session/start', 'direct_unavailable'],
+    ['/webhooks/polar', 'billing_webhook_failure'], ['/transport/status', 'direct_unavailable'],
   ]) {
     runtime.recordHttp({ path, statusCode: 503, durationMs: 20 });
     assert.equal(lines.filter(line => line.condition === condition).length, 1, condition);
@@ -63,11 +61,15 @@ test('request route failures and latency emit specific sanitized conditions', ()
     runtime.recordHttp({ path: '/billing/portal/availability', statusCode: 200, durationMs: 5001 });
   }
   assert.equal(lines.filter(line => line.condition === 'api_latency_spike').length, 1);
+  // Any other failing path counts only towards the generic error spike.
+  const before = lines.filter(line => line.event === 'operations.condition').length;
+  runtime.recordHttp({ path: '/catalog/v1/context', statusCode: 503, durationMs: 20 });
+  assert.equal(lines.filter(line => line.event === 'operations.condition').length, before);
   assert(!JSON.stringify(lines).includes('private-token'));
 });
 
 test('failed log sink cannot interrupt request completion accounting', () => {
   const runtime = createOperationsRuntime({ env: process.env, logger: { log() { throw new Error('sink unavailable'); } } });
-  assert.doesNotThrow(() => runtime.recordHttp({ statusCode: 503, path: '/transport/project/upload' }));
-  assert.equal(runtime.snapshot()['condition.project_failure|{}'], 1);
+  assert.doesNotThrow(() => runtime.recordHttp({ statusCode: 503, path: '/webhooks/polar' }));
+  assert.equal(runtime.snapshot()['condition.billing_webhook_failure|{}'], 1);
 });

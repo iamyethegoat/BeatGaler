@@ -11,8 +11,8 @@
 // El scheduling durable de los pasos es T10; aquí los pasos son funciones de módulo.
 
 const crypto = require('crypto');
-const { canonicalJson } = require('./authority');
-const { CatalogQueryError } = require('./cursor');
+const { canonicalJson, sha256Hex } = require('./authority');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { deepDiff, applyPatchToDoc, tagsEqual, writeBeatDoc, refreshBeatTagFacets, PATCH_BEAT_COLUMNS, patchBeatDto } = require('./beat-projection');
 const rules = require('./metadata-rules');
@@ -30,10 +30,6 @@ const EVENTS_RETENTION = 10000;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BULK_KINDS = Object.freeze(['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE']);
-
-const inputInvalid = (reason, extra = {}) => new CatalogQueryError('INPUT_INVALID', 400, `input is invalid (${reason})`, { ...extra, reason });
-const notFound = (what) => new CatalogQueryError('NOT_FOUND', 404, `${what} is not accessible`, {});
-const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
 // ---------- documento canónico v2 y proyecciones (codec T04) ----------
 function docChanged(before, after) { return deepDiff(before, after).length > 0; }
@@ -317,10 +313,9 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
   async function getSelection({ userId, selectionId, beatIds = [] } = {}) {
     if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
     if (!Array.isArray(beatIds) || beatIds.length > 240 || beatIds.some((x) => typeof x !== 'string')) throw inputInvalid('FLAGS_IDS', { max: 240 });
-    return libraryTx.read(userId, async ({ client, uid }) => {
+    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const s = (await client.query(SELECTION_SQL, [uid, selectionId])).rows[0];
       if (!s) throw notFound('selection');
-      const lib = (await client.query('SELECT revision::text AS revision FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
       let flags = {};
       if (beatIds.length) {
         const params = [uid, selectionId, beatIds];
@@ -347,14 +342,12 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
     const target = rules.validateTag(to);
     if (!target.valid) throw inputInvalid('RENAME_TO', { reason: target.reason });
     const fromKey = rules.normalizeTag(from);
-    return libraryTx.read(userId, async ({ client, uid }) => {
-      const lib = (await client.query('SELECT active_generation_id, revision::text AS revision, authority_epoch::text AS epoch, authority_era::text AS era FROM catalog_libraries WHERE user_id = $1 AND authority = \'POSTGRES\'', [uid])).rows[0];
-      if (!lib) throw new CatalogQueryError('LIBRARY_RESET_REQUIRED', 409, 'no PostgreSQL library for this tenant', {});
+    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const counts = (await client.query(`SELECT b.state, count(*)::int AS n FROM catalog_beat_tag_groups g JOIN catalog_beats b USING (user_id, generation_id, beat_id)
         WHERE g.user_id = $1 AND g.generation_id = $2 AND g.norm_key = $3 AND b.state IN ('ACTIVE', 'TRASH') GROUP BY b.state`, [uid, lib.active_generation_id, fromKey])).rows;
       const n = (st) => counts.find((c) => c.state === st)?.n || 0;
       const existing = (await client.query("SELECT coalesce(sum(beat_count), 0)::int AS n FROM catalog_facets WHERE user_id = $1 AND generation_id = $2 AND norm_key = $3", [uid, lib.active_generation_id, target.normalized])).rows[0].n;
-      return { from: fromKey, to: target.normalized, countActive: n('ACTIVE'), countTrash: n('TRASH'), mergesInto: existing > 0 ? existing : 0, revision: lib.revision, epoch: lib.epoch, authorityEra: lib.era };
+      return { from: fromKey, to: target.normalized, countActive: n('ACTIVE'), countTrash: n('TRASH'), mergesInto: existing > 0 ? existing : 0, revision: lib.revision, epoch: lib.authority_epoch, authorityEra: lib.authority_era };
     });
   }
   // Renombra en el documento: sustituye solo los tags cuyo norm coincide con `from`; deduplica cadenas exactamente iguales preservando orden.
@@ -555,7 +548,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
   }
   async function getOperation({ userId, operationId, detailsAfter = null } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.read(userId, async ({ client, uid }) => {
+    return libraryTx.status(userId, async ({ client, uid }) => {
       const o = (await client.query(OP_SQL, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
       const params = [uid, operationId, BATCH_MAX + 1];
@@ -613,9 +606,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
   async function listChanges({ userId, query = {} } = {}) {
     const after = query.after;
     if (typeof after !== 'string' || !/^(0|[1-9][0-9]{0,17})$/.test(after)) throw inputInvalid('AFTER');
-    return libraryTx.read(userId, async ({ client, uid }) => {
-      const lib = (await client.query("SELECT revision::text AS revision, authority_epoch::text AS epoch, authority_era::text AS era, active_generation_id FROM catalog_libraries WHERE user_id = $1 AND authority = 'POSTGRES'", [uid])).rows[0];
-      if (!lib) throw new CatalogQueryError('LIBRARY_RESET_REQUIRED', 409, 'no PostgreSQL library for this tenant', {});
+    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const bounds = (await client.query('SELECT coalesce(min(event_seq), 0)::text AS lo, coalesce(max(event_seq), 0)::text AS hi FROM catalog_events WHERE user_id = $1', [uid])).rows[0];
       const hi = BigInt(bounds.hi); const a = BigInt(after);
       if (a > hi) throw inputInvalid('AFTER_AHEAD', { latest: bounds.hi });
@@ -623,7 +614,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
       const rows = (await client.query('SELECT event_seq::text AS seq, revision::text AS revision, kind, beat_id, version::text AS version, operation_id, payload_json, created_at FROM catalog_events WHERE user_id = $1 AND event_seq > $2::bigint ORDER BY event_seq LIMIT $3', [uid, after, EVENTS_PAGE_MAX + 1])).rows;
       const page = rows.slice(0, EVENTS_PAGE_MAX);
       return { events: page.map((e) => ({ seq: e.seq, revision: e.revision, kind: e.kind, beatId: e.beat_id, version: e.version, operationId: e.operation_id, payload: JSON.parse(e.payload_json), at: e.created_at })),
-        next: page.length ? page[page.length - 1].seq : after, hasMore: rows.length > EVENTS_PAGE_MAX, latest: bounds.hi, revision: lib.revision, epoch: lib.epoch, authorityEra: lib.era, generationId: lib.active_generation_id };
+        next: page.length ? page[page.length - 1].seq : after, hasMore: rows.length > EVENTS_PAGE_MAX, latest: bounds.hi, revision: lib.revision, epoch: lib.authority_epoch, authorityEra: lib.authority_era, generationId: lib.active_generation_id };
     });
   }
 

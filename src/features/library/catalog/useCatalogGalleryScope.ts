@@ -19,8 +19,9 @@ import { createGalleryQuerySession } from "./catalogQuerySession";
 import { useAppShortcuts } from "../../../app/useAppShortcuts";
 import { errorNotice } from "../../../lib/notice";
 import { useGalleryPlans } from "./useGalleryPlans";
-
+import { publisherEnabled, publisherFitsScreen, PUBLISHER_NEEDS_COMPUTER } from "../../publishing/publisherSwitch";
 import { createImportSession, importFailureMessage, importLandsAtTop, projectPendingCards } from "./catalogImportSession";
+import { useStableActions } from "../../../lib/useStableActions";
 
 export interface CatalogGalleryScopeOptions {
   services: CatalogServices;
@@ -28,8 +29,8 @@ export interface CatalogGalleryScopeOptions {
   context: { authority_era: string; authority_epoch: string; revision: string };
 }
 interface CatalogTagRename { oldTag: string; newTag: string; stage: "name" | "confirm" }
-
-const handleWarm = () => {};
+/** Lo que puede hacer quien mira la Gallery. Hoy solo la abre su dueño: todo lo que trae esta build (el Publisher, solo si la build lo incluye). */
+const CAPABILITIES = { publish: publisherEnabled } as const;
 
 export function useCatalogGalleryScope({ services, accountId, context }: CatalogGalleryScopeOptions) {
   const { store, interaction: interactionStore, playback: session, media, mutations } = services;
@@ -47,8 +48,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot;
   const { refreshAfterMutation, reloadLibrary } = querySession;
   const { plans, entry: settingsEntry, setShowSettings, openPlans, onCapacityChanged, retryBlocked, requireProjectUpload, importEvents, guestCards } = useGalleryPlans(accountId, { ready: !snapshot.provisional, importBeat: mutations.importBeat, refresh: refreshAfterMutation });
-  const importPorts = useRef({ mutations, refreshLibrary: refreshAfterMutation });
-  importPorts.current = { mutations, refreshLibrary: refreshAfterMutation };
+  const importPorts = useRef({ mutations, refreshLibrary: refreshAfterMutation }); importPorts.current = { mutations, refreshLibrary: refreshAfterMutation };
   const [importSession] = useState(() => createImportSession({
     get mutations() { return importPorts.current.mutations; },
     get refreshLibrary() { return importPorts.current.refreshLibrary; },
@@ -98,14 +98,13 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     session, knownDto, playingId: audio.playingId, position: () => clock.get().progress, togglePause, setNotice,
   }), [session, knownDto, audio.playingId, clock, togglePause, setNotice]);
   const [showQueue, setShowQueue] = useState(false);
-  const toggleQueue = useCallback(() => setShowQueue((v) => !v), []);
-  const closeQueue = useCallback(() => setShowQueue(false), []);
   const queuedBeats = useMemo(() => playback.queue.map((t) => beatById(t.beatId)), [playback.queue, beatById]);
   const currentBeat = audio.playingId ? beatById(audio.playingId) : undefined;
   useEffect(() => { if (playback.queue.length === 0) setShowQueue(false); }, [playback.queue.length]);
 
   // ---- Drawer, edición, papelera, lote ----
   const [drawer, setDrawer] = useState<{ beat: Beat; mode: "detail" | "edit" } | null>(null);
+  const [publishing, setPublishing] = useState<Beat[] | null>(null);
   const { commitDrawerCloudMutation, saveDrawerToCatalog, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop } =
     useMemo(() => createGalleryBeatEditor({
       mutations, media, knownDto, errorMessage: importFailureMessage,
@@ -116,15 +115,9 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
 
   const residentSelectedBeats = useCallback((): Beat[] => { const out: Beat[] = []; for (const b of snapshot.blocks) for (const it of b.items) if (interactionStore.isSelected(it.id)) out.push(toBeat(it)); return out; }, [snapshot.blocks, interactionStore, toBeat]);
   const selectedBeats = useMemo(() => (interaction.selection.count > 0 ? residentSelectedBeats() : []), [interaction.selection, residentSelectedBeats]);
-  const handleEditBulk = useCallback(() => {
-    const first = residentSelectedBeats()[0] ?? (() => { for (const b of snapshot.blocks) for (const it of b.items) return toBeat(it); return undefined; })(); if (!first) return;
-    setDrawer({ beat: first, mode: "edit" });
-  }, [residentSelectedBeats, snapshot.blocks, toBeat]);
   // ---- rename global de tag (T07 preview → confirmación → operación durable) ----
   const rename = interaction.rename;
   const tagRename: CatalogTagRename | null = rename ? { oldTag: rename.from, newTag: rename.to, stage: rename.stage === "name" ? "name" : "confirm" } : null;
-  const { openRename: openTagRename, setRenameTarget: setTagRenameNewTag, backRename: backTagRename, closeRename: cancelTagRename } = interactionStore;
-  const continueTagRename = useCallback(() => { void interactionStore.previewRename(); }, [interactionStore]);
 
   // ---- importación (T12) desde «Add beat» del navegador ----
   const [showAdd, setShowAdd] = useState(false);
@@ -137,23 +130,30 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   useEffect(() => { if (!snapshot.provisional) void importSession.resumePending(); }, [importSession, snapshot.provisional]);
 
   // ---- sesión ----
-  // Atajos aprobados (Escape cierra Drawer/menús/selección, Space pausa): el mismo hook que el AppShell legacy.
-  const togglePauseRef = useRef(togglePause);
-  useEffect(() => { togglePauseRef.current = togglePause; }, [togglePause]);
-  useAppShortcuts({ togglePauseRef, clearSelection: () => { clearSelection(); setSelectMode(false); }, setDrawer: () => setDrawer(null), setShowAdd: (v) => setShowAdd(v), setShowSettings: (v) => setShowSettings(v), closeQueue, setShowUpload: () => {} });
-  const handleDisconnectTelegramAccount = useCallback(async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); }, [releaseFile, services]);
   const connectionState: "online" | "offline" | "poor" = snapshot.status === "offline" ? "offline" : "online";
   const cloudSessionVerified = !["idle", "resolving", "loading", "unauthenticated", "unavailable"].includes(snapshot.status);
   const loading = snapshot.status === "loading" || snapshot.status === "resolving";
-  const rejectOfflineMutation = useCallback((_action: string) => { if (connectionState !== "online") { setNotice(errorNotice("Reconnect to verify your Galer Cloud library.")); return true; } return false; }, [connectionState, setNotice]);
+  const rejectOfflineMutation = (_action: string) => { if (connectionState !== "online") { setNotice(errorNotice("Reconnect to verify your Galer Cloud library.")); return true; } return false; };
   // ---- «Download» de una BeatCard: MP3 / WAV / PROJECT / todo, por el cliente de medios del catálogo (verifica tamaño y hash) ----
-  const downloadPorts = useRef<GalleryDownloadsPorts>({ mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser });
-  downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser };
-  const [downloads] = useState(() => createGalleryDownloadsStore(() => downloadPorts.current));
+  const downloadPorts = useRef<GalleryDownloadsPorts | null>(null); downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser };
+  const [downloads] = useState(() => createGalleryDownloadsStore(() => downloadPorts.current!));
   const { cloudFiles, downloadBusy, downloaded } = useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
-  const { openDownloads, closeDownloads, downloadKind } = downloads;
+  const publish = (beats: Beat[]) => { if (!beats.length) return; if (publisherFitsScreen()) setPublishing(beats); else void appAlert(PUBLISHER_NEEDS_COMPUTER); };
 
-  const dismissNotice = useCallback(() => { setNotice(null); interactionStore.dismissNotice(); }, [interactionStore, setNotice]);
+  // ---- Acciones: una tabla de identidad fija para tarjetas, Playbar, Drawer, barra de selección y cabecera (nombres = sus props) ----
+  const actions = useStableActions({
+    onPlay: handlePlay, onAddToQueue: addToQueue, onDelete: deleteBeat, onCloudFiles: downloads.openDownloads, onSelectAll: toggleSelectAll, onBulkDelete: handleRemoveBulk,
+    onDetail: (beat: Beat) => setDrawer({ beat, mode: "detail" }), onEdit: (beat: Beat) => { if (!rejectOfflineMutation("Editing metadata")) setDrawer({ beat, mode: "edit" }); },
+    onBulkEdit: () => { const item = snapshot.blocks.flatMap((b) => b.items)[0]; const first = residentSelectedBeats()[0] ?? (item && toBeat(item)); if (first) setDrawer({ beat: first, mode: "edit" }); },
+    onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey),
+    onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats) : undefined,
+    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
+    handleDisconnectTelegramAccount: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
+    openUpgrade: () => openPlans("upgrade_button"), togglePause, toggleQueue: () => setShowQueue((v) => !v),
+    rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); },
+  });
+  // Atajos aprobados (Escape cierra Drawer/menús/selección, Space pausa): el mismo hook que el AppShell legacy; los toma al montar.
+  useAppShortcuts({ togglePauseRef: { current: actions.togglePause }, clearSelection: () => { clearSelection(); setSelectMode(false); }, setDrawer: () => setDrawer(null), setShowAdd: (v) => setShowAdd(v), setShowSettings: (v) => setShowSettings(v), closeQueue: () => setShowQueue(false), setShowUpload: () => {} });
 
   // ---- X4: grupos por responsabilidad. Son literales (sin hooks): ningún consumidor memoiza sobre el grupo, solo sobre sus miembros, que conservan su identidad. ----
   const selectedCount = interaction.selection.count;
@@ -163,17 +163,17 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     return dispatchWebDrawerSave(request, { review: saveReview, edit: saveDrawerToCatalog, bulk: applyBulkUpdate });
   }) as WebDrawerSave;
   return {
-    snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat,
+    snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
     filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, },
-    transport: { handlePlay, handleWarm, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
-    queue: { showQueue, toggleQueue, playQueueIndex, queuedBeats },
-    selection: { selectMode, selectedCount, selectedBeats, toggleSelection, toggleSelectAll, finishSelection, handleEditBulk, handleRemoveBulk, applyBulkUpdate },
-    rename: { tagRename, busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0), open: openTagRename, setNewTag: setTagRenameNewTag, onContinue: continueTagRename, back: backTagRename, cancel: cancelTagRename, confirm: confirmTagRename, },
-    downloads: { cloudFiles, busyId: downloadBusy, downloaded, open: openDownloads, close: closeDownloads, download: downloadKind },
+    transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
+    queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
+    selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },
+    rename: { tagRename, busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0), open: interactionStore.openRename, setNewTag: interactionStore.setRenameTarget, onContinue: () => { void interactionStore.previewRename(); }, back: interactionStore.backRename, cancel: interactionStore.closeRename, confirm: confirmTagRename, },
+    downloads: { cloudFiles, busyId: downloadBusy, downloaded, open: downloads.openDownloads, close: downloads.closeDownloads, download: downloads.downloadKind },
     imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, saveReview, uploads, pendingCards },
-    editor: { drawer, setDrawer, saveWebDrawer, saveDrawerToCatalog, commitDrawerCloudMutation, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop },
-    settings: { entry: settingsEntry, setShowSettings, openPlans, plans, onCapacityChanged, handleDisconnectTelegramAccount },
-    connectionState, cloudSessionVerified, loading, rejectOfflineMutation, reloadLibrary, notice: notice ?? uploadNotice ?? interaction.selection.notice ?? null, dismissNotice,
+    editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, saveDrawerToCatalog, commitDrawerCloudMutation, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop },
+    settings: { entry: settingsEntry, setShowSettings, openPlans, plans, onCapacityChanged },
+    connectionState, cloudSessionVerified, loading, notice: notice ?? uploadNotice ?? interaction.selection.notice ?? null,
   };
 }
 export type CatalogGalleryScope = ReturnType<typeof useCatalogGalleryScope>;

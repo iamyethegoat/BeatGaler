@@ -29,7 +29,6 @@ on:
       - tests/catalog-harness/run-typecheck.mjs
       - cloud-server/server-core.js
       - cloud-server/server.js
-      - cloud-server/direct-capability-boundary.js
       - cloud-server/cloud-account-composition.js
       - cloud-server/tests/postgres-schema.test.cjs
       - cloud-server/tests/postgres-migration-runner.test.cjs
@@ -61,7 +60,6 @@ on:
       - tests/catalog-harness/run-typecheck.mjs
       - cloud-server/server-core.js
       - cloud-server/server.js
-      - cloud-server/direct-capability-boundary.js
       - cloud-server/cloud-account-composition.js
       - cloud-server/tests/postgres-schema.test.cjs
       - cloud-server/tests/postgres-migration-runner.test.cjs

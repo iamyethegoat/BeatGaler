@@ -120,8 +120,8 @@ test('PATCH conserva la forma y el orden del beat en la respuesta', async (t) =>
 
 test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan los tags', async (t) => {
   const cases = [
-    { patch: { rating: 5 }, tags: ['trap'], golden: '798df688e9d431af1f1be86b7418525a20b173f1e9b52aab554da2f8cd713aaa' },
-    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: 'd7bd5ecaff105ce79e05da28e62427c498389549196d2980a1c7b45fccc591e4' },
+    { patch: { rating: 5 }, tags: ['trap'], golden: '7b270642137573fda1c1f931a003a77373c95ff850b21044a1429e325012c3ac' },
+    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: '75fdcc137cf12a9e1693233613e3baab1e3a485ba5f414144d46d63170d83784' },
   ];
   for (const { patch, tags, golden } of cases) {
     await t.test(JSON.stringify(patch), async () => {
@@ -134,7 +134,7 @@ test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan
       } });
       const result = await make(pool, { randomUUID: () => 'patch-fixed' }).patchBeat({ userId: 'u1', beatId: 'b1', ...H, expectedVersion: '1', patch });
       assert.equal(result.noop, false);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2.
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2 (Ola 1: solo cambia el espacio del UPDATE de publish).
       assert.equal(createHash('sha256').update(JSON.stringify([pool.statements, result])).digest('hex'), golden);
     });
   }

@@ -1,13 +1,13 @@
 # catalog-lab — LAB de navegador y humo V1
 
-Cloud real (`cloud-server/server.js`) + gateway Telegram **FAKE** en memoria + PostgreSQL efímero **propio** en WSL (puerto 54339, `/tmp/bg-catlab-browser`) + worker en proceso + siembra T12 de N beats en una sola ejecución del Cloud + Vite (POSTGRES y LEGACY). Todo en loopback. Evidencia **LAB**: no es proveedor real, CI ni gate.
+Cloud real (`cloud-server/server.js`) + gateway Telegram **FAKE** en memoria + PostgreSQL efímero **propio** en WSL (puerto 54339, `/tmp/bg-catlab-browser`) + worker en proceso + siembra T12 de N beats en una sola ejecución del Cloud + Vite. Todo en loopback. Evidencia **LAB**: no es proveedor real, CI ni gate.
 
 Garantías: el Cloud arranca con cwd = `tmp/catalog-lab/state` que contiene un `.env` **vacío** (nunca lee `cloud-server/.env`); rechaza los puertos 5432/54329; credenciales aleatorias solo en `tmp/catalog-lab/state/lab.env.json` (ignorado por git).
 
 ## Comandos (desde la raíz del repo, Windows)
 
 ```
-node scripts/catalog-lab/lab.cjs up [--seed 300] [--no-legacy]   # PG + bootstrap + Cloud + siembra + Vite (espera a que todo esté listo)
+node scripts/catalog-lab/lab.cjs up [--seed 300]                # PG + bootstrap + Cloud + siembra + Vite (espera a que todo esté listo)
 node scripts/catalog-lab/lab.cjs status
 node scripts/catalog-lab/lab.cjs down [--keep-pg]               # mata procesos, borra DB/rol y el clúster WSL
 node scripts/catalog-lab/lab.cjs detect                         # Chrome / Edge instalados
@@ -20,9 +20,9 @@ El runner usa `smoke` por defecto y ejecuta un caso por invocación. Requiere el
 
 Salida por defecto en `tmp/catalog-lab-out/`, por caso. Las sondas de navegador comparten `browser-common.mjs` y las de selector de archivos reutilizan `file-inject.mjs`. V09 y V10 guardan sus resultados JSON, capturas, sumas SHA256 y el manifiesto de V09.
 
-Casos `--only` de V09: `ENV GEOM SCROLL FOCUS QUERY INTERACTION MEDIA RESOURCES BULKTAGS ZOOM200 REDUCEDMOTION TOUCH LEGACY AUTH` (`MOUNT` siempre). Los 14 originales son MOUNT, GEOM, GEOM-DPR2, SCROLL, BORDER, FOCUS, QUERY, INTERACTION, DRAWER, MEDIA, RESOURCES, LEGACY-POSTGRES, AUTH y LEGACY-FLAGOFF. `BULKTAGS` es nuevo (UI real). `ZOOM200`, `REDUCEDMOTION` y `TOUCH` están **EMULADOS** por CDP y así se etiquetan (`(EMULADO)` en el id y `emulado: true`). Edge: `--browser edge`; si no está instalado o no hay driver → `NO EJECUTADO` con la razón. Lector de pantalla: siempre `NO EJECUTADO`.
+Casos `--only` de V09: `ENV GEOM SCROLL FOCUS QUERY INTERACTION MEDIA RESOURCES BULKTAGS ZOOM200 REDUCEDMOTION TOUCH LEGACY AUTH` (`MOUNT` siempre). Los 13 originales son MOUNT, GEOM, GEOM-DPR2, SCROLL, BORDER, FOCUS, QUERY, INTERACTION, DRAWER, MEDIA, RESOURCES, LEGACY-POSTGRES y AUTH (LEGACY-FLAGOFF se retiró con la composición LEGACY). `BULKTAGS` es nuevo (UI real). `ZOOM200`, `REDUCEDMOTION` y `TOUCH` están **EMULADOS** por CDP y así se etiquetan (`(EMULADO)` en el id y `emulado: true`). Edge: `--browser edge`; si no está instalado o no hay driver → `NO EJECUTADO` con la razón. Lector de pantalla: siempre `NO EJECUTADO`.
 
-Variables opcionales: `LAB_PG_PORT`, `LAB_CLOUD_PORT` (4140), `LAB_WEB_PORT` (1440), `LAB_WEB_LEGACY_PORT` (1441), `LAB_STATE_DIR`, `LAB_OUT_DIR`, `LAB_SEED_N`, `LAB_SYNTH_AUDIO=1` (MP3 sintético en vez de `tmp/gallery-test/*.mp3`).
+Variables opcionales: `LAB_PG_PORT`, `LAB_CLOUD_PORT` (4140), `LAB_WEB_PORT` (1440), `LAB_STATE_DIR`, `LAB_OUT_DIR`, `LAB_SEED_N`, `LAB_SYNTH_AUDIO=1` (MP3 sintético en vez de `tmp/gallery-test/*.mp3`).
 
 Notas: el estado del gateway fake es en memoria → no reinicies el Cloud con la DB sembrada (usa `down` + `up`). Requiere WSL Ubuntu con PostgreSQL 18 (`/usr/lib/postgresql/18/bin`). La campaña V09 completa asume N=300 (`bgPage=100` se omite si N ≤ 120). Para V10 usa máquina exclusiva: la medición de frames compite con el resto de procesos.
 
@@ -76,7 +76,7 @@ PowerShell (variables fijadas una vez para up, sonda, mutación y down):
 $env:TEMP='E:\777\tmp'; $env:TMP='E:\777\tmp'; $env:DIRECT_DIAGNOSTICS_DIR='E:\777\tmp\diag'
 $env:LAB_PG_PORT='54359'; $env:LAB_CLOUD_PORT='4190'; $env:LAB_WEB_PORT='1490'; $env:LAB_STATE_DIR='tmp/catalog-lab-smoke'; $env:LAB_PG_DIR='/tmp/bg-catlab-smoke'; $env:LAB_SYNTH_AUDIO='1'
 # $env:SMOKE_CHROMEDRIVER='C:\ruta\chromedriver.exe'   # si no está en %TEMP%\chromedriver
-node scripts/catalog-lab/lab.cjs up --no-legacy --seed 30
+node scripts/catalog-lab/lab.cjs up --seed 30
 node scripts/catalog-lab/run-smoke-v1.mjs smoke; $LASTEXITCODE            # 0 = PASS
 $env:SMOKE_PLAY_SELECTOR='[data-no-existe]'; node scripts/catalog-lab/run-smoke-v1.mjs smoke; $LASTEXITCODE   # mutación: STEP 4 FAIL, código 1
 Remove-Item Env:SMOKE_PLAY_SELECTOR
@@ -87,7 +87,7 @@ Git Bash (`MSYS_NO_PATHCONV=1` evita que `LAB_PG_DIR` se reescriba a una ruta de
 ```
 export MSYS_NO_PATHCONV=1 TEMP='E:\777\tmp' TMP='E:\777\tmp' DIRECT_DIAGNOSTICS_DIR='E:\777\tmp\diag' \
   LAB_PG_PORT=54359 LAB_CLOUD_PORT=4190 LAB_WEB_PORT=1490 LAB_STATE_DIR=tmp/catalog-lab-smoke LAB_PG_DIR=/tmp/bg-catlab-smoke LAB_SYNTH_AUDIO=1
-node scripts/catalog-lab/lab.cjs up --no-legacy --seed 30
+node scripts/catalog-lab/lab.cjs up --seed 30
 node scripts/catalog-lab/run-smoke-v1.mjs smoke; echo $?
 SMOKE_PLAY_SELECTOR='[data-no-existe]' node scripts/catalog-lab/run-smoke-v1.mjs smoke; echo $?
 node scripts/catalog-lab/lab.cjs down
@@ -101,7 +101,7 @@ Git Bash (puertos propios; el primer `up` tras arrancar WSL puede dar `ECONNREFU
 ```
 export MSYS_NO_PATHCONV=1 TEMP='E:\777\tmp' TMP='E:\777\tmp' DIRECT_DIAGNOSTICS_DIR='E:\777\tmp\diag' \
   LAB_PG_PORT=54369 LAB_CLOUD_PORT=4200 LAB_WEB_PORT=1500 LAB_STATE_DIR=tmp/catalog-lab-firstplay LAB_PG_DIR=/tmp/bg-catlab-firstplay LAB_SYNTH_AUDIO=1
-node scripts/catalog-lab/lab.cjs up --no-legacy --seed 30
+node scripts/catalog-lab/lab.cjs up --seed 30
 node scripts/catalog-lab/run-smoke-v1.mjs first-play; echo $?                 # FP_COLD=6 FP_HOT=8 por defecto; 0 = PASS
 FP_PLAY_SELECTOR='[data-no-existe]' FP_COLD=1 FP_HOT=1 node scripts/catalog-lab/run-smoke-v1.mjs first-play; echo $?   # mutación: FAIL, código 1
 node scripts/catalog-lab/lab.cjs down

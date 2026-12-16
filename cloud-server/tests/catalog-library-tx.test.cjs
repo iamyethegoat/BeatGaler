@@ -1,356 +1,187 @@
 'use strict';
-
+// Comportamiento de la transacción de biblioteca: read = instantánea + cuarentena + contexto; mutate = lock + cuarentena + congelada.
+// Excepciones del propietario: status (D13.4) sin cuarentena; round (D13.3) y continuePurge admiten una biblioteca congelada.
 const assert = require('node:assert/strict');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');
-const { createLibraryTx, decide } = require('../catalog/library-tx');
+const { createLibraryTx, PurgeStepError } = require('../catalog/library-tx');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError } = require('../catalog/cursor');
-const { PurgeStepError } = require('../catalog/purge');
-const { createPrefixPacks } = require('../catalog/prefix-packs');
 const { createCatalogMedia } = require('../catalog/media');
+const { createCatalogPlayback } = require('../catalog/playback');
+const { createCatalogPurge } = require('../catalog/purge');
+const { createCatalogOperations } = require('../catalog/operations');
+const { createCatalogCommands } = require('../catalog/commands');
+const { createPrefixPacks } = require('../catalog/prefix-packs');
+const { createCatalogQueries } = require('../catalog/queries');
 const { respondError } = require('../catalog/routes');
-const baseline = require('./catalog/library-tx-baseline.cjs');
 
-const headers = { era: '1', epoch: '2' };
-const lib = { authority: 'POSTGRES', active_generation_id: 'gen', bot_id: 'bot', chat_id: 'chat' };
-const errorBody = ({ code, status, message, detail }) => ({ code, status, message, detail });
-
-function fake({ state = 'IDLE', quarantined = false, missing = false, queryError, writeQuery, releaseArgs = [] } = {}) {
+const H = { era: '1', epoch: '2' };
+const LIB = { authority: 'POSTGRES', active_generation_id: 'gen', revision: '7' };
+const SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
+const QUARANTINE = 'SELECT 1 FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL LIMIT 1';
+function fake({ lib = LIB, quarantined = false, state = 'IDLE', fail, rows = () => [], noLibrary } = {}) {
   const events = [];
-  const ctx = { migration_state: state };
   const client = {
     async query(sql, params) {
-      events.push(params ? [sql, params] : sql);
-      if (queryError) await queryError(sql);
-      if (sql.includes('control_plane_flush_quarantine')) return { rows: quarantined ? [{}] : [] };
-      if (sql.includes('FROM catalog_libraries')) return { rows: missing ? [] : [lib] };
-      if (sql.includes('FROM catalog_file_parts')) return { rows: [{ size_bytes: '1', status: 'VERIFIED' }] };
-      if (writeQuery) return writeQuery(sql, params);
-      return { rows: [] };
+      events.push(sql);
+      if (fail) await fail(sql);
+      if (sql === QUARANTINE) return { rows: quarantined ? [{}] : [] };
+      if (sql.includes('FROM catalog_libraries l WHERE')) return { rows: lib ? [lib] : [] };
+      return { rows: rows(sql, params) };
     },
-    release(...args) { events.push('release'); assert.deepEqual(args, releaseArgs); },
+    release(destroy) { events.push(destroy ? 'destroy' : 'release'); },
   };
-  const pool = { async connect() { events.push('connect'); return client; } };
   const authority = {
     async availability() { events.push('availability'); },
-    async requireLibraryForMutation(locked, request) {
-      assert.equal(locked, client);
-      events.push(['requireLibraryForMutation', request]);
-      return ctx;
-    },
-    async resolveContext(request) { events.push(['resolveContext', request]); },
+    async requireLibraryForMutation(c, h) { events.push(['lock', h]); return { migration_state: state, generation_id: 'gen', revision: '7' }; },
+    async resolveContext(r) { events.push('resolveContext'); if (noLibrary) throw noLibrary; return r; },
   };
-  return { events, pool, authority, client, ctx };
+  return { events, client, authority, pool: { async connect() { events.push('connect'); return client; } } };
 }
+const tx = (db, opts = {}) => createLibraryTx({ pool: db.pool, authority: db.authority, variant: 'test', ...opts });
 
-function invoke(tx, intent, fn) {
-  return intent === 'mutate' || intent === 'continuePurge' ? tx[intent]('u', headers, fn) : tx[intent]('u', fn);
-}
-
-test('publish falla antes de escribir en intenciones sin lock', async () => {
-  for (const [variant, intent] of [['commands', 'read'], ['queries', 'deriveWrite']]) {
-    const db = fake();
-    await invoke(createLibraryTx({ ...db, variant }), intent, ({ publish }) => {
-      const before = db.events.length;
-      assert.throws(() => publish({ counters: { active: 1 } }), TypeError);
-      assert.equal(db.events.length, before);
-    });
-  }
-});
-
-test('publish rechaza contadores ajenos a la lista blanca antes de escribir', async () => {
+test('read: instantánea de solo lectura, cuarentena antes del contexto y sin escritura posible', async () => {
   const db = fake();
-  await invoke(createLibraryTx({ ...db, variant: 'commands' }), 'mutate', async ({ publish }) => {
-    for (const name of ['revision', 'constructor']) {
-      const before = db.events.length;
-      await assert.rejects(publish({ counters: { active: 1, [name]: 1 } }), {
-        name: 'TypeError', message: `unknown library counter: ${name}`,
-      });
-      assert.equal(db.events.length, before);
-    }
-  });
+  const out = await tx(db, { timeoutMs: 5000 }).read('u', (t) => ({ keys: Object.keys(t).sort(), ctx: t.ctx }));
+  assert.deepEqual(out, { keys: ['client', 'ctx', 'uid'], ctx: LIB });
+  assert.deepEqual(db.events.slice(0, 5), ['availability', 'connect', SNAPSHOT, 'SET LOCAL statement_timeout = 5000', QUARANTINE]);
+  assert.deepEqual(db.events.slice(-2), ['COMMIT', 'release']);
 });
 
-test('publish asigna secuencias en orden y conserva la revisión entre llamadas', async () => {
-  const inserted = [];
-  const firstSeq = 9007199254740993n;
-  let revision = 7n;
-  const db = fake({ writeQuery(sql, params) {
-    if (sql.startsWith('UPDATE catalog_libraries')) return { rows: [{ revision: String(++revision) }] };
-    if (sql.includes('max(event_seq)')) return { rows: [{ seq: String(firstSeq + BigInt(inserted.length)) }] };
-    if (sql.startsWith('INSERT INTO catalog_events')) inserted.push(params);
-    return { rows: [] };
-  } });
-  Object.assign(db.ctx, { revision: '7', generation_id: 'gen' });
-  await invoke(createLibraryTx({ ...db, variant: 'commands' }), 'mutate', async ({ publish }) => {
-    assert.deepEqual(await publish({ events: [{ kind: 'OPERATION_STATUS', operationId: 'op' }] }),
-      { revision: '7', eventSeqs: ['9007199254740993'] });
-    assert.deepEqual(await publish({ counters: { active: 0, trash: 0 } }), { revision: '8', eventSeqs: [] });
-    assert.deepEqual(await publish({ events: [
-      { kind: 'BEAT_PATCHED', beatId: 'b', version: '3', payload: { z: 1, a: 2 } },
-      { kind: 'OPERATION_STATUS', beatId: 'b', version: null, operationId: 'purge' },
-    ] }), { revision: '8', eventSeqs: ['9007199254740994', '9007199254740995'] });
-  });
-  assert.deepEqual(inserted, [
-    ['u', '9007199254740993', 'gen', '7', 'OPERATION_STATUS', null, null, 'op', '{}'],
-    ['u', '9007199254740994', 'gen', '8', 'BEAT_PATCHED', 'b', '3', null, '{"a":2,"z":1}'],
-    ['u', '9007199254740995', 'gen', '8', 'OPERATION_STATUS', 'b', null, 'purge', '{}'],
-  ]);
-});
-
-const snapshot = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
-const quarantineQuery = ['SELECT 1 FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL LIMIT 1', ['u']];
-// §A.1–A.2: availability, pool check, BEGIN, statement/total budgets, quarantine, lock, frozen, context lookup, finish.
-const policies = [
-  ['commands.mutate', true, true, 'BEGIN', 1000, null, true, true, true, false, 'commitFlag'],
-  ['commands.read', true, false, snapshot, 1000, null, false, false, false, false, 'commitFinally'],
-  ['operations.mutate', true, false, 'BEGIN', 1000, null, true, true, true, false, 'commitFlag'],
-  ['operations.read', true, false, snapshot, 1000, null, false, false, false, false, 'commitFinally'],
-  ['purge.mutate', true, false, 'BEGIN', 1000, null, true, true, true, false, 'commitFlag'],
-  ['purge.continuePurge', true, false, 'BEGIN', 1000, null, true, true, false, false, 'commitFlag'],
-  ['purge.read', true, false, snapshot, 1000, null, false, false, false, false, 'commitFinally'],
-  ['direct.mutate', true, false, 'BEGIN', 1000, null, true, true, true, false, 'commitFlag'],
-  ['playback.mutate', true, false, 'BEGIN', 1000, null, true, true, false, false, 'commitFlag'],
-  ['playback.read', true, false, snapshot, 1000, null, false, false, false, false, 'commitFinally'],
-  ['prefixPacks.mutate', true, false, 'BEGIN', 5000, null, true, true, true, false, 'commitFlag'],
-  ['prefixPacks.read', false, false, 'BEGIN', 5000, null, true, false, false, false, 'commitFlag'],
-  ['media.read', true, false, snapshot, 1000, null, true, false, false, false, 'commitFinally'],
-  ['queries.read', true, true, snapshot, 1000, 2000, true, false, false, true, 'commitFinally'],
-  ['queries.deriveWrite', true, false, 'BEGIN', 1000, null, true, false, false, true, 'rollback'],
-];
-
-for (const [name, availability, checkPool, begin, timeoutMs, deadlineMs, quarantine, lock, rejectsFrozen, queryContext, onError] of policies) {
-  const [variant, intent] = name.split('.');
-  test(`política pura: ${name}`, () => {
-    const { frozenError, errorMap, ...policy } = decide(variant, { intent });
-    assert.deepEqual(policy, { availability, checkPool, begin, timeoutMs, deadlineMs, quarantine, lock, queryContext, onError });
-    assert.equal(frozenError({ migration_state: 'IDLE' }), null);
-    const error = frozenError({ migration_state: 'FROZEN' });
-    assert.deepEqual(error && errorBody(error), rejectsFrozen ? {
-      code: 'LIBRARY_FROZEN', status: 409, message: 'LIBRARY_FROZEN: library is not accepting mutations', detail: { migration_state: 'FROZEN' },
-    } : null);
-  });
-
-  test(`secuencia base: ${name}`, async () => {
-    const db = fake({ state: intent === 'continuePurge' ? 'FROZEN' : 'IDLE' });
-    let result;
-    if (variant === 'prefixPacks') {
-      const prefix = createPrefixPacks(db);
-      result = intent === 'read' ? await prefix.manifest({ userId: 'u' })
-        : await prefix.cancelMain({ userId: 'u', ...headers, packId: 'pk-12345678' });
-    } else if (variant === 'media') {
-      result = await createCatalogMedia(db).confirmBytes({ userId: 'u', fileId: 'file', partIndex: 0, sha256: 'a'.repeat(64), size: 1 });
-    } else {
-      const library = createLibraryTx({ ...db, variant });
-      result = await invoke(library, intent, (tx) => {
-        db.events.push('body');
-        assert.deepEqual(Object.keys(tx).sort(), ['client', 'ctx', 'uid']);
-        assert.equal(tx.client, db.client);
-        assert.equal(tx.uid, 'u');
-        assert.equal(tx.ctx, queryContext ? lib : lock ? db.ctx : undefined);
-        return 'value';
-      });
-      assert.equal(typeof library.continuePurge, variant === 'purge' ? 'function' : 'undefined');
-    }
-    let expectedEvents = baseline[name];
-    if (name === 'prefixPacks.read') expectedEvents = expectedEvents.toSpliced(3, 0, quarantineQuery);
-    if (name === 'queries.deriveWrite') expectedEvents = expectedEvents.toSpliced(4, 0, quarantineQuery);
-    assert.deepEqual(db.events, expectedEvents);
-    assert.deepEqual(result, baseline[`${name}.result`] ?? 'value');
-  });
-}
-
-// §A.3 con los cambios aprobados por D13.1/2 y D13.7.
-test('C9: disponibilidad rechazada evita tomar una conexión y ejecutar el callback', async () => {
-  const unavailable = new CatalogAuthorityError('NATIVE_FLAG_DISABLED', 503, 'catalog disabled');
-  const tx = createLibraryTx({
-    variant: 'commands',
-    authority: { availability: async () => { throw unavailable; } },
-    pool: { connect: () => assert.fail('pool consultado con catálogo deshabilitado') },
-  });
-  await assert.rejects(tx.mutate('u', headers, () => assert.fail('callback ejecutado')), (error) => error === unavailable);
-});
-
-const nativeCodes = ['BGL01', 'BGN04', 'BGA05', 'BGC02'];
-const errorVariants = [
-  ['commands', 'mutate', 'reason', 'statement'],
-  ['operations', 'mutate', 'reason', 'statement'],
-  ['purge', 'mutate', 'reason', 'statement'],
-  ['direct', 'mutate', 'sqlstate', 'statement'],
-  ['playback', 'mutate', 'reason', 'statement'],
-  ['prefixPacks', 'mutate', 'sqlstate', 'statement'],
-  ['media', 'read', 'reason', 'statement'],
-  ['queries', 'read', 'reason', 'query'],
-];
-for (const [variant, intent, unavailable, timeoutNoun] of errorVariants) {
-  test(`errores SQL: ${variant}`, (t) => {
-    t.mock.method(console, 'error', () => {});
-    const { errorMap } = decide(variant, { intent });
-    for (const error of [new CatalogAuthorityError('AUTHORITY', 409, 'authority'), new CatalogQueryError('QUERY', 400, 'query')]) {
-      assert.equal(errorMap(error), error);
-    }
-    const purgeError = new PurgeStepError('PURGE_PROVIDER_BUSY', 'busy');
-    if (variant === 'purge') assert.equal(errorMap(purgeError), purgeError);
-    else assert.equal(errorMap(purgeError).code, 'CATALOG_UNAVAILABLE');
-    const message = 'pg'.repeat(110);
-    for (const code of [...nativeCodes, 'BGR03', '40001', '40P01', '57014', undefined]) {
-      const detail = { sqlstate: code || null };
-      let expected;
-      if (code === '57014') {
-        expected = { code: 'CATALOG_QUERY_TIMEOUT', status: 503, message: `CATALOG_QUERY_TIMEOUT: catalog ${timeoutNoun} timed out`, detail };
-      } else if (nativeCodes.includes(code)) {
-        expected = { code: 'CATALOG_NATIVE_RULE', status: 409, message: 'CATALOG_NATIVE_RULE: database native rule rejected the mutation', detail };
-      } else {
-        if (unavailable !== 'sqlstate') detail.reason = 'SQL_ERROR';
-        expected = { code: 'CATALOG_UNAVAILABLE', status: 503,
-          message: unavailable === 'sqlstate' ? 'CATALOG_UNAVAILABLE: catalog database is unavailable' : 'CATALOG_UNAVAILABLE: catalog is unavailable (SQL_ERROR)', detail };
-      }
-      assert.deepEqual(errorBody(errorMap({ code, message, detail: 'native detail' })), expected, String(code));
-    }
-  });
-}
-
-test('D13.1/2: todas las variantes traducen las cuatro reglas nativas a 409', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  for (const [name] of policies) {
-    const [variant, intent] = name.split('.');
-    for (const code of nativeCodes) {
-      const pg = Object.assign(new Error('native rule'), { code });
-      const db = fake({ queryError(sql) { if (sql.startsWith('SET LOCAL')) throw pg; } });
-      const tx = createLibraryTx({ ...db, variant });
-      await assert.rejects(invoke(tx, intent, () => assert.fail('callback ran')), (error) => {
-        assert.deepEqual([error.status, error.code, error.detail.sqlstate], [409, 'CATALOG_NATIVE_RULE', code], `${name}: ${code}`);
-        return true;
-      });
-    }
+test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechazada salvo continuePurge y round (D13.3)', async () => {
+  const db = fake();
+  assert.deepEqual(await tx(db).mutate('u', H, (t) => [typeof t.publish, typeof t.enqueue]), ['function', 'function']);
+  assert.deepEqual(db.events.slice(2, 6), ['BEGIN', 'SET LOCAL statement_timeout = 1000', QUARANTINE, ['lock', { userId: 'u', ...H }]]);
+  const frozen = fake({ state: 'FROZEN' });
+  await assert.rejects(tx(frozen).mutate('u', H, () => assert.fail('callback')), { code: 'LIBRARY_FROZEN', status: 409 });
+  assert.deepEqual(frozen.events.slice(-2), ['ROLLBACK', 'release']);
+  for (const intent of ['continuePurge', 'round']) {
+    const db = fake({ state: 'FROZEN' });
+    assert.deepEqual(await tx(db)[intent]('u', H, (t) => [typeof t.publish, t.ctx.migration_state]), ['function', 'FROZEN']);
+    assert.ok(db.events.includes(QUARANTINE), `${intent} comprueba la cuarentena`);
   }
 });
 
-test('D13.5: MAIN bloquea lectura y mutación en cuarentena', async () => {
-  for (const [call, before] of [
-    [(prefix) => prefix.manifest({ userId: 'u' }), []],
-    [(prefix) => prefix.cancelMain({ userId: 'u', ...headers, packId: 'pk-12345678' }), ['availability']],
+test('cuarentena: toda intención falla cerrada antes del lock o del contexto, salvo status (D13.4)', async () => {
+  for (const run of [(t) => t.read('u', assert.fail), (t) => t.deriveWrite('u', assert.fail), (t) => t.mutate('u', H, assert.fail),
+    (t) => t.continuePurge('u', H, assert.fail), (t) => t.round('u', H, assert.fail)]) {
+    const db = fake({ quarantined: true });
+    await assert.rejects(run(tx(db)), { code: 'VAULT_QUARANTINED', status: 409 });
+    assert.deepEqual(db.events.slice(-3), [QUARANTINE, 'ROLLBACK', 'release']);
+  }
+  const db = fake({ quarantined: true, lib: null });
+  assert.deepEqual(await tx(db).status('u', (t) => Object.keys(t).sort()), ['client', 'uid']);
+  assert.deepEqual(db.events, ['availability', 'connect', SNAPSHOT, 'SET LOCAL statement_timeout = 1000', 'COMMIT', 'release']);
+});
+
+test('servicios: los estados siguen legibles en cuarentena (D13.4) y Shuffle admite una biblioteca congelada (D13.3)', async () => {
+  const statusReads = [
+    (db) => createCatalogPlayback(db).getRound({ userId: 'u', roundId: 'r' }),
+    (db) => createCatalogPurge(db).getPurge({ userId: 'u', purgeId: 'p' }),
+    (db) => createCatalogOperations({ ...db, resolveAccess: () => ({}) }).getOperation({ userId: 'u', operationId: 'o' }),
+    (db) => createCatalogCommands(db).getOperation({ userId: 'u', operationId: 'o' }),
+  ];
+  // Sin filas, el estado responde 404 del propio recurso, no 409 de cuarentena.
+  for (const read of statusReads) await assert.rejects(read(fake({ quarantined: true })), { code: 'NOT_FOUND', status: 404 });
+  await assert.rejects(createCatalogPlayback(fake({ quarantined: true })).neighbor({ userId: 'u', setId: 's', direction: 'next' }), { code: 'VAULT_QUARANTINED' });
+  // La ronda pasa la guarda de congelada y llega a su propia consulta (404); una mutación normal se rechaza antes.
+  await assert.rejects(createCatalogPlayback(fake({ state: 'FROZEN' })).releaseRound({ userId: 'u', ...H, roundId: 'r' }), { code: 'NOT_FOUND' });
+  await assert.rejects(createCatalogPurge(fake({ state: 'FROZEN' })).cancelPurge({ userId: 'u', ...H, purgeId: 'p' }), { code: 'LIBRARY_FROZEN', status: 409 });
+});
+
+test('sin biblioteca: libera la conexión y responde con resolveContext (404/409); si aparece, 503 CONTEXT_RACE', async () => {
+  const notProvisioned = new CatalogAuthorityError('LIBRARY_NOT_PROVISIONED', 404, 'not provisioned');
+  for (const intent of ['read', 'deriveWrite']) {
+    const db = fake({ lib: null, noLibrary: notProvisioned });
+    await assert.rejects(tx(db)[intent]('u', assert.fail), (e) => e === notProvisioned);
+    assert.deepEqual(db.events.slice(-3), ['ROLLBACK', 'release', 'resolveContext']);
+  }
+  await assert.rejects(tx(fake({ lib: { ...LIB, authority: 'LEGACY' } })).read('u', assert.fail), { code: 'CATALOG_UNAVAILABLE', detail: { reason: 'CONTEXT_RACE' } });
+  // Los servicios ya no releen la biblioteca: medios devuelve el mismo error de contexto.
+  const media = fake({ lib: null, noLibrary: notProvisioned });
+  await assert.rejects(createCatalogMedia(media).confirmBytes({ userId: 'u', fileId: 'f', partIndex: 0, sha256: 'a'.repeat(64), size: 1 }), (e) => e === notProvisioned);
+});
+
+test('disponibilidad rechazada no toma conexión; commit:true confirma lo escrito antes del error', async () => {
+  const off = new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, 'off');
+  const pool = { connect: () => assert.fail('connect') };
+  await assert.rejects(createLibraryTx({ pool, authority: { availability: async () => { throw off; } } }).read('u', assert.fail), (e) => e === off);
+  for (const commit of [true, 'true', undefined]) {
+    const db = fake();
+    const error = Object.assign(new CatalogQueryError('CONFLICT', 409, 'domain'), { commit });
+    await assert.rejects(tx(db).mutate('u', H, () => { throw error; }), (e) => e === error);
+    assert.deepEqual(db.events.slice(-2), [commit === true ? 'COMMIT' : 'ROLLBACK', 'release']);
+  }
+});
+
+test('errores SQL: timeout 503, reglas nativas 409, resto 503 con SQLSTATE; el JSON omite el texto de PostgreSQL', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  for (const [code, status, expected] of [['57014', 503, 'CATALOG_QUERY_TIMEOUT'], ['BGL01', 409, 'CATALOG_NATIVE_RULE'], ['BGN04', 409, 'CATALOG_NATIVE_RULE'],
+    ['BGA05', 409, 'CATALOG_NATIVE_RULE'], ['BGC02', 409, 'CATALOG_NATIVE_RULE'], ['40001', 503, 'CATALOG_UNAVAILABLE']]) {
+    const pg = Object.assign(new Error('internal constraint name'), { code, detail: 'row detail' });
+    const db = fake({ fail: (sql) => { if (sql.startsWith('SET LOCAL')) throw pg; } });
+    const error = await tx(db).mutate('u', H, assert.fail).catch((e) => e);
+    let sent;
+    const body = respondError({ status(s) { sent = s; return this; }, json: (v) => v }, error);
+    assert.deepEqual([sent, body.code, body.detail.sqlstate], [status, expected, code]);
+    assert.doesNotMatch(JSON.stringify(body), /internal constraint name|row detail/);
+    assert.deepEqual(log.mock.calls.at(-1).arguments[1], { variant: 'test', sqlstate: code, message: pg.message, detail: pg.detail });
+  }
+  const purgeError = new PurgeStepError('PURGE_PROVIDER_BUSY', 'busy');
+  assert.equal(tx(fake()).translateError(purgeError), purgeError);
+  const begin = fake({ fail: (sql) => { if (sql.startsWith('BEGIN')) throw Object.assign(new Error('x'), { code: '57014' }); } });
+  await assert.rejects(tx(begin).mutate('u', H, assert.fail), { code: 'CATALOG_QUERY_TIMEOUT' });
+  assert.deepEqual(begin.events, ['availability', 'connect', 'BEGIN', 'release']);
+});
+
+test('publish: contadores en lista blanca y secuencias en orden con la revisión vigente', async () => {
+  let revision = 7n; let seq = 9007199254740993n; const inserted = [];
+  const db = fake({ rows: (sql, params) => {
+    if (sql.startsWith('UPDATE catalog_libraries')) return [{ revision: String(++revision) }];
+    if (sql.includes('max(event_seq)')) return [{ seq: String(seq++) }];
+    if (sql.startsWith('INSERT INTO catalog_events')) inserted.push(params.slice(1, 5));
+    return [];
+  } });
+  await tx(db).mutate('u', H, async ({ publish }) => {
+    await assert.rejects(publish({ counters: { active: 1, revision: 1 } }), { name: 'TypeError', message: 'unknown library counter: revision' });
+    assert.deepEqual(await publish({ events: [{ kind: 'A' }] }), { revision: '7', eventSeqs: ['9007199254740993'] });
+    assert.deepEqual(await publish({ counters: { active: 1, pending: 1 }, events: [{ kind: 'B' }] }), { revision: '8', eventSeqs: ['9007199254740994'] });
+  });
+  assert.deepEqual(inserted, [['9007199254740993', 'gen', '7', 'A'], ['9007199254740994', 'gen', '8', 'B']]);
+  assert.ok(db.events.includes('UPDATE catalog_libraries SET revision = revision + 1, active_count = active_count + $2, pending_count = pending_count - $3, updated_at = now() WHERE user_id = $1 RETURNING revision::text AS revision'));
+});
+
+test('D13.5 y D13.8: MAIN usa 5 s en lectura y mutación y bloquea ambas en cuarentena', async () => {
+  for (const [call, begin] of [
+    [(prefix) => prefix.manifest({ userId: 'u' }), SNAPSHOT],
+    [(prefix) => prefix.cancelMain({ userId: 'u', ...H, packId: 'pk-12345678' }), 'BEGIN'],
   ]) {
     const db = fake({ quarantined: true });
     await assert.rejects(call(createPrefixPacks(db)), { code: 'VAULT_QUARANTINED', status: 409 });
-    assert.deepEqual(db.events, [...before, 'connect', 'BEGIN', 'SET LOCAL statement_timeout = 5000', quarantineQuery, 'ROLLBACK', 'release']);
+    assert.deepEqual(db.events, ['availability', 'connect', begin, 'SET LOCAL statement_timeout = 5000', QUARANTINE, 'ROLLBACK', 'release']);
   }
 });
 
-test('D13.6: deriveWrite en cuarentena termina antes de consultar el contexto', async () => {
-  const db = fake({ quarantined: true });
-  const tx = createLibraryTx({ ...db, variant: 'queries' });
-  await assert.rejects(tx.deriveWrite('u', () => 'written'), { code: 'VAULT_QUARANTINED', status: 409 });
-  assert.deepEqual(db.events, ['availability', 'connect', 'BEGIN', 'SET LOCAL statement_timeout = 1000', quarantineQuery, 'ROLLBACK', 'release']);
-});
-
-test('D13.7: el JSON HTTP omite el texto de PostgreSQL y el log conserva el SQLSTATE', async (t) => {
-  const log = t.mock.method(console, 'error', () => {});
-  for (const [variant, intent, unavailable] of errorVariants) {
-    for (const sqlstate of ['40001', 'BGL01']) {
-      const native = sqlstate === 'BGL01';
-      const pg = Object.assign(new Error('internal constraint name'), { code: sqlstate, detail: 'internal row detail' });
-      const db = fake({ queryError(sql) { if (sql.startsWith('SET LOCAL')) throw pg; } });
-      const tx = createLibraryTx({ ...db, variant });
-      await assert.rejects(invoke(tx, intent, () => assert.fail('callback ran')), (error) => {
-        let status;
-        const body = respondError({ status(code) { status = code; return this; }, json(value) { return value; } }, error);
-        assert.equal(status, native ? 409 : 503, variant);
-        assert.equal(body.code, native ? 'CATALOG_NATIVE_RULE' : 'CATALOG_UNAVAILABLE', variant);
-        assert.doesNotMatch(JSON.stringify(body), /internal constraint name|internal row detail/, variant);
-        assert.deepEqual(body.detail, !native && unavailable === 'reason' ? { sqlstate, reason: 'SQL_ERROR' } : { sqlstate }, variant);
-        assert.deepEqual(log.mock.calls.at(-1)?.arguments[1], { variant, sqlstate, message: pg.message, detail: pg.detail });
-        return true;
-      });
-    }
-  }
-  assert.equal(log.mock.callCount(), errorVariants.length * 2);
-});
-
-test('cierre ante error: commit estricto, rollback o commit en finally según la intención', async () => {
-  for (const [name, , , , , , , , , , onError] of policies) {
-    const [variant, intent] = name.split('.');
-    for (const commit of [true, 'true', undefined]) {
-      const db = fake();
-      const tx = createLibraryTx({ ...db, variant });
-      const error = Object.assign(new CatalogQueryError('TEST_ERROR', 409, 'test error'), { commit });
-      await assert.rejects(invoke(tx, intent, () => { throw error; }), (found) => found === error);
-      const close = onError === 'commitFinally' || (onError === 'commitFlag' && commit === true) ? 'COMMIT' : 'ROLLBACK';
-      assert.deepEqual(db.events.slice(-2), [close, 'release'], `${name}: ${String(commit)}`);
-    }
-  }
-});
-
-test('cuarentena rechaza antes de bloquear y la lectura confirma en finally', async () => {
-  for (const [name, , , , , , , , , , onError] of policies.filter((row) => row[6])) {
-    const [variant, intent] = name.split('.');
-    const db = fake({ quarantined: true });
-    await assert.rejects(invoke(createLibraryTx({ ...db, variant }), intent, () => assert.fail('callback ran')), {
-      code: 'VAULT_QUARANTINED', status: 409, message: 'VAULT_QUARANTINED: vault is quarantined by the control-plane flush', detail: {},
-    });
-    assert.ok(!db.events.some((event) => event[0] === 'requireLibraryForMutation'), name);
-    assert.deepEqual(db.events.slice(-2), [onError === 'commitFinally' ? 'COMMIT' : 'ROLLBACK', 'release']);
-  }
-});
-
-test('queries sin biblioteca conserva el orden de resolveContext y el segundo rollback', async () => {
-  const lookup = ['resolveContext', { userId: 'u' }];
-  for (const [intent, suffix] of [
-    ['read', ['COMMIT', 'release', lookup]],
-    ['deriveWrite', ['ROLLBACK', lookup, 'ROLLBACK', 'release']],
-  ]) {
-    const db = fake({ missing: true });
-    const tx = createLibraryTx({ ...db, variant: 'queries' });
-    await assert.rejects(invoke(tx, intent, () => assert.fail('callback ran')), {
-      code: 'CATALOG_UNAVAILABLE', status: 503, detail: { reason: 'CONTEXT_RACE' },
-    });
-    assert.deepEqual(db.events.slice(-suffix.length), suffix);
-  }
-});
-
-test('plazo total de queries destruye la conexión e impide consultas tardías', async (t) => {
+test('D13.8: la Gallery tiene 1 s por sentencia y 2 s en total; al vencer destruye la conexión sin rechazos sin gestionar', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const lateFailure of [false, true]) {
     const { promise: started, resolve: start } = Promise.withResolvers();
     const { promise: pending, resolve: complete, reject: fail } = Promise.withResolvers();
-    const db = fake({
-      releaseArgs: [true],
-      queryError(sql) {
-        if (sql === 'SELECT first') {
-          start();
-          return pending;
-        }
-      },
-    });
-    const tx = createLibraryTx({ ...db, variant: 'queries' });
-    let continued = false;
-    const read = tx.read('u', async ({ client }) => {
-      await client.query('SELECT first');
-      continued = true;
-      await client.query('SELECT second');
-    });
-    const timedOut = assert.rejects(read, {
-      code: 'CATALOG_QUERY_TIMEOUT', status: 503, message: 'CATALOG_QUERY_TIMEOUT: catalog request exceeded the total time budget', detail: { budget_ms: 2000 },
-    });
+    const beatSql = (sql) => sql.includes('FROM catalog_beats b WHERE');
+    const db = fake({ fail: (sql) => { if (beatSql(sql)) { start(); return pending; } } });
+    const queries = createCatalogQueries({ ...db, cursorKeys: [{ kid: 'k', secret: Buffer.alloc(32, 1) }] });
+    const read = queries.getBeat({ userId: 'u', beatId: 'b' }).then(() => 'resolved', (e) => `${e.code}:${e.detail?.budget_ms}`);
     await started;
+    assert.ok(db.events.includes('SET LOCAL statement_timeout = 1000'));
     t.mock.timers.tick(2000);
-    await timedOut;
-    assert.deepEqual(db.events.slice(-2), ['SELECT first', 'release']);
-
+    // Tras el plazo, la consulta pendiente termina (o falla tarde): ya no puede cambiar la respuesta ni llegar a la conexión.
     if (lateFailure) fail(new Error('connection closed'));
     else complete();
+    assert.equal(await read, 'CATALOG_QUERY_TIMEOUT:2000');
     // node:test falla ante un rechazo no gestionado cuando termina este turno.
     await nextTurn();
-    assert.equal(continued, !lateFailure);
-    assert.deepEqual(db.events.slice(-2), ['SELECT first', 'release']);
+    assert.ok(beatSql(db.events.at(-2)));
+    assert.equal(db.events.at(-1), 'destroy');
   }
-});
-
-test('begin fallido se traduce y libera sin finalizar una transacción', async () => {
-  const db = fake({ queryError(sql) { if (sql === 'BEGIN') throw Object.assign(new Error('statement timeout'), { code: '57014' }); } });
-  await assert.rejects(createLibraryTx({ ...db, variant: 'commands' }).mutate('u', headers, () => assert.fail('callback ran')), {
-    code: 'CATALOG_QUERY_TIMEOUT', status: 503, message: 'CATALOG_QUERY_TIMEOUT: catalog statement timed out',
-  });
-  assert.deepEqual(db.events, ['availability', 'connect', 'BEGIN', 'release']);
 });

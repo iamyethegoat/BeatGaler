@@ -16,7 +16,6 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 vi.mock("../../src/platform", () => ({
   platform: {
     media: { resolveUrl: (url: string) => url, releasePlayback: vi.fn() },
-    diagnostics: { audioEvent: async () => {} },
   },
 }));
 

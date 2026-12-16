@@ -7,8 +7,3 @@ export interface WebPlaybackRouteRecoveryDetail {
   phase: WebPlaybackRouteRecoveryPhase;
   url?: string;
 }
-
-export function publishWebPlaybackRouteRecovery(detail: WebPlaybackRouteRecoveryDetail): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(WEB_PLAYBACK_ROUTE_RECOVERY_EVENT, { detail }));
-}

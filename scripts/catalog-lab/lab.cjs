@@ -1,6 +1,6 @@
 'use strict';
-// LAB navegador: orquestador. Uso: node scripts/catalog-lab/lab.cjs <up|down|status|detect|cloud-restart> [--no-legacy] [--keep-pg] [--seed N]
-//   up     PG efímero propio (WSL) → bootstrap → Cloud real + gateway fake + siembra → Vite (POSTGRES y LEGACY) → espera siembra
+// LAB navegador: orquestador. Uso: node scripts/catalog-lab/lab.cjs <up|down|status|detect|cloud-restart> [--keep-pg] [--seed N]
+//   up     PG efímero propio (WSL) → bootstrap → Cloud real + gateway fake + siembra → Vite → espera siembra
 //   down   mata Cloud/Vite, borra la DB/rol del LAB y detiene+borra el clúster WSL (salvo --keep-pg)
 //   status procesos, puertos y estado de siembra
 //   detect navegadores disponibles (Chrome / Edge)
@@ -52,7 +52,7 @@ function cloudEnv(cfg) {
 async function up() {
   fs.mkdirSync(L2.STATE_DIR, { recursive: true });
   if (fs.existsSync(L2.CFG_FILE)) throw new Error('Ya hay un LAB levantado (lab.env.json existe). Ejecuta `down` primero.');
-  for (const p of [L2.PORTS.cloud, L2.PORTS.webPostgres, L2.PORTS.webLegacy]) if (await tcpUp(p)) throw new Error(`puerto ${p} ocupado`);
+  for (const p of [L2.PORTS.cloud, L2.PORTS.webPostgres]) if (await tcpUp(p)) throw new Error(`puerto ${p} ocupado`);
   log(`PG efímero propio :${L2.PORTS.pg} (${L2.PG_DIR})`);
   wsl('pg-start.sh', [String(L2.PORTS.pg), L2.PG_DIR]);
   log('bootstrap DB/usuarios');
@@ -68,20 +68,18 @@ async function up() {
   fs.writeFileSync(pidFile('cloud'), String(cloud.pid)); cloud.unref();
   log(`Cloud pid=${cloud.pid} :${L2.PORTS.cloud} log=${cloudLog}`);
   const cloudUrl = `http://127.0.0.1:${L2.PORTS.cloud}`;
-  const startVite = (name, port, apiFlag) => {
+  const startVite = (name, port) => {
     const lf = fs.openSync(L2.statePath(`web-${port}.log`), 'w');
-    const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', 'web', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: L2.ROOT, env: { ...process.env, STAGE1_CLOUD_URL: cloudUrl, VITE_CATALOG_API_ENABLED: apiFlag ? 'true' : 'false', ...(REAL ? {} : { VITE_CATALOG_LAB_DIRECT: `http://127.0.0.1:${L2.PORTS.cloud + 5}` }) }, stdio: ['ignore', lf, lf], detached: true, windowsHide: true });
+    const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', 'web', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: L2.ROOT, env: { ...process.env, STAGE1_CLOUD_URL: cloudUrl, ...(REAL ? {} : { VITE_CATALOG_LAB_DIRECT: `http://127.0.0.1:${L2.PORTS.cloud + 5}` }) }, stdio: ['ignore', lf, lf], detached: true, windowsHide: true });
     fs.writeFileSync(pidFile(name), String(child.pid)); child.unref();
-    log(`Vite ${name} pid=${child.pid} :${port} catalogApi=${apiFlag}`);
+    log(`Vite ${name} pid=${child.pid} :${port}`);
   };
-  startVite('web-postgres', L2.PORTS.webPostgres, true);
-  if (!flag('--no-legacy')) startVite('web-legacy', L2.PORTS.webLegacy, false);
+  startVite('web-postgres', L2.PORTS.webPostgres);
   const seedTimeout = Math.max(240000, cfg.seedN * 4000);
   if (!REAL) await waitFor(() => { const t = fs.readFileSync(cloudLog, 'utf8'); if (/\[lab\] seed failed|commit not committed|EADDRINUSE|startup failed/.test(t)) throw new Error('Cloud/seed falló: ver ' + cloudLog); return /\[lab\] (seed done|library already seeded)/.test(t); }, seedTimeout, 'siembra del Cloud');
   await waitFor(() => { if (/startup failed|cloud-server will not start/.test(fs.readFileSync(cloudLog, 'utf8'))) throw new Error('Cloud no arrancó: ver ' + cloudLog); return tcpUp(L2.PORTS.cloud); }, 60000, 'Cloud escuchando');
   await waitFor(() => httpOk(L2.PORTS.webPostgres, '/gallery'), 180000, 'Vite POSTGRES');
-  if (!flag('--no-legacy')) await waitFor(() => httpOk(L2.PORTS.webLegacy, '/gallery'), 180000, 'Vite LEGACY');
-  log(`LAB listo: POSTGRES http://127.0.0.1:${L2.PORTS.webPostgres}  ${flag('--no-legacy') ? '(sin LEGACY)' : `LEGACY http://127.0.0.1:${L2.PORTS.webLegacy}`}  beats=${cfg.seedN}`);
+  log(`LAB listo: http://127.0.0.1:${L2.PORTS.webPostgres}  beats=${cfg.seedN}`);
 }
 
 async function cloudRestart() { // reinicia SOLO el proceso Cloud (código nuevo del servidor): la base, la biblioteca y el LAB siguen intactos; el log se conserva (append)
@@ -101,7 +99,7 @@ async function cloudRestart() { // reinicia SOLO el proceso Cloud (código nuevo
 }
 
 async function down() {
-  for (const n of ['web-legacy', 'web-postgres', 'cloud']) killPid(n);
+  for (const n of ['web-postgres', 'cloud']) killPid(n);
   if (fs.existsSync(L2.CFG_FILE)) {
     const cfg = JSON.parse(fs.readFileSync(L2.CFG_FILE, 'utf8'));
     try { await require('./lab-bootstrap.cjs').dropDb(cfg.db); log('DB/rol del LAB eliminados', cfg.db.database); } catch (e) { log('dropDb:', e.message); }
@@ -126,5 +124,5 @@ function detect() {
   console.log(JSON.stringify(out, null, 2)); return out;
 }
 
-({ up, down, status, detect, 'cloud-restart': cloudRestart }[cmd] || (async () => { console.error('uso: lab.cjs <up|down|status|detect|cloud-restart> [--no-legacy] [--keep-pg] [--seed N]'); process.exit(2); }))()
+({ up, down, status, detect, 'cloud-restart': cloudRestart }[cmd] || (async () => { console.error('uso: lab.cjs <up|down|status|detect|cloud-restart> [--keep-pg] [--seed N]'); process.exit(2); }))()
   .catch((e) => { console.error('[lab] ERROR', e.message); process.exit(1); });

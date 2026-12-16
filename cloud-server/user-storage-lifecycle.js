@@ -2,18 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
-// E5: the operations of the PostgreSQL port (identity-vaults). `flush` only exists on the legacy port.
+// The operations of the PostgreSQL port (identity-vaults).
 const VAULT_OPERATIONS = ["read", "begin", "assign", "cancel"];
-
-const DEFINITIVE_MISSING_STORAGE_RE = /could not be found|group chat was deleted|supergroup chat was deleted|CHANNEL_INVALID|CHANNEL_PRIVATE|peer id invalid/i;
-
-function storageErrorMessage(error) {
-  return String(error?.errorMessage || error?.message || error || "");
-}
-
-function isDefinitiveMissingStorageError(error) {
-  return DEFINITIVE_MISSING_STORAGE_RE.test(storageErrorMessage(error));
-}
 
 // Only these outcomes prove that Telegram created nothing.
 const NOTHING_CREATED = new Set(["not_sent", "definitive_rejection"]);
@@ -38,13 +28,9 @@ async function beforeAbort(signal, check) {
 function createUserStorageLifecycle({
   validateStoredChatId,
   createPrivateUserStorageGroup,
-  verifyPrivateUserStorageGroup,
-  ensurePrivateUserStorageBotAbsent,
   masterStorageReady,
-  managerBotUsername = "",
   storageGroupLimit,
   vaults,
-  ensureEmptyIndexForStorage,
   now = () => Date.now(),
   retry = COMMAND_RETRY,
   logger = console,
@@ -61,10 +47,7 @@ function createUserStorageLifecycle({
   const requiredFunctions = {
     validateStoredChatId,
     createPrivateUserStorageGroup,
-    verifyPrivateUserStorageGroup,
-    ensurePrivateUserStorageBotAbsent,
     masterStorageReady,
-    ensureEmptyIndexForStorage,
     ...Object.fromEntries(VAULT_OPERATIONS.map(name => [`vaults.${name}`, vaults?.[name]])),
   };
   for (const [name, value] of Object.entries(requiredFunctions)) {
@@ -80,7 +63,7 @@ function createUserStorageLifecycle({
     return id;
   }
 
-  // This validation is local: no MASTER client, dialogs scan or manager cleanup.
+  // This validation is local: no MASTER client or dialogs scan.
   function usable(vault) {
     validateStoredChatId(vault.telegram_chat_id);
     return vault;
@@ -134,13 +117,6 @@ function createUserStorageLifecycle({
     if (!masterStorageReady()) {
       throw new Error("Master Telegram storage account is not configured. Run: node setup-master-account.js");
     }
-    // Legacy port only: the account itself can still be waiting in its queue. The PostgreSQL port has no queue and no flush;
-    // a port that declares `flush` with another type is refused.
-    if (vaults.flush !== undefined) {
-      if (typeof vaults.flush !== "function") throw new TypeError("vaults.flush must be a function.");
-      await vaults.flush();
-    }
-
     // A new ID for the only `begin` of this flight. `begun` is null until it is called, and "unknown" until it answers.
     const attempt = { userId, attemptId: randomUUID() };
     let begun = null;
@@ -201,12 +177,6 @@ function createUserStorageLifecycle({
     return currentVault(userId);
   }
 
-  async function launch(user, userId, flight, beforeCreate, admission) {
-    const vault = usable(await provision(user, userId, flight, beforeCreate, admission));
-    await ensureEmptyIndexForStorage(vault);
-    return vault;
-  }
-
   function startFlight(user, userId, beforeCreate, admission) {
     const flight = { refused: false };
     provisioningFlights.set(userId, flight);
@@ -219,7 +189,8 @@ function createUserStorageLifecycle({
       }
     };
     flight.result = Promise.resolve()
-      .then(() => launch(user, userId, flight, beforeCreate, admission))
+      .then(() => provision(user, userId, flight, beforeCreate, admission))
+      .then(usable)
       .then(vault => { end({ failed: false }); return vault; }, error => { end({ failed: true, error }); throw error; });
     return flight;
   }
@@ -260,47 +231,11 @@ function createUserStorageLifecycle({
     }
   }
 
-  async function verifyForRecovery({ username, vault }, { cleanupManagerBot = true } = {}) {
-    if (!vault) return { status: "unprovisioned", definitive: false };
-
-    const account = usable(vault);
-    if (!masterStorageReady()) {
-      return { status: "unavailable", definitive: false, account };
-    }
-
-    try {
-      await verifyPrivateUserStorageGroup({ botApiChatId: vault.telegram_chat_id });
-    } catch (error) {
-      if (isDefinitiveMissingStorageError(error)) {
-        return { status: "missing", definitive: true, account, error: storageErrorMessage(error) };
-      }
-      logger.warn?.(`[storage] vault verification unavailable for @${username}:`, storageErrorMessage(error));
-      return { status: "unavailable", definitive: false, account, error: storageErrorMessage(error) };
-    }
-
-    if (cleanupManagerBot && managerBotUsername) {
-      try {
-        await ensurePrivateUserStorageBotAbsent({
-          botApiChatId: vault.telegram_chat_id,
-          botUsername: managerBotUsername,
-        });
-      } catch (error) {
-        logger.warn?.(`[storage] manager-bot cleanup deferred for @${username}:`, storageErrorMessage(error));
-        return { status: "healthy", definitive: false, account, maintenanceDeferred: true };
-      }
-    }
-
-    return { status: "healthy", definitive: false, account };
-  }
-
   return {
     ensureAssigned,
-    verifyForRecovery,
   };
 }
 
 module.exports = {
-  DEFINITIVE_MISSING_STORAGE_RE,
-  isDefinitiveMissingStorageError,
   createUserStorageLifecycle,
 };

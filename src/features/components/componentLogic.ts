@@ -1,50 +1,10 @@
 import { isBeatPlaybackBlocked } from "../playback/playbackReadiness.js";
 
-export type ProjectCloudView = { valid: boolean } | null;
-
 export function beatCardPlaybackBlocked(
   beat: { cloud_status?: string | null },
   slotUpdating: boolean,
 ): boolean {
   return isBeatPlaybackBlocked(beat) || slotUpdating;
-}
-
-export function beatCardIncompleteReasons(projectCloud: ProjectCloudView): string[] {
-  if (projectCloud === null || projectCloud.valid) return [];
-  return [
-    "No valid PROJECT.zip was found. A valid project ZIP must contain a .flp, .als, .logicx, .rpp, .ptx, or .ptf project file and no Backup/Backups folder.",
-  ];
-}
-
-export function shouldShowIncompleteWarning(input: {
-  showIncompleteWarnings: boolean;
-  incompleteReasons: readonly string[];
-  cloudUploading: boolean;
-  cloudUploadComplete: boolean;
-}): boolean {
-  return (
-    input.showIncompleteWarnings &&
-    input.incompleteReasons.length > 0 &&
-    !input.cloudUploading &&
-    !input.cloudUploadComplete
-  );
-}
-
-export function sortBeatCardTags(
-  tags: readonly string[],
-  tagFrequency: ReadonlyMap<string, number>,
-): Array<[string, string]> {
-  const uniqueByNormalized = new Map<string, string>();
-  for (const rawTag of tags) {
-    const normalized = rawTag.trim().toLowerCase();
-    if (normalized && !uniqueByNormalized.has(normalized)) {
-      uniqueByNormalized.set(normalized, rawTag.trim());
-    }
-  }
-  return [...uniqueByNormalized.entries()].sort(
-    ([a], [b]) =>
-      (tagFrequency.get(b) ?? 0) - (tagFrequency.get(a) ?? 0) || a.localeCompare(b),
-  );
 }
 
 export type ReviewFooterInput = {
@@ -110,14 +70,6 @@ export function reviewHeaderLabel(input: {
   }
   if (input.isBulk) return `Edit ${input.selectedBeatsCount} beats`;
   return input.isEdit ? "Edit metadata" : "Beat detail";
-}
-
-export function formatPlayerTime(secs: number): string {
-  if (!secs || Number.isNaN(secs)) return "0:00";
-  const safe = Math.max(0, secs);
-  const m = Math.floor(safe / 60);
-  const s = Math.floor(safe % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
 export function playerToggleTitle(playing: boolean): "Play" | "Pause" {

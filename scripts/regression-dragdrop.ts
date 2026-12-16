@@ -8,7 +8,6 @@ import {
   isDirectInternetArtworkUrl,
   PINTEREST_CLOSEUP_IMAGE_TYPE,
 } from "../src/features/dragdrop/browserArtwork.js";
-import { preferredExternalDropEffect } from "../src/features/dragdrop/externalDropEffect.js";
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -149,9 +148,4 @@ assert(!isDirectInternetArtworkUrl("https://www.pinterest.com/pin/123456/"), "Pi
 
 console.log("PASS drag/drop regressions: Pinterest FileList + DataTransferItem + custom-MIME fallbacks");
 
-assert(preferredExternalDropEffect("link") === "link", "Browser drag regression: link-only sources must not be forced to copy.");
-assert(preferredExternalDropEffect("linkMove") === "link", "Browser drag regression: linkMove must choose an allowed effect.");
-assert(preferredExternalDropEffect("copyLink") === "copy", "Browser drag regression: copyLink should prefer copy.");
-assert(preferredExternalDropEffect("all") === "copy", "Browser drag regression: unrestricted sources should use copy.");
 
-console.log("PASS external drag cursor regressions: accepted effect matches source");

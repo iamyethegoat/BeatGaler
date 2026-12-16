@@ -1,9 +1,7 @@
 // BeatGaler Cloud — backend/control plane.
 //
-// The long-lived bot/manager/MASTER secrets live only here. When Telegram
-// Direct is enabled, Desktop receives one ephemeral transport credential in
-// Rust memory for the active session; large media then bypasses this HTTP
-// server and travels Desktop <-> Telegram by MTProto.
+// The long-lived bot/manager/MASTER secrets live only here. Clients never receive a bot token: the browser gets a
+// temporary credential bound to the bot key, and file bytes travel browser <-> storage directly, never through here.
 //
 // Started only by server.js (cloud-boot): PostgreSQL is the only account authority. Accounts, sessions, installations
 // and vaults are never kept here; every account route belongs to the modules of A and B that server.js composed
@@ -36,16 +34,6 @@ const { requestSession, sendSessionUnavailable, sessionVault } = require("./sess
 const { mountAccountModules } = require("./account-modules-mount");
 
 const PORT = process.env.PORT || 4000;
-const TELEGRAM_MAX_UPLOAD_BYTES = 2000 * 1024 * 1024;
-
-// 001BeatGaler is manager-only. The cloud server intentionally has no service
-// bot runtime: no polling, no /start, no vault membership and no media fallback.
-// Its secret exists only as MANAGER_BOT_TOKEN_1 inside direct-transport-control.js.
-const bot = new Proxy({}, {
-  get: (_target, operation) => (..._args) => Promise.reject(
-    new Error(`Legacy service-bot operation ${String(operation)} is disabled; 001BeatGaler is manager-only.`)
-  ),
-});
 
 const cloudBoot = require('./cloud-boot').takeCloudBoot(); const bootGuards = cloudBoot.guards; const app = express(); require('./account-route-guards').mountAccountRouteGuards(app, undefined, bootGuards);
 const { account, identity } = cloudBoot;
@@ -60,23 +48,10 @@ app.use((req, res, next) => {
   const requestId = crypto.randomBytes(4).toString("hex");
   req.beatgalerRequestId = requestId;
   const started = Date.now();
-  const isUpload = req.method === "POST" && (
-    req.path === "/beats/upload" ||
-    req.path === "/projects/upload" ||
-    req.path === "/cloud-files/upload"
-  );
-
-  if (isUpload) {
-    console.log(
-      `[upload ${requestId}] incoming ${req.method} ${req.path} ` +
-      `content-length=${req.headers["content-length"] || "unknown"}`
-    );
-  }
-
   res.on("finish", () => {
     operationsRuntime.recordHttp({ statusCode: res.statusCode, durationMs: Date.now() - started,
       authRoute: req.path.startsWith('/auth/'), path: req.path });
-    if (isUpload || res.statusCode >= 400) {
+    if (res.statusCode >= 400) {
       console.log(
         `[http ${requestId}] ${req.method} ${req.path} -> ${res.statusCode} ` +
         `${Date.now() - started}ms`
@@ -93,7 +68,7 @@ const ALLOWED_ORIGINS = new Set(
 );
 app.use((req, res, next) => {
   const origin = String(req.headers.origin || "");
-  const devOrigin = process.env.NODE_ENV !== "production" && (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) || origin === "tauri://localhost" || origin === "http://tauri.localhost");
+  const devOrigin = process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
   if (origin && (ALLOWED_ORIGINS.has(origin) || devOrigin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
@@ -448,11 +423,7 @@ app.get("/telegram/connect/status", async (req, res) => {
   });
 });
 
-// ── Telegram Direct Prototype integration ────────────────────────────────
-// The server is now a control plane for large media. It leases a Managed Bot,
-// adds it to the user's private vault, and returns only an ephemeral runtime
-// credential. Web MP3/WAV bytes go directly to Telegram; Web PROJECT bytes
-// enter through the measured MASTER upload route below.
+// ── Direct transport pool: operator diagnostic (admin key, or loopback outside production) ──
 app.get("/transport/status", (req, res) => {
   const configuredKey = String(process.env.BEATGALER_ADMIN_KEY || "");
   const suppliedKey = String(req.headers["x-beatgaler-admin-key"] || "");
@@ -464,7 +435,7 @@ app.get("/transport/status", (req, res) => {
   }
   try {
     const pool = directTransport.poolStatus();
-    res.json({ ok: true, direct: directTransport.enabled(), heartbeat_interval_ms: pool.heartbeat_interval_ms, heartbeat_timeout_ms: pool.heartbeat_timeout_ms, sessions: pool.sessions, operations: pool.operations, bots: pool.bots, queue: pool.queue });
+    res.json({ ok: true, direct: pool.configured, bots: pool.bots });
   } catch (_error) {
     res.status(503).json({ ok: false, direct: false, error: "Cloud transport status is unavailable." });
   }
@@ -474,15 +445,6 @@ exports.listenCloudServer = () => require("./runtime-operability").listenWithRun
   console.log(`BeatGaler Cloud API escuchando en http://0.0.0.0:${PORT}`);
   console.log(`Transport: Telegram Direct MTProto (MASTER + managed bot pool)`);
 });
-
-// ── Generic beat cloud file upload — one Telegram document per slot ─────
-const CLOUD_ROLE_META = {
-  WAV:     { icon: "", label: "WAV HQ" },
-  LOOP:    { icon: "", label: "Loop" },
-  PROJECT: { icon: "", label: "Project" },
-  STEMS:   { icon: "", label: "Stems" },
-  OTHER:   { icon: "", label: "Other" },
-};
 
 // 001BeatGaler has no runtime connection here. It is used only as the manager
 // credential for Managed Bot token issuance/rotation in direct-transport-control.js.

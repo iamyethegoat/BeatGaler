@@ -2,10 +2,10 @@
 
 const crypto = require('node:crypto');
 
-// Share the existing pool, MASTER and token cache with the legacy transport.
+// Catalog transport over the Direct pool, its MASTER primitives and its managed-token cache (direct-transport-control.js).
 function createCatalogTelegramTransport({
   loadPool,
-  stateSnapshot,
+  credentialVersion,
   tokenForCredentialVersion,
   apiCredentials,
   heartbeatIntervalMs,
@@ -24,9 +24,9 @@ function createCatalogTelegramTransport({
     const pool = loadPool();
     const bot = pool.find(item => item.id === String(botId));
     if (!bot) throw Object.assign(new Error(`Unknown transport bot ${botId}.`), { code: 'BOT_UNKNOWN', transient: false });
-    const botState = stateSnapshot(pool).bots[bot.id];
-    const token = await tokenForCredentialVersion(bot, botState.credential_version);
-    return { token, telegramUserId: bot.telegram_user_id || null, credentialVersion: botState.credential_version };
+    const version = credentialVersion(bot.id);
+    const token = await tokenForCredentialVersion(bot, version);
+    return { token, telegramUserId: bot.telegram_user_id || null, credentialVersion: version };
   }
 
   // Direct B (catálogo): forma interna de sesión que consume la frontera de autorización temporal (productive-temp-auth-boundary.js).
@@ -97,17 +97,9 @@ function createCatalogTelegramTransport({
   return { catalogBotCredential, catalogDirectSession, ensureCatalogBotMembership };
 }
 
-let sharedTransport;
-
-function configureCatalogTelegramTransport(dependencies) {
-  sharedTransport = createCatalogTelegramTransport(dependencies);
-  return sharedTransport;
-}
-
-// DTC still owns the shared pool, credential cache and maintenance lifecycle.
+// The process transport belongs to the single Direct control instance (pool reads and managed-token cache).
 function getCatalogTelegramTransport() {
-  require('./direct-transport-control');
-  return sharedTransport;
+  return require('./direct-transport-control').catalogTransport;
 }
 
-module.exports = { createCatalogTelegramTransport, configureCatalogTelegramTransport, getCatalogTelegramTransport };
+module.exports = { createCatalogTelegramTransport, getCatalogTelegramTransport };

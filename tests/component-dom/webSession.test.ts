@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveWebAccountId, setActiveWebAccountId } from "../../src/features/auth/activeWebAccount";
-import { platform } from "../../src/platform";
 import { loginBeatGalerAccount } from "../../src/features/auth/webSignIn";
 import {
   getBeatGalerAuthToken,
@@ -80,7 +79,7 @@ describe("Web session", () => {
     await expect(getBeatGalerCurrentPlan()).resolves.toMatchObject({ effective_plan_id: "free" });
   });
 
-  it.each(["login", "session"] as const)("confirms Web identity and storage before syncing /auth/%s", async (route) => {
+  it.each(["login", "session"] as const)("confirms Web identity and storage from /auth/%s", async (route) => {
     localStorage.setItem(TOKEN_KEY, "legacy-web-token");
     sessionStorage.setItem(CSRF_KEY, "csrf-before");
     const user = { id: `confirmed-${route}`, username: "web#0001", storage_ready: true };
@@ -92,12 +91,6 @@ describe("Web session", () => {
       return new Response(JSON.stringify({ user, csrf_token: "csrf-confirmed" }));
     });
     vi.stubGlobal("fetch", fetchMock);
-    const sync = vi.spyOn(platform.cloudAuth, "syncSession").mockImplementationOnce(async (...args) => {
-      steps.push(["sync", ...args, getActiveWebAccountId(), localStorage.getItem(TOKEN_KEY),
-        localStorage.getItem(WEB_SESSION_MARKER_KEY), sessionStorage.getItem(CSRF_KEY), getBeatGalerAuthToken()]);
-      await Promise.resolve();
-      steps.push("sync complete");
-    });
     const event = (value: Event) => steps.push([value.type, (value as CustomEvent).detail]);
     window.addEventListener("beatgaler:account-updated", event);
     try {
@@ -105,16 +98,15 @@ describe("Web session", () => {
         ? await loginBeatGalerAccount("web@example.test", "password")
         : await restoreBeatGalerSession();
       expect(result).toEqual(user);
+      expect([getActiveWebAccountId(), localStorage.getItem(TOKEN_KEY), localStorage.getItem(WEB_SESSION_MARKER_KEY), sessionStorage.getItem(CSRF_KEY), getBeatGalerAuthToken()])
+        .toEqual([user.id, null, "1", "csrf-confirmed", "browser-cookie-session"]);
       expect(steps).toEqual([
         [`${SAME_ORIGIN_API}/auth/${route}`, "POST", "include", "web", "csrf-before",
           route === "session" ? "Bearer legacy-web-token" : null],
-        ["sync", null, SAME_ORIGIN_API, user.id, null, "1", "csrf-confirmed", "browser-cookie-session"],
-        "sync complete",
         ...(route === "login" ? [["beatgaler:account-updated", user]] : []),
       ]);
     } finally {
       window.removeEventListener("beatgaler:account-updated", event);
-      sync.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -205,17 +197,12 @@ describe("Web session", () => {
 describe("OAuth popup confirmation (storeWebCookieSession)", () => {
   const user = { id: "oauth-user", username: "oauth#0001", storage_ready: true };
 
-  async function run(csrf: unknown, changeGeneration: boolean) {
+  async function run(csrf: unknown) {
     localStorage.setItem(TOKEN_KEY, "legacy-web-token");
     localStorage.removeItem(API_KEY);
     sessionStorage.setItem(CSRF_KEY, "csrf-before");
     playTraceCalls.length = 0;
     const steps: unknown[] = [];
-    const sync = vi.spyOn(platform.cloudAuth, "syncSession").mockImplementationOnce(async (...args) => {
-      steps.push(["sync", ...args, getActiveWebAccountId(), localStorage.getItem(TOKEN_KEY),
-        localStorage.getItem(WEB_SESSION_MARKER_KEY), sessionStorage.getItem(CSRF_KEY), localStorage.getItem(API_KEY)]);
-      if (changeGeneration) setActiveWebAccountId("someone-else");
-    });
     const event = (value: Event) => steps.push([value.type, (value as CustomEvent).detail]);
     window.addEventListener("beatgaler:account-updated", event);
     try {
@@ -223,23 +210,16 @@ describe("OAuth popup confirmation (storeWebCookieSession)", () => {
       return { steps, outcome };
     } finally {
       window.removeEventListener("beatgaler:account-updated", event);
-      sync.mockRestore();
     }
   }
 
-  it("stores identity, String(csrf), resolves the base before sync, emits the event and no trace", async () => {
-    const { steps, outcome } = await run(12345, false);
+  it("stores identity, String(csrf), emits the event and no trace", async () => {
+    const { steps, outcome } = await run(12345);
     expect(outcome).toEqual({ v: user });
+    expect(sessionStorage.getItem(CSRF_KEY)).toBe("12345");
     expect(steps).toEqual([
-      ["sync", null, SAME_ORIGIN_API, user.id, null, "1", "12345", SAME_ORIGIN_API],
       ["beatgaler:account-updated", user],
     ]);
     expect(playTraceCalls).toEqual([]);
-  });
-
-  it("fails with the cancellation error and no event when the account generation changes", async () => {
-    const { steps, outcome } = await run("csrf-x", true);
-    expect((outcome as { e: Error }).e.message).toBe("Sign-in was cancelled by an account change.");
-    expect(steps).toEqual([["sync", null, SAME_ORIGIN_API, user.id, null, "1", "csrf-x", SAME_ORIGIN_API]]);
   });
 });

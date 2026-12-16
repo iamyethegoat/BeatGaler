@@ -1,5 +1,4 @@
-import { WEB_FOUNDATION_CAPABILITIES } from "./capabilities";
-import type { PlatformAdapter, PlatformEventHandler, PlatformUnlisten } from "./contracts";
+import type { PlatformAdapter } from "./contracts";
 import { getWebClientId } from "../lib/webClientId";
 import { pickWebSlotFile, webImportPort } from "./webImport";
 import { playTrace } from "../features/playback/playTrace";
@@ -16,13 +15,7 @@ function writeBooleanPreference(key: string, value: boolean): void { try { windo
 function unavailable(feature: string): never { throw new Error(`${feature} is not available in BeatGaler Web yet.`); }
 
 export const webAdapter: PlatformAdapter = {
-  kind: "web", capabilities: WEB_FOUNDATION_CAPABILITIES,
-  // The Web Gallery uses the PostgreSQL catalog. These ports satisfy the shared platform contract.
-  library: {
-    async load() { throw new Error("Galer Cloud could not load your library. Please retry."); },
-    async restoreAuthoritative() { return unavailable("Galer Cloud library refresh"); },
-    async commitSnapshot() { return unavailable("Galer Cloud library writes"); },
-  },
+  kind: "web",
   preferences: {
     async load() { return { beats_folder: null, incomplete_warnings_enabled: readBooleanPreference(WEB_INCOMPLETE_WARNINGS_KEY, true), custom_cursor_enabled: readBooleanPreference(WEB_CUSTOM_CURSOR_KEY, true), beatgaler_user_id: getWebClientId(), telegram_cloud_connected: true, telegram_cloud_username: null }; },
     async setIncompleteWarnings(enabled) { writeBooleanPreference(WEB_INCOMPLETE_WARNINGS_KEY, enabled); }, async setCustomCursor(enabled) { writeBooleanPreference(WEB_CUSTOM_CURSOR_KEY, enabled); },
@@ -32,16 +25,7 @@ export const webAdapter: PlatformAdapter = {
     async listBeats() { return unavailable("Galer Cloud trash"); },
     async restoreBeat() { return unavailable("Galer Cloud trash"); },
     async purgeBeats() { return unavailable("Galer Cloud trash"); },
-    async listPresets() { return []; },
-    async restorePreset() { return unavailable("Preset restore"); },
-    async purgePresets() { return unavailable("Preset deletion"); },
   },
-  playbackCache: {
-    async status() { return { used_bytes: 0, limit_mb: 100 }; },
-    async setLimitMb(limitMb) { return { used_bytes: 0, limit_mb: Math.max(0, Math.round(limitMb)) }; },
-    async clear() { return { used_bytes: 0, limit_mb: 100 }; },
-  },
-  system: { async getLogDirectory() { return ""; }, async getTemplatesDirectory() { return ""; }, async revealPath(path) { void path; return unavailable("Local file reveal"); } },
   media: {
     resolveUrl(source) { return source; },
     async preparePlayback(beat) {
@@ -56,21 +40,15 @@ export const webAdapter: PlatformAdapter = {
     async loadArtwork() { return null; },
     releasePlayback(beatId) { invalidateWebPlaybackIntentForBeat(beatId); },
   },
-  events: { async listen<T>(event: string, handler: PlatformEventHandler<T>): Promise<PlatformUnlisten> { const listener = (message: Event) => handler((message as CustomEvent<T>).detail); window.addEventListener(event, listener); return () => window.removeEventListener(event, listener); } },
   external: { async openUrl(url) { window.open(url, "_blank", "noopener,noreferrer"); } },
   account: { async getInstallationId() { return getWebClientId(); } },
   cloudData: {
     async commitImportedBeat() { return unavailable("Galer Cloud import"); },
     async disconnect() { invalidateAllWebPlaybackIntents(); },
   },
-  downloads: {
-    start() { return unavailable("Galer Cloud downloads"); },
-  },
   editor: {
     pickFile: pickWebSlotFile,
     async commit() { return unavailable("Galer Cloud edits"); },
   },
-  cloudAuth: { async syncSession() {} },
-  diagnostics: { reviewPerformance() {}, async audioEvent() {} },
   importer: webImportPort,
 };

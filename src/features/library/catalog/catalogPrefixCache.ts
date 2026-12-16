@@ -36,11 +36,14 @@ const SHA_RE = /^[0-9a-f]{64}$/;
 const hashOf = (b: Uint8Array) => new Sha256().update(b).digestHex();
 const entryOfKey = (key: string) => { const cut = key.lastIndexOf("|"); return { key, size: PREFIX_BYTES, lastUsed: 0, account: key.slice(0, cut), fileSha256: key.slice(cut + 1) }; };
 
+/** Índice en memoria (sin bytes): tamaño + último uso por clave. */
+interface IndexEntry { size: number; lastUsed: number; account: string; fileSha256: string }
+type IndexMap = Map<string, IndexEntry>;
 interface Backend {
   get(key: string): Promise<PrefixEntry | null>;
   set(key: string, value: PrefixEntry): Promise<void>;
   delete(key: string): Promise<void>;
-  index(): Promise<Array<{ key: string; size: number; lastUsed: number; account: string; fileSha256: string }>>;
+  index(): Promise<Array<IndexEntry & { key: string }>>;
 }
 
 function memoryBackend(): Backend {
@@ -76,9 +79,7 @@ export function createPrefixCache(options: { maxBytes?: number; backend?: "memor
   let backend: Backend = idb ?? memoryBackend();
   let broken = false;
   const metrics: PrefixCacheMetrics = { hits: 0, misses: 0, puts: 0, evictions: 0, rejected: 0, bytes: 0, entries: 0 };
-  // Índice en memoria (sin bytes): tamaño + último uso por clave, cargado perezosamente una vez.
-  let index: Map<string, { size: number; lastUsed: number; account: string; fileSha256: string }> | null = null;
-  type IndexMap = Map<string, { size: number; lastUsed: number; account: string; fileSha256: string }>;
+  let index: IndexMap | null = null; // cargado perezosamente una vez
   let loading: Promise<IndexMap> | null = null; // una sola carga en curso, compartida por todas las llamadas
   const loadIndex = (): Promise<IndexMap> => {
     if (index) return Promise.resolve(index);
