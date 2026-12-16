@@ -1527,6 +1527,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 900000
+        },
+        {
+          "id": "ola2-move-to-drawers-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/move-to-drawers.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
         }
       ]
     },
