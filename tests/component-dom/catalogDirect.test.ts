@@ -8,7 +8,7 @@ import { createBge1Telegram, type Bge1Telegram, type WireEncryption } from "../h
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { DirectSendError, classifyDirectError, runDirectSend } from "../../src/features/library/catalog/catalogDirectCore";
 import { DirectUnavailableError, type DirectPort, type DirectReadRef, type DirectSendRequest } from "../../src/features/library/catalog/catalogDirectTypes";
-import { createCatalogDirectPort, type DirectRuntime } from "../../src/features/library/catalog/catalogDirectPort";
+import { DIRECT_DEFAULTS, createCatalogDirectPort, type DirectRuntime } from "../../src/features/library/catalog/catalogDirectPort";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import { createCatalogTransfer } from "../../src/features/library/catalog/catalogTransfer";
 
@@ -602,6 +602,21 @@ describe("Direct B: recuperación acotada, prioridad del audio y hash en el Work
     const t0 = Date.now();
     await expect(port2.read(partRef())).rejects.toThrow("gone");
     expect(calls).toBe(1); expect(Date.now() - t0).toBeLessThan(250);
+    await port.close(); await port2.close();
+  });
+
+  it("un cajón cuyo peer no se resuelve (PEER_NOT_RESOLVED) se repite una sola vez, y entonces el error del Worker llega tal cual", async () => {
+    let calls = 0;
+    const lost = fakeRuntime({ catalogRead: async () => { calls++; throw Object.assign(new Error("Galer Cloud storage for this file is not reachable right now."), { code: "PEER_NOT_RESOLVED" }); } });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => lost, api: fakeApi() });
+    await expect(port.read(partRef())).rejects.toMatchObject({ code: "PEER_NOT_RESOLVED", message: "Galer Cloud storage for this file is not reachable right now." });
+    expect(calls).toBe(2);
+    // Cualquier otro fallo pasajero conserva sus intentos.
+    let other = 0;
+    const flaky = fakeRuntime({ catalogRead: async () => { other++; throw new Error("Client is closed"); } });
+    const port2 = createCatalogDirectPort({ enabled: () => true, runtime: () => flaky, api: fakeApi() });
+    await expect(port2.read(partRef())).rejects.toThrow("Client is closed");
+    expect(other).toBe(DIRECT_DEFAULTS.readChunkAttempts);
     await port.close(); await port2.close();
   });
 

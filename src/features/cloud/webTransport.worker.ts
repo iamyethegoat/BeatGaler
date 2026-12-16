@@ -72,8 +72,8 @@ const scope = globalThis as unknown as WorkerScope;
 type ClientSlot = { client: TelegramClient; primaryDcId: number; pingRecovery: (() => void) | null };
 /**
  * Cajón (canal de almacenamiento compartido) del arriendo. `peer`: el del canal para el bot del arriendo (la pista de la página o el resuelto
- * aquí). `ready`: su resolución con el cliente del arriendo, en curso o hecha (los escribibles en `verify`; los demás en su primera lectura);
- * un fallo la deja en null y la siguiente lectura lo reintenta.
+ * aquí). `ready`: su resolución con el cliente del arriendo, en curso o hecha (los escribibles en `verify`; los demás justo después, en segundo
+ * plano); un fallo la deja en null y la siguiente lectura lo reintenta.
  */
 type DrawerEntry = { chat: number; writable: boolean; peer: WebVaultPeerRef | null; ready: Promise<void> | null };
 /** Arriendo de un bot: `transportId` es su `transport_bots.id` (el de los tickets), `botId` su id de Telegram; cajones por chatId en texto. */
@@ -733,17 +733,34 @@ function drawerReady(active: TelegramClient, entry: DrawerEntry, fresh = false):
   return entry.ready;
 }
 
+type DrawerList = Array<[string, DrawerEntry]>;
+const peersOf = (drawers: DrawerList): WebTransportVerifiedPeers => drawers.flatMap(([chatId, entry]) => entry.peer ? [{ chatId, peer: entry.peer }] : []);
+
+/**
+ * Cajones de solo lectura (SEALED): se resuelven en segundo plano tras `verify`, sin retrasar el primer Play (una lectura comparte la resolución
+ * en curso), y sus peers van a la página, que los recuerda por bot como los escribibles. Un fallo no se avisa: lo reintenta su primera lectura.
+ */
+function resolveSealedDrawers(active: TelegramClient, botId: string, sealed: DrawerList): void {
+  if (!sealed.length) return;
+  void Promise.allSettled(sealed.map(([, entry]) => drawerReady(active, entry))).then(() => {
+    const peers = peersOf(sealed);
+    if (peers.length) scope.postMessage({ event: "drawer-peers", botId, peers });
+  });
+}
+
 /** Resuelve los cajones escribibles del arriendo con el cliente que se verifica y devuelve sus peers (la página los recuerda por bot). */
 async function verifyReady(): Promise<WebTransportVerifiedPeers> {
   const { staged, client: active, lease } = renewal.target();
   try {
-    const writable = Array.from(lease.drawers).filter(([, entry]) => entry.writable);
+    const drawers: DrawerList = Array.from(lease.drawers);
+    const writable = drawers.filter(([, entry]) => entry.writable);
     await Promise.all(writable.map(([, entry]) => drawerReady(active, entry, true)));
     // En una renovación del mismo bot, la caché de medios del cliente vigente sigue valiendo.
     if (staged) renewal.confirm(staged, "readyOk");
     else requireConnected().verified = true;
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
-    return writable.flatMap(([chatId, entry]) => entry.peer ? [{ chatId, peer: entry.peer }] : []);
+    resolveSealedDrawers(active, lease.botId, drawers.filter(([, entry]) => !entry.writable));
+    return peersOf(writable);
   } catch (error) {
     renewal.abandon(staged);
     playTrace("DIRECT_BACKGROUND_GET_CHAT_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
@@ -918,7 +935,10 @@ type ReadSource = { client: TelegramClient; botId: string; resolved: VaultMedia 
 async function readSourceFor(lease: SessionLease, client: TelegramClient, input: WebTransportCatalogReadInput, messageId: number): Promise<ReadSource> {
   const drawer = drawerOf(lease, input.chatId);
   if (!drawer) throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object belongs to another storage chat.");
-  await drawerReady(client, drawer);
+  await drawerReady(client, drawer).catch((error: unknown) => {
+    if (error instanceof WorkerTransportError && error.code === "PEER_NOT_RESOLVED") throw new WorkerTransportError("PEER_NOT_RESOLVED", "Galer Cloud storage for this file is not reachable right now.");
+    throw error;
+  });
   const resolved = await mediaFor(client, lease.botId, drawer.chat, messageId);
   // Quien tiene la clave puede cifrar contenido válido: el mensaje tiene que ser el documento y el tamaño que fijó PostgreSQL.
   if (resolved.documentId !== input.documentId || resolved.cipherSize !== Number(input.cipherSize)) {
