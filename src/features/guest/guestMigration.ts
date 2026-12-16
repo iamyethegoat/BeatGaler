@@ -1,8 +1,10 @@
 // Brings the guest's beats into the account they just entered, through the normal import. Each beat is independent
 // and is forgotten from the guest box only once its import is confirmed; anything else leaves it there for a later
-// try with the same key, so a beat is never imported twice (see importBeat's `resume`).
+// try with the same key, so a beat is never imported twice (see importBeat's `resume`). Every try of one import
+// encrypts its files with the same keys, kept with the beat before the import starts (D11).
 import { CatalogApiError } from "../library/catalog/catalogHttp";
 import type { ImportResume, TransferFiles, TransferOutcome } from "../library/catalog/catalogMutations";
+import type { SlotKey } from "../library/catalog/catalogTransfer";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
 import { createWebWavMaster } from "../import/webWavMaster";
 import { UnconvertibleWavError } from "../import/unconvertibleWavError";
@@ -46,6 +48,8 @@ async function withMaster(box: GuestBeatBox, beat: GuestBeat): Promise<GuestBeat
 
 async function migrate({ box, accountId, importBeat, onLanded, onFailed, newKey = () => crypto.randomUUID() }: GuestMigrationPorts): Promise<GuestMigrationResult> {
   const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false };
+  // Another import of the beat: a new import key, and new file keys with it (one key encrypts one content).
+  const newImport = () => ({ idempotencyKey: newKey(), fileKeys: null });
   // Newest first: the beat that was waiting for the account goes up before the one already in the guest gallery.
   for (const stored of [...(await box.list())].reverse()) {
     // A beat handed to another account stays for that account.
@@ -66,16 +70,18 @@ async function migrate({ box, accountId, importBeat, onLanded, onFailed, newKey 
     for (let attempt = 0; beat?.file && !done && attempt < 2; attempt++) {
       let again: Parameters<GuestBeatBox["update"]>[1] | null = null;
       try {
-        const outcome = await importBeat({ beat: { ...beat.meta, tags: [...beat.meta.tags], image_base64: beat.meta.image_base64 || null }, files: filesOf(beat, beat.file), resume: { idempotencyKey: beat.idempotencyKey, guest: true } });
+        const id = beat.id;
+        const resume = { idempotencyKey: beat.idempotencyKey, guest: true, keys: beat.fileKeys ?? undefined, persistKeys: async (keys: SlotKey[]) => { await box.update(id, { fileKeys: keys }); } };
+        const outcome = await importBeat({ beat: { ...beat.meta, tags: [...beat.meta.tags], image_base64: beat.meta.image_base64 || null }, files: filesOf(beat, beat.file), resume });
         if (outcome.status === "committed") { result.imported.push(beat.meta.name); await box.remove(beat.id); done = true; onLanded?.(beat.id, outcome.beatId ?? null); }
-        else if (outcome.status === "conflict" && outcome.error?.code === "NAME_TAKEN") again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, idempotencyKey: newKey() };
+        else if (outcome.status === "conflict" && outcome.error?.code === "NAME_TAKEN") again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, ...newImport() };
         // The import ended without a beat: the next one is a new operation.
-        else if (outcome.status === "failed" || outcome.status === "canceled") again = { idempotencyKey: newKey() };
+        else if (outcome.status === "failed" || outcome.status === "canceled") again = newImport();
         else break;
       } catch (error) {
         if (codeOf(error) === "QUOTA_EXCEEDED") { result.limit = true; onLanded?.(stored.id, null); break; }
         if (codeOf(error) !== "NAME_TAKEN") break;
-        again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, idempotencyKey: newKey() };
+        again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, ...newImport() };
       }
       if (again) beat = await box.update(beat.id, again);
     }

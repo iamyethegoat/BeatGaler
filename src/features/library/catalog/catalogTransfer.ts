@@ -6,13 +6,17 @@
 //  - 202 UNCERTAIN o 409 PART_UNCERTAIN → nunca reenviar: la reconciliación la hace el worker; el cliente solo observa la operación;
 //  - 409 PART_BYTES_MISMATCH → el archivo reseleccionado no es el declarado: se pide reselección (C7.9), sin efecto en el proveedor;
 //  - 403 (capacidad inválida/expirada, permanente, cerco) → error visible; no se improvisa otra identidad.
-// Los hashes declarados se calculan en streaming (SHA-256 incremental, sin cargar el archivo completo en memoria).
+// Ola 2 (BGE1): todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación y otra por cada MAIN). Antes de
+// crear la operación se cifra una vez sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker) para fijar tamaños y SHA-256; el Worker
+// de transporte vuelve a cifrar al subir y no envía si su SHA no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud
+// en el cuerpo de su API (POST /operations, beginMain) y nunca entra en un error ni en un log.
 import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type DirectPort, type DirectSendRequest } from "./catalogDirectTypes";
-import { sha256Digest } from "./catalogDigest";
+import { prepareEncryptedPart } from "./catalogCipherPrep";
+import { cipherSizeOf, generateFileKey, importFileKey } from "./catalogFileCipher";
 import { abortError, sleep as wait } from "../../../lib/async";
 
 type TransferKind = "IMPORT" | "REPLACE";
@@ -22,14 +26,25 @@ export interface TransferPartSpec {
   slotKey: string;
   role: TransferRole;
   partIndex: number;
+  /** Bytes en claro de la parte. */
+  plainSize: number;
+  /** SHA-256 en claro del contenido entero del slot: identifica el audio (caché de prefijos, MAIN). */
+  plainSha256: string;
+  /** Tamaño y SHA-256 de los bytes CIFRADOS, los que guarda Galer Cloud (= cipherSizeOf(plainSize)). */
   size: number;
-  sha256: string | null;
+  sha256: string;
   filename?: string | null;
   mime?: string | null;
 }
+/** Clave de un slot tal como la recibe el Cloud (§2.3): `key` es la clave en crudo en base64url. Solo existe dentro del cuerpo de la petición. */
+interface TransferKey { slotKey: string; keyId: string; key: string; plainSha256: string }
+/** Clave de archivo de un slot: `raw` son sus 32 bytes. Fuera de este navegador solo la recibe el Cloud; el invitado la guarda con su beat (D11). */
+export interface SlotKey { slotKey: string; keyId: string; raw: Uint8Array }
 export interface TransferIntent {
   kind: TransferKind;
   parts: TransferPartSpec[];
+  /** Una clave por slot de `parts`. */
+  keys: TransferKey[];
   metadata?: Record<string, unknown> | null;
   beatId?: string;
   expectedVersion?: string;
@@ -56,8 +71,13 @@ export interface TransferOperationDto {
 }
 // El navegador envió a Telegram; el recibo es un candidato (nivel CLIENT) que el worker verifica con el proveedor.
 type UploadOutcome = { state: "RECEIPT"; partKey: string; attempt: number; level: "CLIENT"; verification: "PENDING_PROVIDER" };
-/** Ticket de envío directo (E70): identidad persistida por el servidor ANTES del efecto. */
-export interface SendTicket { operationId: string; partKey: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; filename: string | null; mime: string; size: number; declaredSha256: string | null; level: "CLIENT" }
+/**
+ * Ticket de envío directo (E70): identidad persistida por el servidor ANTES del efecto. Ola 2: el servidor ata la parte al bot del arriendo que
+ * nombra la petición (`botId`); `size` y `declaredSha256` son los de los bytes cifrados.
+ */
+export interface SendTicket { operationId: string; partKey: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; sessionId?: string; filename: string | null; mime: string; size: number; plainSize?: number; declaredSha256: string; level: "CLIENT" }
+/** Clave BGE1 de una parte al subirla: la CryptoKey no es exportable; `partIndex` es el de la parte dentro de su slot. */
+export interface PartCipher { key: CryptoKey; keyId: string; partIndex: number }
 export type UploadPartResult = { state: "RECEIPT"; attempt: number; operation: TransferOperationDto } | { state: "UNCERTAIN"; attempt: number; operation: TransferOperationDto | null };
 export type CommitResult = { status: "COMMITTED"; operation: TransferOperationDto } | { status: "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE"; operation: TransferOperationDto; error: CatalogApiError | null } | { status: "TIMEOUT"; operation: TransferOperationDto | null };
 
@@ -81,9 +101,52 @@ export interface CatalogTransferOptions {
 
 const INFLIGHT: ReadonlySet<string> = new Set(["PREPARED", "TRANSFERRING", "VERIFYING", "READY"]);
 const TRANSFER_DEFAULTS = Object.freeze({ timeoutMs: 20_000, maxSendAttempts: 5, pollIntervalMs: 1500, maxPollMs: 10 * 60_000 });
-/** Especificación de parte a partir de un archivo del navegador: tamaño y hash declarados por el cliente (nunca autorizan nada; C7.4). */
-export async function describePart(blob: Blob, spec: { partKey: string; slotKey: string; role: TransferRole; partIndex?: number; filename?: string | null; mime?: string | null }): Promise<TransferPartSpec> {
-  return { partKey: spec.partKey, slotKey: spec.slotKey, role: spec.role, partIndex: spec.partIndex ?? 0, size: blob.size, sha256: await sha256Digest(blob), filename: spec.filename ?? null, mime: spec.mime ?? (blob.type || null) };
+/** Clave nueva para un slot: una clave cifra un solo contenido (invariante del nonce de BGE1). */
+export function newSlotKey(slotKey: string): SlotKey {
+  const { keyId, raw } = generateFileKey();
+  return { slotKey, keyId, raw };
+}
+/** La clave en crudo en base64url sin relleno, como la recibe el Cloud. */
+export function encodeFileKey(raw: Uint8Array): string {
+  let text = "";
+  for (const byte of raw) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+/** Un contenido listo para subir cifrado: su clave (CryptoKey no exportable) y los tamaños y SHA-256 en claro y cifrado fijados con ella. */
+export interface SealedContent { keyId: string; key: CryptoKey; plainSize: number; plainSha256: string; cipherSize: number; cipherSha256: string }
+/**
+ * Cifra el contenido una vez, sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker), para declarar sus tamaños y SHA-256 antes de
+ * crear la operación. Parte 0 de su slot: hoy cada slot sube en una sola parte.
+ */
+export async function sealContent(blob: Blob, fileKey: { keyId: string; raw: Uint8Array }): Promise<SealedContent> {
+  const key = await importFileKey(fileKey.raw);
+  return { keyId: fileKey.keyId, key, ...(await prepareEncryptedPart(blob, key, fileKey.keyId, 0)) };
+}
+const bytesMismatch = (detail: Record<string, unknown>) => new CatalogApiError(409, "PART_BYTES_MISMATCH", "The selected file doesn't match the declared one; select the same file again.", detail);
+
+/** Ticket del MAIN (beginMain): el bot del arriendo y el tamaño cifrado del documento. */
+export interface MainSendTicket { randomId: string; caption: string; chatId: string; botId: string; filename: string; mime: string; size: number }
+/** Campos BGE1 que `beginMain` recibe además de packId, baseVersion y entries (§2.5). `key` es la clave en crudo en base64url. */
+export interface SealedMainFields { sessionId: string; plainSize: number; sizeBytes: number; sha256: string; keyId: string; key: string }
+/**
+ * MAIN de prefijos cifrado (§2.5, D9): el documento que construye este navegador (encodeMainPack) se cifra con una clave NUEVA en cada
+ * construcción y viaja por el bot del arriendo vigente. `fields` son los campos de beginMain (la clave en crudo ya está a cero: solo queda su
+ * base64url para esa petición); `sendRequest(ticket)` es el envío por Direct B y no sale nada si el ticket no declara el tamaño cifrado del documento.
+ */
+export async function sealMainPack(document: Blob, direct: Pick<DirectPort, "lease">): Promise<{ fields: SealedMainFields; sendRequest(ticket: MainSendTicket): DirectSendRequest }> {
+  const lease = direct.lease();
+  if (!lease) throw new DirectUnavailableError("SESSION");
+  const fileKey = generateFileKey();
+  let sealed: SealedContent; let key: string;
+  try { sealed = await sealContent(document, fileKey); key = encodeFileKey(fileKey.raw); } finally { fileKey.raw.fill(0); }
+  return {
+    fields: { sessionId: lease.sessionId, plainSize: sealed.plainSize, sizeBytes: sealed.cipherSize, sha256: sealed.cipherSha256, keyId: sealed.keyId, key },
+    sendRequest(ticket) {
+      if (Number(ticket.size) !== sealed.cipherSize) throw bytesMismatch({ declared: ticket.size, received: sealed.cipherSize });
+      return { blob: document, filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size: sealed.cipherSize,
+        cipher: { key: sealed.key, keyId: sealed.keyId, partIndex: 0, partPlainSize: sealed.plainSize, declaredSha256: sealed.cipherSha256 } };
+    },
+  };
 }
 
 const operationPath = (operationId: string, tail = "") => `/catalog/v1/operations/${encodeURIComponent(operationId)}${tail}`;
@@ -127,32 +190,41 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
   }
   /**
    * E70 — envío directo de una parte: ticket (identidad persistida y despacho ANTES del efecto) → envío del navegador a Telegram → recibo.
+   *  - El ticket nombra el arriendo Direct vigente: el servidor ata la parte a su bot y el Worker sube con ese bot (o falla sin efecto).
    *  - Fallo sin efecto (rechazo, flood, subida) → se informa y se pide otro ticket con la MISMA identidad (random_id), tras la espera.
+   *  - Los bytes cifrados no son los declarados (otro archivo) → se informa y no se envía nada (PART_BYTES_MISMATCH, sin reintento).
    *  - Incierto (respuesta perdida, error desconocido, Worker perdido) → se informa y NO se reenvía: reconcilia el servidor (C7.8).
    *  - PERMANENT/REVOKED → error visible. El recibo es un candidato; el commit exige la verificación del proveedor.
    */
-  async function uploadPartDirect(direct: DirectPort, { operationId, partKey, blob, signal, onProgress }: { operationId: string; partKey: string; blob: Blob; signal?: AbortSignal; onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
+  async function uploadPartDirect(direct: DirectPort, { operationId, partKey, blob, cipher, signal, onProgress }: { operationId: string; partKey: string; blob: Blob; cipher: PartCipher; signal?: AbortSignal; onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
     const base = operationPath(operationId, `/parts/${encodeURIComponent(partKey)}`);
     const uncertain = async (attempt: number): Promise<UploadPartResult> => ({ state: "UNCERTAIN", attempt, operation: await getOperation(operationId, signal).catch(() => null) });
     let lastError: CatalogApiError | null = null;
     for (let attempt = 1; attempt <= maxSendAttempts; attempt++) {
+      const lease = direct.lease();
+      if (!lease) throw new CatalogApiError(503, "DIRECT_UNAVAILABLE", DIRECT_UNAVAILABLE_MESSAGE, { reason: "SESSION_NOT_READY", partKey });
       let ticket: SendTicket;
-      try { ticket = (await request<SendTicket>("POST", `${base}/send-ticket`, { signal })).body; } catch (error) {
+      try { ticket = (await request<SendTicket>("POST", `${base}/send-ticket`, { body: { sessionId: lease.sessionId }, signal })).body; } catch (error) {
         if (error instanceof CatalogApiError && error.code === "PART_UNCERTAIN") return uncertain(attempt);
+        // El arriendo cambió entre la lectura y el ticket (renovación con relevo): sin ticket no hubo efecto; se repite con el vigente.
+        if (error instanceof CatalogApiError && error.code === "SESSION_LEASE_INVALID" && attempt < maxSendAttempts) { lastError = error; await sleep(1_000); continue; }
         throw error;
       }
       const report = async (outcome: DirectFailure["kind"], code: string, retryMs: number): Promise<boolean> => {
         try { await request("POST", `${base}/send-report`, { body: { attempt: ticket.attempt, outcome, code, retryAfterMs: retryMs || null } }); return true; } catch { return false; }
       };
-      if (Number(ticket.size) !== blob.size) {
+      const size = cipherSizeOf(blob.size);
+      if (Number(ticket.size) !== size) {
         await report("UPLOAD_FAILED", "BYTES_MISMATCH", 0);
-        throw new CatalogApiError(409, "PART_BYTES_MISMATCH", "The selected file doesn't match the declared size; select the same file again.", { declared: ticket.size, received: blob.size });
+        throw bytesMismatch({ declared: ticket.size, received: size });
       }
       let sent;
       try {
         if (signal?.aborted) throw abortError();
-        // E80: el avance son los bytes que el transporte Direct B confirma haber enviado (eventos del propio envío, sin estimaciones).
-        sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: blob.size } as DirectSendRequest /* Ola 2: W5 añade transportId y cipher */, { signal, onProgress: onProgress ? (uploaded) => onProgress(Math.max(0, Math.min(blob.size, uploaded))) : undefined });
+        // E80: el avance es la fracción que el transporte Direct B confirma haber enviado (sobre su propio total, el cifrado), llevada a la escala del archivo en claro.
+        sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size,
+          cipher: { ...cipher, partPlainSize: blob.size, declaredSha256: ticket.declaredSha256 } } satisfies DirectSendRequest,
+        { signal, onProgress: onProgress ? (uploaded, total) => onProgress(Math.max(0, Math.min(blob.size, Math.round((uploaded * blob.size) / (total > 0 ? total : size))))) : undefined });
       } catch (error) {
         // Sin efecto posible: sesión no disponible o cancelación ANTES del envío. Todo lo demás desconocido es incierto (fail-closed).
         const failure: DirectFailure = error instanceof DirectSendError ? error.failure
@@ -161,6 +233,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
         const reported = await report(failure.kind, failure.code, failure.retryAfterMs);
         if (!reported || failure.kind === "UNCERTAIN") return uncertain(ticket.attempt);
         if (signal?.aborted) throw error;
+        if (failure.code === "PART_BYTES_MISMATCH") throw bytesMismatch({ declared: ticket.declaredSha256, partKey });
         if (failure.kind === "PERMANENT") throw new CatalogApiError(403, "SEND_REJECTED_PERMANENT", "Galer Cloud rejected the upload permanently.", { rpc: failure.code, partKey });
         if (failure.kind === "REVOKED") throw new CatalogApiError(503, "CREDENTIAL_REVOKED", "The direct session was revoked; try again.", { rpc: failure.code, partKey });
         lastError = new CatalogApiError(503, failure.kind === "UPLOAD_FAILED" ? "UPLOAD_FAILED" : "SEND_REJECTED", `Upload rejected with no effect (${failure.code}).`, { retry_after_ms: failure.retryAfterMs, same_identity: true, rpc: failure.code });
@@ -187,11 +260,11 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
    * Sube una parte (MASTER, WAV, portada o PROJECT): SIEMPRE navegador → Telegram por Direct B; el Cloud nunca recibe bytes (E77).
    * La disponibilidad se decide UNA vez y antes de cualquier efecto: sin sesión directa en un plazo razonable → error claro y nada enviado.
    */
-  async function uploadPart({ operationId, partKey, blob, signal, onProgress }: { operationId: string; partKey: string; blob: Blob; signal?: AbortSignal; /** E80: bytes de ESTA parte ya enviados por Direct B. */ onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
+  async function uploadPart({ operationId, partKey, blob, cipher, signal, onProgress }: { operationId: string; partKey: string; /** En claro: el Worker lo cifra al subir. */ blob: Blob; cipher: PartCipher; signal?: AbortSignal; /** E80: bytes de ESTA parte ya enviados por Direct B. */ onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
     const direct = options.direct ?? null;
     const available = direct ? await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.sendMs }).catch((error) => { if (signal?.aborted) throw error; return false; }) : false;
     if (!direct || !available) throw new CatalogApiError(503, "DIRECT_UNAVAILABLE", DIRECT_UNAVAILABLE_MESSAGE, { reason: direct ? "SESSION_NOT_READY" : "NO_DIRECT", partKey });
-    return uploadPartDirect(direct, { operationId, partKey, blob, signal, onProgress });
+    return uploadPartDirect(direct, { operationId, partKey, blob, cipher, signal, onProgress });
   }
 
   /** Commit idempotente: 200 → COMMITTED; 202 → observar hasta un estado terminal o agotar el tiempo (sin reenviar nada). */

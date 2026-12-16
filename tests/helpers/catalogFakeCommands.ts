@@ -4,7 +4,10 @@
 // por `directPort` → recibo → commit 202/200; E77: el Cloud fake no recibe ni sirve bytes de archivos)
 // y detalle SQL. Cuenta llamadas por ruta y expone espías legacy (get_index/replace_index) que deben quedar en 0.
 import { DirectSendError } from "../../src/features/library/catalog/catalogDirectCore";
-import { DirectUnavailableError, type DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
+import { DirectUnavailableError, type DirectLease, type DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
+import { CipherStreamDecryptor, cipherSizeOf, encryptPart, importFileKey } from "../../src/features/library/catalog/catalogFileCipher";
+import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
+import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
 export interface FakeBeat { id: string; version: number; name: string; bpm: string; key: string; tags: string[]; rating: number; color: string | null; color2: string | null; state: "ACTIVE" | "TRASH" | "PURGED"; rank: number }
 export interface FakeCommandsOptions { beats?: FakeBeat[]; /** E77: tope de bytes de PROJECT del plan (ticket → 413). */ projectMaxBytes?: number | null; setReadyAfterPolls?: number; bulkBatch?: number; conflictAtBatch?: number | null; quotaMax?: number | null; transferVerifyAfterPolls?: number; rng?: () => number; mediaBytes?: (beatId: string) => Uint8Array; grantTtlMs?: number }
 type Json = Record<string, unknown>;
@@ -30,8 +33,11 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
   const rounds = new Map<string, { roundId: string; setId: string; baseRevision: string; status: string; remaining: number; sequence: number; mapping: Map<number, number>; inverse: Map<number, number>; consumed: Set<string>; commands: Map<string, Json> }>();
   const mediaBytesOf = options.mediaBytes ?? ((beatId: string) => { const n = 1000 + (beatId.length * 37) % 500; const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + beatId.charCodeAt(beatId.length - 1)) & 0xff; return b; });
   // «Telegram» del fake: mensajes de medios existentes (messageId → beat/parte) y documentos enviados por el navegador en esta prueba.
-  const mediaMessages = new Map<number, { beatId: string; partIndex: number }>(); const directSent: Array<{ messageId: number; caption: string; size: number; filename: string }> = [];
-  const directState = { ready: true, faults: [] as Array<"rejected" | "uncertain" | "unavailable">, readFails: 0 };
+  // Ola 2: lo enviado son bytes cifrados (`sealed`); `size` es el tamaño en claro del archivo elegido.
+  const mediaMessages = new Map<number, { beatId: string; partIndex: number }>(); const directSent: Array<{ messageId: number; caption: string; size: number; filename: string; sealed: Uint8Array; keyId: string; transportId: string }> = [];
+  const directState = { ready: true, faults: [] as Array<"rejected" | "uncertain" | "unavailable">, readFails: 0, lease: { sessionId: "ds-fake-1", transportId: "Bot20" } as DirectLease | null };
+  // Ola 2 (§2.3): claves en crudo recibidas por operación (el servidor real las envuelve) y keyIds ya usados; sesiones nombradas por cada ticket.
+  const transferKeys = new Map<string, Array<{ slotKey: string; keyId: string; key: string; plainSha256: string }>>(); const keyIdsTaken = new Set<string>(); const ticketSessions: unknown[] = [];
   const purges = new Map<string, { purgeId: string; ids: string[]; polls: number; scope: string }>();
   const mediaStats = { accesses: 0, streams: 0, bytes: 0 };
   const roundSwap = (r: NonNullable<ReturnType<typeof rounds.get>>, position: number) => {
@@ -134,12 +140,21 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     if (path === "/catalog/v1/operations" && method === "POST") {
       if (["IMPORT", "REPLACE"].includes(String(j.kind))) {
         // Como el servidor real: la misma clave devuelve la operación tal como está AHORA (para reanudar), y con otro contenido es un conflicto.
-        const idk = `transfer:${key}`; const sameAs = JSON.stringify(j);
+        // Como el servidor real (§2.3): una clave por slot, tamaño cifrado = cipherSizeOf(plainSize), SHA cifrado obligatorio; la clave en crudo no
+        // entra en la comparación de idempotencia y un keyId no se repite entre operaciones.
+        const parts = (j.parts as Json[]) ?? []; const keys = (j.keys as Array<{ slotKey: string; keyId: string; key: string; plainSha256: string }>) ?? [];
+        if (keys.length !== new Set(parts.map((p) => p.slotKey)).size || parts.some((p) => !keys.some((k) => k.slotKey === p.slotKey))) return err(400, "INPUT_INVALID", "keys", { reason: "KEYS" });
+        if (keys.some((k) => !/^[A-Za-z0-9_-]{43}$/.test(String(k.key)))) return err(400, "INPUT_INVALID", "key bytes", { reason: "KEY_BYTES" });
+        if (parts.some((p) => p.size !== cipherSizeOf(Number(p.plainSize)))) return err(400, "INPUT_INVALID", "cipher size", { reason: "CIPHER_SIZE" });
+        if (parts.some((p) => !/^[0-9a-f]{64}$/.test(String(p.sha256)))) return err(400, "INPUT_INVALID", "sha", { reason: "PART_SHA256" });
+        const idk = `transfer:${key}`; const sameAs = JSON.stringify({ ...j, keys: keys.map(({ slotKey, keyId, plainSha256 }) => ({ slotKey, keyId, plainSha256 })) });
         if (key && idem.has(idk)) { const before = idem.get(idk)!; if (before.request !== sameAs) return err(409, "IDEMPOTENCY_MISMATCH", "mismatch", { operation_id: before.operationId }); return ok(transferDto(transfers.get(String(before.operationId))!, { replay: true, created: false })); }
         // T5: el beat de un invitado entra hasta un beat por encima del límite.
         if (options.quotaMax != null && [...beats.values()].length + transfers.size >= options.quotaMax + (j.guest === true ? 1 : 0)) return err(409, "QUOTA_EXCEEDED", "quota", { used: beats.size, max: options.quotaMax });
         if (j.kind === "REPLACE") { const b = beats.get(String(j.beatId)); if (!b) return err(404, "NOT_FOUND", "beat"); if (String(b.version) !== String(j.expectedVersion)) return err(409, "VERSION_CONFLICT", "version", { current_version: String(b.version), expected_version: String(j.expectedVersion) }); }
+        if (keys.some((k) => keyIdsTaken.has(k.keyId))) return err(409, "KEY_ID_TAKEN", "the key id is already in use");
         const operationId = `top-${nextId++}`; const beatId = j.kind === "IMPORT" ? `b-${nextId++}` : String(j.beatId);
+        for (const k of keys) keyIdsTaken.add(k.keyId); transferKeys.set(operationId, keys);
         const t = { operationId, kind: String(j.kind), status: "PREPARED", beatId, polls: 0, intent: j, parts: ((j.parts as Json[]) ?? []).map((p) => ({ ...p, dispatchState: "PENDING", attempts: 0 })), reservation: j.kind === "IMPORT" ? { state: "HELD", expiresAt: "t+15m" } : null };
         transfers.set(operationId, t); const r = transferDto(t, { created: true }); if (key) idem.set(idk, { operationId, request: sameAs }); return ok(r, 201);
       }
@@ -179,6 +194,7 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
       const t = transfers.get(m[1]); if (!t) return err(404, "NOT_FOUND", "op"); const p = t.parts.find((x) => x.partKey === decodeURIComponent(m![2])); if (!p) return err(404, "NOT_FOUND", "part");
       if (p.role === "PROJECT" && options.projectMaxBytes != null && Number(p.size) > options.projectMaxBytes) return err(413, "PROJECT_TOO_LARGE", "PROJECT exceeds the plan byte limit", { declared: String(p.size), max_bytes: options.projectMaxBytes });
       if (p.dispatchState !== "PENDING" && p.dispatchState !== "DISPATCHED") return err(409, "PART_STATE_CONFLICT", "state");
+      ticketSessions.push(j.sessionId); if (typeof j.sessionId !== "string" || !j.sessionId) return err(409, "SESSION_LEASE_INVALID", "no lease");
       p.dispatchState = "DISPATCHED"; p.ticketAttempt = ((p.ticketAttempt as number | undefined) ?? 0) + 1; p.tickets = [...((p.tickets as string[] | undefined) ?? []), "REDEEMED"];
       return ok({ operationId: t.operationId, partKey: p.partKey, attempt: p.ticketAttempt, randomId: `-${t.operationId.length}${String(p.partKey).length}`, caption: `catalog:v1 op=${t.operationId} part=${p.partKey}`, chatId: "-1001", botId: "Bot20", filename: p.filename ?? String(p.partKey), mime: p.mime ?? "application/octet-stream", size: Number(p.size), declaredSha256: p.sha256 ?? null, level: "CLIENT" }, 201);
     }
@@ -280,9 +296,17 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     // T14
     round: (id: string) => rounds.get(id), mediaStats, mediaBytes: mediaBytesOf,
     /** E77 — Doble del puerto Direct B: lee los medios del «Telegram» del fake y recibe los envíos del navegador. Fallos programables. */
-    directState, directSent,
+    directState, directSent, transferKeys, ticketSessions,
+    /** Los bytes en claro de un envío, descifrados con la clave que recibió el «Cloud» para ese keyId (falla si no la tiene o no cuadra). */
+    async openSent(message: { sealed: Uint8Array; keyId: string; size: number }): Promise<Uint8Array> {
+      const k = [...transferKeys.values()].flat().find((x) => x.keyId === message.keyId); if (!k) throw new Error("the Cloud never received this key");
+      const decryptor = new CipherStreamDecryptor(await importFileKey(new Uint8Array(Buffer.from(k.key, "base64url"))), k.keyId, 0, message.size);
+      const out = await decryptor.push(message.sealed); decryptor.finish();
+      return new Uint8Array(Buffer.concat(out));
+    },
     directPort: {
       ready: async () => directState.ready,
+      lease: () => directState.lease,
       close: async () => {},
       async read(ref, o = {}) {
         if (directState.readFails > 0) { directState.readFails--; throw new Error("direct read failed"); }
@@ -296,11 +320,16 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
         const fault = directState.faults.shift();
         if (fault === "unavailable") throw new DirectUnavailableError("SESSION");
         if (fault === "rejected") throw new DirectSendError({ kind: "REJECTED", code: "FLOOD_WAIT_1", retryAfterMs: 1 });
-        // E80: como el transporte real, informa los bytes enviados por tramos (cuartos del archivo) antes del recibo.
-        for (let k = 1; k <= 4; k++) opts?.onProgress?.(Math.floor((input.blob.size * k) / 4), input.blob.size);
-        const messageId = 9000 + directSent.length; directSent.push({ messageId, caption: input.caption, size: input.blob.size, filename: input.filename });
+        // Como el Worker (W2): sube con el bot del arriendo, cifra con la clave del ticket y no envía si lo cifrado no es lo declarado.
+        if (input.transportId !== directState.lease?.transportId) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_BOT_MISMATCH", retryAfterMs: 0 });
+        const plain = new Uint8Array(await readBlobAsArrayBuffer(input.blob));
+        const sealed = await encryptPart(input.cipher.key, input.cipher.keyId, input.cipher.partIndex, plain, input.cipher.partPlainSize, 0);
+        if (sealed.byteLength !== input.size || new Sha256().update(sealed).digestHex() !== input.cipher.declaredSha256) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 });
+        // E80: como el transporte real, informa los bytes (cifrados) enviados por tramos (cuartos del archivo) antes del recibo.
+        for (let k = 1; k <= 4; k++) opts?.onProgress?.(Math.floor((input.size * k) / 4), input.size);
+        const messageId = 9000 + directSent.length; directSent.push({ messageId, caption: input.caption, size: input.blob.size, filename: input.filename, sealed, keyId: input.cipher.keyId, transportId: input.transportId });
         if (fault === "uncertain") throw new DirectSendError({ kind: "UNCERTAIN", code: "TIMEOUT", retryAfterMs: 60_000 });
-        return { messageId, documentId: "d", size: input.blob.size, senderId: "20", chatId: input.chatId };
+        return { messageId, documentId: "d", size: input.size, senderId: "20", chatId: input.chatId };
       },
     } as DirectPort,
   };

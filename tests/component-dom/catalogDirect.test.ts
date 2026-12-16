@@ -81,7 +81,7 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
 
 // ---------- transferencia con ticket / informe / recibo ----------
 type Call = { url: string; method: string; body: unknown };
-const TICKET = (attempt: number, over: Record<string, unknown> = {}) => ({ operationId: "top-1", partKey: "m0", attempt, randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", botId: "Bot20", filename: "a.mp3", mime: "audio/mpeg", size: 3, declaredSha256: null, level: "CLIENT", ...over });
+const TICKET = (attempt: number, over: Record<string, unknown> = {}) => ({ operationId: "top-1", partKey: "m0", attempt, randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", botId: "Bot20", sessionId: "ds-1", filename: "a.mp3", mime: "audio/mpeg", size: 19, plainSize: 3, declaredSha256: "d".repeat(64), level: "CLIENT", ...over });
 const OP = (status = "VERIFYING") => ({ operationId: "top-1", kind: "IMPORT", status, beatId: "b-1", parts: [], progress: { total: 1, verified: 0, receipts: 1 }, reservation: null, result: null, lastError: null });
 
 function server(handler: (c: Call, n: number) => { status: number; body?: unknown } | Error) {
@@ -101,32 +101,37 @@ function fakePort(over: Partial<DirectPort> & { sent?: DirectSendRequest[] } = {
     ready: over.ready ?? (async () => true),
     send: over.send ?? (async (i) => { sent.push(i); return { messageId: 5001, documentId: "88", size: i.size, senderId: "20", chatId: i.chatId }; }),
     read: over.read ?? (async () => { throw new DirectUnavailableError("SESSION"); }),
-    lease: over.lease ?? (() => null),
+    lease: over.lease ?? (() => ({ sessionId: "ds-1", transportId: "Bot20" })),
     close: async () => {},
   };
 }
 const waits: number[] = [];
 const mk = (fetchImpl: typeof fetch, direct: DirectPort | null) => createCatalogTransfer({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }), sleep: async (ms) => { waits.push(ms); }, direct });
 const blob = () => new Blob([new TextEncoder().encode("abc")], { type: "audio/mpeg" });
+// Clave de la parte (BGE1): el puerto la recibe en cada envío; aquí el puerto es un doble y no cifra.
+let partCipher: { key: CryptoKey; keyId: string; partIndex: number };
+beforeAll(async () => { const sealed = await sealedPart(new TextEncoder().encode("abc")); partCipher = { key: sealed.cipher.key, keyId: sealed.cipher.keyId, partIndex: 0 }; });
 const paths = (calls: Call[]) => calls.map((c) => `${c.method} ${c.url.replace("/catalog/v1/operations/top-1/parts/m0", "")}`);
 
 describe("catalogTransfer Direct B", () => {
   it("camino feliz: ticket → envío con la identidad del servidor → recibo; ni capacidad ni bytes por el gateway", async () => {
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/direct-receipt") ? { status: 200, body: { ...OP(), upload: { state: "RECEIPT", level: "CLIENT" } } } : { status: 404 }));
     const port = fakePort(); const t = mk(s.fetchImpl, port);
-    const r = await t.uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() });
+    const r = await t.uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher });
     expect(r.state).toBe("RECEIPT");
     expect(paths(s.calls)).toEqual(["POST /send-ticket", "PUT /direct-receipt"]);
+    // El ticket nombra el arriendo; el envío va con el bot del ticket, el tamaño cifrado y la clave con el SHA cifrado que fijó el servidor.
+    expect(s.calls[0].body).toEqual({ sessionId: "ds-1" });
     expect(port.sent).toHaveLength(1);
-    expect(port.sent[0]).toMatchObject({ randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", size: 3, filename: "a.mp3" });
-    expect(s.calls[1].body).toEqual({ attempt: 1, receipt: { messageId: 5001, documentId: "88", size: 3, senderId: "20", chatId: "-1001" } });
+    expect(port.sent[0]).toMatchObject({ randomId: "-777", caption: "catalog:v1 op=top-1 part=m0", chatId: "-1001", transportId: "Bot20", size: 19, filename: "a.mp3", cipher: { key: partCipher.key, keyId: partCipher.keyId, partIndex: 0, partPlainSize: 3, declaredSha256: "d".repeat(64) } });
+    expect(s.calls[1].body).toEqual({ attempt: 1, receipt: { messageId: 5001, documentId: "88", size: 19, senderId: "20", chatId: "-1001" } });
   });
 
   it("rechazo sin efecto (flood): informa, espera y pide OTRO ticket con la MISMA identidad; un único envío efectivo", async () => {
     waits.length = 0; let tickets = 0; let sends = 0;
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++tickets) } : c.url.endsWith("/send-report") ? { status: 200, body: { state: "REJECTED", retry: "SAME_IDENTITY" } } : c.url.endsWith("/direct-receipt") ? { status: 200, body: OP() } : { status: 404 }));
     const port = fakePort({ send: async (i) => { if (++sends === 1) throw new DirectSendError({ kind: "REJECTED", code: "FLOOD_WAIT_3", retryAfterMs: 3000 }); return { messageId: 5002, documentId: null, size: i.size, senderId: "20", chatId: i.chatId }; } });
-    const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() });
+    const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher });
     expect(r.state).toBe("RECEIPT"); expect(waits).toEqual([3000]);
     expect(paths(s.calls)).toEqual(["POST /send-ticket", "POST /send-report", "POST /send-ticket", "PUT /direct-receipt"]);
     expect(s.calls[1].body).toMatchObject({ attempt: 1, outcome: "REJECTED", code: "FLOOD_WAIT_3", retryAfterMs: 3000 });
@@ -138,7 +143,7 @@ describe("catalogTransfer Direct B", () => {
       let sends = 0;
       const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/send-report") ? { status: 200, body: { state: "UNCERTAIN", reconcile: true, resend: "BLOCKED" } } : c.url.endsWith("/operations/top-1") ? { status: 200, body: OP("RECONCILE") } : { status: 404 }));
       const port = fakePort({ send: async () => { sends++; throw failure; } });
-      const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() });
+      const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher });
       expect(r.state).toBe("UNCERTAIN"); expect(sends).toBe(1);
       expect(s.calls.filter((c) => c.url.endsWith("/send-ticket"))).toHaveLength(1);
       expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UNCERTAIN" });
@@ -148,7 +153,7 @@ describe("catalogTransfer Direct B", () => {
   it("si el informe no llega al servidor, el resultado se trata como incierto (nunca reintenta)", async () => {
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/send-report") ? new Error("offline") : { status: 200, body: OP("RECONCILE") }));
     const port = fakePort({ send: async () => { throw new DirectSendError({ kind: "REJECTED", code: "FLOOD_WAIT_9", retryAfterMs: 9000 }); } });
-    const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() });
+    const r = await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher });
     expect(r.state).toBe("UNCERTAIN"); expect(s.calls.filter((c) => c.url.endsWith("/send-ticket"))).toHaveLength(1);
   });
 
@@ -156,27 +161,27 @@ describe("catalogTransfer Direct B", () => {
     for (const [kind, code, status] of [["PERMANENT", "SEND_REJECTED_PERMANENT", 403], ["REVOKED", "CREDENTIAL_REVOKED", 503]] as const) {
       const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : { status: 200, body: { state: kind } }));
       const port = fakePort({ send: async () => { throw new DirectSendError({ kind, code: "X", retryAfterMs: 0 }); } });
-      await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).rejects.toMatchObject({ code, status });
+      await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ code, status });
     }
     waits.length = 0; let n = 0;
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++n) } : c.url.endsWith("/send-report") ? { status: 200, body: { state: "UPLOAD_FAILED", retry: "SAME_IDENTITY" } } : { status: 200, body: OP() }));
     let sends = 0; const port = fakePort({ send: async (i) => { if (++sends === 1) throw new DirectUnavailableError("SESSION"); return { messageId: 9, documentId: null, size: i.size, senderId: "20", chatId: i.chatId }; } });
-    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).state).toBe("RECEIPT");
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT");
     expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "DIRECT_UNAVAILABLE" });
   });
 
   it("PART_UNCERTAIN al pedir el ticket → incierto sin enviar; tamaño distinto → informa sin efecto y pide reseleccionar; sesión no lista o sin puerto → DIRECT_UNAVAILABLE sin tocar el Cloud", async () => {
     let s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 409, body: { code: "PART_UNCERTAIN", error: "uncertain" } } : { status: 200, body: OP("RECONCILE") }));
     let port = fakePort();
-    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).state).toBe("UNCERTAIN"); expect(port.sent).toHaveLength(0);
-    s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1, { size: 99 }) } : { status: 200, body: {} }));
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("UNCERTAIN"); expect(port.sent).toHaveLength(0);
+    s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1, { size: 3 }) } : { status: 200, body: {} }));
     port = fakePort();
-    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).rejects.toMatchObject({ code: "PART_BYTES_MISMATCH" });
+    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ code: "PART_BYTES_MISMATCH" });
     expect(port.sent).toHaveLength(0); expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "BYTES_MISMATCH" });
     // E77: sin sesión directa (o sin puerto) la subida falla ANTES de cualquier efecto y nunca se usa el Cloud para los bytes
     for (const direct of [fakePort({ ready: async () => false }), null]) {
       s = server(() => ({ status: 500, body: {} }));
-      await expect(mk(s.fetchImpl, direct).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
+      await expect(mk(s.fetchImpl, direct).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
       expect(s.calls).toHaveLength(0);
     }
   });
@@ -185,13 +190,52 @@ describe("catalogTransfer Direct B", () => {
     waits.length = 0; let receipts = 0;
     let s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/direct-receipt") ? (++receipts < 3 ? new Error("offline") : { status: 200, body: OP() }) : { status: 404 }));
     let port = fakePort();
-    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).state).toBe("RECEIPT"); expect(receipts).toBe(3); expect(port.sent).toHaveLength(1);
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT"); expect(receipts).toBe(3); expect(port.sent).toHaveLength(1);
     s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/direct-receipt") ? new Error("offline") : { status: 200, body: OP("RECONCILE") }));
     port = fakePort();
-    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).state).toBe("UNCERTAIN"); expect(port.sent).toHaveLength(1);
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("UNCERTAIN"); expect(port.sent).toHaveLength(1);
     s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : c.url.endsWith("/direct-receipt") ? { status: 409, body: { code: "RECEIPT_CONFLICT", error: "x" } } : { status: 404 }));
     port = fakePort();
-    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).rejects.toBeInstanceOf(CatalogApiError); expect(port.sent).toHaveLength(1);
+    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toBeInstanceOf(CatalogApiError); expect(port.sent).toHaveLength(1);
+  });
+});
+
+describe("catalogTransfer Direct B: arriendo y bytes cifrados (Ola 2)", () => {
+  it("cada ticket nombra el arriendo vigente: tras un rechazo y un relevo de bot, el siguiente ticket lleva la sesión nueva y el envío su bot", async () => {
+    let lease = { sessionId: "ds-1", transportId: "Bot20" }; let tickets = 0; let sends = 0;
+    const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++tickets, { botId: (c.body as { sessionId: string }).sessionId === "ds-2" ? "Bot31" : "Bot20" }) } : c.url.endsWith("/send-report") ? { status: 200, body: { state: "UPLOAD_FAILED" } } : { status: 200, body: OP() }));
+    const port = fakePort({ lease: () => lease, send: async (i) => { if (++sends === 1) { lease = { sessionId: "ds-2", transportId: "Bot31" }; throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_CHANGED", retryAfterMs: 1 }); } port.sent.push(i); return { messageId: 7, documentId: null, size: i.size, senderId: "31", chatId: i.chatId }; } });
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT");
+    expect(s.calls.filter((c) => c.url.endsWith("/send-ticket")).map((c) => c.body)).toEqual([{ sessionId: "ds-1" }, { sessionId: "ds-2" }]);
+    expect(port.sent.map((i) => i.transportId)).toEqual(["Bot31"]);
+  });
+
+  it("arriendo sustituido entre la lectura y el ticket (SESSION_LEASE_INVALID): sin ticket no hubo efecto y se repite con el vigente; sin arriendo, nada", async () => {
+    let tickets = 0;
+    const s = server((c) => (c.url.endsWith("/send-ticket") ? (++tickets === 1 ? { status: 409, body: { code: "SESSION_LEASE_INVALID", error: "lease" } } : { status: 201, body: TICKET(1) }) : { status: 200, body: OP() }));
+    const port = fakePort();
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT");
+    expect([tickets, port.sent.length]).toEqual([2, 1]);
+    const none = server(() => ({ status: 500, body: {} }));
+    await expect(mk(none.fetchImpl, fakePort({ lease: () => null })).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
+    expect(none.calls).toHaveLength(0);
+  });
+
+  it("PART_BYTES_MISMATCH del Worker (lo cifrado no es lo declarado): se informa sin efecto, no se envía y no se reintenta", async () => {
+    let tickets = 0;
+    const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++tickets) } : { status: 200, body: { state: "UPLOAD_FAILED" } }));
+    const port = fakePort({ send: async () => { throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 }); } });
+    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 409, code: "PART_BYTES_MISMATCH" });
+    expect(tickets).toBe(1); expect(port.sent).toHaveLength(0);
+    expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" });
+  });
+
+  it("el núcleo real del Worker: otro archivo con la misma clave y el SHA declarado no se sube ni se envía (no reutiliza nonces con otros datos)", async () => {
+    const declared = await sealedPart(new TextEncoder().encode("abc"));
+    const calls: string[] = [];
+    const deps = { client: { uploadFile: async () => { calls.push("upload"); return {}; }, sendMedia: async () => { calls.push("send"); return { id: 1 }; } }, makeMedia: (u: unknown) => u, toLong: (d: string) => d, chatId: -1 };
+    await expect(runDirectSend(deps as never, { file: new Blob(["abd"]), filename: "a.mp3", mime: "audio/mpeg", caption: "catalog:v1 op=top-1 part=m0", randomId: "-1", size: declared.cipherSize, cipher: { ...declared.cipher, declaredSha256: declared.sha256 } })).rejects.toMatchObject({ failure: { kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH" } });
+    expect(calls).toEqual([]);
   });
 });
 
@@ -419,10 +463,10 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
     const gate = deferred<boolean>(); const seen: Array<number | undefined> = [];
     const port = fakePort({ ready: async (_s, o) => { seen.push(o?.maxWaitMs); return o?.maxWaitMs == null ? gate.promise : Promise.race([gate.promise, tick(20).then(() => false)]); } });
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(1) } : { status: 200, body: OP() }));
-    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
+    await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
     expect(seen).toEqual([DIRECT_WAIT.sendMs]); expect(s.calls).toHaveLength(0); expect(port.sent).toHaveLength(0);
     gate.resolve(true); await tick(5);
-    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob() })).state).toBe("RECEIPT");
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT");
     expect(paths(s.calls)).toEqual(["POST /send-ticket", "PUT /direct-receipt"]); expect(port.sent).toHaveLength(1);
   });
 

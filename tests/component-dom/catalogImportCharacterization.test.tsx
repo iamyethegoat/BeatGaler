@@ -20,6 +20,7 @@ vi.mock("../../src/platform", async (importOriginal) => {
   return { ...actual, platform: { ...actual.platform, importer: { ...actual.platform.importer, ...fakeImporter.port } } };
 });
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
+import { cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
 import { platform } from "../../src/platform";
 import { mountEditHarness, mp3, wav, type EditHarness } from "../helpers/catalogEditHarness";
 import { fakeImporter, reviewBeat } from "../helpers/catalogImportHarness";
@@ -66,7 +67,7 @@ describe("I1 · añadir un beat (solo audio) con éxito", () => {
     expect(await save({ ...b, bpm: "140", key: "cm", tags: ["trap"], rating: 4 })).toBeNull(); await settle();
     const creates = opCreates(m); expect(creates).toHaveLength(1);
     expect(creates[0].body).toMatchObject({ kind: "IMPORT", metadata: { name: "Mi beat", bpm: "140", key: "cm", tags: ["trap"], rating: 4 } });
-    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", size: 2048 }]);
+    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", plainSize: 2048, size: cipherSizeOf(2048) }]); // Ola 2: `size` es el tamaño cifrado (BGE1)
     expect(creates[0].body.parts[0].sha256).toMatch(/^[0-9a-f]{64}$/); expect(creates[0].headers["Idempotency-Key"]).toMatch(/\S{8,}/);
     expect(creates[0].headers["X-Catalog-Era"]).toBe("era-fake"); expect(creates[0].headers["X-Catalog-Epoch"]).toBe("1");
     expect(sig(h.writes(m))).toEqual(["POST /catalog/v1/operations", "POST /catalog/v1/operations/top-N/parts/MASTER:0/send-ticket", "PUT /catalog/v1/operations/top-N/parts/MASTER:0/direct-receipt", "POST /catalog/v1/operations/top-N/commit", "POST /catalog/v1/operations/top-N/commit"]);
@@ -96,7 +97,7 @@ describe("I2 · con portada, PROJECT y WAV", () => {
     await save({ ...b, image_base64: dataUrl }); await settle();
     const creates = opCreates(m); expect(creates).toHaveLength(1);
     expect(creates[0].body.parts.map((p: { role: string; partKey: string }) => `${p.role}/${p.partKey}`)).toEqual(["MASTER/MASTER:0", "ARTWORK/ARTWORK:0", "PROJECT/PROJECT:0"]);
-    expect(creates[0].body.parts.find((p: { role: string }) => p.role === "PROJECT")).toMatchObject({ filename: "proj.zip", mime: "application/zip", size: 900 });
+    expect(creates[0].body.parts.find((p: { role: string }) => p.role === "PROJECT")).toMatchObject({ filename: "proj.zip", mime: "application/zip", plainSize: 900, size: cipherSizeOf(900) });
     expect(direct().map((d) => d.caption)).toEqual(["catalog:v1 op=top-N part=MASTER:0", "catalog:v1 op=top-N part=ARTWORK:0", "catalog:v1 op=top-N part=PROJECT:0"]);
     expect(new Set(tickets(m).map((t) => t.path.split("/")[4])).size).toBe(1); // todas las partes bajo la misma operación
     expect(sc().notice?.text ?? null).toBe("\"Con extras\" imported."); expect(fakeImporter.released).toEqual([b.id]);
@@ -353,9 +354,12 @@ describe("I7 · la tarjeta de subida aparece y desaparece en la secuencia actual
     return { tl, b };
   }
   it("éxito: revisión abierta → (se cierra y aparece la tarjeta con aviso «Subiendo»; overlay ocupado) → sube al 100 % → aviso «importado» con la tarjeta aún → la tarjeta se retira", async () => {
-    h = await mountEditHarness(); const { tl, b } = await timeline();
+    // Ola 2: cifrar antes de enviar usa WebCrypto real (fuera de los temporizadores falsos), así que el 0 % puede verse o no según la máquina;
+    // se retiene el envío un paso para que la secuencia sea siempre la misma.
+    h = await mountEditHarness(); const { tl, b } = await timeline(() => gateSend());
     expect(tl).toEqual([
       "revisión=Tarjeta subiendo=- tarjetas=- aviso=-",
+      "revisión=- subiendo=Tarjeta tarjetas=Tarjeta aviso=Uploading \"Tarjeta\"… 0%",
       "revisión=- subiendo=Tarjeta tarjetas=Tarjeta aviso=Uploading \"Tarjeta\"… 100%",
       "revisión=- subiendo=- tarjetas=Tarjeta aviso=\"Tarjeta\" imported.",
       "revisión=- subiendo=- tarjetas=- aviso=\"Tarjeta\" imported.",
