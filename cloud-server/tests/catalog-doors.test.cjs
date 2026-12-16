@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { decideAccess, DOOR_KINDS, REASONS, DoorInputError } = require('../catalog/doors');
 
 const KINDS = ['PROFILE', 'LINK', 'PACK', 'INBOX', 'COWORK', 'PURCHASE'];
-const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE']); // the only doors whose download does not need the beat's flag
+const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE', 'PACK', 'LINK']); // the doors whose download does not need the beat's flag (PACK, LINK: D1/D3)
 const RESTRICTED_ONLY = new Set(['PURCHASE', 'COWORK', 'INBOX']); // given to listed people only
 const NEEDS_TOKEN = new Set(['PACK', 'LINK']); // shared by link: closed unless the viewer came with the link's token
 const PROFILE_SCOPED = new Set(['PROFILE']); // covers the owner's profile-visible beats; every other kind covers its own items
@@ -96,12 +96,13 @@ test('a trashed, purging or purged beat is never reachable, not through any door
   }
 });
 
-test('Cowork and purchase download without the beat flag; every other kind needs it; none downloads without door rights', () => {
+test('Cowork, purchase, pack and link download without the beat flag; inbox and profile need it; none downloads without door rights', () => {
   const ROWS = [ // kind, door rights, beat downloadable → download
     ['COWORK', 'LISTEN_DOWNLOAD', false, true], ['PURCHASE', 'LISTEN_DOWNLOAD', false, true],
-    ['INBOX', 'LISTEN_DOWNLOAD', false, false], ['PACK', 'LISTEN_DOWNLOAD', false, false],
-    ['LINK', 'LISTEN_DOWNLOAD', false, false], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
-    ['PACK', 'LISTEN_DOWNLOAD', true, true], ['COWORK', 'LISTEN', true, false], ['PURCHASE', 'LISTEN', false, false],
+    ['INBOX', 'LISTEN_DOWNLOAD', false, false], ['PACK', 'LISTEN_DOWNLOAD', false, true],
+    ['LINK', 'LISTEN_DOWNLOAD', false, true], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
+    ['INBOX', 'LISTEN_DOWNLOAD', true, true], ['COWORK', 'LISTEN', true, false], ['PURCHASE', 'LISTEN', false, false],
+    ['PACK', 'LISTEN', true, false], ['LINK', 'LISTEN', true, false],
   ];
   for (const [kind, rights, downloadable, expected] of ROWS) {
     const r = decide({ viewerId: 'u-member', beat: beat({ downloadable, profileVisible: true }), purpose: 'DOWNLOAD',
@@ -231,7 +232,7 @@ test('invalid facts throw DoorInputError (never a verdict), even when the beat i
   assert.throws(() => decide({ viewerId: OWNER, doors: [door({ rights: 'ALL' })] }), isDoorError('doors[0].rights'));
 });
 
-test('the migrations seed access_door_kinds with exactly the rows of DOOR_KINDS', () => {
+test('the migrations seed (and later update) access_door_kinds with exactly the rows of DOOR_KINDS', () => {
   const { listMigrations } = require('../postgres-migrations');
   const literal = (v) => (v === 'true' ? true : v === 'false' ? false : /^'.*'$/.test(v) ? v.slice(1, -1) : Number(v));
   const camel = (column) => column.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
@@ -243,6 +244,12 @@ test('the migrations seed access_door_kinds with exactly the rows of DOOR_KINDS'
         const { kind, introduced_in: _introducedIn, ...row } = Object.fromEntries(tuple.split(',').map((v, i) => [columns[i], literal(v.trim())]));
         assert.ok(!Object.hasOwn(seeded, kind), `kind ${kind} is seeded once`);
         seeded[kind] = Object.fromEntries(Object.entries(row).map(([column, v]) => [camel(column), v]));
+      }
+    }
+    for (const [, column, value, kinds] of sql.matchAll(/UPDATE access_door_kinds SET (\w+) = ([^ ]+) WHERE kind IN \(([^)]*)\);/g)) {
+      for (const kind of kinds.split(',').map((k) => literal(k.trim()))) {
+        assert.ok(Object.hasOwn(seeded, kind), `kind ${kind} is seeded before it is updated`);
+        seeded[kind][camel(column)] = literal(value);
       }
     }
   }

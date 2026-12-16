@@ -15,15 +15,15 @@
 const kindRow = (priority, downloadOverridesBeat, scope, restrictedOnly, needsToken) =>
   Object.freeze({ priority, downloadOverridesBeat, scope, restrictedOnly, needsToken });
 
-// One row per door kind; mirrors access_door_kinds (migration 0054, checked by a test), so a new kind is a row, not code.
+// One row per door kind; mirrors access_door_kinds (migrations 0054 and 0060, checked by a test), so a new kind is a row, not code.
 //   priority: the door `via` names when several qualify (lower first). downloadOverridesBeat: download skips the beat's flag.
 //   scope: what the door covers. restrictedOnly: the door can only be RESTRICTED. needsToken: usable only when reached by its token.
 const DOOR_KINDS = Object.freeze({
   PURCHASE: kindRow(10, true, 'ITEMS', true, false),
   COWORK: kindRow(20, true, 'ITEMS', true, false),
   INBOX: kindRow(30, false, 'ITEMS', true, false),
-  PACK: kindRow(40, false, 'ITEMS', false, true),
-  LINK: kindRow(50, false, 'ITEMS', false, true),
+  PACK: kindRow(40, true, 'ITEMS', false, true), // D1/D3 (0060): «Allow downloads» of a pack or link is enough
+  LINK: kindRow(50, true, 'ITEMS', false, true),
   PROFILE: kindRow(60, false, 'PROFILE_PUBLIC', false, false),
 });
 
