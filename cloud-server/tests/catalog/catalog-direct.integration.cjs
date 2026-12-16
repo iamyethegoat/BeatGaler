@@ -387,8 +387,9 @@ test('ticket (C7.8): ata la parte al bot del arriendo ACTIVE de la sesión; tras
     noSecrets(t1);
     assert.deepEqual([t1.botId, t1.sessionId, t1.chatId, t1.size, t1.plainSize, t1.level], ['Bot20', s1.session_id, DRAWER_CHAT, 1500, 1484, 'CLIENT']);
     assert.deepEqual(await senderOf(op1), { sender_id: 'Bot20', random_id: t1.randomId }, 'identidad persistida antes de devolver el ticket');
-    await rejects(ticket({ webSessionHash: webOf('w2'), sessionId: s1.session_id }, op1), 'SESSION_LEASE_INVALID'); // otra sesión web del mismo usuario
     await m.direct.reportSend({ ...hdrOf(lib), operationId: op1.operationId, partKey: 'm0', attempt: t1.attempt, outcome: 'UPLOAD_FAILED', code: 'DIRECT_UNAVAILABLE' });
+    // cerrado el intento sin efecto, otra sesión web del mismo usuario no usa este arriendo (PART_UNCERTAIN se comprueba antes que el arriendo)
+    await rejects(ticket({ webSessionHash: webOf('w2'), sessionId: s1.session_id }, op1), 'SESSION_LEASE_INVALID');
     // op2: despachada por Bot21 sin ticket (como el gateway): pudo llegar al proveedor
     await raw.bindSender({ ...hdrOf(lib), operationId: op2.operationId, partKey: 'm0', senderId: 'Bot21' });
     await raw.markDispatched({ ...hdrOf(lib), operationId: op2.operationId, partKey: 'm0' });
