@@ -31,6 +31,7 @@ import { createCatalogTrashSource } from "./catalogTrashSource";
 import CloudFilesModal from "../../downloads/components/CloudFilesModal";
 import { canUpgrade } from "../../billing/billingPresentation";
 import { publisherEnabled } from "../../publishing/publisherSwitch";
+import { useGallerySharing } from "../../sharing/useGallerySharing";
 
 // P-1: the Publisher is loaded only in a development build with its switch on; production never includes it. The
 // development check is repeated here on purpose: written in this file, the production build does not even read the
@@ -55,6 +56,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
+  // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
+  const sharing = useGallerySharing({ api: services.shares ?? null, planName: scope.settings.plans.current?.label ?? null, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
+    selection: { ...interaction.selection, beats: scope.selection.selectedBeats } });
   // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
   useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
@@ -88,7 +92,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
     return (
-      <CatalogBeatCard {...actions} beat={beat} playbackInteractive={Boolean(item.playback)}
+      <CatalogBeatCard {...actions} {...sharing.handlers} shared={sharing.sharedBeatIds.has(beat.id)} beat={beat} playbackInteractive={Boolean(item.playback)}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
     );
   };
@@ -99,7 +103,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       <GalleryChrome scope={chromeScope} />
       {(selectedCount > 0 || selectMode) && (
-        <SelectionDock count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll}
+        <SelectionDock count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename.tagRename && (
@@ -149,7 +153,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} />
+          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} link={sharing.linkFor(drawer.beat.id)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
@@ -161,6 +165,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onAddBeat={openAdd}
           onDetail={actions.onDetail} onEdit={actions.onEdit} onDelete={actions.onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
+      {sharing.layer}
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>

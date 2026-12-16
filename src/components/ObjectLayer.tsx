@@ -1,4 +1,4 @@
-// The layer of everything that opens over the Gallery (beat object, edit several beats, add beat, download, rename tag):
+// The layer of everything that opens over the Gallery (beat object, edit several beats, add beat, download, rename tag, Quick Pack):
 // the design system's Overlay inside its own `bg-root`, so an object looks the same wherever it is mounted (Gallery, guest
 // gallery, a portal). `kind` only decides the stacking order (objects.css).
 import type { ReactNode } from "react";
@@ -7,7 +7,7 @@ import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./objects.css";
 
-export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download";
+export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download" | "share";
 const stay = () => {};
 
 export function ObjectLayer({ kind, onClose, dismissable = true, children }: {
