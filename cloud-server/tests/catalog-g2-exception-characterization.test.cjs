@@ -11,6 +11,7 @@ const test = require('node:test');
 const assemblyPath = require.resolve('../catalog-assembly');
 const gateway = require('../catalog-gateway-runtime');
 const { readCatalogConfig } = require('../catalog/config');
+const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 
 const ACTIVATION_SQL = /FROM catalog_native_activation/;
 const row = (exposure) => ({
@@ -49,7 +50,6 @@ function harness(t, activationRows) {
     './catalog/purge': { buildCatalogPurge: (cfg) => ({ gateway: cfg ? cfg.gateway : null }) },
     './catalog/prefix-packs': { buildPrefixPacks: () => null },
     './catalog/direct': { buildCatalogDirect: () => null },
-    './catalog/native-transport-provisioning': { buildNativeTransportProvisioner: () => null },
     './catalog/worker': { createCatalogWorker: (deps) => ({ deps }) },
   };
   const load = Module.prototype.require;
@@ -78,7 +78,7 @@ function harness(t, activationRows) {
     queries, ended, opened,
     worker: (env) => outcome(() => assembly.assembleWorkerCatalog({ ctx: ctx(env), env: {} })),
     cloud: (env) => outcome(() => assembly.assembleServerCatalog({
-      ctx: ctx(env), env: {}, cutover: { authority: 'postgres' }, onGatewayConfigured() {},
+      ctx: ctx(env), env: {}, cutover: { authority: 'postgres' }, onGatewayConfigured() {}, keyring: testKeyring(),
     })),
   };
 }

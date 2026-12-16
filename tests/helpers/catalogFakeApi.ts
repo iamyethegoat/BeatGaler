@@ -38,7 +38,7 @@ export function createCatalogFakeApi(options: FakeCatalogOptions = {}) {
   let gate: Promise<void> | null = null; let openGate: (() => void) | null = null;
   const events: Array<{ seq: string; revision: string; kind: string; beatId: string | null }> = [];
 
-  const context = (): CatalogContext => ({ authority: "POSTGRES", user_id: tenant, vault_id: "v", chat_id: "-1", authority_era: era, authority_epoch: epoch, revision: String(revision), generation_id: generation, generation_origin: "NATIVE", migration_state: "IDLE",
+  const context = (): CatalogContext => ({ authority: "POSTGRES", user_id: tenant, vault_id: "v", authority_era: era, authority_epoch: epoch, revision: String(revision), generation_id: generation, generation_origin: "NATIVE", migration_state: "IDLE",
     counts: { active: beats.filter((b) => b.state === "ACTIVE").length, trash: beats.filter((b) => b.state === "TRASH").length, purging: 0, pending: 0 }, restore_hold: true, cleanup_enabled: false });
   const dto = (b: FakeBeat): CatalogBeatDto => ({ id: b.id, version: "1", state: b.state, name: b.name, bpm: b.bpm, key: b.key, tags: b.tags.slice(), rating: b.rating, color: null, color2: null, artwork: null, playback: { fileId: `f-${b.id}`, revision: "1" }, hasArtwork: false, hasWav: false, hasStems: false, hasProject: false, fileCount: 1 });
   const comparator = (sort: CatalogSort) => (a: FakeBeat, b: FakeBeat) => {

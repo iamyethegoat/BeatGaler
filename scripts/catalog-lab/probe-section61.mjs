@@ -3,6 +3,7 @@
 // DRAWER-WAV: WAV elegido en el Drawer → se sube y queda en PostgreSQL (antes: «guardado» sin subir). DRAWER-BPM: metadatos persistidos.
 // COVER-REMOVE: «Remove» → error explícito, Drawer abierto, portada intacta (antes: éxito falso). PENDING-*: subida interrumpida → aviso al
 // recargar (abierta / terminada sin efecto) y referencia olvidada. Los beats tocados son del LAB (datos sintéticos); nada real.
+import crypto from 'node:crypto';
 import { parseArgs, createRun } from './browser-common.mjs';
 const args = parseArgs();
 const R = await createRun({ kind: 'section61', args });
@@ -94,7 +95,9 @@ try {
 
   // PENDING-OPEN / PENDING-ENDED: operación IMPORT creada y nunca subida (como una pestaña cerrada a medias) + referencia local.
   const pname = `LAB pending ${Date.now() % 100000}`;
-  const created = await api('POST', '/catalog/v1/operations', { kind: 'IMPORT', parts: [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 417, sha256: 'a'.repeat(64), filename: 'p.mp3', mime: 'audio/mpeg' }], metadata: { name: pname, bpm: '', key: '', tags: [], rating: 0 } }, { 'Idempotency-Key': `lab-${Date.now()}` });
+  // Ola 2: la parte se declara cifrada (BGE1: 417 bytes en claro → 433 guardados) con su clave de archivo.
+  const fileKey = { slotKey: 'MASTER', keyId: crypto.randomUUID(), key: crypto.randomBytes(32).toString('base64url'), plainSha256: 'b'.repeat(64) };
+  const created = await api('POST', '/catalog/v1/operations', { kind: 'IMPORT', parts: [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, plainSize: 417, size: 433, sha256: 'a'.repeat(64), filename: 'p.mp3', mime: 'audio/mpeg' }], keys: [fileKey], metadata: { name: pname, bpm: '', key: '', tags: [], rating: 0 } }, { 'Idempotency-Key': `lab-${Date.now()}` });
   const opId = created.body?.operationId; const uid = created.userId;
   await ex((u, o, n) => { const k = `beatgaler:catalog-ops:v1:${u}`; const refs = JSON.parse(localStorage.getItem(k) || '[]'); refs.push({ operationId: o, kind: 'IMPORT', beatId: null, label: `Importar «${n}»`, nameKey: n.toLowerCase(), createdAt: Date.now() }); localStorage.setItem(k, JSON.stringify(refs)); }, uid, opId, pname);
   await browser.url(`${POSTGRES}/gallery`);

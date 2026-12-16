@@ -174,20 +174,18 @@ test('reset de una biblioteca LEGACY de staging (T04, anterior a la activación)
   assert.equal((await authOn(pool).resolveContext({ userId: v.userId })).generation_origin, 'RESET');
 }, { activate: false }));
 
-test('allow-bots: dry-run sin efectos; bot desconocido o en cuarentena → STOP sin escribir; apply amplía la lista al final, conserva manifest_sha256, deja audit_events y la asignación de bibliotecas nuevas ya puede usar el bot; repetir = no-op', () => withDb(async (pool) => {
-  const { createDirectVaultAssignmentStore } = require('../../direct-vault-assignment.js');
+test('allow-bots: dry-run sin efectos; bot desconocido o en cuarentena → STOP sin escribir; apply amplía la lista al final, conserva manifest_sha256, deja audit_events y el bot ya es elegible para los arriendos de los cajones; repetir = no-op', () => withDb(async (pool) => {
+  const { createDrawers } = require('../../catalog/drawers.js');
+  // Ola 2: los tres bots son miembros ACTIVE del cajón abierto de la familia A; solo la lista de la activación los separa.
+  await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
+  await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ('dr-a1', 'A', '-1009000000001', 'Master01', 'OPEN', now())");
   await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot21'), ('Bot22')");
+  await pool.query("UPDATE transport_bots SET family_id = 'A' WHERE id IN ('Bot20', 'Bot21', 'Bot22')");
+  await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) SELECT 'dr-a1', id, 'ACTIVE', 'POST_ONLY', now() FROM transport_bots WHERE id IN ('Bot20', 'Bot21', 'Bot22')");
   await pool.query("UPDATE transport_bots SET quarantined = true WHERE id = 'Bot22'");
   const c = cli.createNativeCli({ pool });
-  const store = createDirectVaultAssignmentStore(pool, pool);
-  const busy = await legacyVault(pool, { traces: false }); // ocupa Bot20: con Bot21 permitido, el menos cargado es Bot21
-  const freshVault = async () => {
-    const id = `u${++seq}`; const chat = `-100${seq}`; const vaultId = deterministicId('vlt', id, chat);
-    await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
-    await pool.query('INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, $3)', [vaultId, id, chat]);
-    return vaultId;
-  };
-  assert.equal((await store.assignIfMissing({ vaultId: await freshVault() })).transportBotId, 'Bot20', 'antes: solo la lista de la activación');
+  const eligible = () => createDrawers({ pool }).prewarmCandidates(8);
+  assert.deepEqual(await eligible(), ['Bot20'], 'antes: solo la lista de la activación');
   const manifest = { environment_id: 'lab', add_bot_ids: ['Bot21'], approval_ref: 'owner-allow-bots-lab' };
   const before = await snapshot(pool);
   const audits = async () => (await pool.query("SELECT subject_id, details FROM audit_events WHERE event_type = 'catalog_native.allow_bots'")).rows;
@@ -205,8 +203,7 @@ test('allow-bots: dry-run sin efectos; bot desconocido o en cuarentena → STOP 
   const audit = await audits();
   assert.equal(audit.length, 1); assert.equal(audit[0].subject_id, 'lab');
   assert.deepEqual(audit[0].details.added, ['Bot21']); assert.deepEqual(audit[0].details.previous, ['Bot20']); assert.equal(audit[0].details.approval_ref, 'owner-allow-bots-lab');
-  assert.equal((await store.assignIfMissing({ vaultId: await freshVault() })).transportBotId, 'Bot21', 'después: el bot nuevo entra en la asignación');
+  assert.deepEqual(await eligible(), ['Bot20', 'Bot21'], 'después: el bot nuevo es elegible; el de cuarentena sigue fuera');
   assert.equal((await c.run(['allow-bots', '--manifest', write(manifest), '--apply'])).result.outcome, 'ALREADY_ALLOWED');
   assert.equal((await audits()).length, 1);
-  assert.equal((await pool.query('SELECT transport_bot_id FROM vaults WHERE user_id = $1', [busy.userId])).rows[0].transport_bot_id, 'Bot20', 'no reasigna bibliotecas existentes');
 }));

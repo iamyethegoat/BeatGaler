@@ -114,12 +114,13 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     const first = live.find((d) => d.writable);
     if (!first) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: 'NO_OPEN_DRAWER' });
     const t0 = Date.now();
-    const out = await bindBuilder(await sessionSource({ botId: lease.botId, chatId: first.chatId, sessionId: lease.sessionId }), tempAuthMetadata);
+    const out = await bindBuilder(await sessionSource({ botId: lease.botId, sessionId: lease.sessionId }), tempAuthMetadata);
     warm.add(lease.botId);
     metrics.sessions++; metrics.lastSessionMs = Date.now() - t0;
     // E73: una autorización lenta delata un bot sin precalentar (handshake permanente dentro de la petición del usuario).
     if (metrics.lastSessionMs >= 2000) log(`[catalog-direct] slow session authorization ms=${metrics.lastSessionMs} bind=${tempAuthMetadata !== null}`);
-    // Sin chat único: la sesión lista los cajones. stripDirectPublicJson quita cualquier credencial permanente que se colara en la salida.
+    // Sin chat único: la sesión lista los cajones (nunca un chat suelto). stripDirectPublicJson quita cualquier credencial permanente que se
+    // colara en la salida.
     const { chat_id: _chat, resolver_chat_id: _resolver, ...safe } = out;
     const tempAuth = safe.temp_auth || {};
     return stripDirectPublicJson({
@@ -155,7 +156,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     for (let i = 0; i < bots.length; i++) {
       if (i) await sleep(gapMs);
       const botId = String(bots[i]); const t0 = Date.now();
-      try { await bindBuilder(await sessionSource({ botId, chatId: first.chatId, sessionId: null }), null); warm.add(botId); metrics.prewarmed++; out.push({ botId, ok: true, ms: Date.now() - t0 }); }
+      try { await bindBuilder(await sessionSource({ botId, sessionId: null }), null); warm.add(botId); metrics.prewarmed++; out.push({ botId, ok: true, ms: Date.now() - t0 }); }
       catch (error) { out.push({ botId, ok: false, ms: Date.now() - t0, code: String((error && (error.code || error.name)) || 'ERROR').slice(0, 60), detail: String((error && error.message) || '').replace(/\d{6,12}:[A-Za-z0-9_-]{30,}/g, '<token>').slice(0, 160) }); break; }
     }
     log(`[catalog-direct] prewarm ${JSON.stringify(out)}`);

@@ -33,16 +33,6 @@ assert.doesNotThrow(() => verifyDirectArchitecture(read),
 // In-memory mutations: prove the guards reject plausible regressions without
 // ever modifying runtime sources or contacting Telegram/PostgreSQL.
 const mutations = [
-  ['permanent token in the normalized transport bot', 'cloud-server/direct-vault-assignment.js',
-    '    id,\n    quarantined:', '    id, token: value.token,\n    quarantined:', /whitelist public identity\/state/],
-  ['bot eligibility ignores quarantine', 'cloud-server/direct-vault-assignment.js',
-    'const ELIGIBLE_BOT_SQL = `tb.quarantined=false AND', 'const ELIGIBLE_BOT_SQL = `tb.id IS NOT NULL AND', /Persistent assignment lost tb\.quarantined/],
-  ['existing ownership falls through', 'cloud-server/direct-vault-assignment.js',
-    "        return assignmentFromRow(current);", "        assignmentFromRow(current);", /Existing ownership must return/],
-  ['lease load replaces persistent counts', 'cloud-server/direct-vault-assignment.js',
-    'LEFT JOIN vaults v ON v.transport_bot_id=tb.id', 'LEFT JOIN direct_leases v ON v.bot_id=tb.id', /Persistent assignment lost/],
-  ['SQL comment cannot preserve candidate ordering', 'cloud-server/direct-vault-assignment.js',
-    'ORDER BY COUNT(v.id) ASC,tb.id ASC', 'ORDER BY tb.id DESC /* ORDER BY COUNT(v.id) ASC,tb.id ASC */', /Persistent assignment lost ORDER BY/],
   ['legacy migration bulk assigns ownership', 'cloud-server/migrations/0010_persistent_transport_assignment.sql',
     'COMMIT;', "UPDATE vaults SET transport_bot_id='Bot01';\nCOMMIT;", /nullable without a default or bulk assignment/],
   ['repair holds a transaction during Telegram', 'cloud-server/postgres-external-wait.js',
@@ -51,29 +41,17 @@ const mutations = [
     "'SELECT pg_advisory_lock(' + hash + ')'", "'SELECT pg_advisory_xact_lock(' + hash + ')'", /without an open SQL transaction/],
   ['session lock is never released', 'cloud-server/postgres-external-wait.js',
     "'SELECT pg_advisory_unlock(' + hash + ')'", "'SELECT 1'", /release its session advisory lock/],
-  ['first assignment without the (3, 0) lock', 'cloud-server/direct-vault-assignment.js',
-    "      await lockAssignment(client);\n      const where = vaultWhere(selector);", "      const where = vaultWhere(selector);",
-    /assignIfMissing must take the \(3, 0\)|Expected exactly one call lockAssignment|lockAssignment/],
-  ['bot sync without the (3, 0) lock', 'cloud-server/direct-vault-assignment.js',
-    "      await lockAssignment(client);\n      await client.query(\n        `UPDATE transport_bots", "      await client.query(\n        `UPDATE transport_bots",
-    /lockAssignment/],
-  ['assignment lock moved back to the capacity class', 'cloud-server/identity-admission.js',
-    'const ASSIGNMENT_LOCK = Object.freeze([3, 0]);', 'const ASSIGNMENT_LOCK = Object.freeze([2, 0]);', /two-integer key \(3, 0\)/],
-  ['membership runs outside the session lock', 'cloud-server/direct-vault-assignment.js',
-    'return this.withExternalLock(lockKey, () => callback());', 'return callback();', /call this\.withExternalLock/],
-  ['membership lock holds the main pool', 'cloud-server/direct-vault-assignment.js',
-    'createExternalWaitLock(requiredPool(externalWaitPool)', 'createExternalWaitLock(requiredPool(pool)', /external wait pool/],
-  ['pin permission removed', 'cloud-server/direct-transport-control.js',
-    'pinMessages: false,', 'pinMessages: true,', /pinMessages must remain disabled for the Direct bot/],
-  ['delete permission removed', 'cloud-server/direct-transport-control.js',
-    'deleteMessages: false,', 'deleteMessages: true,', /deleteMessages must remain disabled for the Direct bot/],
+  // Ola 2: the per-vault invite/promote path (MASTER membership in the Direct control module) must not come back.
+  ['per-vault promotion returns to the Direct control module', 'cloud-server/direct-transport-control.js',
+    "'use strict';", "'use strict';\nconst promote = (Api, master, channel, bot) => master.invoke(new Api.channels.EditAdmin({ channel, userId: bot }));",
+    /Per-vault MASTER membership/],
   ['permanent token crosses HTTP boundary', 'cloud-server/productive-temp-auth-boundary.js',
     '    bot_token: _botToken,', '    // bot_token: _botToken,', /must strip bot_token/],
   ['catalog handle skips authenticate', 'cloud-server/catalog/routes.js',
     'const user = authenticate(req, res);', "const user = { id: 'untrusted' };", /call authenticate/],
   // Corte U1: account storage composed in cloud-storage-composition.js. Ola 2: it loads no MASTER or Telegram module.
   ['storage composition not started by server.js', 'cloud-server/server.js',
-    'const storage = createCloudStorage({ vaults: identity.port.vaults, env });', 'const storage = null;',
+    'const storage = createCloudStorage({ vaults: identity.port.vaults });', 'const storage = null;',
     /Expected exactly one call createCloudStorage/],
   ['account storage loads MASTER again', 'cloud-server/cloud-storage-composition.js',
     'function createCloudStorage({ vaults } = {}) {', "const master = require('./master-storage');\nfunction createCloudStorage({ vaults } = {}) {",
@@ -95,4 +73,4 @@ for (const [label, filename, original, replacement, expected] of mutations) {
   const changed = source.replace(original, replacement);
   assert.throws(() => verifyDirectArchitecture((...parts) => parts.join('/') === filename ? changed : read(...parts)), expected, label);
 }
-console.log(`PASS Direct persistent guard mutation checks: ${mutations.length} unsafe changes rejected; original sources pass.`);
+console.log(`PASS Direct guard mutation checks: ${mutations.length} unsafe changes rejected; original sources pass.`);

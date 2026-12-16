@@ -117,7 +117,7 @@ try {
     const tr = await ex(() => (window.__pt || []).slice(-8).map((x) => x.stage)); rec('OUTAGE-TRACE', 'INFO', { tr });
   }
   if (phase === 'main2') {
-    await clearSearch(); const mf = async () => { const m = ((await api('/prefix-packs/manifest')).body) || {}; return { main: m.main ? { v: m.main.version, size: m.main.sizeBytes } : null, pending: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current, pendingIds: (m.pending || []).map((p) => p.fileId) }; };
+    await clearSearch(); const mf = async () => { const m = ((await api('/prefix-packs/manifest')).body) || {}; return { main: m.main ? { v: m.main.version, size: m.main.plainSize } : null, pending: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current, pendingIds: (m.pending || []).map((p) => p.fileId) }; };
     rec('MAIN2-BEFORE', 'INFO', await mf());
     const ids = await ex(() => [...document.querySelectorAll('[data-beat-card-id]')].map((c) => c.getAttribute('data-beat-card-id')));
     for (const id of ids) { const r = await play(id, 30000); rec('MAIN2-PLAY', r.d ? 'PASS' : 'FAIL', { id, ...r }); await ex(() => { window.__v09Audio?.pause(); }); await sleep(800); }

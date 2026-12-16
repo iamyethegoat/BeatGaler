@@ -27,7 +27,9 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 
 ## Transporte de medios (Telegram solo guarda bytes)
 
-- **Vault** — Chat de Telegram que guarda los bytes de la biblioteca de un usuario (`vault_id`, `chat_id`); su asignación persistente está en `cloud-server/direct-vault-assignment.js`.
+- **Vault** — Ancla lógica de la biblioteca de un usuario (`vault_id`). Desde la Ola 2 no tiene chat propio: los bytes viven en cajones compartidos.
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados (BGE1) de muchas bibliotecas; sus bots miembros los mantiene el monitor de membresía (`cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`, ADR 0005).
+- **Arriendo** — Bot de transporte prestado a una sesión web (`direct_session_leases`, `ds-…`): se reserva, se vincula con la clave temporal y se libera al cerrar; el ticket de envío lo nombra (`cloud-server/catalog/drawers.js`).
 - **Direct B** — Transporte de medios entre navegador y Telegram mediante una clave MTProto temporal del navegador vinculada por el Cloud (`src/features/library/catalog/catalogDirectPort.ts`, `cloud-server/catalog/direct.js`).
 - **Capacidad** — Autorización de duración limitada (por defecto 10 min) que el Cloud emite para una transferencia Direct; se guarda su hash, nunca el valor. Vive en la tabla `direct_capabilities`; las transacciones de identidad la revocan al cerrar sesión, cambiar la contraseña o borrar la cuenta (`cloud-server/identity-accounts.js`, `cloud-server/identity-account-auth.js`).
 - **Clave temporal MTProto** — `temp_auth_key` generada en el navegador y vinculada a una sesión MTProto con `auth.bindTempAuthKey`; nunca se devuelve al Cloud ni se mezcla con la clave permanente, `bot_token` o `api_hash`, que no llegan al navegador (`src/features/cloud/webTransportSession.ts`, `cloud-server/direct-transport-control.js`).

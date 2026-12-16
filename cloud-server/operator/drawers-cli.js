@@ -4,7 +4,7 @@
 // Como mucho un EditAdmin cada 2 s (lo garantiza el operador). Proceso aparte: nunca corre dentro del servicio Cloud.
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
-const { createDrawerOperator, createMasterPort } = require('../drawer-operator');
+const { createDrawerOperator, openMasterSession } = require('../drawer-operator');
 
 const HELP = `drawers-cli — cajones compartidos (Ola 2)
 
@@ -105,15 +105,6 @@ async function confirmOnTerminal({ command, target, plan }) {
     process.stderr.write(`${JSON.stringify(plan, null, 2)}\n`);
     return (await rl.question(`Escribe "${target}" para aplicar ${command}: `)).trim() === target;
   } finally { rl.close(); }
-}
-
-// MASTER acotado de las herramientas de operador (master-storage.js): una conexión, sin reconexión ni espera automática por FLOOD_WAIT.
-async function openMasterSession({ masterId }) {
-  const { makeMasterClient, connectBoundedMasterClient, closeMasterClient } = require('../master-storage');
-  const { MASTER_TIMEOUTS } = require('../master-storage-transport');
-  const master = makeMasterClient(true);
-  try { await connectBoundedMasterClient(master); } catch (error) { await closeMasterClient(master, MASTER_TIMEOUTS, true, null); throw error; }
-  return { port: createMasterPort({ client: master.client, masterId }), close: () => closeMasterClient(master, MASTER_TIMEOUTS, false, true) };
 }
 
 async function main(argv) {

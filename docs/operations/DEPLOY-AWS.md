@@ -93,21 +93,13 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_CATALOG_DIRECT_PREWARM_BOTS` | 3 (por defecto) | 1 |
 | `BEATGALER_CATALOG_JOURNAL_DIR` (eliminación física) | — | **no configurado** (deshabilitada a propósito) |
 | Pool de bots | Bot20 `managed:false` | Bot01–03 gestionados por MANAGER (`getManagedBotToken`) |
+| `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
 
-## Creación de grupos de Telegram
+## Cajones compartidos (Ola 2)
 
-- `BEATGALER_VAULT_CREATION` abre o cierra **solo la creación** del grupo privado de cada cuenta. Solo `open` la abre. Sin valor, o con cualquier otro, está **cerrada**, y el Cloud lo avisa al arrancar (`[storage] vault creation is closed`). Esa línea no aparece si está abierta: para comprobar el estado se usa la de `[control-plane]`. Se lee al arrancar, así que cada cambio exige reiniciar el Cloud. No hay ninguna ruta HTTP para cambiarla.
-- Cerrada, las cuentas con grupo funcionan igual, y si la búsqueda en Telegram encuentra un grupo existente, se asigna. Una cuenta nueva no termina su alta ni su primer inicio de sesión: recibe un error temporal y puede reintentar.
-- **Comprobar el estado efectivo en cada despliegue y reinicio.** `/readyz` no lo muestra: puede responder bien con la creación cerrada. Cada proceso Cloud escribe al arrancar una línea `[control-plane] … vault-creation=open` o `vault-creation=closed`, sin secretos. Comparar la de **cada proceso Cloud en marcha** (PID y hora de arranque actuales, no una línea antigua) con el estado previsto. Si falta una línea, es anterior al arranque o no coincide, el despliegue no está comprobado. Cambiar la variable o reiniciar un proceso **no cierra los demás**. El worker del catálogo no crea grupos.
-- **Si sigue cerrada:** ninguna cuenta sin grupo puede crear uno. Las altas quedan pendientes de reintento, y el primer inicio de sesión de esas cuentas devuelve un error temporal, aunque `/readyz` esté bien. No hay que abrirla solo para que un despliegue parezca completo.
-- **Restauración** (copia lógica o completa, también de un punto anterior). La copia lógica **no incluye** `vault_creations`, y una copia completa antigua puede haber perdido intentos posteriores. Sin ellos, una cuenta podría recibir un segundo grupo:
-  1. Parar **todos los escritores**: cada Cloud, el worker, los CLI y cualquier proceso manual. Confirmar que han salido.
-  2. Quitar `open` de todas las configuraciones **antes** de restaurar y arrancar.
-  3. Arrancar cerrado y comprobar `vault-creation=closed` en todos los procesos Cloud.
-  4. No abrir hasta terminar un inventario documentado, hecho con los escritores parados. Debe cotejar los intentos de `vault_creations` con el respaldo, el ledger de altas y los grupos de MASTER (unión de carpetas). Incluye los intentos sin chat o sin usuario, los marcadores duplicados y los chats retirados.
-  5. Si un caso no es concluyente, **la creación sigue cerrada**. Una búsqueda vacía no prueba que el grupo no exista.
-- **Primera apertura o reapertura:** exige ese mismo inventario y autorización. **E8 debe fijar y ensayar este procedimiento; hasta entonces no se puede usar en producción ni abrir la creación.** Nunca borrar a mano filas de `vault_creations` ni grupos.
-- Si el log repite `a vault creation attempt is still unresolved`, hay una cuenta con un intento sin resolver: hay que buscar su grupo, no crear otro.
+- Ninguna cuenta crea grupo propio: las bibliotecas guardan sus archivos cifrados en cajones compartidos. `BEATGALER_VAULT_CREATION` y la línea `vault-creation=` del arranque ya no existen.
+- Los cajones y la pertenencia de sus bots los prepara el operador con `cloud-server/operator/drawers-cli.js` (MASTER, fuera del Cloud). Sin un cajón OPEN y al menos un bot elegible, el alta de biblioteca, la sesión Direct, los tickets y el MAIN responden `503 DRAWERS_NOT_READY`; `/readyz` no lo muestra.
+- El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off`.
 
 ## Restauración de PostgreSQL
 

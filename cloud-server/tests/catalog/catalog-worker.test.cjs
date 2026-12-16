@@ -71,8 +71,9 @@ for (const [kind, payload, expectedPayload, operationId] of [
 
 test('runOnce: claim acotado por concurrencia global, handlers ejecutan, completan con fencing y encolan el commit cuando todo está verificado', async () => {
   const f = fakeOps({ jobs: [job('j1', 'TRANSFER_VERIFY', { partKey: 'm0' }), job('j2', 'TRANSFER_VERIFY', { partKey: 'm1' }, { userId: 'u2' }), job('j3', 'TRANSFER_VERIFY', { partKey: 'm2' }, { userId: 'u3' })] });
-  for (const [k, o] of [['m0', 'top-1'], ['m1', 'top-1'], ['m2', 'top-1']]) f.setPart(o, k, { part_key: k, random_id: '1', sender_id: 'Bot20', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: JSON.stringify({ messageId: 5 }) });
-  const transport = { async verifyMessage({ messageId }) { return { size: 10, sha256: null, messageId }; } };
+  for (const [k, o] of [['m0', 'top-1'], ['m1', 'top-1'], ['m2', 'top-1']]) f.setPart(o, k, { part_key: k, random_id: '1', sender_id: 'Bot20', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: JSON.stringify(k === 'm0' ? { messageId: 5, documentId: '900' } : { messageId: 5 }) });
+  const documents = [];
+  const transport = { async verifyMessage({ messageId, documentId }) { documents.push(documentId); return { size: 10, sha256: null, messageId }; } };
   const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1', options: { globalConcurrency: 2, renewEveryMs: 10_000 } });
   const r = await w.runOnce();
   assert.equal(r.length, 2, 'solo 2 jobs por pasada (concurrencia global 2)');
@@ -80,6 +81,7 @@ test('runOnce: claim acotado por concurrencia global, handlers ejecutan, complet
   assert.deepEqual(f.jobs.filter((j) => j.kind === 'TRANSFER_COMMIT').length, 1, 'un job de commit idempotente (misma operación)');
   const r2 = await w.runOnce();
   assert.deepEqual(r2.map((x) => [x.jobId, x.outcome]), [['j3', 'done'], ['job-commit-top-1', 'done']]);
+  assert.deepEqual(documents.map(String).sort(), ['900', 'null', 'null'], 'el documento del recibo llega a la verificación del proveedor');
   assert.equal(w.metrics.maxConcurrent, 2);
   const h = await w.health();
   assert.deepEqual([h.owner, h.running, h.backlog, h.blocked], ['w1', 0, 0, 0]);

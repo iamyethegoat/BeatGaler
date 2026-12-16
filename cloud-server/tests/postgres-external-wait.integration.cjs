@@ -13,13 +13,11 @@ const { createPersistentCheckoutService } = require('../billing-checkout-persist
 const { createBillingReconciliationService } = require('../billing-reconciliation');
 const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 const { createBillingLifecycle } = require('../billing-lifecycle');
-const { createDirectVaultAssignmentStore } = require('../direct-vault-assignment');
-const { createCatalogAuthority } = require('../catalog/authority');
-const { createNativeTransportProvisioner } = require('../catalog/native-transport-provisioning');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
 const eventType = 'subscription.active';
-const kinds = ['checkout', 'reconcile', 'webhook', 'direct'];
+// Ola 2: el catálogo ya no espera a Telegram dentro de una petición; quedan las esperas de facturación.
+const kinds = ['checkout', 'reconcile', 'webhook'];
 const waitMax = kinds.length;
 
 function providerGate(expected) {
@@ -60,15 +58,9 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
   const otherProcessWaitPool = createPostgresPool(Pool, env, { externalWait: true });
   t.after(() => Promise.all([pool.end(), externalWaitPool.end(), otherProcessWaitPool.end()]));
   await applyMigrations(pool);
-  await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
-  await pool.query(
-    "INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'wait-run', '[\"Bot20\"]', 'FRESH_BOTS', $1, '[]')",
-    ['a'.repeat(64)],
-  );
   await pool.query("INSERT INTO users(id, email) VALUES ('probe_user', 'probe@example.test')");
   await pool.query('CREATE TABLE test_wait_probes (id text PRIMARY KEY)');
   await pool.query('CREATE TABLE test_wait_applied_events (id text PRIMARY KEY)');
-  const authority = createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
   let serial = 0;
 
   async function seed(kind) {
@@ -79,15 +71,6 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
     // E5 §8: el checkout admite al actor; cada usuario sembrado tiene una sesión viva.
     await pool.query(`INSERT INTO auth_sessions (session_key_hash, user_id, created_at, expires_at)
       VALUES ($1, $2, now(), now() + interval '1 hour')`, [sessionHashOf(id), id]);
-    if (kind === 'direct') {
-      await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id, index_bootstrap_pending) VALUES ($1, $2, $3, 'Bot20', true)",
-        ['v-' + id, id, '-100' + (10000 + n)]);
-      await authority.provisionLibrary({ userId: id });
-      // Ola 2: provisionLibrary ya no registra chat. El aprovisionamiento por chat (D13, de S8) aún lo exige: aquí es una
-      // biblioteca anterior a la Ola 2, con su chat CURRENT.
-      await pool.query("INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state) VALUES ('telegram', $1, $2, $3, 'CURRENT')",
-        ['-100' + (10000 + n), id, 'v-' + id]);
-    }
     return { id, email };
   }
 
@@ -112,12 +95,6 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
     const lifecycle = createBillingLifecycle({ adapter });
     const inbox = createDurableWebhookInbox({ pool, externalWaitPool: waitPool, adapter, lockTimeoutMs: 5000, leaseMs: 30000 });
     let workers = 0;
-    const assignmentStore = createDirectVaultAssignmentStore(pool, waitPool);
-    const provisioner = createNativeTransportProvisioner({ pool, assignmentStore,
-      transport: { async ensureCatalogBotMembership({ chatId, botId }) {
-        await gate.pause('direct:' + chatId);
-        return { ready: true, botId };
-      } } });
     return {
       inbox,
       async receive(id, customerId) {
@@ -130,7 +107,6 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
       checkout: user => checkout.createSession({ actor: { userId: user.id, sessionHash: sessionHashOf(user.id) }, request: { offerId: 'paid_entry_monthly_v1', requestId: 'request_' + user.id },
         successUrl: 'https://app.example.test/success', returnUrl: 'https://app.example.test/return' }),
       reconcile: user => reconciliation.reconcileUser({ userId: user.id, reconciliationId: 'reconcile_' + user.id }),
-      direct: user => provisioner.ensureForUser({ userId: user.id }),
       webhook: () => inbox.processNext({ workerId: 'worker_' + ++workers, handlers: { [eventType]: {
         prepare: lifecycle.handlers[eventType].prepare,
         async apply(client, { event }) { await client.query('INSERT INTO test_wait_applied_events(id) VALUES ($1)', [event.eventId]); },
@@ -216,7 +192,7 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
     })(), 'La segunda operación no esperó su advisory lock');
   }
 
-  for (const kind of ['checkout', 'reconcile', 'direct']) {
+  for (const kind of ['checkout', 'reconcile']) {
     await t.test('dos procesos se serializan por la misma clave de ' + kind, async () => {
       const gate = providerGate(1);
       const work = services(gate);
