@@ -160,7 +160,8 @@ test('umbral y contador derivado: 4 no reconstruyen, el 5.º sí; lote de 12 = u
     let man = await m.packs.manifest({ userId: lib.userId });
     assert.equal(man.threshold, 5); assert.equal(man.main, null); assert.equal(man.pendingCount, 4); assert.equal(man.rebuild, false, '4 cambios: no se reconstruye');
     assert.equal(man.prefixBytes, 131_040, 'dos trozos BGE1 en claro');
-    assert.deepEqual(man.pending.map((p) => [p.fileSha256, p.fileSize, p.prefixLength, p.direct]), files.slice(0, 4).map((f) => [sha(f), f.length, P, undefined]), 'pendientes en claro y sin referencia directa');
+    const bySha = (a, b) => (a[0] < b[0] ? -1 : 1); // el servidor ordena por file_id (aleatorio), no por orden de subida
+    assert.deepEqual(man.pending.map((p) => [p.fileSha256, p.fileSize, p.prefixLength, p.direct]).sort(bySha), files.slice(0, 4).map((f) => [sha(f), f.length, P, undefined]).sort(bySha), 'pendientes en claro y sin referencia directa');
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_prefix_packs')).rows[0].n, 0, 'subir no publica nada (sin DELTA ni jobs)');
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_jobs WHERE kind NOT IN ('TRANSFER_VERIFY','TRANSFER_COMMIT','TRANSFER_RECONCILE','QUERY_SET_BUILD','OPERATION_STEP','PURGE')")).rows[0].n, 0);
     await uploadMany(m, lib, cache, files.slice(4, 5), ['a4']);
