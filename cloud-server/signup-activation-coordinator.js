@@ -30,11 +30,9 @@ function createSignupActivationCoordinator({ sessions, ensureVault, now = Date.n
     let vault;
     try {
       vault = await ensureVault({ userId, admission });
-    } catch (error) {
-      // An uncertain COMMIT keeps the concession: a later retry adopts the vault it may have created.
-      if (error?.code !== 'VAULT_DEFINITELY_NOT_SENT') return pending;
-      const failed = await accounts.failSignup({ signupId, activationId, kind: 'retry', code: 'SIGNUP_ACTIVATION_FAILED' });
-      return { status: failed.status, verified: true };
+    } catch {
+      // A failed or uncertain creation keeps the concession: a later retry adopts the vault it may have created.
+      return pending;
     }
     if (!vault) return pending;
 
