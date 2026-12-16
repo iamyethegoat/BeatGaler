@@ -1,12 +1,13 @@
 'use strict';
 // T19-N — Backup y restore PostgreSQL del catálogo nativo (NATIVO r2.1 §11; TAREAS §T19). Única vía de recuperación: no hay importador de
 // INDEX ni rollback a LEGACY. Sin AWS ni Telegram real: el almacén de backups, el journal externo y el gateway se inyectan.
-//   createBackup      snapshot REPEATABLE READ de las tablas del catálogo + cierre de FKs (users, vaults, …); un archivo NDJSON por tabla con
-//                     sha256 y manifiesto escrito al final (marca de commit). Las filas viajan como texto jsonb: sin pasar por números JS.
+//   createBackup      snapshot REPEATABLE READ de las tablas del catálogo, cajones y puertas + cierre de FKs (users, vaults, …); un archivo
+//                     NDJSON por tabla con sha256 y manifiesto escrito al final (marca de commit). Las filas viajan como texto jsonb.
 //   verifyBackup      relee todo y compara tamaño/hash; BACKUP_MISSING / BACKUP_CORRUPT. restore lo ejecuta ANTES de tocar el destino.
-//   restoreBackup     en una DB aislada y vacía con las mismas migraciones: solo backups posteriores a la activación (STOP-DATA si no);
-//                     restore_hold=true y época+1 en TODAS las bibliotecas, capacidades/concesiones revocadas, leases soltados y una corrida
-//                     HELD que impide a los workers reclamar jobs hasta reconciliar (operations.claimJobs).
+//   restoreBackup     en una DB aislada y vacía con las mismas migraciones (salvo la semilla de SEEDED_TABLES, que se compara): solo backups
+//                     posteriores a la activación (STOP-DATA si no); restore_hold=true y época+1 en TODAS las bibliotecas,
+//                     capacidades/concesiones revocadas, leases y arriendos de sesión soltados y una corrida HELD que impide a los workers
+//                     reclamar jobs hasta reconciliar (operations.claimJobs). Los bytes no están aquí: viven en Telegram y tienen su copia.
 //   reconcileRestore  journal externo posterior al backup contra SQL y proveedor: nunca marca presente por restaurar una fila.
 //   verifyBytes       hash de bytes de cada parte con un LECTOR de operador (cloud-server/operator/telegram-file-io). E77: herramienta
 //                     local, independiente del Cloud (que no descarga archivos): scripts/backup/verify-bytes.cjs.
@@ -62,9 +63,15 @@ async function hashFile(store, name) {
 }
 
 // ---------- descubrimiento de tablas y orden de carga ----------
+// Ola 2: los cajones (familias, cajones, miembros), los arriendos de sesión, la auditoría de membresía y las puertas entran en la copia:
+// sin ellos una base restaurada rechazaría (BGN04) todo objeto nuevo en un cajón y perdería las puertas.
+// Una tabla con SEMILLA la escriben las migraciones: el restore no la carga; compara sus filas con las del backup (RESTORE_SEED_MISMATCH).
+const SEEDED_TABLES = Object.freeze(['access_door_kinds']);
 async function discoverTables(q) {
   const base = (await q(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-    AND (table_name LIKE 'catalog\\_%' ESCAPE '\\' OR table_name = 'control_plane_flush_quarantine')`)).rows.map((r) => r.table_name);
+    AND (table_name LIKE 'catalog\\_%' ESCAPE '\\' OR table_name = 'control_plane_flush_quarantine'
+      OR table_name LIKE 'transport\\_drawer%' ESCAPE '\\' OR table_name IN ('direct_session_leases', 'drawer_membership_events')
+      OR table_name LIKE 'access\\_door%' ESCAPE '\\')`)).rows.map((r) => r.table_name);
   const fks = (await q(`SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent, condeferrable AS deferrable FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace`)).rows;
   const set = new Set(base);
   for (let grew = true; grew;) { grew = false; for (const f of fks) if (set.has(f.child) && !set.has(f.parent)) { set.add(f.parent); grew = true; } }
@@ -156,6 +163,8 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
     await q("UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'UNCERTAIN', resolved_at = now(), last_error = 'RESTORE' WHERE status = 'REDEEMED'");
     await q("UPDATE catalog_media_grants SET status = 'REVOKED' WHERE status = 'ACTIVE'");
     await q("UPDATE catalog_jobs SET state = 'QUEUED', lease_owner = NULL, lease_until = NULL, next_attempt_at = now() WHERE state = 'LEASED'");
+    // Ola 2: ninguna sesión Direct de antes del backup sigue viva; el intervalo de atribución (created_at → expires_at) no cambia.
+    await q("UPDATE direct_session_leases SET status = 'EXPIRED' WHERE status IN ('RESERVED', 'ACTIVE')");
     await q(`INSERT INTO catalog_restore_runs(restore_id, backup_id, manifest_sha256, source_taken_at, status, libraries_epoch_bumped) VALUES ($1, $2, $3, $4, 'HELD', $5)`, [restoreId, backupId, manifestSha256, takenAt, bumped]);
     return bumped;
   }
@@ -193,10 +202,18 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
       const order = await discoverTables(q);
       const backed = new Map(m.tables.map((t) => [t.name, t]));
       if (order.length !== backed.size || order.some((t) => !backed.has(t))) throw new BackupError('RESTORE_SCHEMA_MISMATCH', 'target tables differ from the backup', {});
-      for (const t of order) if ((await q(`SELECT 1 FROM ${qi(t)} LIMIT 1`)).rows.length) throw new BackupError('RESTORE_TARGET_NOT_EMPTY', `target table ${t} is not empty: restore only into an isolated empty instance`, { table: t });
-      for (const t of order) await q(`ALTER TABLE ${qi(t)} DISABLE TRIGGER USER`);
+      const seeded = new Set(SEEDED_TABLES.filter((t) => backed.has(t)));
+      const load = order.filter((t) => !seeded.has(t));
+      for (const t of load) if ((await q(`SELECT 1 FROM ${qi(t)} LIMIT 1`)).rows.length) throw new BackupError('RESTORE_TARGET_NOT_EMPTY', `target table ${t} is not empty: restore only into an isolated empty instance`, { table: t });
+      for (const t of seeded) {
+        const want = []; for await (const l of lines(store, `${backupId}/tables/${t}.ndjson`)) want.push(l);
+        const have = (await q(`SELECT to_jsonb(t)::text AS j FROM ${qi(t)} t`)).rows.map((r) => r.j);
+        want.sort(); have.sort();
+        if (want.length !== have.length || want.some((x, i) => x !== have[i])) throw new BackupError('RESTORE_SEED_MISMATCH', `seeded table ${t} differs from the backup: the target migrations seeded other rows`, { table: t, backupRows: want.length, targetRows: have.length });
+      }
+      for (const t of load) await q(`ALTER TABLE ${qi(t)} DISABLE TRIGGER USER`);
       let rows = 0;
-      for (const t of order) {
+      for (const t of load) {
         const meta = backed.get(t); const cols = meta.columns.map(qi).join(', ');
         let batch = [];
         const flush = async () => { if (!batch.length) return; await q(`INSERT INTO ${qi(t)} (${cols}) OVERRIDING SYSTEM VALUE SELECT ${cols} FROM jsonb_populate_recordset(NULL::${qi(t)}, $1::jsonb)`, [`[${batch.join(',')}]`]); rows += batch.length; batch = []; };
@@ -207,7 +224,7 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
         }
       }
       await q('SET CONSTRAINTS ALL IMMEDIATE'); // las FKs diferidas se validan aquí (y evitan eventos pendientes que impiden el ALTER)
-      for (const t of order) await q(`ALTER TABLE ${qi(t)} ENABLE TRIGGER USER`);
+      for (const t of load) await q(`ALTER TABLE ${qi(t)} ENABLE TRIGGER USER`);
       // ---- postura de seguridad del restore ----
       const bumped = await applyRestorePosture(q, { restoreId, backupId, manifestSha256: v.manifestSha256, takenAt: m.taken_at });
       await q('COMMIT');
@@ -341,4 +358,4 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
   return Object.freeze({ createBackup, verifyBackup, restoreBackup, adoptRestoredDatabase, verifyBytes, reconcileJournal, finalizeRestore, reconcileRestore, openRuns, releaseRestoreHold, metrics, BLOCKING });
 }
 
-module.exports = { SCHEMA, BLOCKING, BackupError, createMemoryBackupStore, createFileBackupStore, createCatalogBackup };
+module.exports = { SCHEMA, BLOCKING, SEEDED_TABLES, BackupError, createMemoryBackupStore, createFileBackupStore, createCatalogBackup };
