@@ -16,7 +16,8 @@ class FakeWorker {
 
 it("publishes one browser invalidation when an initialized Worker shuts down", async () => {
   const session = {
-    chat_id: "-1001234567890",
+    session_id: "ds-1",
+    drawers: [{ chatId: "-1001234567890", writable: true }],
     transport_user_id: "4242",
     temp_auth: { expected_bot_id: "4242", api_id: 1 },
   } as WebTransportSession;

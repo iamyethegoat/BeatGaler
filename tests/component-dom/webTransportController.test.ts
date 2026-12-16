@@ -16,8 +16,7 @@ function bootstrap(version = 1): WebTransportSessionPublic {
     transport_id: "transport-1",
     transport_user_id: "101",
     transport_username: "transport_1_bot",
-    chat_id: "-100123",
-    resolver_chat_id: null,
+    drawers: [{ chatId: "-100123", writable: true }],
     generation: 7,
     credential_version: version,
     heartbeat_interval_ms: 60_000,
@@ -128,7 +127,7 @@ describe("Galer Cloud Web transport lifecycle", () => {
     expect(runtime.verifyReady).toHaveBeenCalledWith(first);
 
     await controller.disconnect();
-    expect(api.stop).toHaveBeenCalledOnce();
+    expect(api.stop).toHaveBeenCalledExactlyOnceWith("web-session");
     expect(controller.currentSession).toBeNull();
   });
 
@@ -143,7 +142,7 @@ describe("Galer Cloud Web transport lifecycle", () => {
     expect(runtime.verifyIdentity).not.toHaveBeenCalled();
     expect(runtime.verifyReady).not.toHaveBeenCalled();
     expect(runtime.shutdown).toHaveBeenCalledOnce();
-    expect(api.stop).toHaveBeenCalledOnce();
+    expect(api.stop).toHaveBeenCalledExactlyOnceWith("web-session");
   });
 
   it("does not publish the session when Worker initialization fails and stops the reservation", async () => {
@@ -157,7 +156,7 @@ describe("Galer Cloud Web transport lifecycle", () => {
     expect(runtime.verifyIdentity).not.toHaveBeenCalled();
     expect(runtime.verifyReady).not.toHaveBeenCalled();
     expect(runtime.shutdown).toHaveBeenCalledOnce();
-    expect(api.stop).toHaveBeenCalledOnce();
+    expect(api.stop).toHaveBeenCalledExactlyOnceWith("web-session");
     expect(controller.currentSession).toBeNull();
   });
 

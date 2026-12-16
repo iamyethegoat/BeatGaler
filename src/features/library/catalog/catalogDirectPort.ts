@@ -7,6 +7,7 @@ import {
   DIRECT_OPEN_TIMEOUT_MS,
   DirectUnavailableError,
   type DirectPort,
+  type DirectLease,
   type DirectReadyOptions,
   isLate,
   settleWithin,
@@ -17,6 +18,7 @@ import {
   type DirectSendResult,
 } from "./catalogDirectTypes";
 import { DirectSendError, RESUMABLE_MIN_BYTES, type DirectFailure } from "./catalogDirectCore";
+import { CIPHER_CHUNK_BYTES, PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
 import { WebTransportWorkerClient } from "../../cloud/webTransportWorkerClient";
 import { abortError, sleep } from "../../../lib/async";
 import { getActiveWebAccountId } from "../../auth/activeWebAccount";
@@ -64,8 +66,11 @@ export const DIRECT_DEFAULTS = Object.freeze({
   renewMarginS: 120,
 });
 
-// Errores de lectura que no cambian al repetir (objeto inexistente, no descargable, rango inválido): no se reintentan.
-const PERMANENT_READ_CODES = new Set(["ROUTE_MISSING", "MEDIA_UNAVAILABLE", "TRANSFER_FAILED"]);
+// Errores de lectura que no cambian al repetir (objeto inexistente, no descargable, rango inválido, otro objeto que el del catálogo, bytes que
+// no pasan BGE1): no se reintentan. DECRYPT_FAILED nunca se repite en silencio.
+const PERMANENT_READ_CODES = new Set(["ROUTE_MISSING", "MEDIA_UNAVAILABLE", "TRANSFER_FAILED", "MEDIA_MISMATCH", "DECRYPT_FAILED"]);
+/** Datos en claro de una llamada al Worker: como mucho 256 trozos BGE1 (WEB_CATALOG_READ_MAX_BYTES cifrados). */
+const READ_BLOCK_PLAIN_BYTES = (WEB_CATALOG_READ_MAX_BYTES / CIPHER_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
 const isPermanentReadError = (error: unknown) => PERMANENT_READ_CODES.has(String((error as { code?: unknown } | null)?.code ?? ""));
 
 /** API de control del catálogo: reserva y vínculo de la clave temporal por las rutas del catálogo (sin lease, INDEX ni activación). */
@@ -77,7 +82,7 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
   const sessionOptions: TemporarySessionOptions = { startPath: DIRECT_SESSION_PATH, prepareTempAuth };
   return {
     reserve: () => catalogDirectControlRequest<WebTransportSessionPublic>(DIRECT_SESSION_PATH, {}),
-    // El bot ya es miembro del vault (es el mismo del gateway): no hay MASTER ni invitación; el Worker adquiere el peer por sí mismo.
+    // El bot ya es miembro de sus cajones: no hay MASTER ni invitación; el Worker adquiere los peers por sí mismo.
     bind: (bootstrap) => bindWebTransportSession(bootstrap, sessionOptions),
     renew: async (session: WebTransportSession) => {
       // Renovar sustituye el cliente MTProto del Worker SIN cortes: el nuevo se conecta y verifica al lado del vigente y lo releva; las lecturas
@@ -86,7 +91,7 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
       const due = Math.floor(Date.now() / 1000) >= session.temp_auth.expires_at - renewMarginS && busy?.() !== true;
       return due ? renewWebTransportSession(session, sessionOptions) : null;
     },
-    stop: async () => { await catalogDirectControlRequest(DIRECT_STOP_PATH, {}).catch(() => {}); },
+    stop: async (sessionId: string) => { await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId }).catch(() => {}); },
   };
 }
 
@@ -163,18 +168,15 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     if (controller?.currentSession) return true;
     const started = Date.now();
     const budget = readyOptions?.maxWaitMs;
-    if (!opening) {
-      const wait = cooldownRemaining();
-      if (wait > 0) {
-        // Tras un fallo reciente no se abre otra vez enseguida (sin tormenta de reintentos); una espera acotada que la cubre la aguarda.
-        if (budget == null || wait > budget) return false;
-        await sleep(wait, signal);
-        if (closed || !options.enabled()) return false;
-        if (controller?.currentSession) return true;
-        if (!opening && cooldownRemaining() > 0) return false;
-      }
-      if (!opening) opening = open().finally(() => { opening = null; });
+    // Tras un fallo reciente no se abre otra vez enseguida (sin tormenta de reintentos); una espera acotada que cubre la pausa la aguarda. Se
+    // vuelve a medir tras dormir: el temporizador puede despertar 1 ms antes que el reloj, y otra apertura pudo fallar entretanto.
+    for (let wait = opening ? 0 : cooldownRemaining(); wait > 0; wait = opening ? 0 : cooldownRemaining()) {
+      if (budget == null || wait > budget - (Date.now() - started)) return false;
+      await sleep(wait, signal);
+      if (closed || !options.enabled()) return false;
+      if (controller?.currentSession) return true;
     }
+    if (!opening) opening = open().finally(() => { opening = null; });
     const pending = opening;
     if (budget == null) return pending;
     // Espera acotada: la apertura continúa en segundo plano; el llamador informa del error (nunca hay otro transporte).
@@ -209,7 +211,10 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     if (small) smallSends++;
     sends++;
     try {
-      return await r.catalogSend({ chatId: input.chatId, file: input.blob, filename: input.filename, mime: input.mime, caption: input.caption, randomId: input.randomId, size: input.size },
+      return await r.catalogSend({
+        chatId: input.chatId, transportId: input.transportId, file: input.blob, filename: input.filename, mime: input.mime, caption: input.caption,
+        randomId: input.randomId, size: input.size, cipher: input.cipher,
+      },
         opts.onProgress ? (p) => opts.onProgress!(p.uploadedBytes, p.totalBytes) : undefined);
     } catch (error) {
       const failure = (error as { failure?: DirectFailure } | null)?.failure;
@@ -219,36 +224,41 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     } finally { sends--; if (small) smallSends--; }
   }
 
+  /**
+   * Lectura de un rango EN CLARO de una parte cifrada. El Worker lee trozos BGE1 enteros: el rango se lleva al límite de trozo anterior (y al
+   * siguiente o al final de la parte) y se recorta aquí; las llamadas van en bloques de hasta 256 trozos. La CryptoKey viaja en cada llamada.
+   */
   async function read(ref: DirectReadRef, opts: DirectReadOptions = {}): Promise<DirectReadResult> {
     let r = await requireRuntime();
+    const plainSize = ref.cipher.partPlainSize;
     const offset = Math.max(0, Math.floor(opts.offset ?? 0));
-    const length = opts.length == null ? ref.size - offset : Math.min(Math.floor(opts.length), ref.size - offset);
+    const length = opts.length == null ? plainSize - offset : Math.min(Math.floor(opts.length), plainSize - offset);
     if (length <= 0) return { blob: new Blob([]), sha256: null };
-    // El SHA-256 (solo de la parte completa) lo calcula el Worker sobre los bytes que devuelve, sin bloquear la página: cubre exactamente esos
-    // bytes, en orden y sin huecos. Si algo no encaja (Worker reiniciado entre trozos) no hay resumen y el llamador lo calcula sobre los bytes.
-    const hashSession = opts.hash === true && offset === 0 && length === ref.size ? crypto.randomUUID() : null;
+    // El SHA-256 (solo de la parte completa) lo calcula el Worker sobre los bytes CIFRADOS que recibe, sin bloquear la página: cubre exactamente
+    // esos bytes, en orden y sin huecos. Si algo no encaja (Worker reiniciado entre bloques) no hay resumen (null).
+    const hashSession = opts.hash === true && offset === 0 && length === plainSize ? crypto.randomUUID() : null;
     let sha256: string | null = null;
     const priority = opts.priority === "audio" ? "audio" as const : undefined;
-    // Un solo trozo (lo habitual: ≤ 16 MiB) se devuelve también como bytes, sin pasar por Blob. Con varios, E77: el resultado se acumula como
-    // Blob encadenado, no como una lista de búferes: un archivo grande (PROJECT) no queda entero en la memoria de JavaScript.
+    // Un solo bloque (lo habitual: ≤ 256 trozos) se devuelve también como bytes, sin pasar por Blob. Con varios, E77: el resultado se acumula
+    // como Blob encadenado, no como una lista de búferes: un archivo grande (PROJECT) no queda entero en la memoria de JavaScript.
     let first: Uint8Array | null = null; let acc: Blob | null = null; let got = 0;
-    // El Worker exige desplazamientos alineados a 4 KiB: se pide desde el límite inferior y se recorta el inicio.
-    let position = Math.floor(offset / 4096) * 4096; let skip = offset - position;
+    let position = Math.floor(offset / PLAIN_CHUNK_BYTES) * PLAIN_CHUNK_BYTES; let skip = offset - position;
+    const end = Math.min(plainSize, Math.ceil((offset + length) / PLAIN_CHUNK_BYTES) * PLAIN_CHUNK_BYTES);
     const activeIds = new Set<string>();
     const onAbort = () => { for (const id of activeIds) r.cancelCatalogRead(id); };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     try {
       while (got < length) {
         if (opts.signal?.aborted) throw abortError();
-        const remaining = length - got + skip;
-        const ask = Math.min(WEB_CATALOG_READ_MAX_BYTES, remaining);
+        const ask = Math.min(READ_BLOCK_PLAIN_BYTES, end - position);
         const input: WebTransportCatalogReadInput = {
-          chatId: ref.chatId, messageId: ref.messageId, offset: position, length: ask,
+          chatId: ref.chatId, messageId: ref.messageId, documentId: ref.documentId, cipherSize: ref.size, offset: position, length: ask,
+          cipher: ref.cipher,
           ...(priority ? { priority } : {}),
-          ...(hashSession ? { hash: { session: hashSession, final: ask === remaining } } : {}),
+          ...(hashSession ? { hash: { session: hashSession, final: position + ask === end } } : {}),
         };
         let result: WebTransportCatalogReadResult | null = null;
-        // E78: un trozo que falla (corte de red o sustitución del cliente) se REPITE tras esperar (con plazo) a que la sesión vuelva a estar
+        // E78: un bloque que falla (corte de red o sustitución del cliente) se REPITE tras esperar (con plazo) a que la sesión vuelva a estar
         // lista; la lectura continúa donde iba (nunca se vuelve a pedir lo ya recibido). Lo que no cambia al repetir no se repite.
         for (let attempt = 1; result === null; attempt++) {
           // Cada intento es una petición nueva: una respuesta tardía del intento anterior nunca se confunde con esta.
@@ -261,7 +271,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
           } finally { activeIds.delete(requestId); }
         }
         const returned = result.buffer.byteLength;
-        // Se quita el inicio alineado a 4 KiB; el fin queda acotado a la parte (el Worker nunca devuelve más de lo pedido).
+        // Se quita el inicio hasta el límite de trozo y lo que sobra tras el rango pedido.
         const bytes = new Uint8Array(result.buffer).subarray(skip, skip + length - got); skip = 0;
         if (!bytes.length) break;
         if (input.hash?.final) sha256 = result.sha256 ?? null;
@@ -269,7 +279,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
         else if (first) { acc = new Blob([first as BlobPart, bytes as BlobPart]); first = null; }
         else first = bytes;
         got += bytes.length; position += returned;
-        if (returned < ask) break; // el Worker devolvió menos de lo pedido (fin de objeto): lo que falte se detecta abajo como lectura corta
+        if (returned < ask) break; // el Worker devolvió menos de lo pedido: lo que falte se detecta abajo como lectura corta
       }
     } finally { opts.signal?.removeEventListener("abort", onAbort); }
     if (got < length) throw new DirectUnavailableError("SESSION", `short read: ${got} of ${length} bytes`);
@@ -277,6 +287,12 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     const single: Uint8Array = first;
     let blob: Blob | null = null;
     return { get blob() { return (blob ??= new Blob([single as BlobPart])); }, sha256, bytes: single };
+  }
+
+  /** Arriendo de la sesión abierta: el ticket de envío lo nombra (el servidor ata la parte a su bot). */
+  function lease(): DirectLease | null {
+    const session = controller?.currentSession;
+    return session ? { sessionId: session.session_id, transportId: session.transport_id } : null;
   }
 
   async function close(): Promise<void> {
@@ -288,7 +304,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     await r?.shutdown().catch(() => {});
   }
 
-  return Object.freeze({ ready, send, read, close });
+  return Object.freeze({ ready, send, read, lease, close });
 }
 
 export * from "./catalogDirectTypes";

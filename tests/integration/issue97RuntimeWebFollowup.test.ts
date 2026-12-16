@@ -99,7 +99,7 @@ describe("Issue #97 production runtime follow-up", () => {
     expect(controller).toContain('observePlayStep("DIRECT_BACKGROUND_GET_CHAT"');
     expect(controller).not.toContain('observePlayStep("DIRECT_VERIFY"');
     expect(controller).toContain('const ensureOpening = () => { if (this.state !== opening) throw new Error("Galer Cloud Web transport startup was superseded."); };');
-    expect(controller).toContain("if (bootstrap) await this.api.stop().catch(() => {});");
+    expect(controller).toContain("if (bootstrap) await this.api.stop(bootstrap.session_id).catch(() => {});");
   });
 
   it("keeps the retired beat-topic resolution out of the Cloud", () => {

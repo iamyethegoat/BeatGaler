@@ -4,8 +4,8 @@ import { installMtcutePingSocketRecovery } from "./mtcutePingSocketRecovery";
 import { playTrace, playTraceSpan } from "../playback/playTrace";
 import type { WebVaultPeerRef } from "./webVaultPeerCache";
 import { DirectSendError, runDirectSend, type DirectSendDeps, type ResumableUploadState } from "../library/catalog/catalogDirectCore";
+import { CatalogCipherError, CipherStreamDecryptor, PLAIN_CHUNK_BYTES, cipherSizeOf, plainRangeToCipherRange } from "../library/catalog/catalogFileCipher";
 import { Sha256 } from "../library/catalog/catalogSha256";
-import { sha256Digest } from "../library/catalog/catalogDigest";
 import { prepareWebTempAuth, type PreparedWebTempAuth, type TempAuthBinding, type TempAuthLongJson, type TempAuthSessionState } from "./webTempAuth";
 import {
   createWakeup,
@@ -14,6 +14,7 @@ import {
   type WebTransportTempAuthBound,
   type WebTransportTempAuthPrepared,
   type WebTransportCatalogSendResult,
+  type WebTransportVerifiedPeers,
   WEB_CATALOG_READ_MAX_BYTES,
   WEB_DIRECT_MAX_FILE_BYTES,
   type WebTransportErrorCode,
@@ -70,14 +71,23 @@ const scope = globalThis as unknown as WorkerScope;
 /** Cliente MTProto conectado y la recuperación del socket por ping que se suelta con él. */
 type ClientSlot = { client: TelegramClient; primaryDcId: number; pingRecovery: (() => void) | null };
 /**
- * La sesión abierta, o null sin sesión: un vault, un bot y el cliente vigente (`active`). Lecturas y envíos solo con `verified` (el vault
- * verificado con ese cliente). Una renovación sin cortes cambia `active` sin cerrar la sesión (ver `renewal`).
+ * Cajón (canal de almacenamiento compartido) del arriendo. `peer`: el del canal para el bot del arriendo (la pista de la página o el resuelto
+ * aquí). `ready`: su resolución con el cliente del arriendo, en curso o hecha (los escribibles en `verify`; los demás en su primera lectura);
+ * un fallo la deja en null y la siguiente lectura lo reintenta.
  */
-type WorkerSession = { chatId: number; botId: string; vaultPeer: WebVaultPeerRef | null; active: ClientSlot; verified: boolean };
+type DrawerEntry = { chat: number; writable: boolean; peer: WebVaultPeerRef | null; ready: Promise<void> | null };
+/** Arriendo de un bot: `transportId` es su `transport_bots.id` (el de los tickets), `botId` su id de Telegram; cajones por chatId en texto. */
+type SessionLease = { sessionId: string; transportId: string; botId: string; drawers: Map<string, DrawerEntry> };
+/**
+ * La sesión abierta, o null sin sesión: un arriendo y el cliente vigente (`active`). Lecturas y envíos solo con `verified` (cajones escribibles
+ * resueltos con ese cliente). Una renovación sin cortes o un relevo a otro bot sustituyen la sesión sin cerrarla (ver `renewal`).
+ */
+type WorkerSession = SessionLease & { active: ClientSlot; verified: boolean };
 let current: WorkerSession | null = null;
 // Cambia al cerrar la sesión: invalida lo que estaba en curso (carriles, resolución de medios, una apertura a medias). El relevo la conserva.
 let sessionGeneration = 0;
-// Peers aprendidos por mtcute: se conservan entre claves temporales del mismo bot en este Worker (un Worker nuevo recibe el de la página).
+// Peers aprendidos por mtcute: se conservan entre claves temporales del mismo bot en este Worker (un Worker nuevo recibe los de la página).
+// Un relevo a otro bot conecta con una memoria nueva y la deja aquí al confirmarse.
 let transportStorage: MemoryStorage | null = null;
 let transportStorageBotId = "";
 
@@ -99,9 +109,12 @@ const RETIRED_CLIENT_GRACE_MS = 20_000;
  *    se destruye pasado un margen. Un fallo (`abandon`) cierra la ventana y sigue el vigente (la página decide si reabre).
  * La ventana está acotada: nadie espera más que ella. Si el vínculo invalida al cliente anterior en el proveedor, una lectura que falla espera
  * al relevo (`after`) y sigue en el cliente nuevo desde donde iba.
+ * Relevo a otro bot (`handover`, Ola 2): el mismo camino con el arriendo nuevo y una memoria de peers nueva; el cliente anterior sigue sirviendo
+ * las lecturas en curso durante el margen (su clave es de otro bot: el vínculo nuevo no la invalida) y una lectura que falla vuelve a resolver
+ * su medio en el bot nuevo (las referencias de archivo son por bot).
  */
 const renewal = (() => {
-  type Staged = ClientSlot & { identityOk: boolean; readyOk: boolean };
+  type Staged = ClientSlot & { lease: SessionLease; storage: MemoryStorage; identityOk: boolean; readyOk: boolean };
   let staged: Staged | null = null;
   const retiring = new Set<TelegramClient>();
   let windowUntil = 0;
@@ -122,21 +135,26 @@ const renewal = (() => {
       if (effects > 0) await effectsDrained.wait(RENEWAL_WINDOW_MS);
       try { return await operation(); } catch (error) { endWindow(); throw error; }
     },
-    /** `connect` entrega el cliente nuevo (ya conectado) a `install`, que lo deja preparado y suelta al que hubiera antes. */
-    async stage(connect: (install: (slot: ClientSlot) => void) => Promise<void>): Promise<void> {
+    /**
+     * `connect` entrega el cliente nuevo (ya conectado con `storage`) a `install`, que lo deja preparado para `lease` y suelta al que hubiera
+     * antes.
+     */
+    async stage(lease: SessionLease, storage: MemoryStorage, connect: (install: (slot: ClientSlot) => void) => Promise<void>): Promise<void> {
       openWindow();
       try {
         await connect(slot => {
           const replaced = staged;
-          staged = { ...slot, identityOk: false, readyOk: false };
+          staged = { ...slot, lease, storage, identityOk: false, readyOk: false };
           void releaseSlot(replaced);
         });
       } catch (error) { endWindow(); throw error; }
     },
-    /** El cliente que se verifica: el preparado durante un relevo (el vigente ya lo estaba); si no, el vigente. */
-    target(): { staged: Staged | null; client: TelegramClient } {
+    /** El cliente que se verifica y su arriendo: los preparados durante un relevo (el vigente ya lo estaba); si no, los vigentes. */
+    target(): { staged: Staged | null; client: TelegramClient; lease: SessionLease } {
       const candidate = staged;
-      return { staged: candidate, client: candidate ? candidate.client : requireConnected().active.client };
+      if (candidate) return { staged: candidate, client: candidate.client, lease: candidate.lease };
+      const session = requireConnected();
+      return { staged: null, client: session.active.client, lease: session };
     },
     confirm(candidate: Staged | null, check: "identityOk" | "readyOk"): void {
       if (!candidate) return;
@@ -145,8 +163,9 @@ const renewal = (() => {
       staged = null;
       const previous = current.active;
       previous.pingRecovery?.();
-      current.active = { client: candidate.client, primaryDcId: candidate.primaryDcId, pingRecovery: candidate.pingRecovery };
-      current.verified = true;
+      current = { ...candidate.lease, active: { client: candidate.client, primaryDcId: candidate.primaryDcId, pingRecovery: candidate.pingRecovery }, verified: true };
+      transportStorage = candidate.storage;
+      transportStorageBotId = candidate.lease.botId;
       endWindow();
       if (previous.client !== candidate.client) {
         retiring.add(previous.client);
@@ -225,8 +244,9 @@ function tempAuthRelease(handle: string): { released: boolean } {
   return { released: false };
 }
 
-// ---- SHA-256 de las lecturas del catálogo, calculado en el Worker según llegan los bytes ----
-type ReadHashSession = { hasher: Sha256; next: number; messageId: number };
+// ---- SHA-256 de las lecturas del catálogo (bytes cifrados), calculado en el Worker según llegan ----
+// `object`: chat, mensaje y documento. No lleva el bot: los bytes son los mismos aunque un relevo cambie de bot a mitad de la descarga.
+type ReadHashSession = { hasher: Sha256; next: number; object: string };
 const readHashSessions = new Map<string, ReadHashSession>();
 const MAX_READ_HASH_SESSIONS = 16;
 // Lecturas del catálogo en curso (cancelables con la orden `cancel`).
@@ -381,11 +401,12 @@ async function closeSession(): Promise<void> {
   await Promise.all([releaseSlot(closing?.active), ...renewal.reset()]);
 }
 
-// ---- Medios del vault por mensaje ----
+// ---- Medios de los cajones por bot, chat y mensaje ----
 // Promesa compartida: lecturas simultáneas del mismo mensaje lo piden una vez. Un mensaje inexistente o no descargable queda recordado
-// (no cambia al repetir); un fallo de red no. Una renovación sin cortes (mismo bot y vault) conserva lo resuelto.
-type VaultMedia = { media: FileDownloadLocation; totalBytes: number };
-const vaultMedia = new Map<number, Promise<VaultMedia>>();
+// (no cambia al repetir); un fallo de red no. Una renovación sin cortes (mismo bot) conserva lo resuelto; las referencias de archivo son por
+// bot, de ahí la clave `${botId}:${chatId}:${messageId}`. `cipherSize` y `documentId` son los del mensaje (se comparan con los de PostgreSQL).
+type VaultMedia = { media: FileDownloadLocation; cipherSize: number; documentId: string };
+const vaultMedia = new Map<string, Promise<VaultMedia>>();
 const MAX_VAULT_MEDIA_ENTRIES = 256;
 const MEDIA_RESOLUTION_RETRY_DELAY_MS = 70;
 
@@ -418,24 +439,52 @@ async function resolveVaultMedia(active: TelegramClient, chat: number, messageId
   const message = messages.find(candidate => Number(candidate?.id || 0) === messageId);
   if (!message) throw new WorkerTransportError("ROUTE_MISSING", "Galer Cloud object no longer exists.");
   const media = downloadableMedia(message);
-  return { media, totalBytes: Math.max(0, Number((media as { fileSize?: number }).fileSize || 0)) };
+  const documentId = (media as unknown as { raw?: { id?: { toString(): string } } }).raw?.id;
+  return {
+    media,
+    cipherSize: Math.max(0, Number((media as { fileSize?: number }).fileSize || 0)),
+    documentId: documentId === undefined || documentId === null ? "" : String(documentId.toString()),
+  };
 }
 
-// La caché es de la sesión, que hoy tiene un solo chat de almacenamiento: basta el id del mensaje.
-function mediaFor(active: TelegramClient, chat: number, messageId: number): Promise<VaultMedia> {
-  let entry = vaultMedia.get(messageId);
-  if (entry) vaultMedia.delete(messageId);
+function mediaFor(active: TelegramClient, botId: string, chat: number, messageId: number): Promise<VaultMedia> {
+  const key = `${botId}:${chat}:${messageId}`;
+  let entry = vaultMedia.get(key);
+  if (entry) vaultMedia.delete(key);
   else {
     const pending = resolveVaultMedia(active, chat, messageId);
     entry = pending;
     pending.catch(error => {
       const permanent = error instanceof WorkerTransportError && (error.code === "ROUTE_MISSING" || error.code === "MEDIA_UNAVAILABLE");
-      if (!permanent && vaultMedia.get(messageId) === pending) vaultMedia.delete(messageId);
+      if (!permanent && vaultMedia.get(key) === pending) vaultMedia.delete(key);
     });
   }
-  vaultMedia.set(messageId, entry);
-  while (vaultMedia.size > MAX_VAULT_MEDIA_ENTRIES) vaultMedia.delete(vaultMedia.keys().next().value as number);
+  vaultMedia.set(key, entry);
+  while (vaultMedia.size > MAX_VAULT_MEDIA_ENTRIES) vaultMedia.delete(vaultMedia.keys().next().value as string);
   return entry;
+}
+
+const DRAWER_CHAT_RE = /^-100[0-9]{1,15}$/;
+
+/** El arriendo que manda la página, o null si falta algo: id, bot y al menos un cajón con chat de canal válido. */
+function leaseOf(session: Partial<InitializeCommand["session"]>): SessionLease | null {
+  const drawers = new Map<string, DrawerEntry>();
+  for (const drawer of Array.isArray(session.drawers) ? session.drawers : []) {
+    const chat = Number(drawer?.chatId);
+    if (typeof drawer?.chatId !== "string" || !DRAWER_CHAT_RE.test(drawer.chatId) || !Number.isSafeInteger(chat) || typeof drawer.writable !== "boolean") return null;
+    const peer = drawer.peer?.channelId === channelIdOf(chat) ? drawer.peer : null;
+    drawers.set(drawer.chatId, { chat, writable: drawer.writable, peer, ready: null });
+  }
+  const sessionId = typeof session.session_id === "string" ? session.session_id : "";
+  const transportId = typeof session.transport_id === "string" ? session.transport_id : "";
+  const botId = session.expected_bot_id ? String(session.expected_bot_id) : "";
+  return drawers.size > 0 && sessionId && transportId && botId ? { sessionId, transportId, botId, drawers } : null;
+}
+
+/** Renovación del mismo arriendo: conserva los peers ya resueltos como pistas (la verificación del cliente nuevo los vuelve a comprobar). */
+function renewedLease(lease: SessionLease, previous: SessionLease): SessionLease {
+  for (const [chatId, entry] of lease.drawers) entry.peer ??= previous.drawers.get(chatId)?.peer ?? null;
+  return lease;
 }
 
 async function initialize(command: InitializeCommand): Promise<void> {
@@ -444,25 +493,27 @@ async function initialize(command: InitializeCommand): Promise<void> {
   const session: Partial<InitializeCommand["session"]> = command.session ?? {};
   try {
     const primaryDcId = Number((session.temp_primary_dcs as any)?.main?.id || 0);
-    const chatId = Number(session.chat_id);
-    const botId = String(session.expected_bot_id);
-    const valid = Boolean(session.chat_id) && Number.isSafeInteger(chatId) && chatId !== 0 && Boolean(session.expected_bot_id) &&
+    const lease = leaseOf(session);
+    const valid = lease !== null &&
       Number.isInteger(session.temp_api_id) && Number(session.temp_api_id) > 0 && session.temp_auth_key instanceof Uint8Array &&
       session.temp_auth_key.byteLength === 256 && isTempAuthLongJson(session.temp_session_id) &&
       isTempAuthSessionState(session.temp_session_state) && Number.isInteger(primaryDcId) && primaryDcId >= 1 &&
       primaryDcId <= 5 && Boolean(session.temp_primary_dcs);
-    // Renovación sin cortes (ver `renewal`): una renovación de clave del mismo vault, mismo bot y mismo DC que el cliente vigente ya verificado.
-    // Una sesión nueva o cualquier otro caso cierra la sesión como siempre.
-    if (valid && command.renewal === true && current?.verified && current.chatId === chatId && current.botId === botId &&
-        current.active.primaryDcId === primaryDcId) {
-      await renewal.stage(install => connectClient(command.session, primaryDcId, install));
+    // Sin cortes (ver `renewal`), con la sesión vigente ya verificada: una renovación de clave del mismo arriendo, mismo bot y mismo DC, o un
+    // relevo (`handover`) a otro arriendo, que la página solo manda si sustituye al vigente. Una sesión nueva o cualquier otro caso cierra la
+    // sesión como siempre.
+    const sameLease = lease !== null && current !== null && !command.handover && lease.sessionId === current.sessionId &&
+      lease.botId === current.botId && lease.transportId === current.transportId && current.active.primaryDcId === primaryDcId;
+    if (valid && lease && command.renewal === true && current?.verified && (sameLease || command.handover === true)) {
+      const storage = sameLease ? storageFor(lease.botId) : new MemoryStorage();
+      const staged = sameLease ? renewedLease(lease, current) : lease;
+      await renewal.stage(staged, storage, install => connectClient(command.session, primaryDcId, storage, install));
     } else {
       await closeSession();
-      if (!valid) {
+      if (!valid || !lease) {
         throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
       }
-      const vaultPeer = session.vault_peer?.channelId === channelIdOf(chatId) ? session.vault_peer : null;
-      await connectClient(command.session, primaryDcId, active => { current = { chatId, botId, vaultPeer, active, verified: false }; });
+      await connectClient(command.session, primaryDcId, storageFor(lease.botId), active => { current = { ...lease, active, verified: false }; });
     }
   } finally {
     if (session.temp_auth_key instanceof Uint8Array) session.temp_auth_key.fill(0);
@@ -470,27 +521,32 @@ async function initialize(command: InitializeCommand): Promise<void> {
   playTrace("WORKER_INITIALIZE_DONE", { elapsed_ms: Date.now() - started });
 }
 
+// Keep mtcute's learned peers across temporary-auth replacements of the same bot in this Worker.
+// A new Worker receives the verified peer hints from the renderer cache.
+function storageFor(botId: string): MemoryStorage {
+  if (!transportStorage || transportStorageBotId !== botId) {
+    transportStorage = new MemoryStorage();
+    transportStorageBotId = botId;
+  }
+  return transportStorage;
+}
+
 /** Conecta un cliente MTProto con la clave temporal vinculada de `session` (ya validada) y lo entrega a `install`. */
 async function connectClient(
   session: InitializeCommand["session"],
   primaryDcId: number,
+  storage: MemoryStorage,
   install: (slot: ClientSlot) => void,
 ): Promise<void> {
   const started = Date.now();
   const expectedBot = String(session.expected_bot_id);
   const previousClient = current?.active.client ?? null;
   const generation = sessionGeneration;
-  // Keep mtcute's learned peer across temporary-auth replacements in this Worker.
-  // A new Worker receives the verified peer hint from the renderer cache.
-  if (!transportStorage || transportStorageBotId !== expectedBot) {
-    transportStorage = new MemoryStorage();
-    transportStorageBotId = expectedBot;
-  }
   const nextCrypto = new WebCryptoProvider({ wasmInput: mtcuteWasmUrl });
   const next = new TelegramClient({
     apiId: Number(session.temp_api_id),
     apiHash: "",
-    storage: transportStorage,
+    storage,
     crypto: nextCrypto,
     disableUpdates: false,
     // La consola del navegador no lleva avisos del transporte: nombran al proveedor y sus servidores.
@@ -543,19 +599,16 @@ function requireReady(): WorkerSession {
   return session;
 }
 
-/**
- * El chat de almacenamiento que pide una lectura o un envío, si es de la sesión (hoy solo su vault); si no, null y no se toca: nunca se lee
- * ni se envía a otro destino por un valor mal formado (el envío falla como PERMANENT CHAT_MISMATCH, sin efecto). Compara el texto exacto.
- */
-function storageChat(session: WorkerSession, chatId: string): number | null {
-  return String(chatId) === String(session.chatId) ? session.chatId : null;
+/** El cajón que pide una lectura o un envío, si es del arriendo; si no, null y no se toca: nunca se lee ni se envía fuera de los cajones de la sesión. Compara el texto exacto. */
+function drawerOf(lease: SessionLease, chatId: string): DrawerEntry | null {
+  return lease.drawers.get(String(chatId)) ?? null;
 }
 
 async function verifyIdentity(): Promise<void> {
-  const { staged, client } = renewal.target();
+  const { staged, client, lease } = renewal.target();
   try {
     const self = await client.getMe();
-    if (!self?.isBot || String(self.id) !== current?.botId) {
+    if (!self?.isBot || String(self.id) !== lease.botId) {
       throw new WorkerTransportError("SESSION_INVALID", "Temporary authorization resolved to the wrong transport identity.");
     }
     renewal.confirm(staged, "identityOk");
@@ -595,81 +648,102 @@ async function acquireVaultPeerForBot(active: TelegramClient, chatId: number): P
   };
 }
 
-async function verifyReady(): Promise<WebVaultPeerRef> {
-  const { staged, client: active } = renewal.target();
-  const session = requireConnected();
-  const { chatId } = session;
-  const started = Date.now();
-  const deadline = started + 25_000;
+const PEER_RESOLUTION_DEADLINE_MS = 25_000;
+
+/**
+ * Resuelve con `active` el peer del canal de un cajón y lo deja en la memoria de mtcute (la pista de la página si vale; si no, la regla del hash
+ * cero de los bots, con reintentos acotados). Lo resuelto queda en `entry.peer`.
+ */
+async function resolveDrawerPeer(active: TelegramClient, entry: DrawerEntry): Promise<WebVaultPeerRef> {
+  const { chat: chatId } = entry;
+  const deadline = Date.now() + PEER_RESOLUTION_DEADLINE_MS;
+  let resolved: WebVaultPeerRef | null = null;
+  // A real mtcute client always exposes call(). With no persisted hint, use
+  // Telegram's bot zero-hash rule immediately instead of depending on the
+  // timing or contents of a membership update. Minimal test doubles without
+  // call() retain the cached getChat path.
+  const hint = entry.peer;
+  let forceZeroHashDiscovery = !hint && typeof active.call === "function";
+  if (hint) {
+    try {
+      const hinted = await active.getChat({
+        _: "inputPeerChannel",
+        channelId: hint.channelId,
+        accessHash: new Long(hint.accessHash.low, hint.accessHash.high),
+      });
+      if (Number(hinted.id) !== chatId) throw new WorkerTransportError("SESSION_INVALID", "Cached vault peer belongs to another chat.");
+      resolved = hint;
+    } catch (error) {
+      if (error instanceof WorkerTransportError) throw error;
+      // A stale access hash is a peer bootstrap miss. Reacquire from the
+      // membership update instead of treating it as a dead MTProto session.
+      if (!(error instanceof MtPeerNotFoundError) && !/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/i.test(String(error))) throw error;
+      entry.peer = null;
+      forceZeroHashDiscovery = true;
+    }
+  }
+  let attempt = 0;
+  while (!resolved) {
+    attempt += 1;
+    try {
+      if (forceZeroHashDiscovery) {
+        resolved = await acquireVaultPeerForBot(active, chatId);
+        continue;
+      }
+      const chat = await active.getChat(chatId);
+      if (Number(chat.id) !== chatId) {
+        throw new WorkerTransportError("SESSION_INVALID", "Vault verification resolved to another chat.");
+      }
+      const peer = await active.resolvePeer(chatId);
+      if (peer._ !== "inputPeerChannel" || !peer.accessHash || peer.channelId !== channelIdOf(chatId)) {
+        throw new WorkerTransportError("PEER_NOT_RESOLVED", "Vault peer has no usable channel access hash.");
+      }
+      resolved = {
+        channelId: peer.channelId,
+        accessHash: { low: peer.accessHash.low, high: peer.accessHash.high },
+      };
+    } catch (error) {
+      const retryable = error instanceof MtPeerNotFoundError ||
+        (error instanceof WorkerTransportError && error.code === "PEER_NOT_RESOLVED") ||
+        /CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/i.test(String(error));
+      if (!retryable) throw error;
+      // A cached peer can itself be stale. Do not spend the whole retry
+      // window replaying it; the bot zero-hash path is authoritative here.
+      const switchingToZeroHash = !forceZeroHashDiscovery;
+      forceZeroHashDiscovery = true;
+      if (switchingToZeroHash) continue;
+      if (Date.now() >= deadline) {
+        throw new WorkerTransportError("PEER_NOT_RESOLVED", error instanceof Error ? error.message : String(error));
+      }
+      const delayMs = Math.min(1_500, 200 * (2 ** Math.min(attempt - 1, 3)), deadline - Date.now());
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  }
+  entry.peer = resolved;
+  return resolved;
+}
+
+/** Peer del cajón listo para `active` (una resolución compartida por las lecturas simultáneas; un fallo se reintenta en la siguiente). */
+function drawerReady(active: TelegramClient, entry: DrawerEntry, fresh = false): Promise<void> {
+  if (!entry.ready || fresh) {
+    const pending = resolveDrawerPeer(active, entry).then(() => {});
+    entry.ready = pending;
+    pending.catch(() => { if (entry.ready === pending) entry.ready = null; });
+  }
+  return entry.ready;
+}
+
+/** Resuelve los cajones escribibles del arriendo con el cliente que se verifica y devuelve sus peers (la página los recuerda por bot). */
+async function verifyReady(): Promise<WebTransportVerifiedPeers> {
+  const { staged, client: active, lease } = renewal.target();
   try {
-    let resolved: WebVaultPeerRef | null = null;
-    // A real mtcute client always exposes call(). With no persisted hint, use
-    // Telegram's bot zero-hash rule immediately instead of depending on the
-    // timing or contents of a membership update. Minimal test doubles without
-    // call() retain the cached getChat path.
-    const hint = session.vaultPeer;
-    let forceZeroHashDiscovery = !hint && typeof active.call === "function";
-    if (hint) {
-      try {
-        const hinted = await active.getChat({
-          _: "inputPeerChannel",
-          channelId: hint.channelId,
-          accessHash: new Long(hint.accessHash.low, hint.accessHash.high),
-        });
-        if (Number(hinted.id) !== chatId) throw new WorkerTransportError("SESSION_INVALID", "Cached vault peer belongs to another chat.");
-        resolved = hint;
-      } catch (error) {
-        if (error instanceof WorkerTransportError) throw error;
-        // A stale access hash is a peer bootstrap miss. Reacquire from the
-        // membership update instead of treating it as a dead MTProto session.
-        if (!(error instanceof MtPeerNotFoundError) && !/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/i.test(String(error))) throw error;
-        session.vaultPeer = null;
-        forceZeroHashDiscovery = true;
-      }
-    }
-    let attempt = 0;
-    while (!resolved) {
-      attempt += 1;
-      try {
-        if (forceZeroHashDiscovery) {
-          resolved = await acquireVaultPeerForBot(active, chatId);
-          continue;
-        }
-        const chat = await active.getChat(chatId);
-        if (Number(chat.id) !== chatId) {
-          throw new WorkerTransportError("SESSION_INVALID", "Vault verification resolved to another chat.");
-        }
-        const peer = await active.resolvePeer(chatId);
-        if (peer._ !== "inputPeerChannel" || !peer.accessHash || peer.channelId !== channelIdOf(chatId)) {
-          throw new WorkerTransportError("PEER_NOT_RESOLVED", "Vault peer has no usable channel access hash.");
-        }
-        resolved = {
-          channelId: peer.channelId,
-          accessHash: { low: peer.accessHash.low, high: peer.accessHash.high },
-        };
-      } catch (error) {
-        const retryable = error instanceof MtPeerNotFoundError ||
-          (error instanceof WorkerTransportError && error.code === "PEER_NOT_RESOLVED") ||
-          /CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/i.test(String(error));
-        if (!retryable) throw error;
-        // A cached peer can itself be stale. Do not spend the whole retry
-        // window replaying it; the bot zero-hash path is authoritative here.
-        const switchingToZeroHash = !forceZeroHashDiscovery;
-        forceZeroHashDiscovery = true;
-        if (switchingToZeroHash) continue;
-        if (Date.now() >= deadline) {
-          throw new WorkerTransportError("PEER_NOT_RESOLVED", error instanceof Error ? error.message : String(error));
-        }
-        const delayMs = Math.min(1_500, 200 * (2 ** Math.min(attempt - 1, 3)), deadline - Date.now());
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-      }
-    }
-    session.vaultPeer = resolved;
-    // En una renovación, la caché de medios del cliente vigente sigue valiendo (mismo bot y vault).
+    const writable = Array.from(lease.drawers).filter(([, entry]) => entry.writable);
+    await Promise.all(writable.map(([, entry]) => drawerReady(active, entry, true)));
+    // En una renovación del mismo bot, la caché de medios del cliente vigente sigue valiendo.
     if (staged) renewal.confirm(staged, "readyOk");
-    else session.verified = true;
+    else requireConnected().verified = true;
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
-    return resolved;
+    return writable.flatMap(([chatId, entry]) => entry.peer ? [{ chatId, peer: entry.peer }] : []);
   } catch (error) {
     renewal.abandon(staged);
     playTrace("DIRECT_BACKGROUND_GET_CHAT_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
@@ -685,7 +759,7 @@ function cancelRead(targetRequestId: string): { cancelled: boolean } {
 
 // E70 (Direct B): envío de una parte del catálogo. La identidad (random_id) y el caption los fijó el servidor ANTES del efecto (ticket);
 // la subida y el envío están separados para distinguir «sin efecto» (subida) de «efecto posible» (envío). Nunca reintenta por su cuenta.
-// E78: progreso de las subidas por partes en curso (random_id → file_id + partes confirmadas). Vive en la memoria del Worker: sobrevive a la
+// E78: progreso de las subidas por partes en curso (bot y random_id → file_id, partes confirmadas y SHA de lo cifrado). Vive en la memoria del Worker: sobrevive a la
 // sustitución del cliente MTProto por renovación de clave y a un reintento del mismo envío; se pierde al recargar la página (entonces se empieza de nuevo).
 const resumableUploads = new Map<string, ResumableUploadState>();
 async function waitClientReady(timeoutMs = 90_000): Promise<void> {
@@ -708,17 +782,25 @@ async function saveBigFilePart(client: TelegramClient, args: { fileId: unknown; 
 
 async function catalogSend(requestId: string, input: Extract<WebTransportWorkerCommand, { op: "catalog_send" }>["input"]): Promise<WebTransportCatalogSendResult> {
   const session = requireReady();
-  const chat = storageChat(session, input.chatId);
-  if (chat === null) throw new DirectSendError({ kind: "PERMANENT", code: "CHAT_MISMATCH", retryAfterMs: 0 });
-  if (!(input.file instanceof Blob) || input.file.size <= 0 || input.file.size > WEB_DIRECT_MAX_FILE_BYTES) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_INVALID", retryAfterMs: 0 });
-  playTrace("WORKER_CATALOG_SEND_BEGIN", { bytes: input.file.size });
-  // Todo el envío va por la sesión con la que empezó (su bot y su chat, los del recibo) y con su cliente VIGENTE: durante una subida larga la
-  // clave temporal puede renovarse y el cliente MTProto se sustituye. Si esa sesión ya no está, falla SIN efecto (ni sube por otra ni llama a
-  // sendMedia) y quien envía reintenta con la misma identidad (C7.8). El envío (único efecto) nunca empieza durante un relevo, y el vínculo
-  // de una clave nueva espera a que termine (ver `renewal`).
+  // Ticket de otro bot (el arriendo cambió con un relevo): sin efecto; quien envía pide un ticket nuevo, que el servidor ata al bot vigente.
+  if (String(input.transportId) !== session.transportId) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_BOT_MISMATCH", retryAfterMs: 1_000 });
+  // Solo a un cajón escribible del arriendo; nunca a otro destino por un valor mal formado.
+  const writableChat = (lease: SessionLease): number | null => {
+    const drawer = drawerOf(lease, input.chatId);
+    return drawer?.writable ? drawer.chat : null;
+  };
+  const chat = writableChat(session);
+  if (chat === null) throw new DirectSendError({ kind: "PERMANENT", code: "ROUTE_MISSING", retryAfterMs: 0 });
+  // Tope sobre el tamaño CIFRADO (el que llega a Telegram); el núcleo comprueba que corresponde al archivo en claro.
+  if (!(input.file instanceof Blob) || input.file.size <= 0 || !Number.isSafeInteger(input.size) || input.size > WEB_DIRECT_MAX_FILE_BYTES) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_INVALID", retryAfterMs: 0 });
+  playTrace("WORKER_CATALOG_SEND_BEGIN", { bytes: input.size });
+  // Todo el envío va por la sesión con la que empezó (su bot y su cajón, los del recibo) y con su cliente VIGENTE: durante una subida larga la
+  // clave temporal puede renovarse y el cliente MTProto se sustituye. Si esa sesión ya no está (o un relevo cambió de bot), falla SIN efecto
+  // (ni sube por otra ni llama a sendMedia) y quien envía reintenta (C7.8). El envío (único efecto) nunca empieza durante un relevo, y el
+  // vínculo de una clave nueva espera a que termine (ver `renewal`).
   const sameSession = (): WorkerSession | null => {
     const now = current;
-    return now?.verified && now.botId === session.botId && now.chatId === session.chatId ? now : null;
+    return now?.verified && now.botId === session.botId && now.transportId === session.transportId && writableChat(now) === chat ? now : null;
   };
   const changed = () => new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_CHANGED", retryAfterMs: 5_000 });
   const uploadClient = async (): Promise<TelegramClient> => {
@@ -741,117 +823,224 @@ async function catalogSend(requestId: string, input: Extract<WebTransportWorkerC
     resumable: {
       savePart: async (args) => saveBigFilePart(await uploadClient(), args), waitReady: () => waitClientReady(),
       newFileId: () => { const bits = crypto.getRandomValues(new Int32Array(2)); return Long.fromBits(bits[0], bits[1], false); },
-      load: (randomId) => resumableUploads.get(randomId) ?? null,
-      save: (randomId, state) => { if (state) { resumableUploads.set(randomId, state); if (resumableUploads.size > 8) resumableUploads.delete(resumableUploads.keys().next().value as string); } else resumableUploads.delete(randomId); },
+      // Las partes subidas son del bot que las subió: el progreso se guarda por bot y random_id.
+      load: (randomId) => resumableUploads.get(`${session.botId}:${randomId}`) ?? null,
+      save: (randomId, state) => {
+        const key = `${session.botId}:${randomId}`;
+        if (state) { resumableUploads.set(key, state); if (resumableUploads.size > 8) resumableUploads.delete(resumableUploads.keys().next().value as string); } else resumableUploads.delete(key);
+      },
       makeInputFile: (state, fileName) => ({ _: "inputFileBig", id: state.fileId as Long, parts: state.totalParts, name: fileName }),
     },
     makeMedia: (uploaded, o) => InputMedia.document(uploaded as never, { fileName: o.fileName, fileMime: o.fileMime, fileSize: o.fileSize, caption: o.caption }),
     toLong: (decimal) => Long.fromString(decimal, false),
     chatId: chat,
     onProgress: (uploadedBytes, totalBytes) => scope.postMessage({ requestId, event: "progress", progress: { uploadedBytes, totalBytes } }),
-  }, { file: input.file, filename: input.filename, mime: input.mime || "application/octet-stream", caption: input.caption, randomId: input.randomId, size: input.size })
+  }, { file: input.file, filename: input.filename, mime: input.mime || "application/octet-stream", caption: input.caption, randomId: input.randomId, size: input.size, cipher: input.cipher })
     .catch((error: unknown) => { throw sessionChanged ?? error; });
-  playTrace("WORKER_CATALOG_SEND_DONE", { bytes: input.file.size, message_id: receipt.messageId });
+  playTrace("WORKER_CATALOG_SEND_DONE", { bytes: input.size, message_id: receipt.messageId });
   return { ...receipt, senderId: session.botId, chatId: String(chat) };
 }
 
-// Sesión de hash de una lectura del catálogo: solo continúa si este trozo empieza justo donde terminó el anterior del mismo mensaje.
-function readHashSessionFor(input: WebTransportCatalogReadInput, messageId: number, offset: number): ReadHashSession | null {
+// Sesión de hash de una lectura del catálogo: solo continúa si este trozo empieza justo donde terminó el anterior del mismo objeto.
+function readHashSessionFor(input: WebTransportCatalogReadInput, object: string, cipherOffset: number): ReadHashSession | null {
   const id = input.hash?.session;
   if (!id) return null;
   const existing = readHashSessions.get(id);
-  if (offset === 0) {
-    const fresh: ReadHashSession = { hasher: new Sha256(), next: 0, messageId };
+  if (cipherOffset === 0) {
+    const fresh: ReadHashSession = { hasher: new Sha256(), next: 0, object };
     readHashSessions.delete(id);
     readHashSessions.set(id, fresh);
     while (readHashSessions.size > MAX_READ_HASH_SESSIONS) readHashSessions.delete(readHashSessions.keys().next().value as string);
     return fresh;
   }
-  if (existing && existing.next === offset && existing.messageId === messageId) return existing;
+  if (existing && existing.next === cipherOffset && existing.object === object) return existing;
   readHashSessions.delete(id);
   return null;
 }
 
-// Para seguir una lectura tras la sustitución del cliente (renovación de la clave temporal) sin devolver un error a la página.
+// Para seguir una lectura tras la sustitución del cliente (renovación de la clave temporal o relevo de bot) sin devolver un error a la página.
 const READ_REPLACEMENT_WAIT_MS = 20_000;
 const MAX_READ_CLIENT_SWITCHES = 2;
+// Sub-lecturas (getFile) de una lectura en vuelo a la vez (Ola 2, puerta G-ENC B-2; se revisa tras B-3).
+const READ_SUBREADS_INFLIGHT = 8;
+const SUBREAD_MAX_BYTES = 512 * 1024;
+const MIB = 1024 * 1024;
+const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/;
 
-// E70 (Direct B): lectura de un rango de un mensaje del vault con partes de hasta 512 KiB.
-// El llamador (catalogDirectPort) encadena rangos. Con `hash`, el SHA-256 de los bytes realmente recibidos se calcula aquí: de una vez (WebCrypto)
-// si la lectura es un solo trozo; si no, según llegan, en una sesión encadenada.
+type SubRead = { pos: number; chunk: number; sub: number };
+/**
+ * Hallazgo E72 (proveedor real): upload.getFile exige que cada petición (limit) sea múltiplo de 4096, divisor de 1 MiB y no cruce un límite de
+ * 1 MiB; mtcute además usa `limit` como posición final, no como longitud. Cada sub-lectura es UNA petición de tamaño potencia de dos (≤ 512 KiB)
+ * que no cruza el límite; se acota con `fileSize = fin` (sin `limit`) para que mtcute no pida más trozos.
+ */
+function subReadPlan(offset: number, length: number): SubRead[] {
+  const plan: SubRead[] = [];
+  for (let got = 0; got < length;) {
+    const pos = offset + got; const boundary = (Math.floor(pos / MIB) + 1) * MIB; const remain = length - got;
+    let chunk = 4096; while (chunk < Math.min(SUBREAD_MAX_BYTES, remain)) chunk *= 2;
+    while (chunk > 4096 && pos + chunk > boundary) chunk /= 2;
+    const sub = Math.min(remain, chunk);
+    plan.push({ pos, chunk, sub });
+    got += sub;
+  }
+  return plan;
+}
+
+/** Rango cifrado (trozos enteros de BGE1) de una lectura, o TRANSFER_FAILED si el rango en claro no cumple el contrato. */
+function cipherRangeOf(input: WebTransportCatalogReadInput) {
+  const cipher = input.cipher;
+  const plainSize = Number(cipher?.partPlainSize);
+  const offset = Number(input.offset);
+  const length = Number(input.length);
+  const end = offset + length;
+  const valid = Boolean(cipher && typeof cipher.key === "object" && cipher.key !== null && typeof cipher.keyId === "string") &&
+    Number.isInteger(cipher.partIndex) && cipher.partIndex >= 0 && Number.isSafeInteger(plainSize) && plainSize > 0 &&
+    Number(input.cipherSize) === cipherSizeOf(plainSize) &&
+    Number.isSafeInteger(offset) && offset >= 0 && offset % PLAIN_CHUNK_BYTES === 0 && Number.isSafeInteger(length) && length > 0 &&
+    end <= plainSize && (end % PLAIN_CHUNK_BYTES === 0 || end === plainSize);
+  if (!valid) throw new WorkerTransportError("TRANSFER_FAILED", "Galer Cloud catalog read range is invalid.");
+  const range = plainRangeToCipherRange(offset, length, plainSize);
+  if (range.cipherLength > WEB_CATALOG_READ_MAX_BYTES) throw new WorkerTransportError("TRANSFER_FAILED", "Galer Cloud catalog read range is too large.");
+  return range;
+}
+
+/** Fallos de BGE1: los de los bytes (etiqueta, truncado, de más, longitud) son DECRYPT_FAILED, permanente; el resto, de la petición. */
+function readFailure(error: unknown): unknown {
+  if (!(error instanceof CatalogCipherError)) return error;
+  if (error.code === "BAD_INPUT" || error.code === "UNSUPPORTED") return new WorkerTransportError("TRANSFER_FAILED", error.message);
+  return new WorkerTransportError("DECRYPT_FAILED", `Galer Cloud stored object failed its integrity check (${error.code}).`);
+}
+
+/** De dónde se lee: el cliente, el bot y el medio resuelto con ese bot. */
+type ReadSource = { client: TelegramClient; botId: string; resolved: VaultMedia };
+
+/** Medio de la lectura con el cliente y el arriendo dados: peer del cajón listo, mensaje resuelto y comprobado contra PostgreSQL. */
+async function readSourceFor(lease: SessionLease, client: TelegramClient, input: WebTransportCatalogReadInput, messageId: number): Promise<ReadSource> {
+  const drawer = drawerOf(lease, input.chatId);
+  if (!drawer) throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object belongs to another storage chat.");
+  await drawerReady(client, drawer);
+  const resolved = await mediaFor(client, lease.botId, drawer.chat, messageId);
+  // Quien tiene la clave puede cifrar contenido válido: el mensaje tiene que ser el documento y el tamaño que fijó PostgreSQL.
+  if (resolved.documentId !== input.documentId || resolved.cipherSize !== Number(input.cipherSize)) {
+    throw new WorkerTransportError("MEDIA_MISMATCH", "Galer Cloud stored object does not match the catalog.");
+  }
+  return { client, botId: lease.botId, resolved };
+}
+
+// E70 (Direct B) + Ola 2 (BGE1): lectura de un rango EN CLARO de una parte cifrada. El rango se lleva a trozos enteros, sus bytes cifrados se
+// piden con sub-lecturas en paralelo (hasta READ_SUBREADS_INFLIGHT) y cada respuesta entra EN ORDEN en el descifrador en una microtarea, después
+// de pedir la siguiente (subtle.decrypt trabaja en el hilo que llama: solo descifra el Worker). El llamador (catalogDirectPort) encadena rangos.
+// Con `hash`, el SHA-256 de los bytes cifrados recibidos se calcula aquí según llegan, en una sesión encadenada entre llamadas.
 async function catalogRead(requestId: string, input: WebTransportCatalogReadInput): Promise<WebTransportCatalogReadResult> {
   const session = requireReady();
-  let active = session.active.client;
-  const chat = storageChat(session, input.chatId);
-  if (chat === null) throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object belongs to another storage chat.");
   const messageId = Number(input.messageId || 0);
-  const offset = Math.floor(Number(input.offset));
-  const length = Math.floor(Number(input.length));
-  if (!Number.isSafeInteger(messageId) || messageId <= 0) throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object reference is invalid.");
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset % 4096 !== 0 || !Number.isSafeInteger(length) || length <= 0 || length > WEB_CATALOG_READ_MAX_BYTES) {
-    throw new WorkerTransportError("TRANSFER_FAILED", "Galer Cloud catalog read range is invalid.");
+  if (!Number.isSafeInteger(messageId) || messageId <= 0 || !DOCUMENT_ID_RE.test(String(input.documentId))) {
+    throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object reference is invalid.");
   }
-  const resolved = await mediaFor(active, chat, messageId);
-  active = current?.active.client ?? active; // la resolución pudo cruzar un relevo de cliente
-  const total = resolved.totalBytes;
-  const singleShotHash = input.hash?.final === true && offset === 0;
-  const hashSession = singleShotHash ? null : readHashSessionFor(input, messageId, offset);
-  if (total > 0 && offset >= total) return { buffer: new ArrayBuffer(0), totalBytes: total };
-  const want = total > 0 ? Math.min(length, total - offset) : length;
+  const range = cipherRangeOf(input);
+  const { cipher } = input;
+  let source = await readSourceFor(session, session.active.client, input, messageId);
+  // La resolución pudo cruzar una renovación de clave del mismo bot: se lee con el cliente vigente.
+  if (current?.verified && current.botId === source.botId) source = { ...source, client: current.active.client };
+  const hashSession = readHashSessionFor(input, `${input.chatId}:${messageId}:${input.documentId}`, range.cipherOffset);
   const controller = new AbortController();
   activeReads.set(requestId, controller);
-  const heartbeat = (loadedBytes: number) => scope.postMessage({ requestId, event: "read-progress", loadedBytes });
-  // El trozo se calcula sobre una copia del estado: si la lectura falla, la sesión queda como estaba y el reintento del mismo trozo encaja.
+  let received = 0;
+  const heartbeat = () => scope.postMessage({ requestId, event: "read-progress", loadedBytes: received });
+  // El hash se calcula sobre una copia del estado: si la lectura falla, la sesión queda como estaba y el reintento del mismo rango encaja.
   const hasher = hashSession ? hashSession.hasher.clone() : null;
-  const audio = input.priority === "audio";
-  try {
-    const out = new Uint8Array(want);
-    let got = 0;
-    heartbeat(0);
-    await withDataLane(async () => {
-      heartbeat(0);
-      let switches = 0;
-      // Hallazgo E72 (proveedor real): upload.getFile exige que cada petición (limit) sea múltiplo de 4096, divisor de 1 MiB y no cruce un límite de
-      // 1 MiB; mtcute además usa `limit` como posición final, no como longitud. Cada sub-lectura es UNA petición de tamaño potencia de dos que no cruza
-      // el límite; se acota con `fileSize = fin` (sin `limit`) para que mtcute no pida más trozos. Antes se pedían siempre 512 KiB por rango.
-      while (got < want) {
-        const pos = offset + got; const boundary = (Math.floor(pos / 1048576) + 1) * 1048576; const remain = want - got;
-        let chunk = 4096; while (chunk < Math.min(524288, remain)) chunk *= 2;
-        while (chunk > 4096 && pos + chunk > boundary) chunk /= 2;
-        const sub = Math.min(remain, chunk); let subGot = 0;
-        try {
-          for await (const part of active.downloadAsIterable(resolved.media, { abortSignal: controller.signal, stallTimeout: 20_000, partSize: chunk / 1024, offset: pos, fileSize: pos + sub })) {
-            const take = Math.min(part.byteLength, sub - subGot);
-            if (take > 0) out.set(part.subarray(0, take), got + subGot);
-            subGot += take;
-            if (subGot >= sub) break;
-          }
-        } catch (error) {
-          // Renovación de la clave a mitad de lectura: se repite esta sub-lectura en el cliente que toma el relevo, sin perder lo ya recibido.
-          if (controller.signal.aborted || switches >= MAX_READ_CLIENT_SWITCHES) throw error;
-          const next = await renewal.after(active, READ_REPLACEMENT_WAIT_MS);
-          if (!next || controller.signal.aborted) throw error;
-          active = next; switches += 1;
-          continue;
+  const decryptor = new CipherStreamDecryptor(cipher.key, cipher.keyId, cipher.partIndex, cipher.partPlainSize, Number(input.offset), Number(input.length));
+  const out = new Uint8Array(range.keep);
+  let at = 0;
+  let failure: unknown = null;
+  // Relevo de cliente a mitad de lectura (como mucho MAX_READ_CLIENT_SWITCHES por lectura): una sub-lectura que falla espera al cliente que lo
+  // toma y se repite en él sin perder lo recibido; un solo cambio para todas las que fallan a la vez. Con otro bot, el medio se vuelve a resolver.
+  let switches = 0;
+  let switching: Promise<ReadSource | null> | null = null;
+  const switchFrom = (failed: ReadSource): Promise<ReadSource | null> => {
+    if (source !== failed) return Promise.resolve(source);
+    switching ??= (async (): Promise<ReadSource | null> => {
+      if (switches >= MAX_READ_CLIENT_SWITCHES) return null;
+      switches += 1;
+      const next = await renewal.after(failed.client, READ_REPLACEMENT_WAIT_MS);
+      const now = current;
+      if (!next || controller.signal.aborted || !now?.verified) return null;
+      return now.botId === failed.botId ? { ...failed, client: next } : readSourceFor(now, next, input, messageId);
+    })().then(
+      replacement => { switching = null; if (replacement) source = replacement; return replacement; },
+      error => { switching = null; throw error; },
+    );
+    return switching;
+  };
+  const fetchSub = async (x: SubRead): Promise<Uint8Array> => {
+    for (let from = source; ;) {
+      const bytes = new Uint8Array(x.sub);
+      let got = 0;
+      try {
+        for await (const part of from.client.downloadAsIterable(from.resolved.media, { abortSignal: controller.signal, stallTimeout: 20_000, partSize: x.chunk / 1024, offset: x.pos, fileSize: x.pos + x.sub })) {
+          const take = Math.min(part.byteLength, x.sub - got);
+          if (take > 0) bytes.set(part.subarray(0, take), got);
+          got += take;
+          if (got >= x.sub) break;
         }
-        hasher?.update(out.subarray(got, got + subGot));
-        got += subGot;
-        heartbeat(got);
-        if (subGot < sub) break;
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        const next = await switchFrom(from);
+        if (!next || controller.signal.aborted) throw error;
+        from = next;
+        continue;
       }
-    }, audio ? "foreground" : "background");
-    if (got < want) throw new WorkerTransportError("MEDIA_UNAVAILABLE", `Galer Cloud returned a short object (${got} of ${want} bytes).`);
+      if (got < x.sub) throw new WorkerTransportError("MEDIA_UNAVAILABLE", `Galer Cloud returned a short object (${got} of ${x.sub} bytes at ${x.pos}).`);
+      received += got;
+      heartbeat();
+      return bytes;
+    }
+  };
+  try {
+    heartbeat();
+    await withDataLane(async () => {
+      heartbeat();
+      const plan = subReadPlan(range.cipherOffset, range.cipherLength);
+      const inflight: Array<Promise<Uint8Array> | null> = [];
+      const launch = (consumed: number) => {
+        while (inflight.length < plan.length && inflight.length < consumed + READ_SUBREADS_INFLIGHT) {
+          const pending = fetchSub(plan[inflight.length]);
+          pending.catch(() => {});
+          inflight.push(pending);
+        }
+      };
+      let decrypted: Promise<void> = Promise.resolve();
+      launch(0);
+      for (let index = 0; index < plan.length && failure === null; index += 1) {
+        const bytes = await inflight[index]!;
+        inflight[index] = null;
+        launch(index + 1); // el getFile siguiente se pide ANTES de descifrar este
+        hasher?.update(bytes);
+        const opened = Promise.resolve().then(() => decryptor.push(bytes));
+        opened.catch(error => { failure ??= error; controller.abort(); });
+        decrypted = decrypted.then(() => opened).then(pieces => { for (const piece of pieces) { out.set(piece, at); at += piece.byteLength; } });
+        decrypted.catch(() => {});
+      }
+      await decrypted;
+      decryptor.finish();
+    }, input.priority === "audio" ? "foreground" : "background");
+    if (at !== range.keep) throw new WorkerTransportError("DECRYPT_FAILED", "Galer Cloud stored object ended early.");
     let sha256: string | undefined;
-    if (singleShotHash) sha256 = await sha256Digest(out);
-    else if (hashSession && hasher) {
+    if (hashSession && hasher) {
       const id = input.hash!.session;
-      if (readHashSessions.get(id) === hashSession && hashSession.next === offset) {
+      if (readHashSessions.get(id) === hashSession && hashSession.next === range.cipherOffset) {
         hashSession.hasher = hasher;
-        hashSession.next = offset + got;
-        if (input.hash!.final) { sha256 = hasher.digestHex(); readHashSessions.delete(id); }
+        hashSession.next = range.cipherOffset + range.cipherLength;
+        if (input.hash!.final) {
+          if (hashSession.next === Number(input.cipherSize)) sha256 = hasher.digestHex();
+          readHashSessions.delete(id);
+        }
       } else readHashSessions.delete(id);
     }
-    return { buffer: out.buffer as ArrayBuffer, totalBytes: total || offset + got, ...(sha256 ? { sha256 } : {}) };
+    return { buffer: out.buffer as ArrayBuffer, totalBytes: cipher.partPlainSize, ...(sha256 ? { sha256 } : {}) };
+  } catch (error) {
+    controller.abort(); // las sub-lecturas que siguen en vuelo no sirven ya
+    throw readFailure(failure ?? error);
   } finally { activeReads.delete(requestId); }
 }
 

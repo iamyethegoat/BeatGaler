@@ -2,40 +2,57 @@
 // Este módulo no importa mtcute, el Worker ni el control de sesión: catalogTransfer y catalogMediaClient solo lo conocen a él, de modo que la
 // Gallery no paga ningún coste de arranque. La implementación real (catalogDirectPort.ts) se carga con `import()` en el primer uso.
 
+/**
+ * Ola 2 (BGE1): clave y parte de una lectura o un envío. La CryptoKey no es exportable y viaja en cada mensaje al Worker, que no guarda claves.
+ * `partIndex` es el `part_index` del catálogo (un mensaje de Telegram del slot) y `partPlainSize`, sus bytes en claro.
+ */
+export interface DirectCipher { key: CryptoKey; keyId: string; partIndex: number; partPlainSize: number }
 export interface DirectSendRequest {
+  /** Datos EN CLARO: el Worker los cifra con `cipher` mientras sube. */
   blob: Blob;
   filename: string;
   mime: string;
   caption: string;
   randomId: string;
   chatId: string;
+  /** Bot del ticket (`transport_bots.id`). Si ya no es el del arriendo vigente, el Worker falla sin efecto (SESSION_BOT_MISMATCH). */
+  transportId: string;
+  /** Tamaño cifrado (= cipherSizeOf(blob.size)). */
   size: number;
+  /** `declaredSha256`: SHA-256 de los bytes cifrados; si lo subido no coincide, no se envía (PART_BYTES_MISMATCH). */
+  cipher: DirectCipher & { declaredSha256: string };
 }
-export interface DirectSendResult { messageId: number; documentId: string | null; size: number; senderId: string; chatId: string }
-export interface DirectReadRef { chatId: string; messageId: number; size: number; mime?: string | null }
+export interface DirectSendResult { messageId: number; documentId: string | null; /** Cifrado. */ size: number; senderId: string; chatId: string }
+/** Objeto guardado: `documentId` y `size` (cifrado) los fija PostgreSQL; si el mensaje no coincide, MEDIA_MISMATCH. */
+export interface DirectReadRef { chatId: string; messageId: number; documentId: string; size: number; mime?: string | null; cipher: DirectCipher }
 /**
  * Prioridad de una lectura en el plano de datos. "audio": lo que el usuario va a oír ya (reproducción, siguiente pista); pasa delante de
  * las lecturas de fondo y tiene carriles reservados. "background" (por defecto): portadas, prefijos, precargas; nunca ocupa todos los carriles.
  */
 export type DirectReadPriority = "audio" | "background";
 export interface DirectReadOptions {
+  /** Rango EN CLARO dentro de la parte. Cualquier rango vale; leer trozos enteros (múltiplos de 65.520) no desperdicia bytes. */
   offset?: number;
   length?: number;
+  /** SHA-256 de los bytes CIFRADOS recibidos; solo para la parte entera leída desde 0. */
   hash?: boolean;
   signal?: AbortSignal;
   /** Por defecto "background". Ver DirectReadPriority. */
   priority?: DirectReadPriority;
 }
 export interface DirectReadResult {
+  /** Datos en claro, ya autenticados (GCM). */
   blob: Blob;
-  /** SHA-256 de los bytes REALMENTE recibidos (solo si se pidió y se leyó la parte completa); null → el llamador lo calcula si lo necesita. */
+  /** SHA-256 de los bytes CIFRADOS realmente recibidos (solo si se pidió y se leyó la parte completa); si no, null. */
   sha256: string | null;
   /**
-   * Los mismos bytes sin pasar por Blob, cuando la lectura llegó en un solo trozo (≤ 16 MiB): quien necesite un Uint8Array los usa
+   * Los mismos datos sin pasar por Blob, cuando la lectura llegó en un solo trozo (≤ 16 MiB cifrados): quien necesite un Uint8Array los usa
    * directamente (sin `blob.arrayBuffer()`, que copia). Solo lectura. Ausente en lecturas de varios trozos.
    */
   bytes?: Uint8Array;
 }
+/** Arriendo Direct vigente: el ticket de envío lo nombra y el servidor ata la parte a su bot. */
+export interface DirectLease { sessionId: string; transportId: string }
 export type DirectUnavailableReason = "UNSUPPORTED" | "SESSION" | "CLOSED";
 
 export class DirectUnavailableError extends Error {
@@ -70,6 +87,8 @@ export interface DirectPort {
   ready(signal?: AbortSignal, options?: DirectReadyOptions): Promise<boolean>;
   send(input: DirectSendRequest, options?: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void }): Promise<DirectSendResult>;
   read(ref: DirectReadRef, options?: DirectReadOptions): Promise<DirectReadResult>;
+  /** Arriendo de la sesión abierta, o null sin sesión. */
+  lease(): DirectLease | null;
   close(): Promise<void>;
 }
 
@@ -86,11 +105,12 @@ export function directEnvironmentSupported(): boolean {
  */
 export function createLazyDirectPort({ enabled, load }: { enabled: () => boolean; load: () => Promise<DirectPort> }): DirectPort {
   let real: Promise<DirectPort> | null = null;
+  let loaded: DirectPort | null = null; // el puerto ya cargado: `lease()` es síncrono
   const port = (): Promise<DirectPort> => {
     if (real) return real;
     const loading = load();
     real = loading;
-    void loading.catch(() => { if (real === loading) real = null; }); // una carga fallida se reintenta en la siguiente llamada
+    loading.then((p) => { if (real === loading) loaded = p; }, () => { if (real === loading) real = null; }); // una carga fallida se reintenta en la siguiente llamada
     return loading;
   };
   return Object.freeze({
@@ -116,6 +136,7 @@ export function createLazyDirectPort({ enabled, load }: { enabled: () => boolean
     },
     async send(input: DirectSendRequest, options?: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void }) { return (await port()).send(input, options); },
     async read(ref: DirectReadRef, options?: DirectReadOptions) { return (await port()).read(ref, options); },
-    async close() { const p = real; real = null; if (p) await (await p.catch(() => null))?.close().catch(() => {}); },
+    lease: () => loaded?.lease() ?? null,
+    async close() { const p = real; real = null; loaded = null; if (p) await (await p.catch(() => null))?.close().catch(() => {}); },
   });
 }

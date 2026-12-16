@@ -9,7 +9,7 @@
 //  - Prioridad baja: lecturas secuenciales, cesión al bucle de eventos, cancelable; nunca bloquea Gallery, Playbar ni las subidas.
 import { CatalogApiError } from "./catalogApi";
 import { DirectSendError } from "./catalogDirectCore";
-import type { DirectPort } from "./catalogDirectTypes";
+import type { DirectPort, DirectReadRef, DirectSendRequest } from "./catalogDirectTypes";
 import type { PrefixCache } from "./catalogPrefixCache";
 import { Sha256 } from "./catalogSha256";
 import { sleep } from "../../../lib/async";
@@ -78,7 +78,7 @@ export async function restoreFromMain({ account, manifest, cache, direct, signal
       if (aborted(signal)) return finish("aborted");
       let body: Uint8Array;
       try {
-        const r = await direct.read({ chatId: pack.direct.chatId, messageId: pack.direct.messageId, size: pack.sizeBytes }, { offset: run.start, length: run.end - run.start, signal });
+        const r = await direct.read({ chatId: pack.direct.chatId, messageId: pack.direct.messageId, size: pack.sizeBytes } as DirectReadRef /* Ola 2: W4 añade documentId y cipher */, { offset: run.start, length: run.end - run.start, signal });
         body = r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()); out.requests++; out.bytes += body.byteLength;
       } catch { if (aborted(signal)) return finish("aborted"); continue; } // MAIN ilegible: esos beats siguen por streaming normal
       for (const e of run.items) {
@@ -118,7 +118,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
       if (have.has(p.fileSha256) || !p.direct) continue;
       if (aborted(signal)) return finish("aborted");
       try {
-        const r = await direct.read({ chatId: p.direct.chatId, messageId: p.direct.messageId, size: p.direct.partSize }, { offset: 0, length: p.prefixLength, signal });
+        const r = await direct.read({ chatId: p.direct.chatId, messageId: p.direct.messageId, size: p.direct.partSize } as DirectReadRef /* Ola 2: W4 añade documentId y cipher */, { offset: 0, length: p.prefixLength, signal });
         out.requests++;
         if (await cache.put({ account, fileSha256: p.fileSha256, fileSize: p.fileSize, bytes: r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()), source: "stream" })) out.fetched++;
       } catch { if (aborted(signal)) return finish("aborted"); } // ese beat queda fuera de este MAIN y sigue pendiente
@@ -149,7 +149,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     // 5) envío directo navegador → Telegram. Sin efecto demostrado → se libera el ticket; incierto → no se reenvía ni se cancela (caduca solo).
     let sent: { messageId: number };
     try {
-      sent = await direct.send({ blob: new Blob(doc.parts as BlobPart[], { type: ticket.mime }), filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: doc.size }, { signal });
+      sent = await direct.send({ blob: new Blob(doc.parts as BlobPart[], { type: ticket.mime }), filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: doc.size } as DirectSendRequest /* Ola 2: W5 añade transportId y cipher */, { signal });
     } catch (error) {
       const failure = error instanceof DirectSendError ? error.failure : null;
       if (failure?.kind === "UNCERTAIN") return finish("uncertain", failure.code);
