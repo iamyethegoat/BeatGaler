@@ -41,3 +41,10 @@ test('sin base de datos: STOP-DATA (código 3), sin abrir MASTER, sin anillo de 
     assert.ok(!touched.includes('master') && !touched.includes('keyring') && !touched.includes('confirm'), touched.join(','));
   }
 });
+
+test('MASTER ocupado por otro proceso (monitor u otra herramienta): STOP-ENV MASTER_BUSY, código 3; la ayuda lo explica', async () => {
+  const { cli } = cliWithoutDb();
+  const busy = Object.assign(new Error('Another MASTER session is running'), { code: 'MASTER_BUSY', stop: 'STOP-ENV', detail: {} });
+  assert.deepEqual(cli.describeError(busy), { stop: 'STOP-ENV', code: 'MASTER_BUSY', message: busy.message, detail: {}, exit_code: 3 });
+  assert.match((await cli.run(['--help'])).result.help, /monitor[\s\S]*cerrojo MASTER[\s\S]*MASTER_BUSY/);
+});
