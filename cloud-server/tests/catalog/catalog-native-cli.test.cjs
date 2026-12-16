@@ -1,6 +1,7 @@
 'use strict';
 // T17-N — CLI nativa sin PostgreSQL real (pools falsos, red denegada): ayuda, uso, manifiestos (placeholders/secretos),
-// inspect solo lectura con rol, dry-run sin escrituras para activate/rebind-chat/reset, y el binario ignora DATABASE_URL.
+// inspect solo lectura con rol, dry-run sin escrituras para activate/reset, y el binario ignora DATABASE_URL. Ola 2: no hay
+// rebind-chat (la biblioteca no tiene chat) y reset no registra ni retira chats.
 // Las pruebas contra PostgreSQL real están en catalog-native-cli.integration.cjs (suite T17 del runner).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,7 +22,7 @@ const VAULT_ROW = (over = {}) => ({ id: 'v-u1', user_id: 'u1', telegram_chat_id:
   garbage_journal: 0, index_observations: 0, catalog: null, catalog_chats: null, quarantined: false, ...over });
 
 // Pool falso: responde por patrón y registra toda sentencia; `writes()` lista las que escribirían.
-function fakePool({ activation = ACTIVATION, canWrite = false, vaults = [VAULT_ROW()], cutover = 'READY', libraries = [], quarantined = 0, audit = [], respond = null } = {}) {
+function fakePool({ activation = ACTIVATION, canWrite = false, vaults = [VAULT_ROW()], cutover = 'READY', libraries = [], quarantined = 0, respond = null } = {}) {
   const statements = [];
   const client = {
     async query(sql, params = []) {
@@ -34,9 +35,7 @@ function fakePool({ activation = ACTIVATION, canWrite = false, vaults = [VAULT_R
       if (/count\(\*\)::int AS n FROM catalog_libraries/.test(text)) return { rows: [{ n: libraries.length }] };
       if (/count\(DISTINCT user_id\)::int AS n FROM control_plane_flush_quarantine/.test(text)) return { rows: [{ n: quarantined }] };
       if (/FROM vaults v WHERE/.test(text)) return { rows: params[0] == null ? vaults : vaults.filter((v) => v.user_id === params[0]) };
-      if (/SELECT id, user_id, telegram_chat_id FROM vaults WHERE user_id/.test(text)) return { rows: vaults.filter((v) => v.user_id === params[0]).map((v) => ({ id: v.id, user_id: v.user_id, telegram_chat_id: v.telegram_chat_id })) };
-      if (/FROM catalog_vault_rebind_audit WHERE user_id = \$1 AND vault_id = \$2 AND manifest_sha256/.test(text)) return { rows: [] };
-      if (/FROM catalog_vault_rebind_audit WHERE user_id = \$1 AND vault_id = \$2 AND from_chat_id/.test(text)) return { rows: audit };
+      if (/SELECT id, user_id FROM vaults WHERE user_id/.test(text)) return { rows: vaults.filter((v) => v.user_id === params[0]).map((v) => ({ id: v.id, user_id: v.user_id })) };
       if (/UNION ALL SELECT 'vaults'/.test(text)) return { rows: [] };
       if (/FROM catalog_libraries WHERE user_id/.test(text)) return { rows: libraries.filter((l) => l.user_id === params[0]) };
       if (/AS legacy_ops/.test(text)) return { rows: [{ legacy_ops: 0, catalog_ops: 0 }] };
@@ -57,14 +56,16 @@ function fakePool({ activation = ACTIVATION, canWrite = false, vaults = [VAULT_R
 }
 const rejects = (p, code, stop = null) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); if (stop) assert.equal(e.stop, stop); return true; });
 
-test('ayuda y uso: --help documenta los cinco comandos y el dry-run por defecto; sin comando o con comandos de la ruta histórica → USAGE sin tocar la base', async () => {
+test('ayuda y uso: --help documenta los cuatro comandos y el dry-run por defecto; sin comando, con rebind-chat o con comandos de la ruta histórica → USAGE sin tocar la base', async () => {
   const pool = fakePool();
   const c = cli.createNativeCli({ pool });
   const help = (await c.run(['--help'])).result.help;
-  for (const word of ['inspect', 'activate', 'rebind-chat', 'reset', 'allow-bots', 'ALREADY_ALLOWED', '--apply', 'dry-run', '--database-url', 'NOT_QUERIED', 'STOP-DATA']) assert.ok(help.includes(word), word);
+  for (const word of ['inspect', 'activate', 'reset', 'allow-bots', 'ALREADY_ALLOWED', '--apply', 'dry-run', '--database-url', 'NOT_QUERIED', 'STOP-DATA']) assert.ok(help.includes(word), word);
+  assert.ok(!help.includes('rebind'), 'Ola 2: rebind-chat no existe');
   assert.equal(help, cli.HELP);
   await rejects(c.run([]), 'USAGE');
-  for (const old of ['import-shadow', 'compare', 'freeze', 'drain', 'cutover', 'export-rollback', 'return-legacy']) await rejects(c.run([old]), 'USAGE');
+  for (const old of ['import-shadow', 'compare', 'freeze', 'drain', 'cutover', 'export-rollback', 'return-legacy', 'rebind-chat']) await rejects(c.run([old]), 'USAGE');
+  await rejects(c.run(['rebind-chat', '--manifest', write('rebind.json', { environment_id: 'lab', user_id: 'u1' }), '--apply']), 'USAGE');
   await rejects(c.run(['inspect']), 'USAGE'); // --environment obligatorio
   await rejects(c.run(['inspect', '--environment', 'lab', '--telegram']), 'USAGE'); // Telegram nunca se consulta
   await rejects(c.run(['reset', '--apply']), 'USAGE'); // --manifest obligatorio
@@ -75,10 +76,9 @@ test('ayuda y uso: --help documenta los cinco comandos y el dry-run por defecto;
 test('manifiestos: placeholders, formatos, secretos y WAIVED_TEST_ONLY se rechazan con STOP-CONTRACT antes de cualquier consulta', async () => {
   const pool = fakePool();
   const c = cli.createNativeCli({ pool });
-  const base = { environment_id: 'lab', run_id: 'run-1', user_id: 'u1', vault_id: 'v-u1', inventory_sha256: H, legacy_chat_id: '-1001', new_chat_id: '-1002', approval: { marked_discardable: true, ref: 'purp-2026-11-09' } };
+  const base = { environment_id: 'lab', run_id: 'run-1', user_id: 'u1', vault_id: 'v-u1', inventory_sha256: H, approval: { marked_discardable: true, ref: 'purp-2026-11-09' } };
   await rejects(c.run(['reset', '--manifest', write('r1.json', { ...base, run_id: 'identificador-unico' })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
-  await rejects(c.run(['reset', '--manifest', write('r2.json', { ...base, new_chat_id: 'chat' })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
-  await rejects(c.run(['reset', '--manifest', write('r3.json', { ...base, new_chat_id: '-1001' })]), 'SAME_CHAT', 'STOP-CONTRACT');
+  await rejects(c.run(['reset', '--manifest', write('r2.json', { ...base, inventory_sha256: 'not-a-hash' })]), 'MANIFEST_FIELD_INVALID', 'STOP-CONTRACT');
   await rejects(c.run(['reset', '--manifest', write('r4.json', { ...base, approval: { marked_discardable: false, ref: 'x1' } })]), 'VAULT_NOT_MARKED_DISCARDABLE', 'STOP-APPROVAL');
   await rejects(c.run(['reset', '--manifest', write('r5.json', { ...base, notes: { bot_token: '123:abc' } })]), 'MANIFEST_CONTAINS_SECRETS', 'STOP-CONTRACT');
   await rejects(c.run(['reset', '--manifest', write('r6.json', { ...base, source: 'postgres://user:pw@host/db' })]), 'MANIFEST_CONTAINS_SECRETS', 'STOP-CONTRACT');
@@ -279,7 +279,7 @@ test('inspect interrumpe la lectura, revierte y libera el cliente ante un fallo 
   assert.equal(fs.existsSync(out), false);
 });
 
-test('dry-run por defecto: activate, rebind-chat y reset solo leen (BEGIN READ ONLY), devuelven el plan WOULD_* y writes=0; activate repetido con el mismo manifiesto → ALREADY_ACTIVATED', async () => {
+test('dry-run por defecto: activate y reset solo leen (BEGIN READ ONLY), devuelven el plan WOULD_* y writes=0; activate repetido con el mismo manifiesto → ALREADY_ACTIVATED', async () => {
   const auth = write('auth-ok.json', { users: [{ id: 'u1', storageChatId: '-1001' }] });
   // activate sin activación previa, con vault cuyo id coincide con el determinista del importador
   const { deterministicId } = require('../../legacy-import-executor.js');
@@ -299,22 +299,19 @@ test('dry-run por defecto: activate, rebind-chat y reset solo leen (BEGIN READ O
   const sha = require('crypto').createHash('sha256').update(require('../../catalog/authority.js').canonicalJson(act)).digest('hex');
   assert.equal((await cli.createNativeCli({ pool: fakePool({ activation: { ...ACTIVATION, manifest_sha256: sha }, vaults: [vault] }) }).run(['activate', '--manifest', write('act.json', act), '--auth-json', auth])).result.outcome, 'ALREADY_ACTIVATED');
   await rejects(cli.createNativeCli({ pool: fakePool({ vaults: [vault] }) }).run(['activate', '--manifest', write('act.json', act), '--auth-json', auth]), 'ENVIRONMENT_ALREADY_ACTIVATED', 'STOP-CONTRACT');
-  // rebind-chat y reset en dry-run
+  // reset en dry-run (Ola 2: sin chats; el vault puede seguir apuntando a su chat antiguo, que nadie toca)
   const p2 = fakePool();
   const c2 = cli.createNativeCli({ pool: p2 });
-  const rb = (await c2.run(['rebind-chat', '--manifest', write('rb.json', { environment_id: 'lab', user_id: 'u1', vault_id: 'v-u1', from_chat_id: '-1001', to_chat_id: '-1002', approval_ref: 'purp-ok' })])).result;
-  assert.equal(rb.outcome, 'WOULD_REBIND'); assert.equal(rb.writes, 0); assert.ok(rb.plan.writes.includes('catalog_vault_rebind_audit append'));
-  await rejects(c2.run(['rebind-chat', '--manifest', write('rb2.json', { environment_id: 'lab', user_id: 'u1', vault_id: 'v-OTHER', from_chat_id: '-1001', to_chat_id: '-1002', approval_ref: 'purp-ok' })]), 'VAULT_ID_MISMATCH', 'STOP-DATA');
-  await rejects(c2.run(['rebind-chat', '--manifest', write('rb3.json', { environment_id: 'lab', user_id: 'u1', vault_id: 'v-u1', from_chat_id: '-1999', to_chat_id: '-1002', approval_ref: 'purp-ok' })]), 'FROM_CHAT_MISMATCH', 'STOP-DATA');
   const invU1 = (await c2.run(['inspect', '--environment', 'lab', '--allow-write-role', '--user', 'u1'])).result.vaults[0].inventory_sha256;
-  const rs = { environment_id: 'lab', run_id: 'run-1', user_id: 'u1', vault_id: 'v-u1', inventory_sha256: invU1, legacy_chat_id: '-1002', new_chat_id: '-1001', approval: { marked_discardable: true, ref: 'purp-ok' } };
-  await rejects(c2.run(['reset', '--manifest', write('rs0.json', rs)]), 'REBIND_AUDIT_MISSING', 'STOP-DATA'); // vault apunta al chat nuevo pero nadie lo rebindeó
-  const p3 = fakePool({ audit: [{ rebind_id: 'rebind-1' }] });
+  const rs = { environment_id: 'lab', run_id: 'run-1', user_id: 'u1', vault_id: 'v-u1', inventory_sha256: invU1, approval: { marked_discardable: true, ref: 'purp-ok' } };
+  await rejects(c2.run(['reset', '--manifest', write('rs0.json', { ...rs, vault_id: 'v-OTHER' })]), 'VAULT_ID_MISMATCH', 'STOP-DATA');
+  const p3 = fakePool();
   const r3 = (await cli.createNativeCli({ pool: p3, randomUUID: () => '0000-fixed' }).run(['reset', '--manifest', write('rs1.json', rs)])).result;
   assert.equal(r3.outcome, 'WOULD_RESET'); assert.equal(r3.writes, 0); assert.equal(r3.plan.generation_id, 'reset-0000-fixed'); assert.equal(r3.plan.library, 'INSERT POSTGRES');
-  assert.deepEqual(r3.plan.not_done, ['no DELETE of legacy rows', 'no media or INDEX deletion in Telegram (T24-N, separate authorization)']);
-  await rejects(cli.createNativeCli({ pool: fakePool({ audit: [{ rebind_id: 'rebind-1' }] }) }).run(['reset', '--manifest', write('rs2.json', { ...rs, inventory_sha256: 'c'.repeat(64) })]), 'INVENTORY_CHANGED', 'STOP-DATA');
-  await rejects(cli.createNativeCli({ pool: fakePool({ audit: [{ rebind_id: 'rebind-1' }], vaults: [VAULT_ROW({ direct_operations_live: 1 })] }) }).run(['reset', '--manifest', write('rs3.json', { ...rs, inventory_sha256: (await cli.createNativeCli({ pool: fakePool({ vaults: [VAULT_ROW({ direct_operations_live: 1 })] }) }).run(['inspect', '--environment', 'lab', '--allow-write-role'])).result.vaults[0].inventory_sha256 })]), 'LEGACY_OPERATIONS_IN_FLIGHT', 'STOP-DATA');
+  assert.equal('chats' in r3.plan, false); assert.equal('rebind_id' in r3.plan, false);
+  assert.deepEqual(r3.plan.not_done, ['no chat registered or retired (the library lives in the shared drawers)', 'no DELETE of legacy rows', 'no media or INDEX deletion in Telegram (T24-N, separate authorization)']);
+  await rejects(cli.createNativeCli({ pool: fakePool() }).run(['reset', '--manifest', write('rs2.json', { ...rs, inventory_sha256: 'c'.repeat(64) })]), 'INVENTORY_CHANGED', 'STOP-DATA');
+  await rejects(cli.createNativeCli({ pool: fakePool({ vaults: [VAULT_ROW({ direct_operations_live: 1 })] }) }).run(['reset', '--manifest', write('rs3.json', { ...rs, inventory_sha256: (await cli.createNativeCli({ pool: fakePool({ vaults: [VAULT_ROW({ direct_operations_live: 1 })] }) }).run(['inspect', '--environment', 'lab', '--allow-write-role'])).result.vaults[0].inventory_sha256 })]), 'LEGACY_OPERATIONS_IN_FLIGHT', 'STOP-DATA');
   await rejects(cli.createNativeCli({ pool: fakePool({ libraries: [{ user_id: 'u1', authority: 'POSTGRES', active_generation_id: 'native-1', epoch: '1' }] }) }).run(['reset', '--manifest', write('rs4.json', rs)]), 'LIBRARY_ALREADY_NATIVE', 'STOP-DATA');
   await rejects(cli.createNativeCli({ pool: fakePool({ activation: null }) }).run(['reset', '--manifest', write('rs5.json', rs)]), 'NOT_ACTIVATED', 'STOP-ENV');
   for (const p of [p2, p3]) assert.equal(p.writes().length, 0);
@@ -419,7 +416,7 @@ test('allow-bots --apply: bloquea la tabla, actualiza solo transport_bot_ids (ma
 test('binario: --help sale 0; sin --database-url sale 2 e ignora DATABASE_URL heredada; nunca imprime la URL', () => {
   const bin = path.join(__dirname, '..', '..', 'scripts', 'catalog-native.cjs');
   const help = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
-  assert.equal(help.status, 0); assert.ok(help.stdout.includes('rebind-chat'));
+  assert.equal(help.status, 0); assert.ok(help.stdout.includes('reset')); assert.ok(!help.stdout.includes('rebind'));
   const noUrl = spawnSync(process.execPath, [bin, 'inspect', '--environment', 'lab'], { encoding: 'utf8', env: { ...process.env, DATABASE_URL: 'postgres://ignored:secret@127.0.0.1:1/ignored' } });
   assert.equal(noUrl.status, 2);
   assert.ok(noUrl.stderr.includes('DATABASE_URL_REQUIRED'));

@@ -64,10 +64,9 @@ async function withCloud(exercise, { inMemory = false, prepare, restoreState, ac
     account.id = memory.seed.user({ username: account.username, email: account.email, password: {
       hash: await hashPassword(account.password, passwordSalt), salt: passwordSalt, algorithm: PASSWORD_HASH_ALGORITHM,
     } });
-    memory.seed.vault(account.id, { chatId: '-1001234567890', title: 'Vault de prueba' });
+    memory.seed.vault(account.id, { title: 'Vault de prueba' });
     await seedAuthority?.(memory);
     restoreState?.(stateDir);
-    require('../../master-storage').masterStorageReady = () => false;
     https.request = function request(options, ...args) {
       if (options?.hostname !== 'api.telegram.org' || options.method !== 'HEAD') {
         return originalHttpsRequest.call(this, options, ...args);

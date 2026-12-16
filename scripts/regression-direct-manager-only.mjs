@@ -38,22 +38,6 @@ const withoutSqlComments = source => source.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g
 const querySql = (node, receiver) => withoutSqlComments(calls(node, `${receiver}.query`).map(call => call.arguments[0]?.getText() || '').join('\n'));
 const branch = (node, condition) => one(nodes(node, item => ts.isIfStatement(item) && compact(item.expression) === condition), `branch ${condition}`);
 const before = (left, right, message) => { if (left.end > right.pos) fail(message); };
-const noCalls = (node, forbidden, label) => {
-  for (const call of nodes(node, item => ts.isCallExpression(item) || ts.isNewExpression(item))) {
-    if (forbidden.test(call.expression.getText())) fail(`${label} reaches ${call.expression.getText()}.`);
-  }
-};
-const noLocalReachability = (ast, entry, forbidden, label, seen = new Set()) => {
-  noCalls(entry, forbidden, label);
-  for (const call of nodes(entry, ts.isCallExpression)) {
-    if (!ts.isIdentifier(call.expression) || seen.has(call.expression.text)) continue;
-    const name = call.expression.text;
-    const local = nodes(ast, node => ts.isFunctionDeclaration(node) && node.name?.text === name && node.body);
-    if (!local.length) continue;
-    seen.add(name);
-    noLocalReachability(ast, bodyOf(one(local, `local function ${name}`)), forbidden, label, seen);
-  }
-};
 const boundedSection = (source, startMarker, endMarker) => {
   const start = source.indexOf(startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -87,7 +71,6 @@ verifyDirectFactoryReferences(read);
 const serverEntry = read('cloud-server', 'server.js');
 const serverCore = read('cloud-server', 'server-core.js');
 const server = `${serverEntry}\n${serverCore}`;
-const master = read('cloud-server', 'master-storage.js');
 const control = read('cloud-server', 'direct-transport-control.js');
 const envExample = read('cloud-server', '.env.example');
 const packageJson = JSON.parse(read('cloud-server', 'package.json'));
@@ -107,23 +90,12 @@ if (!serverEntry.includes('require("./server-core")')) fail('server.js no longer
 if (server.includes('new TelegramBot(') || server.includes('.startPolling(') || server.includes('bot.on("message"')) fail('001BeatGaler polling/command runtime returned.');
 if (/\bTELEGRAM_BOT_TOKEN\b|\bconst\s+BOT_TOKEN\b/.test(server)) fail('Cloud server still contains a permanent service/data-plane bot token variable.');
 if (!server.includes('001BeatGaler manager-only: no polling, no commands, no vault membership, no data plane')) fail('Manager-only invariant marker disappeared.');
-// Storage lifecycle composed by server.js (corte U1).
-const storageComposition = read('cloud-server', 'cloud-storage-composition.js');
-const storageLifecycle = read('cloud-server', 'user-storage-lifecycle.js');
-if (!serverEntry.includes('require("./cloud-storage-composition")')
-  || !storageComposition.includes("require('./user-storage-lifecycle')")) fail('server.js no longer composes the storage lifecycle.');
-
-// MASTER owns only vault/control responsibilities.
-const createBlock = block(parse('master-storage.js', master), 'createPrivateUserStorageGroup').getText();
-if (!createBlock.includes('new Api.channels.CreateChannel')) fail('MASTER no longer creates vaults.');
-if (/InviteToChannel|EditAdmin/.test(createBlock)) fail('Vault creation adds/promotes a permanent bot again.');
-const masterAst = parse('master-storage.js', master);
-const lifecycleAst = parse('user-storage-lifecycle.js', storageLifecycle);
+// Account storage composed by server.js (corte U1). Ola 2: a vault is a SQL row only, so the composition loads no module
+// (no MASTER, Telegram or INDEX path) and never creates a private group.
+const storageComposition = parse('cloud-storage-composition.js', read('cloud-server', 'cloud-storage-composition.js'));
+if (!serverEntry.includes('require("./cloud-storage-composition")')) fail('server.js no longer composes the account storage.');
+if (calls(storageComposition, 'require').length) fail('Account storage loads another module again (MASTER, Telegram or an INDEX path).');
 requireCall(block(serverAst, 'start'), 'createCloudStorage');
-// Neither MASTER vault creation nor the lifecycle's provisioning flight sends, uploads or pins any message (an INDEX).
-const indexWrite = /SendMessage|SendMedia|SendMultiMedia|UploadFile|UpdatePinnedMessage|sendMessage|sendDocument|sendFile|uploadFile|pinChatMessage|createIndex|writeIndex/;
-noLocalReachability(masterAst, block(masterAst, 'createPrivateUserStorageGroup'), indexWrite, 'MASTER may have regained the normal index path: vault creation');
-noLocalReachability(lifecycleAst, block(lifecycleAst, 'provision'), indexWrite, 'MASTER may have regained the normal index path: storage provisioning');
 
 if (!control.includes("getManagedBotToken")) fail('001BeatGaler no longer has its manager-only token role.');
 

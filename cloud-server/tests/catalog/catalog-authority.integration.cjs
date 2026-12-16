@@ -1,6 +1,7 @@
 'use strict';
 // T05-N — Autoridad nativa, 0027 y cerco contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T05`).
 // Cubre los criterios PASS de NATIVO r2.1 §15 (1–13). Cada test crea su DB efímera y la borra. Sin skips.
+// Ola 2: la biblioteca nace sin chat (vault sin chat privado, ninguna fila en catalog_library_chats); sus archivos van a los cajones.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -33,6 +34,7 @@ async function activate(pool, env = 'lab') {
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory)
     VALUES ($1, 'run-1', $2, 'FRESH_BOTS', $3, '[]')`, [env, BOTS, H]);
 }
+// `chat` null: un vault creado después de la Ola 2, sin chat privado.
 async function user(pool, id, chat, extra = '') {
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
   await pool.query(`INSERT INTO vaults(id, user_id, telegram_chat_id ${extra ? ',' + extra.split('=')[0] : ''}) VALUES ($1, $2, $3 ${extra ? ',' + extra.split('=')[1] : ''})`, [`v-${id}`, id, chat]);
@@ -42,7 +44,7 @@ const snapshot = async (pool) => (await pool.query(`SELECT md5(coalesce(string_a
   SELECT 'L' || user_id || authority || coalesce(active_generation_id, '') || authority_epoch AS t FROM catalog_libraries
   UNION ALL SELECT 'G' || user_id || generation_id || status || origin FROM catalog_generations
   UNION ALL SELECT 'C' || chat_id || user_id || state FROM catalog_library_chats
-  UNION ALL SELECT 'V' || id || user_id || telegram_chat_id || index_bootstrap_pending::text || catalog_native_eligible::text FROM vaults
+  UNION ALL SELECT 'V' || id || user_id || coalesce(telegram_chat_id, '-') || index_bootstrap_pending::text || catalog_native_eligible::text FROM vaults
   UNION ALL SELECT 'M' || user_id || object_id || status FROM catalog_media_objects
   UNION ALL SELECT 'Q' || user_id || index_message_id::text FROM library_quota_state
   UNION ALL SELECT 'B' || user_id || beat_id FROM library_beats
@@ -51,9 +53,9 @@ const snapshot = async (pool) => (await pool.query(`SELECT md5(coalesce(string_a
 const count = async (pool, table) => Number((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n);
 const auth = (pool, overrides = {}) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', ...overrides });
 
-test('PASS 1+2: vault elegible, GET /context nunca escribe y 20 provisiones concurrentes crean una sola biblioteca', () => withDb(async (pool, h) => {
+test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisiones concurrentes crean una sola biblioteca sin chat', () => withDb(async (pool, h) => {
   await activate(pool);
-  const uid = await user(pool, 'u1', '-1001', 'transport_bot_id=\'Bot20\'');
+  const uid = await user(pool, 'u1', null, 'transport_bot_id=\'Bot20\'');
   assert.deepEqual((await pool.query('SELECT catalog_native_eligible, index_bootstrap_pending FROM vaults WHERE id=$1', ['v-u1'])).rows[0], { catalog_native_eligible: true, index_bootstrap_pending: false });
   await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE id=$1', ['v-u1']); // las rutas de upsert lo ponen en true en INSERT nuevo (§3.2)
   await pool.query(`INSERT INTO direct_capabilities(capability_hash, internal_operation_id, user_id, tenant_id, installation_id, auth_session_hash, session_id, generation, vault_scope, operation_type, object_scope, status, issued_at, expires_at)
@@ -72,16 +74,18 @@ test('PASS 1+2: vault elegible, GET /context nunca escribe y 20 provisiones conc
     const eras = new Set(results.map((r) => r.context.authority_era)); assert.equal(eras.size, 1);
   } finally { await Promise.all(pools.map((p) => p.end())); }
   assert.equal(await count(pool, 'catalog_libraries'), 1);
-  const g = (await pool.query('SELECT status, origin, raw_index, source_hash, snapshot_id FROM catalog_generations')).rows;
+  const g = (await pool.query('SELECT status, origin, raw_index, source_hash, snapshot_id, descriptor_json FROM catalog_generations')).rows;
   assert.equal(g.length, 1); assert.deepEqual([g[0].status, g[0].origin, g[0].raw_index], ['ACTIVE', 'NATIVE', null]);
   assert.match(g[0].snapshot_id, /^native:/);
+  assert.deepEqual([JSON.parse(g[0].descriptor_json).vault_id, JSON.parse(g[0].descriptor_json).chat_id], ['v-u1', null]);
   const lib = (await pool.query('SELECT authority, migration_state, authority_epoch, cleanup_enabled, restore_hold, active_count FROM catalog_libraries')).rows[0];
   assert.deepEqual(lib, { authority: 'POSTGRES', migration_state: 'IDLE', authority_epoch: '1', cleanup_enabled: false, restore_hold: true, active_count: '0' });
-  assert.deepEqual((await pool.query('SELECT chat_id, state FROM catalog_library_chats')).rows, [{ chat_id: '-1001', state: 'CURRENT' }]);
+  assert.equal(await count(pool, 'catalog_library_chats'), 0, 'Ola 2: ninguna fila de chat');
+  assert.equal((await pool.query('SELECT telegram_chat_id FROM vaults WHERE id=$1', ['v-u1'])).rows[0].telegram_chat_id, null);
   assert.deepEqual((await pool.query('SELECT status, revoke_reason FROM direct_capabilities')).rows, [{ status: 'REVOKED', revoke_reason: 'CATALOG_NATIVE' }]);
   assert.equal((await pool.query('SELECT index_bootstrap_pending FROM vaults WHERE id=$1', ['v-u1'])).rows[0].index_bootstrap_pending, false);
   const ctx = await a.resolveContext({ userId: uid });
-  assert.deepEqual([ctx.authority, ctx.chat_id, ctx.generation_origin, ctx.counts.active], ['POSTGRES', '-1001', 'NATIVE', 0]);
+  assert.deepEqual([ctx.authority, 'chat_id' in ctx, ctx.generation_origin, ctx.counts.active], ['POSTGRES', false, 'NATIVE', 0]);
   assert.equal(await count(pool, 'catalog_account_deletions'), 0, '§6.1: nada crea filas de borrado');
 }));
 
@@ -124,12 +128,14 @@ test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → R
     await seed(u);
     await expectReset(u, reason);
   }
-  // Chat ya registrado por otra biblioteca y bot fuera de la lista de activación.
+  // El chat antiguo de un vault ya no cuenta (Ola 2: la biblioteca no lo registra) y bot fuera de la lista de activación.
   const owner = await user(pool, 'owner', '-3001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [owner]);
   assert.equal((await a.provisionLibrary({ userId: owner })).created, true);
   const other = await user(pool, 'other', '-3002'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [other]);
   await pool.query(`INSERT INTO catalog_library_chats(provider,chat_id,user_id,vault_id,state,retired_at) VALUES ('telegram','-3002',$1,'v-owner','LEGACY_ABANDONED',now())`, [owner]);
-  await expectReset(other, 'CHAT_ALREADY_REGISTERED');
+  const chatsBefore = (await pool.query('SELECT chat_id, user_id, state FROM catalog_library_chats ORDER BY chat_id')).rows;
+  assert.equal((await a.provisionLibrary({ userId: other })).created, true, 'un chat antiguo registrado por otra biblioteca no impide el alta');
+  assert.deepEqual((await pool.query('SELECT chat_id, user_id, state FROM catalog_library_chats ORDER BY chat_id')).rows, chatsBefore, 'la provisión no toca chats');
   const bot = await user(pool, 'bot', '-3003', "transport_bot_id='Bot99'"); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [bot]);
   await expectReset(bot, 'TRANSPORT_BOT_NOT_ALLOWED');
   // Sin bootstrap pendiente.
@@ -207,7 +213,10 @@ test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autoriza
   await activate(pool);
   const u = await user(pool, 'cas', '-7001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   await auth(pool).provisionLibrary({ userId: u });
-  await pool.query("INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('cas','m1','telegram','-7001',10,'PRESENT')");
+  // Ola 2: los archivos de una biblioteca nueva están en un cajón vivo.
+  await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
+  await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state) VALUES ('dr-1', 'A', '-1003000000007', 'master', 'OPEN')");
+  await pool.query("INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('cas','m1','telegram','-1003000000007',10,'PRESENT')");
   const before = await snapshot(pool);
   for (const [sql, code] of [
     ["DELETE FROM users WHERE id='cas'", 'BGC02'], ["DELETE FROM vaults WHERE user_id='cas'", 'BGC02'], ["DELETE FROM catalog_libraries WHERE user_id='cas'", 'BGC02'],
@@ -229,15 +238,16 @@ test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autoriza
   assert.equal(await count(pool, 'catalog_account_deletions'), 1, 'la evidencia mínima se conserva');
 }));
 
-test('PASS 10+7c: guarda de rebind, trigger, cuarentena abierta y rebind autorizado con el chat anterior RETIRED', () => withDb(async (pool) => {
+test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en la base con el chat anterior RETIRED (biblioteca anterior a la Ola 2)', () => withDb(async (pool) => {
   await activate(pool);
   const u = await user(pool, 'rb', '-8001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   const other = await user(pool, 'plain', '-8002');
   await auth(pool).provisionLibrary({ userId: u });
+  // Una biblioteca anterior a la Ola 2 conserva su chat CURRENT (la provisión actual ya no lo registra). La autoridad no tiene
+  // guarda de rebind ni hay CLI que abra la ventana: solo quedan las reglas de 0027/0034 en la base.
+  assert.equal(authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' }).assertVaultRebindAllowed, undefined);
+  await pool.query("INSERT INTO catalog_library_chats(provider,chat_id,user_id,vault_id,state) VALUES ('telegram','-8001','rb','v-rb','CURRENT')");
   await pool.query("INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('rb','m1','telegram','-8001',10,'PRESENT')");
-  // Origen: sin rebind abierto → CATALOG_VAULT_REBIND_FORBIDDEN; usuario sin catálogo → permitido.
-  await assert.rejects(auth(pool).assertVaultRebindAllowed({ userId: u, fromChatId: '-8001' }), (e) => e.code === 'CATALOG_VAULT_REBIND_FORBIDDEN');
-  assert.deepEqual(await auth(pool).assertVaultRebindAllowed({ userId: other, fromChatId: '-8002' }), { native: false });
   // Trigger de respaldo: UPDATE directo del chat, id o user_id → BGR03 con DETAIL user_id.
   for (const sql of ["UPDATE vaults SET telegram_chat_id='-8009' WHERE user_id='rb'", "UPDATE vaults SET id='v-x' WHERE user_id='rb'"]) {
     const err = await pool.query(sql).then(() => null, (e) => e);
@@ -250,7 +260,7 @@ test('PASS 10+7c: guarda de rebind, trigger, cuarentena abierta y rebind autoriz
   await assert.rejects(auth(pool).resolveContext({ userId: u }), (e) => e.code === 'VAULT_QUARANTINED' && e.status === 409);
   await assert.rejects(auth(pool).provisionLibrary({ userId: u }), (e) => e.code === 'VAULT_QUARANTINED');
   assert.equal((await auth(pool).resolveContext({ userId: other }).catch((e) => e)).code, 'LIBRARY_RESET_REQUIRED', 'el otro usuario no se ve afectado');
-  // Rebind autorizado (T17-N rebind-chat): ventana OPEN → el UPDATE pasa, el chat anterior queda RETIRED y las ubicaciones intactas.
+  // Ventana de rebind en la base (0034): OPEN → el UPDATE pasa, el chat anterior queda RETIRED y las ubicaciones intactas.
   await pool.query("INSERT INTO catalog_chat_rebinds(rebind_id,user_id,vault_id,from_chat_id,to_chat_id) VALUES ('rb1','rb','v-rb','-8001','-8009')");
   assert.equal(await one(pool, "UPDATE vaults SET telegram_chat_id='-8008' WHERE user_id='rb'"), 'BGR03', 'solo hacia el chat del rebind');
   assert.equal(await tx(pool, async (c) => {
@@ -267,7 +277,7 @@ test('PASS 10+7c: guarda de rebind, trigger, cuarentena abierta y rebind autoriz
   assert.equal(await one(pool, "INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('rb','m3','telegram','-8009',12,'PRESENT')"), 'OK');
   assert.equal(await one(pool, "UPDATE catalog_chat_rebinds SET state='OPEN', closed_at=NULL WHERE rebind_id='rb1'"), '23514', 'un rebind cerrado no se reabre');
   const ctx = await auth(pool).resolveContext({ userId: u });
-  assert.deepEqual([ctx.chat_id, ctx.authority_epoch], ['-8009', '2']);
+  assert.deepEqual(['chat_id' in ctx, ctx.authority_epoch], [false, '2']);
 }));
 
 test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vieja, tenant ajeno y cambio entre check y commit', () => withDb(async (pool) => {

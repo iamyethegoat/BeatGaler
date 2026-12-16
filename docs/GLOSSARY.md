@@ -16,7 +16,7 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 - **Transacción de biblioteca** — Envoltorio SQL que aplica la política de la intención elegida: `read`, `status`, `deriveWrite`, `mutate`, `continuePurge` o `round` (`cloud-server/catalog/library-tx.js`).
 - **Lápida (catálogo)** — Fila de `catalog_tombstones` que se escribe en la misma transacción que pasa un beat a PURGED, para que la salida definitiva del catálogo quede registrada (`cloud-server/catalog/purge.js`).
 - **Lápida (cuenta)** — Registro de cuenta eliminada con retención configurable (`BEATGALER_ACCOUNT_TOMBSTONE_RETENTION_DAYS`) que vive en el estado local del host, no en PostgreSQL (`cloud-server/account-lifecycle.js`).
-- **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. El CLI `rebind-chat` puede resolverla (`cloud-server/catalog/library-tx.js`, `cloud-server/catalog/native-cli.js`).
+- **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. Desde la Ola 2 ningún CLI la resuelve (`rebind-chat` se retiró) (`cloud-server/catalog/authority.js`, `cloud-server/catalog/native-cli.js`).
 
 ## Cliente del catálogo
 
@@ -31,7 +31,7 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 - **Direct B** — Transporte de medios entre navegador y Telegram mediante una clave MTProto temporal del navegador vinculada por el Cloud (`src/features/library/catalog/catalogDirectPort.ts`, `cloud-server/catalog/direct.js`).
 - **Capacidad** — Autorización de duración limitada (por defecto 10 min) que el Cloud emite para una transferencia Direct; se guarda su hash, nunca el valor. Vive en la tabla `direct_capabilities`; las transacciones de identidad la revocan al cerrar sesión, cambiar la contraseña o borrar la cuenta (`cloud-server/identity-accounts.js`, `cloud-server/identity-account-auth.js`).
 - **Clave temporal MTProto** — `temp_auth_key` generada en el navegador y vinculada a una sesión MTProto con `auth.bindTempAuthKey`; nunca se devuelve al Cloud ni se mezcla con la clave permanente, `bot_token` o `api_hash`, que no llegan al navegador (`src/features/cloud/webTransportSession.ts`, `cloud-server/direct-transport-control.js`).
-- **MASTER** — Sesión de usuario de Telegram del operador, usada para crear y administrar vaults y tareas internas excepcionales (`cloud-server/direct-transport-control.js`, `cloud-server/TELEGRAM-DIRECT-V5-BOTAPI.md`).
+- **MASTER** — Sesión de usuario de Telegram del operador, usada por las herramientas de operador (cajones, membresías) y tareas internas excepcionales; desde la Ola 2 no crea grupos privados por cuenta (`cloud-server/direct-transport-control.js`, `cloud-server/TELEGRAM-DIRECT-V5-BOTAPI.md`).
 - **MANAGER** — Bot gestor que obtiene mediante la API de bots los tokens de los bots gestionados del pool (`managerBotApiCall` en `cloud-server/direct-transport-control.js`).
 - **C7.8** — Regla de integridad que persiste la identidad antes de enviar y reconcilia un envío incierto sin reenviarlo a ciegas (`cloud-server/catalog/direct.js`, `src/features/library/catalog/catalogTransfer.ts`).
 

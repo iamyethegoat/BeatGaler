@@ -196,7 +196,7 @@
     "GET /telegram/connect/status": [[401,"p06",{"error":"string"}],[403,"p06",{"error":"string"}]]
   },
   "controls": {
-    "GET /auth/health": [[200,"p04",{"account_auth":"boolean","master_group_limit":"number","master_storage_ready":"boolean","ok":"boolean","storage_mode":"string"}],[200,"p04",{"account_auth":"boolean","master_group_limit":"number","master_storage_ready":"boolean","ok":"boolean","storage_mode":"string"}]],
+    "GET /auth/health": [[200,"p04",{"account_auth":"boolean","ok":"boolean"}],[200,"p04",{"account_auth":"boolean","ok":"boolean"}]],
     "GET /transport/status": [[200,"p04",{"bots":[],"direct":"boolean","ok":"boolean"}],[200,"p04",{"bots":[],"direct":"boolean","ok":"boolean"}]],
     "GET /catalog/v1/context": [[503,"p08",{"code":"string","detail":{"reason":"string"},"error":"string"}],[503,"p08",{"code":"string","detail":{"reason":"string"},"error":"string"}]],
     "POST /auth/sessions": [[401,"p04",{"code":"string","error":"string"}],[200,"p04",{"ok":"boolean","sessions":[{"client_name":"null","created_at":"string","current":"boolean","expires_at":"string","id":"string","last_seen_at":"string"}]}]]

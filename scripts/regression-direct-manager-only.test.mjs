@@ -33,8 +33,6 @@ assert.doesNotThrow(() => verifyDirectArchitecture(read),
 // In-memory mutations: prove the guards reject plausible regressions without
 // ever modifying runtime sources or contacting Telegram/PostgreSQL.
 const mutations = [
-  ['missing MASTER creation boundary', 'cloud-server/master-storage.js',
-    'async function createPrivateUserStorageGroup(', 'async function renamedVaultCreation(', /function boundary createPrivateUserStorageGroup/],
   ['permanent token in the normalized transport bot', 'cloud-server/direct-vault-assignment.js',
     '    id,\n    quarantined:', '    id, token: value.token,\n    quarantined:', /whitelist public identity\/state/],
   ['bot eligibility ignores quarantine', 'cloud-server/direct-vault-assignment.js',
@@ -73,16 +71,13 @@ const mutations = [
     '    bot_token: _botToken,', '    // bot_token: _botToken,', /must strip bot_token/],
   ['catalog handle skips authenticate', 'cloud-server/catalog/routes.js',
     'const user = authenticate(req, res);', "const user = { id: 'untrusted' };", /call authenticate/],
-  // Corte U1: storage lifecycle composed in cloud-storage-composition.js (rewritten checks follow that chain).
+  // Corte U1: account storage composed in cloud-storage-composition.js. Ola 2: it loads no MASTER or Telegram module.
   ['storage composition not started by server.js', 'cloud-server/server.js',
     'const storage = createCloudStorage({ vaults: identity.port.vaults, env });', 'const storage = null;',
     /Expected exactly one call createCloudStorage/],
-  ['MASTER vault creation sends an INDEX message', 'cloud-server/master-storage.js',
-    'const request = new Api.channels.CreateChannel({', "await client.invoke(new Api.messages.SendMessage({ peer: 'me', message: 'INDEX' }));\n      const request = new Api.channels.CreateChannel({",
-    /MASTER may have regained the normal index path: vault creation reaches Api\.messages\.SendMessage/],
-  ['storage provisioning uploads an INDEX', 'cloud-server/user-storage-lifecycle.js',
-    'const attempt = { userId, attemptId: randomUUID() };', 'const attempt = { userId, attemptId: randomUUID() };\n    await vaults.sendDocument(attempt);',
-    /MASTER may have regained the normal index path: storage provisioning reaches vaults\.sendDocument/],
+  ['account storage loads MASTER again', 'cloud-server/cloud-storage-composition.js',
+    'function createCloudStorage({ vaults } = {}) {', "const master = require('./master-storage');\nfunction createCloudStorage({ vaults } = {}) {",
+    /Account storage loads another module again/],
   ['retired legacy route mounted outside server-core', 'cloud-server/cloud-account-composition.js',
     "'use strict';", "'use strict';\nfunction legacy(router) { router.post('/transport/session/start', () => {}); }",
     /Retired legacy route \/transport\/session\/start was registered again in cloud-server\/cloud-account-composition\.js/],

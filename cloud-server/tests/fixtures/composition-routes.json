@@ -240,8 +240,8 @@
       [401,"webJson",{"error":"string"}]
     ],
     "GET /auth/health": [
-      [200,"auth",{"account_auth":"boolean","master_group_limit":"number","master_storage_ready":"boolean","ok":"boolean","storage_mode":"string"}],
-      [200,"auth",{"account_auth":"boolean","master_group_limit":"number","master_storage_ready":"boolean","ok":"boolean","storage_mode":"string"}]
+      [200,"auth",{"account_auth":"boolean","ok":"boolean"}],
+      [200,"auth",{"account_auth":"boolean","ok":"boolean"}]
     ],
     "GET /plans/catalog": [
       [200,"webJson",{"code_policy":{"code_types":["string"],"existing_user_default_days":"number"},"ok":"boolean","plans":[{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"null","max_beats":"null","max_project_zip_bytes":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"null","youtube_uploads_per_month":"null"}},{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}}]}],
@@ -277,7 +277,7 @@
     ],
     "GET /telegram/connect/status": [
       [401,"webJson",{"error":"string"}],
-      [200,"webJson",{"beatgaler_account_id":"string","beatgaler_username":"string","connected":"boolean","connected_at":"number","reachable":"boolean","storage_chat_id":"string","storage_chat_title":"string","storage_ready":"boolean","telegram_user_id":"string","telegram_username":"string"}]
+      [200,"webJson",{"beatgaler_account_id":"string","beatgaler_username":"string","connected":"boolean","connected_at":"number","reachable":"boolean","storage_chat_title":"string","storage_ready":"boolean","telegram_username":"string"}]
     ],
     "GET /transport/status": [
       [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean"}],

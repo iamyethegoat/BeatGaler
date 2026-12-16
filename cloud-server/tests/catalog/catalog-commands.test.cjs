@@ -24,7 +24,7 @@ function fakePool({ lib = null, onQuery = null } = {}) {
   return { statements, client, connect: async () => client, query: client.query };
 }
 const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '5', active_generation_id: 'native-g',
-  active_count: '3', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true, generation_origin: 'NATIVE', generation_status: 'ACTIVE', current_chat_id: '-1' };
+  active_count: '3', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true, generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
 const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }), ...options });
 const H = { era: 'era-1', epoch: '1', idempotencyKey: 'k-1' };
 
@@ -120,8 +120,8 @@ test('PATCH conserva la forma y el orden del beat en la respuesta', async (t) =>
 
 test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan los tags', async (t) => {
   const cases = [
-    { patch: { rating: 5 }, tags: ['trap'], golden: '7b270642137573fda1c1f931a003a77373c95ff850b21044a1429e325012c3ac' },
-    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: '75fdcc137cf12a9e1693233613e3baab1e3a485ba5f414144d46d63170d83784' },
+    { patch: { rating: 5 }, tags: ['trap'], golden: '844f9979126002bca14ab665015ccb61733892a9e87326378710e7fe46afeb90' },
+    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: 'c9ceba85514714d80ee8a8905ef966b77af01226017a411c8f34da70b9747544' },
   ];
   for (const { patch, tags, golden } of cases) {
     await t.test(JSON.stringify(patch), async () => {
@@ -134,7 +134,8 @@ test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan
       } });
       const result = await make(pool, { randomUUID: () => 'patch-fixed' }).patchBeat({ userId: 'u1', beatId: 'b1', ...H, expectedVersion: '1', patch });
       assert.equal(result.noop, false);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2 (Ola 1: solo cambia el espacio del UPDATE de publish).
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2 (Ola 1: solo cambia el espacio del UPDATE de publish;
+      // Ola 2: solo desaparece de la lectura de la biblioteca la subconsulta current_chat_id).
       assert.equal(createHash('sha256').update(JSON.stringify([pool.statements, result])).digest('hex'), golden);
     });
   }

@@ -34,7 +34,7 @@ Mapa de la rama de integración de la limpieza V1. [Glosario](../../GLOSSARY.md)
 | `transport-gateway.js` | Adaptador MTProto del Cloud (verificación, búsqueda, borrado y prueba de ausencia). SDK inyectado; sin bytes de archivos. |
 | `backup.js` | Backup/restore SQL cifrado (G4); los medios no se copian aquí. |
 | `flush-quarantine.js` | Cuarentena del control-plane. El cerco `legacy-fence.js` se retiró en M6.2. |
-| `native-cli.js` | CLI de operador (`inspect`/`activate`/`rebind-chat`/`reset`), dry-run por defecto. |
+| `native-cli.js` | CLI de operador (`inspect`/`activate`/`reset`/`allow-bots`), dry-run por defecto. |
 | `routes.js`, `api-manifest.json` | Router HTTP `/catalog/v1` (único módulo con express) y su contrato publicado. |
 
 El router delega en los módulos de dominio, que usan `authority` y `contract`. La prueba `catalog-contract.test.cjs` inspecciona las importaciones de transporte y red.

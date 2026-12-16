@@ -44,7 +44,6 @@ function base() {
       { signup_id: 'psu_sent', kind: 'signup_verification', state: 'SENT' }],
     emailChanges: [{ state: 'PENDING', old_notice_sent_at: null }, { state: 'CONFIRMED', old_notice_sent_at: EARLIER }],
     vaults: [{ user_id: 'usr_a' }],
-    vaultCreations: [],
     payments: [{ user_id: 'usr_a' }],
     imports: {
       sessions: [{ session_key_hash: HASH('a'), created_at: EARLIER, expires_at: LATER, client_kind: 'web' }],
@@ -108,7 +107,6 @@ const CASES = [
     'SIGNUP_NOT_CLAIMABLE'],
   ['verified whose ID has a tombstone', s => { s.tombstones.push({ user_id: used('psu_prov') }); }, 'SIGNUP_NOT_CLAIMABLE'],
   ['verified whose ID has a vault', s => { s.vaults.push({ user_id: used('psu_prov') }); }, 'SIGNUP_NOT_CLAIMABLE'],
-  ['verified whose ID has an attempt', s => { s.vaultCreations.push({ user_id: used('psu_prov') }); }, 'SIGNUP_NOT_CLAIMABLE'],
   ['verified whose ID has a payment', s => { s.payments.push({ user_id: used('psu_prov') }); }, 'SIGNUP_NOT_CLAIMABLE'],
   ['verified whose ID has a provider', s => { s.providers.push({ user_id: used('psu_prov'), provider: 'x', provider_subject: 'x-9' }); },
     'SIGNUP_NOT_CLAIMABLE'],

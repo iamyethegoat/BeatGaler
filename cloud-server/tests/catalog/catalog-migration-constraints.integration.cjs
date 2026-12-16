@@ -231,7 +231,7 @@ test('0053: a library moves to drawers when its CURRENT chat retires; then it wr
   assert.equal(await put('-1001', 1), 'OK', 'a file already in the private chat');
   assert.equal(await put('-1003000000001', 2), 'OK', 'the move copies it to a drawer while the chat is still CURRENT');
 
-  // The move ends by retiring the CURRENT chat, as rebind-chat does. From then on the library lives in drawers.
+  // The move ends by retiring the CURRENT chat. From then on the library lives in drawers.
   assert.equal(await one(pool, "UPDATE catalog_library_chats SET state = 'RETIRED', retired_at = now() WHERE user_id = 'u1' AND state = 'CURRENT'"), 'OK');
   assert.equal(await put('-1001', 3), 'BGN04', 'the retired chat takes nothing new');
   assert.equal(await put('-1003000000001', 4), 'OK', 'drawers only');

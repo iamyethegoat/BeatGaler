@@ -15,7 +15,6 @@ const { password, runnerDatabase, settledDeliveries, withAccountsPostgres } = re
 const { seedAccount } = require('./u4b-postgres.cjs');
 const { webHeaders, webAnswer, oauthCookie } = require('./web-client.cjs');
 
-let chatBase = 1_000_700_000;
 const reservations = async pool => (await pool.query('SELECT installation_id FROM account_installations WHERE user_id IS NULL'))
   .rows.map(entry => entry.installation_id);
 
@@ -28,19 +27,11 @@ async function until(check, message, tries = 1000) {
   return assert.fail(message);
 }
 
-// Responde a las barreras de los procesos. Sin una pausa que coincida, continúan al momento. También es el Telegram común
-// de todos: `groups` contiene los grupos que encuentra una búsqueda (usuario → chat) y `sends`, cada CreateChannel que
-// salió de un proceso.
+// Responde a las barreras de los procesos. Sin una pausa que coincida, continúan al momento.
 async function startBarriers() {
   const holds = new Set();
-  const groups = new Map();
-  const sends = [];
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(req.url.slice(1));
-    const [step, userId, chat] = name.split(':');
-    if (step === 'found') return res.end(groups.get(userId) ?? '');
-    if (step === 'created') groups.set(userId, chat);
-    if (step === 'telegram') sends.push(userId);
     const hold = [...holds].find(candidate => candidate.matches(name));
     if (!hold) return res.end('go');
     hold.waiting.push(res);
@@ -50,8 +41,6 @@ async function startBarriers() {
   await once(server, 'listening');
   return {
     port: server.address().port,
-    groups,
-    sentTo: ({ id }) => sends.filter(userId => userId === id).length,
     // Detiene los pasos cuyo nombre empieza por `prefix`.
     hold(prefix) {
       const arrival = Promise.withResolvers();
@@ -99,8 +88,7 @@ function withClouds(exercise) {
         pool, barriers,
         async cloud(name, { poolMax, env } = {}) {
           const worker = 'identity-installations.worker.cjs';
-          chatBase += 1000;
-          const child = await start(name, { worker, poolMax, env, args: [`--barrier=${barriers.port}`, `--chat-base=${chatBase}`, `--guard-epoch=${epoch}`] });
+          const child = await start(name, { worker, poolMax, env, args: [`--barrier=${barriers.port}`, `--guard-epoch=${epoch}`] });
           return Object.assign(child, {
             allMail,
             settledDeliveries: signupId => settledDeliveries(pool, signupId),
