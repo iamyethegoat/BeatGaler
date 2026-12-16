@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 'use strict';
-// T17-N — Punto de entrada de la CLI nativa (NATIVO r2.1 §4). La conexión se pasa SIEMPRE con --database-url; DATABASE_URL y
-// cualquier otra variable heredada se ignoran a propósito (CLAUDE.md §7: sin acceso implícito a bases heredadas).
+// T17-N — Punto de entrada de la CLI nativa (NATIVO r2.1 §4). La conexión se pasa SIEMPRE de forma explícita: --database-url <url> o
+// --database-url-env <NOMBRE> (en producción, «beatgaler-start native»); DATABASE_URL nunca se toma por defecto (CLAUDE.md §7).
 const path = require('path');
 const { createNativeCli, HELP } = require('../catalog/native-cli.js');
+const { databaseUrlArg } = require('../operator/database-url-arg.js');
 
 async function main(argv) {
   if (!argv.length || argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
     process.stdout.write(`${HELP}\n`);
     return argv.length ? 0 : 2;
   }
-  const at = argv.indexOf('--database-url');
-  if (at < 0 || !argv[at + 1] || String(argv[at + 1]).startsWith('--')) {
-    process.stderr.write(JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> explicitly; inherited DATABASE_URL and environment variables are deliberately ignored', exit_code: 2 }) + '\n');
+  const db = databaseUrlArg(argv);
+  if (!db) {
+    process.stderr.write(JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> or --database-url-env <NAME> explicitly; DATABASE_URL is never taken by default', exit_code: 2 }) + '\n');
     return 2;
   }
-  const url = String(argv[at + 1]);
-  const rest = argv.filter((_, index) => index !== at && index !== at + 1);
+  const { url, rest } = db;
   const { Pool } = require(path.join(__dirname, '..', 'node_modules', 'pg'));
   const pool = new Pool({ connectionString: url, max: 2, application_name: 'beatgaler-catalog-native-cli' });
   pool.on('error', () => {});
