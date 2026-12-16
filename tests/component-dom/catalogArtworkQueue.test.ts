@@ -23,7 +23,7 @@ function harness() {
   const client = createCatalogMediaClient({ direct, fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }), accountId: () => "acc-1", artworkConcurrency: 1, createObjectURL: () => `blob:fake/${++n}`, revokeObjectURL: () => {} });
   const release = () => { hold = false; for (const r of waiting.splice(0)) r(); };
   /** messageId de la primera parte de cada archivo, para leer `started` como beats. */
-  const firstMessage = async (beat: string) => Number((await client.access(`f-${beat}`)).parts[0].direct!.messageId);
+  const firstMessage = async (beat: string) => Number((await client.access(`f-${beat}`)).encryption.parts[0].messageId);
   return { server, client, started, release, firstMessage };
 }
 const ref = (beat: string) => ({ fileId: `f-${beat}`, revision: "1" });

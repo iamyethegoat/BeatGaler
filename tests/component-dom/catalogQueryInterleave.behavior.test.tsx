@@ -8,6 +8,10 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
 type Scope = ReturnType<typeof useCatalogGalleryScope>;
+// Ola 2: el audio llega cifrado (BGE1) y el acceso y el descifrado usan WebCrypto, que termina fuera de la cola de microtareas. Para que la
+// reproducción arranque se deja pasar tiempo REAL (los temporizadores falsos de la prueba no se mueven) hasta que el estado sea «playing».
+const realSetTimeout = globalThis.setTimeout;
+const untilPlaying = async (status: () => string) => { for (let i = 0; i < 500 && status() !== "playing"; i++) await act(() => new Promise<void>((r) => { realSetTimeout(r, 2); })); };
 type Action = "search" | "sort" | "tags";
 
 function Probe({ options, onScope }: {
@@ -293,6 +297,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
         const dto = scope.snapshot.blocks.flatMap((block) => block.items).find((item) => item.id === "g0")!;
         const beat = scope.toBeat(dto);
         await act(async () => { scope.selection.toggleSelection(beat, false); scope.transport.handlePlay(beat); });
+        await untilPlaying(() => scope.playback.status);
         expect(scope.isSelected(beat.id)).toBe(true);
         const selectionId = scope.interaction.selection.selectionId;
         expect(selectionId).toBeTruthy();

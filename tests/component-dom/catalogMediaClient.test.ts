@@ -1,6 +1,6 @@
 // @vitest-environment node
-// T14 — Cliente de medios: concesión por archivo con caché por época/revisión; descarga multipart completa en orden con verificación de
-// tamaño; refcount por consumidor (la URL solo se revoca con refcount 0, nunca por evicción); artwork perezoso con concurrencia 4 y LRU por
+// T14/Ola 2 — Cliente de medios: concesión por archivo (con la clave BGE1, importada una vez) y caché por época/revisión; descarga multipart
+// completa en orden, descifrada, con verificación de tamaño en claro; refcount por consumidor (la URL solo se revoca con refcount 0, nunca por evicción); artwork perezoso con concurrencia 4 y LRU por
 // bytes; denegado en TRASH; invalidación por evento autoritativo; teardown por cuenta libera todo. Sin red: fetch del fake.
 import { describe, expect, it } from "vitest";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
@@ -14,25 +14,25 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
 }
 
 describe("catalogMediaClient", () => {
-  it("access: una concesión por archivo reutilizada hasta caducar; descarga multipart en orden = bytes originales; tamaño verificado; denegado en TRASH; otra cuenta → error", async () => {
+  it("access: una concesión por archivo reutilizada hasta caducar; descarga multipart en orden = bytes originales descifrados; denegado en TRASH; sin sesión directa no hay lectura", async () => {
     const h = harness();
     const a1 = await h.client.access("f-g1"); const a2 = await h.client.access("f-g1");
     expect(a1).toBe(a2); expect(h.server.mediaStats.accesses).toBe(1);
-    expect(a1.parts.map((p) => p.partIndex)).toEqual([0, 1]); expect(a1.cacheKey).toMatch(/^fake:1:g1:f-g1:1$/);
-    expect(a1.parts.every((p) => p.direct && !("token" in p) && !("url" in p))).toBe(true); // E77: solo referencias directas, sin concesiones de bytes
-    const { blob, verified } = await h.client.downloadFile("f-g1");
     const expected = h.server.mediaBytes("g1");
-    expect(blob.size).toBe(expected.length); expect(new Uint8Array(await blob.arrayBuffer())).toEqual(expected); expect(verified).toBe("SIZE");
+    expect(a1.encryption.parts.map((p) => p.partIndex)).toEqual([0, 1]); expect(a1.cacheKey).toMatch(/^fake:1:g1:f-g1:1$/);
+    expect(a1.plainSize).toBe(expected.length); expect(a1.encryption.parts.reduce((n, p) => n + p.plainSize, 0)).toBe(expected.length);
+    expect(a1.encryption.key).toBeInstanceOf(CryptoKey); expect(a1.encryption.key.extractable).toBe(false); // la clave queda importada y no exportable
+    expect(a1.encryption.parts.every((p) => p.documentId && !("token" in p) && !("url" in p))).toBe(true); // E77: solo referencias directas, sin concesiones de bytes
+    const { blob, access } = await h.client.downloadFile("f-g1"); expect(access).toBe(a1);
+    expect(blob.size).toBe(expected.length); expect(new Uint8Array(await blob.arrayBuffer())).toEqual(expected);
     expect(h.server.mediaStats.streams).toBe(2);
-    const part = await h.client.fetchPart(a1.parts[0], { range: "bytes=0-9" });
-    expect(part.size).toBe(10); expect(new Uint8Array(await part.arrayBuffer())).toEqual(expected.subarray(0, 10));
     h.server.beats.get("g2")!.state = "TRASH";
     await expect(h.client.access("f-g2")).rejects.toMatchObject({ status: 403, code: "ACCESS_DENIED" });
     expect(h.client.metrics.denied).toBe(1);
     h.server.beats.get("g2")!.state = "ACTIVE";
     expect((await h.client.access("f-g2")).beatId).toBe("g2");
     h.server.directState.ready = false; // sin sesión directa no hay lectura (ni respaldo por el Cloud)
-    await expect(h.client.fetchPart(a1.parts[0])).rejects.toMatchObject({ code: "DIRECT_UNAVAILABLE" });
+    await expect(h.client.downloadFile("f-g1")).rejects.toMatchObject({ code: "DIRECT_UNAVAILABLE" }); expect(h.server.mediaStats.streams).toBe(2);
     h.server.directState.ready = true;
     const fresh = await h.client.access("f-g1", { force: true }); expect(fresh).not.toBe(a1);
   });

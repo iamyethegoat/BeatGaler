@@ -126,6 +126,23 @@ export function importFileKey(raw: Uint8Array): Promise<CryptoKey> {
   return subtle().importKey("raw", raw as BufferSource, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
+const KEY_TEXT_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes en base64url sin relleno, como los escribe el Cloud (Buffer 'base64url')
+
+/** Clave cruda en base64url sin relleno: la forma en que viaja, una sola vez, al Cloud. */
+export function fileKeyToText(raw: Uint8Array): string {
+  if (!raw || raw.byteLength !== FILE_KEY_BYTES) throw badInput(`file key must be ${FILE_KEY_BYTES} bytes`);
+  return btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Importa la clave que llega del Cloud en base64url; los bytes crudos se ponen a cero en cuanto existe la CryptoKey. */
+export async function importFileKeyText(text: string): Promise<CryptoKey> {
+  if (typeof text !== "string" || !KEY_TEXT_RE.test(text)) throw badInput("file key must be 32 bytes in base64url");
+  const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  const raw = new Uint8Array(FILE_KEY_BYTES);
+  for (let i = 0; i < FILE_KEY_BYTES; i++) raw[i] = binary.charCodeAt(i);
+  try { return await importFileKey(raw); } finally { raw.fill(0); }
+}
+
 // ---------- Trozos ----------
 
 interface PartContext { keyIdRaw: Uint8Array; partIndex: number; partPlainSize: number; chunks: number }
