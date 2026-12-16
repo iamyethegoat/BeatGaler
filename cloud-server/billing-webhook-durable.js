@@ -1,6 +1,7 @@
 'use strict';
 
 const { withExternalWaitClient, unlockExternalWaitClient } = require('./postgres-external-wait');
+const { optionalText, textRequirer, retryDelay, normalizeHeaders, safeErrorCode } = require('./billing-safe-log');
 
 const crypto = require('crypto');
 
@@ -49,19 +50,7 @@ class DurableWebhookProcessingError extends DurableWebhookError {
   }
 }
 
-function requiredText(value, label, pattern = null) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new DurableWebhookError(`${label} is required.`, 'WEBHOOK_INVALID_EVENT');
-  if (pattern && !pattern.test(text)) {
-    throw new DurableWebhookError(`${label} is invalid.`, 'WEBHOOK_INVALID_EVENT');
-  }
-  return text;
-}
-
-function optionalText(value) {
-  const text = String(value == null ? '' : value).trim();
-  return text || null;
-}
+const requiredText = textRequirer(message => new DurableWebhookError(message, 'WEBHOOK_INVALID_EVENT'));
 
 function pickFirst(...values) {
   for (const value of values) {
@@ -69,18 +58,6 @@ function pickFirst(...values) {
     if (text) return text;
   }
   return null;
-}
-
-function normalizeHeaders(headers) {
-  if (!headers || typeof headers !== 'object') {
-    throw new DurableWebhookError('Webhook headers are required.', 'WEBHOOK_INVALID_HEADERS');
-  }
-  const normalized = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (value == null) continue;
-    normalized[String(key).toLowerCase()] = Array.isArray(value) ? String(value[0]) : String(value);
-  }
-  return normalized;
 }
 
 function requireRawBody(rawBody, maxBytes) {
@@ -142,7 +119,7 @@ function normalizeVerifiedEvent({ verified, headers, provider, environment }) {
   if (!verified || typeof verified !== 'object') {
     throw new DurableWebhookError('Verifier returned no webhook event.', 'WEBHOOK_INVALID_EVENT');
   }
-  const normalizedHeaders = normalizeHeaders(headers);
+  const normalizedHeaders = normalizeHeaders(headers, message => new DurableWebhookError(message, 'WEBHOOK_INVALID_HEADERS'));
   const eventId = requiredText(normalizedHeaders['webhook-id'], 'webhook-id', /^[A-Za-z0-9._:-]{1,256}$/);
   requiredText(normalizedHeaders['webhook-timestamp'], 'webhook-timestamp');
   requiredText(normalizedHeaders['webhook-signature'], 'webhook-signature');
@@ -191,13 +168,10 @@ function normalizeVerifiedEvent({ verified, headers, provider, environment }) {
   });
 }
 
-function safeErrorCode(error) {
-  const code = String(error?.code || 'WEBHOOK_PROCESSING_FAILED').trim().toUpperCase();
-  return /^[A-Z0-9_:-]{1,128}$/.test(code) ? code : 'WEBHOOK_PROCESSING_FAILED';
-}
+const webhookErrorCode = error => safeErrorCode(error, 'WEBHOOK_PROCESSING_FAILED');
 
 function redactedErrorMessage(error) {
-  const code = safeErrorCode(error);
+  const code = webhookErrorCode(error);
   if (code === 'WEBHOOK_BINDING_CONFLICT') return 'trusted billing bindings disagree';
   if (code === 'WEBHOOK_PROCESSING_LOCK_TIMEOUT') return 'processing lock unavailable';
   if (code === 'WEBHOOK_LEASE_LOST') return 'processing lease lost';
@@ -258,11 +232,6 @@ function createDurableWebhookInbox({
     if (!Number.isInteger(value) || value < 1) {
       throw new DurableWebhookError(`${label} must be a positive integer.`, 'WEBHOOK_CONFIG_INVALID');
     }
-  }
-
-  function retryDelay(attemptCount) {
-    const exponent = Math.max(0, Number(attemptCount || 1) - 1);
-    return Math.min(retryMaxMs, retryBaseMs * (2 ** Math.min(exponent, 20)));
   }
 
   async function receive({ rawBody, headers }) {
@@ -505,8 +474,8 @@ function createDurableWebhookInbox({
   async function markFailed(event, workerId, error, { retryable = true } = {}) {
     const attemptCount = Number(event.attemptCount || 0);
     const canRetry = retryable && attemptCount < maxAttempts;
-    const delayMs = canRetry ? retryDelay(attemptCount) : null;
-    const code = safeErrorCode(error);
+    const delayMs = canRetry ? retryDelay(attemptCount, retryBaseMs, retryMaxMs) : null;
+    const code = webhookErrorCode(error);
     const result = await pool.query(`
       UPDATE billing_webhook_events
       SET state='FAILED',
@@ -610,7 +579,7 @@ function createDurableWebhookInbox({
     } catch (error) {
       await markFailed(event, owner, error).catch(() => {});
       if (error instanceof DurableWebhookProcessingError || error instanceof DurableWebhookBindingError) throw error;
-      throw new DurableWebhookProcessingError('Durable webhook handler failed.', safeErrorCode(error), error);
+      throw new DurableWebhookProcessingError('Durable webhook handler failed.', webhookErrorCode(error), error);
     }
   }
 
@@ -647,18 +616,10 @@ function createDurableWebhookInbox({
 }
 
 module.exports = {
-  DEFAULT_LEASE_MS,
-  DEFAULT_LOCK_TIMEOUT_MS,
-  DEFAULT_RETRY_BASE_MS,
-  DEFAULT_RETRY_MAX_MS,
-  DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_RAW_BODY_BYTES,
   DurableWebhookError,
   DurableWebhookSignatureError,
   DurableWebhookIdentityError,
   DurableWebhookBindingError,
-  DurableWebhookProcessingError,
-  rawBodyDigest,
-  normalizeVerifiedEvent,
   createDurableWebhookInbox,
 };

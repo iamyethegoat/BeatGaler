@@ -18,7 +18,7 @@ const sessionExpired = [401, 'SESSION_INVALID', 'Session expired. Sign in again.
 // The Web starts and collects through its own host (https://beatgaler.com/beatgaler-api), but the provider returns to
 // BEATGALER_OAUTH_PUBLIC_BASE (https://api.beatgaler.com), which never receives a `__Host-` cookie of the Web host. A
 // callback without the cookie on the public host is therefore sent once to the Web host that started the flow, before the
-// code is exchanged (as in 79cc584, oauth-browser-binding.js). Only the Host header counts; X-Forwarded-Host never does.
+// code is exchanged (as in 79cc584). Only the Host header counts; X-Forwarded-Host never does.
 const WEB_API_PATH = '/beatgaler-api';
 const RETURN_MARK = 'beatgaler_return';
 // Longer than the flow and its result, which last ten minutes each.

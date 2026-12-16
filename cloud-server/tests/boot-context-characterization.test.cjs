@@ -55,14 +55,14 @@ async function guardedApp(installs) {
   mountAccountRouteGuards(app, undefined, ctx);
   if (installs.includes('runtime')) require('../runtime-operability').installRuntimeOperability(ctx, { env: { NODE_ENV: 'test' } });
   if (installs.includes('headers')) require('../security-headers').installSecurityHeaders(ctx);
-  if (installs.includes('legacy')) require('../legacy-media-upload-disable').installLegacyMediaUploadDisable(ctx);
+  if (installs.includes('containment')) require('../http-containment').installHttpContainment(ctx);
   app.use((_req, res, next) => { res.setHeader('x-mw', '1'); next(); });
-  app.post('/beats/upload', (_req, res) => res.send('orig'));
+  app.post('/events/ticket', (_req, res) => res.send('orig'));
   app.use((_req, res) => res.send('fallback'));
   const server = await listen(app);
   const get = client(server);
   const result = {
-    upload: await get('/beats/upload', 'POST'),
+    ticket: await get('/events/ticket', 'POST'),
     other: await get('/other'),
     healthz: await get('/healthz'),
   };
@@ -81,7 +81,7 @@ async function serverCoreScenario() {
   const guards = require('../account-route-guards').createGuardContext();
   require('../runtime-operability').installRuntimeOperability(guards, { env: process.env });
   require('../security-headers').installSecurityHeaders(guards);
-  require('../legacy-media-upload-disable').installLegacyMediaUploadDisable(guards);
+  require('../http-containment').installHttpContainment(guards);
   // P10: the boot carries the open account authority and its composition (P8-A memory port, no pool).
   const { identity, account } = require('./helpers/identity-memory-authority.cjs').composeMemoryAccount();
   require('../cloud-boot').prepareCloudBoot({ guards, identity, account });
@@ -160,7 +160,7 @@ async function catalogScenario() {
 
 const SCENARIOS = {
   free: () => guardedApp([]),
-  late: () => guardedApp(['runtime', 'headers', 'legacy']),
+  late: () => guardedApp(['runtime', 'headers', 'containment']),
   headersOnly: () => guardedApp(['headers']),
   serverCore: serverCoreScenario,
   catalog: catalogScenario,
@@ -210,26 +210,26 @@ if (process.argv[2] === '--child') {
   );
 } else {
   test('sin install*, las guardas dejan pasar los handlers originales y no registran nada propio', () => {
-    const { upload, other, healthz } = runChild('free');
-    assert.equal(upload.status, 200);
-    assert.equal(upload.text, 'orig', 'sin la guarda legacy el handler original responde');
-    assert.equal(upload.mw, '1');
+    const { ticket, other, healthz } = runChild('free');
+    assert.equal(ticket.status, 200);
+    assert.equal(ticket.text, 'orig', 'sin la contención el handler original responde');
+    assert.equal(ticket.mw, '1');
     assert.equal(other.nosniff, null, 'sin la guarda de cabeceras no hay nosniff');
     assert.equal(healthz.text, 'fallback', 'sin runtime instalado /healthz no existe');
     assert.equal(healthz.mw, '1');
   });
 
   test('cada guarda actúa solo si su install* se ejecutó', () => {
-    const { upload, other, healthz } = runChild('headersOnly');
+    const { ticket, other, healthz } = runChild('headersOnly');
     assert.equal(other.nosniff, 'nosniff');
-    assert.equal(upload.text, 'orig', 'las cabeceras no activan el 410 legacy');
+    assert.equal(ticket.text, 'orig', 'las cabeceras no activan la contención');
     assert.equal(healthz.text, 'fallback', 'las cabeceras no registran /healthz');
   });
 
   test('un install posterior al montaje se aplica porque cada guarda lee su estado al registrar', () => {
-    const { upload, other, healthz } = runChild('late');
-    assert.equal(upload.status, 410);
-    assert.match(upload.text, /Legacy HTTP media upload is disabled/);
+    const { ticket, other, healthz } = runChild('late');
+    assert.equal(ticket.status, 401, 'la contención exige la sesión resuelta antes del handler');
+    assert.match(ticket.text, /Session expired/);
     assert.equal(other.nosniff, 'nosniff');
     assert.equal(other.mw, '1');
     assert.equal(healthz.status, 200);

@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   web_shared:
-    name: Web + shared gate
+    name: Version and Web smoke gate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -38,24 +38,6 @@ jobs:
 
       - name: Smoke compiled Web bundle in Chrome
         run: npm run test:web:smoke
-
-      - name: Typecheck shared frontend
-        run: npm run test:typecheck
-
-      - name: Run TypeScript unit contract
-        run: npm run test:unit:ts
-
-      - name: Run DOM component contract
-        run: npm run test:component:dom
-
-      - name: Run shared integration contract
-        run: npm run test:integration
-
-      - name: Run backend unit contract
-        run: npm run test:unit:cloud
-
-      - name: Run regression guards
-        run: npm run test:regressions
 
   postgres_integration:
     name: PostgreSQL live integration + recovery gate

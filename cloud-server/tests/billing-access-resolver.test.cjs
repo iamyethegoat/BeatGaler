@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { BILLING_V1_ACCESS_CATALOG } = require('../plan-definitions');
 const {
-  BILLING_V1_ACCESS_CATALOG,
   BillingAccessInputError,
   resolveBillingAccess,
 } = require('../billing-access-resolver');

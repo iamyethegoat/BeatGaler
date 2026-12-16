@@ -133,7 +133,7 @@ test('a PostgreSQL read failure never falls back to stale Auth planState', async
   await assert.rejects(access.resolveUserPlan(user), /database unavailable/);
 });
 
-test('Account serializer and catalog use resolved Access', async () => {
+test('Account serializer uses resolved Access', async () => {
   const access = createAccessRuntime({ pool: { query: async () => ({ rows: [] }) }, now: () => NOW });
   const serialize = (account, vault) => accountPublicPayload(account, 'session',
     { vault, resolveUserPlan: access.resolveUserPlan, userProvider: () => null });
@@ -142,9 +142,59 @@ test('Account serializer and catalog use resolved Access', async () => {
   assert.equal((await serialize(user, { telegram_chat_id: '-1001' })).user.storage_ready, true);
   assert.equal(payload.user.plan.effective_plan_id, 'free');
   assert.equal(payload.user.plan.base_plan_id, 'free');
-  const catalog = access.planCatalog();
-  assert.equal(catalog.find(plan => plan.id === 'paid_entry').quotas.max_project_zip_bytes, 1_000_000_000);
-  assert.equal(Object.hasOwn(catalog[0].quotas, 'max_active_devices'), false);
+});
+
+test('PostgreSQL Access needs a pool with query(); without one only the legacy projection answers', async () => {
+  assert.equal(createAccessRuntime({ pool: { query: async () => ({ rows: [] }) } }).usesPostgres, true);
+  for (const pool of [null, {}, undefined]) {
+    const access = createAccessRuntime({ pool });
+    assert.equal(access.usesPostgres, false, 'an object without query is not a pool');
+    assert.equal(await access.resolveUserAccess(user), null);
+    assert.equal((await access.resolveUserPlan({ id: 'u1' })).effective_plan_id, 'free');
+  }
+  const runtime = require('../access-runtime');
+  try {
+    runtime.configure({ pool: { query: async () => ({ rows: [] }) } });
+    assert.equal(runtime.usesPostgresAccess(), true);
+    runtime.configure({ pool: {} });
+    assert.equal(runtime.usesPostgresAccess(), false);
+  } finally {
+    runtime.configure();
+  }
+  assert.equal(runtime.usesPostgresAccess(), false);
+});
+
+test('D11: catalog quotas follow the plan; an unlimited (or missing) quota is capped at fair use', async () => {
+  const { catalogLimits } = require('../access-runtime');
+  for (const access of [{ quotas: { max_beats: null } }, {}, null]) {
+    assert.deepEqual(catalogLimits(access), { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
+  }
+  assert.deepEqual(catalogLimits({ quotas: { max_beats: 7 } }), { maxBeats: 7, youtubePerDay: 30, youtubePerMonth: 300 });
+  const plan = (subscription) => createAccessRuntime({ pool: { async query(sql) {
+    return { rows: sql.includes('billing_subscription_state') && subscription ? [subscription] : [] };
+  } }, now: () => NOW });
+  assert.deepEqual(await plan(null).catalogAccess('u1'), { maxBeats: 20, youtubePerDay: 3, youtubePerMonth: 31 });
+  assert.deepEqual(await plan({ plan_id: 'paid_entry', status: 'active', paid_through: NOW + DAY }).catalogAccess('u1'),
+    { maxBeats: 100, youtubePerDay: 10, youtubePerMonth: 60 });
+  assert.deepEqual(await plan({ plan_id: 'highest_paid', status: 'active', paid_through: NOW + DAY }).catalogAccess('u1'),
+    { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
+  assert.deepEqual(await createAccessRuntime().catalogAccess('u1'), { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
+});
+
+test('PROJECT Access: plan with upload_project and a byte ceiling; otherwise 403 PROJECT_UPLOAD_DENIED', async () => {
+  const { projectAllowance } = require('../access-runtime');
+  const denied = (e) => e.code === 'PROJECT_UPLOAD_DENIED' && e.status === 403;
+  assert.deepEqual(projectAllowance({ capabilities: { upload_project: true }, quotas: { max_project_zip_bytes: 1000 } }), { maxBytes: 1000 });
+  for (const access of [null, { capabilities: {}, quotas: { max_project_zip_bytes: 1000 } }, { capabilities: { upload_project: true }, quotas: { max_project_zip_bytes: 0 } }, { capabilities: { upload_project: true }, quotas: {} }]) {
+    assert.throws(() => projectAllowance(access), denied);
+  }
+  const plan = (subscription) => createAccessRuntime({ pool: { async query(sql) {
+    return { rows: sql.includes('billing_subscription_state') && subscription ? [subscription] : [] };
+  } }, now: () => NOW });
+  await assert.rejects(plan(null).projectAccess('u1'), denied);
+  await assert.rejects(createAccessRuntime().projectAccess('u1'), denied);
+  assert.deepEqual(await plan({ plan_id: 'paid_entry', status: 'active', paid_through: NOW + DAY }).projectAccess('u1'), { maxBytes: 1_000_000_000 });
+  assert.deepEqual(await plan({ plan_id: 'highest_paid', status: 'active', paid_through: NOW + DAY }).projectAccess('u1'), { maxBytes: 1_900_000_000 });
 });
 
 async function observeMountedCloud(t) {
@@ -184,7 +234,6 @@ async function observeMountedCloud(t) {
 
     // The composition helper boots JSON mode. Feed the mounted consumers a
     // projected subscription without opening PostgreSQL or configuring Polar.
-    const grants = require('../access-grant-runtime');
     const paidThrough = Date.now() + DAY;
     const pool = {
       async query(sql, values) {
@@ -197,7 +246,6 @@ async function observeMountedCloud(t) {
       },
     };
     access.configure({ pool });
-    grants.configure({ pool });
     try {
       const { plan } = await json('GET', '/plans/me', { headers });
       const { user: accountUser } = await json('POST', '/auth/account', { headers, body: {} });
@@ -209,8 +257,9 @@ async function observeMountedCloud(t) {
       const entry = webCatalog.plans.find(plan => plan.id === 'paid_entry');
       assert.equal(entry.price.amount_minor, 699);
       assert.equal(entry.checkout_available, false);
+      assert.equal(entry.quotas.max_project_zip_bytes, 1_000_000_000);
+      assert.equal(Object.hasOwn(webCatalog.plans[0].quotas, 'max_active_devices'), false, 'PostgreSQL Access never serves legacy device quotas');
     } finally {
-      grants.configure();
       access.configure();
     }
   });

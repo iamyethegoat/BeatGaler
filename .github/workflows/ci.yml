@@ -68,8 +68,10 @@ jobs:
         run: bash tests/v1-web-tls-readiness.test.sh
       - name: Prueba release-switch Web (symlink atomico, solo Linux)
         run: bash tests/v1-web-release-switch.test.sh
-      - name: Build Web como producción
-        run: npm run build:web
+      - name: Build Web como producción y humo en Chrome del bundle real
+        run: |
+          npm run build:web
+          npm run test:web:smoke
 
   cloud:
     name: Cloud (unitarias + integración PostgreSQL efímero)

@@ -252,33 +252,33 @@ describe("catalogMediaClient Direct B", () => {
 
 // ---------- puerto de sesión ----------
 function fakeRuntime(over: Partial<DirectRuntime> = {}) {
-  const log: string[] = []; const reads: Array<{ offset: number; length: number }> = [];
+  const log: string[] = []; const reads: Array<{ offset: number; length: number }> = []; const chats: string[] = [];
   const rt = {
-    log, reads,
+    log, reads, chats,
     initialize: async () => { log.push("init"); },
     replaceCredentials: async () => {}, verifyIdentity: async () => {}, verifyReady: async () => {},
     shutdown: async () => { log.push("shutdown"); },
-    catalogSend: over.catalogSend ?? (async (i) => ({ messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" })),
+    catalogSend: over.catalogSend ?? (async (i) => { chats.push(i.chatId); return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; }),
     // Como el Worker: con `hash`, el trozo final devuelve el SHA-256 de todo lo leído desde 0.
-    catalogRead: over.catalogRead ?? (async (i) => { reads.push({ offset: i.offset, length: i.length }); const end = Math.min(bytes.length, i.offset + i.length); const slice = bytes.slice(i.offset, end); return { buffer: slice.buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: sha(bytes.subarray(0, end)) } : {}) }; }),
+    catalogRead: over.catalogRead ?? (async (i) => { reads.push({ offset: i.offset, length: i.length }); chats.push(i.chatId); const end = Math.min(bytes.length, i.offset + i.length); const slice = bytes.slice(i.offset, end); return { buffer: slice.buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: sha(bytes.subarray(0, end)) } : {}) }; }),
     cancelCatalogRead: () => {},
   };
-  return rt as unknown as DirectRuntime & { log: string[]; reads: Array<{ offset: number; length: number }> };
+  return rt as unknown as DirectRuntime & { log: string[]; reads: Array<{ offset: number; length: number }>; chats: string[] };
 }
 const fakeSession = { session_id: "s1", generation: 1, credential_version: 1, transport_id: "Bot20", chat_id: "-1001", heartbeat_interval_ms: 600000, temp_auth: { expires_at: Math.floor(Date.now() / 1000) + 600, expected_bot_id: "20", api_id: 1, dc_id: 2, binding: {} }, temp_auth_key: new Uint8Array(256) } as never;
-const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "s1" }), bind: async () => fakeSession, heartbeat: async () => ({ credentialRefresh: null }), stop: async () => {}, ...over }) as never;
+const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "s1" }), bind: async () => fakeSession, renew: async () => null, stop: async () => {}, ...over }) as never;
 
 describe("catalogDirectPort", () => {
-  it("ready abre la sesión una vez y la reutiliza; read alinea a 4 KiB, recorta y devuelve el hash del Worker solo para la parte completa; send exige el chat del vault", async () => {
+  it("ready abre la sesión una vez y la reutiliza; read alinea a 4 KiB, recorta y devuelve el hash del Worker solo para la parte completa; read y send llevan al Worker el chat de quien llama", async () => {
     const rt = fakeRuntime(); const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi(), readyTimeoutMs: 2000 });
     expect(await port.ready()).toBe(true); expect(await port.ready()).toBe(true); expect(rt.log.filter((x) => x === "init")).toHaveLength(1);
     const ref = { chatId: "-1001", messageId: 5001, size: bytes.length };
     const full = await port.read(ref, { hash: true }); expect(full.sha256).toBe(sha(bytes)); expect(new Uint8Array(await full.blob.arrayBuffer())).toEqual(bytes);
     const mid = await port.read(ref, { offset: 4100, length: 500 }); expect(new Uint8Array(await mid.blob.arrayBuffer())).toEqual(bytes.subarray(4100, 4600)); expect(mid.sha256).toBeNull();
     expect(rt.reads.at(-1)).toEqual({ offset: 4096, length: 504 });
-    await expect(port.read({ ...ref, chatId: "-999" })).rejects.toBeInstanceOf(DirectUnavailableError);
-    await expect(port.send({ blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-999", size: 3 })).rejects.toMatchObject({ failure: { kind: "PERMANENT", code: "CHAT_MISMATCH" } });
     expect((await port.send({ blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-1001", size: 3 })).messageId).toBe(1);
+    // El chat de almacenamiento llega tal cual al Worker, que rechaza uno ajeno a su sesión sin tocar Telegram (webTransportWorker.test.ts).
+    expect(rt.chats).toEqual(["-1001", "-1001", "-1001"]);
     await port.close(); expect(rt.log).toContain("shutdown"); expect(await port.ready()).toBe(false);
   });
   it("errores del Worker: con clasificación se propaga; sin ella (Worker perdido) es UNCERTAIN; lectura corta es error", async () => {
@@ -404,10 +404,10 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
     try {
       // El handshake de la clave nueva es el primer paso de una renovación (aquí falla en el acto, sin cargar el transporte real).
       const api = createCatalogControlApi({ busy: () => busy, prepareTempAuth: async () => { handshakes++; throw new Error("offline"); } });
-      expect(await api.heartbeat(soon(30))).toEqual({ credentialRefresh: null }); expect(handshakes + network).toBe(0); // aplazada: ni un intento
-      expect(await api.heartbeat(soon(500))).toEqual({ credentialRefresh: null }); // lejos de caducar: nada que renovar
+      expect(await api.renew(soon(30))).toBeNull(); expect(handshakes + network).toBe(0); // aplazada: ni un intento
+      expect(await api.renew(soon(500))).toBeNull(); // lejos de caducar: nada que renovar
       busy = false;
-      await expect(api.heartbeat(soon(30))).rejects.toThrow("offline"); expect(handshakes).toBe(1); // sin transferencias: intenta renovar (aquí falla)
+      await expect(api.renew(soon(30))).rejects.toThrow("offline"); expect(handshakes).toBe(1); // sin transferencias: intenta renovar (aquí falla)
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -512,10 +512,10 @@ describe("Direct B: recuperación acotada, prioridad del audio y hash en el Work
   });
 
   it("si el controlador suelta la sesión (renovación de clave fallida), el puerto no sigue con la copia vieja: la siguiente espera abre otra", async () => {
-    let binds = 0; let heartbeats = 0;
+    let binds = 0; let renewals = 0;
     const rt = Object.assign(fakeRuntime(), { replaceCredentials: async () => { throw new Error("AUTH_KEY_UNREGISTERED"); } });
     const short = { ...(fakeSession as Record<string, unknown>), heartbeat_interval_ms: 1000 } as never;
-    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return short; }, heartbeat: async () => { heartbeats++; return { credentialRefresh: heartbeats === 1 ? short : null }; } }) });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; return short; }, renew: async () => { renewals++; return renewals === 1 ? short : null; } }) });
     expect(await port.ready()).toBe(true); expect(binds).toBe(1);
     await vi.waitFor(() => expect(rt.log).toContain("shutdown"), { timeout: 3000 });
     expect(await port.ready(undefined, { maxWaitMs: 2000 })).toBe(true);

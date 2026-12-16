@@ -9,8 +9,6 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
-      - 'tests/component-dom/**'
-      - 'tests/integration/libraryViewSelectors.test.ts'
       - 'deploy/web/**'
       - 'scripts/deploy-web-production.ps1'
       - 'scripts/test-public-operations-pages.mjs'
@@ -33,20 +31,6 @@ jobs:
         run: npm ci
       - name: Validate public operations source
         run: node scripts/test-public-operations-pages.mjs
-      - name: Validate Landing and Gallery integration
-        run: >-
-          node node_modules/vitest/vitest.mjs run
-          tests/component-dom/authUi11_2.test.tsx
-          tests/component-dom/webExperience.test.tsx
-          tests/component-dom/galleryDesign.test.tsx
-          tests/component-dom/galleryTagPacking.test.ts
-          tests/component-dom/publicStartupLoader.test.ts
-          tests/component-dom/webStartupBridge.behavior.test.tsx
-          tests/component-dom/webTempAuthBind.behavior.test.ts
-          tests/component-dom/webTransportBoundSession.behavior.test.ts
-          tests/component-dom/webTransportWorker.test.ts
-          tests/integration/libraryViewSelectors.test.ts
-          --environment jsdom
       - name: Build browser Web
         run: npm run build:web
       - name: Validate static package

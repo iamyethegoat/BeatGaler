@@ -1,7 +1,6 @@
 'use strict';
 
 const accessRuntime = require('./access-runtime');
-const { FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH } = require('./plan-definitions');
 const { createCatalogAuthority } = require('./catalog/authority');
 const catalogQueries = require('./catalog/queries');
 const catalogCommands = require('./catalog/commands');
@@ -11,21 +10,11 @@ const { createFileDeletionJournal } = require('./catalog-deletion-journal');
 const catalogGateway = require('./catalog-gateway-runtime');
 const { getCatalogTelegramTransport } = require('./catalog-telegram-transport');
 
-// Una cuota comercial sin límite (null) se admite hasta el tope de uso razonable; el catálogo nunca queda sin techo.
-async function resolveCatalogAccess(userId) {
-  const access = await accessRuntime.resolveUserAccess({ id: userId });
-  return {
-    maxBeats: access?.quotas?.max_beats ?? FAIR_USE_MAX_BEATS,
-    youtubePerDay: access?.quotas?.youtube_uploads_per_day ?? FAIR_USE_YOUTUBE_PER_DAY,
-    youtubePerMonth: access?.quotas?.youtube_uploads_per_month ?? FAIR_USE_YOUTUBE_PER_MONTH,
-  };
-}
-
 function configureCatalogServices(config, catalogConfig) {
   const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig } : null);
   const commands = catalogCommands.buildCatalogCommands(config);
   // T09: la cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
-  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, resolveAccess: resolveCatalogAccess } : null);
+  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, resolveAccess: accessRuntime.catalogAccess } : null);
   return { queries, commands, operations };
 }
 
@@ -85,10 +74,10 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured })
     pool, authority, gateway: mediaGateway, directReads: directFlag, log: console.warn,
   } : null);
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
-  const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: resolveCatalogAccess } : null);
+  const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null);
   const direct = catalogDirect.buildCatalogDirect(directFlag && authority && operations ? {
     pool, authority, operations,
-    resolveProjectAccess: catalogDirect.createProjectAccessResolver({ resolveUserAccess: (u) => accessRuntime.resolveUserAccess(u) }),
+    resolveProjectAccess: accessRuntime.projectAccess,
     sessionSource: ({ botId, chatId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, chatId }),
     bindBuilder: (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata),
     log: console.warn,

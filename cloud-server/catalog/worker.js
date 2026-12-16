@@ -11,7 +11,6 @@
 // El transporte es una interfaz inyectada (gateway T11); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
-const queue = require('./queue');
 
 const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000, stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20 });
 const KINDS = Object.freeze(['TRANSFER_VERIFY', 'TRANSFER_COMMIT', 'TRANSFER_RECONCILE', 'QUERY_SET_BUILD', 'OPERATION_STEP', 'PURGE']);
@@ -59,6 +58,15 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     perLibrary.set(userId, inLib + 1); metrics.remoteCalls++;
     try { return await fn(); } finally { const n = (perLibrary.get(userId) || 1) - 1; if (n <= 0) perLibrary.delete(userId); else perLibrary.set(userId, n); }
   }
+  // Jobs encolados por el worker (C7): un job_id ya en cola (23505) es el mismo job, así que se encola una sola vez.
+  const enqueueOnce = (job) => operations.enqueueJob(job).catch((error) => { if (error?.detail?.sqlstate !== '23505') throw error; });
+  // Un paso largo sigue en un job nuevo `${root}-cN` (acotado a 64); QUERY_SET_BUILD no lleva operación.
+  function continueLater(kind, job, payload = job.payload) {
+    const continuation = (job.payload.continuation || 0) + 1;
+    const root = job.payload.root || job.jobId;
+    return enqueueOnce({ userId: job.userId, kind, ...(kind !== 'QUERY_SET_BUILD' && { operationId: job.operationId }),
+      payload: { ...payload, continuation, root }, jobId: `${root}-c${continuation}`.slice(0, 64) });
+  }
 
   const handlers = {
     // Verificación del proveedor independiente del recibo (C7.5): leer remoto fuera de SQL, luego checkpoint con fencing.
@@ -72,7 +80,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       const evidence = await remote(job.userId, () => transport.verifyMessage({ chatId: part.chat_id, messageId: Number(receipt.messageId), randomId: part.random_id, senderId: part.sender_id, declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
       if (!evidence || !Number.isSafeInteger(evidence.size)) throw new WorkerJobError('VERIFY_INCONCLUSIVE', 'provider returned no usable evidence', { transient: true });
       const r = await operations.recordVerification({ userId: job.userId, operationId: job.operationId, partKey, evidence: { size: evidence.size, sha256: evidence.sha256 ?? null, provider: evidence.provider ?? 'telegram', messageId: Number(receipt.messageId) }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
-      if (r.ready) await queue.enqueueToleratingUniqueViolation(operations, { userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'READY' }, jobId: `job-commit-${job.operationId}` });
+      if (r.ready) await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'READY' }, jobId: `job-commit-${job.operationId}` });
       return { verified: true, ready: r.ready };
     },
     // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
@@ -107,7 +115,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       const h = await libraryHeaders(job.userId);
       if (part.dispatch_state !== 'RECEIPT') await operations.putReceipt({ ...h, operationId: job.operationId, partKey, receipt: { messageId: m.messageId, documentId: m.documentId ?? null, size: m.size, chatId: part.chat_id }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
       const r = await operations.recordVerification({ userId: job.userId, operationId: job.operationId, partKey, evidence: { size: m.size, sha256: m.sha256 ?? null, provider: 'telegram', messageId: m.messageId, reconciled: true }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
-      if (r.ready) await queue.enqueueToleratingUniqueViolation(operations, { userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'RECONCILED' }, jobId: `job-commit-${job.operationId}` });
+      if (r.ready) await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'RECONCILED' }, jobId: `job-commit-${job.operationId}` });
       return { reconciled: true, ready: r.ready };
     },
     // Construcción de conjuntos (T06): hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.
@@ -118,7 +126,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
         last = await queries.stepQuerySet({ userId: job.userId, setId: job.payload.setId, batch: 240 });
         if (last.status !== 'BUILDING') return { status: last.status, memberCount: last.memberCount };
       }
-      await queue.continueLater(operations, 'QUERY_SET_BUILD', job);
+      await continueLater('QUERY_SET_BUILD', job);
       return { status: 'BUILDING', memberCount: last.memberCount, continued: true };
     },
     // Lotes de operaciones bulk/rename (T07): un paso por iteración, CONFLICT/CANCELLED/PARTIAL/COMPLETED terminan el job.
@@ -130,7 +138,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
         last = await commands.stepOperation({ ...h, operationId: job.payload.operationId || job.operationId, batch: 50 });
         if (!['QUEUED', 'RUNNING'].includes(last.status)) return { status: last.status, progress: last.progress };
       }
-      await queue.continueLater(operations, 'OPERATION_STEP', job);
+      await continueLater('OPERATION_STEP', job);
       return { status: last.status, continued: true };
     },
     // Purge durable (T15, C9): cada paso es una transacción corta + (para objetos) journal y llamadas remotas fuera de SQL; el módulo
@@ -143,7 +151,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
         last = await remote(job.userId, () => purge.step({ userId: job.userId, purgeId }));
         if (!last.more) return { status: last.status, done: true };
       }
-      await queue.continueLater(operations, 'PURGE', job, { ...job.payload, purgeId });
+      await continueLater('PURGE', job, { ...job.payload, purgeId });
       return { status: last.status, continued: true };
     },
   };

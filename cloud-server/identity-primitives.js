@@ -1,7 +1,7 @@
 'use strict';
 
 // E5 FASE2 punto 4. Pure helpers the PostgreSQL account authority needs, moved here before their old modules
-// (pending-signup-runtime, signup-activation-coordinator, auth-delivery-worker, legacy-import-executor) are retired.
+// (pending-signup-runtime, signup-activation-coordinator, legacy-import-executor) are retired.
 // The old modules re-export these same functions, so every value stays byte-identical.
 
 const crypto = require('node:crypto');
@@ -18,12 +18,6 @@ function stableUserId(signupId) {
   return `usr_${crypto.createHash('sha256').update(`signup\0${value}`).digest('hex').slice(0, 24)}`;
 }
 
-// Backoff of the delivery outbox: 1 min doubling, at most 1 h (auth-delivery-worker).
-function retryDelay(attempt) {
-  const power = Math.max(0, Math.min(6, Number(attempt || 1) - 1));
-  return Math.min(60 * 60 * 1000, 60_000 * (2 ** power));
-}
-
 // Deterministic row ID from its natural key (legacy-import-executor).
 function deterministicId(prefix, ...parts) {
   const hash = crypto.createHash('sha256').update(parts.map(value => String(value ?? '')).join('\0')).digest('hex').slice(0, 24);
@@ -33,4 +27,4 @@ function deterministicId(prefix, ...parts) {
 // Signup states that still hold their email (pending-signup-runtime).
 const ACTIVE_PENDING_STATES = new Set(['NEW', 'DELIVERY_PENDING', 'CODE_SENT', 'VERIFIED', 'ACTIVATING', 'PROVISIONING', 'RETRYABLE']);
 
-module.exports = { ACTIVE_PENDING_STATES, deterministicId, digest, retryDelay, stableUserId };
+module.exports = { ACTIVE_PENDING_STATES, deterministicId, digest, stableUserId };

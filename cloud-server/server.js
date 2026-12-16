@@ -5,8 +5,7 @@ const { getRuntimeEnv, serverEnv } = require('./runtime-env');
 const express = require("express");
 const { prepareCloudBoot, prepareCloudCatalog } = require("./cloud-boot");
 const { createGuardContext } = require("./account-route-guards");
-const { installLegacyMediaUploadDisable } = require("./legacy-media-upload-disable");
-const { assertProductionStateDir, STATE_DIR } = require("./state-dir");
+const { assertProductionStateDir } = require("./state-dir");
 const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
@@ -21,7 +20,6 @@ const { createPortAlerts } = require("./identity-port-alerts");
 const { proveAccountOAuthCookie } = require("./account-oauth-routes");
 const { createAccountComposition, publicRegistrationOpen } = require("./cloud-account-composition");
 const { createCloudStorage } = require("./cloud-storage-composition");
-const accessGrants = require("./access-grant-runtime");
 const accessRuntime = require("./access-runtime");
 const webBillingRuntime = require("./billing-web-runtime");
 const webCheckoutRuntime = require("./billing-web-checkout-runtime");
@@ -39,7 +37,6 @@ const { readCatalogConfig } = require("./catalog/config");
 const guardContext = createGuardContext();
 installRuntimeOperability(guardContext, { env: getRuntimeEnv() });
 installSecurityHeaders(guardContext);
-installLegacyMediaUploadDisable(guardContext);
 
 async function start(boot) {
   const env = getRuntimeEnv();
@@ -115,21 +112,20 @@ async function start(boot) {
     throw new Error("Production requires the PostgreSQL account authority and its pools.");
   }
   configureRuntimeDependencies({ pool, postgresRequired: Boolean(pool) });
-  accessGrants.configure({ pool });
   accessRuntime.configure({ pool });
 
   // One storage lifecycle (MASTER) over the vaults of the authority: A and B provision through it.
   const storage = createCloudStorage({ vaults: identity.port.vaults, env });
   account = createAccountComposition({
     identity, express, env, pool, durableStore: booted.durableStore, storage,
-    resolveUserPlan: user => accessRuntime.resolveUserPlan(user),
+    resolveUserPlan: accessRuntime.resolveUserPlan,
     registrationOpen: () => publicRegistrationOpen(getRuntimeEnv()),
     sesNotifier: createAccountEmailNotifier({ env }),
     alert: portAlerts.alert,
   });
   installProductiveTempAuthBoundary(guardContext);
-  // Direct containment of the core routes (uploads, installation owner, topics) on the session the resolver accepted.
-  installHttpContainment(guardContext, { dataDir: STATE_DIR, env });
+  // Direct containment of the core routes that act for an installation, on the session the resolver accepted.
+  installHttpContainment(guardContext);
   prepareCloudBoot({ guards: guardContext, identity, account });
 
   const catalogContext = Object.freeze({ pool, externalWaitPool, config: readCatalogConfig(env), postgres: pgConfig });

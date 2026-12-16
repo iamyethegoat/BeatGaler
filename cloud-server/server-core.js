@@ -17,8 +17,7 @@ const { masterStorageReady } = require("./master-storage");
 
 const directTransport = require("./direct-transport-control");
 
-const { CODE_POLICY } = require("./plans");
-const accessGrants = require("./access-grant-runtime");
+const { CODE_POLICY, publicPlanCatalog } = require("./plans");
 const accessRuntime = require("./access-runtime");
 const webBillingRuntime = require("./billing-web-runtime");
 const webCheckoutRuntime = require("./billing-web-checkout-runtime");
@@ -308,11 +307,11 @@ async function fetchRemoteImageDataUrl(rawUrl, redirectsLeft = 3, pageResolveLef
 }
 
 app.get("/plans/catalog", createPlanCatalogHandler({
-  usesPostgresAccess: accessGrants.usesPostgresAccess,
+  usesPostgresAccess: accessRuntime.usesPostgresAccess,
   webPlanCatalog: () => webBillingRuntime.planCatalog().map(plan => ({
     ...plan, checkout_available: plan.checkout_available && webCheckoutRuntime.status().ready,
   })),
-  legacyPlanCatalog: accessRuntime.planCatalog,
+  legacyPlanCatalog: publicPlanCatalog,
   codePolicy: CODE_POLICY,
 }));
 

@@ -102,10 +102,12 @@ const cases = [
 ];
 
 // Baseline from git show 2aa481f for job INSERTs, and 4279a2e for complete traces (including M4.3b).
+// Ola 1b: one INSERT text. Direct and purge bound the same kind they used to inline ('TRANSFER_RECONCILE', 'PURGE') as $3,
+// and the worker form only lost the compact placeholder spacing; connections, order and the rest of every trace are unchanged.
 const deduplicatedSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (job_id) DO NOTHING";
-const directSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, 'TRANSFER_RECONCILE', $3, $4) ON CONFLICT (job_id) DO NOTHING";
-const purgeSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, 'PURGE', $3, $4) ON CONFLICT (job_id) DO NOTHING";
-const workerSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1,$2,$3,$4,$5)";
+const directSql = deduplicatedSql;
+const purgeSql = deduplicatedSql;
+const workerSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5)";
 const baseline = {
   'bulk': [
     [
@@ -147,30 +149,30 @@ const baseline = {
   'direct reconcile': [
     [
       ['client', directSql,
-        [ "job-reconcile-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
+        [ "job-reconcile-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    'be4fe287507d36db709f7da93f02c6a11df955b1cf1d2f30a925f12e942e9e27',
+    '48b83d7322f0dcf30f3c5cfb68a6bb6e453f6a8b8147d4598342dfd6d7335ed1',
   ],
   'purge request': [
     [
       ['client', purgeSql,
-        [ "job-purge-op-purge-00000000-0000-4000-8000-000000000001", "u", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
+        [ "job-purge-op-purge-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    'e06c89a5177b553a6831e9d80e17ba1f70318b467f926029185614dc0146b96a',
+    '85f7423b8c2a3dfe5a136f1efbe51d85665fe94e637e9d3eb7ddffa60320f15b',
   ],
   'purge cleanup': [
     [
       ['client', purgeSql,
-        [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
+        [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '7ce2bad2d945108d548a075c6b7f59b430b052cf3c46d0c9ea042af9024c1970',
+    '2d52cfbe70073b128e3ba4785028acbecb0d69cc2864f0bad7f86718e65286de',
   ],
   'purge already running': [
     [
       ['client', purgeSql,
-        [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
+        [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '77e775321b7093f999fbf06977c41f4743df56ba13d4d168b1e63eddef57f09d',
+    '34e3b5068d5c128c213f4ee3c682bad5e9fa9fee50a9ba302dbf90fc1a5d4ff3',
   ],
   'query set': [
     [
@@ -184,7 +186,7 @@ const baseline = {
       ['pool', workerSql,
         [ "job-00000000-0000-4000-8000-000000000001", "u", "TRANSFER_COMMIT", "top-00000000-0000-4000-8000-000000000001", "{\"a\":42,\"z\":true}" ]],
     ],
-    '7f3a4674346a7db42fc4c2bd2587e531c382995b00b2957e5209750eb340b539',
+    'ad3dd65e3addbd4d2ad55552e33a5d26215dcdc126d0646b826c26598c74b300',
   ],
 };
 
@@ -243,7 +245,7 @@ test('Direct replays an uncertain report and enqueues only one reconciliation af
   }
   const enqueueTrace = [
     ['client', 'COMMIT', null], ['release'],
-    ['pool', directSql, [jobId, request.userId, request.operationId, '{"partKey":"FILES:0:0"}']],
+    ['pool', directSql, [jobId, request.userId, 'TRANSFER_RECONCILE', request.operationId, '{"partKey":"FILES:0:0"}']],
   ];
   assert.deepEqual(enqueueTraces, [enqueueTrace, enqueueTrace]);
 });

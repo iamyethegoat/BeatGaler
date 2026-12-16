@@ -2,8 +2,8 @@
 
 // Caracterización de las rutas RETIRADAS (M1.C1a). El humo de composición solo
 // pide las rutas montadas; este fija lo que responde el Cloud ante los literales
-// que http-containment.js, legacy-media-upload-disable.js y la mitad "install"
-// de productive-temp-auth-boundary.js aún mencionan, pero que ya nadie registra.
+// que mencionaban http-containment.js, legacy-media-upload-disable.js (retirado)
+// y la mitad "install" de productive-temp-auth-boundary.js, pero que ya nadie registra.
 // Autoridad JSON (fakes). Mismo formato de fila que cloud-composition-smoke.
 
 const assert = require('node:assert/strict');
@@ -17,10 +17,9 @@ const loginBody = {
   beatgalerUserId: account.beatgalerUserId,
 };
 
-// Literales de http-containment.js (UPLOAD_ROUTES, BODY_OWNER_ROUTES,
-// INSTALLATION_POST_ROUTES, INSTALLATION_GET_ROUTES y las ramas de
-// patchedPost/patchedGet), legacy-media-upload-disable.js
-// (LEGACY_MEDIA_UPLOAD_ROUTES) y las rutas /transport/* retiradas del transporte antiguo.
+// Literales que nombraban http-containment.js (subidas, dueño del cuerpo, temas,
+// instalación) y legacy-media-upload-disable.js, y las rutas /transport/* retiradas
+// del transporte antiguo.
 const POST_LITERALS = [
   '/library/upsert', '/auth/register', '/auth/login', '/auth/session', '/auth/oauth/start',
   '/auth/oauth/poll', '/auth/logout', '/transport/project/upload',

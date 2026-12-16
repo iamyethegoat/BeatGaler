@@ -1,8 +1,7 @@
 "use strict";
 
 const { requiredEnv } = require('./runtime-env');
-const crypto = require("crypto");
-const { isIP } = require("node:net");
+const { normalized, opaque, requestIp } = require('./auth-durable-abuse-controls');
 
 const AUTH_ROUTES = new Set([
   "/auth/login",
@@ -12,25 +11,8 @@ const AUTH_ROUTES = new Set([
   "/auth/password/change",
 ]);
 
-// Anything but text counts as missing: turning it into text could throw, and skip the limits.
-function normalized(value) {
-  return (typeof value === "string" ? value : "").trim().toLowerCase().slice(0, 320);
-}
-
 // Marks a field that was sent but is not text.
 const INVALID = Symbol("invalid");
-
-function requestIp(req) {
-  // Use Express' resolved IP identity (or the socket fallback). Do not trust a
-  // client-controlled X-Forwarded-For header unless Express itself is later
-  // configured with an explicit trusted-proxy policy.
-  const ip = req.ip || req.socket?.remoteAddress;
-  return typeof ip === "string" && isIP(ip) ? ip : "invalid";
-}
-
-function opaque(value) {
-  return crypto.createHash("sha256").update(String(value || "")).digest("hex");
-}
 
 function createAuthAbuseControls(options = {}) {
   const env = options.env || requiredEnv();
@@ -88,13 +70,6 @@ function createAuthAbuseControls(options = {}) {
     return res.status(429).json({ error: "Too many authentication attempts. Please retry later." });
   }
 
-  // A body that cannot be read is answered before the limits of its route, so it counts here. Returns whether it answered.
-  function rejectInvalidBody(req, res) {
-    if (!/^\/auth\//i.test(String(req.originalUrl || "")) || consume(dimensions({ ip: req.ip, socket: req.socket }).ip, ipMax).allowed) return false;
-    tooMany(res);
-    return true;
-  }
-
   function ip(route, req, res, next) {
     if (!AUTH_ROUTES.has(route)) return next();
     if (!consume(`ip:${opaque(requestIp(req))}`, ipMax).allowed) return tooMany(res);
@@ -128,34 +103,7 @@ function createAuthAbuseControls(options = {}) {
     return next();
   }
 
-  return {
-    ip, target,
-    middleware: (req, res, next) => ip(req.path, req, res, () => target(req.path, req, res, next)),
-    rejectInvalidBody,
-    dimensions,
-    constants: { windowMs, ipMax, accountMax, tenantMax, baseDelayMs, maxDelayMs },
-  };
+  return { ip, target };
 }
 
-function installAuthAbuseControls(ctx, options = {}) {
-  if (!ctx || typeof ctx.entries !== "object" || ctx.entries === null) {
-    throw new TypeError("installAuthAbuseControls: a guard context with entries is required.");
-  }
-  ctx.entries.authAbuse ??= { controls: createAuthAbuseControls(options) };
-}
-
-function wrapAuthAbusePost(routePath, handlers) {
-  const { next, ctx } = this;
-  const controls = ctx?.entries.authAbuse?.controls;
-  if (controls && AUTH_ROUTES.has(routePath)) {
-    return next(routePath, controls.middleware, ...handlers);
-  }
-  return next(routePath, ...handlers);
-}
-
-module.exports = {
-  AUTH_ROUTES,
-  createAuthAbuseControls,
-  installAuthAbuseControls,
-  wrapAuthAbusePost,
-};
+module.exports = { createAuthAbuseControls };

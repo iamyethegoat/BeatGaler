@@ -6,7 +6,6 @@
 - `package.json` y `package-lock.json`: `patch-package` como dependencia de producción, `postinstall` y comando permanente de Test F.
 - `.gitignore`: permite versionar este parche concreto dentro de `patches/`.
 - `tests/playback-f/transport-boundary.test.mjs`: regresión determinista sin red.
-- `tests/playback-f/analyze.mjs`: validación de pares físicos de Test E con el writer instalado.
 
 La reproducción sin parche falló en las dos variantes de Test F (`send(A || B)` en vez de dos sends). Tras reaplicar el parche, 25/25 ejecuciones pasaron. `npm ci` desde el lockfile aplicó `@fuman/io@0.0.21` correctamente. Typecheck y build Web pasaron.
 

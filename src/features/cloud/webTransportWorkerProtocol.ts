@@ -6,8 +6,10 @@ import type { TempAuthBinding, TempAuthMetadata, TempAuthSessionState } from "./
 export interface WebTransportTempAuthPrepared { handle: string; dcId: number; metadata: TempAuthMetadata }
 export interface WebTransportTempAuthBound { authKey: Uint8Array; primaryDcs: unknown; sessionState: TempAuthSessionState }
 
-/** E70 (Direct B): envío al vault con la identidad (random_id) y el caption fijados por el servidor en el ticket. */
-export interface WebTransportCatalogSendInput {
+/** Chat de almacenamiento de cada lectura y envío (hoy, el vault de la sesión); el Worker rechaza sin tocar Telegram uno ajeno a su sesión. */
+type StorageChatTarget = { chatId: string };
+/** E70 (Direct B): envío con la identidad (random_id) y el caption fijados por el servidor en el ticket. */
+export interface WebTransportCatalogSendInput extends StorageChatTarget {
   file: Blob;
   filename: string;
   mime: string;
@@ -22,7 +24,7 @@ export interface WebTransportCatalogSendInput {
  * al terminar; si hay varios, se encadena según llegan entre trozos consecutivos de la misma lectura (`session`) y el trozo `final` devuelve
  * el resumen. Un hueco o desorden entre trozos descarta la sesión (sin resumen).
  */
-export interface WebTransportCatalogReadInput {
+export interface WebTransportCatalogReadInput extends StorageChatTarget {
   messageId: number;
   offset: number;
   length: number;
@@ -50,7 +52,7 @@ export type WebTransportWorkerCommand =
   | {
       requestId: string;
       op: "initialize";
-      /** Renovación de la clave de la MISMA sesión (replaceCredentials): el cliente nuevo releva al vigente sin cortar lecturas. */
+      /** Renovación de la clave de la MISMA sesión (replaceCredentials): el cliente nuevo releva al vigente sin cortes (ver `renewal` del Worker). */
       renewal?: boolean;
       session: Pick<WebTransportSession,
         | "chat_id"

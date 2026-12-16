@@ -288,7 +288,6 @@ function resolveBillingAccess({
 }
 
 module.exports = {
-  BILLING_V1_ACCESS_CATALOG,
   BillingAccessInputError,
   resolveBillingAccess,
 };

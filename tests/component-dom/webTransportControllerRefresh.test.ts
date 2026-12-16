@@ -79,7 +79,7 @@ describe("WebTransportController credential refresh", () => {
     const api: WebTransportControlApi = {
       reserve: vi.fn(async () => bootstrap(1, 1)),
       bind: vi.fn(async () => initial),
-      heartbeat: vi.fn(async () => ({ credentialRefresh: events.includes("replace:2") ? null : refreshed })),
+      renew: vi.fn(async () => (events.includes("replace:2") ? null : refreshed)),
       stop: vi.fn(async () => {}),
     };
 

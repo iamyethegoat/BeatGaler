@@ -65,106 +65,119 @@ type DataLanePriority = "foreground" | "background";
 type DataLaneWaiter = { resolve(granted: boolean): void; priority: DataLanePriority };
 
 const scope = globalThis as unknown as WorkerScope;
-let client: TelegramClient | null = null;
-let chatId = 0;
-let expectedBotId = "";
-let vaultVerified = false;
-let vaultPeerHint: WebVaultPeerRef | null = null;
+
+// ---- Sesión del Worker: un solo estado ----
+/** Cliente MTProto conectado y la recuperación del socket por ping que se suelta con él. */
+type ClientSlot = { client: TelegramClient; primaryDcId: number; pingRecovery: (() => void) | null };
+/**
+ * La sesión abierta, o null sin sesión: un vault, un bot y el cliente vigente (`active`). Lecturas y envíos solo con `verified` (el vault
+ * verificado con ese cliente). Una renovación sin cortes cambia `active` sin cerrar la sesión (ver `renewal`).
+ */
+type WorkerSession = { chatId: number; botId: string; vaultPeer: WebVaultPeerRef | null; active: ClientSlot; verified: boolean };
+let current: WorkerSession | null = null;
+// Cambia al cerrar la sesión: invalida lo que estaba en curso (carriles, resolución de medios, una apertura a medias). El relevo la conserva.
+let sessionGeneration = 0;
+// Peers aprendidos por mtcute: se conservan entre claves temporales del mismo bot en este Worker (un Worker nuevo recibe el de la página).
 let transportStorage: MemoryStorage | null = null;
 let transportStorageBotId = "";
-let activePrimaryDcId = 0;
-// Cambia al cerrar la sesión: invalida lo que estaba en curso (carriles, resolución de medios). Una renovación sin cortes la conserva.
-let sessionGeneration = 0;
-// Recuperación del socket por ping del cliente vigente (la del cliente que se prepara al lado vive en su StagedClient).
-let activePingRecovery: (() => void) | null = null;
 
-// ---- Renovación sin cortes de la clave temporal ----
-// El cliente nuevo se conecta y se verifica (getMe + vault) mientras el vigente sigue sirviendo; al verificarse se intercambian sin tocar
-// lecturas, cachés ni carriles. El anterior se destruye pasado un margen. Si el vínculo de la clave nueva invalida al anterior en el
-// proveedor, las lecturas en curso esperan a la sustitución (acotado) y siguen en el cliente nuevo desde donde iban.
-type StagedClient = {
-  client: TelegramClient;
-  primaryDcId: number;
-  pingRecovery: (() => void) | null;
-  identityOk: boolean;
-  readyOk: boolean;
-};
-let stagedClient: StagedClient | null = null;
-const retiringClients = new Set<TelegramClient>();
+function releaseSlot(slot: ClientSlot | null | undefined): Promise<void> {
+  slot?.pingRecovery?.();
+  return slot ? slot.client.destroy().catch(() => {}) : Promise.resolve();
+}
+
+// ---- Renovación sin cortes de la clave temporal (E78) ----
+const RENEWAL_WINDOW_MS = 30_000;
 const RETIRED_CLIENT_GRACE_MS = 20_000;
-// Desde el vínculo de una clave nueva hasta que su cliente toma el relevo. Acotado: nadie espera más que esto (cada espera vence con la ventana).
-const REPLACEMENT_WINDOW_MS = 30_000;
-let replacementPendingUntil = 0;
-const replacementDone = createWakeup();
-// Envíos (efecto: crean un mensaje) en curso. El vínculo de una clave nueva espera a que terminen: nunca corta un envío a medias (C7.8).
-let effectsInFlight = 0;
-const effectsDrained = createWakeup();
-
-function replacementPending(): boolean {
-  return replacementPendingUntil > Date.now();
-}
-
-function beginReplacement(): void {
-  replacementPendingUntil = Date.now() + REPLACEMENT_WINDOW_MS;
-}
-
-function endReplacement(): void {
-  replacementPendingUntil = 0;
-  replacementDone.wakeAll();
-}
-
-/** Espera (acotada) a que termine una sustitución de cliente en curso; sin sustitución, vuelve en el acto. */
-function waitForReplacement(maxMs = REPLACEMENT_WINDOW_MS): Promise<void> {
-  return replacementPending() ? replacementDone.wait(Math.min(maxMs, replacementPendingUntil - Date.now())) : Promise.resolve();
-}
-
-async function runEffect<T>(operation: () => Promise<T>): Promise<T> {
-  await waitForReplacement();
-  effectsInFlight += 1;
-  try {
-    return await operation();
-  } finally {
-    if (--effectsInFlight === 0) effectsDrained.wakeAll();
-  }
-}
 
 /**
- * Tras un fallo de lectura en `previous`: si hay (o acaba de haber) una sustitución de cliente, espera a que termine y devuelve el cliente
- * vigente verificado para seguir la lectura. null = no hubo sustitución (fallo real) o no llegó a tiempo.
+ * Relevo del cliente MTProto al renovar la clave temporal, sin cortar lecturas ni envíos. La página lo lleva en tres órdenes:
+ * 1. temp_auth_bind con sesión abierta → `bind`: abre la ventana del relevo; desde ahí ningún envío empieza y el vínculo espera a los que van
+ *    en curso (C7.8: nunca se corta un envío a medias).
+ * 2. initialize con `renewal` → `stage`: el cliente nuevo se conecta al lado del vigente, que sigue sirviendo.
+ * 3. verify_identity + verify del cliente nuevo → `confirm`: con las dos, releva al vigente sin tocar lecturas, cachés ni carriles; el anterior
+ *    se destruye pasado un margen. Un fallo (`abandon`) cierra la ventana y sigue el vigente (la página decide si reabre).
+ * La ventana está acotada: nadie espera más que ella. Si el vínculo invalida al cliente anterior en el proveedor, una lectura que falla espera
+ * al relevo (`after`) y sigue en el cliente nuevo desde donde iba.
  */
-async function clientAfterReplacement(previous: TelegramClient, maxMs: number): Promise<TelegramClient | null> {
-  if (client === previous && !replacementPending() && !stagedClient) return null;
-  await waitForReplacement(maxMs);
-  return client && client !== previous && vaultVerified ? client : null;
-}
+const renewal = (() => {
+  type Staged = ClientSlot & { identityOk: boolean; readyOk: boolean };
+  let staged: Staged | null = null;
+  const retiring = new Set<TelegramClient>();
+  let windowUntil = 0;
+  const windowEnded = createWakeup();
+  let effects = 0;
+  const effectsDrained = createWakeup();
 
-/** Cliente que se verifica: durante una renovación sin cortes, el nuevo (el vigente ya lo estaba); si no, el vigente. */
-function verificationTarget(): { staged: StagedClient | null; active: TelegramClient } {
-  const staged = stagedClient;
-  return { staged, active: staged ? staged.client : requireConnected() };
-}
+  const openWindow = () => { windowUntil = Date.now() + RENEWAL_WINDOW_MS; };
+  const endWindow = () => { windowUntil = 0; windowEnded.wakeAll(); };
+  /** Espera (acotada) a que termine un relevo en curso; sin relevo, vuelve en el acto. */
+  const settle = (maxMs = RENEWAL_WINDOW_MS): Promise<void> =>
+    windowUntil > Date.now() ? windowEnded.wait(Math.min(maxMs, windowUntil - Date.now())) : Promise.resolve();
 
-/** Una verificación fallida del cliente nuevo abandona el relevo: nadie lo espera más (sigue el vigente; la página decide si reabre). */
-function abandonStaged(staged: StagedClient | null): void {
-  if (staged && stagedClient === staged) endReplacement();
-}
-
-/** El cliente nuevo toma el relevo cuando su identidad y el vault están verificados. Lecturas, cachés y carriles siguen intactos. */
-function promoteStagedClient(staged: StagedClient): void {
-  if (stagedClient !== staged || !staged.identityOk || !staged.readyOk) return;
-  stagedClient = null;
-  const previous = client;
-  activePingRecovery?.();
-  activePingRecovery = staged.pingRecovery;
-  client = staged.client;
-  activePrimaryDcId = staged.primaryDcId;
-  vaultVerified = true;
-  endReplacement();
-  if (previous && previous !== client) {
-    retiringClients.add(previous);
-    setTimeout(() => { if (retiringClients.delete(previous)) void previous.destroy().catch(() => {}); }, RETIRED_CLIENT_GRACE_MS);
-  }
-}
+  return {
+    settle,
+    async bind<T>(operation: () => Promise<T>): Promise<T> {
+      openWindow();
+      if (effects > 0) await effectsDrained.wait(RENEWAL_WINDOW_MS);
+      try { return await operation(); } catch (error) { endWindow(); throw error; }
+    },
+    /** `connect` entrega el cliente nuevo (ya conectado) a `install`, que lo deja preparado y suelta al que hubiera antes. */
+    async stage(connect: (install: (slot: ClientSlot) => void) => Promise<void>): Promise<void> {
+      openWindow();
+      try {
+        await connect(slot => {
+          const replaced = staged;
+          staged = { ...slot, identityOk: false, readyOk: false };
+          void releaseSlot(replaced);
+        });
+      } catch (error) { endWindow(); throw error; }
+    },
+    /** El cliente que se verifica: el preparado durante un relevo (el vigente ya lo estaba); si no, el vigente. */
+    target(): { staged: Staged | null; client: TelegramClient } {
+      const candidate = staged;
+      return { staged: candidate, client: candidate ? candidate.client : requireConnected().active.client };
+    },
+    confirm(candidate: Staged | null, check: "identityOk" | "readyOk"): void {
+      if (!candidate) return;
+      candidate[check] = true;
+      if (staged !== candidate || !candidate.identityOk || !candidate.readyOk || !current) return;
+      staged = null;
+      const previous = current.active;
+      previous.pingRecovery?.();
+      current.active = { client: candidate.client, primaryDcId: candidate.primaryDcId, pingRecovery: candidate.pingRecovery };
+      current.verified = true;
+      endWindow();
+      if (previous.client !== candidate.client) {
+        retiring.add(previous.client);
+        setTimeout(() => { if (retiring.delete(previous.client)) void previous.client.destroy().catch(() => {}); }, RETIRED_CLIENT_GRACE_MS);
+      }
+    },
+    abandon(candidate: Staged | null): void {
+      if (candidate && staged === candidate) endWindow();
+    },
+    /** Un envío (efecto: crea un mensaje) no empieza durante un relevo y cuenta como en curso para el vínculo de la clave siguiente. */
+    async effect<T>(operation: () => Promise<T>): Promise<T> {
+      await settle();
+      effects += 1;
+      try { return await operation(); } finally { if (--effects === 0) effectsDrained.wakeAll(); }
+    },
+    /** Tras un fallo de lectura en `previous`: el cliente verificado que tomó el relevo (esperándolo, acotado) o null si no lo hubo. */
+    async after(previous: TelegramClient, maxMs: number): Promise<TelegramClient | null> {
+      await settle(maxMs);
+      const next = current?.verified ? current.active.client : null;
+      return next !== previous ? next : null;
+    },
+    /** Cierre de la sesión: suelta el preparado y los retirados; quien esperaba el relevo despierta sin cliente y falla. */
+    reset(): Promise<void>[] {
+      const released = [releaseSlot(staged), ...Array.from(retiring, client => client.destroy().catch(() => {}))];
+      staged = null;
+      retiring.clear();
+      endWindow();
+      return released;
+    },
+  };
+})();
 
 // ---- Handshake de la clave temporal (fuera del hilo de la página) ----
 const PREPARED_TEMP_AUTH_TTL_MS = 180_000;
@@ -196,20 +209,12 @@ async function tempAuthPrepare(handle: string, dcId: number): Promise<WebTranspo
 async function tempAuthBind(handle: string, binding: TempAuthBinding): Promise<WebTransportTempAuthBound> {
   const entry = preparedTempAuth.get(handle);
   if (!entry) throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud temporary authorization is no longer available.");
-  // Con un cliente activo esto es una renovación: desde aquí hasta el relevo, ningún envío empieza en el cliente que puede quedar inválido,
-  // y el vínculo espera (acotado) a los envíos que ya estaban en curso.
-  const replacing = Boolean(client);
-  if (replacing) {
-    beginReplacement();
-    if (effectsInFlight > 0) await effectsDrained.wait(REPLACEMENT_WINDOW_MS);
-  }
-  try {
+  const bind = async () => {
     const bound = await entry.auth.bind(binding);
     return { authKey: bound.authKey, primaryDcs: bound.primaryDcs, sessionState: bound.sessionState };
-  } catch (error) {
-    if (replacing) endReplacement();
-    throw error;
-  }
+  };
+  // Con sesión abierta es una renovación: el vínculo puede invalidar la clave del cliente vigente.
+  return current ? renewal.bind(bind) : bind();
 }
 
 function tempAuthRelease(handle: string): { released: boolean } {
@@ -361,32 +366,19 @@ function primarySessionConnection(active: TelegramClient, dcId: number): any | n
   return base?.mt?.network?._dcConnections?.get(dcId)?.main?._connections?.[0] || null;
 }
 
-async function closeClient(): Promise<void> {
+async function closeSession(): Promise<void> {
   sessionGeneration += 1;
   vaultMedia.clear();
-  const current = client;
-  activePingRecovery?.();
-  activePingRecovery = null;
+  readHashSessions.clear();
   for (const controller of activeReads.values()) controller.abort();
   activeReads.clear();
   foregroundLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
   backgroundLaneWaiters.splice(0).forEach(waiter => waiter.resolve(false));
   activeDataLanes = 0;
   activeBackgroundLanes = 0;
-  client = null;
-  chatId = 0;
-  expectedBotId = "";
-  vaultVerified = false;
-  activePrimaryDcId = 0;
-  readHashSessions.clear();
-  const staged = stagedClient;
-  stagedClient = null;
-  const retiring = Array.from(retiringClients);
-  retiringClients.clear();
-  // Quien esperaba la sustitución despierta sin cliente y falla: la sesión se cerró.
-  endReplacement();
-  staged?.pingRecovery?.();
-  await Promise.all([current, staged?.client, ...retiring].map(entry => entry?.destroy().catch(() => {})));
+  const closing = current;
+  current = null;
+  await Promise.all([releaseSlot(closing?.active), ...renewal.reset()]);
 }
 
 // ---- Medios del vault por mensaje ----
@@ -410,12 +402,12 @@ function nonRetryableMediaResolutionError(error: unknown): boolean {
   return /AUTH_KEY|SESSION_REVOKED|CHANNEL_PRIVATE|CHAT_ADMIN_REQUIRED|PEER_ID_INVALID|FORBIDDEN|not a member|USER_DEACTIVATED/i.test(message);
 }
 
-async function resolveVaultMedia(active: TelegramClient, messageId: number): Promise<VaultMedia> {
+async function resolveVaultMedia(active: TelegramClient, chat: number, messageId: number): Promise<VaultMedia> {
   const generation = sessionGeneration;
   let messages: Awaited<ReturnType<TelegramClient["getMessages"]>>;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      messages = await active.getMessages(chatId, [messageId]);
+      messages = await active.getMessages(chat, [messageId]);
       break;
     } catch (error) {
       if (attempt >= 2 || nonRetryableMediaResolutionError(error)) throw error;
@@ -429,11 +421,12 @@ async function resolveVaultMedia(active: TelegramClient, messageId: number): Pro
   return { media, totalBytes: Math.max(0, Number((media as { fileSize?: number }).fileSize || 0)) };
 }
 
-function mediaFor(active: TelegramClient, messageId: number): Promise<VaultMedia> {
+// La caché es de la sesión, que hoy tiene un solo chat de almacenamiento: basta el id del mensaje.
+function mediaFor(active: TelegramClient, chat: number, messageId: number): Promise<VaultMedia> {
   let entry = vaultMedia.get(messageId);
   if (entry) vaultMedia.delete(messageId);
   else {
-    const pending = resolveVaultMedia(active, messageId);
+    const pending = resolveVaultMedia(active, chat, messageId);
     entry = pending;
     pending.catch(error => {
       const permanent = error instanceof WorkerTransportError && (error.code === "ROUTE_MISSING" || error.code === "MEDIA_UNAVAILABLE");
@@ -451,40 +444,42 @@ async function initialize(command: InitializeCommand): Promise<void> {
   const session: Partial<InitializeCommand["session"]> = command.session ?? {};
   try {
     const primaryDcId = Number((session.temp_primary_dcs as any)?.main?.id || 0);
-    const numericChatId = Number(session.chat_id);
-    const valid = Boolean(session.chat_id) && Number.isSafeInteger(numericChatId) && numericChatId !== 0 && Boolean(session.expected_bot_id) &&
+    const chatId = Number(session.chat_id);
+    const botId = String(session.expected_bot_id);
+    const valid = Boolean(session.chat_id) && Number.isSafeInteger(chatId) && chatId !== 0 && Boolean(session.expected_bot_id) &&
       Number.isInteger(session.temp_api_id) && Number(session.temp_api_id) > 0 && session.temp_auth_key instanceof Uint8Array &&
       session.temp_auth_key.byteLength === 256 && isTempAuthLongJson(session.temp_session_id) &&
       isTempAuthSessionState(session.temp_session_state) && Number.isInteger(primaryDcId) && primaryDcId >= 1 &&
       primaryDcId <= 5 && Boolean(session.temp_primary_dcs);
-    // Renovación sin cortes: una renovación de clave (replaceCredentials) del mismo vault, mismo bot y mismo DC que el cliente vigente ya
-    // verificado. El cliente nuevo se prepara al lado y solo releva al vigente tras verificarse (verify_identity + verify). Una sesión
-    // nueva o cualquier otro caso cierra la sesión como siempre.
-    const seamless = valid && command.renewal === true && client !== null && vaultVerified && chatId === numericChatId &&
-      expectedBotId === String(session.expected_bot_id) && activePrimaryDcId === primaryDcId;
-    if (!seamless) await closeClient();
-    if (!valid) {
-      throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
+    // Renovación sin cortes (ver `renewal`): una renovación de clave del mismo vault, mismo bot y mismo DC que el cliente vigente ya verificado.
+    // Una sesión nueva o cualquier otro caso cierra la sesión como siempre.
+    if (valid && command.renewal === true && current?.verified && current.chatId === chatId && current.botId === botId &&
+        current.active.primaryDcId === primaryDcId) {
+      await renewal.stage(install => connectClient(command.session, primaryDcId, install));
+    } else {
+      await closeSession();
+      if (!valid) {
+        throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
+      }
+      const vaultPeer = session.vault_peer?.channelId === channelIdOf(chatId) ? session.vault_peer : null;
+      await connectClient(command.session, primaryDcId, active => { current = { chatId, botId, vaultPeer, active, verified: false }; });
     }
-    await connectTemporaryClient(command, { seamless, primaryDcId, numericChatId });
   } finally {
     if (session.temp_auth_key instanceof Uint8Array) session.temp_auth_key.fill(0);
   }
   playTrace("WORKER_INITIALIZE_DONE", { elapsed_ms: Date.now() - started });
 }
 
-/** Conecta el cliente de una sesión ya validada por `initialize` (el resto de datos sale de `command.session`). */
-async function connectTemporaryClient(
-  command: InitializeCommand,
-  { seamless, primaryDcId, numericChatId }: { seamless: boolean; primaryDcId: number; numericChatId: number },
+/** Conecta un cliente MTProto con la clave temporal vinculada de `session` (ya validada) y lo entrega a `install`. */
+async function connectClient(
+  session: InitializeCommand["session"],
+  primaryDcId: number,
+  install: (slot: ClientSlot) => void,
 ): Promise<void> {
   const started = Date.now();
-  const session = command.session;
   const expectedBot = String(session.expected_bot_id);
-  const previousClient = client;
+  const previousClient = current?.active.client ?? null;
   const generation = sessionGeneration;
-  // Relevo en curso hasta que el cliente nuevo se verifique (o falle): las lecturas que fallen en el vigente esperan al nuevo y ningún efecto empieza a medias.
-  if (seamless) beginReplacement();
   // Keep mtcute's learned peer across temporary-auth replacements in this Worker.
   // A new Worker receives the verified peer hint from the renderer cache.
   if (!transportStorage || transportStorageBotId !== expectedBot) {
@@ -526,69 +521,59 @@ async function connectTemporaryClient(
     }
     assertBoundTempPrimarySession(next, session.temp_session_id, primaryDcId);
     // La sesión se cerró (o se sustituyó por otra) mientras este cliente conectaba: no se activa.
-    if (sessionGeneration !== generation || client !== previousClient) {
+    if (sessionGeneration !== generation || (current?.active.client ?? null) !== previousClient) {
       throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud Web transport session changed while connecting.");
     }
-    if (seamless) {
-      // El vigente sigue sirviendo; este releva tras verify_identity + verify (promoteStagedClient).
-      const replaced = stagedClient;
-      stagedClient = { client: next, primaryDcId, pingRecovery, identityOk: false, readyOk: false };
-      if (replaced) {
-        replaced.pingRecovery?.();
-        void replaced.client.destroy().catch(() => {});
-      }
-    } else {
-      client = next;
-      activePingRecovery = pingRecovery;
-      activePrimaryDcId = primaryDcId;
-      chatId = numericChatId;
-      vaultPeerHint = session.vault_peer?.channelId === -(numericChatId + 1_000_000_000_000) ? session.vault_peer : null;
-      expectedBotId = expectedBot;
-      vaultVerified = false;
-      endReplacement();
-    }
+    install({ client: next, primaryDcId, pingRecovery });
   } catch (error) {
     pingRecovery?.();
-    // Una renovación que no llega a conectar despierta a quien la esperaba (sigue el vigente o falla y se reabre la sesión).
-    if (seamless) endReplacement();
     await next.destroy().catch(() => {});
     throw error;
   }
 }
 
-function requireConnected(): TelegramClient {
-  if (!client || !chatId) throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud Web transport is not initialized.");
-  return client;
+function requireConnected(): WorkerSession {
+  if (!current) throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud Web transport is not initialized.");
+  return current;
 }
 
-function requireReady(): TelegramClient {
-  const active = requireConnected();
-  if (!vaultVerified) throw new WorkerTransportError("PEER_NOT_RESOLVED", "Galer Cloud vault peer is not ready.");
-  return active;
+function requireReady(): WorkerSession {
+  const session = requireConnected();
+  if (!session.verified) throw new WorkerTransportError("PEER_NOT_RESOLVED", "Galer Cloud vault peer is not ready.");
+  return session;
+}
+
+/**
+ * El chat de almacenamiento que pide una lectura o un envío, si es de la sesión (hoy solo su vault); si no, null y no se toca: nunca se lee
+ * ni se envía a otro destino por un valor mal formado (el envío falla como PERMANENT CHAT_MISMATCH, sin efecto). Compara el texto exacto.
+ */
+function storageChat(session: WorkerSession, chatId: string): number | null {
+  return String(chatId) === String(session.chatId) ? session.chatId : null;
 }
 
 async function verifyIdentity(): Promise<void> {
-  const { staged, active } = verificationTarget();
+  const { staged, client } = renewal.target();
   try {
-    const self = await active.getMe();
-    if (!self?.isBot || String(self.id) !== expectedBotId) {
+    const self = await client.getMe();
+    if (!self?.isBot || String(self.id) !== current?.botId) {
       throw new WorkerTransportError("SESSION_INVALID", "Temporary authorization resolved to the wrong transport identity.");
     }
-    if (staged) { staged.identityOk = true; promoteStagedClient(staged); }
+    renewal.confirm(staged, "identityOk");
     playTrace("DIRECT_BACKGROUND_GET_ME_OK");
   } catch (error) {
-    abandonStaged(staged);
+    renewal.abandon(staged);
     playTrace("DIRECT_BACKGROUND_GET_ME_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
     throw error;
   }
 }
 
-function vaultChannelId(): number {
+/** Id del canal de Telegram de un chat (los chats de canal llevan el prefijo -100). */
+function channelIdOf(chatId: number): number {
   return -(chatId + 1_000_000_000_000);
 }
 
-async function acquireVaultPeerForBot(active: TelegramClient): Promise<WebVaultPeerRef> {
-  const channelId = vaultChannelId();
+async function acquireVaultPeerForBot(active: TelegramClient, chatId: number): Promise<WebVaultPeerRef> {
+  const channelId = channelIdOf(chatId);
   // Telegram explicitly allows bots to use a zero access hash when they only
   // know a channel ID.  Calling the raw method avoids getChat's circular local
   // cache lookup, and Telegram's response seeds mtcute's peer storage.
@@ -611,7 +596,9 @@ async function acquireVaultPeerForBot(active: TelegramClient): Promise<WebVaultP
 }
 
 async function verifyReady(): Promise<WebVaultPeerRef> {
-  const { staged, active } = verificationTarget();
+  const { staged, client: active } = renewal.target();
+  const session = requireConnected();
+  const { chatId } = session;
   const started = Date.now();
   const deadline = started + 25_000;
   try {
@@ -620,22 +607,23 @@ async function verifyReady(): Promise<WebVaultPeerRef> {
     // Telegram's bot zero-hash rule immediately instead of depending on the
     // timing or contents of a membership update. Minimal test doubles without
     // call() retain the cached getChat path.
-    let forceZeroHashDiscovery = !vaultPeerHint && typeof active.call === "function";
-    if (vaultPeerHint) {
+    const hint = session.vaultPeer;
+    let forceZeroHashDiscovery = !hint && typeof active.call === "function";
+    if (hint) {
       try {
         const hinted = await active.getChat({
           _: "inputPeerChannel",
-          channelId: vaultPeerHint.channelId,
-          accessHash: new Long(vaultPeerHint.accessHash.low, vaultPeerHint.accessHash.high),
+          channelId: hint.channelId,
+          accessHash: new Long(hint.accessHash.low, hint.accessHash.high),
         });
         if (Number(hinted.id) !== chatId) throw new WorkerTransportError("SESSION_INVALID", "Cached vault peer belongs to another chat.");
-        resolved = vaultPeerHint;
+        resolved = hint;
       } catch (error) {
         if (error instanceof WorkerTransportError) throw error;
         // A stale access hash is a peer bootstrap miss. Reacquire from the
         // membership update instead of treating it as a dead MTProto session.
         if (!(error instanceof MtPeerNotFoundError) && !/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID/i.test(String(error))) throw error;
-        vaultPeerHint = null;
+        session.vaultPeer = null;
         forceZeroHashDiscovery = true;
       }
     }
@@ -644,7 +632,7 @@ async function verifyReady(): Promise<WebVaultPeerRef> {
       attempt += 1;
       try {
         if (forceZeroHashDiscovery) {
-          resolved = await acquireVaultPeerForBot(active);
+          resolved = await acquireVaultPeerForBot(active, chatId);
           continue;
         }
         const chat = await active.getChat(chatId);
@@ -652,7 +640,7 @@ async function verifyReady(): Promise<WebVaultPeerRef> {
           throw new WorkerTransportError("SESSION_INVALID", "Vault verification resolved to another chat.");
         }
         const peer = await active.resolvePeer(chatId);
-        if (peer._ !== "inputPeerChannel" || !peer.accessHash || peer.channelId !== vaultChannelId()) {
+        if (peer._ !== "inputPeerChannel" || !peer.accessHash || peer.channelId !== channelIdOf(chatId)) {
           throw new WorkerTransportError("PEER_NOT_RESOLVED", "Vault peer has no usable channel access hash.");
         }
         resolved = {
@@ -676,18 +664,14 @@ async function verifyReady(): Promise<WebVaultPeerRef> {
         await new Promise(resolve => setTimeout(resolve, delayMs));
       }
     }
-    vaultPeerHint = resolved;
-    if (staged) {
-      // Renovación: la caché de medios del cliente vigente sigue valiendo (mismo bot y vault).
-      staged.readyOk = true;
-      promoteStagedClient(staged);
-    } else {
-      vaultVerified = true;
-    }
+    session.vaultPeer = resolved;
+    // En una renovación, la caché de medios del cliente vigente sigue valiendo (mismo bot y vault).
+    if (staged) renewal.confirm(staged, "readyOk");
+    else session.verified = true;
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
     return resolved;
   } catch (error) {
-    abandonStaged(staged);
+    renewal.abandon(staged);
     playTrace("DIRECT_BACKGROUND_GET_CHAT_FAILED", { error_name: error instanceof Error ? error.name : "unknown" });
     throw error;
   }
@@ -707,36 +691,55 @@ const resumableUploads = new Map<string, ResumableUploadState>();
 async function waitClientReady(timeoutMs = 90_000): Promise<void> {
   const started = Date.now();
   for (;;) {
-    // Con una sustitución de cliente en curso, «listo» es el cliente que la termina, no el que puede quedar inválido.
-    await waitForReplacement(Math.max(0, timeoutMs - (Date.now() - started)));
+    // Con un relevo de cliente en curso, «listo» es el cliente que lo termina, no el que puede quedar inválido.
+    await renewal.settle(Math.max(0, timeoutMs - (Date.now() - started)));
     try { requireReady(); return; } catch (error) { if (Date.now() - started > timeoutMs) throw error; await new Promise((resolve) => setTimeout(resolve, 250)); }
   }
 }
-async function saveBigFilePart(args: { fileId: unknown; index: number; totalParts: number; bytes: Uint8Array }): Promise<void> {
-  await waitForReplacement();
-  const current = requireReady(); // el cliente VIGENTE en cada parte (tras renovar la clave es otro)
+async function saveBigFilePart(client: TelegramClient, args: { fileId: unknown; index: number; totalParts: number; bytes: Uint8Array }): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
-      current.call({ _: "upload.saveBigFilePart", fileId: args.fileId as Long, filePart: args.index, fileTotalParts: args.totalParts, bytes: args.bytes }, { kind: "upload" } as never),
+      client.call({ _: "upload.saveBigFilePart", fileId: args.fileId as Long, filePart: args.index, fileTotalParts: args.totalParts, bytes: args.bytes }, { kind: "upload" } as never),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("TIMEOUT upload part")), 60_000); }),
     ]);
   } finally { if (timer) clearTimeout(timer); }
 }
 
 async function catalogSend(requestId: string, input: Extract<WebTransportWorkerCommand, { op: "catalog_send" }>["input"]): Promise<WebTransportCatalogSendResult> {
-  requireReady();
+  const session = requireReady();
+  const chat = storageChat(session, input.chatId);
+  if (chat === null) throw new DirectSendError({ kind: "PERMANENT", code: "CHAT_MISMATCH", retryAfterMs: 0 });
   if (!(input.file instanceof Blob) || input.file.size <= 0 || input.file.size > WEB_DIRECT_MAX_FILE_BYTES) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_INVALID", retryAfterMs: 0 });
   playTrace("WORKER_CATALOG_SEND_BEGIN", { bytes: input.file.size });
+  // Todo el envío va por la sesión con la que empezó (su bot y su chat, los del recibo) y con su cliente VIGENTE: durante una subida larga la
+  // clave temporal puede renovarse y el cliente MTProto se sustituye. Si esa sesión ya no está, falla SIN efecto (ni sube por otra ni llama a
+  // sendMedia) y quien envía reintenta con la misma identidad (C7.8). El envío (único efecto) nunca empieza durante un relevo, y el vínculo
+  // de una clave nueva espera a que termine (ver `renewal`).
+  const sameSession = (): WorkerSession | null => {
+    const now = current;
+    return now?.verified && now.botId === session.botId && now.chatId === session.chatId ? now : null;
+  };
+  const changed = () => new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_CHANGED", retryAfterMs: 5_000 });
+  const uploadClient = async (): Promise<TelegramClient> => {
+    await renewal.settle();
+    const now = sameSession();
+    if (!now) throw changed();
+    return now.active.client;
+  };
+  // El núcleo trata cualquier fallo de sendMedia como incierto: el «sin efecto» de una sesión cambiada se devuelve tal cual.
+  let sessionChanged: DirectSendError | null = null;
   const receipt = await runDirectSend({
-    // Siempre el cliente vigente: durante una subida larga la clave temporal puede renovarse y el cliente MTProto se sustituye.
-    // El envío (único efecto) nunca empieza mientras la sustitución está a medias, y el vínculo de una clave nueva espera a que termine.
     client: {
-      uploadFile: async (params) => { await waitForReplacement(); return (requireReady() as unknown as DirectSendDeps["client"]).uploadFile(params); },
-      sendMedia: (chat, media, params) => runEffect(() => (requireReady() as unknown as DirectSendDeps["client"]).sendMedia(chat, media, params)),
+      uploadFile: async (params) => ((await uploadClient()) as unknown as DirectSendDeps["client"]).uploadFile(params),
+      sendMedia: (target, media, params) => renewal.effect(() => {
+        const now = sameSession();
+        if (!now) throw (sessionChanged = changed());
+        return (now.active.client as unknown as DirectSendDeps["client"]).sendMedia(target, media, params);
+      }),
     },
     resumable: {
-      savePart: saveBigFilePart, waitReady: () => waitClientReady(),
+      savePart: async (args) => saveBigFilePart(await uploadClient(), args), waitReady: () => waitClientReady(),
       newFileId: () => { const bits = crypto.getRandomValues(new Int32Array(2)); return Long.fromBits(bits[0], bits[1], false); },
       load: (randomId) => resumableUploads.get(randomId) ?? null,
       save: (randomId, state) => { if (state) { resumableUploads.set(randomId, state); if (resumableUploads.size > 8) resumableUploads.delete(resumableUploads.keys().next().value as string); } else resumableUploads.delete(randomId); },
@@ -744,11 +747,12 @@ async function catalogSend(requestId: string, input: Extract<WebTransportWorkerC
     },
     makeMedia: (uploaded, o) => InputMedia.document(uploaded as never, { fileName: o.fileName, fileMime: o.fileMime, fileSize: o.fileSize, caption: o.caption }),
     toLong: (decimal) => Long.fromString(decimal, false),
-    chatId,
+    chatId: chat,
     onProgress: (uploadedBytes, totalBytes) => scope.postMessage({ requestId, event: "progress", progress: { uploadedBytes, totalBytes } }),
-  }, { file: input.file, filename: input.filename, mime: input.mime || "application/octet-stream", caption: input.caption, randomId: input.randomId, size: input.size });
+  }, { file: input.file, filename: input.filename, mime: input.mime || "application/octet-stream", caption: input.caption, randomId: input.randomId, size: input.size })
+    .catch((error: unknown) => { throw sessionChanged ?? error; });
   playTrace("WORKER_CATALOG_SEND_DONE", { bytes: input.file.size, message_id: receipt.messageId });
-  return { ...receipt, senderId: expectedBotId, chatId: String(chatId) };
+  return { ...receipt, senderId: session.botId, chatId: String(chat) };
 }
 
 // Sesión de hash de una lectura del catálogo: solo continúa si este trozo empieza justo donde terminó el anterior del mismo mensaje.
@@ -776,7 +780,10 @@ const MAX_READ_CLIENT_SWITCHES = 2;
 // El llamador (catalogDirectPort) encadena rangos. Con `hash`, el SHA-256 de los bytes realmente recibidos se calcula aquí: de una vez (WebCrypto)
 // si la lectura es un solo trozo; si no, según llegan, en una sesión encadenada.
 async function catalogRead(requestId: string, input: WebTransportCatalogReadInput): Promise<WebTransportCatalogReadResult> {
-  let active = requireReady();
+  const session = requireReady();
+  let active = session.active.client;
+  const chat = storageChat(session, input.chatId);
+  if (chat === null) throw new WorkerTransportError("MEDIA_UNAVAILABLE", "Galer Cloud object belongs to another storage chat.");
   const messageId = Number(input.messageId || 0);
   const offset = Math.floor(Number(input.offset));
   const length = Math.floor(Number(input.length));
@@ -784,8 +791,8 @@ async function catalogRead(requestId: string, input: WebTransportCatalogReadInpu
   if (!Number.isSafeInteger(offset) || offset < 0 || offset % 4096 !== 0 || !Number.isSafeInteger(length) || length <= 0 || length > WEB_CATALOG_READ_MAX_BYTES) {
     throw new WorkerTransportError("TRANSFER_FAILED", "Galer Cloud catalog read range is invalid.");
   }
-  const resolved = await mediaFor(active, messageId);
-  active = client ?? active; // la resolución pudo cruzar un relevo de cliente
+  const resolved = await mediaFor(active, chat, messageId);
+  active = current?.active.client ?? active; // la resolución pudo cruzar un relevo de cliente
   const total = resolved.totalBytes;
   const singleShotHash = input.hash?.final === true && offset === 0;
   const hashSession = singleShotHash ? null : readHashSessionFor(input, messageId, offset);
@@ -822,7 +829,7 @@ async function catalogRead(requestId: string, input: WebTransportCatalogReadInpu
         } catch (error) {
           // Renovación de la clave a mitad de lectura: se repite esta sub-lectura en el cliente que toma el relevo, sin perder lo ya recibido.
           if (controller.signal.aborted || switches >= MAX_READ_CLIENT_SWITCHES) throw error;
-          const next = await clientAfterReplacement(active, READ_REPLACEMENT_WAIT_MS);
+          const next = await renewal.after(active, READ_REPLACEMENT_WAIT_MS);
           if (!next || controller.signal.aborted) throw error;
           active = next; switches += 1;
           continue;
@@ -861,7 +868,7 @@ async function handle(command: WebTransportWorkerCommand): Promise<unknown> {
     case "temp_auth_release": return tempAuthRelease(command.handle);
     case "shutdown":
       for (const handle of Array.from(preparedTempAuth.keys())) releaseTempAuth(handle);
-      await closeClient();
+      await closeSession();
       return { closed: true };
   }
 }

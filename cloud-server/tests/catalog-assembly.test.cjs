@@ -8,7 +8,8 @@ const assemblyPath = require.resolve('../catalog-assembly');
 const gateway = require('../catalog-gateway-runtime');
 const { readCatalogConfig } = require('../catalog/config');
 
-function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activationRows = [], access = { quotas: { max_beats: 7 } } } = {}) {
+function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activationRows = [] } = {}) {
+  const limits = { maxBeats: 7, youtubePerDay: 30, youtubePerMonth: 300 };
   const calls = [];
   const record = (name, result) => (...args) => {
     calls.push([name, ...args]);
@@ -25,7 +26,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const prepareControlPlaneCutover = record('cutover', cutover);
   const stubs = {
     './control-plane-cutover-runtime': { prepareControlPlaneCutover },
-    './access-runtime': { configure: record('access'), resolveUserAccess: record('resolveAccess', access) },
+    './access-runtime': { configure: record('access'), catalogAccess: record('catalogAccess', limits), projectAccess: record('projectAccess') },
     './catalog/authority': { createCatalogAuthority: record('authority', authority) },
     './catalog/queries': { buildCatalogQueries: record('queries', queries) },
     './catalog/commands': { buildCatalogCommands: record('commands', commands) },
@@ -43,10 +44,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/prefix-packs': { buildPrefixPacks: record('prefixPacks') },
     './catalog/publisher-presets': { buildPublisherPresets: record('publisherPresets') },
     './catalog/publish-permits': { buildPublishPermits: record('publishPermits') },
-    './catalog/direct': {
-      createProjectAccessResolver: record('projectAccess', () => {}),
-      buildCatalogDirect: record('direct', null),
-    },
+    './catalog/direct': { buildCatalogDirect: record('direct', null) },
     './catalog/native-transport-provisioning': { buildNativeTransportProvisioner: record('transport') },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
@@ -63,7 +61,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'),
   });
   return {
-    assembly, calls, pool, authority, queries, commands, operations, purge, worker, cutover,
+    assembly, calls, pool, authority, queries, commands, operations, purge, worker, cutover, limits,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -86,6 +84,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none');
+  assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
 test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQL REUSED_UNROTATED', async (t) => {
@@ -138,17 +137,9 @@ test('Ensamblado del worker: sin cutover ni lectura de cuentas; conserva disponi
     transport: null, purge: f.purge, options: { pollMs: 1000 }, log: undefined,
   });
   assert.deepEqual(catalog, { worker: f.worker, gatewayRuntime: null, mediaGateway: null });
-  assert.deepEqual(await f.input('operations').resolveAccess('user-1'), { maxBeats: 7, youtubePerDay: 30, youtubePerMonth: 300 });
-  assert.deepEqual(f.input('resolveAccess'), { id: 'user-1' });
-});
-
-test('D11: una cuota comercial sin límite, o un acceso sin cuotas, se admite hasta el tope de uso razonable', async (t) => {
-  for (const access of [{ quotas: { max_beats: null } }, {}, null]) {
-    const f = fixture(t, { access });
-    const env = {};
-    await f.assembly.assembleWorkerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env });
-    assert.deepEqual(await f.input('operations').resolveAccess('user-1'), { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
-  }
+  // P5: la cuota del catálogo es la de Access (el tope de uso razonable D11 se prueba en access-runtime-consumers.test.cjs).
+  assert.deepEqual(await f.input('operations').resolveAccess('user-1'), f.limits);
+  assert.equal(f.input('catalogAccess'), 'user-1');
 });
 
 test('X120: el worker acepta las banderas G2 sin consultar la exposición de la fila SQL', async (t) => {

@@ -20,7 +20,6 @@ const { requireUserId, partJobId } = require('./contract');
 const { sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { enqueueOnConflictDoNothing } = require('./queue');
 const { captionFor } = require('./transport-gateway');
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -54,7 +53,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
   async function enqueueReconcile(uid, operationId, partKey) {
     const jobId = partJobId('reconcile', operationId, partKey);
     try {
-      return await enqueueOnConflictDoNothing(pool, uid, { jobId, kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } }, 'direct');
+      return await libraryTx.enqueueAutocommit(uid, { jobId, kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
     } catch (error) { throw sqlError(error); }
   }
 
@@ -215,19 +214,6 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
   return Object.freeze({ startSession, prewarm, issueSendTicket, reportSend, submitReceipt, listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS });
 }
 
-// Access para PROJECT: plan con upload_project y tope de bytes vigente (el antiguo project-access.js se retiró en E2-D5).
-function createProjectAccessResolver({ resolveUserAccess } = {}) {
-  if (typeof resolveUserAccess !== 'function') throw new Error('resolveUserAccess is required');
-  return async (userId) => {
-    const access = await resolveUserAccess({ id: userId });
-    const maxBytes = access && access.quotas ? access.quotas.max_project_zip_bytes : null;
-    if (!access || !access.capabilities || !access.capabilities.upload_project || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-      throw Object.assign(new Error('PROJECT upload is not available on this plan.'), { code: 'PROJECT_UPLOAD_DENIED', status: 403 });
-    }
-    return { maxBytes };
-  };
-}
-
 function buildCatalogDirect(options = null) { return options && options.pool && options.authority && options.operations ? createCatalogDirect(options) : null; }
 
-module.exports = { SESSION_PROTOCOL, createProjectAccessResolver, createCatalogDirect, buildCatalogDirect };
+module.exports = { SESSION_PROTOCOL, createCatalogDirect, buildCatalogDirect };

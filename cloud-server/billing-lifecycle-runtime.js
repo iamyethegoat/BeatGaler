@@ -92,4 +92,4 @@ function status() { return Object.freeze({ ready: Boolean(worker), running: Bool
 function start() { if (worker) worker.start(); return status(); }
 async function stop() { if (worker) await worker.stop(); return status(); }
 
-module.exports = { DEFAULT_POLL_MS, DEFAULT_BATCH_SIZE, createLifecycleWorker, configure, status, start, stop };
+module.exports = { createLifecycleWorker, configure, status, start, stop };

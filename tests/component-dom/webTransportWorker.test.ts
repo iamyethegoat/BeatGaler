@@ -6,6 +6,7 @@ import { boundSession, dispatch, fake, FakeLong, loadWorker, long, MtPeerNotFoun
 vi.mock("@mtcute/web", async () => (await import("../helpers/fakeMtcute")).mtcuteModule);
 
 // Vault de prueba: 701 (audio) existe; el peer del vault puede no estar en la caché local (peerAvailable = false).
+const vaultChat = "-1001234567890"; // el chat de almacenamiento de la sesión: cada lectura y envío lo nombra
 const audioMedia = { type: "audio", mimeType: "audio/mpeg", fileSize: 5 };
 let peerAvailable = true;
 const notCached = () => new MtPeerNotFoundError("Peer -1001234567890 is not found in local cache");
@@ -93,7 +94,7 @@ describe("catalog transfers through the Web Worker", () => {
 
   function sendInput() {
     const file = new Blob(["beat"], { type: "audio/mpeg" });
-    return { file, filename: "beat.mp3", mime: file.type, caption: "catalog:v1 op=op1 part=master", randomId: "-4294967297", size: file.size };
+    return { chatId: vaultChat, file, filename: "beat.mp3", mime: file.type, caption: "catalog:v1 op=op1 part=master", randomId: "-4294967297", size: file.size };
   }
 
   beforeEach(() => {
@@ -143,7 +144,7 @@ describe("catalog transfers through the Web Worker", () => {
     getMessages.mockResolvedValueOnce([{ id: messageId, media }]);
     downloadAsIterable.mockImplementationOnce(async function* () { yield new Uint8Array([6, 7, 8]); });
 
-    const input = { messageId, offset: 8192, length: 4096 };
+    const input = { chatId: vaultChat, messageId, offset: 8192, length: 4096 };
     const result = await client.catalogRead(input);
     expect(catalogBridge?.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ op: "catalog_read", input }));
     expect(result.totalBytes).toBe(8195);
@@ -151,7 +152,7 @@ describe("catalog transfers through the Web Worker", () => {
     expect(downloadAsIterable).toHaveBeenCalledExactlyOnceWith(media, expect.objectContaining({
       offset: 8192, fileSize: 8195, partSize: 4,
     }));
-    const again = await send({ requestId: "catalog-cached-media", op: "catalog_read", input: { messageId, offset: 0, length: 3 } });
+    const again = await send({ requestId: "catalog-cached-media", op: "catalog_read", input: { chatId: vaultChat, messageId, offset: 0, length: 3 } });
     expect(again).toContainEqual(expect.objectContaining({ requestId: "catalog-cached-media", ok: true }));
     expect(getMessages).toHaveBeenCalledExactlyOnceWith(chatId, [messageId]);
   });
@@ -160,8 +161,8 @@ describe("catalog transfers through the Web Worker", () => {
     const { getMessages } = fake.lastClient();
     let answer!: (value: unknown[]) => void;
     getMessages.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
-    const first = send({ requestId: "joint-1", op: "catalog_read", input: { messageId: 805, offset: 0, length: 3 } });
-    const second = send({ requestId: "joint-2", op: "catalog_read", input: { messageId: 805, offset: 0, length: 3 } });
+    const first = send({ requestId: "joint-1", op: "catalog_read", input: { chatId: vaultChat, messageId: 805, offset: 0, length: 3 } });
+    const second = send({ requestId: "joint-2", op: "catalog_read", input: { chatId: vaultChat, messageId: 805, offset: 0, length: 3 } });
     await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(1));
     answer([{ id: 805, media }]);
     expect(await first).toContainEqual(expect.objectContaining({ requestId: "joint-1", ok: true }));
@@ -169,17 +170,17 @@ describe("catalog transfers through the Web Worker", () => {
     expect(getMessages).toHaveBeenCalledTimes(1);
 
     for (const requestId of ["missing-1", "missing-2"]) {
-      expect(await send({ requestId, op: "catalog_read", input: { messageId: 806, offset: 0, length: 3 } }))
+      expect(await send({ requestId, op: "catalog_read", input: { chatId: vaultChat, messageId: 806, offset: 0, length: 3 } }))
         .toContainEqual(expect.objectContaining({ requestId, ok: false, code: "ROUTE_MISSING" }));
     }
     expect(getMessages).toHaveBeenCalledTimes(2);
 
     getMessages.mockRejectedValueOnce(new Error("socket closed")).mockRejectedValueOnce(new Error("socket closed"));
-    expect(await send({ requestId: "network-1", op: "catalog_read", input: { messageId: 807, offset: 0, length: 3 } }))
+    expect(await send({ requestId: "network-1", op: "catalog_read", input: { chatId: vaultChat, messageId: 807, offset: 0, length: 3 } }))
       .toContainEqual(expect.objectContaining({ requestId: "network-1", ok: false, error: "socket closed" }));
     expect(getMessages).toHaveBeenCalledTimes(4); // un reintento dentro de la misma resolución
     getMessages.mockResolvedValueOnce([{ id: 807, media }]);
-    expect(await send({ requestId: "network-2", op: "catalog_read", input: { messageId: 807, offset: 0, length: 3 } }))
+    expect(await send({ requestId: "network-2", op: "catalog_read", input: { chatId: vaultChat, messageId: 807, offset: 0, length: 3 } }))
       .toContainEqual(expect.objectContaining({ requestId: "network-2", ok: true }));
   });
 
@@ -193,18 +194,34 @@ describe("catalog transfers through the Web Worker", () => {
     expect(sendMedia).not.toHaveBeenCalled();
   });
 
+  it("refuses a read or a send for a chat outside its session without touching Galer Cloud", async () => {
+    const { getMessages, uploadFile } = fake.lastClient();
+    // Otro chat, o el mismo escrito de otra forma: se compara el texto exacto.
+    for (const foreign of ["-1009999999999", " -1001234567890", "-1001234567890.0"]) {
+      await expect(client.catalogRead({ chatId: foreign, messageId: 701, offset: 0, length: 3 })).rejects.toMatchObject({
+        code: "MEDIA_UNAVAILABLE", message: "Galer Cloud object belongs to another storage chat.",
+      });
+      await expect(client.catalogSend({ ...sendInput(), chatId: foreign })).rejects.toMatchObject({
+        failure: { kind: "PERMANENT", code: "CHAT_MISMATCH" },
+      });
+    }
+    expect(getMessages).not.toHaveBeenCalled();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(sendMedia).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid ranges, missing messages and short reads with their distinct errors", async () => {
     const { getMessages, downloadAsIterable } = fake.lastClient();
-    await expect(client.catalogRead({ messageId: 802, offset: 1, length: 4096 })).rejects.toMatchObject({
+    await expect(client.catalogRead({ chatId: vaultChat, messageId: 802, offset: 1, length: 4096 })).rejects.toMatchObject({
       code: "TRANSFER_FAILED", message: "Galer Cloud catalog read range is invalid.",
     });
     expect(getMessages).not.toHaveBeenCalled();
-    await expect(client.catalogRead({ messageId: 802, offset: 0, length: 4096 })).rejects.toMatchObject({
+    await expect(client.catalogRead({ chatId: vaultChat, messageId: 802, offset: 0, length: 4096 })).rejects.toMatchObject({
       code: "ROUTE_MISSING", message: "Galer Cloud object no longer exists.",
     });
     expect(downloadAsIterable).not.toHaveBeenCalled();
     getMessages.mockResolvedValueOnce([{ id: 803, media }]);
-    await expect(client.catalogRead({ messageId: 803, offset: 0, length: 4096 })).rejects.toMatchObject({
+    await expect(client.catalogRead({ chatId: vaultChat, messageId: 803, offset: 0, length: 4096 })).rejects.toMatchObject({
       code: "MEDIA_UNAVAILABLE", message: "Galer Cloud returned a short object (3 of 4096 bytes).",
     });
   });
@@ -226,7 +243,7 @@ describe("catalog transfers through the Web Worker", () => {
     });
 
     const requestId = crypto.randomUUID();
-    const reading = client.catalogRead({ messageId: 804, offset: 0, length: 4096 }, requestId);
+    const reading = client.catalogRead({ chatId: vaultChat, messageId: 804, offset: 0, length: 4096 }, requestId);
     const outcome = reading.catch((error: Error) => error);
     try {
       await vi.waitFor(() => expect(downloadAsIterable).toHaveBeenCalledTimes(1));
@@ -246,6 +263,28 @@ describe("catalog transfers through the Web Worker", () => {
       });
     } finally {
       release();
+    }
+  });
+
+  it("does not send through a session that changed bot before the effect: no sendMedia, no upload on the new session, no-effect failure", async () => {
+    const before = fake.lastClient();
+    let finishUpload: (() => void) | undefined;
+    before.uploadFile.mockImplementationOnce(() => new Promise(resolve => { finishUpload = () => resolve({ _: "inputFile" }); }));
+    const sending = client.catalogSend(sendInput()).catch((error: unknown) => error);
+    try {
+      await vi.waitFor(() => expect(before.uploadFile).toHaveBeenCalledTimes(1));
+      await send({ requestId: "other-bot-init", op: "initialize", session: workerSession({ expected_bot_id: "5151" }) });
+      const after = fake.lastClient();
+      expect(after).not.toBe(before);
+      expect(await send({ requestId: "other-bot-verify", op: "verify" })).toContainEqual(expect.objectContaining({ requestId: "other-bot-verify", ok: true }));
+      finishUpload?.();
+      await expect(sending).resolves.toMatchObject({ failure: { kind: "UPLOAD_FAILED", code: "SESSION_CHANGED" } });
+      expect(sendMedia).not.toHaveBeenCalled();
+      expect(after.uploadFile).not.toHaveBeenCalled();
+    } finally {
+      finishUpload?.();
+      await send({ requestId: "restore-init", op: "initialize", session: workerSession() });
+      await send({ requestId: "restore-verify", op: "verify" });
     }
   });
 });
@@ -300,7 +339,7 @@ describe("Galer Cloud single-file Web Worker", () => {
       id: [expect.objectContaining({ _: "inputChannel", channelId: 1234567890, accessHash: expect.objectContaining({ low: 0, high: 0 }) })],
     });
     expect(firstClient.getChat).not.toHaveBeenCalled();
-    expect(await send({ requestId: "peer-read-fresh", op: "catalog_read", input: { messageId: 701, offset: 0, length: 3 } }))
+    expect(await send({ requestId: "peer-read-fresh", op: "catalog_read", input: { chatId: vaultChat, messageId: 701, offset: 0, length: 3 } }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-read-fresh", ok: true }));
     expect(firstClient.getMessages).toHaveBeenCalledWith(-1001234567890, [701]);
     expect(firstClient.getFullChat).not.toHaveBeenCalled();
@@ -312,7 +351,7 @@ describe("Galer Cloud single-file Web Worker", () => {
     const restored = await send({ requestId: "peer-verify-replacement", op: "verify" });
     expect(restored.find(message => message.ok === true)?.result).toEqual(verified.result);
     expect(replacement.getChat).toHaveBeenCalledWith(expect.objectContaining({ _: "inputPeerChannel", channelId: 1234567890 }));
-    expect(await send({ requestId: "peer-read-replacement", op: "catalog_read", input: { messageId: 701, offset: 0, length: 3 } }))
+    expect(await send({ requestId: "peer-read-replacement", op: "catalog_read", input: { chatId: vaultChat, messageId: 701, offset: 0, length: 3 } }))
       .toContainEqual(expect.objectContaining({ requestId: "peer-read-replacement", ok: true }));
     expect(replacement.getFullChat).not.toHaveBeenCalled();
   });

@@ -1,7 +1,11 @@
 'use strict';
 
-const { BILLING_V1_ACCESS_CATALOG, resolveBillingAccess } = require('./billing-access-resolver');
-const { publicPlanState, publicPlanCatalog } = require('./plans');
+// P5 · Plan access: the one place that answers what a user's plan allows (Account, /plans, catalog quotas, PROJECT).
+// PostgreSQL (subscription projection + grants) is the authority; without a pool only the legacy JSON projection answers.
+
+const { resolveBillingAccess } = require('./billing-access-resolver');
+const { FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH } = require('./plan-definitions');
+const { publicPlanState } = require('./plans');
 
 function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
   const source = access.accessSources
@@ -50,55 +54,69 @@ function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
   };
 }
 
+// One user's subscription projection and grants, read on a pool or on a transaction client (billing reconciliation;
+// hence one query after the other), resolved at the instant `clock()` gives once the rows are read.
+async function readUserAccess(db, userId, clock) {
+  const subscription = (await db.query('SELECT * FROM billing_subscription_state WHERE user_id=$1', [userId])).rows[0] || null;
+  const grants = (await db.query('SELECT * FROM entitlements WHERE user_id=$1 ORDER BY starts_at,id', [userId])).rows;
+  return { subscription, access: resolveBillingAccess({ subscription, grants, now: clock() }) };
+}
+
+// Catalog quotas. A commercial quota without limit (null) is admitted up to the fair-use cap: the catalog never runs without a ceiling.
+function catalogLimits(access) {
+  return {
+    maxBeats: access?.quotas?.max_beats ?? FAIR_USE_MAX_BEATS,
+    youtubePerDay: access?.quotas?.youtube_uploads_per_day ?? FAIR_USE_YOUTUBE_PER_DAY,
+    youtubePerMonth: access?.quotas?.youtube_uploads_per_month ?? FAIR_USE_YOUTUBE_PER_MONTH,
+  };
+}
+
+// PROJECT: the plan must allow upload_project with a positive byte ceiling (the former project-access.js retired in E2-D5).
+function projectAllowance(access) {
+  const maxBytes = access && access.quotas ? access.quotas.max_project_zip_bytes : null;
+  if (!access || !access.capabilities || !access.capabilities.upload_project || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw Object.assign(new Error('PROJECT upload is not available on this plan.'), { code: 'PROJECT_UPLOAD_DENIED', status: 403 });
+  }
+  return { maxBytes };
+}
+
 function createAccessRuntime({ pool = null, now = Date.now } = {}) {
-  async function loadUserAccess(user) {
+  const db = typeof pool?.query === 'function' ? pool : null;
+  function load(user) {
     const userId = String(user?.id || '').trim();
     if (!userId) throw new Error('Access requires an authenticated user.');
-    const [subscriptionResult, grantsResult] = await Promise.all([
-      pool.query('SELECT * FROM billing_subscription_state WHERE user_id=$1', [userId]),
-      pool.query('SELECT * FROM entitlements WHERE user_id=$1 ORDER BY starts_at,id', [userId]),
-    ]);
-    const subscription = subscriptionResult.rows[0] || null;
-    return {
-      access: resolveBillingAccess({ subscription, grants: grantsResult.rows, now: now() }),
-      initialCheckoutAllowed: !subscription?.provider_subscription_id ||
-        (subscription.ended_at && new Date(subscription.ended_at).getTime() <= now()),
-    };
+    return readUserAccess(db, userId, now);
   }
   async function resolveUserAccess(user) {
-    if (!pool) return null;
-    return (await loadUserAccess(user)).access;
+    return db ? (await load(user)).access : null;
   }
-
   async function resolveUserPlan(user) {
-    if (!pool) return publicPlanState(user); // JSON-only legacy development mode.
-    const { access, initialCheckoutAllowed } = await loadUserAccess(user);
+    if (!db) return publicPlanState(user); // JSON-only legacy development mode.
+    const { subscription, access } = await load(user);
+    const initialCheckoutAllowed = !subscription?.provider_subscription_id ||
+      (subscription.ended_at && new Date(subscription.ended_at).getTime() <= now());
     return publicPlanFromAccess(access, Boolean(initialCheckoutAllowed));
   }
-
-  function planCatalog() {
-    if (!pool) return publicPlanCatalog(); // JSON-only legacy development mode.
-    return Object.values(BILLING_V1_ACCESS_CATALOG).map(plan => ({
-      id: plan.id,
-      label: plan.label,
-      entitlements: plan.capabilities,
-      quotas: plan.quotas,
-    }));
-  }
-
-  return Object.freeze({ resolveUserAccess, resolveUserPlan, planCatalog });
+  return Object.freeze({
+    usesPostgres: Boolean(db),
+    resolveUserAccess,
+    resolveUserPlan,
+    catalogAccess: async userId => catalogLimits(await resolveUserAccess({ id: userId })),
+    projectAccess: async userId => projectAllowance(await resolveUserAccess({ id: userId })),
+  });
 }
 
 let runtime = createAccessRuntime();
 
-function configure({ pool = null } = {}) {
-  runtime = createAccessRuntime({ pool });
-}
-
 module.exports = {
+  readUserAccess,
+  catalogLimits,
+  projectAllowance,
   createAccessRuntime,
-  configure,
+  configure: ({ pool = null } = {}) => { runtime = createAccessRuntime({ pool }); },
+  usesPostgresAccess: () => runtime.usesPostgres,
   resolveUserAccess: user => runtime.resolveUserAccess(user),
   resolveUserPlan: user => runtime.resolveUserPlan(user),
-  planCatalog: () => runtime.planCatalog(),
+  catalogAccess: userId => runtime.catalogAccess(userId),
+  projectAccess: userId => runtime.projectAccess(userId),
 };

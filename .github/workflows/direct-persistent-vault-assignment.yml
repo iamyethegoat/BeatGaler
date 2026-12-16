@@ -5,8 +5,6 @@ on:
     paths:
       - package.json
       - package-lock.json
-      - scripts/regression-direct-manager-only.mjs
-      - scripts/regression-direct-manager-only.test.mjs
       - cloud-server/direct-transport-control.js
       - cloud-server/direct-vault-assignment.js
       - cloud-server/server.js
@@ -34,48 +32,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  cloud_unit:
-    name: Cloud unit gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-
-      - name: Install locked npm graphs
-        run: |
-          npm ci
-          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-
-      - name: Check persistent assignment sources
-        run: |
-          node --check cloud-server/direct-transport-control.js
-          node --check cloud-server/direct-vault-assignment.js
-          node --check cloud-server/server.js
-          node --check cloud-server/server-core.js
-          node --check cloud-server/tests/direct-membership-provisioning-primitive.test.cjs
-          node --check cloud-server/tests/direct-persistent-legacy-lazy.postgres.integration.cjs
-          node --check cloud-server/tests/direct-vault-assignment.test.cjs
-          node --check cloud-server/tests/direct-vault-assignment.postgres.integration.cjs
-          node --check cloud-server/tests/direct-vault-assignment.postgres.worker.cjs
-          node --check cloud-server/tests/postgres-live.integration.cjs
-          node --check scripts/regression-direct-manager-only.mjs
-          node --check scripts/regression-direct-manager-only.test.mjs
-
-      - name: Guard persistent Direct architecture and guard failure cases
-        run: |
-          node scripts/regression-direct-manager-only.mjs --v1
-          node scripts/regression-direct-manager-only.test.mjs --v1
-
-      - name: Run required Cloud unit gate
-        run: npm run test:unit:cloud
-
   postgres_assignment:
     name: PostgreSQL persistent assignment gate
     runs-on: ubuntu-24.04
@@ -119,32 +75,3 @@ jobs:
 
       - name: Run existing PostgreSQL live integration
         run: node cloud-server/tests/postgres-live.integration.cjs
-
-  direct_clients:
-    name: Direct data plane and Web regression gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - name: Install locked npm graphs
-        run: |
-          npm ci
-          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-      - name: TypeScript unit, component and integration suites
-        run: |
-          npm run test:typecheck
-          npm run test:unit:ts
-          npm run test:component:dom
-          npm run test:integration
-      - name: V1 regression suite
-        run: npm run test:regressions:v1
-      - name: Build and smoke real Web bundle
-        run: |
-          npm run build:web
-          npm run test:web:smoke

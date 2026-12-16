@@ -46,4 +46,4 @@ function installPolarWebhookRoute(app, express, { currentInbox }) {
   );
 }
 
-module.exports = { createPolarWebhookRoute, polarRawBodyError, installPolarWebhookRoute };
+module.exports = { createPolarWebhookRoute, installPolarWebhookRoute };

@@ -125,4 +125,4 @@ function createPortalHandlers({ getUser, getActor, currentPortal }) {
   });
 }
 
-module.exports = { PortalError, portalUrl, createPortalService, createPortalHandlers };
+module.exports = { portalUrl, createPortalService, createPortalHandlers };

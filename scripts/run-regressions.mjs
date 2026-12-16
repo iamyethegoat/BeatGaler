@@ -60,8 +60,15 @@ try {
   const retiredCloudRoute = (route) => new RegExp(`app\\.(get|post|put|patch|delete)\\(\\s*["'\`]${route.replace(/[/.*+?^${}()|[\]\\]/g, "\\$&")}["'\`]`).test(cloudServer);
   if (cloudServer.includes("await flushPendingTopicDeletes(account, beatgalerUserId)")) fail("Library requests must never block on physical Telegram Trash cleanup.");
   // La papelera nativa (TRASH→PURGED y limpieza física durable) vive en cloud-server/catalog/purge.js y la prueban las suites T15/faults.
-  for (const route of ["/beats/delete-topics-batch", "/transport/trash/purge", "/library/upsert", "/library/get"]) {
+  // Las subidas HTTP de medios también se retiraron (T25): Direct B es el único plano de datos, sin rutas ni parser multipart en el
+  // Cloud (cloud-server/tests/t25-index-retired-runtime.test.cjs comprueba con el Cloud arrancado que responden como rutas desconocidas).
+  for (const route of ["/beats/delete-topics-batch", "/transport/trash/purge", "/library/upsert", "/library/get",
+    "/beats/upload", "/projects/upload", "/cloud-files/upload", "/metadata/artwork"]) {
     if (retiredCloudRoute(route)) fail(`Retired legacy Cloud route ${route} was registered again (T25).`);
+  }
+  const cloudDependencies = Object.keys(JSON.parse(readFileSync(path.join(root, "cloud-server", "package.json"), "utf8")).dependencies || {});
+  if (cloudDependencies.some(name => /^(multer|busboy|formidable|multiparty|express-fileupload)$/.test(name))) {
+    fail("The Cloud must not parse multipart media uploads: bytes travel browser <-> Telegram through Direct B.");
   }
   // T25/X1f: el INDEX de Telegram y la copia/verificación PROJECT por MASTER se retiraron de direct-transport-control.js; no deben volver.
   const directTransportControl = readFileSync(path.join(root, "cloud-server", "direct-transport-control.js"), "utf8");

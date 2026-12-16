@@ -1,6 +1,7 @@
 'use strict';
 
 const { requiredEnv } = require('./runtime-env');
+const { optionalText, textRequirer, normalizeHeaders } = require('./billing-safe-log');
 const {
   createCommercialCatalog,
   getCheckoutReadyOffer,
@@ -44,16 +45,7 @@ class PolarSandboxAdapterError extends Error {
   }
 }
 
-function requiredText(value, label) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new PolarSandboxConfigError(`${label} is required.`);
-  return text;
-}
-
-function optionalText(value) {
-  const text = String(value == null ? '' : value).trim();
-  return text || null;
-}
+const requiredText = textRequirer(message => new PolarSandboxConfigError(message));
 
 function requiredUrl(value, label) {
   const text = requiredText(value, label);
@@ -308,18 +300,6 @@ function assertService(client, serviceName, methodName) {
   return method.bind(client[serviceName]);
 }
 
-function normalizeHeaders(headers) {
-  if (!headers || typeof headers !== 'object') {
-    throw new PolarSandboxConfigError('Webhook headers are required.');
-  }
-  const normalized = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (value == null) continue;
-    normalized[String(key).toLowerCase()] = Array.isArray(value) ? String(value[0]) : String(value);
-  }
-  return normalized;
-}
-
 function normalizeRawBody(rawBody) {
   if (typeof rawBody === 'string') return rawBody;
   if (Buffer.isBuffer(rawBody)) return new Uint8Array(rawBody);
@@ -327,7 +307,9 @@ function normalizeRawBody(rawBody) {
   throw new PolarSandboxConfigError('Webhook raw body must be an unmodified string, Buffer, or Uint8Array.');
 }
 
-function createPolarAdapter(options = {}) {
+// Checkout, portal and webhook adapter. `extend` (the lifecycle adapter) adds its methods over the same config, catalog,
+// client and call wrapper. The pinned SDK is loaded unless both the client and the webhook verifier are injected.
+function createPolarAdapter(options = {}, extend = null) {
   const environment = options.environment || POLAR_ENVIRONMENT;
   if (![POLAR_ENVIRONMENT, POLAR_PRODUCTION_ENVIRONMENT].includes(environment)) {
     throw new PolarSandboxConfigError('Polar environment is unsupported.', 'POLAR_CONFIG_ENVIRONMENT_MISMATCH');
@@ -339,18 +321,19 @@ function createPolarAdapter(options = {}) {
   const catalog = options.catalog || (environment === POLAR_ENVIRONMENT
     ? createSandboxCommercialCatalog(config) : createProductionCommercialCatalog(config));
   assertCatalogEnvironment(catalog, environment, config);
-  const sdk = options.sdk || (options.client ? null : loadPinnedPolarSdk());
+  const sdk = options.sdk || (options.client && options.webhooks ? null : loadPinnedPolarSdk());
   const client = options.client || createPinnedPolarClient({ config, sdk });
   const webhookApi = options.webhooks || sdk?.webhooks;
 
-  const productsList = assertService(client, 'products', 'list');
-  const productsGet = assertService(client, 'products', 'get');
-  const checkoutCreate = assertService(client, 'checkouts', 'create');
-  const customerSessionCreate = assertService(client, 'customerSessions', 'create');
-  const customerGet = assertService(client, 'customers', 'get');
-  const customerGetExternal = assertService(client, 'customers', 'getExternal');
-  const subscriptionGet = assertService(client, 'subscriptions', 'get');
-  const paymentGet = assertService(client, 'payments', 'get');
+  const service = (serviceName, methodName) => assertService(client, serviceName, methodName);
+  const productsList = service('products', 'list');
+  const productsGet = service('products', 'get');
+  const checkoutCreate = service('checkouts', 'create');
+  const customerSessionCreate = service('customerSessions', 'create');
+  const customerGet = service('customers', 'get');
+  const customerGetExternal = service('customers', 'getExternal');
+  const subscriptionGet = service('subscriptions', 'get');
+  const paymentGet = service('payments', 'get');
 
   async function call(code, action) {
     try {
@@ -366,7 +349,7 @@ function createPolarAdapter(options = {}) {
     return (options.validateProduct || validateProviderProductForOffer)({ product, offer, organizationId: config.organizationId });
   }
 
-  return Object.freeze({
+  const base = Object.freeze({
     provider: POLAR_PROVIDER,
     environment,
     apiVersion: POLAR_API_VERSION,
@@ -462,7 +445,7 @@ function createPolarAdapter(options = {}) {
         );
       }
       const body = normalizeRawBody(rawBody);
-      const normalizedHeaders = normalizeHeaders(headers);
+      const normalizedHeaders = normalizeHeaders(headers, message => new PolarSandboxConfigError(message));
       try {
         return await webhookApi.validateEvent(body, normalizedHeaders, config.webhookSecret);
       } catch (error) {
@@ -474,6 +457,7 @@ function createPolarAdapter(options = {}) {
       }
     },
   });
+  return extend ? Object.freeze({ ...base, ...extend({ config, catalog, call, service, base }) }) : base;
 }
 
 function createPolarSandboxAdapter(options = {}) {
@@ -485,15 +469,10 @@ function createPolarProductionAdapter(options = {}) {
 }
 
 module.exports = {
-  POLAR_PROVIDER,
-  POLAR_ENVIRONMENT,
-  POLAR_PRODUCTION_ENVIRONMENT,
   POLAR_API_VERSION,
-  POLAR_SDK_PACKAGE,
   POLAR_SDK_VERSION,
   POLAR_SDK_ENTRY,
   ENV,
-  PRODUCTION_ENV,
   PolarSandboxConfigError,
   PolarSandboxAdapterError,
   readPolarSandboxConfig,
@@ -506,6 +485,4 @@ module.exports = {
   createPolarSandboxAdapter,
   createPolarProductionAdapter,
   createPolarAdapter,
-  assertPolarConfig,
-  assertCatalogEnvironment,
 };

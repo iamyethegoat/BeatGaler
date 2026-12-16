@@ -45,30 +45,24 @@ jobs:
       - name: Verify link, reservation and witness semantics
         run: |
           node cloud-server/tests/identity-installations.test.cjs
-          node cloud-server/tests/identity-sessions.test.cjs
           node cloud-server/tests/signup-activation-installation.test.cjs
 
-      # Each integration file owns its database, as in scripts/run-cloud-tests.mjs: identity-sessions leaves sessions of
-      # deleted accounts on purpose, and the Cloud boot correctly refuses to start over them (STOP-DATA).
-      - name: Create one disposable database per integration file
+      # Each integration file owns its database, as in scripts/run-cloud-tests.mjs.
+      - name: Create a separate disposable database for the two-process file
         run: |
           node -e "
             const { Client } = require('./cloud-server/node_modules/pg');
             (async () => {
               const c = new Client({ connectionString: process.env.DATABASE_URL });
-              await c.connect();
-              for (const db of ['bgct_6_d6_2', 'bgct_6_d6_3']) await c.query('CREATE DATABASE ' + db);
-              await c.end();
+              await c.connect(); await c.query('CREATE DATABASE bgct_6_d6_2'); await c.end();
             })().catch((e) => { console.error(e.message); process.exit(1); });"
 
       - name: Prove link and reservation atomicity with real PostgreSQL locks
-        run: |
-          node cloud-server/tests/identity-installations.integration.cjs
-          DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bgct_6_d6_2 node cloud-server/tests/identity-sessions.integration.cjs
+        run: node cloud-server/tests/identity-installations.integration.cjs
 
       - name: Prove ownership across two server.js processes
         env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_6_d6_3
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_6_d6_2
         run: node cloud-server/tests/identity-installations-cloud.integration.cjs
 
       - name: Re-run D6 containment adversarial regression

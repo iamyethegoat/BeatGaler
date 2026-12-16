@@ -1,6 +1,5 @@
 'use strict';
 
-const express = require('express');
 const { requiredEnv } = require('./runtime-env');
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
@@ -20,28 +19,6 @@ const SEND_ROUTES = new Set([
 // quota by email, which only stops new messages: the owner already has the ones that used it up, and they still work.
 const ANONYMOUS_EMAIL_ROUTES = new Set(['/auth/register', '/auth/password/reset/request', '/auth/email/verification/request']);
 const SIGNUP_ROUTES = new Set(['/auth/signup/verify', '/auth/signup/resend', '/auth/signup/status']);
-// The same parser and limit as the routes' own (account-lifecycle.js, server-core.js).
-const parseBody = express.json({ limit: '256kb' });
-
-const PROTECTED_ROUTES = new Set([
-  '/auth/login',
-  '/auth/register',
-  ...SIGNUP_ROUTES,
-  '/auth/password/change',
-  '/auth/password/reset/request',
-  '/auth/password/reset/complete',
-  '/auth/email/verification/request',
-  '/auth/email/verification/confirm',
-  '/auth/email/change/start',
-  '/auth/email/change/resend',
-  '/auth/email/change/confirm',
-  '/auth/reauth',
-  '/auth/oauth/start',
-  '/auth/oauth/poll',
-  '/auth/oauth/disconnect',
-  '/auth/mfa/enable',
-  '/auth/mfa/disable',
-]);
 
 // Anything but text counts as missing: turning it into text could throw, and skip the limits.
 function normalized(value) {
@@ -52,6 +29,8 @@ function opaque(value) {
   return crypto.createHash('sha256').update(String(value || '')).digest('hex');
 }
 
+// Express' resolved IP (or the socket's). A client-controlled X-Forwarded-For is not trusted unless Express is configured
+// with an explicit trusted-proxy policy.
 function requestIp(req) {
   const ip = req?.ip || req?.socket?.remoteAddress;
   return typeof ip === 'string' && isIP(ip) ? ip : 'invalid';
@@ -110,7 +89,7 @@ function targetIdentity(req, runtime) {
 }
 
 // By signup and address. Whoever starts it again (N5) gets the same ID, and could otherwise use up the owner's limit.
-// Code guessing is also limited by email (pending-signup-runtime.js, MAX_CODE_FAILURES_PER_EMAIL).
+// Code guessing is also limited by email (identity-signups.js, EMAIL_FAILURES).
 function signupTarget(req) {
   try {
     const { signupId } = req.accountInput ?? signupInput(req);
@@ -231,8 +210,7 @@ function createDurableAuthAbuseControls({ pool, runtime = null, env = requiredEn
 
   const ip = (path, req, res, next) => stage(path, req, res, next, blockedIp);
   const target = (path, req, res, next) => stage(path, req, res, next, blockedTarget);
-  return { ip, target, middlewareFor: (path, req, res, next) => ip(path, req, res, () => target(path, req, res, next)),
-    store, routePolicy: route => routePolicy(route, env) };
+  return { ip, target };
 }
 
 // R1 (X80-C corte): at most `max` requests of one target (the key of its quota: account, email or signup) go past this
@@ -290,46 +268,14 @@ function withTargetConcurrency(controls, { runtime = null, max = 3, queueMs = 20
     lane.waiting.push(waiter);
     return undefined;
   }
-  return Object.freeze({ ...controls, target,
-    middlewareFor: (path, req, res, next) => controls.ip(path, req, res, () => target(path, req, res, next)),
-    inFlight: key => lanes.get(key)?.active ?? 0 });
-}
-
-function installDurableAuthAbuseControls(ctx, options = {}) {
-  if (!ctx?.entries || ctx.entries.durableAuthAbuse || !options.pool) return null;
-  ctx.entries.durableAuthAbuse = {};
-  const controls = createDurableAuthAbuseControls(options);
-  ctx.entries.durableAuthAbuse.controls = controls;
-  return controls;
-}
-
-function wrapDurableAuthAbusePost(routePath, handlers) {
-  const { next, ctx } = this;
-  const controls = ctx?.entries.durableAuthAbuse?.controls;
-  if (!controls) return next(routePath, ...handlers);
-  const pathName = String(routePath || '');
-  if (!PROTECTED_ROUTES.has(pathName)) return next(routePath, ...handlers);
-  return next(routePath, function enforceDurableAuthAbuse(req, res, next) {
-    // The signup routes answer their own body errors (X139) and read the signup from its cookie.
-    if (req._body || SIGNUP_ROUTES.has(pathName)) return controls.middlewareFor(pathName, req, res, next);
-    // Routes registered before the app-wide parser (account lifecycle, email change) parse their body after this guard,
-    // and N4 needs its email. Parse it here as they do; their parser then skips it. A body that cannot be parsed still
-    // counts by address before its error goes on (N4).
-    return parseBody(req, res, error => controls.middlewareFor(pathName, req, res, error ? () => next(error) : next));
-  }, ...handlers);
+  return Object.freeze({ ...controls, target, inFlight: key => lanes.get(key)?.active ?? 0 });
 }
 
 module.exports = {
-  SEND_ROUTES,
-  PROTECTED_ROUTES,
   normalized,
   opaque,
   requestIp,
-  routePolicy,
   targetIdentity,
-  createDurableRateLimitStore,
   createDurableAuthAbuseControls,
-  installDurableAuthAbuseControls,
-  wrapDurableAuthAbusePost,
   withTargetConcurrency,
 };

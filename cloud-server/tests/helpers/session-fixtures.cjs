@@ -2,8 +2,6 @@
 
 const { randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const path = require('node:path');
 const { createSessionSecurityRuntime } = require('../../session-security');
 const { sha256String } = require('../../auth-helpers');
 
@@ -13,18 +11,6 @@ async function resolveRequest(req, { dataDir, now, sessions }) {
   const res = { setHeader() {}, getHeader() {}, status() { return this; }, json() { return this; } };
   await security.requestMiddleware(req, res, () => {});
   return req;
-}
-
-// Deja en el estado JSON lo que el adaptador escribiría al vincular la instalación en esa sesión.
-function seedJsonInstallation(dataDir, { sessionHash, userId, installationId, expiresAt = Date.now() + 60_000 }) {
-  for (const [name, change] of [
-    ['cloud-data.json', data => ({ ...data, linkedAccounts: { ...data.linkedAccounts, [installationId]: { beatgalerAccountId: userId } } })],
-    ['authz-session-bindings.json', data => ({ ...data, [sessionHash]: { installationId, tenantId: userId, boundAt: 1, expiresAt } })],
-  ]) {
-    const file = path.join(dataDir, name);
-    const current = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-    fs.writeFileSync(file, JSON.stringify(change(current)));
-  }
 }
 
 function failure(code) {
@@ -169,14 +155,13 @@ function createMemorySessionPort({ userExists = () => true } = {}) {
   };
 }
 
-// Doble de `pg.Pool` para el SQL de identity-sessions, identity-installations, identity-vaults y del delta heredado. `rows`
+// Doble de `pg.Pool` para el SQL de sesiones de identity-accounts, identity-installations e identity-vaults. `rows`
 // contiene las sesiones confirmadas; `installations`, los vínculos y reservas; `vaults` y `attempts`, la fila del vault y
-// la del intento de cada usuario. No simula bloqueos: las carreras se prueban con PostgreSQL. `before.resolve`,
-// `before.owner`, `before.vault`, `before.userLock`, `before.reserve`, `before.renew`, `before.begin`, `before.assign`,
-// `before.cancel` y `before.sessionCommit` se esperan antes de la lectura, la reserva, la renovación, la primera sentencia
-// propia de ese comando del vault o un COMMIT que cambia sesiones. `after.commit` se ejecuta con un COMMIT ya aplicado: si
-// rechaza, se pierde el acuse y decide el testigo. `acquired` cuenta los clientes pedidos y
-// `borrowed`, los que siguen prestados.
+// la del intento de cada usuario. No simula bloqueos: las carreras se prueban con PostgreSQL. `before.owner`,
+// `before.vault`, `before.userLock`, `before.reserve`, `before.renew`, `before.begin`, `before.assign`, `before.cancel` y
+// `before.sessionCommit` se esperan antes de la lectura, la reserva, la renovación, la primera sentencia propia de ese
+// comando del vault o un COMMIT que cambia sesiones. `after.commit` se ejecuta con un COMMIT ya aplicado: si rechaza, se
+// pierde el acuse. `acquired` cuenta los clientes pedidos y `borrowed`, los que siguen prestados.
 function createSessionPoolDouble({ userExists = () => true } = {}) {
   const rows = new Map();
   const installations = new Map();
@@ -186,7 +171,7 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
   const before = {};
   const after = {};
   const commandIds = new Map();
-  const double = { rows, installations, vaults, attempts, statements, before, after, borrowed: 0, acquired: 0, resolves: 0 };
+  const double = { rows, installations, vaults, attempts, statements, before, after, borrowed: 0, acquired: 0 };
   const ownerRows = installation => ({ rows: installation?.user_id ? [{ user_id: installation.user_id }] : [] });
   double.query = async (sql, values = []) => {
     statements.push(sql);
@@ -205,16 +190,7 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
       const vault = userExists(values[0]) && vaults.get(values[0]);
       return { rows: vault ? [vault] : [] };
     }
-    if (!/FROM auth_sessions AS s/.test(sql)) return { rows: [], rowCount: 1 };
-    const live = row => row && row.expires_at > Date.now() && userExists(row.user_id);
-    if (/ORDER BY s\.created_at/.test(sql)) return { rows: [...rows.values()].filter(row => row.user_id === values[0] && live(row)) };
-    double.resolves += 1;
-    await before.resolve?.(values[0]);
-    const row = rows.get(values[0]);
-    if (!live(row)) return { rows: [] };
-    const link = installations.get(row.installation_id);
-    return { rows: [{ ...row, installation_linked_at: link?.user_id === row.user_id ? link.linked_at : null,
-      ...sessionVaultFields(vaults.get(row.user_id)) }] };
+    return { rows: [], rowCount: 1 };
   };
 
   // Lo mismo para las sentencias sobre `vaults` y `vault_creations`. `staged` guarda las filas nuevas de la transacción.
@@ -349,22 +325,13 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
           changes.push(() => commandIds.set(values[0], values[1]));
         } else if (text.startsWith('SELECT identity_command_id')) {
           return { command, rows: [{ identity_command_id: commandIds.get(values[0]) ?? null }], rowCount: 1 };
-        } else if (/^SELECT 1\s+FROM auth_sessions AS s/.test(text)) {
-          // El testigo: sesión vigente y, si se pide, asociada a una instalación de ese usuario.
-          const [hash, userId, installationId] = values;
-          const row = rows.get(hash);
-          const linked = !installationId
-            || (row?.installation_id === installationId && installations.get(installationId)?.user_id === userId);
-          return { command, rows: [], rowCount: live(row) && row.user_id === userId && linked ? 1 : 0 };
         } else if (text.startsWith('SELECT installation_id FROM auth_sessions')) {
           const row = rows.get(values[1]);
           const own = row?.user_id === values[0] ? [{ installation_id: row.installation_id ?? null }] : [];
           return { command, rows: own, rowCount: own.length };
         } else if (text.startsWith('DELETE FROM auth_sessions')) {
           const [userId, hash] = values;
-          const all = text.includes('IS DISTINCT FROM');
-          const matches = () => [...rows.values()].filter(row => row.user_id === userId
-            && (all ? row.session_key_hash !== hash : row.session_key_hash === hash));
+          const matches = () => [...rows.values()].filter(row => row.user_id === userId && row.session_key_hash === hash);
           changes.push(() => { for (const row of matches()) rows.delete(row.session_key_hash); });
           return { command, rows: matches().map(row => ({ installation_id: row.installation_id ?? null })), rowCount: matches().length };
         } else if (command === 'COMMIT') {
@@ -386,4 +353,4 @@ function createSessionPoolDouble({ userExists = () => true } = {}) {
   return double;
 }
 
-module.exports = { createMemorySessionPort, createSessionPoolDouble, resolveRequest, seedJsonInstallation };
+module.exports = { createMemorySessionPort, createSessionPoolDouble, resolveRequest };

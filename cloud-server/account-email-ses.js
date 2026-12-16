@@ -1,7 +1,7 @@
 'use strict';
 
 const { requiredEnv } = require('./runtime-env');
-const { sha256WithEncoding: sha256 } = require('./auth-helpers');
+const { sha256Bytes: sha256 } = require('./auth-helpers');
 const crypto = require('node:crypto');
 const https = require('node:https');
 

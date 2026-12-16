@@ -2,9 +2,9 @@
 
 const { createExternalWaitLock } = require('./postgres-external-wait');
 
-const crypto = require('crypto');
+const { readUserAccess } = require('./access-runtime');
 const { BillingLifecycleError, createBillingLifecycle, resolveOffer, providerIds, currentOrderPeriod, orderProjection } = require('./billing-lifecycle');
-const { createBillingSafeLogger, safeErrorCode, sanitizeState, writeBillingAuditEvent } = require('./billing-safe-log');
+const { optionalText, textRequirer, billingId, createBillingSafeLogger, safeErrorCode, sanitizeState, writeBillingAuditEvent } = require('./billing-safe-log');
 
 const DEFAULT_PENDING_LIMIT = 50;
 const DEFAULT_SWEEP_LIMIT = 100;
@@ -21,19 +21,11 @@ class BillingReconciliationError extends Error {
   }
 }
 
-function requiredText(value, label) {
-  const text = String(value == null ? '' : value).trim();
-  if (!text) throw new BillingReconciliationError(`${label} is required.`, 'BILLING_RECONCILIATION_INVALID');
-  return text;
-}
-function optionalText(value) { const text = String(value == null ? '' : value).trim(); return text || null; }
+const requiredText = textRequirer(message => new BillingReconciliationError(message, 'BILLING_RECONCILIATION_INVALID'));
 function iso(value) {
   if (value == null || value === '') return null;
   const date = value instanceof Date ? value : new Date(String(value));
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-}
-function key(prefix, ...parts) {
-  return `${prefix}_${crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 40)}`;
 }
 function normalizeListResult(raw, label) {
   if (Array.isArray(raw)) return { items: raw, truncated: false };
@@ -168,7 +160,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
   const safeLogger = logger || createBillingSafeLogger();
 
   async function exception({ userId, operationId, reason, providerSnapshot = {}, localSnapshot = {}, errorCode = null }, client) {
-    const exceptionKey = key('billing_reconcile_exception', provider, environment, userId, reason);
+    const exceptionKey = billingId('billing_reconcile_exception', provider, environment, userId, reason);
     const scoped = { provider, environment, ...providerAudit(providerSnapshot) };
     const lastError = errorCode ? `code:${safeErrorCode({ code: errorCode })}` : null;
     try {
@@ -336,7 +328,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
         if (bound.some(row => row.user_id !== uid)) throw new BillingReconciliationError('Order binding belongs to another user.', 'BILLING_RECONCILIATION_BINDING_CONFLICT');
       }
       before = await readLocal(client, uid, provider, environment);
-      accessBefore = await billingLifecycle.resolveUserAccess(client, uid, nowIso);
+      accessBefore = (await readUserAccess(client, uid, () => nowIso)).access;
       const beforeFingerprint = fingerprint(before);
       for (const order of projectionOrders) {
         const orderId = requiredText(order?.id, 'provider order id');
@@ -348,7 +340,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
       await billingLifecycle.handlers['subscription.updated'].apply(client,
         context(uid, provider, environment, 'subscription.updated', chosenId, eventTime(selected.subscription, nowIso)), selected.subscription);
       after = await readLocal(client, uid, provider, environment);
-      accessAfter = await billingLifecycle.resolveUserAccess(client, uid, nowIso);
+      accessAfter = (await readUserAccess(client, uid, () => nowIso)).access;
       repaired = beforeFingerprint !== fingerprint(after);
       if (repaired) {
         const details = { userId: uid, operationId, provider, environment, mode, reason: 'PROVIDER_FACTS_DIFFERED',
@@ -409,7 +401,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
 
   async function runPendingSweep({ cursor = null, limit = DEFAULT_PENDING_LIMIT, sweepId = null, shouldContinue = () => true } = {}) {
     const max = validLimit(limit, DEFAULT_PENDING_LIMIT);
-    const runId = optionalText(sweepId) || key('billing_pending_sweep', provider, environment, new Date().toISOString());
+    const runId = optionalText(sweepId) || billingId('billing_pending_sweep', provider, environment, new Date().toISOString());
     const candidates = (await pool.query(`
       SELECT DISTINCT user_id FROM (
         SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2 AND state IN ('CREATING','OPEN','AMBIGUOUS')
@@ -425,7 +417,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
   async function runCommercialSweep({ cursor = null, limit = DEFAULT_SWEEP_LIMIT, sweepId = null, shouldContinue = () => true } = {}) {
     const max = validLimit(limit, DEFAULT_SWEEP_LIMIT);
     const after = optionalText(cursor) || '';
-    const runId = optionalText(sweepId) || key('billing_commercial_sweep', provider, environment, new Date().toISOString());
+    const runId = optionalText(sweepId) || billingId('billing_commercial_sweep', provider, environment, new Date().toISOString());
     const rows = (await pool.query(`SELECT user_id FROM billing_customers WHERE provider=$1 AND provider_environment=$2 AND user_id>$3 ORDER BY user_id LIMIT $4`, [provider, environment, after, max])).rows;
     const { lastUserId, ...summary } = await runSweep(rows.map(row => row.user_id), runId, 'daily', shouldContinue);
     return Object.freeze({ sweepId: runId, nextCursor: summary.checkedCount < rows.length || rows.length === max ? lastUserId || cursor : null, ...summary });
@@ -435,13 +427,9 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
 }
 
 module.exports = {
-  DEFAULT_PENDING_LIMIT,
-  DEFAULT_SWEEP_LIMIT,
   MAX_SWEEP_LIMIT,
   BillingReconciliationError,
   normalizeListResult,
   selectSubscription,
-  safeSubscriptionSnapshot,
-  safeOrderSnapshot,
   createBillingReconciliationService,
 };

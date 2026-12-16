@@ -67,7 +67,7 @@ function harness() {
   const api: WebTransportControlApi = {
     reserve: vi.fn(async () => bootstrap()),
     bind: vi.fn(async () => session()),
-    heartbeat: vi.fn(async () => ({ credentialRefresh: null })),
+    renew: vi.fn(async () => null),
     stop: vi.fn(async () => {}),
   };
   return { runtime, api, controller: new WebTransportController(runtime, api) };
@@ -237,7 +237,7 @@ describe("WebTransportController lifecycle behavior", () => {
 
     const replacing = deferred<void>();
     vi.mocked(runtime.replaceCredentials).mockReturnValueOnce(replacing.promise);
-    vi.mocked(api.heartbeat).mockResolvedValueOnce({ credentialRefresh: session(2) });
+    vi.mocked(api.renew).mockResolvedValueOnce(session(2));
 
     await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(() => expect(runtime.replaceCredentials).toHaveBeenCalledOnce());
@@ -251,19 +251,41 @@ describe("WebTransportController lifecycle behavior", () => {
     expect(api.reserve).toHaveBeenCalledOnce();
   });
 
+  it("discards a renewal whose session dropped while the Cloud renewed it, without touching the session opened since", async () => {
+    vi.useFakeTimers();
+    const { runtime, api, controller } = harness();
+    const chat = deferred<void>();
+    vi.mocked(runtime.verifyReady).mockReturnValueOnce(chat.promise);
+    await controller.connect();
+    const renewed = deferred<WebTransportSession | null>();
+    vi.mocked(api.renew).mockReturnValueOnce(renewed.promise);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(api.renew).toHaveBeenCalledOnce();
+
+    chat.reject(new Error("getChat failed")); // la verificación en segundo plano suelta la sesión mientras el Cloud la renueva
+    await vi.waitFor(() => expect(controller.currentSession).toBeNull());
+    const reopened = await controller.connect();
+    renewed.resolve(session(2));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(runtime.replaceCredentials).not.toHaveBeenCalled();
+    expect(controller.currentSession).toBe(reopened);
+    await controller.disconnect();
+  });
+
   it("drops the session, stops the Worker and stops renewing when a key renewal fails; the next open is a new session", async () => {
     vi.useFakeTimers();
     const { runtime, api, controller } = harness();
     await controller.connect();
-    vi.mocked(api.heartbeat).mockResolvedValueOnce({ credentialRefresh: session(2) });
+    vi.mocked(api.renew).mockResolvedValueOnce(session(2));
     vi.mocked(runtime.replaceCredentials).mockRejectedValueOnce(new Error("AUTH_KEY_UNREGISTERED"));
 
     await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(() => expect(runtime.shutdown).toHaveBeenCalledOnce());
     expect(controller.currentSession).toBeNull();
-    const heartbeats = vi.mocked(api.heartbeat).mock.calls.length;
+    const renewalChecks = vi.mocked(api.renew).mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(api.heartbeat).toHaveBeenCalledTimes(heartbeats);
+    expect(api.renew).toHaveBeenCalledTimes(renewalChecks);
 
     const reopened = await controller.connect();
     expect(api.reserve).toHaveBeenCalledTimes(2);

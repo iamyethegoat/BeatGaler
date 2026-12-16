@@ -1,18 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { requiredEnv } = require('./runtime-env');
-
-const { ACTIVE_PENDING_STATES, digest } = require('./identity-primitives');
-
-function requirePepper(env = requiredEnv()) {
-  const pepper = String(env.BEATGALER_SIGNUP_PEPPER || '').trim();
-  if (!pepper || (env.NODE_ENV === 'production' && Buffer.byteLength(pepper, 'utf8') < 32)) {
-    throw new Error('A signup challenge pepper is required.');
-  }
-  return pepper;
-}
-
+const { digest } = require('./identity-primitives');
 
 function safeEqualHex(left, right) {
   const a = Buffer.from(String(left || ''), 'hex');
@@ -53,5 +42,4 @@ function pendingPublic(row) {
   };
 }
 
-module.exports = { ACTIVE_PENDING_STATES, digest, safeEqualHex, randomManualCode, normalizeManualCode,
-  formatManualCode, pendingPublic, requirePepper };
+module.exports = { digest, safeEqualHex, randomManualCode, normalizeManualCode, formatManualCode, pendingPublic };

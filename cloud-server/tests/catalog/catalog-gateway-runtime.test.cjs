@@ -7,7 +7,6 @@ const path = require('path');
 const rt = require('../../catalog-gateway-runtime.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createProjectAccessResolver } = require('../../catalog/direct.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
@@ -136,14 +135,6 @@ test('proveedor real: token solo hacia start(); identidad distinta o fallo → s
   await p.close();
   const noCreds = rt.createRealBotClientProvider({ credentialFor: async () => ({ token: TOKEN }), apiCredentials: () => { throw Object.assign(new Error('missing'), { code: 'API_CREDENTIALS_MISSING' }); }, telegram });
   await assert.rejects(noCreds.open('Bot20'), (e) => e.code === 'API_CREDENTIALS_MISSING');
-});
-
-test('Access de PROJECT: plan con upload_project y tope de bytes; si no, 403 PROJECT_UPLOAD_DENIED', async () => {
-  const ok = createProjectAccessResolver({ resolveUserAccess: async () => ({ capabilities: { upload_project: true }, quotas: { max_project_zip_bytes: 1000 } }) });
-  assert.deepEqual(await ok('u'), { maxBytes: 1000 });
-  for (const access of [null, { capabilities: {}, quotas: { max_project_zip_bytes: 1000 } }, { capabilities: { upload_project: true }, quotas: { max_project_zip_bytes: 0 } }, { capabilities: { upload_project: true }, quotas: {} }]) {
-    await assert.rejects(createProjectAccessResolver({ resolveUserAccess: async () => access })('u'), (e) => e.code === 'PROJECT_UPLOAD_DENIED' && e.status === 403);
-  }
 });
 
 test('transiciones tras calentar la caché: cuarentena, rotación y reasignación bloquean el borrado de inmediato; lecturas caducan por TTL', async () => {

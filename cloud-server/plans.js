@@ -91,7 +91,6 @@ function publicPlanCatalog() {
 }
 
 module.exports = {
-  PLAN_CATALOG,
   CODE_POLICY,
   ensurePlanState,
   publicPlanState,

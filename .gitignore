@@ -61,14 +61,6 @@ patches/*
 .regression-build/
 src-tauri/
 
-# Local Phase 2 measurements (the reviewed summaries live in RESULTS.md)
-/tests/playback-c/traces/
-/tests/playback-d/traces/
-/tests/playback-d/analysis.json
-/tests/playback-e/traces/
-/tests/playback-e/analysis.json
-/tests/playback-g/timelines.json
-
 # Telegram Direct backend runtime/secrets
 cloud-server/masters.local.json
 cloud-server/vault-registry.json
