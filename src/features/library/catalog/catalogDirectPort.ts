@@ -163,18 +163,15 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     if (controller?.currentSession) return true;
     const started = Date.now();
     const budget = readyOptions?.maxWaitMs;
-    if (!opening) {
-      const wait = cooldownRemaining();
-      if (wait > 0) {
-        // Tras un fallo reciente no se abre otra vez enseguida (sin tormenta de reintentos); una espera acotada que la cubre la aguarda.
-        if (budget == null || wait > budget) return false;
-        await sleep(wait, signal);
-        if (closed || !options.enabled()) return false;
-        if (controller?.currentSession) return true;
-        if (!opening && cooldownRemaining() > 0) return false;
-      }
-      if (!opening) opening = open().finally(() => { opening = null; });
+    // Tras un fallo reciente no se abre otra vez enseguida (sin tormenta de reintentos); una espera acotada que cubre la pausa la aguarda. Se
+    // vuelve a medir tras dormir: el temporizador puede despertar 1 ms antes que el reloj, y otra apertura pudo fallar entretanto.
+    for (let wait = opening ? 0 : cooldownRemaining(); wait > 0; wait = opening ? 0 : cooldownRemaining()) {
+      if (budget == null || wait > budget - (Date.now() - started)) return false;
+      await sleep(wait, signal);
+      if (closed || !options.enabled()) return false;
+      if (controller?.currentSession) return true;
     }
+    if (!opening) opening = open().finally(() => { opening = null; });
     const pending = opening;
     if (budget == null) return pending;
     // Espera acotada: la apertura continúa en segundo plano; el llamador informa del error (nunca hay otro transporte).
