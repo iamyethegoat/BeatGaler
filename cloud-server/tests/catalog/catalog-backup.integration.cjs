@@ -257,3 +257,64 @@ test('STOP-DATA: backup previo a la activación no se restaura; esquema distinto
     assert.ok(r.rows > 0);
   });
 }));
+
+// Ola 2 · S9 — cajones, arriendos de sesión, auditoría de membresía y puertas.
+const OLA2_TABLES = ['transport_drawer_families', 'transport_drawers', 'transport_drawer_members', 'direct_session_leases', 'drawer_membership_events',
+  'access_door_kinds', 'access_doors', 'access_door_beats', 'access_door_members', 'access_door_requests'];
+test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar los arriendos vivos caducan; la semilla distinta da RESTORE_SEED_MISMATCH', () => withDb(async (src) => {
+  const lib = await nativeLibrary(src); const m = modules(src);
+  await src.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ('dr-test', 'Bot20', 'ACTIVE', 'POST_ONLY', now())");
+  const A = await importBeat(m, lib, 'A', [900]);
+  const lease = { ACTIVE: `ds-${crypto.randomUUID()}`, RESERVED: `ds-${crypto.randomUUID()}`, RELEASED: `ds-${crypto.randomUUID()}` };
+  for (const [status, id] of Object.entries(lease)) {
+    await src.query(`INSERT INTO direct_session_leases(session_id, user_id, web_session_hash, bot_id, family_id, status, expires_at, released_at)
+      VALUES ($1, $2, $3, 'Bot20', 'A', $4, now() + interval '10 minutes', $5)`, [id, lib.userId, sha('web-session'), status, status === 'RELEASED' ? new Date() : null]);
+  }
+  await src.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind, detail) VALUES ('dr-test', 'Bot20', 'MISSING', 'lab')");
+  const doorId = `door-${crypto.randomUUID()}`;
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3)", [lib.userId, doorId, sha('door-token')]);
+  await src.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, doorId, A.beatId]);
+  await src.query("INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) VALUES ($1, $2, 'u-friend')", [lib.userId, doorId]);
+  await src.query("INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, 'k-door', $2, '{}')", [lib.userId, sha('request')]);
+
+  // verify-bytes lee cada parte con un bot miembro ACTIVE del cajón (SQL), no con el bot del vault.
+  const { createOperatorReader } = require('../../../scripts/backup/verify-bytes.cjs');
+  const opened = [];
+  const reader = createOperatorReader({ pool: src, sdk, clientProvider: { open: async (botId) => { opened.push(botId); return { client: m.client, telegramUserId: '20' }; } } });
+  const bytes = await bkOf(src).verifyBytes({ reader, userId: lib.userId });
+  assert.deepEqual([bytes.checked, bytes.ok, bytes.mismatches.length, bytes.missing.length, opened], [1, 1, 0, 0, ['Bot20']]);
+  await src.query("UPDATE transport_drawer_members SET state = 'MISSING' WHERE drawer_id = 'dr-test'");
+  await rejects(bkOf(src).verifyBytes({ reader: createOperatorReader({ pool: src, sdk, clientProvider: { open: async () => assert.fail('sin miembro ACTIVE no se abre ningún bot') } }), userId: lib.userId }), 'CHAT_BOT_UNRESOLVED');
+  await src.query("UPDATE transport_drawer_members SET state = 'ACTIVE' WHERE drawer_id = 'dr-test'");
+
+  const store = backupMod.createMemoryBackupStore();
+  await bkOf(src).createBackup({ store, backupId: 'bkO2' });
+  const names = JSON.parse(store.files.get('bkO2/manifest.json').toString()).tables.map((t) => t.name);
+  for (const t of [...OLA2_TABLES, 'transport_bots']) assert.ok(names.includes(t), `${t} entra en el backup`);
+  assert.deepEqual(backupMod.SEEDED_TABLES, ['access_door_kinds']);
+  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA2_TABLES.map(async (t) => [t, await tableCount(pool, t)])));
+  const want = await countsOf(src);
+  await withTarget(async (dst) => {
+    const r = await bkOf(dst).restoreBackup({ store, backupId: 'bkO2', restoreId: 'rsO2' });
+    assert.equal(r.status, 'HELD');
+    assert.deepEqual(await countsOf(dst), want, 'mismas filas; la semilla de access_door_kinds no se carga dos veces');
+    const statuses = Object.fromEntries((await dst.query('SELECT session_id, status FROM direct_session_leases')).rows.map((x) => [x.session_id, x.status]));
+    assert.deepEqual(statuses, { [lease.ACTIVE]: 'EXPIRED', [lease.RESERVED]: 'EXPIRED', [lease.RELEASED]: 'RELEASED' }, 'ninguna sesión de antes del backup sigue viva');
+    assert.deepEqual((await dst.query("SELECT state FROM transport_drawers WHERE drawer_id = 'dr-test'")).rows, [{ state: 'OPEN' }]);
+    await dst.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind) VALUES ('dr-test', 'Bot20', 'READDED')"); // la identidad sigue tras restaurar
+    assert.equal((await dst.query("SELECT count(*)::int AS n FROM access_door_beats WHERE door_id = $1", [doorId])).rows[0].n, 1);
+  });
+  const changes = {
+    'fila cambiada': "UPDATE access_door_kinds SET priority = 99 WHERE kind = 'PROFILE'",
+    'fila de más': "INSERT INTO access_door_kinds(kind, priority, download_overrides_beat, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 70, false, 'ITEMS', true, false, '0099')",
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    await withTarget(async (dst) => {
+      await dst.query(change);
+      await assert.rejects(bkOf(dst).restoreBackup({ store, backupId: 'bkO2' }), (e) => { assert.equal(e.code, 'RESTORE_SEED_MISMATCH', label); assert.equal(e.detail.table, 'access_door_kinds'); return true; });
+      assert.equal(await tableCount(dst, 'catalog_libraries'), 0, `${label}: destino intacto`);
+      assert.equal(await tableCount(dst, 'direct_session_leases'), 0);
+      assert.equal(await tableCount(dst, 'catalog_restore_runs'), 0);
+    });
+  }
+}));

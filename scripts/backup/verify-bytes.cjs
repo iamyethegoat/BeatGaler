@@ -1,6 +1,7 @@
 'use strict';
 // E77 — Herramienta LOCAL de operador: verifica por SHA-256 los bytes de cada parte PRIMARY conocida leyéndolos de Telegram con la sesión del
-// bot asignado a cada biblioteca. Es independiente del Cloud: el servidor y el worker nunca descargan archivos. Solo lectura (no borra ni envía).
+// bot miembro de cada cajón (Ola 2). Es independiente del Cloud: el servidor y el worker nunca descargan archivos. Solo lectura (no borra ni
+// envía). Los bytes de los cajones están cifrados: el hash se compara con el de los bytes guardados, que es el que registra PostgreSQL.
 //   DATABASE_URL_VERIFY=postgres://… TELEGRAM_API_ID=… TELEGRAM_API_HASH=… node scripts/backup/verify-bytes.cjs [--restore-id ID] [--user USER_ID]
 // Con --restore-id los hallazgos (BYTES_MISSING / BYTES_MISMATCH) quedan registrados en esa corrida de restore. Requiere el pool de bots del
 // operador (mismas credenciales que el Cloud; nunca se imprimen). No ejecutado todavía contra Telegram real: validar en sandbox autorizado.
@@ -11,14 +12,20 @@ const { createCatalogBackup } = require(path.join(CLOUD, 'catalog', 'backup'));
 const { createRealBotClientProvider } = require(path.join(CLOUD, 'catalog-gateway-runtime'));
 const { createTelegramFileIo } = require(path.join(CLOUD, 'operator', 'telegram-file-io'));
 
-/** Lector de bytes por chat: resuelve el bot de la biblioteca en SQL y abre su sesión una sola vez. */
+// Bots que pueden leer un cajón: miembros ACTIVE (TRANSPORT o VISITOR) de un cajón vivo, sin cuarentena. Para leer basta cualquiera.
+const DRAWER_READER_SQL = `SELECT m.bot_id FROM transport_drawer_members m
+  JOIN transport_drawers d ON d.drawer_id = m.drawer_id AND d.state IN ('OPEN', 'SEALED')
+  JOIN transport_bots b ON b.id = m.bot_id AND NOT b.quarantined
+  WHERE d.chat_id = $1 AND m.state = 'ACTIVE' ORDER BY m.verified_at DESC NULLS LAST, m.bot_id LIMIT 1`;
+
+/** Lector de bytes por chat: resuelve en SQL un bot miembro del cajón y abre su sesión una sola vez. */
 function createOperatorReader({ pool, clientProvider, sdk }) {
   const byBot = new Map(); const byChat = new Map();
   async function ioForChat(chatId) {
     const key = String(chatId);
     if (!byChat.has(key)) {
-      const r = (await pool.query('SELECT transport_bot_id AS bot_id FROM vaults WHERE telegram_chat_id = $1', [key])).rows[0];
-      if (!r || !r.bot_id) throw Object.assign(new Error(`no transport bot is assigned to chat ${key}`), { code: 'CHAT_BOT_UNRESOLVED' });
+      const r = (await pool.query(DRAWER_READER_SQL, [key])).rows[0];
+      if (!r || !r.bot_id) throw Object.assign(new Error(`no ACTIVE drawer member can read chat ${key}`), { code: 'CHAT_BOT_UNRESOLVED' });
       byChat.set(key, String(r.bot_id));
     }
     const botId = byChat.get(key);
