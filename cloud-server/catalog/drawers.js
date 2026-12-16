@@ -5,7 +5,8 @@
 //  - Arriendo: cada arriendo nuevo toma el bot elegible menos ocupado; la renovación conserva el bot mientras siga elegible y, si deja de
 //    serlo, da un arriendo nuevo que sustituye al viejo (handover). Vivo = RESERVED|ACTIVE con expires_at futuro; no hay barrido.
 //  - El dueño de un arriendo es (user_id, web_session_hash): cualquier otra sesión recibe 409 SESSION_LEASE_INVALID. Una reserva nueva
-//    reutiliza el arriendo vivo de ese par si su bot sigue elegible; si no, nace otro, hasta USER_LEASES_MAX vivos por usuario (429).
+//    reutiliza la reserva (RESERVED, aún sin vincular) de ese par si su bot sigue elegible; un arriendo ya vinculado (ACTIVE) es de la pestaña
+//    que lo vinculó y nunca se entrega a otra. Si no, nace otro, hasta USER_LEASES_MAX vivos por usuario (429).
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
@@ -140,8 +141,9 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
     return r.rows.map((x) => ({ chatId: x.chat_id, writable: x.state === 'OPEN' }));
   }
 
-  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (D2, sin nonce). Si el par (usuario, sesión web) ya tiene un arriendo
-  // vivo con bot elegible (y es el preferido, si lo hay), se devuelve ese: recargar la página no acumula arriendos.
+  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (D2, sin nonce). Si el par (usuario, sesión web) ya tiene una reserva
+  // viva sin vincular con bot elegible (y es el preferido, si lo hay), se devuelve esa: aperturas repetidas no acumulan reservas. Si dos
+  // pestañas reciben la misma, la primera que la vincula se la queda (bindLease) y la otra pide otra.
   async function reserveLease({ userId, webSessionHash, preferBotId = null, warmBotIds = [] } = {}) {
     const uid = checkOwner({ userId, webSessionHash });
     if (preferBotId !== null && (typeof preferBotId !== 'string' || !preferBotId || preferBotId.length > BOT_ID_MAX)) throw inputInvalid('PREFER_BOT');
@@ -150,7 +152,7 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
       await client.query('SELECT pg_advisory_xact_lock($1)', [LEASE_LOCK_KEY]);
       const at = now();
       const r = (await client.query(`SELECT ${LEASE_COLS}, (SELECT count(*) FROM direct_session_leases u WHERE u.user_id = $1 AND ${LIVE_SQL('u', '$3')})::int AS user_live
-        FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT ${LEASE_COLS} FROM direct_session_leases l WHERE l.user_id = $1 AND l.web_session_hash = $2 AND ${LIVE_SQL('l', '$3')}
+        FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT ${LEASE_COLS} FROM direct_session_leases l WHERE l.user_id = $1 AND l.web_session_hash = $2 AND l.status = 'RESERVED' AND l.expires_at > $3
           AND ($4::text IS NULL OR l.bot_id = $4) AND EXISTS (SELECT 1 FROM transport_bots b WHERE b.id = l.bot_id AND ${ELIGIBLE_BOT_SQL})
           ORDER BY l.created_at DESC LIMIT 1) x ON true`, [uid, webSessionHash, at, preferBotId])).rows[0];
       if (r.session_id) return toLease(r);
@@ -161,14 +163,17 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
     });
   }
 
-  // RESERVED|ACTIVE → ACTIVE al vincular una clave temporal. Nunca acorta la vida: la clave anterior sigue valiendo hasta su caducidad.
-  async function bindLease({ userId, webSessionHash, sessionId, expiresAt } = {}) {
+  // RESERVED|ACTIVE → ACTIVE al vincular una clave temporal. Nunca acorta la vida: la clave anterior sigue valiendo hasta su caducidad. El
+  // primer vínculo (`rebind` false) solo vale sobre una reserva: si otra pestaña ya la vinculó, 409 ALREADY_BOUND y esta pide otra reserva.
+  // `rebind` true: la pestaña que lo vinculó renueva su clave (o vincula el arriendo de un relevo).
+  async function bindLease({ userId, webSessionHash, sessionId, expiresAt, rebind = false } = {}) {
     const uid = checkOwner({ userId, webSessionHash }); checkSession(sessionId);
     if (!(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())) throw inputInvalid('EXPIRES_AT');
     return tx(async (client) => {
       const at = now();
       const l = await ownedLease(client, { uid, webSessionHash, sessionId }, at, 'FOR UPDATE');
       if (!l.eligible) throw leaseInvalid('BOT_INELIGIBLE');
+      if (!rebind && l.status === 'ACTIVE') throw leaseInvalid('ALREADY_BOUND');
       if (expiresAt <= at) throw inputInvalid('EXPIRES_AT');
       return toLease((await client.query(`UPDATE direct_session_leases SET status = 'ACTIVE', bound_at = $2, expires_at = greatest(expires_at, $3),
         renewals = renewals + CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END WHERE session_id = $1 RETURNING ${LEASE_COLS}`, [sessionId, at, expiresAt])).rows[0]);

@@ -704,18 +704,18 @@
       "method": "POST",
       "path": "/direct/session",
       "headers": "Bearer (sin X-Catalog-*); la sesión web del actor ata el arriendo",
-      "body": "{} reserva | {sessionId} renueva o releva (handover) | {sessionId, browserClientId?, tempAuthMetadata{expiresAt}} vincula",
+      "body": "{} reserva | {sessionId} renueva o releva (handover) | {sessionId, browserClientId?, tempAuthMetadata{expiresAt}, rebind?} vincula (rebind: true renueva la clave del arriendo propio)",
       "response": "200 {mode galer-direct-temp-mtproto, session_id (ds-…), transport_id, lease_state RESERVED|ACTIVE, drawers[{chatId, writable}], temp_auth_required, temp_auth{dc_id, api_id, expected_bot_id, expires_at, binding}?, handover?{replaces, session_id, expected_bot_id, dc_id}, protocol catalog-v1-direct, catalog{authority_era, authority_epoch}}",
       "errors": [
         "400 INPUT_INVALID TEMP_AUTH_EXPIRY (fuera de 30 s … 15 min)",
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_FROZEN",
-        "409 SESSION_LEASE_INVALID (arriendo ajeno, vencido o con bot no elegible)",
+        "409 SESSION_LEASE_INVALID (arriendo ajeno, vencido o con bot no elegible; ALREADY_BOUND: primer vínculo de una reserva que otra pestaña ya vinculó)",
         "429 SESSION_LEASE_LIMIT (8 arriendos vivos por usuario)",
         "503 DRAWERS_NOT_READY (sin cajón abierto o sin bot elegible)",
         "503 TRANSFER_UNAVAILABLE (plano directo apagado)"
       ],
-      "notes": "Arriendo de un bot de la familia de los cajones (direct_session_leases): `{}` devuelve el arriendo vivo de la misma sesión web si su bot sigue elegible; la reserva caduca a los 120 s si no se vincula; vincular la pone ACTIVE hasta expiresAt. Sin chat propio: la respuesta lista los cajones vivos. Sin INDEX, MASTER ni activación en la petición. La clave temporal no se revoca en el servidor: caduca (≤15 min)."
+      "notes": "Arriendo de un bot de la familia de los cajones (direct_session_leases): `{}` devuelve la reserva sin vincular (RESERVED) de la misma sesión web si su bot sigue elegible; un arriendo ACTIVE nunca se entrega a otra pestaña; la reserva caduca a los 120 s si no se vincula; vincular la pone ACTIVE hasta expiresAt. Sin chat propio: la respuesta lista los cajones vivos. Sin INDEX, MASTER ni activación en la petición. La clave temporal no se revoca en el servidor: caduca (≤15 min)."
     },
     {
       "status": "delivered",

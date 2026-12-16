@@ -160,7 +160,7 @@ test('RESERVED caduca a los 2 min: no se vincula, no cuenta para el reparto y no
     const bound = await drawers.bindLease({ ...who('u3'), sessionId: b.sessionId, expiresAt: keyExp });
     assert.deepEqual([bound.status, bound.renewals, bound.expiresAt.getTime(), bound.boundAt.getTime()], ['ACTIVE', 0, keyExp.getTime(), clock.t]);
     clock.t += 300_000;
-    const again = await drawers.bindLease({ ...who('u3'), sessionId: b.sessionId, expiresAt: new Date(clock.t + 60_000) });
+    const again = await drawers.bindLease({ ...who('u3'), sessionId: b.sessionId, expiresAt: new Date(clock.t + 60_000), rebind: true });
     assert.deepEqual([again.renewals, again.expiresAt.getTime()], [1, keyExp.getTime()], 'la clave anterior sigue valiendo: no se acorta');
     clock.t = keyExp.getTime() + 1;
     await assert.rejects(drawers.leaseForTicket(pool, { ...who('u3'), sessionId: b.sessionId }), code('SESSION_LEASE_INVALID', 'NOT_LIVE'));
@@ -219,31 +219,38 @@ test('relevo: si el bot deja de ser elegible, la renovación cierra el arriendo 
   });
 });
 
-test('reserva repetida: el mismo par reutiliza su arriendo vivo (RESERVED o ACTIVE, bot elegible y preferido); tope de arriendos vivos por usuario → 429', async () => {
+test('reserva repetida: el par reutiliza solo su reserva sin vincular; un arriendo vinculado nunca pasa a otra pestaña; dos pestañas con la misma reserva acaban con uno cada una; tope por usuario → 429', async () => {
   await withDb(async (pool) => {
     const { drawers, clock } = clocked(pool);
+    const exp = () => new Date(clock.t + 600_000);
     const a = await drawers.reserveLease(who('u1'));
-    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, a.sessionId, 'RESERVED vivo: el mismo');
-    await drawers.bindLease({ ...who('u1'), sessionId: a.sessionId, expiresAt: new Date(clock.t + 600_000) });
-    const again = await drawers.reserveLease({ ...who('u1'), warmBotIds: ['Bot22'] });
-    assert.deepEqual([again.sessionId, again.status], [a.sessionId, 'ACTIVE'], 'ACTIVE vivo: el mismo, con su estado');
+    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, a.sessionId, 'RESERVED sin vincular: la misma (dos pestañas que abren a la vez)');
+    // la pestaña 1 la vincula; la pestaña 2 intenta vincular la misma: 409 ALREADY_BOUND sin tocarla, y su nueva reserva es otra
+    await drawers.bindLease({ ...who('u1'), sessionId: a.sessionId, expiresAt: exp() });
+    await assert.rejects(drawers.bindLease({ ...who('u1'), sessionId: a.sessionId, expiresAt: exp() }), code('SESSION_LEASE_INVALID', 'ALREADY_BOUND'));
+    assert.equal((await leaseRow(pool, a.sessionId)).renewals, 0, 'el arriendo de la pestaña 1 no cambia');
+    const own = await drawers.reserveLease({ ...who('u1'), warmBotIds: ['Bot20'] });
+    assert.notEqual(own.sessionId, a.sessionId, 'un ACTIVE nunca se entrega a otra pestaña');
+    assert.equal((await drawers.bindLease({ ...who('u1'), sessionId: own.sessionId, expiresAt: exp() })).status, 'ACTIVE');
+    // la pestaña 1 renueva su clave (rebind) y después suelta su arriendo: el de la pestaña 2 sigue sirviendo
+    assert.equal((await drawers.bindLease({ ...who('u1'), sessionId: a.sessionId, expiresAt: exp(), rebind: true })).renewals, 1);
+    assert.deepEqual(await drawers.releaseLease({ ...who('u1'), sessionId: a.sessionId }), { released: true });
+    assert.equal((await drawers.leaseForTicket(pool, { ...who('u1'), sessionId: own.sessionId })).botId, own.botId, 'soltar uno no toca al de la otra pestaña');
+    // una reserva de otro bot que el preferido no se reutiliza
+    const pref = await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot22' });
+    assert.equal(pref.botId, 'Bot22');
+    assert.equal((await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot22' })).sessionId, pref.sessionId, 'su reserva, con el bot preferido');
     const other = await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot21' });
-    assert.notEqual(other.sessionId, a.sessionId, 'una parte pendiente en otro bot pide ese bot: arriendo nuevo');
-    assert.equal(other.botId, 'Bot21');
-    assert.equal((await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot21' })).sessionId, other.sessionId, 'y luego se reutiliza');
-    await pool.query("UPDATE transport_bots SET quarantined = true WHERE id = 'Bot21'");
-    const fresh = await drawers.reserveLease(who('u1'));
-    assert.equal(fresh.sessionId, a.sessionId, 'el más reciente con bot elegible');
-    await pool.query("UPDATE transport_bots SET quarantined = false WHERE id = 'Bot21'");
-    assert.notEqual((await drawers.reserveLease(who('u1', 'b'))).sessionId, a.sessionId, 'otra sesión web: otro arriendo');
-    // tope por usuario: cuentan todos sus arriendos vivos (3 hasta aquí); los vencidos o soltados no
-    for (let i = 3; i < USER_LEASES_MAX; i++) await drawers.reserveLease(who('u1', String(i)));
+    assert.notEqual(other.sessionId, pref.sessionId, 'otro preferido: otra reserva');
+    assert.notEqual((await drawers.reserveLease(who('u1', 'b'))).sessionId, other.sessionId, 'otra sesión web: otro arriendo');
+    // tope por usuario: cuentan todos sus arriendos vivos (own, pref, other y el de "b"); los vencidos o soltados no
+    for (let i = 4; i < USER_LEASES_MAX; i++) await drawers.reserveLease(who('u1', String(i)));
     await assert.rejects(drawers.reserveLease(who('u1', 'c')), (e) => code('SESSION_LEASE_LIMIT', 'USER_CAP')(e) && e.status === 429 && e.detail.max === USER_LEASES_MAX);
-    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, other.sessionId, 'en el tope, el par que ya tiene arriendo sigue entrando (el más reciente)');
+    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, other.sessionId, 'en el tope, la reserva del par sigue valiendo (la más reciente)');
     assert.equal((await drawers.reserveLease(who('u2'))).userId, 'u2', 'el tope es de cada usuario');
-    assert.deepEqual(await drawers.releaseLease({ ...who('u1'), sessionId: other.sessionId }), { released: true });
+    assert.deepEqual(await drawers.releaseLease({ ...who('u1'), sessionId: pref.sessionId }), { released: true });
     assert.equal((await drawers.reserveLease(who('u1', 'c'))).userId, 'u1', 'un arriendo soltado deja sitio');
-    clock.t += 121_000; // los RESERVED sin vincular caducan; el ACTIVE de "a" sigue vivo
+    clock.t += 121_000; // las reservas sin vincular caducan; el ACTIVE de la pestaña 2 sigue vivo
     assert.equal((await drawers.reserveLease(who('u1', 'd'))).userId, 'u1');
   });
 });

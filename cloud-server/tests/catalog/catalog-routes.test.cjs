@@ -351,13 +351,13 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
   try {
     const reserved = await call('POST', '/catalog/v1/direct/session', {}, { userId: 'ub' });
     assert.deepEqual([reserved.status, reserved.body.lease_state, reserved.headers.get('cache-control')], [200, 'RESERVED', 'no-store']);
-    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: null, tempAuthMetadata: null }], 'el dueño del arriendo sale de la sesión, nunca del cuerpo');
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: null, tempAuthMetadata: null, rebind: false }], 'el dueño del arriendo sale de la sesión, nunca del cuerpo');
     await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1' });
-    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: null }]);
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: null, rebind: false }]);
     const meta = { expiresAt: 1_900_000_000, msgId: { low: 1, high: 0, unsigned: false } };
     const bound = await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1', browserClientId: 'c1', tempAuthMetadata: meta });
     assert.equal(bound.body.lease_state, 'ACTIVE');
-    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: meta }]);
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: meta, rebind: false }]);
     const otherWeb = await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1' }, 'tok-b');
     assert.equal(otherWeb.status, 200);
     assert.deepEqual(calls.at(-1)[1].webSessionHash, 'b'.repeat(64), 'otra sesión web es otro dueño: el servicio decide 409 SESSION_LEASE_INVALID');

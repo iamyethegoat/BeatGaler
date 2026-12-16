@@ -54,9 +54,9 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
   try {
     const J = { authorization: 'Bearer ok', 'content-type': 'application/json' }; const H = { ...J, 'x-catalog-era': 'e1', 'x-catalog-epoch': '1' };
     let r = await raw(port, 'POST', '/catalog/v1/direct/session', { headers: J, body: {} });
-    assert.deepEqual([r.status, r.body.temp_auth_required, calls.at(-1)[1]], [200, true, { userId: 'u1', webSessionHash: 'a'.repeat(64), sessionId: null, tempAuthMetadata: null }]);
-    r = await raw(port, 'POST', '/catalog/v1/direct/session', { headers: J, body: { sessionId: SID, tempAuthMetadata: { expiresAt: 1 } } });
-    assert.deepEqual([r.body.temp_auth_required, calls.at(-1)[1].sessionId, calls.at(-1)[1].tempAuthMetadata], [false, SID, { expiresAt: 1 }]);
+    assert.deepEqual([r.status, r.body.temp_auth_required, calls.at(-1)[1]], [200, true, { userId: 'u1', webSessionHash: 'a'.repeat(64), sessionId: null, tempAuthMetadata: null, rebind: false }]);
+    r = await raw(port, 'POST', '/catalog/v1/direct/session', { headers: J, body: { sessionId: SID, tempAuthMetadata: { expiresAt: 1 }, rebind: true } });
+    assert.deepEqual([r.body.temp_auth_required, calls.at(-1)[1].sessionId, calls.at(-1)[1].tempAuthMetadata, calls.at(-1)[1].rebind], [false, SID, { expiresAt: 1 }, true]);
     r = await raw(port, 'POST', '/catalog/v1/direct/session/stop', { headers: J, body: { sessionId: SID } });
     assert.deepEqual([r.body, calls.at(-1)], [{ released: true }, ['stop', { userId: 'u1', webSessionHash: 'a'.repeat(64), sessionId: SID }]]);
     assert.equal((await raw(port, 'POST', '/catalog/v1/direct/session', { headers: { 'content-type': 'application/json' }, body: {} })).status, 401);
@@ -167,9 +167,13 @@ test('direct.js sesión: {} reserva (bot preferido de una parte pendiente), {ses
   const bound = await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: t + 600 } });
   noSecrets(bound);
   assert.deepEqual([bound.temp_auth_required, bound.temp_auth.expires_at, bound.lease_state, Boolean(bound.temp_auth.binding)], [false, t + 600, 'ACTIVE', true]);
-  assert.deepEqual(calls.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date((t + 600) * 1000) }]);
+  assert.deepEqual(calls.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date((t + 600) * 1000), rebind: false }], 'primer vínculo');
+  await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: t + 600 }, rebind: true });
+  assert.equal(calls.at(-1)[1].rebind, true, 'renovación de la clave del arriendo propio');
+  await d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: t + 600 }, rebind: 'yes' });
+  assert.equal(calls.at(-1)[1].rebind, false, 'solo true es una renovación');
   for (const exp of [t + 30, t + 901, 'x']) await assert.rejects(d.startSession({ userId: 'u1', webSessionHash: HASH, sessionId: SID, tempAuthMetadata: { expiresAt: exp } }), (e) => e.code === 'INPUT_INVALID', String(exp));
-  assert.equal(calls.filter((c) => c[0] === 'bind').length, 1, 'fuera de la ventana no se toca el arriendo');
+  assert.equal(calls.filter((c) => c[0] === 'bind').length, 3, 'fuera de la ventana no se toca el arriendo');
   // segundo arriendo nuevo: prefiere un bot ya precalentado
   await d.startSession({ userId: 'u1', webSessionHash: HASH });
   assert.deepEqual(calls.at(-1)[1].warmBotIds, ['Bot20']);

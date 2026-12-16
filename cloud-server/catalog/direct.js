@@ -84,8 +84,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
 
   // ---------- POST /catalog/v1/direct/session ----------
   // `{}` reserva un arriendo (RESERVED); `{sessionId}` comprueba la renovación (el mismo arriendo, o uno nuevo con `handover`);
-  // `{sessionId, tempAuthMetadata}` vincula la clave temporal al bot del arriendo (ACTIVE). Nunca sale una credencial permanente.
-  async function startSession({ userId, webSessionHash, sessionId = null, tempAuthMetadata = null } = {}) {
+  // `{sessionId, tempAuthMetadata}` vincula la clave temporal al bot del arriendo (ACTIVE); el primer vínculo solo vale sobre una reserva
+  // (otra pestaña que ya la vinculó → 409 ALREADY_BOUND) y `rebind: true` renueva la clave del arriendo propio. Nunca sale una credencial
+  // permanente.
+  async function startSession({ userId, webSessionHash, sessionId = null, tempAuthMetadata = null, rebind = false } = {}) {
     requireTransport();
     const uid = requireUserId(userId);
     const sid = checkSession({ webSessionHash, sessionId }, { required: tempAuthMetadata !== null });
@@ -108,7 +110,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
       lease = r.handover || r.lease;
       if (r.handover) { replaced = sid; metrics.handovers++; }
     } else {
-      lease = await bind({ userId: uid, webSessionHash, sessionId: sid, expiresAt });
+      lease = await bind({ userId: uid, webSessionHash, sessionId: sid, expiresAt, rebind: rebind === true });
     }
     const live = await liveDrawers();
     const first = live.find((d) => d.writable);

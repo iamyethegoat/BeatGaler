@@ -129,3 +129,23 @@ test('leaseForTicket: solo un arriendo propio, vivo, vinculado y con bot elegibl
 test('memberBotsForChat: lista de ids en el orden de SQL', async () => {
   assert.deepEqual(await memberBotsForChat({ query: async (sql, params) => { assert.deepEqual(params, ['-1009']); assert.match(sql, /d\.state IN \('OPEN', 'SEALED'\)/); return { rows: [{ id: 'Bot21' }, { id: 'Bot20' }] }; } }, -1009), ['Bot21', 'Bot20']);
 });
+
+test('bindLease: el primer vínculo solo vale sobre una reserva; un arriendo ya vinculado por otra pestaña → 409 ALREADY_BOUND sin tocarlo; rebind lo renueva', async () => {
+  const at = new Date('2026-12-16T10:00:00Z');
+  const row = (status) => ({ session_id: SID, user_id: 'u1', web_session_hash: HASH, bot_id: 'Bot20', family_id: 'A', status, replaces: null, created_at: at,
+    bound_at: status === 'ACTIVE' ? at : null, expires_at: new Date(at.getTime() + 600_000), renewals: 0, live: true, eligible: true });
+  const run = (status, rebind) => {
+    const f = fakePool([['AS live', [row(status)]], ['UPDATE direct_session_leases', [row('ACTIVE')]]]);
+    const d = createDrawers({ pool: f.pool, now: () => at });
+    return { f, out: d.bindLease({ userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date(at.getTime() + 300_000), ...(rebind === undefined ? {} : { rebind }) }) };
+  };
+  const shared = run('ACTIVE');
+  await assert.rejects(shared.out, (e) => code('SESSION_LEASE_INVALID', 'ALREADY_BOUND')(e) && e.status === 409);
+  assert.ok(!shared.f.trace.some(([s]) => s.startsWith('UPDATE')), 'el arriendo de la otra pestaña no cambia');
+  assert.deepEqual(shared.f.trace.slice(-2).map(([s]) => s), ['ROLLBACK', 'release']);
+  for (const [status, rebind] of [['RESERVED', undefined], ['RESERVED', true], ['ACTIVE', true]]) {
+    const r = run(status, rebind);
+    assert.equal((await r.out).status, 'ACTIVE', `${status} rebind=${rebind}`);
+    assert.ok(r.f.trace.some(([s]) => s.startsWith('UPDATE direct_session_leases')));
+  }
+});

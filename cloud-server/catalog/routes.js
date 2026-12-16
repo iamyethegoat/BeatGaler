@@ -215,10 +215,11 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     router.post(`${CATALOG_PREFIX}/publisher/permits`, handle(async (req, _res, userId) => ({ body: await publishPermits.grant({ userId, ...eraHeaders(req), beatIds: body(req).beatIds }) })));
   }
   if (direct) {
-    // Una ruta, tres cuerpos: {} reserva un arriendo; {sessionId} lo renueva (o lo traspasa); {sessionId, tempAuthMetadata} lo vincula.
+    // Una ruta, tres cuerpos: {} reserva un arriendo; {sessionId} lo renueva (o lo traspasa); {sessionId, tempAuthMetadata, rebind?} lo vincula.
     router.post(`${CATALOG_PREFIX}/direct/session`, handle(async (req, _res, userId, actor) => {
       const b = body(req);
-      return { body: await direct.startSession({ userId, webSessionHash: actor.sessionHash, sessionId: b.sessionId ?? null, tempAuthMetadata: b.tempAuthMetadata ?? null }) };
+      return { body: await direct.startSession({ userId, webSessionHash: actor.sessionHash, sessionId: b.sessionId ?? null, tempAuthMetadata: b.tempAuthMetadata ?? null,
+        rebind: b.rebind === true }) };
     }));
     // Libera el arriendo. La clave temporal no se puede revocar en el servidor: caduca sola (≤15 min).
     router.post(`${CATALOG_PREFIX}/direct/session/stop`, handle(async (req, _res, userId, actor) => ({ body: await direct.stopSession({ userId, webSessionHash: actor.sessionHash, sessionId: body(req).sessionId ?? null }) })));

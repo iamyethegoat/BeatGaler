@@ -281,7 +281,7 @@ test('POST /catalog/v1/direct/session: arriendo de la sesión web, bootstrap y v
   assertPublic(bound.body);
   assert.deepEqual([bound.status, bound.body.session_id, bound.body.lease_state, bound.body.temp_auth.expires_at], [200, SID, 'ACTIVE', expiresAt]);
   assert.ok(bound.body.temp_auth.binding, 'el vínculo de la clave temporal sale de la frontera real');
-  assert.deepEqual(leases.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date(expiresAt * 1000).toISOString() }]);
+  assert.deepEqual(leases.at(-1), ['bind', { userId: 'u1', webSessionHash: HASH, sessionId: SID, expiresAt: new Date(expiresAt * 1000).toISOString(), rebind: false }]);
 
   const stopped = await post('/catalog/v1/direct/session/stop', { sessionId: SID });
   assert.deepEqual(stopped, { status: 200, body: { released: true } });
