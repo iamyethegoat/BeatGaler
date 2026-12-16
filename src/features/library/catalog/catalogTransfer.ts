@@ -11,7 +11,7 @@ import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
-import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type DirectPort } from "./catalogDirectTypes";
+import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type DirectPort, type DirectSendRequest } from "./catalogDirectTypes";
 import { sha256Digest } from "./catalogDigest";
 import { abortError, sleep as wait } from "../../../lib/async";
 
@@ -152,7 +152,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       try {
         if (signal?.aborted) throw abortError();
         // E80: el avance son los bytes que el transporte Direct B confirma haber enviado (eventos del propio envío, sin estimaciones).
-        sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: blob.size }, { signal, onProgress: onProgress ? (uploaded) => onProgress(Math.max(0, Math.min(blob.size, uploaded))) : undefined });
+        sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: blob.size } as DirectSendRequest /* Ola 2: W5 añade transportId y cipher */, { signal, onProgress: onProgress ? (uploaded) => onProgress(Math.max(0, Math.min(blob.size, uploaded))) : undefined });
       } catch (error) {
         // Sin efecto posible: sesión no disponible o cancelación ANTES del envío. Todo lo demás desconocido es incierto (fail-closed).
         const failure: DirectFailure = error instanceof DirectSendError ? error.failure

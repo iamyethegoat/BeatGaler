@@ -14,9 +14,10 @@ export interface WebTransportRuntime {
 export interface WebTransportControlApi {
   reserve(): Promise<WebTransportSessionPublic>;
   bind(bootstrap: WebTransportSessionPublic): Promise<WebTransportSession>;
-  /** La misma sesión con una clave temporal nueva si toca renovar la de `session`; null si no. */
+  /** La sesión con una clave temporal nueva si toca renovar la de `session` (el mismo arriendo, o uno nuevo con `handover`); null si no. */
   renew(session: WebTransportSession): Promise<WebTransportSession | null>;
-  stop(): Promise<void>;
+  /** Suelta el arriendo `sessionId` en el servidor. */
+  stop(sessionId: string): Promise<void>;
 }
 
 function isPeerResolutionFailure(error: unknown): boolean {
@@ -114,7 +115,7 @@ export class WebTransportController {
       await this.runtime.shutdown().catch(() => {});
       // Un controlador abandonado no avisa al servidor: el aviso tardío podría cerrar la sesión nueva.
       if (this.state.name === "closed" && this.state.abandoned) bootstrap = null;
-      if (bootstrap) await this.api.stop().catch(() => {});
+      if (bootstrap) await this.api.stop(bootstrap.session_id).catch(() => {});
       throw error;
     }
   }
@@ -174,7 +175,7 @@ export class WebTransportController {
     if (state.name === "renewing") state.session = null;
     else this.state = IDLE;
     await this.runtime.shutdown().catch(() => {});
-    await this.api.stop().catch(() => {});
+    await this.api.stop(session.session_id).catch(() => {});
   }
 
   private stopRenewalCheck(): void {
@@ -202,8 +203,8 @@ export class WebTransportController {
   }
 
   /**
-   * Pasa la sesión abierta a la clave temporal de `next` (misma sesión): el Worker releva su cliente sin cortes y la sesión nueva solo se
-   * publica verificada. Si falla, la sesión cae y se corta el Worker; la siguiente apertura es una sesión nueva. Solo se aplica a la sesión
+   * Pasa la sesión abierta a la clave temporal de `next` (el mismo arriendo o, con `handover`, el que lo sustituye con otro bot): el Worker
+   * releva su cliente sin cortes y la sesión nueva solo se publica verificada. Si falla, la sesión cae y se corta el Worker; la siguiente apertura es una sesión nueva. Solo se aplica a la sesión
    * abierta que se renovó (`renewedFrom`): si mientras tanto cayó, se cerró o la sustituyó otra, la renovación se descarta.
    */
   private applyRenewal(renewedFrom: WebTransportSession, next: WebTransportSession): Promise<void> {
@@ -254,6 +255,6 @@ export class WebTransportController {
     const pending = state.name === "opening" ? state.opened : state.name === "renewing" ? state.renewed : state.name === "open" ? state.vault : null;
     if (pending instanceof Promise) await pending.catch(() => {});
     await this.runtime.shutdown().catch(() => {});
-    if (session) await this.api.stop().catch(() => {});
+    if (session) await this.api.stop(session.session_id).catch(() => {});
   }
 }

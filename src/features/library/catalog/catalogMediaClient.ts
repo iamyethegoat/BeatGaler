@@ -16,7 +16,7 @@ import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { sha256Digest } from "./catalogDigest";
 import { notePlay } from "../../perf/perfMonitor";
-import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort, type DirectReadPriority, type DirectReadResult } from "./catalogDirectTypes";
+import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort, type DirectReadPriority, type DirectReadRef, type DirectReadResult } from "./catalogDirectTypes";
 import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
@@ -150,7 +150,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     if (!part.direct) throw unavailable("NO_REFERENCE");
     if (!(await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.readMs }))) throw unavailable("SESSION_NOT_READY");
     try {
-      const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size }, { offset, length, hash: wantHash, signal, priority });
+      const out = await direct.read({ chatId: part.direct.chatId, messageId: part.direct.messageId, size: part.size } as DirectReadRef /* Ola 2: W4 añade documentId y cipher */, { offset, length, hash: wantHash, signal, priority });
       metrics.directReads++; metrics.directBytes += out.bytes?.byteLength ?? out.blob.size; // `blob` puede ser perezoso: no se crea solo para medir
       return out;
     } catch (error) {

@@ -38,24 +38,33 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
     vi.unstubAllGlobals();
   });
 
-  it("passes a verified vault peer to a replacement Worker without repeating discovery", async () => {
+  it("passes the verified drawer peers to a replacement Worker without repeating discovery", async () => {
     const client = new WebTransportWorkerClient(1000);
-    const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
+    const session = {
+      session_id: "ds-1", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 },
+      drawers: [{ chatId: "-1001234567890", writable: true }, { chatId: "-1009876543210", writable: false }],
+    } as any;
     const initial = client.initialize(session);
     const firstWorker = FakeWorker.instances[0];
-    expect(firstWorker.postMessage.mock.calls.at(-1)?.[0].session.vault_peer).toBeNull();
+    expect(firstWorker.postMessage.mock.calls.at(-1)?.[0].session).toMatchObject({
+      session_id: "ds-1",
+      drawers: [{ chatId: "-1001234567890", writable: true, peer: null }, { chatId: "-1009876543210", writable: false, peer: null }],
+    });
+    expect(firstWorker.postMessage.mock.calls.at(-1)?.[0].session).not.toHaveProperty("chat_id");
     firstWorker.respond();
     await initial;
 
     const verification = client.verifyReady();
     const peer = { channelId: 1234567890, accessHash: { low: 42, high: 7 } };
-    firstWorker.respond(peer);
+    firstWorker.respond([{ chatId: "-1001234567890", peer }]);
     await verification;
     firstWorker.onerror?.({} as ErrorEvent);
 
     const replacement = client.initialize(session);
     const secondWorker = FakeWorker.instances[1];
-    expect(secondWorker.postMessage.mock.calls.at(-1)?.[0].session.vault_peer).toEqual(peer);
+    expect(secondWorker.postMessage.mock.calls.at(-1)?.[0].session.drawers).toEqual([
+      { chatId: "-1001234567890", writable: true, peer }, { chatId: "-1009876543210", writable: false, peer: null },
+    ]);
     secondWorker.respond();
     await replacement;
     expect(firstWorker.terminate).toHaveBeenCalledOnce();
@@ -113,7 +122,7 @@ describe("Galer Cloud Web transport invalidation publication (M10: comportamient
     vi.unstubAllGlobals();
   });
 
-  const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
+  const session = { session_id: "ds-1", drawers: [{ chatId: "-1001234567890", writable: true }], transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
 
   it("does not publish an invalidation for a worker that never initialized the data plane", async () => {
     const client = new WebTransportWorkerClient(1000);
@@ -198,15 +207,20 @@ describe("Galer Cloud Web transport: lecturas del catálogo y clave temporal en 
     expect(releases[0][0]).toMatchObject({ handle: prepare.requestId });
   });
 
-  it("solo una renovación de credenciales pide el relevo sin cortes; una inicialización normal no", async () => {
+  it("solo una renovación de credenciales pide el relevo sin cortes (y el de bot, con handover); una inicialización normal no", async () => {
     const client = new WebTransportWorkerClient(1000);
-    const session = { chat_id: "-1001234567890", transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
-    const initial = client.initialize(session);
+    const session = { session_id: "ds-1", drawers: [{ chatId: "-1001234567890", writable: true }], transport_user_id: "4242", temp_auth: { expected_bot_id: "4242", api_id: 1 } } as any;
+    const initial = client.initialize({ ...session, handover: { replaces: "ds-0", session_id: "ds-1", expected_bot_id: "4242", dc_id: 2 } });
     const worker = FakeWorker.instances[0];
     expect(worker.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty("renewal");
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty("handover");
     worker.respond(); await initial;
     const renewal = client.replaceCredentials(session);
     expect(worker.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ op: "initialize", renewal: true });
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty("handover");
     worker.respond(); await renewal;
+    const handover = client.replaceCredentials({ ...session, session_id: "ds-2", handover: { replaces: "ds-1", session_id: "ds-2", expected_bot_id: "4242", dc_id: 2 } });
+    expect(worker.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ op: "initialize", renewal: true, handover: true, session: { session_id: "ds-2" } });
+    worker.respond(); await handover;
   });
 });

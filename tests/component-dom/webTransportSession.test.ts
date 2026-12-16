@@ -56,6 +56,7 @@ describe("Web transport control-plane liveness (M10: comportamiento)", () => {
 describe("Web transport permanent-credential guard (X28: comportamiento)", () => {
   const lease = {
     mode: "galer-direct-temp-mtproto", session_id: "lease-1", transport_id: "bot-1", generation: 4,
+    drawers: [{ chatId: "-1001234567890", writable: true }],
     temp_auth: { version: 1, dc_id: 2, api_id: 1, expected_bot_id: "1", expires_at: null, binding: null },
   } as unknown as WebTransportSessionPublic;
   const options = () => ({

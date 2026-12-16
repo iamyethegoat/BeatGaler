@@ -2,7 +2,8 @@
 // E70 — Direct B (Web): núcleo de envío/clasificación, flujo de transferencia con ticket/informe/recibo, lectura directa con hash sobre los bytes
 // recibidos y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot ni G2.
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { P, plainBytes, sameBytes, sealedPart, type SealedPart } from "../helpers/bge1Fixture";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { DirectSendError, classifyDirectError, runDirectSend } from "../../src/features/library/catalog/catalogDirectCore";
 import { DirectUnavailableError, type DirectPort, type DirectReadRef, type DirectSendRequest } from "../../src/features/library/catalog/catalogDirectTypes";
@@ -29,14 +30,17 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
   });
 
   const caption = "catalog:v1 op=top-1 part=m0";
+  // Ola 2: lo que se sube es la parte cifrada (BGE1); el tamaño del envío es el cifrado (3 + 16 de la etiqueta).
+  let abc: SealedPart;
+  beforeAll(async () => { abc = await sealedPart(new TextEncoder().encode("abc")); });
   function deps(over: { upload?: () => Promise<unknown>; send?: (media: unknown, p: { randomId: unknown }) => Promise<unknown> } = {}) {
-    const calls: string[] = []; let sentRandom: unknown = null; let sentMedia: Record<string, unknown> | null = null;
+    const calls: string[] = []; let sentRandom: unknown = null; let sentMedia: Record<string, unknown> | null = null; let uploadedFile: Blob | null = null;
     return {
-      calls, get sentRandom() { return sentRandom; }, get sentMedia() { return sentMedia; },
+      calls, get sentRandom() { return sentRandom; }, get sentMedia() { return sentMedia; }, get uploadedFile() { return uploadedFile; },
       deps: {
         client: {
-          uploadFile: async () => { calls.push("upload"); if (over.upload) return over.upload(); return { uploaded: true }; },
-          sendMedia: async (_chat: number, media: unknown, p: { randomId: unknown }) => { calls.push("send"); sentRandom = p.randomId; sentMedia = media as Record<string, unknown>; if (over.send) return over.send(media, p); return { id: 4242, media: { fileSize: 3, raw: { id: { toString: () => "777" } } } }; },
+          uploadFile: async (p: { file: Blob }) => { calls.push("upload"); uploadedFile = p.file; if (over.upload) return over.upload(); return { uploaded: true }; },
+          sendMedia: async (_chat: number, media: unknown, p: { randomId: unknown }) => { calls.push("send"); sentRandom = p.randomId; sentMedia = media as Record<string, unknown>; if (over.send) return over.send(media, p); return { id: 4242, media: { fileSize: abc.cipherSize, raw: { id: { toString: () => "777" } } } }; },
         },
         makeMedia: (uploaded: unknown, o: Record<string, unknown>) => ({ uploaded, ...o }),
         toLong: (d: string) => ({ long: d }),
@@ -44,17 +48,19 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
       },
     };
   }
-  const input = (over: Record<string, unknown> = {}) => ({ file: new Blob(["abc"]), filename: "a.mp3", mime: "audio/mpeg", caption, randomId: "-123456789012345", size: 3, ...over });
+  const input = (over: Record<string, unknown> = {}) => ({ file: new Blob(["abc"]), filename: "a.mp3", mime: "audio/mpeg", caption, randomId: "-123456789012345", size: abc.cipherSize, cipher: { ...abc.cipher, declaredSha256: abc.sha256 }, ...over });
 
-  it("sube primero, envía con el randomId y el caption del ticket y devuelve el recibo del mensaje", async () => {
+  it("sube primero la parte cifrada, envía con el randomId y el caption del ticket y devuelve el recibo del mensaje", async () => {
     const h = deps();
     const r = await runDirectSend(h.deps as never, input());
     expect(h.calls).toEqual(["upload", "send"]);
+    expect(new Uint8Array(await h.uploadedFile!.arrayBuffer())).toEqual(abc.sealed);
     expect(h.sentRandom).toEqual({ long: "-123456789012345" }); expect((h.sentMedia as Record<string, unknown>).caption).toBe(caption);
-    expect(r).toEqual({ messageId: 4242, documentId: "777", size: 3 });
+    expect((h.sentMedia as Record<string, unknown>).fileSize).toBe(19);
+    expect(r).toEqual({ messageId: 4242, documentId: "777", size: 19 });
   });
-  it("entradas inválidas fallan ANTES de cualquier efecto (identidad, tamaño, caption)", async () => {
-    for (const bad of [{ randomId: "abc" }, { randomId: "9".repeat(25) }, { size: 4 }, { caption: "hola" }]) {
+  it("entradas inválidas fallan ANTES de cualquier efecto (identidad, tamaño, caption, cifrado)", async () => {
+    for (const bad of [{ randomId: "abc" }, { randomId: "9".repeat(25) }, { size: 3 }, { size: 20 }, { caption: "hola" }, { cipher: undefined }, { cipher: { ...abc.cipher, declaredSha256: "x" } }]) {
       const h = deps();
       await expect(runDirectSend(h.deps as never, input(bad))).rejects.toMatchObject({ failure: { kind: "PERMANENT" } });
       expect(h.calls).toEqual([]);
@@ -95,6 +101,7 @@ function fakePort(over: Partial<DirectPort> & { sent?: DirectSendRequest[] } = {
     ready: over.ready ?? (async () => true),
     send: over.send ?? (async (i) => { sent.push(i); return { messageId: 5001, documentId: "88", size: i.size, senderId: "20", chatId: i.chatId }; }),
     read: over.read ?? (async () => { throw new DirectUnavailableError("SESSION"); }),
+    lease: over.lease ?? (() => null),
     close: async () => {},
   };
 }
@@ -251,46 +258,96 @@ describe("catalogMediaClient Direct B", () => {
 });
 
 // ---------- puerto de sesión ----------
+// Parte de 3 trozos BGE1 y 100 bytes. El Worker doble sirve EN CLARO los trozos pedidos (el descifrado y sus fallos se prueban en
+// webTransportWorker.test.ts) y, con `hash`, el bloque final devuelve el SHA-256 de lo CIFRADO, como el Worker.
+const PART = plainBytes(3 * P + 100, 5);
+let part: SealedPart;
+beforeAll(async () => { part = await sealedPart(PART); });
+const partRef = () => ({ chatId: "-1001", messageId: 5001, documentId: "88", size: part.cipherSize, cipher: part.cipher });
+const served = (data: Uint8Array, i: { offset: number; length: number }) => data.slice(i.offset, Math.min(data.length, i.offset + i.length)).buffer as ArrayBuffer;
+const sendRequest = () => ({ blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-1001", transportId: "Bot20", size: 19, cipher: { ...part.cipher, partPlainSize: 3, declaredSha256: "a".repeat(64) } });
+
 function fakeRuntime(over: Partial<DirectRuntime> = {}) {
-  const log: string[] = []; const reads: Array<{ offset: number; length: number }> = []; const chats: string[] = [];
+  const log: string[] = []; const reads: Array<{ offset: number; length: number }> = []; const chats: string[] = []; const inputs: Array<Record<string, unknown>> = [];
   const rt = {
-    log, reads, chats,
+    log, reads, chats, inputs,
     initialize: async () => { log.push("init"); },
     replaceCredentials: async () => {}, verifyIdentity: async () => {}, verifyReady: async () => {},
     shutdown: async () => { log.push("shutdown"); },
-    catalogSend: over.catalogSend ?? (async (i) => { chats.push(i.chatId); return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; }),
-    // Como el Worker: con `hash`, el trozo final devuelve el SHA-256 de todo lo leído desde 0.
-    catalogRead: over.catalogRead ?? (async (i) => { reads.push({ offset: i.offset, length: i.length }); chats.push(i.chatId); const end = Math.min(bytes.length, i.offset + i.length); const slice = bytes.slice(i.offset, end); return { buffer: slice.buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: sha(bytes.subarray(0, end)) } : {}) }; }),
+    catalogSend: over.catalogSend ?? (async (i) => { chats.push(i.chatId); inputs.push(i as never); return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; }),
+    catalogRead: over.catalogRead ?? (async (i) => { reads.push({ offset: i.offset, length: i.length }); chats.push(i.chatId); inputs.push(i as never); return { buffer: served(PART, i), totalBytes: i.cipher.partPlainSize, ...(i.hash?.final ? { sha256: part.sha256 } : {}) }; }),
     cancelCatalogRead: () => {},
   };
-  return rt as unknown as DirectRuntime & { log: string[]; reads: Array<{ offset: number; length: number }>; chats: string[] };
+  return rt as unknown as DirectRuntime & { log: string[]; reads: Array<{ offset: number; length: number }>; chats: string[]; inputs: Array<Record<string, unknown>> };
 }
-const fakeSession = { session_id: "s1", generation: 1, credential_version: 1, transport_id: "Bot20", chat_id: "-1001", heartbeat_interval_ms: 600000, temp_auth: { expires_at: Math.floor(Date.now() / 1000) + 600, expected_bot_id: "20", api_id: 1, dc_id: 2, binding: {} }, temp_auth_key: new Uint8Array(256) } as never;
-const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "s1" }), bind: async () => fakeSession, renew: async () => null, stop: async () => {}, ...over }) as never;
+const fakeSession = { session_id: "ds-1", generation: 1, credential_version: 1, transport_id: "Bot20", drawers: [{ chatId: "-1001", writable: true }], heartbeat_interval_ms: 600000, temp_auth: { expires_at: Math.floor(Date.now() / 1000) + 600, expected_bot_id: "20", api_id: 1, dc_id: 2, binding: {} }, temp_auth_key: new Uint8Array(256) } as never;
+const fakeApi = (over: Record<string, unknown> = {}) => ({ reserve: async () => ({ session_id: "ds-1" }), bind: async () => fakeSession, renew: async () => null, stop: async () => {}, ...over }) as never;
 
 describe("catalogDirectPort", () => {
-  it("ready abre la sesión una vez y la reutiliza; read alinea a 4 KiB, recorta y devuelve el hash del Worker solo para la parte completa; read y send llevan al Worker el chat de quien llama", async () => {
+  it("ready abre la sesión una vez y la reutiliza; lease nombra el arriendo abierto; read y send llevan al Worker el chat, la referencia, el bot y la clave de quien llama", async () => {
     const rt = fakeRuntime(); const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi(), readyTimeoutMs: 2000 });
+    expect(port.lease()).toBeNull();
     expect(await port.ready()).toBe(true); expect(await port.ready()).toBe(true); expect(rt.log.filter((x) => x === "init")).toHaveLength(1);
-    const ref = { chatId: "-1001", messageId: 5001, size: bytes.length };
-    const full = await port.read(ref, { hash: true }); expect(full.sha256).toBe(sha(bytes)); expect(new Uint8Array(await full.blob.arrayBuffer())).toEqual(bytes);
-    const mid = await port.read(ref, { offset: 4100, length: 500 }); expect(new Uint8Array(await mid.blob.arrayBuffer())).toEqual(bytes.subarray(4100, 4600)); expect(mid.sha256).toBeNull();
-    expect(rt.reads.at(-1)).toEqual({ offset: 4096, length: 504 });
-    expect((await port.send({ blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-1001", size: 3 })).messageId).toBe(1);
+    expect(port.lease()).toEqual({ sessionId: "ds-1", transportId: "Bot20" });
+    const full = await port.read(partRef(), { hash: true });
+    expect(full.sha256).toBe(part.sha256); expect(sameBytes(new Uint8Array(await full.blob.arrayBuffer()), PART)).toBe(true);
+    expect(rt.inputs.at(-1)).toMatchObject({ chatId: "-1001", messageId: 5001, documentId: "88", cipherSize: part.cipherSize, offset: 0, length: PART.length, cipher: part.cipher });
+    const request = sendRequest();
+    expect((await port.send(request)).messageId).toBe(1);
+    expect(rt.inputs.at(-1)).toEqual({ chatId: "-1001", transportId: "Bot20", file: request.blob, filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", size: 19, cipher: request.cipher });
     // El chat de almacenamiento llega tal cual al Worker, que rechaza uno ajeno a su sesión sin tocar Telegram (webTransportWorker.test.ts).
-    expect(rt.chats).toEqual(["-1001", "-1001", "-1001"]);
-    await port.close(); expect(rt.log).toContain("shutdown"); expect(await port.ready()).toBe(false);
+    expect(rt.chats).toEqual(["-1001", "-1001"]);
+    await port.close(); expect(rt.log).toContain("shutdown"); expect(await port.ready()).toBe(false); expect(port.lease()).toBeNull();
+  });
+  it("read pide trozos BGE1 ENTEROS (del límite anterior al siguiente o al final de la parte) y recorta; el prefijo de 2 trozos es una sola llamada; hash solo de la parte completa", async () => {
+    const rt = fakeRuntime(); const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+    const cases: Array<[number, number, { offset: number; length: number }]> = [
+      [0, 2 * P, { offset: 0, length: 131_040 }], // prefijo de arranque: 2 trozos exactos
+      [70_000, 500, { offset: P, length: P }], // dentro de un trozo: el trozo entero
+      [131_000, 100, { offset: P, length: 2 * P }], // cruza un límite: los dos trozos
+      [3 * P + 40, 60, { offset: 3 * P, length: 100 }], // el último trozo es corto: hasta el final de la parte
+      [2 * P, 5_000_000, { offset: 2 * P, length: P + 100 }], // pedir de más se recorta al final de la parte
+    ];
+    for (const [offset, length, worker] of cases) {
+      const out = await port.read(partRef(), { offset, length, hash: true });
+      expect(rt.reads.at(-1)).toEqual(worker);
+      expect(new Uint8Array(await out.blob.arrayBuffer())).toEqual(PART.subarray(offset, offset + length));
+      expect(out.sha256).toBeNull(); expect(rt.inputs.at(-1)!.hash).toBeUndefined();
+    }
+    expect(rt.reads).toHaveLength(cases.length); // una llamada por rango
+    await port.close();
+  });
+  it("una parte de más de 256 trozos se lee en bloques de 256 trozos (16 MiB cifrados) con la misma sesión de hash; solo el último da el resumen", async () => {
+    const big = plainBytes(256 * P + 1000, 9); const sealed = await sealedPart(big, 3);
+    const rt = fakeRuntime({ catalogRead: async (i) => { rt.reads.push({ offset: i.offset, length: i.length }); rt.inputs.push(i as never); return { buffer: served(big, i), totalBytes: i.cipher.partPlainSize, ...(i.hash?.final ? { sha256: sealed.sha256 } : {}) }; } });
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+    const out = await port.read({ chatId: "-1001", messageId: 7, documentId: "9", size: sealed.cipherSize, cipher: sealed.cipher }, { hash: true });
+    expect(rt.reads).toEqual([{ offset: 0, length: 256 * P }, { offset: 256 * P, length: 1000 }]);
+    const hashes = rt.inputs.map((i) => i.hash as { session: string; final: boolean });
+    expect(hashes[0].session).toBe(hashes[1].session); expect(hashes.map((h) => h.final)).toEqual([false, true]);
+    expect(out.sha256).toBe(sealed.sha256); expect(sameBytes(new Uint8Array(await out.blob.arrayBuffer()), big)).toBe(true);
+    await port.close();
   });
   it("errores del Worker: con clasificación se propaga; sin ella (Worker perdido) es UNCERTAIN; lectura corta es error", async () => {
     const failure = { kind: "REJECTED", code: "FLOOD_WAIT_5", retryAfterMs: 5000 };
     let rt = fakeRuntime({ catalogSend: async () => { throw Object.assign(new Error("send: FLOOD_WAIT_5"), { failure }); } });
     let port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    const req = { blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-1001", size: 3 };
-    await expect(port.send(req)).rejects.toMatchObject({ failure });
+    await expect(port.send(sendRequest())).rejects.toMatchObject({ failure });
     rt = fakeRuntime({ catalogSend: async () => { throw new Error("Worker stopped"); } }); port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    await expect(port.send(req)).rejects.toMatchObject({ failure: { kind: "UNCERTAIN", code: "WORKER_LOST" } });
-    rt = fakeRuntime({ catalogRead: async () => ({ buffer: new ArrayBuffer(10), totalBytes: bytes.length }) }); port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    await expect(port.read({ chatId: "-1001", messageId: 1, size: bytes.length })).rejects.toBeInstanceOf(DirectUnavailableError);
+    await expect(port.send(sendRequest())).rejects.toMatchObject({ failure: { kind: "UNCERTAIN", code: "WORKER_LOST" } });
+    rt = fakeRuntime({ catalogRead: async () => ({ buffer: new ArrayBuffer(10), totalBytes: PART.length }) }); port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+    await expect(port.read(partRef())).rejects.toBeInstanceOf(DirectUnavailableError);
+  });
+  it("MEDIA_MISMATCH y DECRYPT_FAILED son permanentes: no se repiten", async () => {
+    for (const code of ["MEDIA_MISMATCH", "DECRYPT_FAILED"]) {
+      let calls = 0;
+      const rt = fakeRuntime({ catalogRead: async () => { calls++; throw Object.assign(new Error(code), { code }); } });
+      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+      const t0 = Date.now();
+      await expect(port.read(partRef())).rejects.toMatchObject({ code });
+      expect(calls).toBe(1); expect(Date.now() - t0).toBeLessThan(250);
+      await port.close();
+    }
   });
   it("sesión que falla: ready=false (el llamador usa el gateway) y no se reintenta hasta pasada la espera; deshabilitado → false sin abrir nada", async () => {
     let t = 1000; let binds = 0; const rt = fakeRuntime();
@@ -399,35 +456,37 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
   const soon = (seconds: number) => ({ ...(fakeSession as Record<string, unknown>), temp_auth: { ...(fakeSession as { temp_auth: Record<string, unknown> }).temp_auth, expires_at: Math.floor(Date.now() / 1000) + seconds } }) as never;
 
   it("latido: con un envío pequeño (no reanudable) en curso la renovación se aplaza; sin él y cerca de caducar, se renueva (las transferencias largas la soportan)", async () => {
-    let busy = true; let network = 0; let handshakes = 0;
-    vi.stubGlobal("fetch", (async () => { network++; throw new Error("offline"); }) as typeof fetch);
+    let busy = true; const bodies: unknown[] = []; let handshakes = 0;
+    vi.stubGlobal("localStorage", { getItem: () => "1", setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal("fetch", (async (_url: unknown, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); throw new Error("offline"); }) as typeof fetch);
     try {
-      // El handshake de la clave nueva es el primer paso de una renovación (aquí falla en el acto, sin cargar el transporte real).
+      // Ola 2: el primer paso de una renovación es comprobar el arriendo (`{sessionId}`; el servidor puede dar un relevo); después, el handshake
+      // de la clave nueva. Aquí la comprobación falla en el acto, sin cargar el transporte real.
       const api = createCatalogControlApi({ busy: () => busy, prepareTempAuth: async () => { handshakes++; throw new Error("offline"); } });
-      expect(await api.renew(soon(30))).toBeNull(); expect(handshakes + network).toBe(0); // aplazada: ni un intento
+      expect(await api.renew(soon(30))).toBeNull(); expect(handshakes + bodies.length).toBe(0); // aplazada: ni un intento
       expect(await api.renew(soon(500))).toBeNull(); // lejos de caducar: nada que renovar
       busy = false;
-      await expect(api.renew(soon(30))).rejects.toThrow("offline"); expect(handshakes).toBe(1); // sin transferencias: intenta renovar (aquí falla)
+      await expect(api.renew(soon(30))).rejects.toThrow("offline"); // sin transferencias: intenta renovar (aquí falla)
+      expect(bodies).toHaveLength(1); expect(bodies[0]).toMatchObject({ sessionId: "ds-1" }); expect(handshakes).toBe(0);
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("E78 lectura reanudable: un trozo que falla (corte o sustitución del cliente por renovación de clave) se repite y la lectura continúa donde iba", async () => {
+  it("E78 lectura reanudable: un bloque que falla (corte o sustitución del cliente por renovación de clave) se repite y la lectura continúa donde iba", async () => {
     let calls = 0; const offsets: number[] = [];
-    const rt = fakeRuntime({ catalogRead: async (i) => { calls++; offsets.push(i.offset); if (calls === 1) throw new Error("Client is closed"); const end = Math.min(bytes.length, i.offset + i.length); return { buffer: bytes.slice(i.offset, end).buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: sha(bytes.subarray(0, end)) } : {}) }; } });
+    const rt = fakeRuntime({ catalogRead: async (i) => { calls++; offsets.push(i.offset); if (calls === 1) throw new Error("Client is closed"); return { buffer: served(PART, i), totalBytes: PART.length, ...(i.hash?.final ? { sha256: part.sha256 } : {}) }; } });
     const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    const out = await port.read({ chatId: "-1001", messageId: 5001, size: bytes.length }, { hash: true });
-    expect(new Uint8Array(await out.blob.arrayBuffer())).toEqual(bytes); expect(out.sha256).toBe(sha(bytes)); expect(offsets).toEqual([0, 0]); // mismo trozo repetido, nada perdido
+    const out = await port.read(partRef(), { hash: true });
+    expect(sameBytes(new Uint8Array(await out.blob.arrayBuffer()), PART)).toBe(true); expect(out.sha256).toBe(part.sha256); expect(offsets).toEqual([0, 0]); // mismo bloque repetido, nada perdido
     // fallo que no se recupera: tras los intentos acotados se informa el error (nunca un resultado parcial)
     const dead = fakeRuntime({ catalogRead: async () => { throw new Error("network down"); } });
     const port2 = createCatalogDirectPort({ enabled: () => true, runtime: () => dead, api: fakeApi() });
-    await expect(port2.read({ chatId: "-1001", messageId: 5001, size: bytes.length })).rejects.toThrow("network down");
+    await expect(port2.read(partRef())).rejects.toThrow("network down");
     await port.close(); await port2.close();
   });
 });
 
 describe("Direct B y la caché atrás/adelante", () => {
   const leave = (target: EventTarget, persisted: boolean) => target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
-  const request = { blob: new Blob(["abc"]), filename: "a", mime: "x", caption: "catalog:v1 op=a part=b", randomId: "1", chatId: "-1001", size: 3 };
 
   it("al guardarse la página corta el Worker sin avisar al servidor; al volver abre una sesión nueva", async () => {
     const target = new EventTarget(); vi.stubGlobal("window", target);
@@ -450,7 +509,7 @@ describe("Direct B y la caché atrás/adelante", () => {
       let started!: () => void; const sending = new Promise<void>((resolve) => { started = resolve; });
       const rt = Object.assign(fakeRuntime({ catalogSend: async (i) => { started(); await sent; return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; } }), { abortImmediately: () => { aborted++; } });
       const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-      const upload = port.send(request); await sending;
+      const upload = port.send(sendRequest()); await sending;
       leave(target, true); expect(aborted).toBe(0);
       finish(); expect((await upload).messageId).toBe(1);
       leave(target, true); expect(aborted).toBe(1);
@@ -460,40 +519,38 @@ describe("Direct B y la caché atrás/adelante", () => {
 
 // ---------- Recuperación acotada, prioridad y hash en el Worker ----------
 describe("Direct B: recuperación acotada, prioridad del audio y hash en el Worker", () => {
-  const ref = { chatId: "-1001", messageId: 5001, size: bytes.length };
-
   it("lectura: pide como audio solo si se indica; usa el hash del Worker y los bytes sin pasar por Blob; cada intento es una petición nueva; un error permanente no se repite", async () => {
     const inputs: Array<Record<string, unknown>> = []; const ids: string[] = []; let fail = 1;
     const workerDigest = "f".repeat(64);
     const rt = fakeRuntime({ catalogRead: async (i, requestId) => {
       inputs.push(i as never); ids.push(String(requestId));
       if (fail-- > 0) throw new Error("Client is closed");
-      return { buffer: bytes.slice(i.offset, i.offset + i.length).buffer as ArrayBuffer, totalBytes: bytes.length, ...(i.hash?.final ? { sha256: workerDigest } : {}) };
+      return { buffer: served(PART, i), totalBytes: PART.length, ...(i.hash?.final ? { sha256: workerDigest } : {}) };
     } });
     const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    const out = await port.read(ref, { hash: true, priority: "audio" });
+    const out = await port.read(partRef(), { hash: true, priority: "audio" });
     expect(out.sha256).toBe(workerDigest); // el resumen viene del Worker; la página no recorre los bytes
-    expect(out.bytes).toEqual(bytes);
+    expect(sameBytes(out.bytes!, PART)).toBe(true);
     expect(inputs.map((i) => i.priority)).toEqual(["audio", "audio"]);
     expect(inputs[1].hash).toEqual(inputs[0].hash); // el reintento continúa la misma sesión de hash
     expect(new Set(ids).size).toBe(2);
-    const background = await port.read(ref, { offset: 4096, length: 100 });
+    const background = await port.read(partRef(), { offset: 4096, length: 100 });
     expect(inputs.at(-1)!.priority).toBeUndefined(); expect(inputs.at(-1)!.hash).toBeUndefined(); expect(background.sha256).toBeNull();
 
     let calls = 0;
     const gone = fakeRuntime({ catalogRead: async () => { calls++; throw Object.assign(new Error("gone"), { code: "ROUTE_MISSING" }); } });
     const port2 = createCatalogDirectPort({ enabled: () => true, runtime: () => gone, api: fakeApi() });
     const t0 = Date.now();
-    await expect(port2.read(ref)).rejects.toThrow("gone");
+    await expect(port2.read(partRef())).rejects.toThrow("gone");
     expect(calls).toBe(1); expect(Date.now() - t0).toBeLessThan(250);
     await port.close(); await port2.close();
   });
 
   it("si el Worker no da resumen (se reinició o el rango no encaja), no hay hash: el llamador lo calcula sobre los bytes", async () => {
-    const rt = fakeRuntime({ catalogRead: async (i) => ({ buffer: bytes.slice(i.offset, i.offset + i.length).buffer as ArrayBuffer, totalBytes: bytes.length }) });
+    const rt = fakeRuntime({ catalogRead: async (i) => ({ buffer: served(PART, i), totalBytes: PART.length }) });
     const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
-    const out = await port.read(ref, { hash: true });
-    expect(out.sha256).toBeNull(); expect(out.bytes).toEqual(bytes);
+    const out = await port.read(partRef(), { hash: true });
+    expect(out.sha256).toBeNull(); expect(sameBytes(out.bytes!, PART)).toBe(true);
     await port.close();
   });
 

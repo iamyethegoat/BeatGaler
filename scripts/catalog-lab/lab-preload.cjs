@@ -4,11 +4,15 @@
 //  - el NAVEGADOR del LAB habla con el fake por un doble HTTP propio de este proceso de pruebas (/lab-telegram/read|send, puerto Cloud+5), que
 //    sustituye a MTProto solo en `vite dev` (VITE_CATALOG_LAB_DIRECT); mismo contrato que Direct B: ticket → envío → recibo;
 //  - la siembra usa ese mismo flujo (operación → ticket → envío al fake → recibo → verify → commit) en UNA sola ejecución del Cloud.
+//  - Ola 2 (BGE1): el fake guarda bytes CIFRADOS. La siembra cifra cada parte con una clave propia (W1, catalogFileCipher.ts) y la declara con
+//    la operación según el contrato de S3 (parts con plainSize y tamaño/sha cifrados; keys por slot). El navegador del LAB descifra en la página.
+//    PENDIENTE de comprobar contra S2/S3/S8 (claves en la operación, sesión en el ticket y cajones del LAB).
 // Solo laboratorio: se niega fuera de NODE_ENV=development + BEATGALER_DEPLOYMENT_ENV=test y de la base del LAB.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const http = require('node:http');
+const { pathToFileURL } = require('node:url');
 const L = require('./lab-env.cjs');
 const R = path.join(L.ROOT, 'cloud-server') + '/';
 const cfg = JSON.parse(fs.readFileSync(L.CFG_FILE, 'utf8'));
@@ -79,6 +83,16 @@ const RUN = crypto.randomBytes(3).toString('hex');
 const PNG_1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
+// BGE1 (W1): la misma fuente que usa el navegador. Cada parte, una clave nueva (nunca se reutiliza con otro contenido).
+let cipherModule = null;
+const bge1 = async () => (cipherModule ??= await import(pathToFileURL(path.join(L.ROOT, 'src', 'features', 'library', 'catalog', 'catalogFileCipher.ts')).href));
+async function sealPart(slotKey, plain) {
+  const c = await bge1();
+  const { keyId, raw } = c.generateFileKey();
+  const sealed = Buffer.from(await c.encryptPart(await c.importFileKey(raw), keyId, 0, new Uint8Array(plain), plain.length, 0));
+  return { sealed, key: { slotKey, keyId, key: Buffer.from(raw).toString('base64url'), plainSha256: sha(plain) } };
+}
+
 // Audio de siembra: MP3 reales de tmp/gallery-test si existen; si no, MP3 sintético (frames MPEG1 L3 128 kbps/44.1 kHz silenciosos).
 function silentMp3(seconds) {
   const frame = Buffer.alloc(417); frame[0] = 0xff; frame[1] = 0xfb; frame[2] = 0x90; frame[3] = 0x00;
@@ -108,12 +122,18 @@ async function startWorkerAndSeed(pool, direct) {
   const t0 = Date.now();
   for (let i = have; i < N; i++) {
     const bytes = i < 6 ? audio.big : audio.small; // 6 beats con audio largo para reproducción; el resto cortos (virtualización)
-    const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: bytes.length, sha256: sha(bytes), filename: `beat-${i}.mp3`, mime: 'audio/mpeg' }];
-    if (i % 3 === 0) parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, size: PNG_1x1.length, sha256: sha(PNG_1x1), filename: 'cover.png', mime: 'image/png' });
+    const master = await sealPart('MASTER', bytes);
+    const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, plainSize: bytes.length, size: master.sealed.length, sha256: sha(master.sealed), filename: `beat-${i}.mp3`, mime: 'audio/mpeg', payload: master.sealed }];
+    const fileKeys = [master.key];
+    if (i % 3 === 0) {
+      const cover = await sealPart('ARTWORK', PNG_1x1);
+      parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, plainSize: PNG_1x1.length, size: cover.sealed.length, sha256: sha(cover.sealed), filename: 'cover.png', mime: 'image/png', payload: cover.sealed });
+      fileKeys.push(cover.key);
+    }
     const metadata = { name: `V09 Beat ${String(i).padStart(3, '0')}`, bpm: String(80 + (i * 7) % 90), key: keys[i % keys.length], tags: [tagsPool[i % tagsPool.length], ...(i % 5 === 0 ? [tagsPool[(i + 3) % tagsPool.length]] : [])], rating: i % 6, color: '#3a3a3a', color2: '#777777' };
-    const op = await ops.createOperation({ ...hdr, idempotencyKey: `lab-seed-${RUN}-${i}`, intent: { kind: 'IMPORT', parts, metadata } });
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: `lab-seed-${RUN}-${i}`, intent: { kind: 'IMPORT', parts: parts.map(({ payload, ...spec }) => spec), keys: fileKeys, metadata } });
     for (const p of parts) {
-      const payload = p.role === 'ARTWORK' ? PNG_1x1 : bytes;
+      const { payload } = p;
       const t = await direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: p.partKey });
       const sent = await browser.sendPart({ operationId: op.operationId, partKey: p.partKey, randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: payload.length, buffer: payload }, mimeType: t.mime, fileName: t.filename });
       const up = await direct.submitReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
