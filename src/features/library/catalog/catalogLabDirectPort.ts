@@ -38,12 +38,13 @@ export function createLabDirectPort(base: string): DirectPort {
   let opening: Promise<boolean> | null = null;
   let closed = false;
   const nowS = () => Math.floor(Date.now() / 1000);
-  // Reserva (si no hay arriendo vivo) y vincula; vincular de nuevo el mismo arriendo solo alarga su vida.
+  // Reserva (si no hay arriendo vivo) y vincula; vincular de nuevo el mismo arriendo (rebind) solo alarga su vida.
   async function open(): Promise<boolean> {
-    const sessionId = current && current.expiresAt > nowS() + 30 ? current.sessionId : String((await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id ?? "");
+    const rebind = Boolean(current && current.expiresAt > nowS() + 30);
+    const sessionId = rebind ? current!.sessionId : String((await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id ?? "");
     if (!sessionId) return false;
     const expiresAt = nowS() + LAB_LEASE_S;
-    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt } });
+    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt }, ...(rebind ? { rebind: true } : {}) });
     if (closed || bound.session_id !== sessionId) return false;
     current = { sessionId, transportId: String(bound.transport_id ?? ""), expiresAt };
     return true;
@@ -61,6 +62,10 @@ export function createLabDirectPort(base: string): DirectPort {
       if (last) await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId: last.sessionId }).catch(() => {});
     },
     lease: () => (current && current.expiresAt > nowS() ? { sessionId: current.sessionId, transportId: current.transportId } : null),
+    async reopen(sessionId: string) {
+      if (current?.sessionId === sessionId) current = null;
+      return port.ready();
+    },
     async read(ref: DirectReadRef, o: DirectReadOptions = {}) {
       const { key, keyId, partIndex, partPlainSize } = ref.cipher;
       const offset = Math.max(0, o.offset ?? 0); const length = Math.min(o.length ?? partPlainSize - offset, partPlainSize - offset);

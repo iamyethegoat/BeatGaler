@@ -104,6 +104,7 @@ function fakePort(over: Partial<DirectPort> & { sent?: DirectSendRequest[] } = {
     send: over.send ?? (async (i) => { sent.push(i); return { messageId: 5001, documentId: "88", size: i.size, senderId: "20", chatId: i.chatId }; }),
     read: over.read ?? (async () => { throw new DirectUnavailableError("SESSION"); }),
     lease: over.lease ?? (() => ({ sessionId: "ds-1", transportId: "Bot20" })),
+    ...(over.reopen ? { reopen: over.reopen } : {}),
     close: async () => {},
   };
 }
@@ -221,6 +222,26 @@ describe("catalogTransfer Direct B: arriendo y bytes cifrados (Ola 2)", () => {
     const none = server(() => ({ status: 500, body: {} }));
     await expect(mk(none.fetchImpl, fakePort({ lease: () => null })).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
     expect(none.calls).toHaveLength(0);
+  });
+
+  it("arriendo que ya no vale (soltado por otra pestaña o caducado): se reabre la sesión UNA vez, sin esperar, y se repite con el arriendo nuevo", async () => {
+    let tickets = 0;
+    const s = server((c) => (c.url.endsWith("/send-ticket") ? (++tickets === 1 ? { status: 409, body: { code: "SESSION_LEASE_INVALID", error: "lease" } } : { status: 201, body: TICKET(1) }) : { status: 200, body: OP() }));
+    let lease = { sessionId: "ds-1", transportId: "Bot20" };
+    const reopened: string[] = [];
+    const port = fakePort({ lease: () => lease, reopen: async (sessionId) => { reopened.push(sessionId); lease = { sessionId: "ds-2", transportId: "Bot21" }; return true; } });
+    waits.length = 0;
+    expect((await mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).state).toBe("RECEIPT");
+    expect(reopened).toEqual(["ds-1"]);
+    expect(s.calls.filter((c) => c.url.endsWith("/send-ticket")).map((c) => c.body)).toEqual([{ sessionId: "ds-1" }, { sessionId: "ds-2" }]);
+    expect(waits).toEqual([]);
+    // si la sesión nueva tampoco vale, no se reabre otra vez: se reintenta con espera y al final se informa
+    const always = server((c) => (c.url.endsWith("/send-ticket") ? { status: 409, body: { code: "SESSION_LEASE_INVALID", error: "lease" } } : { status: 200, body: OP() }));
+    const again: string[] = [];
+    const stuck = fakePort({ reopen: async (sessionId) => { again.push(sessionId); return true; } });
+    await expect(mk(always.fetchImpl, stuck).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ code: "SESSION_LEASE_INVALID" });
+    expect(again).toEqual(["ds-1"]);
+    expect(stuck.sent).toHaveLength(0);
   });
 
   it("PART_BYTES_MISMATCH del Worker (lo cifrado no es lo declarado): se informa sin efecto, no se envía y no se reintenta", async () => {
@@ -639,6 +660,26 @@ describe("Direct B: recuperación acotada, prioridad del audio y hash en el Work
     const t1 = Date.now();
     expect(await port.ready(undefined, { maxWaitMs: 2000 })).toBe(true);
     expect(Date.now() - t1).toBeGreaterThanOrEqual(100); expect(Date.now() - t1).toBeLessThan(1500); expect(binds).toBe(2);
+    await port.close();
+  });
+
+  it("reopen: la sesión de un arriendo que ya no vale se deja sin avisar al servidor y se abre otra; otro arriendo o un envío en curso no la tocan", async () => {
+    let n = 0; const stops: string[] = []; let release!: () => void; let entered = false;
+    const gate = new Promise<void>((r) => { release = r; });
+    const rt = fakeRuntime({ catalogSend: async (i) => { entered = true; await gate; return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; } });
+    const sessions = ["ds-1", "ds-2", "ds-3"].map((id) => ({ ...(fakeSession as Record<string, unknown>), session_id: id }) as never);
+    const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => sessions[n++], stop: async (id: string) => { stops.push(id); } }), readyTimeoutMs: 2000 });
+    expect(await port.ready()).toBe(true);
+    expect(await port.reopen!("ds-other")).toBe(true);
+    expect(port.lease()?.sessionId).toBe("ds-1");
+    expect(await port.reopen!("ds-1")).toBe(true);
+    expect([port.lease()?.sessionId, n, stops]).toEqual(["ds-2", 2, []]);
+    const sending = port.send(sendRequest());
+    await vi.waitFor(() => expect(entered).toBe(true));
+    expect(await port.reopen!("ds-2")).toBe(true);
+    expect([port.lease()?.sessionId, n]).toEqual(["ds-2", 2]);
+    release();
+    expect((await sending).messageId).toBe(1);
     await port.close();
   });
 

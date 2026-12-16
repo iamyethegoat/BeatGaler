@@ -300,6 +300,19 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     return session ? { sessionId: session.session_id, transportId: session.transport_id } : null;
   }
 
+  /**
+   * El servidor ya no reconoce el arriendo `sessionId`: si sigue siendo el de la sesión abierta y no hay ningún envío en curso (uno en vuelo
+   * terminaría como incierto), se deja esa sesión sin avisar (no hay arriendo que soltar) y se abre otra por la vía con plazo.
+   */
+  async function reopen(sessionId: string, signal?: AbortSignal): Promise<boolean> {
+    const c = controller;
+    if (c && c.currentSession?.session_id === sessionId && sends === 0) {
+      controller = null; runtime = null; opening = null;
+      c.abandon();
+    }
+    return ready(signal, { maxWaitMs: readyTimeoutMs });
+  }
+
   async function close(): Promise<void> {
     closed = true;
     if (typeof window !== "undefined") window.removeEventListener("pagehide", suspend);
@@ -309,7 +322,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     await r?.shutdown().catch(() => {});
   }
 
-  return Object.freeze({ ready, send, read, lease, close });
+  return Object.freeze({ ready, send, read, lease, reopen, close });
 }
 
 export * from "./catalogDirectTypes";

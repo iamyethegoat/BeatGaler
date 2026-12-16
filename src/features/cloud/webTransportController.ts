@@ -1,4 +1,4 @@
-import type { WebTransportSession, WebTransportSessionPublic } from "./webTransportSession";
+import { isSessionLeaseInvalid, type WebTransportSession, type WebTransportSessionPublic } from "./webTransportSession";
 import { playTrace, observePlayStep } from "../playback/playTrace";
 
 export interface WebTransportRuntime {
@@ -96,7 +96,19 @@ export class WebTransportController {
       bootstrap = await this.api.reserve();
       ensureOpening();
 
-      const session = await observePlayStep("DIRECT_PREPARE", () => this.api.bind(bootstrap!));
+      let session: WebTransportSession;
+      try {
+        session = await observePlayStep("DIRECT_PREPARE", () => this.api.bind(bootstrap!));
+      } catch (error) {
+        // Otra pestaña de esta sesión web vinculó antes la misma reserva (o caducó): se pide otra reserva, una vez, y se vincula esa. La
+        // primera ya no es de esta pestaña: nunca se suelta desde aquí.
+        if (!isSessionLeaseInvalid(error)) throw error;
+        bootstrap = null;
+        ensureOpening();
+        bootstrap = await this.api.reserve();
+        ensureOpening();
+        session = await observePlayStep("DIRECT_PREPARE", () => this.api.bind(bootstrap!));
+      }
       ensureOpening();
       playTrace("CONTROLLER_SESSION_PREPARE_DONE", { elapsed_ms: Date.now() - started });
 
@@ -197,7 +209,9 @@ export class WebTransportController {
       const renewed = await this.api.renew(session);
       if (renewed) await this.applyRenewal(session, renewed);
       this.scheduleRenewalCheck(this.currentSession?.heartbeat_interval_ms || session.heartbeat_interval_ms);
-    } catch {
+    } catch (error) {
+      // El arriendo ya no vale (soltado o caducado): repetir la renovación no lo arregla. Se cierra la sesión y la siguiente operación abre otra.
+      if (isSessionLeaseInvalid(error)) { await this.failClosed(session); return; }
       this.scheduleRenewalCheck(Math.min(5000, session.heartbeat_interval_ms));
     }
   }

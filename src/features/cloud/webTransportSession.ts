@@ -65,6 +65,11 @@ export interface WebTransportSession extends WebTransportSessionPublic {
 const TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS = 2;
 const WEB_TRANSPORT_CONTROL_REQUEST_TIMEOUT_MS = 70_000;
 
+/** El servidor ya no reconoce el arriendo (soltado, caducado, ajeno o vinculado por otra pestaña): se arregla con otro, no repitiendo. */
+export function isSessionLeaseInvalid(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "SESSION_LEASE_INVALID";
+}
+
 export function isTransientWebTempAuthError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /invalid nonce hash from server/i.test(message);
@@ -90,7 +95,7 @@ async function transportRequest<T>(path: string, body: Record<string, unknown>):
       signal: controller.signal,
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload?.error || `Galer Cloud HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(payload?.error || `Galer Cloud HTTP ${response.status}`), { status: response.status, code: typeof payload?.code === "string" ? payload.code : null });
     return payload as T;
   } catch (error) {
     if ((error as { name?: string } | null)?.name === "AbortError") {
@@ -153,6 +158,8 @@ export interface TemporarySessionOptions {
 /**
  * Vincula a `lease` una clave temporal nueva generada en el navegador (apertura o renovación) y reintenta los fallos transitorios del handshake.
  * La respuesta tiene que ser el mismo arriendo: un cambio de arriendo solo llega por la comprobación de la renovación (`handover`).
+ * `rebind`: el primer vínculo de una apertura va sin él (el servidor lo rechaza con SESSION_LEASE_INVALID si otra pestaña ya vinculó esa
+ * reserva); la renovación, o repetir el vínculo que el servidor ya aceptó, lo lleva.
  */
 async function bindTemporarySession(
   lease: Pick<WebTransportSessionPublic, "session_id" | "generation" | "transport_id" | "temp_auth" | "handover">,
@@ -160,6 +167,7 @@ async function bindTemporarySession(
   renewal: boolean,
 ): Promise<WebTransportSession> {
   let lastError: unknown = null;
+  let serverBound = renewal;
   for (let attempt = 1; attempt <= TEMP_AUTH_TRANSIENT_MAX_ATTEMPTS; attempt += 1) {
     let prepared: PreparedWebTempAuth | null = null;
     try {
@@ -168,7 +176,9 @@ async function bindTemporarySession(
         sessionId: lease.session_id,
         browserClientId: getWebClientId(),
         tempAuthMetadata: prepared.metadata,
+        ...(serverBound ? { rebind: true } : {}),
       }));
+      serverBound = true;
       if (
         response.session_id !== lease.session_id ||
         response.generation !== lease.generation ||

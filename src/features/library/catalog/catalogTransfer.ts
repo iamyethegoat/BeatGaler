@@ -173,14 +173,21 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     const base = operationPath(operationId, `/parts/${encodeURIComponent(partKey)}`);
     const uncertain = async (attempt: number): Promise<UploadPartResult> => ({ state: "UNCERTAIN", attempt, operation: await getOperation(operationId, signal).catch(() => null) });
     let lastError: CatalogApiError | null = null;
+    let reopened = false;
     for (let attempt = 1; attempt <= maxSendAttempts; attempt++) {
       const lease = direct.lease();
       if (!lease) throw new CatalogApiError(503, "DIRECT_UNAVAILABLE", DIRECT_UNAVAILABLE_MESSAGE, { reason: "SESSION_NOT_READY", partKey });
       let ticket: SendTicket;
       try { ticket = (await request<SendTicket>("POST", `${base}/send-ticket`, { body: { sessionId: lease.sessionId }, signal })).body; } catch (error) {
         if (error instanceof CatalogApiError && error.code === "PART_UNCERTAIN") return uncertain(attempt);
-        // El arriendo cambió entre la lectura y el ticket (renovación con relevo): sin ticket no hubo efecto; se repite con el vigente.
-        if (error instanceof CatalogApiError && error.code === "SESSION_LEASE_INVALID" && attempt < maxSendAttempts) { lastError = error; await sleep(1_000); continue; }
+        // Sin ticket no hubo efecto. Si el arriendo sigue siendo el de la sesión abierta, ya no vale (soltado o caducado): se reabre la sesión
+        // una vez y se repite con el arriendo nuevo. Si cambió entre la lectura y el ticket (renovación con relevo), se repite con el vigente.
+        if (error instanceof CatalogApiError && error.code === "SESSION_LEASE_INVALID" && attempt < maxSendAttempts) {
+          lastError = error;
+          if (!reopened && direct.reopen && direct.lease()?.sessionId === lease.sessionId) { reopened = true; await direct.reopen(lease.sessionId, signal).catch(() => false); }
+          else await sleep(1_000);
+          continue;
+        }
         throw error;
       }
       const report = async (outcome: DirectFailure["kind"], code: string, retryMs: number): Promise<boolean> => {

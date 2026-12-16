@@ -94,6 +94,11 @@ export interface DirectPort {
   read(ref: DirectReadRef, options?: DirectReadOptions): Promise<DirectReadResult>;
   /** Arriendo de la sesión abierta, o null sin sesión. */
   lease(): DirectLease | null;
+  /**
+   * El servidor ya no reconoce el arriendo `sessionId` (SESSION_LEASE_INVALID: soltado, caducado o de otra pestaña): si sigue siendo el de
+   * la sesión abierta, se deja y se abre otra sesión (arriendo nuevo). true si hay sesión lista. Solo los puertos con sesión propia lo tienen.
+   */
+  reopen?(sessionId: string, signal?: AbortSignal): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -142,6 +147,7 @@ export function createLazyDirectPort({ enabled, load }: { enabled: () => boolean
     async send(input: DirectSendRequest, options?: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void }) { return (await port()).send(input, options); },
     async read(ref: DirectReadRef, options?: DirectReadOptions) { return (await port()).read(ref, options); },
     lease: () => loaded?.lease() ?? null,
+    async reopen(sessionId: string, signal?: AbortSignal) { return (await loaded?.reopen?.(sessionId, signal)) ?? false; },
     async close() { const p = real; real = null; loaded = null; if (p) await (await p.catch(() => null))?.close().catch(() => {}); },
   });
 }

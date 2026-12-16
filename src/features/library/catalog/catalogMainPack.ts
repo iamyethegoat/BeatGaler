@@ -171,14 +171,19 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
       if (aborted(signal)) return finish("aborted");
       // 5) ticket: el servidor guarda la clave envuelta y la identidad del envío ANTES del efecto (cajón y bot del arriendo de esta sesión) y
       //    rechaza una base obsoleta u otra construcción en curso.
-      const lease = direct.lease();
-      if (!lease) return finish("skipped", "NO_SESSION");
-      try {
-        ticket = await api.begin({ packId: id, baseVersion: m.main?.version ?? "0", sessionId: lease.sessionId, plainSize: doc.size, sizeBytes: cipherSize, sha256: cipherSha256, keyId: fresh.keyId, key: fileKeyToText(fresh.raw), entries: doc.entries }, signal);
-      } catch (error) {
-        if (aborted(signal)) return finish("aborted");
-        if (error instanceof CatalogApiError && error.status === 409) return finish("conflict", error.code);
-        return finish("failed", error instanceof CatalogApiError ? error.code : "BEGIN_FAILED");
+      //    Un arriendo que ya no vale (SESSION_LEASE_INVALID: sin ticket no hubo efecto) reabre la sesión una vez y se repite.
+      for (let reopened = false; ;) {
+        const lease = direct.lease();
+        if (!lease) return finish("skipped", "NO_SESSION");
+        try {
+          ticket = await api.begin({ packId: id, baseVersion: m.main?.version ?? "0", sessionId: lease.sessionId, plainSize: doc.size, sizeBytes: cipherSize, sha256: cipherSha256, keyId: fresh.keyId, key: fileKeyToText(fresh.raw), entries: doc.entries }, signal);
+          break;
+        } catch (error) {
+          if (aborted(signal)) return finish("aborted");
+          if (!reopened && direct.reopen && error instanceof CatalogApiError && error.code === "SESSION_LEASE_INVALID") { reopened = true; await direct.reopen(lease.sessionId, signal).catch(() => false); continue; }
+          if (error instanceof CatalogApiError && error.status === 409) return finish("conflict", error.code);
+          return finish("failed", error instanceof CatalogApiError ? error.code : "BEGIN_FAILED");
+        }
       }
     } finally { fresh.raw.fill(0); } // la clave cruda viaja una sola vez; aquí solo queda la CryptoKey no exportable
     staged = ticket.packId;

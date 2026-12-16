@@ -131,6 +131,54 @@ describe("Galer Cloud Web transport lifecycle", () => {
     expect(controller.currentSession).toBeNull();
   });
 
+  it("another tab bound the same reservation first (SESSION_LEASE_INVALID): reserves once more and binds its own lease", async () => {
+    const { controller, runtime, api } = harness();
+    const taken = Object.assign(new Error("lease"), { code: "SESSION_LEASE_INVALID" });
+    vi.mocked(api.reserve).mockResolvedValueOnce(bootstrap()).mockResolvedValueOnce({ ...bootstrap(), session_id: "own-session" });
+    vi.mocked(api.bind).mockRejectedValueOnce(taken).mockImplementationOnce(async (b) => ({ ...session(), session_id: b.session_id }));
+    const opened = await controller.connect();
+    expect(opened.session_id).toBe("own-session");
+    expect(api.reserve).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.bind).mock.calls.map(([b]) => b.session_id)).toEqual(["web-session", "own-session"]);
+    expect(api.stop).not.toHaveBeenCalled();
+    expect(runtime.initialize).toHaveBeenCalledOnce();
+    await controller.disconnect();
+
+    // only once: a second conflict fails the opening (the port retries later) and releases only its own second reservation
+    const twice = harness();
+    vi.mocked(twice.api.reserve).mockResolvedValueOnce(bootstrap()).mockResolvedValueOnce({ ...bootstrap(), session_id: "own-session" });
+    vi.mocked(twice.api.bind).mockRejectedValue(taken);
+    await expect(twice.controller.connect()).rejects.toBe(taken);
+    expect(twice.api.reserve).toHaveBeenCalledTimes(2);
+    expect(twice.runtime.initialize).not.toHaveBeenCalled();
+    expect(twice.api.stop).toHaveBeenCalledExactlyOnceWith("own-session");
+
+    // the other tab's lease is never released, also when the second reservation fails
+    const capped = harness();
+    vi.mocked(capped.api.bind).mockRejectedValueOnce(taken);
+    vi.mocked(capped.api.reserve).mockResolvedValueOnce(bootstrap()).mockRejectedValueOnce(Object.assign(new Error("cap"), { code: "SESSION_LEASE_LIMIT" }));
+    await expect(capped.controller.connect()).rejects.toMatchObject({ code: "SESSION_LEASE_LIMIT" });
+    expect(capped.api.stop).not.toHaveBeenCalled();
+  });
+
+  it("a renewal check whose lease is no longer valid closes the session instead of retrying it forever; the next connect opens another", async () => {
+    vi.useFakeTimers();
+    try {
+      const { controller, runtime, api } = harness();
+      vi.mocked(api.renew).mockRejectedValueOnce(Object.assign(new Error("lease"), { code: "SESSION_LEASE_INVALID" }));
+      await controller.connect();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.renew).toHaveBeenCalledOnce();
+      expect(controller.currentSession).toBeNull();
+      expect(runtime.shutdown).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(api.renew).toHaveBeenCalledOnce();
+      await controller.connect();
+      expect(api.reserve).toHaveBeenCalledTimes(2);
+      await controller.disconnect();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("never starts the Worker when temp auth binding fails and stops the reservation", async () => {
     const { controller, runtime, api } = harness();
     vi.mocked(api.bind).mockRejectedValueOnce(new Error("temp auth failed"));
