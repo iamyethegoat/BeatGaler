@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const drawersMod = require('../../catalog/drawers.js');
 
-const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat, LEASE_LOCK_KEY, RESERVE_TTL_MS } = drawersMod;
+const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat, LEASE_LOCK_KEY, RESERVE_TTL_MS, USER_LEASES_MAX } = drawersMod;
 const HASH = 'b'.repeat(64);
 const SID = 'ds-00000000-0000-4000-8000-000000000001';
 const never = () => { throw new Error('no debe tocar SQL'); };
@@ -77,8 +77,8 @@ test('reserveLease: bloqueo de arriendos, motivos de 503 y fila RESERVED de 2 mi
   const at = new Date('2026-12-16T10:00:00Z');
   const pick = (over) => ({ families: 1, open_drawers: 2, eligible: 3, id: 'Bot21', family_id: 'A', ...over });
   const lease = (_sql, p) => [{ session_id: p[0], user_id: p[1], bot_id: p[3], family_id: p[4], status: 'RESERVED', replaces: p[5], created_at: p[6], bound_at: null, expires_at: p[7], renewals: 0 }];
-  const run = async (pickRow, opts = {}) => {
-    const f = fakePool([['WITH cand AS', [pickRow]], ['INSERT INTO direct_session_leases', lease]]);
+  const run = async (pickRow, opts = {}, mine = { session_id: null, user_live: 0 }) => {
+    const f = fakePool([['WITH cand AS', [pickRow]], ['INSERT INTO direct_session_leases', lease], ['AS user_live', [mine]]]);
     const d = createDrawers({ pool: f.pool, now: () => at, randomUUID: () => '00000000-0000-4000-8000-0000000000AA', ...opts });
     return { f, out: d.reserveLease({ userId: 'u1', webSessionHash: HASH, preferBotId: 'Bot22', warmBotIds: ['Bot20'] }) };
   };
@@ -89,7 +89,8 @@ test('reserveLease: bloqueo de arriendos, motivos de 503 y fila RESERVED de 2 mi
   const sqls = ok.f.trace.map(([s]) => s);
   assert.deepEqual(sqls.slice(0, 3), ['BEGIN', 'SET LOCAL statement_timeout = 1000', 'SELECT pg_advisory_xact_lock($1)']);
   assert.deepEqual(ok.f.trace[2][1], [LEASE_LOCK_KEY]);
-  assert.deepEqual(ok.f.trace[3][1], [at, null, 'Bot22', ['Bot20']], 'preferido y precalentados van al orden; sin tope');
+  assert.deepEqual(ok.f.trace[3][1], ['u1', HASH, at, 'Bot22'], 'primero, el arriendo vivo de este par con el bot preferido');
+  assert.deepEqual(ok.f.trace[4][1], [at, null, 'Bot22', ['Bot20']], 'preferido y precalentados van al orden; sin tope');
   assert.deepEqual(sqls.slice(-2), ['COMMIT', 'release']);
   for (const [over, c, reason] of [[{ families: 0 }, 'DRAWERS_NOT_READY', 'NO_FAMILY'], [{ open_drawers: 0 }, 'DRAWERS_NOT_READY', 'NO_OPEN_DRAWER'],
     [{ eligible: 0, id: null }, 'DRAWERS_NOT_READY', 'NO_ELIGIBLE_BOT'], [{ id: null }, 'TRANSFER_BUSY', 'BOT_CAP']]) {
@@ -99,6 +100,17 @@ test('reserveLease: bloqueo de arriendos, motivos de 503 y fila RESERVED de 2 mi
     assert.deepEqual(r.f.trace.slice(-2).map(([s]) => s), ['ROLLBACK', 'release']);
     assert.ok(!r.f.trace.some(([s]) => s.includes('INSERT')), 'sin arriendo');
   }
+  // el par ya tiene un arriendo vivo con bot elegible: se devuelve ese, sin elegir bot ni insertar
+  const held = { session_id: 'ds-00000000-0000-4000-8000-0000000000bb', user_id: 'u1', bot_id: 'Bot22', family_id: 'A', status: 'ACTIVE', replaces: null,
+    created_at: at, bound_at: at, expires_at: new Date(at.getTime() + 600_000), renewals: 0, user_live: USER_LEASES_MAX };
+  const reused = await run(pick(), {}, held);
+  assert.deepEqual([(await reused.out).sessionId, (await reused.out).status], [held.session_id, 'ACTIVE']);
+  assert.ok(!reused.f.trace.some(([s]) => s.includes('WITH cand AS') || s.includes('INSERT')), 'ni bot nuevo ni fila nueva, aunque el usuario esté en el tope');
+  // sin arriendo reutilizable y con USER_LEASES_MAX vivos: 429, sin elegir bot
+  const full = await run(pick(), {}, { session_id: null, user_live: USER_LEASES_MAX });
+  await assert.rejects(full.out, (e) => code('SESSION_LEASE_LIMIT', 'USER_CAP')(e) && e.status === 429 && e.detail.max === 8);
+  assert.ok(!full.f.trace.some(([s]) => s.includes('WITH cand AS') || s.includes('INSERT')));
+  assert.deepEqual(full.f.trace.slice(-2).map(([s]) => s), ['ROLLBACK', 'release']);
 });
 
 test('leaseForTicket: solo un arriendo propio, vivo, vinculado y con bot elegible; cualquier otro caso es el mismo 409', async () => {

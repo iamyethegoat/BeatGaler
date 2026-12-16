@@ -141,7 +141,8 @@ test('createOperation: sin anillo o sin cajones no crea nada (503); la clave se 
   assert.deepEqual(keys.unwrapFileKey({ keyId: KEY_ID, ownerId: OWNER, wrappedKey: staged[0].wrapped_key, kekVersion: staged[0].kek_version }), rawKey());
   assert.equal(args.intent.keys[0].key, RAW_B64, 'la petición del llamador no se toca');
 
-  // Repetición con la misma clave de idempotencia: misma intención → replay sin volver a preparar; otro keyId u otro tamaño → IDEMPOTENCY_MISMATCH.
+  // Repetición con la misma clave de idempotencia: misma intención → replay sin volver a preparar; otro keyId, otra clave u otro tamaño →
+  // IDEMPOTENCY_MISMATCH.
   const hash = op[7];
   const g = fakeCreate({ replayHash: hash });
   const again = ops.createCatalogOperations({ ...base, pool: g.pool, authority: g.authority, drawers: g.drawers, fileKeys: keys });
@@ -151,4 +152,7 @@ test('createOperation: sin anillo o sin cajones no crea nada (503); la clave se 
   await assert.rejects(again.createOperation({ ...args, intent: importIntent('0b8f7e1c-2d3a-4b5c-8d6e-7f8091a2b3c9') }), { code: 'IDEMPOTENCY_MISMATCH' });
   const bigger = importIntent(); bigger.parts[0] = { ...bigger.parts[0], plainSize: 1001, size: fk.cipherSizeOf(1001) };
   await assert.rejects(again.createOperation({ ...args, intent: bigger }), { code: 'IDEMPOTENCY_MISMATCH' });
+  const otherKey = importIntent(); otherKey.keys[0] = { ...otherKey.keys[0], key: crypto.randomBytes(32).toString('base64url') };
+  await assert.rejects(again.createOperation({ ...args, intent: otherKey }), { code: 'IDEMPOTENCY_MISMATCH' }, 'el mismo keyId con otra clave no es una repetición');
+  assert.equal(leaks(f.trace, crypto.createHash('sha256').update(rawKey()).digest('hex')), false, 'solo el hash de la petición resume la clave');
 });

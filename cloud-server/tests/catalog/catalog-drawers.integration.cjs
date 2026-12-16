@@ -1,7 +1,7 @@
 'use strict';
 // Ola 2 — drawers.js sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs T12`, solo CI): cajón de escritura, contadores, regla
 // única de elegibilidad, arriendos (menos ocupado, preferido, precalentado, fijo en la renovación, relevo), caducidad de RESERVED a los 2 min,
-// dueño del arriendo, tope por bot y el bloqueo que serializa las reservas. Sin Telegram: drawers.js no lo toca.
+// dueño del arriendo, reutilización por sesión web, tope por usuario, tope por bot y el bloqueo que serializa las reservas. Sin Telegram: drawers.js no lo toca.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -9,7 +9,7 @@ const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
 const { DRAWER_CHAT, seedDrawer, seedDrawerBots } = require('../helpers/catalog-file-keys.cjs');
 const mig = require('../../postgres-migrations.js');
-const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat } = require('../../catalog/drawers.js');
+const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat, USER_LEASES_MAX } = require('../../catalog/drawers.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
@@ -216,6 +216,35 @@ test('relevo: si el bot deja de ser elegible, la renovación cierra el arriendo 
     await pool.query("UPDATE transport_bots SET quarantined = true WHERE id IN ('Bot20', 'Bot22')");
     await assert.rejects(drawers.renewLease({ ...who('u1'), sessionId: r.handover.sessionId }), code('DRAWERS_NOT_READY', 'NO_ELIGIBLE_BOT'));
     assert.equal((await leaseRow(pool, r.handover.sessionId)).status, 'ACTIVE');
+  });
+});
+
+test('reserva repetida: el mismo par reutiliza su arriendo vivo (RESERVED o ACTIVE, bot elegible y preferido); tope de arriendos vivos por usuario → 429', async () => {
+  await withDb(async (pool) => {
+    const { drawers, clock } = clocked(pool);
+    const a = await drawers.reserveLease(who('u1'));
+    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, a.sessionId, 'RESERVED vivo: el mismo');
+    await drawers.bindLease({ ...who('u1'), sessionId: a.sessionId, expiresAt: new Date(clock.t + 600_000) });
+    const again = await drawers.reserveLease({ ...who('u1'), warmBotIds: ['Bot22'] });
+    assert.deepEqual([again.sessionId, again.status], [a.sessionId, 'ACTIVE'], 'ACTIVE vivo: el mismo, con su estado');
+    const other = await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot21' });
+    assert.notEqual(other.sessionId, a.sessionId, 'una parte pendiente en otro bot pide ese bot: arriendo nuevo');
+    assert.equal(other.botId, 'Bot21');
+    assert.equal((await drawers.reserveLease({ ...who('u1'), preferBotId: 'Bot21' })).sessionId, other.sessionId, 'y luego se reutiliza');
+    await pool.query("UPDATE transport_bots SET quarantined = true WHERE id = 'Bot21'");
+    const fresh = await drawers.reserveLease(who('u1'));
+    assert.equal(fresh.sessionId, a.sessionId, 'el más reciente con bot elegible');
+    await pool.query("UPDATE transport_bots SET quarantined = false WHERE id = 'Bot21'");
+    assert.notEqual((await drawers.reserveLease(who('u1', 'b'))).sessionId, a.sessionId, 'otra sesión web: otro arriendo');
+    // tope por usuario: cuentan todos sus arriendos vivos (3 hasta aquí); los vencidos o soltados no
+    for (let i = 3; i < USER_LEASES_MAX; i++) await drawers.reserveLease(who('u1', String(i)));
+    await assert.rejects(drawers.reserveLease(who('u1', 'c')), (e) => code('SESSION_LEASE_LIMIT', 'USER_CAP')(e) && e.status === 429 && e.detail.max === USER_LEASES_MAX);
+    assert.equal((await drawers.reserveLease(who('u1'))).sessionId, other.sessionId, 'en el tope, el par que ya tiene arriendo sigue entrando (el más reciente)');
+    assert.equal((await drawers.reserveLease(who('u2'))).userId, 'u2', 'el tope es de cada usuario');
+    assert.deepEqual(await drawers.releaseLease({ ...who('u1'), sessionId: other.sessionId }), { released: true });
+    assert.equal((await drawers.reserveLease(who('u1', 'c'))).userId, 'u1', 'un arriendo soltado deja sitio');
+    clock.t += 121_000; // los RESERVED sin vincular caducan; el ACTIVE de "a" sigue vivo
+    assert.equal((await drawers.reserveLease(who('u1', 'd'))).userId, 'u1');
   });
 });
 

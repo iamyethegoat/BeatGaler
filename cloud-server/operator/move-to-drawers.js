@@ -5,6 +5,9 @@
 //    (catalogFileCipher.ts, el mismo módulo que el navegador). Es la única vez que unos bytes pasan por el servidor (contrato §3): en memoria y
 //    sin disco. MASTER descarga del grupo (es su admin) y publica en el cajón (es su dueño); como cuenta de usuario puede buscar en el historial
 //    del cajón, así que un envío incierto se reconcilia y nunca se reenvía a ciegas (C7.8).
+//  - Memoria: cada archivo se tiene entero, en claro y cifrado (cada parte se descarga en un búfer de su tamaño, sin copias intermedias): un
+//    PROJECT de 1,9 GB pide unos 4 GB libres. Si el proceso cae por memoria, repetirlo retoma lo pendiente sin duplicar ni reenviar a ciegas.
+//  - MASTER va con el cerrojo MASTER (master-storage.js): el monitor de cajones del Cloud salta sus pasadas mientras dura el traslado.
 //  - Cada archivo es un REPLACE normal (operations.js): operación, partes (random_id, remitente MASTER, cajón) y clave preparada quedan en SQL
 //    antes de cualquier envío, y el commit instala partes, objetos y clave. La versión vieja pasa a RETIRED; sus mensajes no se tocan.
 //  - Al terminar una biblioteca, en una transacción corta y con la biblioteca bloqueada: chat CURRENT → RETIRED, época + 1 y los MAIN sin
@@ -36,7 +39,9 @@ Por archivo: descargar del grupo privado, comprobar el sha, clave nueva, REPLACE
 verificar, commit. Un envío incierto se busca en el cajón antes de cualquier reenvío. Al terminar una biblioteca, su chat CURRENT pasa a
 RETIRED, sube su época y sus MAIN sin clave pasan a SUPERSEDED. Repetirla retoma lo pendiente sin duplicar. Nunca borra grupos ni mensajes.
   --rate   como mucho N envíos por segundo (por defecto 1).
-Requisitos: subidas en pausa y worker del catálogo parado; sesión MASTER y anillo de claves del servidor en el entorno;
+Requisitos: subidas en pausa y worker del catálogo parado; sesión MASTER y anillo de claves del servidor en el entorno. No hace falta parar
+el monitor de cajones del Cloud: la sesión MASTER lleva el cerrojo MASTER (master-storage.js), así que el monitor salta sus pasadas mientras
+dura el traslado y, si el monitor u otra herramienta tiene MASTER, el traslado se para con MASTER_BUSY (repetirlo después);
 src/features/library/catalog/catalogFileCipher.ts en su sitio respecto a cloud-server (Node ≥ 22.18).
 Salida: JSON en stdout, por biblioteca: movidos, ya movidos, STOP-DATA, inciertos y bloqueados. Códigos: 0 todo movido, 2 uso,
 3 queda algo pendiente o bloqueado (detalle en el informe o en stderr), 4 error inesperado.`;
@@ -51,8 +56,8 @@ const MAX_RATE = 10;
 const FLAGS = new Set(['user', 'rate', 'apply', 'help']);
 const NATIVE = Object.freeze({ nativeEnabled: true, accountDeletionRequested: false });
 const OPEN_STATUSES = new Set(['PREPARED', 'TRANSFERRING', 'VERIFYING', 'READY', 'RECONCILE']);
-// Sin MASTER, sin permiso en el cajón o sin cajones no se puede seguir con ningún archivo: la ejecución se detiene.
-const FATAL_CODES = new Set(['CREDENTIAL_REVOKED', 'SEND_REJECTED_PERMANENT', 'DRAWERS_NOT_READY']);
+// Sin MASTER (o con MASTER en manos de otro proceso), sin permiso en el cajón o sin cajones no se puede seguir con ningún archivo: la ejecución se detiene.
+const FATAL_CODES = new Set(['CREDENTIAL_REVOKED', 'SEND_REJECTED_PERMANENT', 'DRAWERS_NOT_READY', 'MASTER_BUSY']);
 // Motivos de loadAccessRow que son datos que no cuadran (STOP-DATA); los demás (papelera, purga, ya no vigente) son un cambio de estado.
 const DATA_PROBLEMS = new Set(['FILE_NOT_VERIFIED', 'NO_PARTS', 'PART_OPAQUE', 'OBJECT_NOT_PRESENT', 'PART_SIZE_UNKNOWN']);
 
@@ -144,15 +149,22 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
   const movesOf = (lib, f) => lib.moves.filter((m) => m.idempotency_key.startsWith(fileTag(f)));
   const opParts = async (lib, operationId) => (await tx((client) => client.query(OP_PARTS_SQL, [lib.user_id, operationId]))).rows;
 
-  async function download(telegram, chatId, messageId) {
-    const chunks = [];
+  // Los bytes de un mensaje, escritos según llegan en un búfer del tamaño que guarda PostgreSQL (sin juntar trozos: un PROJECT grande no
+  // ocupa el doble). Otro tamaño → null; el llamador lo trata como su discrepancia (STOP-DATA).
+  async function download(telegram, chatId, messageId, size) {
+    const out = Buffer.allocUnsafe(size);
+    let at = 0;
     try {
-      for await (const chunk of await telegram.downloadPart({ chatId, messageId: Number(messageId) })) chunks.push(chunk);
+      for await (const chunk of await telegram.downloadPart({ chatId, messageId: Number(messageId) })) {
+        if (at + chunk.length > size) return null;
+        out.set(chunk, at);
+        at += chunk.length;
+      }
     } catch (error) {
       if (isFatal(error)) throw error;
       throw codeOf(error) === 'PROVIDER_MESSAGE_NOT_FOUND' ? stopData('MESSAGE_NOT_FOUND') : blocked(codeOf(error));
     }
-    return Buffer.concat(chunks);
+    return at === size ? out : null;
   }
 
   // Paso 1–2: las partes en claro del grupo privado, comprobadas contra el tamaño y el sha que guarda PostgreSQL (si no cuadran: STOP-DATA).
@@ -167,8 +179,8 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
     const parts = [];
     for (const p of row.parts) {
       if (!p.sha256) throw stopData('NO_PLAIN_SHA');
-      const bytes = await download(telegram, p.chat_id, p.message_id);
-      if (bytes.length !== Number(p.size_bytes)) throw stopData('SIZE_MISMATCH');
+      const bytes = await download(telegram, p.chat_id, p.message_id, Number(p.size_bytes));
+      if (!bytes) throw stopData('SIZE_MISMATCH');
       if (sha256Hex(bytes) !== p.sha256) throw stopData('SHA_MISMATCH');
       parts.push({ partIndex: p.part_index, bytes });
     }
@@ -272,27 +284,28 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
     const plain = crypto.createHash('sha256');
     const seen = [];
     for (const p of parts) {
+      let provider;
       try {
-        await telegram.verifyMessage({ chatId: p.chat_id, messageId: Number(p.message_id), senderId, documentId: p.document_id, operationId: move.operationId, partKey: p.part_key });
+        provider = await telegram.verifyMessage({ chatId: p.chat_id, messageId: Number(p.message_id), senderId, documentId: p.document_id, operationId: move.operationId, partKey: p.part_key });
       } catch (error) {
         if (isFatal(error)) throw error;
         // El recibo apunta a un mensaje que no está o no es esa parte: no se arregla repitiendo.
         throw (codeOf(error).startsWith('PROVIDER_') ? stopData : uncertain)(codeOf(error));
       }
-      const bytes = await download(telegram, p.chat_id, p.message_id);
-      const sha = sha256Hex(bytes);
-      if (bytes.length !== Number(p.declared_size) || sha !== p.declared_sha256) throw stopData('DRAWER_BYTES_MISMATCH');
+      const bytes = await download(telegram, p.chat_id, p.message_id, Number(p.declared_size));
+      const sha = bytes && sha256Hex(bytes);
+      if (!bytes || sha !== p.declared_sha256) throw stopData('DRAWER_BYTES_MISMATCH');
       const decryptor = new cipher.CipherStreamDecryptor(move.key, move.keyId, p.part_index, Number(p.plain_size));
       try {
         for (const piece of await decryptor.push(bytes)) plain.update(piece);
         decryptor.finish();
       } catch { throw stopData('DRAWER_DECRYPT_FAILED'); }
-      seen.push({ p, size: bytes.length, sha });
+      seen.push({ p, size: bytes.length, sha, documentId: provider.documentId });
     }
     if (plain.digest('hex') !== move.plainSha256) throw stopData('PLAIN_MISMATCH');
-    for (const { p, size, sha } of seen) {
+    for (const { p, size, sha, documentId } of seen) {
       if (p.dispatch_state !== 'RECEIPT') continue;
-      await operations.recordVerification({ userId: lib.user_id, operationId: move.operationId, partKey: p.part_key, evidence: { size, sha256: sha, provider: 'telegram', messageId: Number(p.message_id) } });
+      await operations.recordVerification({ userId: lib.user_id, operationId: move.operationId, partKey: p.part_key, evidence: { size, sha256: sha, documentId, provider: 'telegram', messageId: Number(p.message_id) } });
     }
     const done = await operations.commitOperation({ userId: lib.user_id, era: lib.era, epoch: lib.epoch, operationId: move.operationId });
     if (done.status !== 200) throw uncertain('NOT_READY');
@@ -427,7 +440,7 @@ function createMoveToDrawersCli({ pool, openMaster, loadKeyring, confirm, loadCi
     }
   }
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof NativeCliError || codeOf(error) === 'MASTER_BUSY') return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogAuthorityError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: codeOf(error), message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
@@ -446,21 +459,26 @@ async function confirmOnTerminal({ target, plan }) {
 }
 
 // MASTER sin acotar: subir y descargar archivos abre conexiones aparte (una por DC, getSender), que el transporte acotado de drawers-cli no admite.
-async function openMasterSession() {
+// Con el cerrojo MASTER tomado antes de conectar y soltado al cerrar (close() idempotente).
+async function openMasterSession({ pool }) {
   const { Api } = require('telegram');
   const bigInt = require('big-integer');
-  const { makeMasterClient, connectBoundedMasterClient } = require('../master-storage');
+  const { makeMasterClient, connectBoundedMasterClient, acquireMasterLock } = require('../master-storage');
   const { createMasterPort } = require('../drawer-operator');
   const { createOperatorTelegram } = require('./telegram-file-io');
-  const master = makeMasterClient(false);
+  const unlock = await acquireMasterLock(pool);
+  let master = null;
   try {
+    master = makeMasterClient(false);
     await connectBoundedMasterClient(master);
     const senderId = String((await master.client.getMe()).id);
     const port = createMasterPort({ client: master.client });
     const telegram = createOperatorTelegram({ client: master.client, sdk: { Api, bigInt }, senderId, resolvePeer: async (chatId) => ({ peer: await port.resolveChannel(chatId), channel: true }) });
-    return { senderId, telegram, close: () => master.client.destroy() };
+    let closed = null;
+    return { senderId, telegram, close: () => (closed ??= master.client.destroy().finally(unlock)) };
   } catch (error) {
-    await master.client.destroy().catch(() => {});
+    if (master) await master.client.destroy().catch(() => {});
+    await unlock();
     throw error;
   }
 }
@@ -477,10 +495,11 @@ async function main(argv) {
   }
   const { Pool } = require('pg');
   const { resolveSecretEnvelopeKeyring } = require('../secret-envelope-provider');
-  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-move-to-drawers' });
+  // Una conexión la ocupa el cerrojo MASTER mientras dura la sesión; las otras dos, el traslado.
+  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 3, application_name: 'beatgaler-move-to-drawers' });
   pool.on('error', () => {});
   const log = (event, fields) => process.stderr.write(`${JSON.stringify({ event, ...fields })}\n`);
-  const cli = createMoveToDrawersCli({ pool, openMaster: openMasterSession, loadKeyring: () => resolveSecretEnvelopeKeyring(getRuntimeEnv()), confirm: confirmOnTerminal, log });
+  const cli = createMoveToDrawersCli({ pool, openMaster: () => openMasterSession({ pool }), loadKeyring: () => resolveSecretEnvelopeKeyring(getRuntimeEnv()), confirm: confirmOnTerminal, log });
   try {
     const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
     process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);

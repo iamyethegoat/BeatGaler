@@ -206,3 +206,21 @@ test('buildDoors: off unless the flag is exactly true; off builds nothing and to
   assert.equal(typeof on.sharedMedia.issueSharedAccess, 'function');
   assert.throws(() => buildDoors({ enabled: true }), /requires pool and authority/);
 });
+
+test('media.loadAccessRow: una parte cifrada sin el documento que fijó la verificación no se sirve (PART_DOCUMENT_UNKNOWN)', async () => {
+  const part = (over) => ({ part_index: 0, size_bytes: '10', plain_size: '4', sha256: 'a'.repeat(64), object_id: 'o-1', verification_level: 'PROVIDER',
+    object_status: 'PRESENT', chat_id: '-100', message_id: '7', document_id: '555', ...over });
+  const client = (parts) => ({
+    async query(sql) {
+      if (sql.includes('FROM catalog_libraries')) return { rows: [{ active_generation_id: 'g-1' }] };
+      if (sql.includes('FROM catalog_file_versions')) return { rows: [{ file_id: 'f-1', beat_id: 'b-1', role: 'MASTER', revision: '1', filename: 'a.mp3', mime: 'audio/mpeg', status: 'VERIFIED', beat_state: 'ACTIVE', slot_key: 'MASTER', tombstone: false }] };
+      if (sql.includes('FROM catalog_file_parts')) return { rows: parts };
+      if (sql.includes('FROM catalog_file_keys')) return { rows: [{ key_id: '1', scheme: 'BGE1', wrapped_key: 'w', kek_version: 1, plain_sha256: 'b'.repeat(64), state: 'ACTIVE' }] };
+      throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
+    },
+  });
+  const ok = await media.loadAccessRow(client([part()]), { ownerId: 'u-o', fileId: 'f-1' });
+  assert.equal(ok.problem, null);
+  const row = await media.loadAccessRow(client([part(), part({ part_index: 1, document_id: null })]), { ownerId: 'u-o', fileId: 'f-1' });
+  assert.deepEqual(row.problem, { code: 'ACCESS_DENIED', reason: 'PART_DOCUMENT_UNKNOWN', detail: { part_index: 1 } });
+});

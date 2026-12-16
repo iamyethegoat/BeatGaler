@@ -156,7 +156,7 @@ test('autoridad de instalaciones entre dos pools de PostgreSQL efímero', { time
     const userId = await seedUser();
     await a.query(`INSERT INTO auth_sessions (session_key_hash, user_id, created_at, expires_at)
       VALUES ($1, $2, now(), now() + interval '1 hour')`, [sha256String(userId), userId]);
-    assert.deepEqual((await applyMigrations(a)).applied, ['0045', '0046', '0047', '0048', '0049', '0050', '0051', '0052', '0053', '0054']);
+    assert.deepEqual((await applyMigrations(a)).applied, ['0045', '0046', '0047', '0048', '0049', '0050', '0051', '0052', '0053', '0054', '0055']);
     assert.deepEqual((await a.query('SELECT user_id, installation_id FROM auth_sessions')).rows,
       [{ user_id: userId, installation_id: null }]);
     assert.equal((await a.query('SELECT 1 FROM account_installations')).rowCount, 0);

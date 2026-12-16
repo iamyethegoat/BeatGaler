@@ -14,6 +14,7 @@ const authority = require('../../catalog/authority.js');
 const codec = require('../../catalog/beat-projection.js');
 const { createOperatorTelegram } = require('../../operator/telegram-file-io.js');
 const { createMoveToDrawersCli } = require('../../operator/move-to-drawers.js');
+const { acquireMasterLock } = require('../../master-storage.js');
 const { createFakeTelegramServer, rpcError, netError } = require('../helpers/catalog-fake-mtproto.cjs');
 const { DRAWER_CHAT, seedDrawer, testKeyring, testFileKeys, bge1ReadPlain } = require('../helpers/catalog-file-keys.cjs');
 
@@ -370,6 +371,32 @@ test('antes de mover: una cuarentena de flush abierta o la falta de cajones bloq
   assert.deepEqual(only.result.libraries.map((l) => [l.moved.length, l.close.state, l.close.retiredChats]), [[0, 'CLOSED', 1]]);
   assert.deepEqual(await chatState(pool, empty.chatId), { state: 'RETIRED', retired: true });
   assert.deepEqual(await chatState(pool, lib.chatId), { state: 'CURRENT', retired: false }, 'solo la biblioteca pedida');
+}));
+
+test('cerrojo MASTER: con MASTER en manos de otro proceso (el monitor) el simulacro y el traslado se paran con MASTER_BUSY sin escribir; al soltarlo, vuelve a estar libre', () => withDb(async (pool) => {
+  const server = createFakeTelegramServer();
+  const lib = await legacyLibrary(pool, server, [{ beatId: 'b-l', files: [{ slot: 'MASTER', role: 'MASTER', parts: [bytesOf('l', 1_000)] }] }]);
+  const h = harness(pool, server, { answer: lib.userId });
+  let opened = 0;
+  // Como el openMasterSession real: el cerrojo antes de MASTER (aquí el MASTER es el doble del harness).
+  const cli = createMoveToDrawersCli({ pool, openMaster: async () => { await acquireMasterLock(pool); opened++; throw new Error('unreachable: the lock is held'); },
+    loadKeyring: async () => testKeyring(), confirm: async () => true });
+  const monitor = await acquireMasterLock(pool); // en otra conexión: otro proceso
+  const snap = await tableHash(pool);
+  await assert.rejects(cli.run([]), (e) => {
+    assert.deepEqual(cli.describeError(e), { stop: 'STOP-ENV', code: 'MASTER_BUSY', message: e.message, detail: {}, exit_code: 3 });
+    return true;
+  });
+  const applied = await cli.run(['--user', lib.userId, '--apply']);
+  assert.equal(applied.exitCode, 3);
+  assert.deepEqual(applied.result.aborted, { code: 'MASTER_BUSY', userId: lib.userId });
+  assert.deepEqual(applied.result.libraries[0].blocked.map((x) => x.reason), ['MASTER_BUSY']);
+  assert.equal(opened, 0);
+  assert.equal(await tableHash(pool), snap, 'nada escrito');
+  await assert.rejects(acquireMasterLock(pool), { code: 'MASTER_BUSY' }, 'el monitor tampoco entra dos veces');
+  await monitor();
+  await (await acquireMasterLock(pool))();
+  assert.equal((await h.cli.run([])).exitCode, 0, 'libre otra vez');
 }));
 
 test('sin cajones abiertos el traslado no empieza', () => withDb(async (pool) => {

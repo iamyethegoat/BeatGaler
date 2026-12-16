@@ -56,6 +56,9 @@ function problemOf(fv, parts, key) {
   if (!key) return { code: 'FILE_KEY_MISSING', reason: 'NO_KEY' };
   if (key.state !== 'ACTIVE') return { code: 'FILE_KEY_MISSING', reason: 'KEY_DESTROYED' };
   if (parts.some((p) => !p.plain_size)) return { code: 'FILE_KEY_MISSING', reason: 'NO_PLAIN_SIZE' };
+  // Un archivo cifrado solo se sirve con el documento que fijó la verificación en cada parte: el lector lo compara (0055 lo exige en SQL).
+  const unpinned = parts.find((p) => !p.document_id);
+  if (unpinned) return denied('PART_DOCUMENT_UNKNOWN', { part_index: unpinned.part_index });
   return null;
 }
 
@@ -81,7 +84,7 @@ async function loadAccessRow(client, { ownerId, fileId = null, beatId = null, sl
 function toAccessDto(row, { rawKey, cacheKey, epoch, revisionLibrary, ttlMs = ACCESS_TTL_MS } = {}) {
   const parts = row.parts.map((p) => ({
     partIndex: p.part_index, plainSize: Number(p.plain_size), cipherSize: Number(p.size_bytes), cipherSha256: p.sha256 ?? null,
-    documentId: p.document_id ?? null, chatId: String(p.chat_id), messageId: Number(p.message_id), bytesVerified: p.verification_level === 'BYTES',
+    documentId: String(p.document_id), chatId: String(p.chat_id), messageId: Number(p.message_id), bytesVerified: p.verification_level === 'BYTES',
   }));
   return {
     fileId: row.fileId, beatId: row.beatId, role: row.role, slotKey: row.slotKey, revision: row.revision, filename: row.filename, mime: row.mime,

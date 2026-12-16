@@ -32,13 +32,19 @@ function configurePurge(config, gateway, journalDir) {
   } : null);
 }
 
-// Monitor de membresía de los cajones: una pasada cada 10 min, cada una con su propia sesión MASTER acotada (abre, revisa, cierra).
+// Monitor de membresía de los cajones: una pasada cada 10 min, cada una con su propia sesión MASTER acotada (cerrojo MASTER, abre, revisa,
+// cierra). Si la pasada agota su plazo (`signal`), se cierra MASTER: sus llamadas pendientes fallan y el cerrojo se suelta.
 function membershipMonitorOperator({ pool, log }) {
   const { createDrawerOperator, openMasterSession } = require('./drawer-operator');
   return Object.freeze({
-    async monitorOnce() {
-      const session = await openMasterSession({ masterId: 'Master01' });
-      try { return await createDrawerOperator({ pool, master: session.port, log }).monitorOnce(); } finally { await session.close(); }
+    async monitorOnce({ signal } = {}) {
+      const session = await openMasterSession({ pool, masterId: 'Master01' });
+      const close = () => session.close();
+      signal?.addEventListener('abort', close, { once: true });
+      try {
+        signal?.throwIfAborted();
+        return await createDrawerOperator({ pool, master: session.port, log }).monitorOnce();
+      } finally { signal?.removeEventListener('abort', close); await close(); }
     },
   });
 }

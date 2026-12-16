@@ -42,6 +42,7 @@ const ROLES = Object.freeze(['MASTER', 'WAV', 'ARTWORK', 'PROJECT', 'SAMPLES', '
 const SLOT_ROLE = Object.freeze({ MASTER: ['MASTER'], ARTWORK: ['ARTWORK'], PROJECT: ['PROJECT'] });
 const SHA_RE = /^[0-9a-f]{64}$/;
 const SENDER_RE = /^[A-Za-z0-9_:-]{1,128}$/;
+const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/; // id de documento de Telegram (int64), como en provider_document_id
 // D6: remitente de una operación y de sus partes antes del ticket. Una parte sin atar no se despacha.
 const UNBOUND = 'UNBOUND';
 
@@ -62,6 +63,10 @@ function randomInt64String(bytes = crypto.randomBytes) {
   const b = bytes(8);
   return b.readBigInt64BE(0).toString();
 }
+// Id de la versión de archivo que instala una operación: el uuid entero de la operación (122 bits aleatorios) más el slot. Antes eran 8 hex
+// (32 bits), que podían chocar con otra operación de la misma biblioteca y su generación (clave primaria de catalog_file_versions).
+const fileIdPrefix = (operationId) => `f-${operationId.slice(4)}-`;
+const fileIdOf = (operationId, slotKey) => `${fileIdPrefix(operationId)}${slotKey.replace(':', '_')}`;
 const int64 = (s) => typeof s === 'string' && /^-?[0-9]{1,19}$/.test(s) && BigInt(s) >= -(2n ** 63n) && BigInt(s) <= 2n ** 63n - 1n;
 
 // ---------- validación de la intención (C5/C7) ----------
@@ -196,17 +201,22 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   }
   // ---------- POST /catalog/v1/operations (IMPORT | REPLACE) ----------
   // La única vez que la clave en crudo viaja: se envuelve (solo CPU) antes de la transacción y se pone a cero; una repetición idempotente no
-  // vuelve a prepararla. Otro tamaño, otro sha u otro keyId con la misma clave de idempotencia → IDEMPOTENCY_MISMATCH.
+  // vuelve a prepararla. Otro tamaño, otro sha, otro keyId u otra clave (su sha256 entra en el hash de la petición; la clave nunca se guarda en
+  // crudo) con la misma clave de idempotencia → IDEMPOTENCY_MISMATCH.
   async function createOperation({ userId, era, epoch, idempotencyKey, intent } = {}) {
     const v = validateIntent(intent);
     if (!fileKeys) throw fileKeysMod.noKeyring();
     const { writeDrawerFor } = requireDrawers();
-    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, keys: v.keys, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
     const owner = requireUserId(userId);
+    const keyDigests = [];
     const staged = v.keys.map((k) => {
       const raw = fileKeysMod.decodeRawKey(intent.keys.find((x) => x.slotKey === k.slotKey).key);
-      try { return { ...k, ...fileKeys.wrapFileKey({ keyId: k.keyId, ownerId: owner, raw }) }; } finally { raw.fill(0); }
+      try {
+        keyDigests.push({ ...k, keySha256: sha256Hex(raw) });
+        return { ...k, ...fileKeys.wrapFileKey({ keyId: k.keyId, ownerId: owner, raw }) };
+      } finally { raw.fill(0); }
     });
+    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, keys: keyDigests, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
     return libraryTx.mutate(owner, { era, epoch }, async ({ client, ctx, uid }) => {
       const replay = await idempotent(client, uid, idempotencyKey, hash);
       if (replay) return opDto(client, uid, replay, { replay: true, created: false });
@@ -251,7 +261,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         // REPLACE: versiones nuevas STAGED visibles como STAGED, las anteriores siguen vigentes (C7.2).
         for (const p of v.parts) {
           if (p.partIndex !== 0) continue;
-          const fileId = `f-${operationId.slice(4, 12)}-${p.slotKey.replace(':', '_')}`;
+          const fileId = fileIdOf(operationId, p.slotKey);
           await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, status)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,'STAGED') ON CONFLICT DO NOTHING`, [uid, gen, fileId, beatId, p.role, `$.${p.slotKey.toLowerCase().replace('files:', 'files[')}${p.slotKey.startsWith('FILES:') ? ']' : ''}`, p.filename, p.mime, v.parts.filter((x) => x.slotKey === p.slotKey).reduce((n, x) => n + x.size, 0), p.sha256]);
         }
@@ -308,7 +318,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
     if (!Number.isSafeInteger(messageId) || messageId <= 0) throw inputInvalid('RECEIPT_MESSAGE_ID');
     if (!Number.isSafeInteger(size) || size <= 0) throw inputInvalid('RECEIPT_SIZE');
     const documentId = receipt.documentId == null ? null : String(receipt.documentId);
-    if (documentId !== null && !/^-?[0-9]{1,20}$/.test(documentId)) throw inputInvalid('RECEIPT_DOCUMENT_ID');
+    if (documentId !== null && !DOCUMENT_ID_RE.test(documentId)) throw inputInvalid('RECEIPT_DOCUMENT_ID');
     // T12: hash calculado por el gateway sobre los bytes entregados al proveedor (nivel GATEWAY). No es verificación de bytes remotos.
     const bytesSha256 = receipt.bytesSha256 == null ? null : String(receipt.bytesSha256);
     if (bytesSha256 !== null && !SHA_RE.test(bytesSha256)) throw inputInvalid('RECEIPT_BYTES_SHA256');
@@ -347,10 +357,14 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
     });
   }
 
-  // Verificación del proveedor (gateway T11 / worker T10), independiente del recibo del cliente, con fencing de lease (C7.5, C8).
+  // Verificación del proveedor (gateway T11 / worker T10), independiente del recibo del cliente, con fencing de lease (C7.5, C8). La
+  // evidencia trae el id del documento que vio el proveedor: queda fijado en la parte (después en el objeto) y las lecturas lo comprueban.
+  // Un recibo con otro documento no se acepta (VERIFICATION_MISMATCH).
   async function recordVerification({ userId, operationId, partKey, evidence, lease } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
     if (!evidence || !Number.isSafeInteger(evidence.size) || evidence.size <= 0 || (evidence.sha256 != null && !SHA_RE.test(String(evidence.sha256)))) throw inputInvalid('EVIDENCE');
+    const documentId = evidence.documentId == null ? '' : String(evidence.documentId);
+    if (!DOCUMENT_ID_RE.test(documentId)) throw inputInvalid('EVIDENCE_DOCUMENT_ID');
     const uid = requireUserId(userId);
     await authority.availability();
     const client = await pool.connect();
@@ -365,14 +379,15 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
         if (!o) throw notFound('operation');
         if (lease && lease.epoch !== undefined && String(lease.epoch) !== o.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'operation epoch differs from the lease epoch', {});
-        const p = (await client.query('SELECT dispatch_state, declared_size::text AS declared_size, declared_sha256 FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
+        const p = (await client.query('SELECT dispatch_state, declared_size::text AS declared_size, declared_sha256, provider_document_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
         if (!p) throw notFound('part');
         if (p.dispatch_state === 'VERIFIED') { await client.query('COMMIT'); return { operationId, partKey, verified: true, replay: true }; }
         if (p.dispatch_state !== 'RECEIPT') throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'part has no receipt to verify', { dispatch_state: p.dispatch_state });
         if (evidence.size !== Number(p.declared_size)) throw new CatalogQueryError('VERIFICATION_MISMATCH', 409, 'provider size differs from the declared size', { declared: p.declared_size, provider: evidence.size });
         if (p.declared_sha256 && evidence.sha256 && evidence.sha256 !== p.declared_sha256) throw new CatalogQueryError('VERIFICATION_MISMATCH', 409, 'provider hash differs from the declared hash', {});
-        await client.query(`UPDATE catalog_operation_parts SET dispatch_state = 'VERIFIED', verified_size = $4::bigint, verified_sha256 = $5, verified_json = $6, verified_at = now() WHERE user_id = $1 AND operation_id = $2 AND part_key = $3`,
-          [uid, operationId, partKey, evidence.size, evidence.sha256 ?? null, canonicalJson(evidence)]);
+        if (p.provider_document_id !== null && p.provider_document_id !== documentId) throw new CatalogQueryError('VERIFICATION_MISMATCH', 409, 'provider document differs from the receipt document', {});
+        await client.query(`UPDATE catalog_operation_parts SET dispatch_state = 'VERIFIED', verified_size = $4::bigint, verified_sha256 = $5, verified_json = $6, verified_at = now(), provider_document_id = $7
+          WHERE user_id = $1 AND operation_id = $2 AND part_key = $3`, [uid, operationId, partKey, evidence.size, evidence.sha256 ?? null, canonicalJson(evidence), documentId]);
         const pending = (await client.query("SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND dispatch_state <> 'VERIFIED'", [uid, operationId])).rows[0].n;
         if (pending === 0 && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status)) await client.query("UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
         await client.query('COMMIT');
@@ -441,7 +456,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
       const installed = [];
       for (const [slotKey, slotParts] of bySlot) {
         const first = slotParts.find((x) => x.part_index === 0) || slotParts[0];
-        const fileId = `f-${operationId.slice(4, 12)}-${slotKey.replace(':', '_')}`;
+        const fileId = fileIdOf(operationId, slotKey);
         const total = slotParts.reduce((n, x) => n + Number(x.verified_size), 0);
         await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, verified_sha256, status)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,$11,'VERIFIED')
@@ -496,7 +511,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
     await client.query("UPDATE catalog_transfer_operations SET status = 'CANCELED', last_error = coalesce($3, last_error), completed_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, o.operation_id, lastError]);
     const r = await client.query("UPDATE catalog_reservations SET state = $3, resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' RETURNING reservation_id", [uid, o.operation_id, reservationState]);
     if (r.rows.length) await client.query('UPDATE catalog_libraries SET pending_count = pending_count - 1, updated_at = now() WHERE user_id = $1', [uid]);
-    await client.query("UPDATE catalog_file_versions SET status = 'RETIRED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status = 'STAGED' AND file_id LIKE $4", [uid, o.generation_id, o.beat_id, `f-${o.operation_id.slice(4, 12)}-%`]);
+    await client.query("UPDATE catalog_file_versions SET status = 'RETIRED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status = 'STAGED' AND file_id LIKE $4", [uid, o.generation_id, o.beat_id, `${fileIdPrefix(o.operation_id)}%`]);
   }
 
   // ---------- POST /operations/:id/cancel ----------

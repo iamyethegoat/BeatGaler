@@ -46,20 +46,17 @@ test('signup claims its concession, awaits its vault and emits only the session 
   assert.equal(sha256String(result.session.token), storedHash);
 });
 
-test('an uncertain vault retains its concession and a definitively unsent attempt releases only its concession', async () => {
-  for (const [code, status] of [['VAULT_OUTCOME_UNKNOWN', 'PROVISIONING'], ['VAULT_DEFINITELY_NOT_SENT', 'RETRYABLE']]) {
-    const failed = [];
+test('a failed or uncertain vault keeps its concession: still provisioning, nothing released or finished', async () => {
+  for (const code of ['VAULT_OUTCOME_UNKNOWN', 'STORAGE_UNAVAILABLE', undefined]) {
     const activate = createSignupActivationCoordinator({
       sessions: { accounts: {
         async claimSignup() { return claim; },
         async finishSignup() { assert.fail('cannot finish without a confirmed vault'); },
-        async failSignup(got) { failed.push(got); return { status: 'RETRYABLE' }; },
+        async failSignup() { assert.fail('a vault failure never releases the concession'); },
       } },
       async ensureVault() { throw fault(code); },
     });
-    assert.deepEqual(await activate(input), { status, verified: true });
-    assert.deepEqual(failed, status === 'RETRYABLE' ? [{ signupId: input.signupId,
-      activationId: claim.activationId, kind: 'retry', code: 'SIGNUP_ACTIVATION_FAILED' }] : []);
+    assert.deepEqual(await activate(input), { status: 'PROVISIONING', verified: true }, String(code));
   }
 });
 

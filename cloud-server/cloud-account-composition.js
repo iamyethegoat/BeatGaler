@@ -6,7 +6,7 @@
 //
 //   sessions (createSessionAuthority) · security (createSessionSecurityRuntime) · durable + memory quotas ·
 //   one public delivery window · provePassword/factorProof/clearExpiredSetups of the same P2-B instance ·
-//   ensureVault (A) / ensureProviderVault (B) over one user-storage lifecycle · OAuth adapters · notifyRevoked.
+//   ensureVault (A) / ensureProviderVault (B) over one vault storage (cloud-storage-composition.js, SQL only) · OAuth adapters · notifyRevoked.
 //
 // The routers are mounted with routerModule (account-modules-mount.js), each with its inventory of guards in order
 // (inventario-C.md of A and B), before any app-wide parser or session resolver. The mail worker of B starts only after
@@ -193,7 +193,7 @@ function createAccountComposition({
   if (typeof identity.verifyProviderReauth !== 'function' || typeof identity.completeProviderReauth !== 'function') {
     throw stop('the account authority does not expose the D8 provider reauth');
   }
-  if (typeof storage?.ensureAssigned !== 'function') throw stop('user storage lifecycle missing');
+  if (typeof storage?.ensureAssigned !== 'function') throw stop('vault storage missing');
   if (typeof resolveUserPlan !== 'function' || typeof registrationOpen !== 'function') throw stop('Access/registration missing');
   if (!durableStore && !pool) throw stop('durable auth quotas require PostgreSQL');
 
@@ -210,7 +210,8 @@ function createAccountComposition({
     transact: undefined });
   const { provePassword, factorProof, clearExpiredSetups } = identity.mfa;
 
-  // A: the vault of an admitted user. A creation whose outcome is unknown stays pending (the lifecycle rethrows it).
+  // A: the vault of an admitted user (SQL only). If its creation fails or its outcome is unknown, the signup stays pending and a retry
+  // adopts the vault it may have created.
   const ensureVault = ({ userId, admission }) => storage.ensureAssigned({ id: userId }, { admission });
 
   // B: the common stages, composed from the same quota, session and security instances as A.

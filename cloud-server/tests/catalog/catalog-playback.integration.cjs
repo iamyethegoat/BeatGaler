@@ -252,7 +252,7 @@ test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (
   const req = { ...hdr, operationId: op.operationId, partKey: 'm0' };
   await ops.markDispatched(req);
   await ops.putReceipt({ ...req, receipt: { messageId: 42, size: part.size } });
-  await ops.recordVerification({ ...req, evidence: { size: part.size } });
+  await ops.recordVerification({ ...req, evidence: { size: part.size, documentId: '4242' } });
   assert.equal((await ops.commitOperation(req)).status, 200);
   const { file_id: fileId } = (await pool.query('SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2', [lib.userId, op.beatId])).rows[0];
   await pool.query('UPDATE catalog_file_parts SET declared_sha256 = NULL, verified_sha256 = NULL WHERE user_id = $1 AND file_id = $2', [lib.userId, fileId]);

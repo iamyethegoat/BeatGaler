@@ -71,6 +71,28 @@ test('monitor: una pasada por intervalo, nunca dos a la vez; un fallo se registr
   assert.throws(() => op.startMembershipMonitor({ operator: {} }), /drawer operator/);
 });
 
+test('monitor: MASTER ocupado salta la pasada; una pasada colgada vence su plazo (señal abortada) y la siguiente se programa; stop() no espera más de stopMs', async () => {
+  const logs = []; const signals = []; let runs = 0;
+  const operator = {
+    monitorOnce({ signal }) {
+      runs++; signals.push(signal);
+      if (runs === 1) return Promise.reject(Object.assign(new Error('busy'), { code: 'MASTER_BUSY' }));
+      return new Promise(() => {}); // colgada: nunca responde
+    },
+  };
+  const stop = op.startMembershipMonitor({ operator, intervalMs: 5, passMs: 200, stopMs: 30, log: (event, fields) => logs.push({ event, ...fields }) });
+  while (runs < 3) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(logs.slice(0, 2), [{ event: 'drawer-monitor-skipped', code: 'MASTER_BUSY' }, { event: 'drawer-monitor-failed', code: 'MASTER_DEADLINE_EXCEEDED' }]);
+  assert.equal(signals[1].aborted, true, 'la pasada vencida recibe la señal abortada (cierra MASTER)');
+  const t0 = Date.now();
+  await stop(); // la 3.ª pasada sigue colgada
+  const waited = Date.now() - t0;
+  assert.ok(waited >= 25 && waited < 150, `stop() espera stopMs, no el plazo de la pasada (${waited} ms)`);
+  const after = runs;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(runs, after);
+});
+
 // CLI con un operador doble que anota cada llamada.
 function cliHarness({ confirmed = false } = {}) {
   const calls = []; const masters = []; const confirms = [];
@@ -78,9 +100,10 @@ function cliHarness({ confirmed = false } = {}) {
     const rec = (name) => async (args) => { calls.push({ name, args, master: Boolean(master) }); return { name, dryRun: args.dryRun }; };
     return { createDrawer: rec('createDrawer'), addBots: rec('addBots'), openDrawer: rec('openDrawer'), sealDrawer: rec('sealDrawer'), monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog') };
   };
-  const openMaster = async ({ masterId }) => { const s = { masterId, closed: false }; masters.push(s); return { port: { client: {} }, close: async () => { s.closed = true; } }; };
+  const pool = { query: async () => ({ rows: [] }) };
+  const openMaster = async ({ pool: lockPool, masterId }) => { assert.equal(lockPool, pool, 'el cerrojo MASTER usa el pool de la CLI'); const s = { masterId, closed: false }; masters.push(s); return { port: { client: {} }, close: async () => { s.closed = true; } }; };
   const confirm = async (request) => { confirms.push(request); return confirmed; };
-  const cli = createDrawersCli({ pool: { query: async () => ({ rows: [] }) }, openMaster, confirm, createOperator });
+  const cli = createDrawersCli({ pool, openMaster, confirm, createOperator });
   return { cli, calls, masters, confirms };
 }
 
@@ -111,6 +134,18 @@ test('CLI: --apply sin confirmación no aplica (STOP-APPROVAL); con confirmació
   assert.equal(out.result.mode, 'apply');
   assert.deepEqual(yes.calls.map((c) => [c.name, c.args.dryRun, c.master]), [['createDrawer', true, true], ['createDrawer', false, true]]);
   assert.deepEqual(yes.masters.map((m) => [m.masterId, m.closed]), [['Master02', true]]);
+});
+
+test('CLI: con MASTER ocupado por otro proceso se para con STOP-ENV MASTER_BUSY, sin plan ni cambios', async () => {
+  const calls = [];
+  const busy = Object.assign(new Error('Another MASTER session is running'), { code: 'MASTER_BUSY', stop: 'STOP-ENV', detail: {} });
+  const cli = createDrawersCli({ pool: { query: async () => ({ rows: [] }) }, openMaster: async () => { throw busy; }, confirm: async () => true,
+    createOperator: () => new Proxy({}, { get: (_, name) => async () => { calls.push(name); } }) });
+  await assert.rejects(cli.run(['monitor', '--apply']), (e) => {
+    assert.deepEqual(cli.describeError(e), { stop: 'STOP-ENV', code: 'MASTER_BUSY', message: busy.message, detail: {}, exit_code: 3 });
+    return true;
+  });
+  assert.deepEqual(calls, []);
 });
 
 test('CLI: errores de uso (exit 2) y ayuda', async () => {

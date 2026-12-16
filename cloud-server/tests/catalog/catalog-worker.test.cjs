@@ -21,7 +21,7 @@ function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
     async completeJob({ jobId, lease }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); j.state = 'DONE'; log.push(['done', jobId]); return {}; },
     async failJob({ jobId, lease, error, transient, retryAfterMs }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); j.attempts = (j.attempts || 0) + 1; j.state = !transient || j.attempts >= 8 ? 'BLOCKED' : 'QUEUED'; log.push(['fail', jobId, transient, retryAfterMs, error]); return { state: j.state }; },
     async enqueueJob({ jobId, kind, payload, userId, operationId }) { if (jobs.some((j) => j.jobId === jobId)) { log.push(['duplicate', jobId]); throw Object.assign(new Error('dup'), { detail: { sqlstate: '23505' } }); } jobs.push({ jobId, kind, payload, userId, operationId, state: 'QUEUED' }); log.push(['enqueue', kind, jobId]); return { jobId }; },
-    async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation]); return verify ? verify(a) : { verified: true, ready: true }; },
+    async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation, a.evidence.documentId]); return verify ? verify(a) : { verified: true, ready: true }; },
     async putReceipt(a) { log.push(['receipt', a.partKey, a.receipt.messageId]); return {}; },
     async commitOperation(a) { log.push(['commit', a.operationId]); return commit ? commit(a) : { status: 200, operation: { beatId: 'b1' } }; },
     async expireAbandonedImports() { return { expired: 0, skipped: 0, failed: 0 }; },
@@ -73,7 +73,7 @@ test('runOnce: claim acotado por concurrencia global, handlers ejecutan, complet
   const f = fakeOps({ jobs: [job('j1', 'TRANSFER_VERIFY', { partKey: 'm0' }), job('j2', 'TRANSFER_VERIFY', { partKey: 'm1' }, { userId: 'u2' }), job('j3', 'TRANSFER_VERIFY', { partKey: 'm2' }, { userId: 'u3' })] });
   for (const [k, o] of [['m0', 'top-1'], ['m1', 'top-1'], ['m2', 'top-1']]) f.setPart(o, k, { part_key: k, random_id: '1', sender_id: 'Bot20', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: JSON.stringify(k === 'm0' ? { messageId: 5, documentId: '900' } : { messageId: 5 }) });
   const documents = [];
-  const transport = { async verifyMessage({ messageId, documentId }) { documents.push(documentId); return { size: 10, sha256: null, messageId }; } };
+  const transport = { async verifyMessage({ messageId, documentId }) { documents.push(documentId); return { size: 10, sha256: null, messageId, documentId: documentId ?? '901' }; } };
   const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1', options: { globalConcurrency: 2, renewEveryMs: 10_000 } });
   const r = await w.runOnce();
   assert.equal(r.length, 2, 'solo 2 jobs por pasada (concurrencia global 2)');
@@ -82,6 +82,7 @@ test('runOnce: claim acotado por concurrencia global, handlers ejecutan, complet
   const r2 = await w.runOnce();
   assert.deepEqual(r2.map((x) => [x.jobId, x.outcome]), [['j3', 'done'], ['job-commit-top-1', 'done']]);
   assert.deepEqual(documents.map(String).sort(), ['900', 'null', 'null'], 'el documento del recibo llega a la verificación del proveedor');
+  assert.deepEqual(f.log.filter((l) => l[0] === 'verify').map((l) => l[3]).sort(), ['900', '901', '901'], 'se guarda el documento que devuelve el proveedor');
   assert.equal(w.metrics.maxConcurrent, 2);
   const h = await w.health();
   assert.deepEqual([h.owner, h.running, h.backlog, h.blocked], ['w1', 0, 0, 0]);
@@ -110,7 +111,7 @@ test('clasificación de fallos: transitorio → QUEUED con backoff (Retry-After 
   // lease robado durante la ejecución: el worker viejo no confirma (fenced) y no marca fallo
   const g = fakeOps({ jobs: [job('s', 'TRANSFER_VERIFY', { partKey: 'm0' })] });
   g.setPart('top-1', 'm0', { part_key: 'm0', random_id: '1', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}' });
-  const slow = { async verifyMessage() { g.jobs[0].lease = { owner: 'other', generation: '99' }; return { size: 10 }; } };
+  const slow = { async verifyMessage() { g.jobs[0].lease = { owner: 'other', generation: '99' }; return { size: 10, documentId: '1' }; } };
   const w2 = createCatalogWorker({ pool: g.pool, operations: { ...g.ops, async recordVerification() { throw Object.assign(new Error('stale'), { code: 'LEASE_FENCED' }); } }, transport: slow, owner: 'w1' });
   const r2 = await w2.runOnce();
   assert.deepEqual([r2[0].outcome, w2.metrics.fenced, g.log.some((l) => l[0] === 'done' || l[0] === 'fail')], ['fenced', 1, false]);
@@ -121,13 +122,14 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   f.setPart('top-1', 'a', { part_key: 'a', random_id: '10', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
   f.setPart('top-2', 'b', { part_key: 'b', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
   f.setPart('top-3', 'c', { part_key: 'c', random_id: '12', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
-  const transport = { async searchByRandomId({ randomId }) { return randomId === '10' ? [] : randomId === '11' ? [{ messageId: 77, size: 10, sha256: null }] : [{ messageId: 1, size: 10 }, { messageId: 2, size: 10 }]; }, async proveUniqueMatch() { return true; }, async verifyMessage() { throw new Error('never'); } };
+  const transport = { async searchByRandomId({ randomId }) { return randomId === '10' ? [] : randomId === '11' ? [{ messageId: 77, documentId: '7077', size: 10, sha256: null }] : [{ messageId: 1, size: 10 }, { messageId: 2, size: 10 }]; }, async proveUniqueMatch() { return true; }, async verifyMessage() { throw new Error('never'); } };
   const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1', options: { globalConcurrency: 3 } });
   const r = await w.runOnce();
   const by = Object.fromEntries(r.map((x) => [x.jobId, x]));
   assert.deepEqual([by.r0.outcome, by.r1.outcome, by.r2.outcome], ['retry', 'done', 'blocked']);
   assert.deepEqual(f.log.find((l) => l[0] === 'fail' && l[1] === 'r0').slice(2, 4), [true, 60_000], 'incierto: retry acotado, nunca reenvío');
   assert.deepEqual(f.log.filter((l) => l[0] === 'receipt').map((l) => l.slice(1)), [['b', 77]], 'adopción del recibo solo con una coincidencia inequívoca');
+  assert.deepEqual(f.log.filter((l) => l[0] === 'verify').map((l) => [l[1], l[3]]), [['b', '7077']], 'la verificación guarda el documento encontrado');
   assert.ok(f.jobs.some((j) => j.kind === 'TRANSFER_COMMIT' && j.operationId === 'top-2'));
   assert.equal(w.metrics.reconcileUncertain, 1);
   assert.equal(f.log.filter((l) => l[0] === 'receipt' && l[1] === 'c').length, 0, 'ambiguo: no se elige ni se borra');
@@ -208,4 +210,13 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   assert.deepEqual(calls.map((c) => c[0]), [0, 1000, 2000]);
   assert.equal(w.metrics.abandonedExpired, 4);
   assert.ok(logs.some((l) => l[0] === '[catalog-worker] sweep error' && l[1] === 'CATALOG_UNAVAILABLE'));
+});
+
+test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLUSIVE, reintento)', async () => {
+  const f = fakeOps({ jobs: [job('v', 'TRANSFER_VERIFY', { partKey: 'm0' })] });
+  f.setPart('top-1', 'm0', { part_key: 'm0', random_id: '1', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}' });
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport: { async verifyMessage() { return { size: 10, sha256: null }; } }, owner: 'w1' });
+  const [r] = await w.runOnce();
+  assert.deepEqual([r.outcome, r.error], ['retry', 'VERIFY_INCONCLUSIVE']);
+  assert.equal(f.log.some((l) => l[0] === 'verify'), false);
 });

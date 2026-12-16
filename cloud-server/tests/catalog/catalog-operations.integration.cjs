@@ -64,7 +64,7 @@ async function transfer(ops, hdr, op, { verify = true, messageBase = 5000 } = {}
   for (const [i, p] of op.parts.entries()) {
     await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: p.partKey });
     await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, receipt: { messageId: messageBase + i, documentId: `${900000 + i}`, size: Number(p.declaredSize) } });
-    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256 } });
+    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256, documentId: `${900000 + i}` } });
   }
 }
 
@@ -101,9 +101,11 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
     { job_id: `job-commit-${op.operationId}`, user_id: lib.userId, kind: 'TRANSFER_COMMIT', payload: { reason: 'CLIENT_COMMIT' } },
     { job_id: `job-verify-${op.operationId}-m0`, user_id: lib.userId, kind: 'TRANSFER_VERIFY', payload: { partKey: 'm0' } },
   ]);
-  // verificación del proveedor independiente del recibo: tamaño distinto → mismatch; correcta → READY
-  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 999 } }), (e) => e.code === 'VERIFICATION_MISMATCH');
-  const v = await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, sha256: sha('bytes-1000') } });
+  // verificación del proveedor independiente del recibo: tamaño o documento distinto → mismatch; sin documento → 400; correcta → READY
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 999, documentId: '1234' } }), (e) => e.code === 'VERIFICATION_MISMATCH');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '4321' } }), (e) => e.code === 'VERIFICATION_MISMATCH', 'el recibo trae otro documento');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'EVIDENCE_DOCUMENT_ID');
+  const v = await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, sha256: sha('bytes-1000'), documentId: '1234' } });
   assert.deepEqual([v.verified, v.ready], [true, true]);
   assert.equal((await ops.getOperation({ userId: lib.userId, operationId: op.operationId })).status, 'READY');
   const c = await ops.commitOperation({ ...hdr, operationId: op.operationId });
@@ -151,8 +153,8 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   assert.deepEqual([replay.operationId, replay.replay], [op.operationId, true]);
   assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
   await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ keyId: '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0e' }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
-  // La clave en crudo no entra en el hash (contrato): con el mismo keyId es una repetición y la clave preparada sigue siendo la primera.
-  assert.equal((await ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ key: crypto.randomBytes(32).toString('base64url') }) })).replay, true);
+  // C7.8 ampliada: el hash de la petición incluye sha256(clave); el mismo keyId con otra clave es otra petición y la clave preparada sigue siendo la primera.
+  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ key: crypto.randomBytes(32).toString('base64url') }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
   assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
   // KEY_ID_TAKEN: un keyId no se reutiliza en otra operación; nada se crea.
   const before = await libRow(pool, lib.userId);
@@ -173,10 +175,12 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   await pool.query("UPDATE transport_bots SET telegram_user_id = '7770001' WHERE id = 'Bot20'");
   await assert.rejects(ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 31, size: 1016, senderId: '1234' } }), (e) => e.code === 'RECEIPT_CONFLICT');
   await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 31, size: 1016, senderId: '7770001' } });
-  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1016, sha256: sha('cipher') } });
+  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1016, sha256: sha('cipher'), documentId: '8080' } });
+  assert.equal((await pool.query('SELECT provider_document_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows[0].provider_document_id, '8080', 'un recibo sin documento toma el del proveedor');
   const c = await ops.commitOperation({ ...hdr, operationId: op.operationId });
   assert.equal(c.status, 200);
   const fileId = c.operation.result.installed[0].fileId;
+  assert.equal(fileId, `f-${op.operationId.slice(4)}-MASTER`, 'el id del archivo lleva el uuid entero de la operación (no 8 hex)');
   const fileKey = await fileKeysMod.loadFileKey(pool, { userId: lib.userId, generationId: lib.generationId, fileId });
   assert.deepEqual([fileKey.keyId, fileKey.state, fileKey.plainSha256, fileKey.wrappedKey, fileKey.kekVersion], [K1, 'ACTIVE', sha('plain'), staged[0].wrapped_key, 1], 'la clave preparada se instala tal cual');
   assert.equal((await pool.query('SELECT beat_id FROM catalog_file_keys WHERE key_id = $1', [K1])).rows[0].beat_id, op.beatId);
@@ -369,7 +373,7 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   ]);
   // la reconciliación (T11) adopta el recibo y verifica → READY → commit
   await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 42, size: 1000 } });
-  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 } });
+  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' } });
   assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
   // jobs: claim con lease, renew, callback viejo fenced, complete, fail con backoff y BLOCKED al octavo transitorio
   const j1 = await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'm0' } });
@@ -386,7 +390,7 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   assert.deepEqual([c.length, c[0].jobId, c[0].lease.generation], [1, a[0].jobId, '2']);
   await assert.rejects(ops.completeJob({ jobId: a[0].jobId, lease: a[0].lease }), (e) => e.code === 'LEASE_FENCED');
   await assert.rejects(ops.renewJobLease({ jobId: a[0].jobId, lease: a[0].lease }), (e) => e.code === 'LEASE_FENCED');
-  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 }, lease: { jobId: a[0].jobId, owner: 'worker-a', generation: '1' } }), (e) => e.code === 'LEASE_FENCED', 'resultado de worker antiguo no confirma nada');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' }, lease: { jobId: a[0].jobId, owner: 'worker-a', generation: '1' } }), (e) => e.code === 'LEASE_FENCED', 'resultado de worker antiguo no confirma nada');
   assert.deepEqual(await ops.completeJob({ jobId: a[0].jobId, lease: c[0].lease }), { jobId: a[0].jobId, state: 'DONE' });
   let f = await ops.failJob({ jobId: b[0].jobId, lease: b[0].lease, error: 'FLOOD_WAIT', transient: true, retryAfterMs: 30_000 });
   assert.deepEqual([f.state, f.delayMs >= 30_000], ['QUEUED', true]);

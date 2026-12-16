@@ -4,6 +4,7 @@
 // PostgreSQL en catalog-doors.integration.cjs (CI).
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { loadDoorKinds, createDoorStore, DOOR_BEATS_MAX } = require('../../catalog/door-store.js');
 const { DOOR_KINDS, decideAccess } = require('../../catalog/doors.js');
 
@@ -26,6 +27,28 @@ function fakeClient({ beatRow = { state: 'ACTIVE', privacy: null, downloadable: 
   };
 }
 const noTx = { mutate: () => assert.fail('validation must reject before opening a transaction') };
+
+// Transacción de prueba para createDoor: guarda las órdenes idempotentes y las puertas insertadas en memoria.
+function memoryTx() {
+  const requests = new Map();
+  const doors = [];
+  const client = {
+    async query(sql, params = []) {
+      if (sql.includes('FROM access_door_kinds')) return { rows: KIND_ROWS };
+      if (sql.startsWith('SELECT request_hash')) return { rows: requests.has(params[1]) ? [requests.get(params[1])] : [] };
+      if (sql.startsWith('SELECT count(*)')) return { rows: [{ n: params[2].length }] };
+      if (sql.startsWith('INSERT INTO access_doors(')) {
+        const [, door_id, kind, mode, rights, token_hash] = params;
+        doors.push({ door_id, token_hash });
+        return { rows: [{ door_id, kind, mode, rights, state: 'ACTIVE', version: '1', starts_at: null, expires_at: null, created_at: 0, revoked_at: null }] };
+      }
+      if (sql.startsWith('INSERT INTO access_door_beats')) return { rows: [] };
+      if (sql.startsWith('INSERT INTO access_door_requests')) { requests.set(params[1], { request_hash: params[2], result_json: params[3] }); return { rows: [] }; }
+      throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
+    },
+  };
+  return { requests, doors, mutate: (_userId, _hdr, fn) => fn({ client, uid: OWNER, ctx: { generation_id: 'g-1' } }) };
+}
 
 test('loadDoorKinds maps access_door_kinds to the rows of DOOR_KINDS', async () => {
   const kinds = await loadDoorKinds(fakeClient());
@@ -67,15 +90,33 @@ test('loadFacts: beat and sharing defaults, door rows with the owner, kinds cach
   }
 });
 
+test('createDoor: the server makes the token, keeps only its sha256 and returns it once', async () => {
+  const tx = memoryTx();
+  const store = createDoorStore({ libraryTx: tx, now: () => Date.UTC(2026, 11, 16) });
+  const base = { userId: OWNER, era: 'e', epoch: '1', mode: 'OPEN', rights: 'LISTEN' };
+  const link = await store.createDoor({ ...base, idempotencyKey: 'k-link', kind: 'LINK', beatIds: ['b-1'] });
+  assert.match(link.doorToken, /^[A-Za-z0-9_-]{43}$/, '32 random bytes in base64url');
+  assert.equal(link.replay, false);
+  assert.equal(tx.doors[0].token_hash, crypto.createHash('sha256').update(link.doorToken).digest('hex'));
+  assert.equal(tx.requests.get('k-link').result_json.includes(link.doorToken), false, 'the token is not persisted for the replay');
+  const again = await store.createDoor({ ...base, idempotencyKey: 'k-link', kind: 'LINK', beatIds: ['b-1'] });
+  assert.deepEqual([again.replay, 'doorToken' in again, again.door.doorId], [true, false, link.door.doorId], 'a replay never brings the token back');
+  const other = await store.createDoor({ ...base, idempotencyKey: 'k-link-2', kind: 'LINK', beatIds: ['b-1'] });
+  assert.notEqual(other.doorToken, link.doorToken);
+  // a kind without token stores no hash and returns no token; a client-sent tokenHash is ignored
+  const profile = await store.createDoor({ ...base, idempotencyKey: 'k-prof', kind: 'PROFILE', beatIds: [], tokenHash: HASH });
+  assert.deepEqual(['doorToken' in profile, tx.doors.at(-1).token_hash], [false, null]);
+});
+
 test('door commands validate their input before any transaction', async () => {
   const store = createDoorStore({ libraryTx: noTx, now: () => Date.UTC(2026, 11, 16) });
-  const base = { userId: OWNER, era: 'e', epoch: '1', idempotencyKey: 'k-1', kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', beatIds: ['b-1'], tokenHash: HASH };
+  const base = { userId: OWNER, era: 'e', epoch: '1', idempotencyKey: 'k-1', kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', beatIds: ['b-1'] };
   const create = [
     [{ idempotencyKey: '' }, 'IDEMPOTENCY_KEY'], [{ idempotencyKey: 'bad key' }, 'IDEMPOTENCY_KEY'], [{ kind: 'link' }, 'KIND'], [{ kind: undefined }, 'KIND'],
     [{ mode: 'PUBLIC' }, 'MODE'], [{ rights: 'DOWNLOAD' }, 'RIGHTS'], [{ beatIds: 'b-1' }, 'BEAT_IDS'], [{ beatIds: ['b-1', 'b-1'] }, 'BEAT_IDS'],
     [{ beatIds: [''] }, 'BEAT_IDS'], [{ beatIds: Array.from({ length: DOOR_BEATS_MAX + 1 }, (_, i) => `b-${i}`) }, 'BEAT_IDS'],
     [{ startsAt: 'not a date' }, 'STARTS_AT'], [{ expiresAt: {} }, 'EXPIRES_AT'], [{ expiresAt: Date.UTC(2026, 11, 15) }, 'EXPIRES_AT'],
-    [{ startsAt: '2027-01-02T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z' }, 'EXPIRES_AT'], [{ tokenHash: 'raw-token' }, 'TOKEN_HASH'],
+    [{ startsAt: '2027-01-02T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z' }, 'EXPIRES_AT'],
   ];
   for (const [over, reason] of create) {
     await assert.rejects(store.createDoor({ ...base, ...over }), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, reason);
