@@ -711,10 +711,11 @@
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_FROZEN",
         "409 SESSION_LEASE_INVALID (arriendo ajeno, vencido o con bot no elegible)",
+        "429 SESSION_LEASE_LIMIT (8 arriendos vivos por usuario)",
         "503 DRAWERS_NOT_READY (sin cajón abierto o sin bot elegible)",
         "503 TRANSFER_UNAVAILABLE (plano directo apagado)"
       ],
-      "notes": "Arriendo de un bot de la familia de los cajones (direct_session_leases): la reserva caduca a los 120 s si no se vincula; vincular la pone ACTIVE hasta expiresAt. Sin chat propio: la respuesta lista los cajones vivos. Sin INDEX, MASTER ni activación en la petición. La clave temporal no se revoca en el servidor: caduca (≤15 min)."
+      "notes": "Arriendo de un bot de la familia de los cajones (direct_session_leases): `{}` devuelve el arriendo vivo de la misma sesión web si su bot sigue elegible; la reserva caduca a los 120 s si no se vincula; vincular la pone ACTIVE hasta expiresAt. Sin chat propio: la respuesta lista los cajones vivos. Sin INDEX, MASTER ni activación en la petición. La clave temporal no se revoca en el servidor: caduca (≤15 min)."
     },
     {
       "status": "delivered",

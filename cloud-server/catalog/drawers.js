@@ -4,7 +4,8 @@
 //  - Cajón de escritura: el OPEN menos cargado de la única familia ACTIVE. Los contadores se suben al confirmar (recordStored).
 //  - Arriendo: cada arriendo nuevo toma el bot elegible menos ocupado; la renovación conserva el bot mientras siga elegible y, si deja de
 //    serlo, da un arriendo nuevo que sustituye al viejo (handover). Vivo = RESERVED|ACTIVE con expires_at futuro; no hay barrido.
-//  - El dueño de un arriendo es (user_id, web_session_hash): cualquier otra sesión recibe 409 SESSION_LEASE_INVALID.
+//  - El dueño de un arriendo es (user_id, web_session_hash): cualquier otra sesión recibe 409 SESSION_LEASE_INVALID. Una reserva nueva
+//    reutiliza el arriendo vivo de ese par si su bot sigue elegible; si no, nace otro, hasta USER_LEASES_MAX vivos por usuario (429).
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
@@ -13,6 +14,8 @@ const { sharedTx } = require('./library-tx');
 const LEASE_LOCK_KEY = 0x42474458;
 const RESERVE_TTL_MS = 120_000;
 const PREWARM_MAX = 50;
+// Arriendos vivos por usuario como mucho (todas sus sesiones web juntas): sin tope, una cuenta podría llenar el cupo de todos los bots.
+const USER_LEASES_MAX = 8;
 const HASH_RE = /^[0-9a-f]{64}$/;
 const SESSION_RE = /^ds-[0-9a-f-]{36}$/;
 const BOT_ID_MAX = 128;
@@ -26,7 +29,8 @@ const ELIGIBLE_BOT_SQL = `(b.role = 'TRANSPORT' AND NOT b.quarantined AND NOT b.
   AND NOT EXISTS (SELECT 1 FROM transport_drawers ed WHERE ed.family_id = b.family_id AND ed.state IN ('OPEN', 'SEALED')
     AND NOT EXISTS (SELECT 1 FROM transport_drawer_members em WHERE em.drawer_id = ed.drawer_id AND em.bot_id = b.id AND em.state = 'ACTIVE')))`;
 // Arriendos vivos de b en el instante `at` (un parámetro, o now() de SQL).
-const liveLeasesSql = (at) => `(SELECT count(*) FROM direct_session_leases l WHERE l.bot_id = b.id AND l.status IN ('RESERVED', 'ACTIVE') AND l.expires_at > ${at})::int`;
+const LIVE_SQL = (l, at) => `${l}.status IN ('RESERVED', 'ACTIVE') AND ${l}.expires_at > ${at}`;
+const liveLeasesSql = (at) => `(SELECT count(*) FROM direct_session_leases l WHERE l.bot_id = b.id AND ${LIVE_SQL('l', at)})::int`;
 const ACTIVE_FAMILIES_SQL = "(SELECT count(*) FROM transport_drawer_families WHERE state = 'ACTIVE')::int";
 const OPEN_DRAWERS_SQL = `transport_drawers d JOIN transport_drawer_families f ON f.family_id = d.family_id AND f.state = 'ACTIVE' WHERE d.state = 'OPEN'`;
 const LEASE_COLS = 'session_id, user_id, bot_id, family_id, status, replaces, created_at, bound_at, expires_at, renewals';
@@ -136,7 +140,8 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
     return r.rows.map((x) => ({ chatId: x.chat_id, writable: x.state === 'OPEN' }));
   }
 
-  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (D2, sin nonce).
+  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (D2, sin nonce). Si el par (usuario, sesión web) ya tiene un arriendo
+  // vivo con bot elegible (y es el preferido, si lo hay), se devuelve ese: recargar la página no acumula arriendos.
   async function reserveLease({ userId, webSessionHash, preferBotId = null, warmBotIds = [] } = {}) {
     const uid = checkOwner({ userId, webSessionHash });
     if (preferBotId !== null && (typeof preferBotId !== 'string' || !preferBotId || preferBotId.length > BOT_ID_MAX)) throw inputInvalid('PREFER_BOT');
@@ -144,6 +149,14 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
     return tx(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock($1)', [LEASE_LOCK_KEY]);
       const at = now();
+      const r = (await client.query(`SELECT ${LEASE_COLS}, (SELECT count(*) FROM direct_session_leases u WHERE u.user_id = $1 AND ${LIVE_SQL('u', '$3')})::int AS user_live
+        FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT ${LEASE_COLS} FROM direct_session_leases l WHERE l.user_id = $1 AND l.web_session_hash = $2 AND ${LIVE_SQL('l', '$3')}
+          AND ($4::text IS NULL OR l.bot_id = $4) AND EXISTS (SELECT 1 FROM transport_bots b WHERE b.id = l.bot_id AND ${ELIGIBLE_BOT_SQL})
+          ORDER BY l.created_at DESC LIMIT 1) x ON true`, [uid, webSessionHash, at, preferBotId])).rows[0];
+      if (r.session_id) return toLease(r);
+      if (r.user_live >= USER_LEASES_MAX) {
+        throw new CatalogQueryError('SESSION_LEASE_LIMIT', 429, 'too many live transfer sessions for this account', { reason: 'USER_CAP', max: USER_LEASES_MAX, retryAfterMs: 30_000 });
+      }
       return insertReserved(client, at, { uid, webSessionHash, bot: await pickBot(client, at, { preferBotId, warmBotIds }) });
     });
   }
@@ -206,4 +219,4 @@ function createDrawers({ pool = null, now = () => new Date(), randomUUID = () =>
   return Object.freeze({ assertReady, liveDrawers, reserveLease, bindLease, renewLease, releaseLease, leaseForTicket, prewarmCandidates });
 }
 
-module.exports = { LEASE_LOCK_KEY, RESERVE_TTL_MS, ELIGIBLE_BOT_SQL, writeDrawerFor, recordStored, memberBotsForChat, createDrawers };
+module.exports = { LEASE_LOCK_KEY, RESERVE_TTL_MS, USER_LEASES_MAX, ELIGIBLE_BOT_SQL, writeDrawerFor, recordStored, memberBotsForChat, createDrawers };
