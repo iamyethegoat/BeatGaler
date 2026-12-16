@@ -108,15 +108,25 @@ function createMasterPort({ client, masterId = 'Master01', botIdentity = poolBot
 }
 
 /**
- * Sesión MASTER acotada (master-storage.js: una conexión, sin reconexión ni espera automática por FLOOD_WAIT) → { port, close() }. La usan
- * la CLI de operador y cada pasada del monitor de membresía del Cloud.
+ * Sesión MASTER acotada (master-storage.js: una conexión, sin reconexión ni espera automática por FLOOD_WAIT, conexión con plazo) → { port,
+ * close() }. Antes de conectar toma el cerrojo MASTER en `pool` (si otro proceso tiene MASTER: MASTER_BUSY) y close() lo suelta; close() es
+ * idempotente. La usan la CLI de operador y cada pasada del monitor de membresía del Cloud.
  */
-async function openMasterSession({ masterId = 'Master01' } = {}) {
-  const { makeMasterClient, connectBoundedMasterClient, closeMasterClient } = require('./master-storage');
-  const { MASTER_TIMEOUTS } = require('./master-storage-transport');
-  const master = makeMasterClient(true);
-  try { await connectBoundedMasterClient(master); } catch (error) { await closeMasterClient(master, MASTER_TIMEOUTS, true, null); throw error; }
-  return { port: createMasterPort({ client: master.client, masterId }), close: () => closeMasterClient(master, MASTER_TIMEOUTS, false, true) };
+async function openMasterSession({ pool, masterId = 'Master01' } = {}) {
+  const { makeMasterClient, connectBoundedMasterClient, closeMasterClient, acquireMasterLock } = require('./master-storage');
+  const { MASTER_TIMEOUTS, withMasterDeadline } = require('./master-storage-transport');
+  const unlock = await acquireMasterLock(pool);
+  let master = null;
+  try {
+    master = makeMasterClient(true);
+    await withMasterDeadline('connect', MASTER_TIMEOUTS, () => connectBoundedMasterClient(master));
+  } catch (error) {
+    if (master) await closeMasterClient(master, MASTER_TIMEOUTS, true, null);
+    await unlock();
+    throw error;
+  }
+  let closed = null;
+  return { port: createMasterPort({ client: master.client, masterId }), close: () => (closed ??= closeMasterClient(master, MASTER_TIMEOUTS, false, true).finally(unlock)) };
 }
 
 function failure(error) {
@@ -428,9 +438,12 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
   return Object.freeze({ createDrawer, addBots, openDrawer, sealDrawer, monitorOnce, readAdminLog });
 }
 
-// Monitor de membresía del Cloud: una pasada cada `intervalMs`, nunca dos a la vez. Devuelve stop(), que espera a la pasada en curso.
-function startMembershipMonitor({ operator, intervalMs = 600_000, log = () => {} } = {}) {
+// Monitor de membresía del Cloud: una pasada cada `intervalMs`, nunca dos a la vez. Cada pasada tiene un plazo (`passMs`; al vencer, su
+// señal se aborta y la pasada cierra MASTER) y la siguiente se programa siempre. Si otro proceso tiene MASTER (MASTER_BUSY), la pasada se
+// salta. stop() espera a la pasada en curso como mucho `stopMs`: nunca frena el apagado.
+function startMembershipMonitor({ operator, intervalMs = 600_000, passMs = 300_000, stopMs = 5_000, log = () => {} } = {}) {
   if (!operator || typeof operator.monitorOnce !== 'function') throw new Error('the membership monitor needs a drawer operator');
+  const { withMasterDeadline } = require('./master-storage-transport');
   let timer = null; let running = null; let stopped = false;
   const schedule = () => {
     if (stopped) return;
@@ -439,9 +452,9 @@ function startMembershipMonitor({ operator, intervalMs = 600_000, log = () => {}
   };
   function tick() {
     timer = null;
-    running = Promise.resolve().then(() => operator.monitorOnce()).then(
+    running = withMasterDeadline('pass', { pass: passMs }, (signal) => operator.monitorOnce({ signal })).then(
       (r) => log('drawer-monitor', { drawers: r.drawers, missing: r.missing.length, drift: r.drift.length, repaired: r.repaired.length, failed: r.failed.length, stoppedBy: r.stoppedBy && r.stoppedBy.code }),
-      (error) => log('drawer-monitor-failed', { code: (error && error.code) || 'UNEXPECTED' }),
+      (error) => (error && error.code === 'MASTER_BUSY' ? log('drawer-monitor-skipped', { code: 'MASTER_BUSY' }) : log('drawer-monitor-failed', { code: (error && error.code) || 'UNEXPECTED' })),
     ).finally(() => { running = null; schedule(); });
   }
   schedule();
@@ -449,7 +462,12 @@ function startMembershipMonitor({ operator, intervalMs = 600_000, log = () => {}
     stopped = true;
     if (timer) clearTimeout(timer);
     timer = null;
-    return running || Promise.resolve();
+    if (!running) return Promise.resolve();
+    return new Promise((resolve) => {
+      const cap = setTimeout(resolve, stopMs);
+      if (typeof cap.unref === 'function') cap.unref();
+      running.finally(() => { clearTimeout(cap); resolve(); });
+    });
   };
 }
 

@@ -28,6 +28,15 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const drawerSql = { writeDrawerFor() {}, recordStored() {} };
   const drawers = { leaseForTicket() {} };
   const stopMonitor = () => {};
+  // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
+  const master = { opened: [], closes: 0, pending: null };
+  const openMasterSession = async (args) => {
+    master.opened.push(args);
+    let fail; const closedSignal = new Promise((_, reject) => { fail = reject; });
+    closedSignal.catch(() => {});
+    return { port: { closedSignal }, close: async () => { master.closes++; fail(new Error('MASTER closed')); } };
+  };
+  const createDrawerOperator = ({ master: port }) => ({ monitorOnce: () => (master.pending ? port.closedSignal : Promise.resolve({ drawers: 0 })) });
   const prepareControlPlaneCutover = record('cutover', cutover);
   const stubs = {
     './control-plane-cutover-runtime': { prepareControlPlaneCutover },
@@ -53,7 +62,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/file-keys': { createFileKeys: record('fileKeys', fileKeys) },
     './catalog/drawers': { ...drawerSql, createDrawers: record('drawers', drawers) },
     './catalog/shared-media': { buildDoors: record('doors', null) },
-    './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor) },
+    './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
   const load = Module.prototype.require;
@@ -69,7 +78,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
   });
   return {
-    assembly, calls, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
+    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -121,6 +130,24 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off');
+});
+
+test('monitor: cada pasada abre MASTER con el pool del Cloud y lo cierra; al vencer su plazo cierra MASTER y la pasada termina', async (t) => {
+  const f = fixture(t);
+  await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' });
+  const { operator } = f.input('monitor');
+  assert.deepEqual(await operator.monitorOnce({ signal: new AbortController().signal }), { drawers: 0 });
+  assert.deepEqual([f.master.opened, f.master.closes], [[{ pool: f.pool, masterId: 'Master01' }], 1]);
+  f.master.pending = true;
+  const expiry = new AbortController();
+  const pass = operator.monitorOnce({ signal: expiry.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  expiry.abort(new Error('deadline'));
+  await assert.rejects(pass, /MASTER closed/);
+  assert.ok(f.master.closes >= 2, 'the expired pass closed its MASTER session');
+  const late = new AbortController(); late.abort(new Error('already expired'));
+  await assert.rejects(operator.monitorOnce({ signal: late.signal }), /already expired/);
+  assert.equal(f.master.opened.length, 3);
 });
 
 test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQL REUSED_UNROTATED', async (t) => {

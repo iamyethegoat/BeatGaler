@@ -1,5 +1,6 @@
-// The operator tools only bound the close of their MASTER connection.
+// Deadlines of a bounded MASTER session: connecting (connect + GetState) and closing.
 const MASTER_TIMEOUTS = Object.freeze({
+  connect: 15000,
   close: 3000,
 });
 

@@ -1,7 +1,8 @@
 'use strict';
 // Ola 2 · CLI de operador de los cajones (contrato §2.9) sobre drawer-operator.js. Simulación por defecto, como catalog/native-cli.js:
 // sin --apply no escribe en PostgreSQL ni en Telegram. Con --apply enseña el plan y pide escribir el destino antes de hacer nada.
-// Como mucho un EditAdmin cada 2 s (lo garantiza el operador). Proceso aparte: nunca corre dentro del servicio Cloud.
+// Como mucho un EditAdmin cada 2 s (lo garantiza el operador). Proceso aparte: nunca corre dentro del servicio Cloud. La sesión MASTER lleva
+// el cerrojo MASTER (master-storage.js): si el monitor del Cloud u otra herramienta la tiene, se para con STOP-ENV MASTER_BUSY.
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createDrawerOperator, openMasterSession } = require('../drawer-operator');
@@ -13,7 +14,8 @@ Uso:
 
 La URL de PostgreSQL se pasa SIEMPRE con --database-url; DATABASE_URL y el resto del entorno se ignoran. Sin --apply todo es simulación:
 nada se escribe en PostgreSQL ni en Telegram. Con --apply se muestra el plan y hay que escribir el destino para confirmarlo.
-Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo (detalle en stderr), 4 error inesperado.
+Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo (detalle en stderr), 4 error inesperado. Si otro proceso (el monitor del Cloud u
+otra herramienta) tiene la sesión MASTER: STOP-ENV MASTER_BUSY, sin cambios; repetir más tarde.
 
 Comandos:
   status                                         Familias, cajones y miembros (solo SQL).
@@ -61,7 +63,7 @@ async function status(pool) {
 }
 
 /**
- * `openMaster()` → { port, close() }: la sesión MASTER, solo si el comando la necesita. `confirm({ command, target, plan })` → boolean.
+ * `openMaster({ pool, masterId })` → { port, close() }: la sesión MASTER con su cerrojo, solo si el comando la necesita. `confirm({ command, target, plan })` → boolean.
  */
 function createDrawersCli({ pool, openMaster, confirm, log = () => {}, now, sleep, createOperator = createDrawerOperator }) {
   async function run(argv) {
@@ -77,7 +79,7 @@ function createDrawersCli({ pool, openMaster, confirm, log = () => {}, now, slee
     const args = spec.args(parsed.flags);
     let session = null;
     try {
-      if (spec.telegram[apply ? 1 : 0]) session = await openMaster({ masterId: parsed.flags['master-id'] || 'Master01' });
+      if (spec.telegram[apply ? 1 : 0]) session = await openMaster({ pool, masterId: parsed.flags['master-id'] || 'Master01' });
       const operator = createOperator({ pool, master: session && session.port, log, ...(now ? { now } : {}), ...(sleep ? { sleep } : {}) });
       const plan = await spec.call(operator, { ...args, dryRun: true });
       if (!apply) return { exitCode: 0, result: { command, mode: 'dry-run', plan, apply_hint: 'repeat with --apply to make these changes' } };
@@ -89,7 +91,7 @@ function createDrawersCli({ pool, openMaster, confirm, log = () => {}, now, slee
     }
   }
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof NativeCliError || (error && error.code === 'MASTER_BUSY')) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
@@ -118,7 +120,8 @@ async function main(argv) {
     return 2;
   }
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-drawers-cli' });
+  // Una conexión la ocupa el cerrojo MASTER mientras dura la sesión; las otras dos, el operador.
+  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 3, application_name: 'beatgaler-drawers-cli' });
   pool.on('error', () => {});
   const log = (event, fields) => process.stderr.write(`${JSON.stringify({ event, ...fields })}\n`);
   const cli = createDrawersCli({ pool, openMaster: openMasterSession, confirm: confirmOnTerminal, log });
