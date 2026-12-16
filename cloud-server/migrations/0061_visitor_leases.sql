@@ -19,7 +19,7 @@ DECLARE
   r text;
 BEGIN
   SELECT role INTO r FROM transport_bots WHERE id = NEW.bot_id;
-  IF FOUND AND r <> CASE NEW.principal WHEN 'VISITOR' THEN 'VISITOR' ELSE 'TRANSPORT' END THEN
+  IF FOUND AND r <> (CASE NEW.principal WHEN 'VISITOR' THEN 'VISITOR' ELSE 'TRANSPORT' END) THEN
     RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a % lease cannot use a % bot', NEW.principal, r USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || NEW.user_id;
   END IF;
   RETURN NEW;

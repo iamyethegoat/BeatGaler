@@ -89,14 +89,14 @@ CREATE TRIGGER access_door_links_kind BEFORE INSERT OR UPDATE OF owner_user_id, 
 -- INSERT touched are locked in a fixed order before counting, so two concurrent statements cannot both pass with a stale count.
 CREATE FUNCTION access_door_beats_cap() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  over text;
+  owner_id text;
 BEGIN
   PERFORM 1 FROM access_doors a WHERE (a.owner_user_id, a.door_id) IN (SELECT owner_user_id, door_id FROM new_rows)
     ORDER BY a.owner_user_id, a.door_id FOR NO KEY UPDATE;
-  SELECT n.owner_user_id INTO over FROM (SELECT DISTINCT owner_user_id, door_id FROM new_rows) n
+  SELECT n.owner_user_id INTO owner_id FROM (SELECT DISTINCT owner_user_id, door_id FROM new_rows) n
     WHERE (SELECT count(*) FROM access_door_beats b WHERE b.owner_user_id = n.owner_user_id AND b.door_id = n.door_id) > 500 LIMIT 1;
   IF FOUND THEN
-    RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a door holds at most 500 beats' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || over;
+    RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a door holds at most 500 beats' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || owner_id;
   END IF;
   RETURN NULL;
 END $$;
