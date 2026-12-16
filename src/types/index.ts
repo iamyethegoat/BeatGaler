@@ -44,7 +44,6 @@ export interface Beat {
 
 export interface AppSettings {
   beats_folder: string | null;
-  incomplete_warnings_enabled: boolean;
   custom_cursor_enabled: boolean;
   beatgaler_user_id?: string | null;
   telegram_cloud_connected?: boolean;

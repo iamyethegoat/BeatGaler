@@ -2,7 +2,6 @@ import type { AppSettings, Beat } from "../types";
 
 export interface PlatformPreferencesPort {
   load(): Promise<AppSettings>;
-  setIncompleteWarnings(enabled: boolean): Promise<void>;
   setCustomCursor(enabled: boolean): Promise<void>;
 }
 

@@ -28,7 +28,9 @@ const allowed = new Set([
   "Unlicense",
   "(MIT AND Zlib)",
   "(MIT OR CC0-1.0)",
-  "(MIT OR GPL-3.0-or-later)"
+  "(MIT OR GPL-3.0-or-later)",
+  "(MPL-2.0 OR Apache-2.0)",
+  "(Apache-2.0 AND MIT)"
 ]);
 
 // css-value 0.0.1 omits license metadata from its npm manifest, but its
@@ -39,6 +41,14 @@ const metadataOverrides = new Map([
     license: "MIT",
     evidence: "upstream README: visionmedia/css-value, MIT license"
   }]
+]);
+
+// Excepciones por paquete aceptadas por el propietario (2026-12-16). Solo valen
+// con el nombre y la cadena de licencia exactos; no amplian el conjunto global.
+const acceptedLicenses = new Map([
+  ["@breezystack/lamejs", { license: "LGPL-3.0", evidence: "owner accepted 2026-12-16: separate chunk, unmodified" }],
+  ["mediabunny", { license: "MPL-2.0", evidence: "owner accepted 2026-12-16: unmodified" }],
+  ["jsonify", { license: "Public Domain", evidence: "owner accepted 2026-12-16: declares Public Domain" }]
 ]);
 
 const packages = [];
@@ -57,7 +67,9 @@ for (const [packagePath, metadata] of Object.entries(lock.packages ?? {})) {
     metadataOverride: override?.evidence ?? null
   };
   packages.push(entry);
-  if (!license || !allowed.has(license)) failures.push(entry);
+  const accepted = acceptedLicenses.get(name);
+  if (accepted?.license === license) entry.metadataOverride = accepted.evidence;
+  else if (!license || !allowed.has(license)) failures.push(entry);
 }
 
 fs.mkdirSync(path.dirname(reportPath), { recursive: true });

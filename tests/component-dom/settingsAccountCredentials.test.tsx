@@ -17,7 +17,7 @@ const csrf = "fake-current-csrf";
 const rotatedCsrf = "fake-rotated-csrf";
 const reauth = "fake-reauth-token";
 const props = {
-  currentFolder: null, showIncompleteWarnings: true, onIncompleteWarningsChanged() {},
+  currentFolder: null,
   customCursorEnabled: true, onCustomCursorChanged() {}, telegramConnected: false,
   networkOnline: true, telegramUsername: null, async onDisconnectTelegram() {},
   onClose() {}, onFolderChanged() {},

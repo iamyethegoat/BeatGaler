@@ -19,7 +19,7 @@ import { getAppTheme, setAppTheme } from "../../src/components/appTheme";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const THEME_KEY = "beatgaler:web-theme:v1";
-const base = { currentFolder: null, showIncompleteWarnings: true, onIncompleteWarningsChanged: () => {}, customCursorEnabled: true,
+const base = { currentFolder: null, customCursorEnabled: true,
   onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
   onDisconnectTelegram: async () => {}, onFolderChanged: () => {}, hideCustomCursor: true };
 
@@ -76,7 +76,7 @@ describe("Settings object", () => {
     const view = await mount({ localCaches });
     await view.click("Preferences");
     const rows = Array.from(view.host.querySelectorAll(".bgst-body .bg-row-text > b"), item => item.textContent);
-    expect(rows).toEqual(["Appearance", "Incomplete file warnings", "Cache"]);
+    expect(rows).toEqual(["Appearance", "Cache"]);
     expect(view.host.querySelector(".bgst-body")!.textContent).not.toMatch(/\d\s?(KB|MB|GB)|Gallery data|Audio starts|Original covers/);
     expect(view.host.querySelector('[role="status"]')).toBeNull();
     await view.click("Clear cache");

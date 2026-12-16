@@ -274,10 +274,11 @@ jobs:
       - name: Install locked cloud-server graph
         run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
 
+      - name: Typecheck on Windows
+        run: npm run test:typecheck
+
       - name: Run Windows Web and Cloud checks
-        run: |
-          npm run test:typecheck
-          npm run test:fast
+        run: npm run test:fast
 
   macos-native-smoke:
     name: Web and Cloud gate on macOS (${{ matrix.arch }})

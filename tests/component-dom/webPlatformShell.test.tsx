@@ -31,11 +31,9 @@ describe("BeatGaler Web platform shell", () => {
   beforeEach(() => localStorage.clear());
 
   it("persists shared browser preferences", async () => {
-    await webAdapter.preferences.setIncompleteWarnings(false);
     await webAdapter.preferences.setCustomCursor(false);
 
     const settings = await webAdapter.preferences.load();
-    expect(settings.incomplete_warnings_enabled).toBe(false);
     expect(settings.custom_cursor_enabled).toBe(false);
   });
 
@@ -48,8 +46,6 @@ describe("BeatGaler Web platform shell", () => {
       root.render(<SettingsPanel
         trashSource={{ listBeats: async () => [], restoreBeat: vi.fn(), purgeBeats: async () => 0 }}
         currentFolder={null}
-        showIncompleteWarnings
-        onIncompleteWarningsChanged={() => undefined}
         customCursorEnabled
         onCustomCursorChanged={() => undefined}
         telegramConnected
@@ -71,7 +67,6 @@ describe("BeatGaler Web platform shell", () => {
     expect(preferences).toBeTruthy();
     await act(async () => preferences?.click());
 
-    expect(host.textContent).toContain("Incomplete file warnings");
     expect(host.textContent).toContain("Custom cursor");
     expect(host.textContent).not.toContain("Playback cache");
 
