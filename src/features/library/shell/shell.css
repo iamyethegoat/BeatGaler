@@ -3,10 +3,6 @@
 
 /* The page. The scroller (.lab-gallery-main) is the only thing that scrolls; header, veil and dock float over it. */
 .bgs-page {
-  /* A whole number of covers wide (150px + 46px between them): header, tag row and grid share this width, centred. */
-  --vx-w: calc(round(down, min(1326px, 100vw - 48px) + 46px, 196px) - 46px);
-  /* Space at each side of that width inside the scroller; --bgs-scrollbar (the scroller's own bar) is set by GalleryChrome. */
-  --bgs-edge: calc((100vw - var(--bgs-scrollbar, 0px) - var(--vx-w)) / 2);
   --bgs-top: 16px;
   height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
 }
@@ -19,10 +15,14 @@
   mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
   background: linear-gradient(90deg, rgba(var(--bg-page-rgb), .3) 0%, rgba(var(--bg-page-rgb), .97) 22%, rgba(var(--bg-page-rgb), .97) 62%, rgba(var(--bg-page-rgb), .3) 80%, rgba(var(--bg-page-rgb), .3) 100%); }
 
-/* Header: one row as wide as the grid — places · tags · search · sort · Select · account. */
+/* Header: one row as wide as the grid — places · tags · search · sort · Select · account. The header is the grid's page
+   (gallery.css: --gallery-page-width), centred over the scroller without its scrollbar (--bgs-scrollbar, set by
+   GalleryChrome), with the grid's columns; the row spans them all, so it has the grid's width and edges. */
 .bg-gallery-chrome { display: contents; }
-.bgs-header { position: fixed; z-index: 80; top: var(--bgs-top); left: var(--bgs-edge); width: var(--vx-w); height: 44px; display: flex; align-items: center; gap: 10px; pointer-events: none; }
-.bgs-header > * { pointer-events: auto; }
+.bgs-header { position: fixed; z-index: 80; top: var(--bgs-top); left: 0; right: var(--bgs-scrollbar, 0px); width: var(--gallery-page-width); margin: 0 auto; height: 44px;
+  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center; pointer-events: none; }
+.bgs-header-row { grid-column: 1 / -1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; }
+.bgs-header-row > * { pointer-events: auto; }
 .bgs-tools { display: flex; gap: 10px; flex: none; }
 .bgs-search { display: inline-flex; }
 .bgs-search > .bg-field { width: 220px; }
