@@ -1,13 +1,15 @@
 'use strict';
 // Ola 2 — dobles de prueba de las claves de archivo BGE1 y de los cajones. Sin red ni Telegram.
 //  - testKeyring/testFileKeys: un anillo de claves fijo con la forma de resolveSecretEnvelopeKeyring.
-//  - seedDrawer/testDrawers: un cajón OPEN y el doble SQL de drawers.js (writeDrawerFor, recordStored) con un arriendo fijo (leaseForTicket).
+//  - seedDrawer/testDrawers: un cajón OPEN y drawers.js (writeDrawerFor, recordStored) con un arriendo fijo (leaseForTicket) de TEST_SESSION,
+//    para las pruebas que no tratan de sesiones. Las que sí, usan createDrawers con bots sembrados (seedDrawerBots).
 //  - withTestKeys: las pruebas que no tratan de claves crean operaciones como antes; el doble añade tamaños en claro y una clave por slot,
 //    deterministas por (usuario, clave de idempotencia, slot) para que una repetición idempotente mande lo mismo, y ata cada parte nueva al bot
 //    de transporte como lo hará el ticket de la sesión. `size` sigue siendo el tamaño de los bytes guardados, que ahora son los cifrados.
 const crypto = require('crypto');
 const { createFileKeys, cipherSizeOf } = require('../../catalog/file-keys.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
+const { writeDrawerFor, recordStored } = require('../../catalog/drawers.js');
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest();
 const TEST_KEK = sha256('beatgaler-test-kek-v1');
@@ -35,18 +37,20 @@ async function seedDrawer(pool, { familyId = 'A', drawerId = 'dr-test', chatId =
   return { drawerId, chatId, familyId };
 }
 
-// Doble de drawers.js (§2.1): el cajón OPEN menos cargado de la familia ACTIVE; el arriendo del ticket es siempre el de `botId`.
+// Bots de transporte de la familia, miembros ACTIVE del cajón (y permitidos por la activación nativa, si la hay).
+async function seedDrawerBots(pool, botIds, { familyId = 'A', drawerId = 'dr-test' } = {}) {
+  for (const id of botIds) {
+    await pool.query("INSERT INTO transport_bots(id, family_id) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET family_id = EXCLUDED.family_id", [id, familyId]);
+    await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ($1, $2, 'ACTIVE', 'POST_ONLY', now()) ON CONFLICT DO NOTHING", [drawerId, id]);
+  }
+  await pool.query("UPDATE catalog_native_activation SET transport_bot_ids = (SELECT jsonb_agg(DISTINCT x)::text FROM (SELECT jsonb_array_elements_text(transport_bot_ids::jsonb) AS x UNION SELECT unnest($1::text[])) u)", [botIds]);
+}
+
+// La sesión de las pruebas que no tratan de sesiones: el doble de leaseForTicket la acepta siempre con el bot fijo.
+const TEST_SESSION = Object.freeze({ webSessionHash: 'a'.repeat(64), sessionId: 'ds-00000000-0000-4000-8000-000000000000' });
 function testDrawers({ botId = 'Bot20' } = {}) {
   return Object.freeze({
-    async writeDrawerFor(client) {
-      const d = (await client.query(`SELECT d.drawer_id, d.chat_id, d.family_id FROM transport_drawers d
-        JOIN transport_drawer_families f ON f.family_id = d.family_id AND f.state = 'ACTIVE' WHERE d.state = 'OPEN' ORDER BY d.objects_count, d.drawer_id LIMIT 1`)).rows[0];
-      if (!d) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'no open drawer', { reason: 'NO_OPEN_DRAWER' });
-      return { drawerId: d.drawer_id, chatId: d.chat_id, familyId: d.family_id };
-    },
-    async recordStored(client, items) {
-      for (const i of items) await client.query('UPDATE transport_drawers SET objects_count = objects_count + $2, bytes_count = bytes_count + $3 WHERE chat_id = $1', [i.chatId, i.objects, i.bytes]);
-    },
+    writeDrawerFor, recordStored,
     async leaseForTicket(_client, { userId, webSessionHash, sessionId } = {}) {
       if (!userId || !webSessionHash || !sessionId) throw new CatalogQueryError('SESSION_LEASE_INVALID', 409, 'no live lease for this session', {});
       return { sessionId, userId, botId, familyId: 'A', status: 'ACTIVE' };
@@ -120,4 +124,4 @@ function withTestKeys(ops, { bindTo = 'Bot20' } = {}) {
 // El servicio de operaciones con cajones y claves de prueba, envuelto por withTestKeys (para las pruebas que no tratan de claves).
 const keyedOperations = (operations, options = {}) => withTestKeys(operations.createCatalogOperations({ drawers: testDrawers(), fileKeys: testFileKeys(), ...options }));
 
-module.exports = { TEST_KEK, DRAWER_CHAT, testKeyring, testFileKeys, plainOf, seedDrawer, testDrawers, keyedIntent, withTestKeys, keyedOperations, bge1Encrypt, bge1ReadPlain };
+module.exports = { TEST_KEK, DRAWER_CHAT, TEST_SESSION, testKeyring, testFileKeys, plainOf, seedDrawer, seedDrawerBots, testDrawers, keyedIntent, withTestKeys, keyedOperations, bge1Encrypt, bge1ReadPlain };

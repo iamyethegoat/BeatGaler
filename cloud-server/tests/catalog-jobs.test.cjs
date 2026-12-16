@@ -88,8 +88,8 @@ const cases = [
   ['direct reconcile', [['FROM catalog_operation_parts', [{ op_status: 'TRANSFERRING', dispatch_state: 'DISPATCHED' }]],
     ['SELECT attempt, status, outcome', [{}]]],
     async (db) => assert.rejects(createCatalogDirect({ ...db,
-      operations: { markDispatched: assert.fail, putReceipt: assert.fail },
-    }).issueSendTicket({ ...request, partKey }), { code: 'PART_UNCERTAIN' })],
+      operations: { markDispatched: assert.fail, putReceipt: assert.fail, bindSenderInTx: assert.fail }, drawers: { leaseForTicket: assert.fail },
+    }).issueSendTicket({ ...request, webSessionHash: 'a'.repeat(64), sessionId: `ds-${uuid}`, partKey }), { code: 'PART_UNCERTAIN' })],
   ['purge request', [['coalesce(max(export_position)', [{ p: -1 }]], ['SELECT restore_hold', [library]], purgeRow],
     (db) => createCatalogPurge(db).requestPurge({ ...request, idempotencyKey: 'sample-key' })],
   ['purge cleanup', [['SELECT restore_hold', [library]], ['SELECT DISTINCT purge_id', [{ purge_id: purgeId }]]],
@@ -105,6 +105,7 @@ const cases = [
 // Ola 1b: one INSERT text. Direct and purge bound the same kind they used to inline ('TRANSFER_RECONCILE', 'PURGE') as $3,
 // and the worker form only lost the compact placeholder spacing; connections, order and the rest of every trace are unchanged.
 // Ola 2 S3: transfer verify/commit/reconcile only add p.plain_size to the part read, and verify joins transport_bots for the bound bot's user id.
+// Ola 2 S2: the direct ticket's part read also adds p.plain_size (the ticket returns the plain size); the session lease is checked after PART_UNCERTAIN.
 const deduplicatedSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (job_id) DO NOTHING";
 const directSql = deduplicatedSql;
 const purgeSql = deduplicatedSql;
@@ -152,7 +153,7 @@ const baseline = {
       ['client', directSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    '48b83d7322f0dcf30f3c5cfb68a6bb6e453f6a8b8147d4598342dfd6d7335ed1',
+    '263bfd202ecf5f9b9d92c8d63038eaff4ccb28c618ac9269dab4d700febf1047',
   ],
   'purge request': [
     [
@@ -234,7 +235,7 @@ test('Direct replays an uncertain report and enqueues only one reconciliation af
     ['FROM catalog_operation_parts', partRows[1]],
     ['SELECT capability_hash, status', [{ status: 'CONSUMED' }]],
   ]);
-  const direct = createCatalogDirect({ ...db, operations: { markDispatched: assert.fail, putReceipt: assert.fail } });
+  const direct = createCatalogDirect({ ...db, operations: { markDispatched: assert.fail, putReceipt: assert.fail, bindSenderInTx: assert.fail } });
   const report = { ...request, partKey, attempt: 1, outcome: 'UNCERTAIN' };
   const expected = { state: 'UNCERTAIN', reconcile: true, resend: 'BLOCKED', retryAfterMs: 60000, replay: true };
   const jobId = `job-reconcile-top-${uuid}-FILES_0_0`;

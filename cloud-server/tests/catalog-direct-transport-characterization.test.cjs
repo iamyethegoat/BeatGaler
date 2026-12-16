@@ -260,26 +260,6 @@ function fakePermanentAuthorization(t) {
   return imports;
 }
 
-function fakeCatalogPool() {
-  const library = {
-    user_id: 'catalog-user', vault_id: 'vault', authority: 'POSTGRES', migration_state: 'IDLE',
-    authority_era: 'era', authority_epoch: '2', current_chat_id: chatId,
-  };
-  const client = {
-    async query(sql, params) {
-      if (sql.includes('FROM catalog_native_activation')) return { rows: [{ transport_bot_ids: JSON.stringify(pool.map(bot => bot.id)) }] };
-      if (sql === 'BEGIN READ ONLY' || sql === 'COMMIT') return { rows: [] };
-      assert.deepEqual(params, [library.user_id]);
-      if (sql.includes('FROM control_plane_flush_quarantine')) return { rows: [] };
-      if (sql.includes('FROM catalog_libraries l')) return { rows: [library] };
-      if (sql.includes('SELECT v.transport_bot_id AS bot_id')) return { rows: [{ bot_id: botId }] };
-      assert.fail('Consulta inesperada del catálogo: ' + sql);
-    },
-    release() {},
-  };
-  return { query: client.query, async connect() { return client; } };
-}
-
 async function observeRoute(router, method, url, request = {}) {
   const stack = Array.isArray(router.stack) ? router.stack : (router._router || router.router).stack;
   const route = stack.find(layer => layer.route?.path === url && layer.route.methods[method])?.route;
@@ -295,7 +275,9 @@ async function observeRoute(router, method, url, request = {}) {
   });
 }
 
-test('transformSession y POST /catalog/v1/direct/session emiten bootstrap y vínculo sin secretos', async (t) => {
+// Ola 2 (S2): la sesión ya no sale del chat CURRENT ni del bot del vault, sino de un arriendo (drawers.js); la ruta con arriendos, sus
+// ventanas y sus 409 se prueban en catalog-direct.test.cjs y catalog-direct.integration.cjs. Aquí queda la frontera de autorización real.
+test('transformSession emite bootstrap y vínculo sin secretos', async (t) => {
   const { transport } = fixture(t);
   const imports = fakePermanentAuthorization(t);
   const { transformSession } = require('../productive-temp-auth-boundary');
@@ -304,50 +286,25 @@ test('transformSession y POST /catalog/v1/direct/session emiten bootstrap y vín
   assertPublic(rejected);
   assert.equal(rejected.ok, false);
 
-  const { assembleServerCatalog } = require('../catalog-assembly');
-  const { readCatalogConfig } = require('../catalog/config');
-  const { createCatalogRouter } = require('../catalog/routes');
-  const env = {
-    NODE_ENV: 'test', BEATGALER_CATALOG_NATIVE_ENABLED: 'true',
-    BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0',
-  };
-  const { authority, queries, direct } = await assembleServerCatalog({
-    ctx: { pool: fakeCatalogPool(), config: readCatalogConfig(env) },
-    env, cutover: { authority: 'postgres' }, onGatewayConfigured() {},
-  });
-  const router = createCatalogRouter({
-    getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }),
-    authority, queries, direct, authenticate: () => ({ id: 'catalog-user' }),
-  });
-  const start = (body) => observeRoute(router, 'post', '/catalog/v1/direct/session', { body });
-  const bootstrap = await start({});
-  assert.equal(bootstrap.status, 200);
-  assertPublic(bootstrap.body);
-  assert.deepEqual(bootstrap.body.temp_auth, { version: 1, api_id: 12345, dc_id: 2, expected_bot_id: '2020', expires_at: null, binding: null });
-  assert.equal(bootstrap.body.temp_auth_required, true);
-  assert.equal(bootstrap.body.protocol, 'catalog-v1-direct');
-  assert.equal(bootstrap.body.mode, 'galer-direct-temp-mtproto');
-  assert.equal(bootstrap.body.session_id, internal.session_id);
-  assert.equal(bootstrap.body.transport_id, botId);
-  assert.deepEqual(bootstrap.body.catalog, { authority_era: 'era', authority_epoch: '2', chat_id: chatId });
+  const bootstrap = await transformSession(internal, null);
+  assertPublic(bootstrap);
+  assert.deepEqual(bootstrap.temp_auth, { version: 1, api_id: 12345, dc_id: 2, expected_bot_id: '2020', expires_at: null, binding: null });
+  assert.equal(bootstrap.temp_auth_required, true);
+  assert.equal(bootstrap.mode, 'galer-direct-temp-mtproto');
+  assert.equal(bootstrap.session_id, internal.session_id);
+  assert.equal(bootstrap.transport_id, botId);
 
   const expiresAt = Math.floor(Date.now() / 1000) + 300;
   const long = (low) => ({ low, high: 0, unsigned: false });
-  const binding = await start({ tempAuthMetadata: { expiresAt, msgId: long(4), nonce: long(1), tempAuthKeyId: long(2), tempSessionId: long(3) } });
-  assert.equal(binding.status, 200);
-  assertPublic(binding.body);
-  assert.equal(binding.body.session_id, bootstrap.body.session_id);
-  assert.equal(binding.body.temp_auth_required, false);
-  assert.equal(binding.body.temp_auth.expires_at, expiresAt);
-  assert.ok(Buffer.from(binding.body.temp_auth.binding.encrypted_message, 'base64').length > 24);
+  const binding = await transformSession(internal, { expiresAt, msgId: long(4), nonce: long(1), tempAuthKeyId: long(2), tempSessionId: long(3) });
+  assertPublic(binding);
+  assert.equal(binding.session_id, bootstrap.session_id);
+  assert.equal(binding.temp_auth_required, false);
+  assert.equal(binding.temp_auth.expires_at, expiresAt);
+  assert.ok(Buffer.from(binding.temp_auth.binding.encrypted_message, 'base64').length > 24);
   const keyId = crypto.createHash('sha1').update(permanentKey).digest().subarray(-8);
-  assert.deepEqual(binding.body.temp_auth.binding.perm_auth_key_id, { low: keyId.readInt32LE(), high: keyId.readInt32LE(4), unsigned: false });
+  assert.deepEqual(binding.temp_auth.binding.perm_auth_key_id, { low: keyId.readInt32LE(), high: keyId.readInt32LE(4), unsigned: false });
   assert.deepEqual(imports, [{ _: 'auth.importBotAuthorization', flags: 0, apiId: 12345, apiHash, botAuthToken: botToken }]);
-
-  const invalid = await start({ tempAuthMetadata: { expiresAt: 1 } });
-  assert.equal(invalid.status, 400);
-  assert.equal(invalid.body.detail.reason, 'TEMP_AUTH_EXPIRY');
-  assertPublic(invalid.body);
 });
 
 test('GET /transport/status publica la identidad del pool y omite incluso las credenciales anidadas de su fixture', async () => {

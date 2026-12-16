@@ -2,18 +2,19 @@
 // E77 — Doble del NAVEGADOR para sembrar archivos en las pruebas de integración: el único transporte de archivos es Direct B
 // (ticket del servidor → envío del navegador a Telegram → recibo). El «navegador» es un cliente de operador sobre el Telegram fake; el Cloud
 // (módulos reales) nunca ve los bytes. Conserva la forma en dos pasos que usaban las pruebas (`issueUploadCapability` + `uploadPart`): el primero
-// pide el ticket y el segundo hace el envío directo y entrega el recibo.
+// pide el ticket (con la sesión fija de testDrawers) y el segundo hace el envío directo y entrega el recibo.
 const crypto = require('crypto');
 const { createCatalogDirect } = require('../../catalog/direct.js');
+const { TEST_SESSION, testDrawers } = require('./catalog-file-keys.cjs');
 
 function createDirectSeeder({ pool, authority, operations, browser, resolveProjectAccess = async () => ({ maxBytes: 2_000_000_000 }) } = {}) {
   if (!browser || typeof browser.sendPart !== 'function') throw new Error('createDirectSeeder requires a browser double with sendPart');
-  const direct = createCatalogDirect({ pool, authority, operations, resolveProjectAccess });
+  const direct = createCatalogDirect({ pool, authority, operations, drawers: testDrawers(), resolveProjectAccess });
   const tickets = new Map();
   const readAll = async (stream) => { const chunks = []; for await (const c of stream) chunks.push(Buffer.from(c)); return Buffer.concat(chunks); };
 
   async function issueUploadCapability({ userId, era, epoch, operationId, partKey } = {}) {
-    const t = await direct.issueSendTicket({ userId, era, epoch, operationId, partKey });
+    const t = await direct.issueSendTicket({ userId, ...TEST_SESSION, era, epoch, operationId, partKey });
     const token = crypto.randomBytes(32).toString('base64url');
     tickets.set(token, t);
     return { token, operationId, partKey, attempt: t.attempt, declaredSize: String(t.size), declaredSha256: t.declaredSha256, singleUse: true };

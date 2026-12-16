@@ -6,6 +6,7 @@
 //  mutate        lock de la biblioteca con era/época + cuarentena + rechazo de una biblioteca congelada.
 //  continuePurge mutate que admite una biblioteca congelada (la purga en curso termina).
 //  round         igual que continuePurge, para las rondas de Shuffle (D13.3).
+//  sharedTx      fuera de una biblioteca: tablas compartidas (cajones y arriendos de sesión, drawers.js).
 // Sin biblioteca POSTGRES, read/deriveWrite cierran y liberan la conexión y responden con resolveContext (404/409).
 // Cada llamador elige solo plazos: statement_timeout y, en las lecturas, un tope total.
 
@@ -24,13 +25,14 @@ const NO_LIBRARY = Symbol('no native library');
 const COUNTER_COLUMNS = new Map([['active', 'active_count'], ['trash', 'trash_count'], ['pending', 'pending_count'], ['purging', 'purging_count']]);
 const NATIVE_RULES = new Set(['BGL01', 'BGN04', 'BGA05', 'BGC02']);
 const SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
-const LOCKED_ALLOW_FROZEN = Object.freeze({ begin: 'BEGIN', guarded: true, lock: true, writes: true, rejectFrozen: false });
+const WRITE_TX = 'BEGIN';
+const LOCKED_ALLOW_FROZEN = Object.freeze({ begin: WRITE_TX, guarded: true, lock: true, writes: true, rejectFrozen: false });
 const INTENTS = Object.freeze({
   read: { begin: SNAPSHOT, guarded: true },
   // D13.4 (propietario): con la cuenta en cuarentena se sigue viendo cómo terminan las operaciones en curso.
   status: { begin: SNAPSHOT, guarded: false },
-  deriveWrite: { begin: 'BEGIN', guarded: true, writes: true },
-  mutate: { begin: 'BEGIN', guarded: true, lock: true, writes: true, rejectFrozen: true },
+  deriveWrite: { begin: WRITE_TX, guarded: true, writes: true },
+  mutate: { begin: WRITE_TX, guarded: true, lock: true, writes: true, rejectFrozen: true },
   continuePurge: LOCKED_ALLOW_FROZEN,
   // D13.3 (propietario): Shuffle opera sobre la ronda, no sobre el catálogo; no se bloquea por biblioteca congelada.
   round: LOCKED_ALLOW_FROZEN,
@@ -94,6 +96,33 @@ function createPublish(client, uid, ctx) {
   };
 }
 
+// Apertura, plazo por sentencia, cierre y deshacer de toda transacción del catálogo.
+async function transact(client, begin, timeoutMs, fn) {
+  await client.query(begin);
+  try {
+    await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
+    const out = await fn();
+    await client.query('COMMIT');
+    return out;
+  } catch (error) {
+    // `commit: true` conserva lo escrito antes de un error de dominio (p. ej. marcar un conflicto).
+    await client.query(error?.commit === true ? 'COMMIT' : 'ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
+// Transacción corta sobre tablas compartidas entre bibliotecas (cajones y arriendos de sesión): sin biblioteca, cuarentena ni contexto.
+async function sharedTx(pool, variant, fn, { timeoutMs = STATEMENT_TIMEOUT_MS } = {}) {
+  if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
+  let client;
+  try { client = await pool.connect(); } catch (error) { throw translateSqlError(error, variant); }
+  try {
+    return await transact(client, WRITE_TX, timeoutMs, () => fn(client));
+  } catch (error) {
+    throw translateSqlError(error, variant);
+  } finally { client.release(); }
+}
+
 // `variant` solo nombra al llamador en el log; no cambia la política.
 function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEOUT_MS, readDeadlineMs = null }) {
   async function run(userId, intent, headers, fn) {
@@ -105,32 +134,22 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
     const deadlineMs = p.writes ? null : readDeadlineMs;
     let deadlineError;
 
-    async function work() {
-      await client.query(p.begin);
-      try {
-        await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
-        const tx = { client, uid };
-        if (p.guarded) {
-          await assertNotQuarantined(client, uid);
-          if (p.lock) {
-            tx.ctx = await authority.requireLibraryForMutation(client, { userId: uid, ...headers });
-            if (p.rejectFrozen && tx.ctx.migration_state !== 'IDLE') throw new CatalogQueryError('LIBRARY_FROZEN', 409, 'library is not accepting mutations', { migration_state: tx.ctx.migration_state });
-            tx.publish = createPublish(client, uid, tx.ctx);
-          } else {
-            tx.ctx = (await client.query(LIB_SQL, [uid])).rows[0];
-            if (!tx.ctx || tx.ctx.authority !== 'POSTGRES' || !tx.ctx.active_generation_id) throw NO_LIBRARY;
-          }
+    const work = () => transact(client, p.begin, timeoutMs, async () => {
+      const tx = { client, uid };
+      if (p.guarded) {
+        await assertNotQuarantined(client, uid);
+        if (p.lock) {
+          tx.ctx = await authority.requireLibraryForMutation(client, { userId: uid, ...headers });
+          if (p.rejectFrozen && tx.ctx.migration_state !== 'IDLE') throw new CatalogQueryError('LIBRARY_FROZEN', 409, 'library is not accepting mutations', { migration_state: tx.ctx.migration_state });
+          tx.publish = createPublish(client, uid, tx.ctx);
+        } else {
+          tx.ctx = (await client.query(LIB_SQL, [uid])).rows[0];
+          if (!tx.ctx || tx.ctx.authority !== 'POSTGRES' || !tx.ctx.active_generation_id) throw NO_LIBRARY;
         }
-        if (p.writes) tx.enqueue = (job) => queue.enqueue(client, uid, job);
-        const out = await fn(tx);
-        await client.query('COMMIT');
-        return out;
-      } catch (error) {
-        // `commit: true` conserva lo escrito antes de un error de dominio (p. ej. marcar un conflicto).
-        await client.query(error?.commit === true ? 'COMMIT' : 'ROLLBACK').catch(() => {});
-        throw error;
       }
-    }
+      if (p.writes) tx.enqueue = (job) => queue.enqueue(client, uid, job);
+      return fn(tx);
+    });
 
     try {
       return await (deadlineMs ? withDeadline(work(), deadlineMs, (error) => {
@@ -161,4 +180,4 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
   });
 }
 
-module.exports = { createLibraryTx, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };
+module.exports = { createLibraryTx, sharedTx, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };

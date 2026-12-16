@@ -200,6 +200,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola2-catalog-drawers",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-drawers.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t10-catalog-worker",
           "cmd": [
             "node",
@@ -854,6 +864,16 @@
           "network": "deny"
         },
         {
+          "id": "ola2-catalog-drawers",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-drawers.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t11-transport-gateway",
           "cmd": [
             "node",
@@ -1010,6 +1030,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-direct.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
+        },
+        {
+          "id": "catalog-drawers-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-drawers.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000

@@ -85,7 +85,7 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'library-tx.js') allowed.push('./queue'); // C7: el resto encola por la transacción (tx.enqueue/enqueueAutocommit) o por operations
     if (f === 'queue.js') allowed.splice(0, allowed.length, './authority'); // C7: solo JSON canónico; la conexión se recibe del llamador
     if (f === 'prefix-packs.js') allowed.push('./transport-gateway'); // E75: solo el marcador del paquete; verificador inyectado; sin fs, SDK ni red
-    if (f === 'direct.js') allowed.push('./transport-gateway'); // E70: Direct B; solo caption/identidad del gateway (sin SDK ni red); sesión y vinculación inyectadas
+    if (f === 'direct.js') allowed.push('./transport-gateway', './operations'); // E70: Direct B; solo caption/identidad del gateway (sin SDK ni red); sesión y vinculación inyectadas. Ola 2: de ./operations solo la regla SQL de posible envío (C7.8)
     if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
     if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
     if (f === 'routes.js') allowed.push('express');

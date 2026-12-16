@@ -58,7 +58,7 @@ function modules(pool) {
   const ops = withTestKeys(operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }), drawers, fileKeys }));
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
-  const direct = createCatalogDirect({ pool, authority: a, operations: ops });
+  const direct = createCatalogDirect({ pool, authority: a, operations: ops, drawers });
   const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
   const packs = packsMod.createPrefixPacks({ pool, authority: a, gateway: serverGw, drawers, fileKeys });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: serverGw, purge: null, owner: 'w', options: { globalConcurrency: 4, renewEveryMs: 100_000, stepsPerClaim: 4 } });
@@ -95,7 +95,7 @@ async function importMp3(m, lib, name, plain, { replaceOf = null, commit = true 
   if (replaceOf) { const v = (await m.pool.query('SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, replaceOf])).rows[0].v; op = await m.ops.createOperation({ ...hdr, idempotencyKey: `k${++keyN}`, intent: { kind: 'REPLACE', beatId: replaceOf, expectedVersion: v, parts: [spec], keys } }); }
   else op = await m.ops.createOperation({ ...hdr, idempotencyKey: `k${++keyN}`, intent: { kind: 'IMPORT', parts: [spec], keys, metadata: { name } } });
   if (!commit) return op.beatId;
-  const t = await m.direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+  const t = await m.direct.issueSendTicket({ ...hdr, ...SESSION, operationId: op.operationId, partKey: 'm0' });
   assert.equal(t.chatId, DRAWER_CHAT, 'los bytes van al cajón');
   const sent = await m.browserGw.sendPart({ operationId: t.operationId, partKey: 'm0', randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: cipher.length, buffer: cipher }, mimeType: t.mime, fileName: t.filename });
   await m.direct.submitReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', attempt: t.attempt, receipt: { messageId: sent.messageId, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
