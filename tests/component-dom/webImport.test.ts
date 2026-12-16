@@ -67,9 +67,12 @@ describe("BeatGaler Web single-beat import", () => {
   it("keeps conversion errors observable by Save until Review is cancelled", async () => {
     vi.mocked(createWebWavMaster).mockRejectedValueOnce(new Error("conversion failed"));
     const candidate = createWebImportCandidate(new File(["bad"], "Broken.wav", { type: "audio/wav" }));
+    expect(webImportPort.preparationFailure(candidate.beat.id)).toBeNull();
     await expect(candidate.hydrated).rejects.toThrow("conversion failed");
     await expect(webImportPort.preparedFiles(candidate.beat.id)).rejects.toThrow("conversion failed");
+    expect(webImportPort.preparationFailure(candidate.beat.id)?.message).toBe("conversion failed");
     webImportPort.releaseBeat(candidate.beat.id);
+    expect(webImportPort.preparationFailure(candidate.beat.id)).toBeNull();
     expect(webImportPort.slotFilesForBeat(candidate.beat.id)).toEqual({});
     expect(webImportPort.fileForBeat(candidate.beat.id)).toBeNull();
   });

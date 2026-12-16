@@ -138,15 +138,15 @@ describe("galería de invitado", () => {
     // El reproductor se suelta antes de quitar los dobles de <audio> (jsdom no implementa load).
     afterEach(() => { act(() => root.unmount()); root = createRoot(host); vi.restoreAllMocks(); });
     const settle = async () => { await act(async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); }); };
-    /** Suelta el WAV en la galería vacía y guarda la revisión tal cual, antes de que acabe su conversión. */
-    const dropAndSave = async (file: File) => {
+    /** Suelta el WAV en la galería vacía: se abre su revisión y empieza su conversión. */
+    const dropWav = async (file: File) => {
       await open();
       const event = new Event("drop", { cancelable: true, bubbles: true });
       Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [file], items: [{ kind: "file", type: file.type }] } });
       await act(async () => { window.dispatchEvent(event); await new Promise((resolve) => setTimeout(resolve, 0)); });
-      await click(button("Save and finish"));
-      await settle();
     };
+    /** Suelta el WAV y guarda la revisión tal cual, antes de que acabe su conversión. */
+    const dropAndSave = async (file: File) => { await dropWav(file); await click(button("Save and finish")); await settle(); };
     const playing = () => made[0]?.getAttribute("src");
 
     it("se guarda y se reproduce desde el WAV mientras se hace el MP3; al llegar, el MP3 queda guardado sin cortar lo que suena", async () => {
@@ -183,6 +183,19 @@ describe("galería de invitado", () => {
       expect(playing()).toBeNull();
       expect(appAlert).toHaveBeenCalledTimes(1);
       expect(vi.mocked(appAlert).mock.calls[0][0]).toMatchObject({ title: "Import failed" });
+    });
+    it("si la conversión ya falló al guardar, el beat no entra ni cuenta como añadido, y la revisión dice por qué", async () => {
+      await dropWav(wavFile());
+      await act(async () => { convert.fail(new Error("Could not convert WAV to MASTER MP3 at 320 kbps. Unable to decode audio data")); });
+      await settle();
+      await click(button("Save and finish"));
+      await settle();
+      expect(await box.list()).toEqual([]);
+      expect(host.querySelectorAll("[data-card]")).toHaveLength(0);
+      expect(tracked).not.toContain("guest_beat_added");
+      // La revisión sigue abierta con el motivo, como antes de poder guardar un WAV sin su MP3.
+      expect(document.querySelector("[data-review]")).not.toBeNull();
+      expect(document.querySelector(".bgo-error")?.textContent).toContain("Unable to decode audio data");
     });
     it("salir de la galería detiene la conversión; el beat queda guardado con su WAV para que la cuenta haga el MP3", async () => {
       const wav = wavFile();

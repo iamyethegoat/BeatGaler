@@ -4,7 +4,7 @@ import { createWebWavMaster } from "../features/import/webWavMaster";
 import type { PlatformImportCandidate, PlatformImportPort, PlatformImportSlotFiles, PlatformImportSlotKind } from "./contracts";
 import { PROJECT_DAW_ACCEPT } from "../features/projects/projectFileTypes";
 
-const webFiles = new Map<string, { file: File; objectUrl: string; slots: PlatformImportSlotFiles; ready: Promise<void>; controller: AbortController }>();
+const webFiles = new Map<string, { file: File; objectUrl: string; slots: PlatformImportSlotFiles; ready: Promise<void>; failure: Error | null; controller: AbortController }>();
 
 function createId(): string {
   const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -60,6 +60,7 @@ export function createWebImportCandidate(file: File): PlatformImportCandidate {
     objectUrl,
     slots: (isWav ? { WAV: file } : { MASTER: file }) as PlatformImportSlotFiles,
     ready: Promise.resolve(),
+    failure: null as Error | null,
     controller: new AbortController(),
   };
   webFiles.set(id, entry);
@@ -68,6 +69,9 @@ export function createWebImportCandidate(file: File): PlatformImportCandidate {
       if (webFiles.get(id) !== entry) throw new Error("The import was cancelled.");
       entry.objectUrl = URL.createObjectURL(master);
       entry.slots.MASTER = master;
+    }, (error: unknown) => {
+      entry.failure = error instanceof Error ? error : new Error(String(error));
+      throw entry.failure;
     });
   }
   const hydrated = Promise.all([parseId3FromFile(file), entry.ready]).then(([metadata]) => ({
@@ -155,6 +159,9 @@ export const webImportPort: PlatformImportPort = {
   },
   slotFilesForBeat(id) {
     return { ...(webFiles.get(id)?.slots || {}) };
+  },
+  preparationFailure(id) {
+    return webFiles.get(id)?.failure ?? null;
   },
   async preparedFiles(id) {
     const entry = webFiles.get(id);

@@ -1,5 +1,9 @@
 import { readBlobAsArrayBuffer } from "../audio/mp3Metadata";
 import { sleep } from "../../lib/async";
+import { UnconvertibleWavError } from "./unconvertibleWavError";
+
+/** The same file fails again: decoding refused it, or its audio cannot be encoded. An abort or a lack of memory may pass. */
+const unconvertible = (cause: unknown) => cause instanceof UnconvertibleWavError || (cause instanceof DOMException && cause.name === "EncodingError");
 
 /** Decode/resample locally, then create the playback MASTER without modifying the HQ WAV. */
 export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promise<File> {
@@ -9,7 +13,7 @@ export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promi
     const audio = await context.decodeAudioData(await readBlobAsArrayBuffer(wav));
     signal?.throwIfAborted();
     if (!audio.length || audio.numberOfChannels < 1 || audio.numberOfChannels > 2) {
-      throw new Error("The WAV must contain mono or stereo audio.");
+      throw new UnconvertibleWavError("The WAV must contain mono or stereo audio.");
     }
     const { Mp3Encoder } = await import("@breezystack/lamejs");
     const encoder = new Mp3Encoder(audio.numberOfChannels, audio.sampleRate, 320);
@@ -36,9 +40,10 @@ export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promi
     const master = new File(parts, wav.name.replace(/\.wav$/i, "") + ".mp3", {
       type: "audio/mpeg", lastModified: wav.lastModified,
     });
-    if (!master.size) throw new Error("The MP3 encoder returned no audio.");
+    if (!master.size) throw new UnconvertibleWavError("The MP3 encoder returned no audio.");
     return master;
   } catch (cause) {
-    throw new Error(`Could not convert WAV to MASTER MP3 at 320 kbps. ${cause instanceof Error ? cause.message : String(cause)}`);
+    const message = `Could not convert WAV to MASTER MP3 at 320 kbps. ${cause instanceof Error ? cause.message : String(cause)}`;
+    throw unconvertible(cause) ? new UnconvertibleWavError(message) : new Error(message);
   }
 }

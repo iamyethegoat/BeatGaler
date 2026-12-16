@@ -66,6 +66,37 @@ describe("caja del invitado", () => {
     expect(await guest.keepMaster("no-existe", master)).toBeNull();
     await expect(guest.add({ file: null, fileName: "", meta: meta("B") })).rejects.toThrow("MP3 or its WAV");
   });
+  it("sin sitio para el MP3, el beat sigue guardado con su WAV y sin MP3, y no se avisa de que se perderá", async () => {
+    const idb = createFakeIndexedDb();
+    const guest = box(idb);
+    const a = await guest.add({ file: null, fileName: "", wav: { file: new Blob(["wav"], { type: "audio/wav" }), fileName: "a.wav" }, meta: meta("A") });
+    idb.faults.abortTx = ({ mode }) => (mode === "readwrite" ? quotaError() : null);
+    expect(await guest.keepMaster(a.id, new File(["mp3"], "a.mp3", { type: "audio/mpeg" }))).toMatchObject({ file: null, fileName: "" });
+    expect(guest.persisted(a.id)).toBe(true);
+    expect((await guest.list())[0]).toMatchObject({ file: null, wav: { fileName: "a.wav" } });
+    idb.faults.abortTx = undefined;
+    expect([...idb.dump(GUEST_BOX_DB, "beats")!.values()]).toEqual([expect.objectContaining({ id: a.id, file: null })]);
+  });
+  it("entre pestañas manda la copia del navegador: un MP3 ya guardado por otra no se pisa, y un beat que otra ya migró no vuelve", async () => {
+    const disk = new Map();
+    const one = box(createFakeIndexedDb(disk)); const other = box(createFakeIndexedDb(disk));
+    const a = await one.add({ file: null, fileName: "", wav: { file: new Blob(["wav"], { type: "audio/wav" }), fileName: "a.wav" }, meta: meta("A") });
+    await other.list();
+    const first = new File(["primero"], "a.mp3", { type: "audio/mpeg" });
+    expect(await other.keepMaster(a.id, first)).toMatchObject({ fileName: "a.mp3" });
+    // Esta pestaña aún no lo sabe: al guardar su MP3 se queda con el que ya había.
+    expect(await one.keepMaster(a.id, new File(["segundo, otros bytes"], "a.mp3", { type: "audio/mpeg" }))).toMatchObject({ file: first });
+    expect((await box(createFakeIndexedDb(disk)).list())[0].file!.size).toBe(first.size);
+
+    // La otra pestaña lo migró (y lo quitó): guardar aquí el MP3 no lo resucita.
+    await other.remove(a.id);
+    const second = box(createFakeIndexedDb(disk), 2);
+    const c = await second.add({ file: null, fileName: "", wav: { file: new Blob(["wav"], { type: "audio/wav" }), fileName: "c.wav" }, meta: meta("C") });
+    await box(createFakeIndexedDb(disk)).remove(c.id);
+    expect(await second.keepMaster(c.id, new File(["mp3"], "c.mp3", { type: "audio/mpeg" }))).toBeNull();
+    expect(await second.list()).toEqual([]);
+    expect(await box(createFakeIndexedDb(disk)).list()).toEqual([]);
+  });
   it("sin espacio o sin IndexedDB el beat vive en la pestaña y la caja dice que no sobrevivirá a la recarga", async () => {
     const idb = createFakeIndexedDb();
     idb.faults.abortTx = () => quotaError();

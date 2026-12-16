@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Beat } from "../../types";
 import { track } from "../analytics/analytics";
+import { appAlert } from "../../lib/dialog";
 import { browserGuestBeatBox, guestAsBeat } from "./guestBeatBox";
 import { startGuestMigration, type GuestMigrationPorts } from "./guestMigration";
 
@@ -37,6 +38,9 @@ export function useGuestMigration({ accountId, ready, importBeat, onImported, on
         // Counted once, however many retries follow; the reason tells a full plan from something to retry.
         if (result.waiting && !failureCounted) { failureCounted = true; track("guest_migration_failed", { beats: result.waiting, reason: result.limit ? "plan_limit" : "pending" }); }
         if (result.limit) ports.current.onLimit();
+        // A beat that can never be imported has left the box: the same notice as a failed import anywhere else.
+        if (result.failed.length) track("guest_migration_failed", { beats: result.failed.length, reason: "unconvertible" });
+        for (const { name, reason } of result.failed) void appAlert({ title: "Import failed", message: `"${name}" could not be added to your account. ${reason}`, danger: true });
       },
     );
     again.current = run.again;

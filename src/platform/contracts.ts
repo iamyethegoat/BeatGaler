@@ -72,6 +72,8 @@ export interface PlatformImportPort {
   slotFilesForBeat(beatId: string): PlatformImportSlotFiles;
   /** The beat's files once the browser has prepared them (the MP3 of a WAV); rejects if that failed or the beat was released. */
   preparedFiles(beatId: string): Promise<PlatformImportSlotFiles>;
+  /** Why preparing the beat's files failed, once it has; null while it goes on or after it worked. */
+  preparationFailure(beatId: string): Error | null;
   pickSlotFile(beatId: string, kind: PlatformImportSlotKind): Promise<File | null>;
   releaseBeat(beatId: string): void;
 }

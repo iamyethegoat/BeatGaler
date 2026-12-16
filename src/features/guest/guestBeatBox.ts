@@ -41,6 +41,8 @@ export interface GuestBeat {
 interface Backend {
   all(): Promise<GuestBeat[]>;
   put(beat: GuestBeat): Promise<void>;
+  /** Writes the MP3 into the browser's copy of the beat only if that copy has none; returns that copy as it is now (null: gone). */
+  keepMaster(id: string, master: File): Promise<GuestBeat | null>;
   delete(id: string): Promise<void>;
 }
 
@@ -52,6 +54,19 @@ function indexedDbBackend(factory?: IDBFactory | null): Backend | null {
   return {
     all: async () => (await tx<GuestBeat[]>("readonly", (store) => store.getAll())) ?? [],
     put: async (beat) => { await tx("readwrite", (store) => { store.put(beat); }); },
+    keepMaster: async (id, master) => {
+      let now: GuestBeat | null = null;
+      // Read and write in one transaction: another tab cannot slip in between.
+      await tx("readwrite", (store) => {
+        const read = store.get(id) as IDBRequest<GuestBeat | undefined>;
+        read.onsuccess = () => {
+          const row = read.result ?? null;
+          now = row && !row.file ? { ...row, file: master, fileName: master.name } : row;
+          if (now !== row) store.put(now);
+        };
+      });
+      return now;
+    },
     delete: async (id) => { await tx("readwrite", (store) => { store.delete(id); }); },
   };
 }
@@ -70,6 +85,14 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
   // Beats the browser could not keep (no space, no IndexedDB): they live until the page is closed.
   const unsaved = new Set<string>();
 
+  // This tab's writes reach the browser one at a time, in the order they were made, as IndexedDB runs them anyway.
+  let lastWrite: Promise<unknown> = Promise.resolve();
+  const write = <T,>(run: (to: Backend) => Promise<T>): Promise<T> => {
+    const next = lastWrite.then(() => { if (!backend) throw new Error("no IndexedDB"); return run(backend); });
+    lastWrite = next.catch(() => undefined);
+    return next;
+  };
+
   const sorted = (list: GuestBeat[]) => [...list].sort((a, b) => a.order - b.order);
   async function list(): Promise<GuestBeat[]> {
     if (!beats) {
@@ -81,8 +104,7 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
   }
   async function keep(beat: GuestBeat): Promise<void> {
     try {
-      if (!backend) throw new Error("no IndexedDB");
-      await backend.put(beat);
+      await write((to) => to.put(beat));
       unsaved.delete(beat.id);
     } catch { unsaved.add(beat.id); }
   }
@@ -92,7 +114,6 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
     const found = beats!.find((beat) => beat.id === id);
     if (!found) return null;
     const changed = next(found);
-    if (changed === found) return found;
     beats = beats!.map((beat) => (beat.id === id ? changed : beat));
     await keep(changed);
     return changed;
@@ -119,15 +140,30 @@ export function createGuestBeatBox(options: { idb?: IDBFactory | null; newId?: (
     async update(id: string, patch: { meta?: GuestBeatMeta; accountId?: string | null; idempotencyKey?: string }): Promise<GuestBeat | null> {
       return change(id, (found) => ({ ...found, ...patch }));
     },
-    /** Keeps the MP3 made from a beat's WAV. It is made once: a beat that already has one keeps it. */
+    /**
+     * Keeps the MP3 made from a beat's WAV. It is made once: a beat that already has one keeps it. The browser's copy
+     * decides, as other tabs share it: if it already has an MP3 this tab takes that one, and if the beat is gone there
+     * (imported or removed elsewhere) it is gone here too. If the browser has no room for the MP3, the beat stays as it
+     * was, still saved with its WAV, and the MP3 is made again when it is needed. Returns the beat as it is now, or null.
+     */
     async keepMaster(id: string, master: File): Promise<GuestBeat | null> {
-      return change(id, (found) => (found.file ? found : { ...found, file: master, fileName: master.name }));
+      await list();
+      const found = beats!.find((beat) => beat.id === id);
+      if (!found || found.file) return found ?? null;
+      // This tab sees it at once, so that an edit made meanwhile writes it too.
+      const set = (now: GuestBeat | null) => { beats = now ? beats!.map((beat) => (beat.id === id ? { ...beat, file: now.file, fileName: now.fileName } : beat)) : beats!.filter((beat) => beat.id !== id); };
+      set({ ...found, file: master, fileName: master.name });
+      // A beat the browser could not keep lives only in this tab: it is saved whole, now that there may be room.
+      if (!backend || unsaved.has(id)) { const now = beats!.find((beat) => beat.id === id)!; await keep(now); return now; }
+      try { set(await write((to) => to.keepMaster(id, master))); }
+      catch { set({ ...found, file: null, fileName: "" }); }
+      return beats!.find((beat) => beat.id === id) ?? null;
     },
     /** Forgets a beat. During the migration this is called only once the beat is confirmed in the account. */
     async remove(id: string): Promise<void> {
       beats = (await list()).filter((beat) => beat.id !== id);
       unsaved.delete(id);
-      try { await backend?.delete(id); } catch { /* it is gone from this tab; a leftover copy is removed by the next successful delete */ }
+      try { if (backend) await write((to) => to.delete(id)); } catch { /* it is gone from this tab; a leftover copy is removed by the next successful delete */ }
     },
   };
 }

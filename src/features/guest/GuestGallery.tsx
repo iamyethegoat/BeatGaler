@@ -123,6 +123,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       const importId = request.updated.id;
       const { MASTER: master, WAV: wav } = platform.importer.slotFilesForBeat(importId);
       if (!master && !wav) throw new Error("The file is no longer available. Try again.");
+      // A WAV whose conversion already failed is not kept: the review shows why.
+      if (!master) { const failure = platform.importer.preparationFailure(importId); if (failure) throw failure; }
       const guest = await box.add({ file: master ?? null, fileName: master?.name ?? "", wav: wav ? { file: wav, fileName: wav.name } : null, meta: metaOf(request.updated) });
       if (master) platform.importer.releaseBeat(importId); else void keepMasterWhenReady(importId, guest.id);
       setReview(null);

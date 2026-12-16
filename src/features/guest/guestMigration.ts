@@ -5,6 +5,7 @@ import { CatalogApiError } from "../library/catalog/catalogHttp";
 import type { ImportResume, TransferFiles, TransferOutcome } from "../library/catalog/catalogMutations";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
 import { createWebWavMaster } from "../import/webWavMaster";
+import { UnconvertibleWavError } from "../import/unconvertibleWavError";
 import type { GuestBeat, GuestBeatBox, GuestBeatMeta } from "./guestBeatBox";
 
 export interface GuestMigrationPorts {
@@ -14,7 +15,7 @@ export interface GuestMigrationPorts {
   /** The browser's locks, so that only one tab imports at a time. Without them the import key still prevents a duplicate. */
   locks?: Pick<LockManager, "request"> | null;
   newKey?: () => string;
-  /** A beat of the box stopped being on its way: it is in the account as `beatId`, or (null) the plan has no room for it. */
+  /** A beat of the box stopped being on its way: it is in the account as `beatId`, or (null) the plan has no room for it or it cannot be imported. */
   onLanded?(guestId: string, beatId: string | null): void;
 }
 export interface GuestMigrationResult {
@@ -24,6 +25,8 @@ export interface GuestMigrationResult {
   waiting: number;
   /** The plan does not admit more beats. */
   limit: boolean;
+  /** Beats that can never be imported (their WAV cannot be converted to the MP3): they left the box, and why. */
+  failed: { name: string; reason: string }[];
 }
 
 const LOCK = "beatgaler:guest-migration";
@@ -35,11 +38,14 @@ const filesOf = (beat: GuestBeat, master: Blob): TransferFiles => ({
   master: new File([master], beat.fileName, { type: master.type || "audio/mpeg" }),
   wav: wavOf(beat),
 });
-/** The beat with the MP3 of its WAV made and kept; null when it cannot be made now (the beat waits for another try). */
-const keptMaster = (box: GuestBeatBox, beat: GuestBeat) => createWebWavMaster(wavOf(beat)!).then((master) => box.keepMaster(beat.id, master), () => null);
+/** The beat with the MP3 of its WAV made and kept; null when it cannot be made now (another try may work); the error when it never can. */
+async function withMaster(box: GuestBeatBox, beat: GuestBeat): Promise<GuestBeat | UnconvertibleWavError | null> {
+  try { return await box.keepMaster(beat.id, await createWebWavMaster(wavOf(beat)!)); }
+  catch (error) { return error instanceof UnconvertibleWavError ? error : null; }
+}
 
 async function migrate({ box, accountId, importBeat, onLanded, newKey = () => crypto.randomUUID() }: GuestMigrationPorts): Promise<GuestMigrationResult> {
-  const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false };
+  const result: GuestMigrationResult = { imported: [], waiting: 0, limit: false, failed: [] };
   // Newest first: the beat that was waiting for the account goes up before the one already in the guest gallery.
   for (const stored of [...(await box.list())].reverse()) {
     // A beat handed to another account stays for that account.
@@ -48,7 +54,12 @@ async function migrate({ box, accountId, importBeat, onLanded, newKey = () => cr
     // The account is written down before anything is sent.
     let beat = stored.accountId ? stored : await box.update(stored.id, { accountId });
     // A WAV kept before its MP3 was made (the guest gallery was closed first) gets it now, kept before anything is sent.
-    if (beat && !beat.file) beat = await keptMaster(box, beat);
+    // One that can never be converted leaves the box at once, so that it is not decoded again on every try.
+    if (beat && !beat.file) {
+      const made = await withMaster(box, beat);
+      if (made instanceof UnconvertibleWavError) { await box.remove(beat.id); result.failed.push({ name: beat.meta.name, reason: made.message }); onLanded?.(beat.id, null); continue; }
+      beat = made;
+    }
     let done = false;
     // A second try only after what makes it a different import: a new name or a new key.
     for (let attempt = 0; beat?.file && !done && attempt < 2; attempt++) {
