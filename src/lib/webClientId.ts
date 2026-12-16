@@ -34,10 +34,21 @@ export function getWebClientId(): string {
  * the next sign-in, with any account, starts on a free installation instead of reusing one another account owns.
  */
 export function rotateWebClientId(): string {
-  const created = createClientId();
-  fallbackClientId = created;
+  return keepClientId(createClientId());
+}
+
+/**
+ * Takes back the installation that this browser's live session holds on the server, after the browser lost its local
+ * storage and with it its id: the account keeps one installation per browser instead of gaining one at each loss.
+ */
+export function adoptWebClientId(id: string): void {
+  keepClientId(id);
+}
+
+function keepClientId(id: string): string {
+  fallbackClientId = id;
   if (typeof window !== "undefined") {
-    try { window.localStorage.setItem(WEB_CLIENT_ID_KEY, created); } catch { /* fallbackClientId keeps it */ }
+    try { window.localStorage.setItem(WEB_CLIENT_ID_KEY, id); } catch { /* fallbackClientId keeps it */ }
   }
-  return created;
+  return id;
 }

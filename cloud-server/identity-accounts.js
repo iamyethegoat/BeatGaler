@@ -29,8 +29,8 @@ const { createIdentitySignups } = require('./identity-signups');
 const { emailKey, lockIdentityKeys } = require('./identity-keys');
 const { createSealedCommand } = require('./identity-admission');
 const { bindInstallation, lockInstallation: lockInstallationRow, readOwner, unbindInstallation } = require('./identity-installations');
+const { SESSION_MAX_AGE_MS, SESSION_TTL_MS } = require('./session-authority');
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_CODE_LIMIT = 5;
 const MAX_SESSIONS_PER_ACCOUNT = 500;
 const OAUTH_RESERVATION_MS = 300_000;
@@ -888,7 +888,8 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
       }, actor);
     },
     // /auth/session: links the installation (free, own, or own reservation) to the actor's live session, and notes the
-    // browser's name when the request gave one. Seal only:
+    // browser's name when the request gave one. A session in use slides its expiry to SESSION_TTL_MS from now, never
+    // past SESSION_MAX_AGE_MS from its sign-in (created_at: rotation keeps the row) and never shorter. Seal only:
     // the session existed before, so it is no evidence of this command.
     link({ actor, installationId, reservationToken = null, clientName = null }) {
       return command(actor?.userId, {}, async tx => {
@@ -898,9 +899,11 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
           await bindInstallation(query, { installationId, userId: actor.userId, token: reservationToken });
         });
         const { rowCount } = await tx.query(`UPDATE auth_sessions SET installation_id = $3, client_name = COALESCE($4, client_name),
-            last_seen_at = statement_timestamp()
+            last_seen_at = statement_timestamp(),
+            expires_at = GREATEST(expires_at, LEAST(statement_timestamp() + interval '1 millisecond' * $5,
+              created_at + interval '1 millisecond' * $6))
           WHERE user_id = $1 AND session_key_hash = $2 AND expires_at > statement_timestamp()`,
-        [actor.userId, actor.sessionHash, installationId, clientName]);
+        [actor.userId, actor.sessionHash, installationId, clientName, SESSION_TTL_MS, SESSION_MAX_AGE_MS]);
         if (rowCount !== 1) throw failure('SESSION_INVALID');
         return true;
       }, actor);

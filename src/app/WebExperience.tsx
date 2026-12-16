@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { hasRememberedWebSessionMarker } from "../features/auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
 import { galleryLocation } from "./galleryLocation";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
@@ -9,13 +9,13 @@ const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
 
-// Quien vuelve con una sesión recordada (o con un marcador antiguo de la paginación en la raíz) entra directo a la Gallery. Se resuelve antes del
-// primer render para que la Landing no llegue a pintarse, y con replaceState para que Atrás no vuelva a ella. Si la sesión ya caducó, el gate
-// muestra el inicio de sesión y borra el indicador, así que no hay bucle. Lo mismo vale para la galería de invitado (`/create`): quien ya tiene
-// cuenta no es invitado.
+// Quien vuelve con una sesión posible (el marcador o, si el navegador perdió su almacenamiento local, la cookie CSRF; o con un marcador antiguo
+// de la paginación en la raíz) entra directo a la Gallery. Se resuelve antes del primer render para que la Landing no llegue a pintarse, y con
+// replaceState para que Atrás no vuelva a ella. Si la sesión ya caducó, el gate muestra el inicio de sesión y deja el marcador en «terminada»,
+// que vale más que la cookie, así que no hay bucle. Lo mismo vale para la galería de invitado (`/create`): quien ya tiene cuenta no es invitado.
 function entryPath() {
   const path = window.location.pathname.replace(/\/$/, "") || "/";
-  const remembered = hasRememberedWebSessionMarker();
+  const remembered = hasPossibleWebSession();
   if (!(path === "/" && (remembered || new URLSearchParams(window.location.search).has("bgPage"))) && !(path === "/create" && remembered)) return path;
   window.history.replaceState(null, "", galleryLocation());
   return "/gallery";

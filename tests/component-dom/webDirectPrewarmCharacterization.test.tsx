@@ -349,8 +349,8 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     const logoutReply = deferred<Response>();
     routes["/auth/logout"] = () => logoutReply.promise;
     const pending = logoutBeatGalerAccount();
-    // Efecto sincrono: la cuenta se oculta y la marca recordada se borra antes de cualquier peticion.
-    expect(localStorage.getItem(MARKER_KEY)).toBeNull();
+    // Efecto sincrono: la cuenta se oculta y la marca recordada queda en «terminada» antes de cualquier peticion.
+    expect(localStorage.getItem(MARKER_KEY)).toBe("0");
     await vi.waitFor(() => expect(workers()[0].terminated).toBe(true));
     // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): el Worker se cierra (mensaje "shutdown", luego terminate) mientras
     // /auth/logout sigue pendiente: ambos corren en paralelo.
@@ -397,7 +397,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(workers()).toHaveLength(1);
     expect(workers()[0].ops).toEqual(["shutdown"]);
     expect(paths()).not.toContain("/auth/logout");
-    expect(localStorage.getItem(MARKER_KEY)).toBeNull();
+    expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
   it("E5b expiracion con sesion recordada y sin Worker: no construye ni cierra nada", async () => {
@@ -409,7 +409,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(restored).toBeNull();
     expect(workers()).toHaveLength(0);
     expect(paths()).toEqual(["/auth/session"]);
-    expect(localStorage.getItem(MARKER_KEY)).toBeNull();
+    expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
   it("E5c un fallo de red/servidor (no 401) NO cierra el Worker ni borra la marca", async () => {

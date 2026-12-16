@@ -67,6 +67,7 @@ const installation = max => ({
   read: req => req.body?.beatgalerUserId ?? req.body?.installationId ?? req.body?.installation_id,
   decode: value => value == null ? null : text('installationId', max, typeof value === 'string' ? value.trim() : value),
 });
+const adoptFlag = { read: req => req.body?.adoptInstallation === true, decode: value => value };
 const early = {
   authorization: header('authorization', 512),
   client: header('x-beatgaler-client', 64),
@@ -159,7 +160,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     return res.status(503).json({ error: 'Public registration is temporarily unavailable.', code: 'PUBLIC_REGISTRATION_CLOSED' });
   }
 
-  async function renderSession(req, res, userId, token, { details } = {}) {
+  async function renderSession(req, res, userId, token, { details, extra } = {}) {
     function ended() {
       if (!details) return security.respondAuthorityError(req, res, { code: 'SESSION_INVALID' });
       boundaries.clearSignupCookie(res);
@@ -177,7 +178,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     if (record?.user_id !== userId) return ended();
     if (res.destroyed) return;
     if (details) boundaries.clearSignupCookie(res);
-    return security.sendSession(req, res, details ? { ...details, ...payload, account: payload } : payload, token);
+    return security.sendSession(req, res, details ? { ...details, ...payload, account: payload } : { ...payload, ...extra }, token);
   }
 
   add('/auth/register', { ...publicWeb, beforeBody: [requireWebHeader, registrationGate], body: registrationBody }, async (req, res) => {
@@ -248,16 +249,22 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     }
   });
 
-  add('/auth/session', { ...web, body: { installationId: installation(2000) } }, async (req, res) => {
+  add('/auth/session', { ...web, body: { installationId: installation(2000), adoptInstallation: adoptFlag } }, async (req, res) => {
     const actor = actorFromRequest(req);
-    const installationId = req.accountInput.installationId || req.accountInput.installationHeader;
+    const { installationId: sent, installationHeader, adoptInstallation } = req.accountInput;
+    // A browser that lost its local storage lost its installation id too: it takes back the installation its session
+    // holds, while the account still owns it, instead of adding a new one to the account at each loss.
+    const { installation_id: held, installation_linked_at: heldLinkedAt } = requestSession(req).record;
+    const installationId = (adoptInstallation && heldLinkedAt && held) || sent || installationHeader;
     if (!installationId) return res.status(400).json({ error: 'beatgalerUserId is required.' });
     try {
       const vault = await ensureVault({ userId: actor.userId, admission: { kind: 'account', proof: { sessionHash: actor.sessionHash } } });
       if (!vault) return res.status(503).json({ error: 'Private cloud storage is not ready.' });
       if (res.destroyed) return;
+      // The link also renews the session while it is used (identity-accounts.js, sessions.link).
       await sessions.link({ actor, installationId, clientName: sessionClientName(req.get('user-agent')) });
-      return await renderSession(req, res, actor.userId, requestSession(req).presentedToken);
+      return await renderSession(req, res, actor.userId, requestSession(req).presentedToken,
+        { extra: { installation_id: installationId } });
     } catch (error) {
       return security.respondAuthorityError(req, res, error);
     }
