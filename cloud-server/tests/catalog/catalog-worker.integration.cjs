@@ -72,7 +72,9 @@ async function seedBeats(pool, lib, n) {
 }
 const master = () => ({ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 1000, sha256: sha('bytes'), filename: 'beat.mp3', mime: 'audio/mpeg' });
 // Muestrea el pool: un cliente retenido durante el efecto remoto se vería en todas las muestras; la renovación breve del lease, no.
-const settlesIdle = async (pool, samples = 10) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
+// Muestreo fino en una ventana amplia: el pool debe quedar sin clientes prestados en algún instante. Un cliente retenido durante el efecto remoto
+// nunca lo cumple; la renovación breve del lease (cada 30 ms) sí deja huecos, aunque en un CI lento pueden ser más cortos que 10 ms.
+const settlesIdle = async (pool, samples = 300) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 1)); } return false; };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
 // Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
 // es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
