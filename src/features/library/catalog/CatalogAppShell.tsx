@@ -32,6 +32,8 @@ import CloudFilesModal from "../../downloads/components/CloudFilesModal";
 import { canUpgrade } from "../../billing/billingPresentation";
 import { publisherEnabled } from "../../publishing/publisherSwitch";
 import { useGallerySharing } from "../../sharing/useGallerySharing";
+import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
+import { AccountMenu } from "../shell/HeaderMenus";
 
 // P-1: the Publisher is loaded only in a development build with its switch on; production never includes it. The
 // development check is repeated here on purpose: written in this file, the production build does not even read the
@@ -57,8 +59,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
-  const sharing = useGallerySharing({ api: services.shares ?? null, planName: scope.settings.plans.current?.label ?? null, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
-    selection: { ...interaction.selection, beats: scope.selection.selectedBeats } });
+  const planName = scope.settings.plans.current?.label ?? null;
+  const packRoute = usePackRoute();
+  const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
+    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open });
   // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
   useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
@@ -83,6 +87,13 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   // Scope para GalleryChrome (misma forma que el legacy; `displayedBeats` no existe en POSTGRES: la selección es global en el servidor).
   const { includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder } = scope.filters;
   const upgradable = canUpgrade(scope.settings.plans.current);
+  // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
+  const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
+    filtering: search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0,
+    selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
+    playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
+    getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
+    account: <AccountMenu canUpgrade={upgradable} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
     openUpgrade: upgradable ? actions.openUpgrade : undefined,
@@ -98,11 +109,11 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   };
   return (
     // Copia local aún no revalidada con PostgreSQL: misma presentación, pero sin interacción (inert) hasta que llegue el primer bloque vigente.
-    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId}
+    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
-      <GalleryChrome scope={chromeScope} />
-      {(selectedCount > 0 || selectMode) && (
+      {packs.header || <GalleryChrome scope={chromeScope} />}
+      {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
@@ -114,16 +125,19 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <div className="bg-catalog-shell-status" role="status" aria-live="polite" data-uploads={scope.imports.uploads.length} data-selection-count={selectedCount} data-selection-status={interaction.selection.status} data-playback-status={playback.status} data-store-status={snapshot.status}>
           {/* Los avisos son flotantes (FloatingNotice, fixed): no ocupan espacio aquí ni desplazan la Gallery. */}
         </div>
-        <div className="bg-catalog-grid-host" onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
-          {/* E79: los beats que están subiendo no tienen tarjeta; la Gallery solo dibuja lo que PostgreSQL confirma (una representación por beat). */}
-          <CatalogVirtualGallery store={services.store} scrollerRef={scrollerRef} tenantKey={tenantKey} renderCard={renderCard} viewportHeightFallback={viewportHeightFallback}
-            onMountCard={scope.onMountCard} onUnmountCard={scope.onUnmountCard}
-            leadCards={scope.imports.pendingCards.map(({ id, beat }) => ({ id, node: (
-              // E83: la BeatCard original de una subida en curso (logo de BeatGaler girando sobre la portada, sin reproducción): ocupa el primer hueco de la rejilla.
-              <ProvisionalBeatCard beat={beat} />) }))}
-            cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
-            onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); scope.filters.clearTagFilters(); }} />
-        </div>
+        {packs.page || <>
+          {packs.row}
+          <div className="bg-catalog-grid-host" onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
+            {/* E79: los beats que están subiendo no tienen tarjeta; la Gallery solo dibuja lo que PostgreSQL confirma (una representación por beat). */}
+            <CatalogVirtualGallery store={services.store} scrollerRef={scrollerRef} tenantKey={tenantKey} renderCard={renderCard} viewportHeightFallback={viewportHeightFallback}
+              onMountCard={scope.onMountCard} onUnmountCard={scope.onUnmountCard}
+              leadCards={scope.imports.pendingCards.map(({ id, beat }) => ({ id, node: (
+                // E83: la BeatCard original de una subida en curso (logo de BeatGaler girando sobre la portada, sin reproducción): ocupa el primer hueco de la rejilla.
+                <ProvisionalBeatCard beat={beat} />) }))}
+              cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
+              onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); scope.filters.clearTagFilters(); }} />
+          </div>
+        </>}
       </div>
       {dropActive && !dropTargetId && <CatalogDropHint bottom={currentBeat ? 86 : 24} onBeats />}
       {scope.downloads.cloudFiles && (
@@ -156,7 +170,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} link={sharing.linkFor(drawer.beat.id)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
-      {!currentBeat && !selectMode && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
+      {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {currentBeat && (
         <Player beat={currentBeat} playing={audio.isPlaying} clock={scope.transport.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
           showQueue={scope.queue.showQueue} shuffleEnabled={scope.transport.shuffleEnabled} repeatMode={scope.transport.repeatMode} canShowQueue={scope.queue.queuedBeats.length > 0}
