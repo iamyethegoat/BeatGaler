@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
+import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./public-pages.css";
+const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
 const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
@@ -31,9 +33,16 @@ export default function WebExperience() {
     return () => { window.removeEventListener("popstate", update); window.removeEventListener("pageshow", update); };
   }, []);
   useEffect(() => { document.title = path === "/" ? "BeatGaler — Your beats, organized" : path === "/privacy" ? "Privacy Policy — BeatGaler" : path === "/terms" ? "Terms of Service — BeatGaler" : "BeatGaler — Gallery"; }, [path]);
+  const profileRoute = parsePublicProfileRoute(path);
+  const navigatePublic = (next: string) => {
+    window.history.pushState(null, "", next);
+    setPath(next);
+    window.scrollTo(0, 0);
+  };
   return <Suspense fallback={<main aria-busy="true" aria-label="Loading BeatGaler" />}>
     {path === "/" ? <LandingPage /> : path === "/create" ? <GuestGallery /> : path === "/privacy" || path === "/terms" ? <LegalPage kind={path === "/privacy" ? "privacy" : "terms"}/> : ["/gallery", "/login", "/signup"].includes(path)
       ? <AuthenticatedPage initialPhase={path === "/signup" ? "register" : "login"} />
-      : <main className="bg-root bg-public-note" data-public-page-ready="true"><h1>Page not found</h1><a className="bg-btn" href="/">Back to BeatGaler</a></main>}
+      : profileRoute ? <PublicProfilePage key={path} route={profileRoute} onNavigate={navigatePublic} />
+      : <main className="bg-root bg-public-note" data-public-page-ready="true"><h1>This page isn't available</h1><a className="bg-btn" href="/">Back to BeatGaler</a></main>}
   </Suspense>;
 }
