@@ -129,6 +129,7 @@ test('camino feliz: ticket → envío del «navegador» → recibo → verificac
     // identidad persistida ANTES del efecto: el ticket entrega exactamente el random_id guardado en createOperation
     assert.deepEqual([a.t.randomId, b.t.randomId].sort(), before.rows.map((r) => r.random_id).sort());
     assert.equal(a.t.caption, `catalog:v1 op=${op.operationId} part=m0`); assert.equal(a.t.chatId, DRAWER_CHAT, 'Ola 2: el ticket va al cajón'); assert.equal(a.t.botId, 'Bot20');
+    assert.deepEqual([a.t.filename, a.t.mime], [`${op.operationId}.m0.bin`, 'application/octet-stream'], 'ADR-0005: en Telegram, nombre y mime neutros (no el del beat)');
     assert.ok(!('bot_token' in a.t) && !('token' in a.t));
     assert.equal((await partRow(pool, lib, op.operationId, 'm0')).dispatch_state, 'RECEIPT');
     // el servidor no subió ni envió nada: solo hay envíos del «navegador»; las lecturas del servidor son verificaciones

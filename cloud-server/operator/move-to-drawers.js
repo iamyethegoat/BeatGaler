@@ -26,6 +26,7 @@ const { getRuntimeEnv } = require('../runtime-env');
 const { writeDrawerFor, recordStored } = require('../catalog/drawers');
 const { sharedTx } = require('../catalog/library-tx');
 const { loadAccessRow } = require('../catalog/media');
+const { storedDocumentFor } = require('../catalog/transport-gateway');
 
 const HELP = `move-to-drawers — traslado de una sola vez de los archivos en claro a los cajones cifrados (Ola 2, T1)
 
@@ -264,9 +265,9 @@ function createMover({ pool, authority, cipher, getMaster, operations = null, fi
       } catch (error) { if (isFatal(error)) throw error; throw (state === 'DISPATCHED' ? uncertain : blocked)(codeOf(error)); }
       state = 'DISPATCHED'; sends++;
       await pace();
-      const fileName = p.filename || p.part_key;
+      const { filename: fileName, mime } = storedDocumentFor({ operationId: move.operationId, partKey: p.part_key });
       try {
-        return await receipt(await telegram.sendPart({ operationId: move.operationId, partKey: p.part_key, chatId: p.chat_id, randomId, file: new File([bytes], fileName), mimeType: p.mime, fileName }));
+        return await receipt(await telegram.sendPart({ operationId: move.operationId, partKey: p.part_key, chatId: p.chat_id, randomId, file: new File([bytes], fileName), mimeType: mime, fileName }));
       } catch (error) {
         if (error instanceof FileOutcome || isFatal(error)) throw error;
         last = codeOf(error);
@@ -520,4 +521,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createMoveToDrawersCli };
+module.exports = { createMoveToDrawersCli, openMasterSession, confirmOnTerminal };

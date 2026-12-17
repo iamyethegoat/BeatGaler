@@ -1243,3 +1243,37 @@ Sonda nueva: `scripts/catalog-lab/probe-e2e-ui.mjs --phase auth|edit|filter|tras
 **Pruebas:** contrato T25; Cloud unit 423/423; Web vitest 656/656 y `tsc`; CI `catalog-checks` 44845218018 verde (incluye integración PostgreSQL efímera); LAB real Bot20/testborrar: subida, reproducción tras reinicio, seek, descarga, auth, filtros, papelera, restauración PASS.
 
 **Git:** `main` consolidada por merge (sin force-push). Tags de archivo: `archive/main-pre-consolidation-20261121`, `archive/landing-gallery-unificada-final`, `archive/design-system-lab-v1-20261121`, `archive/galer-local-v0.9`.
+
+## M1 (Ola 2). Prueba completa en el LAB contra Telegram de prueba real (2026-12-16, B-3, rama `local/limpieza-ola2-m1-20261216` desde `65c76fa`)
+
+**Alcance real:** Bot20, MASTER de prueba, supergrupo `testborrar` (-1004441735255) y un canal nuevo autorizado, «BG LAB cajón 1» (**-1005892846351**, creado por MASTER con `drawers-cli create-drawer`, Bot20 administrador solo con publicar). PostgreSQL efímero del LAB (54339), Cloud 4170, Vite 1470, Chrome 152 aislado. Sin borrar mensajes. Máquina compartida con otras tareas al 100 % de CPU durante toda la sesión (los tiempos absolutos están inflados).
+
+**Resultados:**
+
+| Punto | Resultado | Números |
+|---|---|---|
+| Preflight solo lectura | PASS | Bot20 sin webhook; MASTER creador; testborrar SUPERGROUP |
+| Cajón (create/add-bots/open) | PASS tras arreglo | create 750 ms; add-bots ACTIVE 1,46 s; OPEN |
+| Alta de biblioteca desde la Web | PASS | provisión con cajón OPEN |
+| Subida MP3 | PASS (1.ª subida del LAB FAIL, no reproducida) | 721 KB de guardar a importado 6,7–12,1 s (CPU saturada) |
+| Play en frío | PASS | repetición final 806 ms (A) y 578 ms (B) frente a 0,6–0,8 s de E73 (dentro de +100 ms); antes 571–998 ms con un atípico de 16,8 s; dos pestañas 715–979 ms; primer play de un perfil nuevo 18–21 s por la CPU saturada |
+| Seek | PASS | 0,6 → 0,9 → 0,1 seguidos, ~1,27 s cada uno incluida la espera de la sonda; pausa y reanudación PASS |
+| Descarga MP3 | PASS | audio idéntico: SHA del audio sin ID3 = `plain_sha256` = original sin ID3; el ID3 se reescribe con portada (por diseño) |
+| PROJECT 16 MiB reanudable | PASS | subida 13,4 s (≈1,25 MB/s) con 1 renovación de clave en mitad; descarga 7,0 s (≈2,4 MB/s, 32 sub-lecturas, 8 en paralelo) con SHA idéntico |
+| Portada | PASS con reserva | se guarda y se lee tras recargar (2404 B por Direct B); no se pinta en la tarjeta al momento |
+| MAIN | PASS | publicado v1 (7 entradas, BGE1, 919 620 B) en el canal; perfil nuevo restaura (921 784 B en 2 lecturas) y reproduce desde `blob:` |
+| Dos pestañas | PASS | un arriendo ACTIVE propio por pestaña, las dos suenan |
+| FLOOD | PASS | 16 lecturas en frío en 2 pestañas: p50 192 ms, p90 958 ms, máx 1434 ms, 0 FLOOD_WAIT; PROJECT 16 MiB sin FLOOD |
+| Telegram (MASTER, lectura) | PASS tras arreglo | 9 documentos nuevos: SHA en Telegram = `declared_sha256`, `document_id` = SQL, sin cabecera ID3/MPEG ni trozos del original |
+| Monitor de miembros | PASS | pasada real cada 10 min `{drawers:1, missing:0, drift:0}`; con el cerrojo ocupado drawers-cli sale MASTER_BUSY (4/25) y el monitor registra `skipped MASTER_BUSY` |
+| T1 move-to-drawers | PASS | biblioteca antigua sembrada (3 archivos en claro en testborrar); simulacro 69 s; traslado real 56,5 s (3 archivos cifrados al canal, biblioteca CLOSED, chat RETIRED); repetición: `alreadyMoved 3`, `ALREADY`; mensajes antiguos intactos; como la cuenta antigua: descarga con SHA idéntico al original (721 675 B) y reproducción + 3 seeks PASS |
+
+**Fallos reales arreglados (con prueba de comportamiento):**
+1. `drawer-operator.js`: Telegram impone `banUsers` (y `other`) a todo administrador de canal; `rightsMatch` exigía igualdad exacta y `add-bots` daba siempre `DRAWER_RIGHTS_UNVERIFIED` (y el monitor habría marcado DRIFT en cada pasada). Ahora se ignoran los derechos impuestos. Prueba `drawer-operator.test.cjs`; doble de integración igual que Telegram.
+2. Nombre y tipo del documento en Telegram: la subida Direct y el traslado enviaban el nombre real del beat y su mime (p. ej. «E72 Beat A.mp3», `audio/mpeg`), contra ADR-0005. Ahora `storedDocumentFor` da `<operación>.<parte>.bin` y `application/octet-stream`. Comprobado en Telegram real tras el arreglo. Pruebas `catalog-transport-gateway.test.cjs` y `catalog-direct.integration.cjs`.
+
+**LAB (sin efecto en producción):** credenciales leídas por ruta (`LAB_REAL_CRED_DIR`) sin copiarlas; `BEATGALER_SIGNUP_PEPPER` efímero; cajón real por `drawers-cli`; en modo real la cuenta A recibe la bienvenida de pago (el plan gratuito no permite PROJECT); envoltorios `real-drawers.cjs`, `real-move.cjs`, `real-seed-legacy.cjs`; sondas adaptadas al diseño nuevo (login en dos pasos, filas `.bg-row`, menú `role=menuitem`, búsqueda, avisos en inglés); Vite ignora `**/tmp/**` (los perfiles de Chrome del LAB saturaban el watcher y el proxy).
+
+**Pruebas:** `catalog-check unit` PASS; `run-cloud-tests` 147/147 PASS. Integración con PostgreSQL: solo CI.
+
+**Reservas:** la primera subida del LAB quedó CANCELED sin causa clara (no reproducida en 7 subidas más); la portada no se pinta en la tarjeta al momento (sí tras recargar); la línea `catalog_jobs_pkey` del log es ruido (`enqueueOnce` del worker descarta ese 23505 a propósito); los arriendos quedan ACTIVE al cerrar el navegador hasta caducar; la renovación de clave durante una descarga no se dio (la descarga de 16 MiB duró 7 s).

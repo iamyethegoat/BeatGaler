@@ -33,6 +33,8 @@ export function parseArgs(argv = process.argv.slice(2)) {
 export function loadLab() {
   if (!fs.existsSync(L.CFG_FILE)) throw new Error(`LAB no levantado: falta ${L.CFG_FILE}. Ejecuta: node scripts/catalog-lab/lab.cjs up`);
   const cfg = JSON.parse(fs.readFileSync(L.CFG_FILE, 'utf8'));
+  // LAB_ACCOUNT=accountLegacy (u otra clave de lab.env.json): la sonda entra con esa cuenta.
+  if (process.env.LAB_ACCOUNT) { if (!cfg[process.env.LAB_ACCOUNT]) throw new Error(`lab.env.json sin ${process.env.LAB_ACCOUNT}`); cfg.account = cfg[process.env.LAB_ACCOUNT]; }
   return { cfg, POSTGRES: `http://127.0.0.1:${cfg.ports.webPostgres}`, N: cfg.seedN, L };
 }
 
@@ -90,13 +92,13 @@ export async function createRun({ kind, args }) {
     if (!exe) { rec('BROWSER', 'NO EJECUTADO', { reason: 'Microsoft Edge no instalado' }); fs.writeFileSync(path.join(OUT, `${kind}-results.json`), JSON.stringify({ kind, browser: 'edge', results }, null, 2)); return null; }
     browserName = 'MicrosoftEdge';
   }
-  const chromeArgs = [...(args.headed ? [] : ['--headless=new']), '--window-size=1440,900', `--user-data-dir=${path.join(L.STATE_DIR, `${kind}-${args.browser}-profile`)}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--force-device-scale-factor=1', '--enable-precise-memory-info', '--no-first-run'];
+  const chromeArgs = [...(args.headed ? [] : ['--headless=new']), '--window-size=1440,900', `--user-data-dir=${path.join(L.STATE_DIR, `${kind}${process.env.LAB_PROFILE_TAG ? `-${process.env.LAB_PROFILE_TAG}` : ''}-${args.browser}-profile`)}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--force-device-scale-factor=1', '--enable-precise-memory-info', '--no-first-run'];
   const caps = { browserName, 'goog:loggingPrefs': { browser: 'ALL', performance: 'ALL' } };
   if (browserName === 'chrome') caps['goog:chromeOptions'] = { args: chromeArgs, ...(args.chromeBinary ? { binary: args.chromeBinary } : {}) }; else caps['ms:edgeOptions'] = { args: chromeArgs };
   // Opcional (humo V1): driver local explícito => WebdriverIO no resuelve ni descarga ChromeDriver.
   if (args.chromedriver && browserName === 'chrome') caps['wdio:chromedriverOptions'] = { binary: args.chromedriver };
   let browser;
-  try { browser = await remote({ logLevel: 'error', capabilities: caps }); }
+  try { browser = await remote({ logLevel: 'error', capabilities: caps, ...(process.env.LAB_BIDI_TIMEOUT_MS ? { bidiResponseTimeout: Number(process.env.LAB_BIDI_TIMEOUT_MS) } : {}) }); }
   catch (e) {
     rec('BROWSER', 'NO EJECUTADO', { reason: `no se pudo abrir ${args.browser}: ${String(e.message).slice(0, 200)}` });
     fs.writeFileSync(path.join(OUT, `${kind}-results.json`), JSON.stringify({ kind, browser: args.browser, results }, null, 2));
@@ -131,12 +133,19 @@ export async function createRun({ kind, args }) {
 
   async function login(base, account) {
     await browser.url(`${base}/gallery`);
-    await waitFor(async () => (await browser.$('#auth-login-identifier').isExisting()) || (await browser.$('[data-library-scroll="true"]').isExisting()), { timeout: 90000, msg: 'login or library' });
+    // Diseño aprobado: el diálogo de entrada ofrece primero X o correo; el formulario aparece tras «Continue with email».
+    const emailStep = () => ex(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Continue with email'); if (b) b.click(); return Boolean(b); });
+    await waitFor(async () => (await browser.$('#auth-login-identifier').isExisting()) || (await browser.$('[data-library-scroll="true"]').isExisting()) || ((await emailStep()) && null), { timeout: 90000, msg: 'login or library' });
     if (await browser.$('#auth-login-identifier').isExisting()) {
       await browser.$('#auth-login-identifier').setValue(account.email);
+      // Dos pasos: el correo y su flecha; después aparece la contraseña.
+      if (!(await browser.$('#auth-login-password').isExisting())) {
+        await browser.$('.bg-auth-form button[type="submit"]').click();
+        await waitFor(async () => (await browser.$('#auth-login-password').isExisting()) || null, { timeout: 30000, msg: 'password step' });
+      }
       await browser.$('#auth-login-password').setValue(account.password);
       await browser.$('.bg-auth-form button[type="submit"]').click();
-      await waitFor(async () => !(await browser.$('#auth-login-identifier').isExisting()), { timeout: 60000, msg: 'login' });
+      await waitFor(async () => !(await browser.$('#auth-login-identifier').isExisting()), { timeout: Number(process.env.LAB_GALLERY_TIMEOUT_MS) || 60000, msg: 'login' });
     }
   }
   async function logout() {
@@ -188,7 +197,7 @@ export async function createRun({ kind, args }) {
   const audioState = () => ex(() => { const a = window.__v09Audio; return a ? [{ paused: a.paused, t: Number(a.currentTime.toFixed(2)), src: (a.currentSrc || a.src || '').slice(0, 5), ready: a.readyState, error: a.error ? a.error.code : null, ended: a.ended }] : []; });
   const typeSearch = async (text) => {
     await browser.$('button[aria-label="Search beats"]').click().catch(() => {}); await sleep(600);
-    await ex((t) => { const i = document.querySelector('input[placeholder="Search beats"]'); i.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, t); i.dispatchEvent(new Event('input', { bubbles: true })); }, text);
+    await ex((t) => { const i = document.querySelector('input[placeholder="Search beats"], .bgs-search input, input[aria-label="Search beats"]'); i.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, t); i.dispatchEvent(new Event('input', { bubbles: true })); }, text);
     await sleep(900);
   };
   const openTagBar = async () => { await browser.performActions([{ type: 'pointer', id: 'm', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x: 700, y: 2, duration: 100 }, { type: 'pause', duration: 700 }] }]); await sleep(300); };
@@ -211,7 +220,7 @@ export async function createRun({ kind, args }) {
 
 export function cardActions(ex) {
   const cardOf = (name) => ex((n) => { const c = [...document.querySelectorAll('[data-beat-card-id]')].find((x) => x.textContent.includes(n)); return c ? c.getAttribute('data-beat-card-id') : null; }, name);
-  const menu = (cardId, label) => ex((id, l) => { const c = document.querySelector(`[data-beat-card-id="${id}"]`); if (!c) return false; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20 })); return new Promise((res) => setTimeout(() => { const m = [...document.querySelectorAll('div')].find((d) => d.children.length === 0 && d.textContent.trim() === l); if (m) m.click(); res(Boolean(m)); }, 300)); }, cardId, label);
+  const menu = (cardId, label) => ex((id, l) => { const c = document.querySelector(`[data-beat-card-id="${id}"]`); if (!c) return false; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20 })); return new Promise((res) => setTimeout(() => { const m = [...document.querySelectorAll('[role="menuitem"], div')].find((d) => (d.getAttribute('role') === 'menuitem' || d.children.length === 0) && d.textContent.trim() === l); if (m) m.click(); res(Boolean(m)); }, 300)); }, cardId, label);
   return { cardOf, menu };
 }
 
