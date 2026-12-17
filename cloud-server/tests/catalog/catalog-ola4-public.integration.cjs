@@ -191,9 +191,10 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.deepEqual(await errorOf(m.gallery.profile({ handle: 'gallery' })), ref);
   assert.deepEqual(empty, ref);
   await hold(pool, A, 'PROFILE', (await m.profiles.getMine({ userId: A.userId })).profile.profileId);
-  for (const call of [m.gallery.profile({ handle }), m.gallery.beats({ handle }), m.gallery.tags({ handle }), m.gallery.folders({ handle }), m.gallery.beat({ handle, beatId: 'a004' }),
-    m.gallery.folder({ handle, folderId: pf }), m.gallery.folderBeats({ handle, folderId: pf }), m.gallery.access({ handle, viewerId: B.userId, items: [{ beatId: 'a004', slotKey: 'ARTWORK' }] })]) {
-    assert.deepEqual(await errorOf(call), ref);
+  for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
+    () => m.gallery.beat({ handle, beatId: 'a004' }), () => m.gallery.folder({ handle, folderId: pf }), () => m.gallery.folderBeats({ handle, folderId: pf }),
+    () => m.gallery.access({ handle, viewerId: B.userId, items: [{ beatId: 'a004', slotKey: 'ARTWORK' }] })]) {
+    assert.deepEqual(await errorOf(call()), ref);
   }
   assert.equal(await resolveHandle(pool, handle), null);
   assert.equal((await m.profiles.getMine({ userId: A.userId })).profile.publicBeats, 0, 'el dueño ve lo mismo que un visitante');
@@ -253,8 +254,8 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     const record = (x) => { seen.push(JSON.stringify(x)); return x; };
     if (oldHandle) assert.equal((await errorOf(m.gallery.profile({ handle: oldHandle }))).status, 404);
     if (!profileVisible) {
-      for (const call of [m.gallery.profile({ handle }), m.gallery.beats({ handle }), m.gallery.tags({ handle }), m.gallery.folders({ handle }),
-        m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call)).status, 404, `round ${round}`);
+      for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
+        () => m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call())).status, 404, `round ${round}`);
       continue;
     }
     const prof = record(await m.gallery.profile({ handle }));
@@ -290,7 +291,8 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     }
     const asked = [...beats.keys()].slice(0, 48).map((beatId) => ({ beatId, slotKey: 'ARTWORK' }));
     const calls = m.calls.length;
-    const acc = record(await m.gallery.access({ handle, viewerId: viewer.userId, items: asked }));
+    const acc = await m.gallery.access({ handle, viewerId: viewer.userId, items: asked });
+    record(acc.items.filter((x) => x.access)); // la respuesta repite lo pedido; lo que no sale vuelve con access null
     assert.deepEqual(acc.items.filter((x) => x.access).map((x) => x.beatId).sort(), visible.slice().sort());
     assert.deepEqual((m.calls[calls]?.items ?? []).map((x) => x.beatId).sort(), visible.slice().sort(), 'a S3 solo llega lo que sale');
     // Ningún dato de un beat que no sale en ninguna respuesta, ni el id del dueño.
