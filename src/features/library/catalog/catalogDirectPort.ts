@@ -34,7 +34,21 @@ import {
 import { WEB_CATALOG_READ_MAX_BYTES, type WebTransportCatalogReadInput, type WebTransportCatalogReadResult, type WebTransportCatalogSendInput, type WebTransportCatalogSendResult } from "../../cloud/webTransportWorkerProtocol";
 
 export const DIRECT_SESSION_PATH = "/catalog/v1/direct/session";
-export const DIRECT_STOP_PATH = "/catalog/v1/direct/session/stop";
+const DIRECT_STOP_PATH = "/catalog/v1/direct/session/stop";
+
+export async function stopCatalogDirectSession(sessionId: string): Promise<void> {
+  await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId }, { keepalive: true }).catch(() => {});
+}
+
+/** Keep an upload alive if the browser is placing the page in its back/forward cache. */
+export function releaseDirectOnPageHide(release: () => void, hasUploads: () => boolean): () => void {
+  const hide = (event: PageTransitionEvent) => {
+    if (!event.persisted || !hasUploads()) release();
+  };
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("pagehide", hide);
+  return () => window.removeEventListener("pagehide", hide);
+}
 
 /** Runtime mínimo que necesita el puerto (WebTransportWorkerClient lo implementa; los tests inyectan un doble). */
 export interface DirectRuntime extends WebTransportRuntime {
@@ -95,7 +109,7 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
       return due ? renewWebTransportSession(session, sessionOptions) : null;
     },
     // `keepalive`: también se manda al salir de la página y tiene que llegar con ella ya cerrada.
-    stop: async (sessionId: string) => { await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId }, { keepalive: true }).catch(() => {}); },
+    stop: stopCatalogDirectSession,
   };
 }
 
@@ -116,13 +130,12 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
   // usuario: 429 SESSION_LEASE_LIMIT) y se corta el Worker. Chrome corta además los sockets de una página que guarda para «atrás» y lo
   // escribe en la consola con la dirección del proveedor: se cierran antes. Si la página vuelve, la siguiente lectura abre una sesión nueva.
   // Guardada para «atrás» con una subida en curso no se toca nada: debe poder continuar.
-  function suspend(event: PageTransitionEvent): void {
-    if (!controller || (event.persisted && sends > 0)) return;
+  const removePageHide = releaseDirectOnPageHide(() => {
+    if (!controller) return;
     const c = controller;
     controller = null; runtime = null; opening = null;
     c.leave();
-  }
-  if (typeof window !== "undefined") window.addEventListener("pagehide", suspend);
+  }, () => sends > 0);
 
   function build(): { controller: WebTransportController; runtime: DirectRuntime } {
     if (!runtime || !controller) {
@@ -318,7 +331,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
 
   async function close(): Promise<void> {
     closed = true;
-    if (typeof window !== "undefined") window.removeEventListener("pagehide", suspend);
+    removePageHide();
     const c = controller; const r = runtime;
     controller = null; runtime = null; opening = null;
     await c?.disconnect().catch(() => {});

@@ -59,7 +59,8 @@ export default function ProfileSendBeat({ recipient, context, onClose, onSent }:
         }} style={{ width: "100%", marginBottom: 12 }} />
         <List style={{ maxHeight: 268, overflow: "auto" }}>
           {choices?.map(item => <Row key={item.id} title={item.name} onClick={() => setBeat(item)} />)}
-          {!error && !choices?.length && <Row hover={false} title={page ? "No shareable beats on this page" : "Loading beats…"} />}
+          {!error && !choices?.length && !page?.nextCursor &&
+            <Row hover={false} title={page ? (query.trim() ? "No matching beats to send" : "No beats to send") : "Loading beats…"} />}
         </List>
         {error && <div role="alert">Couldn't load your beats. <Button onClick={() => { setError(false); setRetry(retry + 1); }}>Try again</Button></div>}
         {page?.nextCursor && <Button onClick={() => {

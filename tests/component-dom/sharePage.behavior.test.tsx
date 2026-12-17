@@ -205,6 +205,17 @@ describe("visitor's page", () => {
       expect([tab, options]).toEqual(["_blank", "noopener,noreferrer"]);
     }
   });
+
+  it("hands off the artwork request when Report is opened before the cover loads", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { session, media } = sessionDouble({ ...LINK, beats: [{ ...LINK.beats[0], hasArtwork: true }] });
+    media.artworkUrl.mockReturnValue(new Promise(() => {}));
+    act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "door-token" } }} />); });
+    const report = [...host.querySelectorAll("button")].find(button => button.textContent === "Report");
+    act(() => report!.click());
+    const target = new URL(open.mock.calls[0][0]!, location.origin);
+    expect(new URLSearchParams(target.hash.slice(1)).get("artwork")).toBe("1");
+  });
 });
 
 it.each(["PACK", "LINK"] as const)("opens a separate save prompt only for downloadable beats in %s", async kind => {

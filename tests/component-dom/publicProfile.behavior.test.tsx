@@ -120,7 +120,7 @@ describe("public profile", () => {
       const path = String(input);
       if (path.includes("/social/v1/people?")) return Response.json({ items: [{
         user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "NONE",
-        counts: { friends: 31 }, status: null,
+        counts: { friends: 1 }, status: null,
       }], next: null });
       if (path.endsWith("/friends/requests")) return Response.json({ state: "PENDING", requestId: "r-1" }, { status: 201 });
       return fallback(input);
@@ -128,7 +128,7 @@ describe("public profile", () => {
     vi.stubGlobal("fetch", fetcher);
     const onNavigate = vi.fn();
     await act(async () => root.render(<PublicProfilePage route={{ handle: "mika" }} onNavigate={onNavigate} />));
-    expect(host.textContent).toContain("31 friends");
+    expect(host.querySelector(".vx-hero p")?.textContent).toMatch(/ · 1 friend$/);
     await click("Back to Gallery");
     expect(onNavigate).toHaveBeenCalledWith("/gallery");
     expect(named("Send a beat")).toBeUndefined();
@@ -202,6 +202,7 @@ describe("public profile", () => {
     });
     await open("/mika");
     await vi.waitFor(() => expect(named("Send a beat")).toBeDefined());
+    expect(host.querySelector(".vx-hero p")?.textContent).toMatch(/ · 2 friends$/);
     await click("Send a beat");
     await vi.waitFor(async () => {
       await act(async () => {});
@@ -243,8 +244,24 @@ describe("public profile", () => {
     await open("/mika/b/inside");
     const object = host.querySelector('[role="dialog"]');
     expect(object?.querySelector("#public-beat-heading")?.textContent).toBe("Moonlight");
-    expect(object?.textContent).toContain("@mika");
+    expect(object?.querySelector(".vx-by")?.textContent).toBe("mika");
     expect(host.textContent).not.toContain("usr_");
+  });
+
+  it("updates the report thumbnail when the selected beat's cover finishes loading", async () => {
+    signedIn();
+    vi.stubGlobal("fetch", server());
+    const api = createPublicProfileApi(server());
+    const onNavigate = vi.fn();
+    const draw = (cover?: string) => act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }}
+      onNavigate={onNavigate} coverOf={id => id === loose.beatId ? cover : undefined} />));
+    await draw();
+    await click("More options for City lights");
+    await click("Report");
+    await vi.waitFor(() => expect(host.querySelector('[role="dialog"] .bg-row-text b')?.textContent).toBe(loose.name));
+    const cover = `blob:${location.origin}/real-cover`;
+    await draw(cover);
+    expect(host.querySelector('[role="dialog"] .bg-list img')?.getAttribute("src")).toBe(cover);
   });
 
   it("offers an actual login link to anonymous visitors and gates both actions", async () => {

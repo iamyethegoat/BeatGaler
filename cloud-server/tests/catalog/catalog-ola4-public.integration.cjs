@@ -135,6 +135,7 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   const m = lab(pool);
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const ids = await seedBeats(pool, A, 8, { prefix: 'a' });
+  await pool.query("UPDATE catalog_beats SET rating_display = 4 WHERE user_id = $1 AND generation_id = $2 AND beat_id IN ('a004', 'a006')", [A.userId, A.generationId]);
   await seedBeats(pool, B, 1, { prefix: 'z' });
   const handle = (await create(m, A)).profile.handle;
   const hb = (await create(m, B)).profile.handle;
@@ -155,7 +156,8 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
 
   const p1 = await m.gallery.beats({ handle, limit: 2 });
   assert.deepEqual(p1.items.map((b) => b.beatId), ['a004', 'a003']);
-  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'downloadable', 'key', 'name', 'owner', 'price', 'publishedOn', 'tags']);
+  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'downloadable', 'key', 'name', 'owner', 'price', 'publishedOn', 'rating', 'tags']);
+  assert.deepEqual(p1.items.map((b) => b.rating), [4, 0]);
   assert.deepEqual(p1.items[0].owner, { handle }); assert.match(p1.items[0].publishedOn, /^\d{4}-\d{2}-\d{2}$/);
   await rawSharing(pool, A, ids[7], 'PUBLIC'); // nueva publicación entre páginas: sale arriba, no en las siguientes
   const rest = [];
@@ -175,9 +177,12 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.deepEqual((await m.gallery.folder({ handle, folderId: pf })).folder.beatCount, 2);
   assert.deepEqual((await m.gallery.folderBeats({ handle, folderId: pf, limit: 1 })).items.map((b) => b.beatId), ['a006']);
   const fp = await m.gallery.folderBeats({ handle, folderId: pf, limit: 1 });
+  assert.equal(fp.items[0].rating, 4);
   assert.deepEqual((await m.gallery.folderBeats({ handle, folderId: pf, limit: 1, cursor: fp.nextCursor })).items.map((b) => b.beatId), ['a005']);
   await rejects(m.gallery.beats({ handle, limit: 1, cursor: fp.nextCursor }), 'CURSOR_INVALID', 400);
-  assert.equal((await m.gallery.beat({ handle, beatId: 'a006' })).beat.beatId, 'a006');
+  const detail = (await m.gallery.beat({ handle, beatId: 'a006' })).beat;
+  assert.equal(detail.beatId, 'a006');
+  assert.equal(detail.rating, 4);
 
   // Acceso: solo los que salen llegan a S3; el dueño no entra por aquí.
   const acc = await m.gallery.access({ handle, viewerId: B.userId, items: [{ beatId: 'a004', slotKey: 'MASTER' }, { beatId: 'z000', slotKey: 'ARTWORK' }, { beatId: 'nope', slotKey: 'ARTWORK' }] });

@@ -167,7 +167,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} photos={services.profileImages} />}
-      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} pauseGallery={chromeScope.pauseGallery} notices={moderation.inboxNotices} />}
+      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />

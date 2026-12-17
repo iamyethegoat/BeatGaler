@@ -35,7 +35,7 @@ export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, on
         <div>
           {notice && <p role="status">{notice}</p>}
           <h2 id="public-beat-heading">{beat.name}</h2>
-          <div className="vx-by">@{beat.owner.handle}</div>
+          <div className="vx-by">{beat.owner.handle}</div>
           <div className="vx-facts">
             {beat.bpm !== null && <div><small>BPM</small><b>{beat.bpm}</b></div>}
             {beat.key && <div><small>Key</small><b>{beat.key}</b></div>}

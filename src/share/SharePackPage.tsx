@@ -47,11 +47,12 @@ export interface ShareSession {
 const loadPlayer = () => import("../components/Player");
 const Player = lazy(loadPlayer);
 /** Report opens the main Web in another tab: this page carries no session. The fragment never travels to the server. */
-function reportBeat(doorToken: string, beat: ShareBeat, owner: string | null | undefined, cover: string | undefined) {
+function reportBeat(doorToken: string, beat: ShareBeat, owner: string | null | undefined, cover: string | null) {
   const hash = new URLSearchParams({ door: doorToken, beat: beat.beatId, title: beat.name.slice(0, 200) });
   if (owner) hash.set("by", owner.slice(0, 100));
   // A same-origin object URL is a browser-local reference, not a media credential or a copy of the cover.
   if (cover?.startsWith(`blob:${window.location.origin}/`)) hash.set("cover", cover);
+  else if (beat.hasArtwork) hash.set("artwork", "1");
   window.open(`/report#${hash}`, "_blank", "noopener,noreferrer");
 }
 
@@ -65,7 +66,7 @@ const noteOf = (beat: ShareBeat) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key
 const isPhone = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** BeatGaler on the visitor's page: its green box and name lead to the Landing; Log in and Sign up open the app's entry. */
-export function ShareBrand() {
+function ShareBrand() {
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">
       <a className="sm-brand-home" href="/" aria-label="BeatGaler home"><img src="/beatgaler-icons/box.png" alt="" />BeatGaler</a>
@@ -311,7 +312,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               end={<>
                 {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
                 {saveButton(beat)}
-                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat, owner, covers[beat.beatId]); }}>Report</Button>}
+                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat, owner, artwork(beat.beatId)); }}>Report</Button>}
               </>} />)}
           </List>
         </> : link && (
@@ -323,7 +324,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
               {saveButton(link)}
-              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link, owner, covers[link.beatId])}>Report</Button>}
+              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link, owner, artwork(link.beatId))}>Report</Button>}
             </div>
           </header>
         )}

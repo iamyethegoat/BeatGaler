@@ -10,7 +10,7 @@ import { catalogDirectControlRequest } from "../../cloud/webTransportSession";
 import { sha256Digest } from "./catalogDigest";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
 import { DirectUnavailableError, type DirectLease, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
-import { DIRECT_SESSION_PATH, DIRECT_STOP_PATH } from "./catalogDirectPort";
+import { DIRECT_SESSION_PATH, releaseDirectOnPageHide, stopCatalogDirectSession } from "./catalogDirectPort";
 import { CatalogCipherError, CipherStreamDecryptor, cipherSizeOf, encryptPart } from "./catalogFileCipher";
 
 // POST del envío con los eventos de bytes enviados del propio transporte (XMLHttpRequest.upload): el aviso de subida del LAB avanza con bytes
@@ -31,21 +31,35 @@ function labPost(target: string, body: Blob, onProgress?: (uploadedBytes: number
 const LAB_LEASE_S = 600;
 const LAB_RENEW_MARGIN_S = 120;
 interface LabSession { session_id?: string; transport_id?: string }
+interface Opening { reserved?: string; ready?: Promise<boolean> }
 
 export function createLabDirectPort(base: string): DirectPort {
   const url = (path: string, q: Record<string, string | number>) => `${base.replace(/\/$/, "")}/lab-telegram/${path}?${new URLSearchParams(Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)])))}`;
   let current: (DirectLease & { expiresAt: number }) | null = null;
-  let opening: Promise<boolean> | null = null;
+  let opening: Opening | null = null;
   let closed = false;
+  let sends = 0;
   const nowS = () => Math.floor(Date.now() / 1000);
+  async function release() {
+    const sessionIds = new Set([opening?.reserved, current?.sessionId]);
+    opening = null;
+    current = null;
+    await Promise.all([...sessionIds].filter((id): id is string => !!id).map(stopCatalogDirectSession));
+  }
+  const removePageHide = releaseDirectOnPageHide(() => { void release(); }, () => sends > 0);
   // Reserva (si no hay arriendo vivo) y vincula; vincular de nuevo el mismo arriendo (rebind) solo alarga su vida.
-  async function open(): Promise<boolean> {
-    const rebind = Boolean(current && current.expiresAt > nowS() + 30);
-    const sessionId = rebind ? current!.sessionId : String((await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id ?? "");
+  async function open(attempt: Opening): Promise<boolean> {
+    const previous = current && current.expiresAt > nowS() + 30 ? current : null;
+    const sessionId = previous?.sessionId ?? (await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id;
     if (!sessionId) return false;
+    if (opening !== attempt) {
+      if (!previous) await stopCatalogDirectSession(sessionId);
+      return false;
+    }
+    attempt.reserved = sessionId;
     const expiresAt = nowS() + LAB_LEASE_S;
-    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt }, ...(rebind ? { rebind: true } : {}) });
-    if (closed || bound.session_id !== sessionId) return false;
+    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt }, ...(previous ? { rebind: true } : {}) });
+    if (opening !== attempt || bound.session_id !== sessionId) return false;
     current = { sessionId, transportId: String(bound.transport_id ?? ""), expiresAt };
     return true;
   }
@@ -53,13 +67,22 @@ export function createLabDirectPort(base: string): DirectPort {
     async ready() {
       if (closed) return false;
       if (current && current.expiresAt - LAB_RENEW_MARGIN_S > nowS()) return true;
-      opening ??= open().catch(() => false).finally(() => { opening = null; });
-      return opening;
+      if (opening?.ready) return opening.ready;
+      const attempt: Opening = {};
+      opening = attempt;
+      attempt.ready = open(attempt).catch(() => false).then(async ready => {
+        if (opening === attempt) {
+          opening = null;
+          if (!ready && attempt.reserved && attempt.reserved !== current?.sessionId) await stopCatalogDirectSession(attempt.reserved);
+        }
+        return ready;
+      });
+      return attempt.ready;
     },
     async close() {
       closed = true;
-      const last = current; current = null;
-      if (last) await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId: last.sessionId }).catch(() => {});
+      removePageHide();
+      await release();
     },
     lease: () => (current && current.expiresAt > nowS() ? { sessionId: current.sessionId, transportId: current.transportId } : null),
     async reopen(sessionId: string) {
@@ -83,16 +106,19 @@ export function createLabDirectPort(base: string): DirectPort {
       const full = o.hash === true && offset === 0 && length === partPlainSize && sealed.byteLength === ref.size;
       return { blob: new Blob(pieces as BlobPart[]), sha256: full ? await sha256Digest(sealed) : null };
     },
-    async send(input: DirectSendRequest, o: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void } = {}) {
-      const { key, keyId, partIndex, partPlainSize, declaredSha256 } = input.cipher;
-      if (input.blob.size !== partPlainSize || cipherSizeOf(partPlainSize) !== input.size) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_SIZE_MISMATCH", retryAfterMs: 0 });
-      const sealed = await encryptPart(key, keyId, partIndex, new Uint8Array(await readBlobAsArrayBuffer(input.blob)), partPlainSize, 0);
-      if (await sha256Digest(sealed) !== declaredSha256) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 });
-      let r: Response;
-      try { r = await labPost(url("send", { chatId: input.chatId, randomId: input.randomId, caption: input.caption, filename: input.filename, mime: input.mime }), new Blob([sealed as BlobPart]), o.onProgress); } catch { throw new DirectSendError({ kind: "UNCERTAIN", code: "LAB_NETWORK", retryAfterMs: 60_000 }); }
-      const body = (await r.json().catch(() => ({}))) as { messageId?: number; documentId?: string | null; size?: number; senderId?: string; chatId?: string; failure?: DirectFailure };
-      if (!r.ok || !body.messageId) throw new DirectSendError(body.failure ?? { kind: "UNCERTAIN", code: "LAB_NO_RECEIPT", retryAfterMs: 60_000 });
-      return { messageId: body.messageId, documentId: body.documentId ?? null, size: Number(body.size), senderId: String(body.senderId), chatId: String(body.chatId) };
+    async send(input: DirectSendRequest, o = {}) {
+      sends += 1;
+      try {
+        const { key, keyId, partIndex, partPlainSize, declaredSha256 } = input.cipher;
+        if (input.blob.size !== partPlainSize || cipherSizeOf(partPlainSize) !== input.size) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_SIZE_MISMATCH", retryAfterMs: 0 });
+        const sealed = await encryptPart(key, keyId, partIndex, new Uint8Array(await readBlobAsArrayBuffer(input.blob)), partPlainSize, 0);
+        if (await sha256Digest(sealed) !== declaredSha256) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 });
+        let r: Response;
+        try { r = await labPost(url("send", { chatId: input.chatId, randomId: input.randomId, caption: input.caption, filename: input.filename, mime: input.mime }), new Blob([sealed as BlobPart]), o.onProgress); } catch { throw new DirectSendError({ kind: "UNCERTAIN", code: "LAB_NETWORK", retryAfterMs: 60_000 }); }
+        const body = (await r.json().catch(() => ({}))) as { messageId?: number; documentId?: string | null; size: number; senderId?: string; chatId?: string; failure?: DirectFailure };
+        if (!r.ok || !body.messageId) throw new DirectSendError(body.failure ?? { kind: "UNCERTAIN", code: "LAB_NO_RECEIPT", retryAfterMs: 60_000 });
+        return { messageId: body.messageId, documentId: body.documentId ?? null, size: Number(body.size), senderId: String(body.senderId), chatId: String(body.chatId) };
+      } finally { sends -= 1; }
     },
   };
   return Object.freeze(port);

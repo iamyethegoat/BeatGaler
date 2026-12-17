@@ -11,15 +11,29 @@ const DAY = 86_400_000;
 /** The row is gone after this much scroll (p29's 46px), squared so it goes quickly. */
 const FADE_SCROLL = 46;
 
-/** Whole days until the link ends, rounded up: a link that ends later today still has 1 day. */
-const daysLeft = (expiresAt: string, now: number) => Math.max(1, Math.ceil((Date.parse(expiresAt) - now) / DAY));
-const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+type PackExpiry = Pick<PackSummary, "createdAt" | "expiresAt">;
+/** Round remaining days up, capped by the original term even if the browser clock is behind Cloud. */
+function remainingDays({ createdAt, expiresAt }: PackExpiry, now: number): string | null {
+  if (!expiresAt) return null;
+  const end = Date.parse(expiresAt);
+  const remaining = Math.ceil((end - now) / DAY);
+  const term = createdAt ? Math.round((end - Date.parse(createdAt)) / DAY) : remaining;
+  const count = Math.max(1, Math.min(remaining, term));
+  return `${count} day${count === 1 ? "" : "s"}`;
+}
 /** «Link on · 7 days left», «Link on · never expires» or «Link off». */
-export const packRowNote = ({ state, expiresAt }: Pick<PackSummary, "state" | "expiresAt">, now = Date.now()) =>
-  state === "OFF" ? "Link off" : `Link on · ${expiresAt ? `${days(daysLeft(expiresAt, now))} left` : "never expires"}`;
+const packRowNote = (pack: PackExpiry & Pick<PackSummary, "state">, now = Date.now()) => {
+  if (pack.state === "OFF") return "Link off";
+  const days = remainingDays(pack, now);
+  return `Link on · ${days ? `${days} left` : "never expires"}`;
+};
+export const packExpiryLine = (pack: PackExpiry, now = Date.now()) => {
+  const days = remainingDays(pack, now);
+  return days ? `expires in ${days}` : "never expires";
+};
 /** The pack page's link line: «Link on · expires in 7 days». */
-export const packStatusLine = ({ state, expiresAt }: Pick<PackSummary, "expiresAt"> & { state: string }, now = Date.now()) =>
-  `${state === "ON" ? "Link on" : "Link off"} · ${expiresAt ? `expires in ${days(daysLeft(expiresAt, now))}` : "never expires"}`;
+export const packStatusLine = (pack: PackExpiry & { state: string }, now = Date.now()) =>
+  `${pack.state === "ON" ? "Link on" : "Link off"} · ${packExpiryLine(pack, now)}`;
 /** The pack page's activity line, «12 plays · 3 downloads · 1 save», with only the counters the server sends. */
 const count = (n: number | undefined, name: string) => (n === undefined ? [] : [`${n} ${name}${n === 1 ? "" : "s"}`]);
 export const packActivityLine = ({ plays, downloads, saves }: Pick<PackSummary, "plays" | "downloads" | "saves">) =>

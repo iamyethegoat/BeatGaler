@@ -13,6 +13,7 @@ vi.mock("../../src/features/social/socialApi", async (importOriginal) => {
 
 import { inboxRow, inboxRows } from "../../src/features/social/inbox/inboxRows";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
+import { createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
 import { SendToFriend } from "../../src/features/social/send/SendToFriend.tsx";
 import type { Beat } from "../../src/types";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
@@ -64,7 +65,6 @@ describe("inboxRows", () => {
     expect(rows[3]).toMatchObject({ actor: null, title: ["2 people", " saved a copy of ", { bold: "Kairo" }] });
     expect(rows[4]).toMatchObject({ title: [{ bold: "nine" }, " opened your Quick Pack"], note: "Dark pack · 6 opens · 4 downloads" });
     expect(rows[5]).toMatchObject({ title: ["Someone", " opened your Quick Pack"], note: "Dark pack · 2 opens" });
-    // Play and Save come with W4/W5: until then the received beat is told, without actions.
     expect(rows[6]).toMatchObject({ title: [{ bold: "mika" }, " sent you a beat"], note: "Haze · 104 BPM · Gm", actions: [] });
   });
 
@@ -128,6 +128,35 @@ describe("Inbox", () => {
     root = createRoot(host);
     await flush();
     expect(fake.callsTo("POST", "/inbox/read")).toHaveLength(0);
+  });
+
+  it("saves only the downloadable beat, keeps Play, and opens an existing copy", async () => {
+    const received = (seq: number, rights: string, actions: string[]) => notice(seq, "BEAT_RECEIVED", {
+      subject: { rights, beats: [{ beatId: `b${seq}`, name: `Beat ${seq}` }], beatCount: 1 }, actions,
+    });
+    fake.state.inbox = [
+      received(4, "LISTEN_DOWNLOAD", ["PLAY", "SAVE"]),
+      received(3, "LISTEN", ["PLAY", "SAVE"]),
+      received(2, "LISTEN_DOWNLOAD", ["PLAY"]),
+      received(1, "LISTEN_DOWNLOAD", ["PLAY", "SAVE"]),
+    ];
+    const saveCopy = vi.fn(async ({ beatId }: { beatId: string }) => {
+      if (beatId === "b1") throw new CatalogApiError(409, "ALREADY_SAVED", "already saved", { beatId: "old-copy" });
+      return { beatId: "new-copy", replay: false, slots: ["MASTER"], copy: { sourceOwnerId: "u-mika", sourceBeatId: beatId, savedAt: "2026-12-17" } };
+    });
+    const openCopy = vi.fn(), setNotice = vi.fn(), refresh = vi.fn(), onClose = vi.fn();
+    const onSaveCopy = createSaveCopyAction({ copies: createCatalogCopies({ commands: { saveCopy } }), openCopy, setNotice, refresh });
+    await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={vi.fn()} />);
+    expect(buttons("Play")).toHaveLength(4);
+    expect(buttons("Save a copy")).toHaveLength(2);
+    expect(buttons("Download")).toHaveLength(0);
+    await click(buttons("Save a copy")[0]);
+    expect(saveCopy).toHaveBeenCalledWith({ ownerId: "u-mika", beatId: "b4" }, expect.any(String));
+    expect(buttons("Saved")[0].disabled).toBe(true);
+    expect(refresh).toHaveBeenCalledOnce();
+    await click(buttons("Save a copy")[0]);
+    expect(openCopy).toHaveBeenCalledWith("old-copy");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 
