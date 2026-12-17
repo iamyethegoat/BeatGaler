@@ -157,6 +157,14 @@ describe("Inbox", () => {
     await click(buttons("Save a copy")[0]);
     expect(openCopy).toHaveBeenCalledWith("old-copy");
     expect(onClose).toHaveBeenCalledOnce();
+
+    fake.state.inbox[0] = { ...fake.state.inbox[0], saved: true };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={vi.fn()} />);
+    expect(buttons("Play")).toHaveLength(4);
+    expect(buttons("Save a copy")).toHaveLength(1);
+    expect(buttons("Saved")[0].disabled).toBe(true);
   });
 });
 

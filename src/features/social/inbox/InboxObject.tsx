@@ -105,7 +105,7 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     if (!row.beatId || !row.actor) return undefined;
     const { beatId, actor: { userId: ownerId } } = row;
     const key = JSON.stringify([ownerId, beatId]);
-    const state = copies[key];
+    const state = row.saved ? "saved" : copies[key];
     const save = row.canSave && onSaveCopy;
     return <>
       {acquire && <Button size={36} variant={save ? "primary" : "normal"}

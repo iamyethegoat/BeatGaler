@@ -15,6 +15,7 @@ const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound, createCursorSigner, keysFromEnv, keysFromConfig } = require('./cursor');
 const { createLibraryTx, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS } = require('./library-tx');
 const { SEARCH_TEXT_SEP, QUERY_BEAT_COLUMNS, itemDto } = require('./beat-projection');
+const { publicProfileSql } = require('./public-visibility');
 
 const LIMIT_DEFAULT = 100;
 const LIMIT_MAX = 240;
@@ -345,7 +346,9 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
           (SELECT json_build_object('folderId', f.folder_id, 'name', f.name) FROM catalog_beat_sharing s
              JOIN catalog_folders f ON f.user_id = s.owner_user_id AND f.folder_id = s.folder_id
              WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS folder,
-          (SELECT json_build_object('sourceBeatId', c.source_beat_id, 'userId', u.id, 'handle', u.username) FROM catalog_beat_copies c LEFT JOIN users u ON u.id = c.source_owner_id
+          (SELECT json_build_object('sourceBeatId', c.source_beat_id, 'userId', u.id, 'handle', coalesce(p.handle, u.username))
+             FROM catalog_beat_copies c LEFT JOIN users u ON u.id = c.source_owner_id
+             LEFT JOIN catalog_public_profiles p ON p.user_id = u.id AND ${publicProfileSql()}
              WHERE c.user_id = b.user_id AND c.generation_id = b.generation_id AND c.beat_id = b.beat_id AND c.state = 'ACTIVE') AS copy_source
         FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3 AND b.state IN ('ACTIVE', 'TRASH', 'PURGING')`, [uid, lib.active_generation_id, beatId]);
       const row = r.rows[0];

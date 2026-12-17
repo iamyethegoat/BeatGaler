@@ -80,7 +80,7 @@
 }
 .o45-m .vx-beat { display: grid; grid-template-columns: 300px 1fr; gap: 32px; padding: 16px; }
 .o45-m .vx-beat-cover { width: 300px; height: 300px; border-radius: var(--bg-r-24); object-fit: cover; display: block; box-shadow: 0 40px 60px -30px #000; background: #161617; }
-.o45-m .vx-acts { display: flex; gap: 8px; margin-top: 20px; }
+.o45-m .vx-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 20px; }
 .o45-m .vx-beat h2 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 4px 60px 2px 0; line-height: 1.15; }
 .o45-m .vx-facts { display: flex; gap: 32px; margin: 22px 0 18px; }
 .o45-m .vx-facts > div > small { display: block; font-size: 12px; color: var(--bg-text-3); }

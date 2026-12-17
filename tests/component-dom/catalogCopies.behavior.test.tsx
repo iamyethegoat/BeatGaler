@@ -121,7 +121,7 @@ describe("a saved copy in the Gallery", () => {
   it("the beat object shows where the copy came from and keeps Play and Download; nothing shares it", async () => {
     await drawer(beatFromCatalogDetail(fromSol));
     const object = document.body.querySelector("[data-beat-object]")!;
-    expect(object.querySelector(".bgo-by")!.textContent).toBe("Saved from @sol.wav");
+    expect(object.querySelector(".bgo-by")!.textContent).toBe("Saved from sol.wav");
     expect(object.querySelector(".bgo-by > img")).not.toBeNull();
     const buttons = labels("[data-beat-object] button");
     expect(buttons).toEqual(expect.arrayContaining(["Play", "Download"]));

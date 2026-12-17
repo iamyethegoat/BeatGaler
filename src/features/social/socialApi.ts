@@ -14,6 +14,8 @@ export type SummaryFetch = { kind: "fresh"; summary: InboxSummary; etag: string 
 export interface Notification {
   seq: number; kind: string; actor: UserCard | null; count: number; unread: boolean; createdAt: string; updatedAt: string;
   subject: Record<string, unknown>; actions: string[];
+  /** BEAT_RECEIVED: this recipient already has an active copy. */
+  saved?: boolean;
 }
 export interface InboxPage { items: Notification[]; next: string | null }
 export interface PersonItem { user: UserCard; relationship: Relationship; status: { text: string; expiresAt: string } | null; counts: { friends: number; beats?: number } }

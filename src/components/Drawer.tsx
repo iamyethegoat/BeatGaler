@@ -492,7 +492,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <Stars value={data.rating} />
                 {/* Until the detail says where it came from, the line keeps its place. */}
                 {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle, avatar: null })} alt="" />}
-                  {copy.source ? `Saved from @${copy.source.handle}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
+                  {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
                 {notice}

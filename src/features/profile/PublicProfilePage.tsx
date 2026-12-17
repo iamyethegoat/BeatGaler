@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { publicCopy } from "./publicCopy";
 import { Button, MenuButton } from "../../design-system/components";
+import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
+import { FloatingNotice } from "../../components/FloatingNotice";
+import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { PublicBeatGrid } from "./PublicBeatGrid";
@@ -20,13 +23,6 @@ const publicApi = createPublicProfileApi();
 type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
   folder?: PublicFolder; folders?: PublicFolder[]; tags?: string[]; beat?: PublicBeat;
 };
-
-
-export function PublicProfileUnavailable() {
-  return <main className="bg-root bg-public-note" data-public-page-ready="true">
-    <h1>This page isn't available</h1><a className="bg-btn" href="/">Back to BeatGaler</a>
-  </main>;
-}
 
 function RequestFailed({ onRetry }: { onRetry: () => void }) {
   return <div role="alert"><p>Couldn't load this page.</p><Button onClick={onRetry}>Try again</Button></div>;
@@ -100,6 +96,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [tag, setTag] = useState<string>();
   const [details, setDetails] = useState<PublicBeat | null>(null);
   const [notice, setNotice] = useState("");
+  const [toast, setToast] = useState<Notice | null>(null);
   const [save] = useState(publicCopy);
   const [saving, setSaving] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -250,7 +247,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
         onClose={() => setReport(undefined)} />}
       {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
-        onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice("Sent to Inbox"); }} />}
+        onClose={() => setSending(false)} onSent={() => { setSending(false); setToast(successNotice("Sent to Inbox")); }} />}
     </Suspense>
+    <FloatingNotice notice={toast} onDismiss={() => setToast(null)} />
   </div>;
 }

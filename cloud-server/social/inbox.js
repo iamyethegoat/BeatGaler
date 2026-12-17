@@ -146,12 +146,18 @@ function createInbox({ pool } = {}) {
     requireUser(userId);
     const cursor = before === null ? null : seqOf(before, 'BEFORE');
     if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX) throw inputInvalid('LIMIT', { max: LIST_MAX });
-    const rows = await tx(async (client) => (await client.query(`SELECT seq::text AS seq, kind, actor_user_id, subject_json, count, created_at, updated_at, read_at
-      FROM social_notifications WHERE user_id = $1 AND ($2::bigint IS NULL OR seq < $2::bigint) AND expires_at > now()
+    const rows = await tx(async (client) => (await client.query(`SELECT seq::text AS seq, kind, actor_user_id, subject_json, count, created_at, updated_at, read_at,
+      CASE WHEN kind = 'BEAT_RECEIVED' THEN EXISTS (
+        SELECT 1 FROM catalog_beat_copies c
+        WHERE c.user_id = n.user_id AND c.source_owner_id = n.actor_user_id
+          AND c.source_beat_id = (n.subject_json::jsonb #>> '{beats,0,beatId}') AND c.state = 'ACTIVE'
+      ) END AS saved
+      FROM social_notifications n WHERE user_id = $1 AND ($2::bigint IS NULL OR seq < $2::bigint) AND expires_at > now()
       ORDER BY seq DESC LIMIT $3`, [userId, cursor, limit + 1])).rows);
     const items = rows.slice(0, limit).map((r) => ({
       seq: Number(r.seq), kind: r.kind, actorUserId: r.actor_user_id, count: r.count, unread: r.read_at === null,
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), subject: JSON.parse(r.subject_json),
+      ...(r.kind === 'BEAT_RECEIVED' && { saved: r.saved }),
     }));
     return { items, next: rows.length > limit ? String(items.at(-1).seq) : null };
   }

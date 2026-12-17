@@ -18,6 +18,7 @@ export interface InboxRowModel {
   requestId?: string;
   beatId?: string;
   canSave?: boolean;
+  saved?: boolean;
 }
 
 const nameOf = (user: UserCard) => user.displayName || user.handle;
@@ -69,7 +70,7 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const note = count === 1 && first ? [text(first.name), bpm ? `${bpm} BPM` : "", text(first.key)].filter(Boolean).join(" · ") : beats.map((beat) => text(beat.name)).filter(Boolean).join(", ");
       const beatId = first ? text(first.beatId) : undefined;
       const canSave = count === 1 && notice.subject.rights === "LISTEN_DOWNLOAD" && notice.actions.includes("SAVE");
-      return { ...base, actor, beatId: notice.actions.includes("PLAY") ? beatId : undefined, canSave, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
+      return { ...base, actor, beatId: notice.actions.includes("PLAY") ? beatId : undefined, canSave, saved: notice.saved, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
     }
     case "COPY_SAVED": {
       const actors = actorsOf(notice);

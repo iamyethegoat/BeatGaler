@@ -1,6 +1,7 @@
 /* BeatGaler — base components of the unified design system. One component per function; every value comes from tokens.css. */
 .bg-root { font: 500 14px/1.4 var(--bg-font); color: var(--bg-text-1); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 .bg-root *, .bg-root *::before, .bg-root *::after { box-sizing: border-box; }
+.bg-root.bg-status-center { display: grid; align-content: center; justify-items: center; gap: 16px; text-align: center; }
 .bg-icon { width: 20px; height: 20px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .bg-icon[data-solid] { fill: currentColor; stroke: none; }
 
