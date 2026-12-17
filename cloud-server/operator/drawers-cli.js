@@ -36,6 +36,9 @@ Comandos:
                                                  Sin --bots: los bots de la familia con ese papel. Destino: la familia.
   retire-bot --bot B1 --reason "…"               El bot deja de ser elegible (cuarentena) y sus miembros pasan a REMOVED; no borra
                                                  historia y queda en audit_events. Solo SQL. Destino: el bot.
+  set-role --bot B1 --role TRANSPORT|VISITOR --reason "…"
+                                                 Cambia el papel de un bot de la familia. Solo SQL; se niega si el bot sigue en algún
+                                                 cajón (retire-bot antes) o tiene arriendos vivos; queda en audit_events. Destino: el bot.
   open-drawer --drawer dr-…                      PROVISIONING → OPEN si todos sus miembros están ACTIVE (solo SQL).
   seal-drawer --drawer dr-… --reason "…"         OPEN → SEALED; las lecturas siguen (solo SQL).
   monitor                                        Una pasada del monitor: ausentes → MISSING en SQL, después MASTER los repara.
@@ -66,6 +69,7 @@ const COMMANDS = Object.freeze({
   },
   'sync-bots': { telegram: [false, false], args: () => ({}), target: () => 'transport_bots', call: (op, a) => op.syncBots(a) },
   'retire-bot': { telegram: [false, false], args: (f) => ({ botId: required(f, 'bot'), reason: required(f, 'reason') }), target: (a) => a.botId, call: (op, a) => op.retireBot(a) },
+  'set-role': { telegram: [false, false], args: (f) => ({ botId: required(f, 'bot'), role: required(f, 'role'), reason: required(f, 'reason') }), target: (a) => a.botId, call: (op, a) => op.setBotRole(a) },
   'open-drawer': { telegram: [false, false], args: (f) => ({ drawerId: required(f, 'drawer') }), target: (a) => a.drawerId, call: (op, a) => op.openDrawer(a) },
   'seal-drawer': { telegram: [false, false], args: (f) => ({ drawerId: required(f, 'drawer'), reason: required(f, 'reason') }), target: (a) => a.drawerId, call: (op, a) => op.sealDrawer(a) },
   monitor: { telegram: [true, true], args: () => ({}), target: () => 'monitor', call: (op, a) => op.monitorOnce(a) },
@@ -84,7 +88,7 @@ function createDrawersCli({ pool, openMaster, confirm, log = () => {}, now, slee
     const parsed = parseArgs(argv);
     const [command, ...extra] = parsed._;
     if (parsed.flags.help || command === 'help') return { exitCode: 0, result: { help: HELP } };
-    if (!command) throw usage('a command is required (status | sync-bots | create-drawer | add-bots | open-drawer | seal-drawer | retire-bot | monitor | admin-log | --help)');
+    if (!command) throw usage('a command is required (status | sync-bots | create-drawer | add-bots | open-drawer | seal-drawer | retire-bot | set-role | monitor | admin-log | --help)');
     if (extra.length) throw usage(`unexpected positional arguments: ${extra.join(' ')}`);
     if (command === 'status') return { exitCode: 0, result: { command, mode: 'read-only', ...(await createOperator({ pool, log }).status()) } };
     const spec = COMMANDS[command];

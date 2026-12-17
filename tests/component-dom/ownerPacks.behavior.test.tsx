@@ -15,12 +15,15 @@ import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appConfirm: confirm }));
 
+// jsdom has no canvas: the app's empty-cover marker (the procedural background of the beat) is a fixed picture per beat here.
+vi.mock("../../src/lib/proceduralBeatBackground", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/proceduralBeatBackground")>()), getProceduralBeatBackgroundDataUrl: (beatId: string) => `data:image/png;base64,PROC-${beatId}` }));
+
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = "https://cloud.invalid/api";
 const DAY = 86_400_000;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const id = (n: number) => `door-00000000-0000-4000-8000-00000000000${n}`;
-type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; counts?: { downloads: number; saves: number }; beats: string[]; version: number; deleted?: boolean };
+type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; counts?: { downloads: number; saves: number }; beats: string[]; version: number; deleted?: boolean; meta?: Record<string, { bpm: string; key: string }> };
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 
 /** The owner's pack routes (§3.2) in front of the catalog fake. */
@@ -30,7 +33,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
   const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
     coverBeatIds: pack.beats.slice(0, 3), path: `/p/TOKEN-${pack.packId.slice(-1)}`, version: String(pack.version) });
   const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, allowDownloads: true, createdAt: "2026-12-16T00:00:00Z",
-    beats: pack.beats.map((beatId, position) => { const beat = beats.get(beatId)!; return { beatId, position, name: beat.name, bpm: beat.bpm, key: beat.key, color: null, color2: null, hasArtwork: false }; }) });
+    beats: pack.beats.map((beatId, position) => { const beat = beats.get(beatId)!; return { beatId, position, name: beat.name, bpm: pack.meta?.[beatId]?.bpm ?? beat.bpm, key: pack.meta?.[beatId]?.key ?? beat.key, color: null, color2: null, hasArtwork: false }; }) });
   const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(input)).pathname.replace(/^\/api/, "");
     const match = /^\/catalog\/v1\/(?:shares|packs(?:\/([^/]+)(\/beats(?:\/remove)?|\/delete)?)?)$/.exec(path);
@@ -174,6 +177,17 @@ describe("the owner's page of a pack", () => {
     expect(g.host.querySelector(".bg-catalog-track")).not.toBeNull();
     // The row was read again after the change: the new title is there.
     expect(buttons(g.row()!).map((b) => b.querySelector("b")!.textContent)).toContain("Late night");
+    await g.teardown();
+  });
+
+  it("a beat's line shows only the parts it has (no dangling separator, no line at all without BPM and key) and an empty cover gets the app's marker", async () => {
+    const packs = packsOf();
+    packs[0].meta = { g0: { bpm: "", key: "" }, g2: { bpm: "140", key: "" }, g4: { bpm: "", key: "D minor" } };
+    const g = await mountGallery({ packs });
+    await g.openPack("Dark pack");
+    const rows = [...g.page()!.querySelectorAll(".bg-list .bg-row:not(.bgs-pack-add)")];
+    expect(rows.map((row) => row.querySelector("small")?.textContent ?? null)).toEqual([null, "140 BPM", "Dm"]);
+    expect(rows.map((row) => row.querySelector("img")?.getAttribute("src"))).toEqual(["data:image/png;base64,PROC-g0", "data:image/png;base64,PROC-g2", "data:image/png;base64,PROC-g4"]);
     await g.teardown();
   });
 
