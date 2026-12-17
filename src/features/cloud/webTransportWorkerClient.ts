@@ -54,15 +54,25 @@ type RequestOptions = Pick<PendingRequest, "onProgress" | "onReadProgress" | "id
   timeoutMs?: number;
 };
 
+/** Ola 3: aviso del Worker de que Telegram pidió esperar más de 5 s al bot del arriendo `sessionId` (solo en sesiones de visitante). */
+export interface WebTransportFlood { sessionId: string; botId: string; retryAfterMs: number }
+
 export class WebTransportWorkerClient implements WebTransportRuntime {
+  /** Ola 3: recibe los avisos de FLOOD del Worker (el transporte del visitante los informa y pide relevo). */
+  onFlood: ((flood: WebTransportFlood) => void) | null = null;
   private worker: Worker | null = null;
   private pending = new Map<string, PendingRequest>();
   private dataPlaneInitialized = false;
   /** Bot y cajones escribibles de la última apertura: los peers que `verify` resuelve se recuerdan por (bot, chat). */
   private peerCacheScope: { botId: string; chatIds: string[] } | null = null;
 
+  /**
+   * `visitor` (Ola 3, página de un enlace): sesiones de solo lectura en el Worker y sin rastro en el navegador: los peers de los cajones no se
+   * leen ni se guardan en `localStorage` (el Worker los resuelve en la primera lectura).
+   */
   constructor(
     private readonly bootstrapRequestTimeoutMs = WEB_TRANSPORT_BOOTSTRAP_REQUEST_TIMEOUT_MS,
+    private readonly options: { visitor?: boolean } = {},
   ) {}
 
   private publishTransportInvalidatedIfReady(): void {
@@ -118,8 +128,9 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
 
   private onMessage(message: WebTransportWorkerResponse): void {
     if (!("requestId" in message)) {
+      if (message.event === "flood") { this.onFlood?.({ sessionId: message.sessionId, botId: message.botId, retryAfterMs: message.retryAfterMs }); return; }
       // Peers de cajones de solo lectura resueltos tras `verify`: se recuerdan por bot, como los escribibles.
-      for (const { chatId, peer } of message.peers) writeWebVaultPeer(message.botId, chatId, peer);
+      if (!this.options.visitor) for (const { chatId, peer } of message.peers) writeWebVaultPeer(message.botId, chatId, peer);
       return;
     }
     const pending = this.pending.get(message.requestId);
@@ -220,18 +231,20 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
 
   private async open(session: WebTransportSession, renewal: boolean): Promise<void> {
     const botId = session.temp_auth.expected_bot_id;
-    this.peerCacheScope = { botId, chatIds: session.drawers.filter(d => d.writable).map(d => d.chatId) };
+    const visitor = this.options.visitor === true;
+    this.peerCacheScope = visitor ? null : { botId, chatIds: session.drawers.filter(d => d.writable).map(d => d.chatId) };
     await this.request({
       op: "initialize",
       ...(renewal ? { renewal: true } : {}),
       ...(renewal && session.handover ? { handover: true } : {}),
+      ...(visitor ? { readOnly: true } : {}),
       session: {
         session_id: session.session_id,
         user_id: session.user_id,
         transport_id: session.transport_id,
         transport_user_id: session.transport_user_id,
         lease_state: session.lease_state,
-        drawers: session.drawers.map(d => ({ chatId: d.chatId, writable: d.writable, peer: readWebVaultPeer(botId, d.chatId) })),
+        drawers: session.drawers.map(d => ({ chatId: d.chatId, writable: d.writable && !visitor, peer: visitor ? null : readWebVaultPeer(botId, d.chatId) })),
         expected_bot_id: botId,
         temp_api_id: session.temp_auth.api_id,
         temp_auth_key: session.temp_auth_key,

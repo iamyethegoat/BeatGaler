@@ -25,9 +25,13 @@ const journalMod = require('../../catalog-deletion-journal.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
-const { seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs');
+const { seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('../helpers/catalog-file-keys.cjs');
 const { buildDoors } = require('../../catalog/shared-media.js');
 const doors = require('../../catalog/doors.js');
+const { insertDoorInTx } = require('../../catalog/door-store.js');
+const { ensureProfileInTx } = require('../../catalog/profiles.js');
+const { createLibraryTx } = require('../../catalog/library-tx.js');
+const { catalogLimits } = require('../../access-runtime.js');
 const { createSavedCopies } = require('../../catalog/saved-copies.js');
 const { createInbox } = require('../../social/inbox.js');
 
@@ -67,9 +71,9 @@ function modules(pool, { maxCopies = null, savedOptions = {}, poolForCopies = po
   const purge = purgeMod.createCatalogPurge({ pool, authority: a, gateway, journal: journalMod.createMemoryDeletionJournal() });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, purge, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
-  const { doorStore } = buildDoors({ enabled: true, pool, authority: a, fileKeys });
+  const { doorStore, shares } = buildDoors({ enabled: true, pool, authority: a, fileKeys, keyring: testKeyring(), resolveAccess: async () => catalogLimits(null) });
   const copies = createSavedCopies({ pool: poolForCopies, authority: auth(poolForCopies), fileKeys, resolveAccess: async () => ({ maxBeats: maxCopies }), inbox: createInbox({ pool: poolForCopies }), ...savedOptions });
-  return { a, fileKeys, ops, q, cmd, transport, worker, purge, media, doorStore, copies, server };
+  return { a, fileKeys, ops, q, cmd, transport, worker, purge, media, doorStore, shares, copies, server };
 }
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
@@ -106,6 +110,11 @@ async function seedBeat(pool, m, lib, name) {
 const sharing = (pool, lib, beatId, privacy, downloadable) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, $3, $4)
   ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, downloadable = EXCLUDED.downloadable, version = catalog_beat_sharing.version + 1`, [lib.userId, beatId, privacy, downloadable]);
 const openDoor = (m, lib, beatId, over) => m.doorStore.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', beatIds: [beatId], ...over });
+// Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
+// Un beat tiene un solo enlace: pedirlo otra vez con allowDownload cambia su descarga sin cambiar el token.
+const tokenOf = (share) => share.path.split('/').pop();
+const linkFor = async (m, lib, beatId, allowDownload) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId, allowDownload }); return { ...link, doorToken: tokenOf(link) }; };
+const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, allowDownloads: true, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
 const count = async (pool, sql, args) => (await pool.query(sql, args)).rows[0].n;
 const written = async (pool, uid) => ({
@@ -127,12 +136,12 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   const hidden = async (over, label) => rejects(save(over), 'NOT_FOUND', (e) => { denied ??= e.message; assert.deepEqual([e.status, e.detail, e.message], [404, {}, denied], label); return true; });
   const before = await written(pool, V.userId);
 
-  // 1) Negativas indistinguibles: sin puerta, enlace de solo escucha, enlace de descarga sin «permitir descarga», token ajeno, lo propio
+  // 1) Negativas indistinguibles: sin puerta, enlace de solo escucha, token ajeno, lo propio
   await hidden({}, 'no door');
-  const listen = await openDoor(m, A, beat, { kind: 'LINK', rights: 'LISTEN' });
+  const listen = await linkFor(m, A, beat, false);
   await hidden({ doorToken: listen.doorToken }, 'a LISTEN link does not save');
-  const link = await openDoor(m, A, beat, { kind: 'LINK' });
-  await hidden({ doorToken: link.doorToken }, 'LISTEN_DOWNLOAD link but the beat does not allow downloads');
+  const link = await linkFor(m, A, beat, true);
+  assert.deepEqual([link.linkId, link.doorToken, link.allowDownload], [listen.linkId, listen.doorToken, true], 'the same link, now with downloads');
   await sharing(pool, A, beat, 'PRIVATE', true);
   await hidden({ doorToken: crypto.randomBytes(32).toString('base64url') }, 'wrong token');
   await hidden({ beatId: 'b-missing', doorToken: link.doorToken }, 'unknown beat');
@@ -142,6 +151,10 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   // 2) INBOX entre no amigos (S5: requiresFriend) con dobles de su firma: hechos con friendMatch y la regla que exige amistad → 404; amigos → sí
   const inboxDoor = await openDoor(m, A, beat, { kind: 'INBOX', mode: 'RESTRICTED' });
   await m.doorStore.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: inboxDoor.door.doorId, memberUserId: V.userId, expectedVersion: inboxDoor.door.version });
+  // Una puerta con descarga cuyo tipo no pasa por encima del beat (INBOX; PACK y LINK sí desde la Ola 3, D1/D3) no guarda si el beat no la permite.
+  await sharing(pool, A, beat, 'PRIVATE', false);
+  await hidden({}, 'LISTEN_DOWNLOAD door but the beat does not allow downloads');
+  await sharing(pool, A, beat, 'PRIVATE', true);
   const s5 = (friend) => modules(pool, { poolForCopies: pool, savedOptions: {
     doorStore: { loadFacts: async (client, args) => { const f = await m.doorStore.loadFacts(client, args); return { ...f, doors: f.doors.map((d) => ({ ...d, friendMatch: friend })) }; } },
     decideAccess: (input) => doors.decideAccess({ ...input, doors: input.doors.filter((d) => d.kind !== 'INBOX' || d.friendMatch) }),
@@ -201,7 +214,9 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   const b = Buffer.alloc(300, 1);
   await rejects(m.ops.createOperation({ ...hdrOf(V), idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: saved.beatId, expectedVersion: vCopy,
     parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: b.length, sha256: sha(b), filename: 'x.mp3', mime: 'audio/mpeg' }] } }), 'COPY_READ_ONLY');
-  await assert.rejects(openDoor(m, V, saved.beatId, { kind: 'LINK' }), (e) => e.status === 409 || /saved copy/.test(e.message));
+  await assert.rejects(linkFor(m, V, saved.beatId, true), (e) => e.status === 409 || /saved copy/.test(e.message));
+  await assert.rejects(packFor(m, V, [saved.beatId]), (e) => e.status === 409 || /saved copy/.test(e.message));
+  await assert.rejects(openDoor(m, V, saved.beatId, { kind: 'INBOX', mode: 'RESTRICTED' }), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(sharing(pool, V, saved.beatId, 'PUBLIC', false), /saved copy/);
   await assert.rejects(sharing(pool, V, saved.beatId, 'PRIVATE', true), /saved copy/);
   await sharing(pool, V, saved.beatId, 'PRIVATE', false);
@@ -216,12 +231,15 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   // 9) Límite de copias = límite de beats del plan; nombre ocupado → sufijo
   const beat2 = await seedBeat(pool, m, A, 'Haze 2');
   await sharing(pool, A, beat2, 'PUBLIC', true);
-  await openDoor(m, A, beat2, { kind: 'PROFILE', beatIds: [] });
+  // Ola 4: la puerta del perfil es siempre OPEN y LISTEN (0070): un beat público se escucha desde el perfil, pero ni se descarga ni se guarda por él.
+  await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
+  await hidden({ beatId: beat2 }, 'the profile door only listens');
+  const link2 = await linkFor(m, A, beat2, true);
   const limited = modules(pool, { maxCopies: 1 }).copies;
-  await rejects(limited.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat2 }), 'COPY_LIMIT', (e) => e.detail.used === 1 && e.detail.max === 1);
+  await rejects(limited.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat2, doorToken: link2.doorToken }), 'COPY_LIMIT', (e) => e.detail.used === 1 && e.detail.max === 1);
   await seedBeat(pool, m, V, 'Haze 2'); // V ya tiene un beat con ese nombre
-  const second = await save({ beatId: beat2 });
-  assert.equal(second.copy.via.kind, 'PROFILE', 'a public profile with downloads allowed saves too, no friendship needed');
+  const second = await save({ beatId: beat2, doorToken: link2.doorToken });
+  assert.deepEqual(second.copy.via, { doorId: link2.linkId, kind: 'LINK' }, 'a link with downloads allowed saves, no friendship needed');
   const names = (await m.q.listBeats({ userId: V.userId, query: { limit: '50' } })).items.map((i) => i.name).sort();
   assert.deepEqual(names, ['Haze', 'Haze 2', 'Haze 2 (2)']);
 
@@ -236,7 +254,7 @@ test('S6b fuente cambiada entre la lectura y la escritura → 409 SOURCE_CHANGED
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Moving');
   await sharing(pool, A, beat, 'PRIVATE', true);
-  const link = await openDoor(m, A, beat, { kind: 'LINK' });
+  const link = await linkFor(m, A, beat, true);
   // Entre tx1 (lectura del dueño) y tx2 (escritura del receptor) el dueño destruye la clave del MASTER: la revalidación con candado lo ve.
   let armed = false;
   const fileKeys = { ...m.fileKeys, rewrapForHolder: (args) => { armed = true; return m.fileKeys.rewrapForHolder(args); } };
@@ -256,7 +274,7 @@ test('S6c purga cruzada: el mensaje que la otra parte aún usa queda KEPT; se bo
   const m = modules(pool);
   const one = await seedBeat(pool, m, A, 'One'); const two = await seedBeat(pool, m, A, 'Two');
   for (const b of [one, two]) await sharing(pool, A, b, 'PRIVATE', true);
-  const link = await openDoor(m, A, one, { kind: 'PACK', beatIds: [one, two] });
+  const link = await packFor(m, A, [one, two]);
   const c1 = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: one, doorToken: link.doorToken });
   const c2 = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: two, doorToken: link.doorToken });
   const trash = async (lib, ids) => { const rows = (await pool.query('SELECT beat_id, version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = ANY($2::text[])', [lib.userId, ids])).rows; await m.cmd.trashBeats({ ...hdrOf(lib), idempotencyKey: key(), items: rows.map((r) => ({ beatId: r.beat_id, expectedVersion: r.v })) }); };

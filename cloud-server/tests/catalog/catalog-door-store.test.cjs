@@ -5,49 +5,58 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { loadDoorKinds, createDoorStore, DOOR_BEATS_MAX } = require('../../catalog/door-store.js');
+const { loadDoorKinds, createDoorStore, resolveToken, DOOR_BEATS_MAX, FACTS_MANY_MAX } = require('../../catalog/door-store.js');
+const { createDoorTokens } = require('../../catalog/door-tokens.js');
+const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 const { DOOR_KINDS, decideAccess } = require('../../catalog/doors.js');
 
 const OWNER = 'u-owner';
 const HASH = 'c'.repeat(64);
 const KIND_ROWS = Object.entries(DOOR_KINDS).map(([kind, k]) => ({ kind, priority: k.priority, download_overrides_beat: k.downloadOverridesBeat, scope: k.scope, restricted_only: k.restrictedOnly, needs_token: k.needsToken }));
 
-// Cliente de prueba: responde por la primera palabra significativa de la sentencia y apunta cada consulta.
-function fakeClient({ beatRow = { state: 'ACTIVE', privacy: null, downloadable: null }, doorRows = [] } = {}) {
+// Cliente de prueba: responde por la primera palabra significativa de la sentencia y apunta cada consulta. Un beat (beatRow) o varios
+// (beatRows por id); las puertas sin beat_id son del primer beat pedido.
+function fakeClient({ beatRow = { state: 'ACTIVE', profile_visible: false, downloadable: false }, beatRows = null, doorRows = [] } = {}) {
   const queries = [];
   return {
     queries,
     async query(sql, params = []) {
       queries.push({ sql, params });
       if (sql.includes('FROM access_door_kinds')) return { rows: KIND_ROWS };
-      if (sql.includes('FROM catalog_libraries')) return { rows: beatRow ? [beatRow] : [] };
-      if (sql.includes('WITH reach')) return { rows: doorRows };
+      if (sql.startsWith('WITH ids')) return { rows: doorRows.map((r) => ({ beat_id: params[1][0], ...r })).filter((r) => params[1].includes(r.beat_id)) };
+      if (sql.includes('FROM catalog_libraries l')) {
+        if (beatRows) return { rows: params[1].filter((id) => beatRows[id]).map((id) => ({ beat_id: id, ...beatRows[id] })) };
+        return { rows: beatRow ? [{ beat_id: params[1][0], ...beatRow }] : [] };
+      }
       throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
     },
   };
 }
 const noTx = { mutate: () => assert.fail('validation must reject before opening a transaction') };
 
-// Transacción de prueba para createDoor: guarda las órdenes idempotentes y las puertas insertadas en memoria.
-function memoryTx() {
+// Transacción de prueba para createDoor: guarda las órdenes idempotentes y las puertas insertadas en memoria. `kinds` añade filas a la
+// tabla de tipos (un tipo nuevo es una fila, no código).
+function memoryTx(kinds = []) {
   const requests = new Map();
   const doors = [];
   const client = {
     async query(sql, params = []) {
-      if (sql.includes('FROM access_door_kinds')) return { rows: KIND_ROWS };
+      if (sql.includes('FROM access_door_kinds')) return { rows: [...KIND_ROWS, ...kinds] };
       if (sql.startsWith('SELECT request_hash')) return { rows: requests.has(params[1]) ? [requests.get(params[1])] : [] };
-      if (sql.startsWith('SELECT count(*)')) return { rows: [{ n: params[2].length }] };
+      if (sql.startsWith('SELECT count(*)')) return { rows: [{ n: params[1].length }] };
       if (sql.startsWith('INSERT INTO access_doors(')) {
-        const [, door_id, kind, mode, rights, token_hash] = params;
-        doors.push({ door_id, token_hash });
-        return { rows: [{ door_id, kind, mode, rights, state: 'ACTIVE', version: '1', starts_at: null, expires_at: null, created_at: 0, revoked_at: null }] };
+        const [, door_id, kind, mode, rights, token_hash, token_kek_version] = params;
+        doors.push({ door_id, token_hash, token_kek_version });
+        return { rows: [{ door_id, kind, mode, rights, state: 'ACTIVE', version: '1', token_kek_version, starts_at: null, expires_at: null, created_at: 0, revoked_at: null }] };
       }
       if (sql.startsWith('INSERT INTO access_door_beats')) return { rows: [] };
       if (sql.startsWith('INSERT INTO access_door_requests')) { requests.set(params[1], { request_hash: params[2], result_json: params[3] }); return { rows: [] }; }
       throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
     },
   };
-  return { requests, doors, mutate: (_userId, _hdr, fn) => fn({ client, uid: OWNER, ctx: { generation_id: 'g-1' } }) };
+  const published = [];
+  const publish = async (p) => { published.push(p); return { revision: '2', eventSeqs: [] }; };
+  return { requests, doors, published, mutate: (_userId, _hdr, fn) => fn({ client, uid: OWNER, ctx: { generation_id: 'g-1' }, publish }) };
 }
 
 test('loadDoorKinds maps access_door_kinds to the rows of DOOR_KINDS', async () => {
@@ -70,47 +79,85 @@ test('loadFacts: beat and sharing defaults, door rows with the owner, kinds cach
     { doorId: 'door-a', ownerId: OWNER, kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE', startsAt: null, expiresAt: at, coversBeat: true, memberMatch: false, tokenMatch: true },
     { doorId: 'door-b', ownerId: OWNER, kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', state: 'ACTIVE', startsAt: null, expiresAt: null, coversBeat: true, memberMatch: true, tokenMatch: false },
   ]);
-  const doorQuery = c1.queries.find((q) => q.sql.includes('WITH reach'));
-  assert.deepEqual(doorQuery.params, [OWNER, 'b-1', 'u-v', HASH]);
+  const doorQuery = c1.queries.find((q) => q.sql.startsWith('WITH ids'));
+  assert.deepEqual(doorQuery.params, [OWNER, ['b-1'], 'u-v', HASH]);
   const verdict = decideAccess({ viewerId: 'u-v', beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: 'DOWNLOAD', now: at.getTime() - 1 });
   assert.deepEqual([verdict.allowed, verdict.via && verdict.via.kind], [true, 'COWORK']);
-  // public and downloadable come from catalog_beat_sharing; the kinds table is read once per store
-  const c2 = fakeClient({ beatRow: { state: 'TRASH', privacy: 'PUBLIC', downloadable: true } });
+  // visible in the profile (public-visibility.publicBeatSql in SQL) and downloadable; the kinds table is read once per store
+  const c2 = fakeClient({ beatRow: { state: 'TRASH', profile_visible: true, downloadable: true } });
   const f2 = await store.loadFacts(c2, { ownerId: OWNER, beatId: 'b-2' });
   assert.deepEqual(f2.beat, { ownerId: OWNER, state: 'TRASH', profileVisible: true, downloadable: true });
   assert.equal(c2.queries.some((q) => q.sql.includes('FROM access_door_kinds')), false, 'kinds come from the process cache');
-  assert.deepEqual(c2.queries.find((q) => q.sql.includes('WITH reach')).params, [OWNER, 'b-2', null, null]);
+  assert.deepEqual(c2.queries.find((q) => q.sql.startsWith('WITH ids')).params, [OWNER, ['b-2'], null, null]);
   // no beat: no door query at all
   const c3 = fakeClient({ beatRow: null });
   assert.deepEqual((await store.loadFacts(c3, { ownerId: OWNER, beatId: 'b-x', viewerId: 'u-v' })).beat, null);
-  assert.equal(c3.queries.some((q) => q.sql.includes('WITH reach')), false);
+  assert.equal(c3.queries.some((q) => q.sql.startsWith('WITH ids')), false);
   // the store never receives a raw token: only a sha256 hex
   for (const bad of [{ doorTokenHash: 'raw-token-value' }, { doorTokenHash: HASH.toUpperCase() }, { viewerId: '' }, { ownerId: '' }, { beatId: undefined }]) {
     await assert.rejects(store.loadFacts(fakeClient(), { ownerId: OWNER, beatId: 'b-1', viewerId: null, doorTokenHash: null, ...bad }), TypeError);
   }
 });
 
-test('createDoor: the server makes the token, keeps only its sha256 and returns it once', async () => {
-  const tx = memoryTx();
-  const store = createDoorStore({ libraryTx: tx, now: () => Date.UTC(2026, 11, 16) });
-  const base = { userId: OWNER, era: 'e', epoch: '1', mode: 'OPEN', rights: 'LISTEN' };
-  const link = await store.createDoor({ ...base, idempotencyKey: 'k-link', kind: 'LINK', beatIds: ['b-1'] });
-  assert.match(link.doorToken, /^[A-Za-z0-9_-]{43}$/, '32 random bytes in base64url');
-  assert.equal(link.replay, false);
-  assert.equal(tx.doors[0].token_hash, crypto.createHash('sha256').update(link.doorToken).digest('hex'));
-  assert.equal(tx.requests.get('k-link').result_json.includes(link.doorToken), false, 'the token is not persisted for the replay');
-  const again = await store.createDoor({ ...base, idempotencyKey: 'k-link', kind: 'LINK', beatIds: ['b-1'] });
-  assert.deepEqual([again.replay, 'doorToken' in again, again.door.doorId], [true, false, link.door.doorId], 'a replay never brings the token back');
-  const other = await store.createDoor({ ...base, idempotencyKey: 'k-link-2', kind: 'LINK', beatIds: ['b-1'] });
-  assert.notEqual(other.doorToken, link.doorToken);
+test('loadFactsMany: one beat query and one door query for many beats, each beat its own doors; absent or held beats null; same as loadFacts', async () => {
+  const store = createDoorStore({ libraryTx: noTx });
+  const door = (beat_id, door_id, kind = 'LINK') => ({ beat_id, door_id, kind, mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE', starts_at: null, expires_at: null, covers_beat: true, token_match: false, member_match: false });
+  const world = () => fakeClient({
+    beatRows: { 'b-1': { state: 'ACTIVE', profile_visible: true, downloadable: false }, 'b-2': { state: 'ACTIVE', profile_visible: false, downloadable: true } },
+    doorRows: [door('b-1', 'door-p', 'PROFILE'), door('b-2', 'door-l'), door('b-2', 'door-p', 'PROFILE')],
+  });
+  const c = world();
+  const many = await store.loadFactsMany(c, { ownerId: OWNER, beatIds: ['b-2', 'b-1', 'b-x', 'b-2'] });
+  assert.deepEqual([...many.keys()], ['b-2', 'b-1', 'b-x'], 'one entry per distinct beat, in the order asked');
+  assert.deepEqual(c.queries.filter((q) => !q.sql.startsWith('SELECT kind')).map((q) => q.params[1]), [['b-2', 'b-1', 'b-x'], ['b-2', 'b-1']], 'doors only for the beats that exist');
+  assert.deepEqual(many.get('b-1').doors.map((d) => d.doorId), ['door-p']);
+  assert.deepEqual(many.get('b-2').doors.map((d) => d.doorId), ['door-l', 'door-p']);
+  assert.deepEqual(many.get('b-x'), { beat: null, doors: [], kinds: many.get('b-1').kinds }, 'absent (or held: the SQL leaves it out) → null');
+  for (const id of ['b-1', 'b-2', 'b-x']) assert.deepEqual(await store.loadFacts(world(), { ownerId: OWNER, beatId: id }), many.get(id), id);
+  assert.deepEqual(decideAccess({ viewerId: null, beat: many.get('b-1').beat, doors: many.get('b-1').doors, kinds: many.get('b-1').kinds, purpose: 'LISTEN', now: 0 }).allowed, true);
+  assert.deepEqual(decideAccess({ viewerId: null, beat: many.get('b-2').beat, doors: many.get('b-2').doors.filter((d) => d.kind === 'PROFILE'), kinds: many.get('b-2').kinds, purpose: 'LISTEN', now: 0 }).allowed, false);
+  for (const beatIds of [[], Array.from({ length: FACTS_MANY_MAX + 1 }, (_, i) => `b-${i}`), ['b-1', ''], 'b-1']) {
+    await assert.rejects(store.loadFactsMany(fakeClient(), { ownerId: OWNER, beatIds }), TypeError);
+  }
+});
+
+test('createDoor: PACK and LINK belong to share-store; a token kind derives its token, keeps its hash and key version and returns it once', async () => {
+  const base = { userId: OWNER, era: 'e', epoch: '1', mode: 'OPEN', rights: 'LISTEN', beatIds: ['b-1'] };
+  for (const kind of ['PACK', 'LINK']) {
+    await assert.rejects(createDoorStore({ libraryTx: noTx }).createDoor({ ...base, idempotencyKey: 'k-m', kind }),
+      (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === 'KIND_MANAGED', kind);
+  }
+  const GIFT = { kind: 'GIFT', priority: 70, download_overrides_beat: false, scope: 'ITEMS', restricted_only: false, needs_token: true };
+  const tx = memoryTx([GIFT]);
+  const tokens = createDoorTokens({ keyring: testKeyring() });
+  const store = createDoorStore({ libraryTx: tx, tokens, now: () => Date.UTC(2026, 11, 16) });
+  const gift = await store.createDoor({ ...base, idempotencyKey: 'k-gift', kind: 'GIFT' });
+  assert.deepEqual(tx.published, [{ events: [{ kind: 'SHARING_CHANGED', payload: { all: true } }] }], 'a door change publishes SHARING_CHANGED (no counters: the revision stays)');
+  assert.equal(gift.doorToken, tokens.tokenFor({ ownerId: OWNER, doorId: gift.door.doorId }).token, 'derived, not random');
+  assert.deepEqual(tx.doors[0], { door_id: gift.door.doorId, token_hash: crypto.createHash('sha256').update(gift.doorToken).digest('hex'), token_kek_version: 1 });
+  assert.equal(tx.requests.get('k-gift').result_json.includes(gift.doorToken), false, 'the token is not persisted for the replay');
+  const again = await store.createDoor({ ...base, idempotencyKey: 'k-gift', kind: 'GIFT' });
+  assert.deepEqual([again.replay, 'doorToken' in again, again.door.doorId], [true, false, gift.door.doorId], 'a replay never brings the token back');
+  assert.equal(tx.published.length, 1, 'a replay publishes nothing');
+  await assert.rejects(createDoorStore({ libraryTx: memoryTx([GIFT]) }).createDoor({ ...base, idempotencyKey: 'k-y', kind: 'GIFT' }), /requires door tokens/);
   // a kind without token stores no hash and returns no token; a client-sent tokenHash is ignored
   const profile = await store.createDoor({ ...base, idempotencyKey: 'k-prof', kind: 'PROFILE', beatIds: [], tokenHash: HASH });
-  assert.deepEqual(['doorToken' in profile, tx.doors.at(-1).token_hash], [false, null]);
+  assert.deepEqual(['doorToken' in profile, tx.doors.at(-1).token_hash, tx.doors.at(-1).token_kek_version], [false, null, null]);
+});
+
+test('resolveToken: hash → owner, door and kind in any state; unknown → null; never a raw token', async () => {
+  const row = { owner_user_id: OWNER, door_id: 'door-a', kind: 'PACK' };
+  const seen = [];
+  const q = { query: async (sql, params) => { seen.push(params); return { rows: params[0] === HASH ? [row] : [] }; } };
+  assert.deepEqual(await resolveToken(q, HASH), { ownerId: OWNER, doorId: 'door-a', kind: 'PACK' });
+  assert.equal(await resolveToken(q, 'd'.repeat(64)), null);
+  for (const bad of ['raw-token', HASH.toUpperCase(), null]) await assert.rejects(resolveToken(q, bad), TypeError);
+  assert.equal(seen.length, 2);
 });
 
 test('door commands validate their input before any transaction', async () => {
   const store = createDoorStore({ libraryTx: noTx, now: () => Date.UTC(2026, 11, 16) });
-  const base = { userId: OWNER, era: 'e', epoch: '1', idempotencyKey: 'k-1', kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', beatIds: ['b-1'] };
+  const base = { userId: OWNER, era: 'e', epoch: '1', idempotencyKey: 'k-1', kind: 'INBOX', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b-1'] };
   const create = [
     [{ idempotencyKey: '' }, 'IDEMPOTENCY_KEY'], [{ idempotencyKey: 'bad key' }, 'IDEMPOTENCY_KEY'], [{ kind: 'link' }, 'KIND'], [{ kind: undefined }, 'KIND'],
     [{ mode: 'PUBLIC' }, 'MODE'], [{ rights: 'DOWNLOAD' }, 'RIGHTS'], [{ beatIds: 'b-1' }, 'BEAT_IDS'], [{ beatIds: ['b-1', 'b-1'] }, 'BEAT_IDS'],

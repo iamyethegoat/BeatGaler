@@ -65,6 +65,8 @@ async function hashFile(store, name) {
 // ---------- descubrimiento de tablas y orden de carga ----------
 // Ola 2: los cajones (familias, cajones, miembros), los arriendos de sesión, la auditoría de membresía y las puertas entran en la copia:
 // sin ellos una base restaurada rechazaría (BGN04) todo objeto nuevo en un cajón y perdería las puertas.
+// Ola 4: perfiles, carpetas y peticiones idempotentes entran por el prefijo catalog_; las denuncias, retiradas, apelaciones, su auditoría y
+// el buzón de correo (moderation_*) se nombran aquí: sin ellas una base restaurada volvería a mostrar lo retirado.
 // Ola 5 (0083): las copias guardadas (catalog_beat_copies, catalog_copy_requests) y sus retenciones de clave (catalog_key_holds) entran por el
 // prefijo catalog_ y viajan juntas, así que una base restaurada conserva cada copia con su clave. Las tablas social_* (amistades, bloqueos,
 // Inbox) quedan FUERA a propósito: no son catálogo y no se restauran con él.
@@ -74,7 +76,7 @@ async function discoverTables(q) {
   const base = (await q(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
     AND (table_name LIKE 'catalog\\_%' ESCAPE '\\' OR table_name = 'control_plane_flush_quarantine'
       OR table_name LIKE 'transport\\_drawer%' ESCAPE '\\' OR table_name IN ('direct_session_leases', 'drawer_membership_events')
-      OR table_name LIKE 'access\\_door%' ESCAPE '\\')`)).rows.map((r) => r.table_name);
+      OR table_name LIKE 'access\\_door%' ESCAPE '\\' OR table_name LIKE 'moderation\\_%' ESCAPE '\\')`)).rows.map((r) => r.table_name);
   const fks = (await q(`SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent, condeferrable AS deferrable FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace`)).rows;
   const set = new Set(base);
   for (let grew = true; grew;) { grew = false; for (const f of fks) if (set.has(f.child) && !set.has(f.parent)) { set.add(f.parent); grew = true; } }

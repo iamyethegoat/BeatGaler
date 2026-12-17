@@ -236,6 +236,9 @@ export function PriceField({ value, onChange, label = "Price" }: { value: number
 
 /** A tag with a colour takes a light tint of it. */
 export const Chip = ({ children, small, color }: { children: ReactNode; small?: boolean; color?: string }) => <span className="bg-chip" data-size={small ? 20 : undefined} data-tinted={color ? "" : undefined} style={color ? { "--tint": color } as CSSProperties : undefined}>{children}</span>;
+export type Visibility = "private" | "shared" | "public";
+/** Green = public. Yellow = other people can see it (cowork, Quick Pack). Private beats carry no dot. */
+export const Dot = ({ tone }: { tone: Visibility }) => <i className="bg-dot" data-tone={tone} role="img" aria-label={tone === "public" ? "Public" : tone === "shared" ? "Shared" : "Private"} />;
 export function Stars({ value }: { value: number }) {
   const full = Math.max(0, Math.min(5, Math.round(value)));
   return <span className="bg-stars" role="img" aria-label={`${full} of 5 stars`}>{[0, 1, 2, 3, 4].map((index) => <svg key={index} viewBox="0 0 24 24" data-off={index >= full ? "" : undefined} aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z" /></svg>)}</span>;
@@ -260,3 +263,20 @@ export function packTags(tags: readonly string[], colors: Readonly<Record<string
 }
 /** "D minor" → "Dm", "G major" → "G". */
 export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(/\s*major$/i, "");
+
+/* Folders and Quick Packs: the beat card with a pile of covers. */
+export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
+  return (
+    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined}>
+      <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
+        {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
+      </button>
+      <div className="bg-card-name">
+        {tone && tone !== "private" && <Dot tone={tone} />}
+        <span>{title}</span>
+        {onMore && <button type="button" className="bg-card-more" aria-label={`More options for ${title}`} onClick={(event) => onMore(event.currentTarget)}>···</button>}
+      </div>
+      <div className="bg-card-sub">{note}</div>
+    </article>
+  );
+}

@@ -230,6 +230,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola4-catalog-profiles",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola4-profiles.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t10-catalog-worker",
           "cmd": [
             "node",
@@ -293,6 +303,68 @@
           ],
           "kind": "node-test",
           "network": "deny"
+        },
+        {
+          "id": "ola4-catalog-moderation",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola4-moderation.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-visitor-direct",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-visitor-direct.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-door-tokens",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-door-tokens.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-share-store",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-share-store.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-share-public",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-share-public.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
+        },
+        {
+          "id": "ola3-catalog-share-mount",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-share-mount.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
         }
       ]
     },
@@ -446,6 +518,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 300000
+        },
+        {
+          "id": "ola3-catalog-share-schema-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-share-schema.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
         }
       ]
     },
@@ -552,6 +636,42 @@
           ],
           "kind": "node-test",
           "timeout_ms": 900000
+        },
+        {
+          "id": "ola4-catalog-folders-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-folders.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-public-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-public.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-sharing-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-sharing.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
         }
       ]
     },
@@ -1054,6 +1174,40 @@
           ],
           "kind": "node-test",
           "timeout_ms": 900000
+        },
+        {
+          "id": "ola4-catalog-profile-images-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-profile-images.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
+        },
+        {
+          "id": "ola3-catalog-visitor-direct",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-visitor-direct.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-visitor-leases-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-visitor-leases.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
         }
       ]
     },
@@ -1206,6 +1360,42 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-doors.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-moderation-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-moderation.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
+        },
+        {
+          "id": "ola3-catalog-share-public-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-share-public.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola3-catalog-share-store-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-share-store.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 600000

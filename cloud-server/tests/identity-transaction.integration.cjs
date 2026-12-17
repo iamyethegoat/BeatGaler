@@ -136,7 +136,7 @@ test('ejecutor de identidad con PostgreSQL efímero verificado por el runner', {
     const migrations = listMigrations();
     await applyMigrations(pool, migrations.filter(migration => migration.version < '0044'));
     await pool.query("INSERT INTO users (id, email) VALUES ('legacy', 'legacy@example.test')");
-    assert.deepEqual((await applyMigrations(pool)).applied, ['0044', '0045', '0046', '0047', '0048', '0049', '0050', '0051', '0052', '0053', '0054', '0055', '0080', '0081', '0082', '0083']);
+    assert.deepEqual((await applyMigrations(pool)).applied, migrations.map(m => m.version).filter(v => v >= '0044'));
     assert.deepEqual((await applyMigrations(pool)).applied, []);
     const { rows } = await pool.query(`SELECT email, identity_command_id, pg_typeof(identity_command_id)::text AS type
       FROM users WHERE id = 'legacy'`);

@@ -18,6 +18,8 @@ export interface CatalogWriteHeaders { era: string; epoch: string }
 export interface CatalogBeatFile { fileId: string; role: string; revision: string; filename: string | null; mime: string | null; sizeBytes: string; status: string; verified: boolean; slot: string | null; partCount: number; current: boolean }
 export interface CatalogBeatDetail extends CatalogBeatDto {
   manualRank: string | null;
+  /** Ola 4: the folder the beat is in (a beat lives in one), where the server has folders. */
+  folder?: { folderId: string; name: string } | null;
   trash: { trashId: string; trashedAt: string; purgeAfter: string } | null;
   updatedAt: string;
   etag: string;
@@ -40,7 +42,7 @@ export interface CatalogPublisherPresets { presets: Record<string, { title: stri
 export interface CatalogPublishPermits { published: Record<string, string>; used: { day: number; month: number }; limits: { day: number; month: number } }
 export interface CatalogBatchResult { items: Array<{ beatId: string; version: string }>; revision: string; operationId: string; replay: boolean }
 export interface CatalogQuerySet { setId: string; status: "BUILDING" | "READY" | "STALE" | "FAILED" | "CANCELLED" | "RELEASED"; scope: string; baseRevision: string; memberCount: number; checkpointSeq: number; predicateHash: string; errorCode: string | null; created?: boolean }
-export interface CatalogQuerySetQuery { state?: CatalogState; q?: string; includeTags?: string[]; excludeTags?: string[]; includeMode?: "any" | "all"; sort?: CatalogSort }
+export interface CatalogQuerySetQuery { state?: CatalogState; q?: string; includeTags?: string[]; excludeTags?: string[]; includeMode?: "any" | "all"; sort?: CatalogSort; /** Ola 4 */ folder?: string; loose?: "true" }
 export type CatalogSelectionStatus = "ACTIVE" | "FROZEN" | "CONFLICT" | "RELEASED";
 export interface CatalogSelection { selectionId: string; setId: string; sort: CatalogSort; defaultSelected: boolean; selectionVersion: string; status: CatalogSelectionStatus; count: number; baseRevision: string; currentRevision?: string; stale?: boolean; flags?: Record<string, boolean>; replay?: boolean; created?: boolean }
 export type CatalogSelectionOp = { kind: "INCLUDE_IDS" | "EXCLUDE_IDS"; beatIds: string[] } | { kind: "INCLUDE_RANGE" | "EXCLUDE_RANGE"; fromBeatId: string; toBeatId: string } | { kind: "CLEAR" };

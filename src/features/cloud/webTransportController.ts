@@ -1,4 +1,5 @@
-import { isSessionLeaseInvalid, type WebTransportSession, type WebTransportSessionPublic } from "./webTransportSession";
+// webTransportLease, no webTransportSession: el controlador también sirve al visitante de un enlace, que no carga la sesión web del dueño.
+import { isSessionLeaseInvalid, type WebTransportSession, type WebTransportSessionPublic } from "./webTransportLease";
 import { playTrace, observePlayStep } from "../playback/playTrace";
 
 export interface WebTransportRuntime {
@@ -200,6 +201,16 @@ export class WebTransportController {
     if (!this.currentSession) return;
     const delay = Math.max(1000, Number(milliseconds) || 60_000);
     this.renewalTimer = setTimeout(() => { void this.checkRenewal(); }, delay);
+  }
+
+  /**
+   * Comprueba la renovación ahora, sin esperar al temporizador (Ola 3: el bot del visitante está en FLOOD y el servidor puede darle relevo).
+   * Solo con la sesión abierta; durante una apertura o una renovación no hace nada.
+   */
+  renewNow(): Promise<void> {
+    if (this.state.name !== "open") return Promise.resolve();
+    this.stopRenewalCheck();
+    return this.checkRenewal();
   }
 
   private async checkRenewal(): Promise<void> {
