@@ -156,7 +156,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const coverOf = suppliedCover ?? media?.coverOf;
   useEffect(() => {
     if (openBeat?.artwork) media?.loadCover(openBeat.beatId);
-  }, [openBeat, media]);
+    if (report?.target.kind === "BEAT") media?.loadCover(report.target.beatId);
+  }, [openBeat, media, report]);
   if (error instanceof PublicProfileError && (error.status === 404 || error.status === 400)) return <PublicProfileUnavailable />;
   if (error) return <main className="bg-root bg-public-note"><RequestFailed onRetry={() => { setState({}); setAttempt(attempt + 1); }} /></main>;
   if (!data) return <main aria-busy="true" aria-label="Loading profile" />;
@@ -166,7 +167,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const home = publicProfilePath({ handle: owner.handle });
   function reportBeat(item: PublicBeat) {
     setReport({ target: { kind: "BEAT", handle: owner.handle, beatId: item.beatId },
-      subject: { title: item.name, note: owner.handle, image: coverOf?.(item.beatId) } });
+      subject: { title: item.name, note: owner.handle } });
   }
   function reportPage() {
     setReport(folder ? { target: { kind: "FOLDER", handle: owner.handle, folderId: folder.folderId },
@@ -214,7 +215,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         <div className="vx-hero">
           {face}
           <h1>{owner.handle}</h1>
-          <p>{[owner.line, `${owner.publicBeats} public beats`, visitorPerson && `${visitorPerson.counts.friends} friends`].filter(Boolean).join(" · ")}</p>
+          <p>{[owner.line, `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
+            visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {visitorPerson && <div>
             <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary
               onRelationship={relationship => setPerson(current => current && { ...current, relationship,
@@ -244,7 +246,9 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {!openBeat && notice && <p role="status">{notice}</p>}
     </main>
     <Suspense fallback={null}>
-      {report && <VisitorReportObject {...report} onClose={() => setReport(undefined)} />}
+      {report && <VisitorReportObject target={report.target}
+        subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
+        onClose={() => setReport(undefined)} />}
       {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
         onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice("Sent to Inbox"); }} />}
     </Suspense>

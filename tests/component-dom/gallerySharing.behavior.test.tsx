@@ -37,9 +37,13 @@ function sharesServer(inner: typeof fetch = async () => json(404, {}), { sharedB
     if (path === "/catalog/v1/packs") {
       if (createError) return json(createError.status, createError.body);
       const ids = (body!.beatIds as string[] | undefined) ?? ["g0", "g1", "g2"];
-      const summary: PackSummary = { packId: `door-00000000-0000-4000-8000-${String(state.packs.length + 1).padStart(12, "0")}`, title: String(body!.title), state: "ON", expiresAt: null, plays: 0, beatCount: ids.length, coverBeatIds: ids.slice(0, 3), path: "/p/PACKTOKEN0000000000000", version: "1" };
+      // Cloud's clock can be slightly ahead of the browser when it creates a pack.
+      const created = Date.now() + 60_000;
+      const term = body!.expires === "30d" ? 30 : 7;
+      const expiresAt = body!.expires === "never" ? null : new Date(created + term * 86_400_000).toISOString();
+      const summary: PackSummary = { packId: `door-00000000-0000-4000-8000-${String(state.packs.length + 1).padStart(12, "0")}`, title: String(body!.title), state: "ON", createdAt: new Date(created).toISOString(), expiresAt, plays: 0, beatCount: ids.length, coverBeatIds: ids.slice(0, 3), path: "/p/PACKTOKEN0000000000000", version: "1" };
       state.packs.unshift(summary); state.sharedBeatIds.push(...ids);
-      return json(201, { pack: { ...summary, allowDownloads: body!.allowDownloads, createdAt: "2026-12-16T00:00:00Z", beats: [] }, replay: false });
+      return json(201, { pack: { ...summary, allowDownloads: body!.allowDownloads, beats: [] }, replay: false });
     }
     const beatId = decodeURIComponent(path.split("/")[4]);
     state.sharedBeatIds.push(beatId);
@@ -145,6 +149,7 @@ describe("Quick Pack object", () => {
     const done = dialog("Late night")!;
     expect(done.querySelector(".bgo-url")!.textContent).toContain("/p/PACKTOKEN0000000000000");
     expect(done.textContent).toContain("Link ready · expires in 30 days.");
+    expect(document.querySelector("[data-pack]")?.textContent).toContain("30 days left");
     press(byText("Copy", done));
     await flush(2);
     expect(clipboard).toHaveBeenCalledWith(`${window.location.origin}/p/PACKTOKEN0000000000000`);

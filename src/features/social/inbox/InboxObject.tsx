@@ -10,6 +10,8 @@ import { ObjectLayer } from "../../../components/ObjectLayer";
 import { errorNotice, successNotice } from "../../../lib/notice";
 import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
+import type { CatalogCopyTarget } from "../../library/catalog/catalogCommandsApi";
+import type { SaveCopyResult } from "../../library/catalog/catalogCopies";
 import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
 import { inboxSummary, useInboxSummary } from "../inboxSummary";
@@ -25,9 +27,14 @@ const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
 
-type Playback = { acquire?: AcquireInbox; pauseGallery?: () => void; /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[] };
+type InboxPorts = {
+  acquire?: AcquireInbox;
+  pauseGallery?: () => void;
+  onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
+  /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
+};
 
-export function InboxObject({ acquire, pauseGallery, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: Playback & {
+export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
   /** Friends are on in Galer Cloud; off: only `notices`. */ social?: boolean; api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
@@ -35,6 +42,8 @@ export function InboxObject({ acquire, pauseGallery, notices, social = true, api
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const saving = useRef(new Set<string>());
+  const [copies, setCopies] = useState<Record<string, "saving" | "saved">>({});
   const player = useInboxPlayer(acquire, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
   const keys = useRef(actionKeys()).current;
   // What closing marks as read: up to the newest notice shown, if any shown was unread.
@@ -92,6 +101,40 @@ export function InboxObject({ acquire, pauseGallery, notices, social = true, api
   };
 
   const rows = useMemo(() => inboxRows(items ?? [], now()), [items, now]);
+  function beatActions(row: InboxRowModel) {
+    if (!row.beatId || !row.actor) return undefined;
+    const { beatId, actor: { userId: ownerId } } = row;
+    const key = JSON.stringify([ownerId, beatId]);
+    const state = copies[key];
+    const save = row.canSave && onSaveCopy;
+    return <>
+      {acquire && <Button size={36} variant={save ? "primary" : "normal"}
+        onClick={() => void player.play(row.seq, ownerId, beatId)}>{player.active === row.seq ? "Stop" : "Play"}</Button>}
+      {save && <Button size={36} icon={state === "saved" ? "check" : undefined} disabled={Boolean(state)} onClick={async () => {
+        if (saving.current.has(key)) return;
+        saving.current.add(key);
+        setCopies(old => ({ ...old, [key]: "saving" }));
+        try {
+          const result = await save({ ownerId, beatId });
+          if (result.status === "saved" || result.status === "already") {
+            setCopies(old => ({ ...old, [key]: "saved" }));
+            if (result.status === "already" && result.beatId) onClose();
+            return;
+          }
+        } catch {
+          setNotice(errorNotice("Couldn't save the copy. Try again."));
+        } finally {
+          saving.current.delete(key);
+          setCopies(old => {
+            if (old[key] !== "saving") return old;
+            const next = { ...old };
+            delete next[key];
+            return next;
+          });
+        }
+      }}>{state === "saved" ? "Saved" : state === "saving" ? "Saving…" : "Save a copy"}</Button>}
+    </>;
+  }
   return (
     <>
       <GlassObject size="medium" title="Inbox" onClose={onClose}>
@@ -100,7 +143,7 @@ export function InboxObject({ acquire, pauseGallery, notices, social = true, api
           {rows.map((row) => (
             <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
-                : row.beatId && row.actor && acquire ? <Button size={36} onClick={() => void player.play(row.seq, row.actor!.userId, row.beatId!)}>{player.active === row.seq ? "Stop" : "Play"}</Button>
+                : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (
                 <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>
               ))}</> : undefined}
@@ -117,7 +160,7 @@ export function InboxObject({ acquire, pauseGallery, notices, social = true, api
 }
 
 /** The Inbox over whatever page is open, while the social view says it is open. */
-export function InboxLayer(props: Playback) {
+export function InboxLayer(props: InboxPorts) {
   const { inbox } = useSocialView();
   const social = useInboxSummary().status === "on";
   if (!inbox) return null;

@@ -81,7 +81,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
 
   // ---------- lecturas (dentro de la transacción del llamador) ----------
   const summaryDto = (r) => ({
-    packId: r.door_id, title: r.title, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', expiresAt: iso(r.expires_at), plays: Number(r.plays),
+    packId: r.door_id, title: r.title, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), plays: Number(r.plays),
     downloads: Number(r.downloads), saves: Number(r.saves),
     beatCount: r.beat_count, coverBeatIds: r.cover_beat_ids, version: r.version, kek: r.token_kek_version,
   });
@@ -94,7 +94,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     }));
     return {
       ...summaryDto({ ...r, beat_count: beats.length, cover_beat_ids: beats.slice(0, 3).map((b) => b.beatId) }),
-      state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', allowDownloads: r.rights === 'LISTEN_DOWNLOAD', createdAt: iso(r.created_at), beats,
+      state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', allowDownloads: r.rights === 'LISTEN_DOWNLOAD', beats,
     };
   }
   const linkDto = (r) => ({ linkId: r.door_id, beatId: r.beat_id, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', version: r.version, kek: r.token_kek_version });

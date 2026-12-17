@@ -1011,7 +1011,7 @@
       "headers": "Bearer",
       "response": "200 {packs: PackSummary[] (ON y OFF, más nuevos primero), links: Link[], sharedBeatIds (en algún PACK o LINK encendido y vigente), limits{maxPacks, maxPackBeats, livePacks}}",
       "errors": [],
-      "notes": "PackSummary = {packId, title, state ON|OFF, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
+      "notes": "PackSummary = {packId, title, state ON|OFF, createdAt, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
     },
     {
       "status": "delivered",
@@ -1030,7 +1030,7 @@
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "Límites del plan contados con la biblioteca bloqueada; techo SQL de 500 beats por puerta. Desde una selección entran los seleccionados en ese momento, en su orden. Pack = PackSummary + {state ON|OFF|EXPIRED, allowDownloads, createdAt, beats[{beatId, position, name, bpm, key, color, color2, hasArtwork}] (solo ACTIVE)}."
+      "notes": "Límites del plan contados con la biblioteca bloqueada; techo SQL de 500 beats por puerta. Desde una selección entran los seleccionados en ese momento, en su orden. Pack = PackSummary + {state ON|OFF|EXPIRED, allowDownloads, beats[{beatId, position, name, bpm, key, color, color2, hasArtwork}] (solo ACTIVE)}."
     },
     {
       "status": "delivered",
@@ -1408,7 +1408,7 @@
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
       ],
-      "notes": "PublicBeat = {beatId, name, bpm, key, tags, color, color2, downloadable, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
+      "notes": "PublicBeat = {beatId, name, bpm, key, rating, tags, color, color2, downloadable, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
     },
     {
       "status": "delivered",

@@ -17,6 +17,7 @@ export interface InboxRowModel {
   /** FRIEND_REQUEST: the request that Accept and Decline answer. */
   requestId?: string;
   beatId?: string;
+  canSave?: boolean;
 }
 
 const nameOf = (user: UserCard) => user.displayName || user.handle;
@@ -25,7 +26,7 @@ const number = (value: unknown) => (typeof value === "number" && Number.isFinite
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** "now", "5m", "3h", "2d"; a week or more, the date. */
-export function age(iso: string, now: number): string {
+function age(iso: string, now: number): string {
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return "";
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
@@ -66,7 +67,9 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const first = beats[0];
       const bpm = first && (text(first.bpm) || (number(first.bpm) ? String(number(first.bpm)) : ""));
       const note = count === 1 && first ? [text(first.name), bpm ? `${bpm} BPM` : "", text(first.key)].filter(Boolean).join(" · ") : beats.map((beat) => text(beat.name)).filter(Boolean).join(", ");
-      return { ...base, actor, beatId: notice.actions.includes("PLAY") && first ? text(first.beatId) : undefined, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
+      const beatId = first ? text(first.beatId) : undefined;
+      const canSave = count === 1 && notice.subject.rights === "LISTEN_DOWNLOAD" && notice.actions.includes("SAVE");
+      return { ...base, actor, beatId: notice.actions.includes("PLAY") ? beatId : undefined, canSave, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
     }
     case "COPY_SAVED": {
       const actors = actorsOf(notice);

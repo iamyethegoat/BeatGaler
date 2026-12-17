@@ -31,7 +31,7 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
         <img src={userAvatar(user)} alt="" /><h2 id={heading}>{user.handle}</h2>
         {user.line && <p>{user.line}</p>}
         {status && <p>{status.text}</p>}
-        <div className="bgs-counts"><div><b>{counts.friends}</b><span>Friends</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>Beats</span></div>}</div>
+        <div className="bgs-counts"><div><b>{counts.friends}</b><span>{counts.friends === 1 ? "Friend" : "Friends"}</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>{counts.beats === 1 ? "Beat" : "Beats"}</span></div>}</div>
         {gallery && <a className="bg-btn" data-variant="primary" data-size="48" href={publicProfilePath(gallery)}>View gallery</a>}
         <FriendRequestButton user={user} relationship={relationship} api={api} onRelationship={onRelationship} onNotice={onNotice} size={48} />
       </div>
