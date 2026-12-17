@@ -94,3 +94,5 @@
   .o45-m .vx-beat { grid-template-columns: 1fr; gap: 16px; }
   .o45-m .vx-beat > div:first-child { order: 1; }
 }
+/* The beat menu sits in a span inside .bg-card-name, which clips its children: let only the menu host overflow (vuelta 2). */
+.o45-m .bg-card-name > span:has(> .bg-card-more) { margin-left: auto; overflow: visible; }
