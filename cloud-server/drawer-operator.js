@@ -50,9 +50,15 @@ async function promoteInDrawer(master, channel, bot, role) {
   return master.invoke(new Api.channels.EditAdmin({ channel, userId: bot, adminRights: drawerAdminRights(role), rank: 'BeatGaler' }));
 }
 
+// Derechos que Telegram pone por su cuenta a todo admin de un canal aunque EditAdmin los pida en falso (M1, Telegram real 2026-12-16: un
+// TRANSPORT pedido «solo publicar» vuelve con postMessages + banUsers + other). No se pueden quitar, así que no cuentan como deriva; en un
+// cajón privado sin suscriptores banUsers no toca mensajes.
+const TELEGRAM_IMPOSED_RIGHTS = Object.freeze(['banUsers']);
+
+/** ¿Los derechos que Telegram devuelve son los del papel? Ignora los que Telegram impone (TELEGRAM_IMPOSED_RIGHTS). */
 function rightsMatch(actual, role) {
   const want = drawerAdminRights(role);
-  return ACTION_RIGHTS.every((right) => Boolean(actual && actual[right]) === Boolean(want[right]));
+  return ACTION_RIGHTS.every((right) => TELEGRAM_IMPOSED_RIGHTS.includes(right) || Boolean(actual && actual[right]) === Boolean(want[right]));
 }
 
 // Turnos de EditAdmin: entre dos llamadas pasan al menos `spacingMs`, también si llegan a la vez.
@@ -619,4 +625,4 @@ function startMembershipMonitor({ operator, intervalMs = 600_000, passMs = 300_0
   };
 }
 
-module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, poolBotIdentity, drawerAdminRights, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };
+module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, poolBotIdentity, drawerAdminRights, rightsMatch, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };

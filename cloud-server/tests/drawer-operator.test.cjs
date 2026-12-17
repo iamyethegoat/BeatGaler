@@ -23,6 +23,18 @@ test('permisos por papel: TRANSPORT solo publica; VISITOR ninguno (sigue siendo 
   for (const role of ['FORWARDER', 'MASTER', '', undefined]) assert.throws(() => op.drawerAdminRights(role), (e) => e.code === 'DRAWER_ROLE_INVALID');
 });
 
+test('rightsMatch: acepta lo que Telegram devuelve de verdad a un TRANSPORT (banUsers y other impuestos) y detecta la deriva', () => {
+  // Telegram real (M1, 2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
+  const real = { postMessages: true, banUsers: true, other: true };
+  assert.equal(op.rightsMatch(real, 'TRANSPORT'), true);
+  assert.equal(op.rightsMatch({ postMessages: true }, 'TRANSPORT'), true);
+  assert.equal(op.rightsMatch({ ...real, deleteMessages: true }, 'TRANSPORT'), false, 'borrar mensajes sí es deriva');
+  assert.equal(op.rightsMatch({ ...real, editMessages: true }, 'TRANSPORT'), false, 'editar mensajes sí es deriva');
+  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'TRANSPORT'), false, 'sin publicar no es TRANSPORT');
+  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'VISITOR'), true);
+  assert.equal(op.rightsMatch({ postMessages: true, banUsers: true, other: true }, 'VISITOR'), false);
+});
+
 test('promoteInDrawer: un EditAdmin al canal y al bot con los derechos del papel', async () => {
   const calls = [];
   const master = { async invoke(request) { calls.push(request); return {}; } };

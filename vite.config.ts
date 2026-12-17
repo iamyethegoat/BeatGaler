@@ -91,8 +91,9 @@ export default defineConfig(async () => ({
         "**/runtime/**",
         "**/.vs/**",
         "**/node_modules/**",
-        "**/tmp/stage1-browser-profiles/**",
-        "**/tmp/stage1-playback-fixtures/**"
+        // tmp/ holds LAB state, Chrome profiles and probe output (never Web sources): a probe writing there must
+        // not wake the watcher and starve the auth proxy (M1, 2026-12-16).
+        "**/tmp/**"
       ],
     },
   },

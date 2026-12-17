@@ -22,7 +22,7 @@ const { requireUserId, partJobId } = require('./contract');
 const { sha256Hex, stripDirectPublicJson } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { captionFor } = require('./transport-gateway');
+const { captionFor, storedDocumentFor } = require('./transport-gateway');
 const { UNBOUND, PART_MAY_HAVE_SENT_SQL } = require('./operations');
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -217,7 +217,7 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     const { part, attempt, lease } = planned;
     return {
       operationId, partKey, attempt, randomId: d.randomId, caption: captionFor({ operationId, partKey }), chatId: String(part.chat_id), botId: String(lease.botId), sessionId: lease.sessionId,
-      filename: part.filename, mime: part.mime || 'application/octet-stream', size: Number(part.declared_size), plainSize: Number(part.plain_size), declaredSha256: part.declared_sha256, level: 'CLIENT',
+      ...storedDocumentFor({ operationId, partKey }), size: Number(part.declared_size), plainSize: Number(part.plain_size), declaredSha256: part.declared_sha256, level: 'CLIENT',
     };
   }
 

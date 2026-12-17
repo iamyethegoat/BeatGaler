@@ -54,13 +54,23 @@ async function main() {
     const persistentRaw = '{"linkedAccounts":{},"uploadedFiles":{},"beatTopics":{},"pendingTopicDeletes":{},"messageRedirects":{}}\n';
     const staged = await stagePostgresCutover(pool, { authRaw, persistentRaw, cryptoConfig, externalBundleSha256: null });
     await commitStagedPostgresCutover(pool, { expectedSnapshotSha256: staged.snapshot.manifest_sha256, currentAuthRaw: authRaw, currentPersistentRaw: persistentRaw });
-    // Cajón del LAB: el chat FAKE (o el del descriptor en el LAB real) con Bot20 como miembro ACTIVE de su familia.
-    const chatId = process.env.LAB_REAL === '1' ? String(process.env.LAB_REAL_CHAT_ID) : '-1009000000001';
-    const drawerId = 'dr-lab-1';
+    // Cajón del LAB: el chat FAKE con Bot20 como miembro ACTIVE de su familia (cajón OPEN).
+    // LAB real (M1): el cajón es un CANAL de MASTER. Sin LAB_REAL_DRAWER_CHAT no hay cajón: lo crea drawers-cli (create-drawer, una vez);
+    // con él, el canal ya creado se registra PROVISIONING y sin miembros: drawers-cli add-bots + open-drawer lo dejan OPEN. El bot nace sin
+    // familia (add-bots se la da) y con su identidad real de Telegram.
+    const real = process.env.LAB_REAL === '1';
+    const chatId = real ? (process.env.LAB_REAL_DRAWER_CHAT || null) : '-1009000000001';
+    const drawerId = real ? (chatId ? 'dr-lab-1' : null) : 'dr-lab-1';
     await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
-    await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ($1, 'A', $2, 'lab-master', 'OPEN', now())", [drawerId, chatId]);
-    await pool.query("INSERT INTO transport_bots(id, family_id, telegram_user_id) VALUES ('Bot20', 'A', '20')");
-    await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ($1, 'Bot20', 'ACTIVE', 'POST_ONLY', now())", [drawerId]);
+    if (real) {
+      const botTgId = String(JSON.parse(fs.readFileSync(process.env.LAB_REAL_DESCRIPTOR, 'utf8')).bot.telegramUserId);
+      await pool.query("INSERT INTO transport_bots(id, telegram_user_id) VALUES ('Bot20', $1)", [botTgId]);
+      if (chatId) await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id) VALUES ($1, 'A', $2, 'Master01')", [drawerId, chatId]);
+    } else {
+      await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ($1, 'A', $2, 'lab-master', 'OPEN', now())", [drawerId, chatId]);
+      await pool.query("INSERT INTO transport_bots(id, family_id, telegram_user_id) VALUES ('Bot20', 'A', '20')");
+      await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ($1, 'Bot20', 'ACTIVE', 'POST_ONLY', now())", [drawerId]);
+    }
     const manifestSha = crypto.createHash('sha256').update('v09-lab-activation').digest('hex');
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory)
       VALUES ('v09-lab', 'v09-run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[{"id":"none","stopped":true}]')`, [manifestSha]);
@@ -77,7 +87,10 @@ async function main() {
     const vaultId = deterministicId('vlt', A.userId);
     await pool.query('INSERT INTO vaults(id, user_id, index_bootstrap_pending) VALUES ($1, $2, true)', [vaultId, A.userId]);
     const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
-    const ctx = (await a.provisionLibrary({ userId: A.userId })).context;
+    // LAB real (M1): A nace sin biblioteca; la da de alta la Web en su primer acceso (POST /library/provision, con cajones listos).
+    const ctx = process.env.LAB_REAL === '1' ? null : (await a.provisionLibrary({ userId: A.userId })).context;
+    // LAB real: el plan gratuito no permite PROJECT ni dos sesiones Direct a la vez; A recibe la bienvenida de pago (como un alta real) para probar ambos.
+    if (process.env.LAB_REAL === '1') await pool.query("INSERT INTO entitlements(id, user_id, plan_id, source, starts_at, expires_at) VALUES ($1, $2, 'paid_entry', 'welcome', now() - interval '1 day', now() + interval '6 days')", [deterministicId('ent', A.userId), A.userId]);
     const B = await mkUser('v09b');
     await pool.query('INSERT INTO vaults(id, user_id, index_bootstrap_pending) VALUES ($1, $2, true)', [deterministicId('vlt', B.userId), B.userId]);
     // B queda con biblioteca vacía → "Empty Gallery".
@@ -94,7 +107,7 @@ async function main() {
       createdAt: new Date().toISOString(),
     };
     fs.writeFileSync(L.CFG_FILE, JSON.stringify(out, null, 2));
-    console.log(JSON.stringify({ db: dbConfig.database, userId: A.userId, userB: B.userId, era: ctx.authority_era, epoch: ctx.authority_epoch, cutover: staged.snapshot.manifest_sha256.slice(0, 12) }));
+    console.log(JSON.stringify({ db: dbConfig.database, userId: A.userId, userB: B.userId, era: ctx && ctx.authority_era, epoch: ctx && ctx.authority_epoch, cutover: staged.snapshot.manifest_sha256.slice(0, 12) }));
   } catch (e) {
     await pool.end().catch(() => {});
     await dropDb(dbConfig).catch(() => {});

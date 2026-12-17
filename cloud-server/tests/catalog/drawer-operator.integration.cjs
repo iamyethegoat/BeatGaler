@@ -56,7 +56,8 @@ function fakeMaster(pool, clock) {
         entry.sqlState = (await pool.query("SELECT m.state FROM transport_drawer_members m JOIN transport_drawers d ON d.drawer_id = m.drawer_id WHERE d.chat_id = $1 AND m.bot_id = $2", [`-100${req.channel.id}`, entry.botId])).rows[0]?.state ?? null;
         if (failEdit.get(entry.botId) === 'HANG') return new Promise(() => {});
         if (failEdit.has(entry.botId)) throw rpcError(failEdit.get(entry.botId));
-        if (!entry.rights.length && !entry.other) ch.admins.delete(tg); else ch.admins.set(tg, req.adminRights);
+        // Como Telegram real (M1): todo admin de canal vuelve también con banUsers y other.
+        if (!entry.rights.length && !entry.other) ch.admins.delete(tg); else ch.admins.set(tg, { ...req.adminRights, banUsers: true, other: true });
         return {};
       }
       if (req.className === 'channels.GetParticipant') {
