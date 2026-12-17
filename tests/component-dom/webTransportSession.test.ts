@@ -10,6 +10,8 @@ vi.mock("../../src/features/auth/webSession", () => ({
   getResolvedCloudApiBase: () => "https://cloud.test",
 }));
 
+import { createCatalogControlApi } from "../../src/features/library/catalog/catalogDirectPort";
+import { WEB_CSRF_SESSION_KEY } from "../../src/features/auth/webSessionBootstrap";
 import { bindWebTransportSession, catalogDirectControlRequest, isSessionLeaseInvalid, renewWebTransportSession, webTransportRequestBody, type WebTransportSession, type WebTransportSessionPublic } from "../../src/features/cloud/webTransportSession";
 
 describe("Web transport control-plane identity", () => {
@@ -50,6 +52,21 @@ describe("Web transport control-plane liveness (M10: comportamiento)", () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("Soltar el arriendo al salir de la página", () => {
+  it("el stop del catálogo va con keepalive y con la sesión del dueño (bearer, cookie y CSRF); el resto de peticiones de control, sin keepalive", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response(JSON.stringify({ released: true })); }));
+    sessionStorage.setItem(WEB_CSRF_SESSION_KEY, "csrf-1");
+    try {
+      await createCatalogControlApi({ prepareTempAuth: async () => { throw new Error("unused"); } }).stop("ds-1");
+      await catalogDirectControlRequest("/catalog/v1/direct/session", {});
+      expect(calls.map(c => [c.url, c.init.keepalive])).toEqual([["https://cloud.test/catalog/v1/direct/session/stop", true], ["https://cloud.test/catalog/v1/direct/session", undefined]]);
+      expect(JSON.parse(String(calls[0].init.body))).toEqual({ sessionId: "ds-1", beatgalerUserId: "beatgaler-web-browser-test" });
+      expect(calls[0].init).toMatchObject({ method: "POST", credentials: "include", headers: { Authorization: "Bearer test-token", "X-BeatGaler-CSRF": "csrf-1" } });
+    } finally { sessionStorage.removeItem(WEB_CSRF_SESSION_KEY); vi.unstubAllGlobals(); }
   });
 });
 

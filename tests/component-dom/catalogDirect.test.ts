@@ -565,34 +565,79 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
   });
 });
 
-describe("Direct B y la caché atrás/adelante", () => {
+describe("Direct B al salir de la página", () => {
   const leave = (target: EventTarget, persisted: boolean) => target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+  // Arriendos del servidor: como mucho ocho vivos por usuario (drawers.USER_LEASES_MAX); el noveno es el 429 del fallo F6.
+  function leaseServer() {
+    const live = new Set<string>(); let n = 0;
+    const api = () => fakeApi({
+      reserve: async () => {
+        if (live.size >= 8) throw Object.assign(new Error("too many live transfer sessions for this account"), { status: 429, code: "SESSION_LEASE_LIMIT" });
+        const id = `ds-${++n}`; live.add(id); return { session_id: id };
+      },
+      bind: async (bootstrap: { session_id: string }) => ({ ...(fakeSession as object), session_id: bootstrap.session_id }),
+      stop: async (sessionId: string) => { live.delete(sessionId); },
+    });
+    return { live, api };
+  }
 
-  it("al guardarse la página corta el Worker sin avisar al servidor; al volver abre una sesión nueva", async () => {
+  it("F6: nueve recargas seguidas de la Gallery abren sesión las nueve veces; cada salida suelta su arriendo y no queda ninguno vivo", async () => {
     const target = new EventTarget(); vi.stubGlobal("window", target);
     try {
-      let aborted = 0; let stopped = 0; let built = 0;
-      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => { built++; return Object.assign(fakeRuntime(), { abortImmediately: () => { aborted++; } }); }, api: fakeApi({ stop: async () => { stopped++; } }) });
-      await port.ready();
-      leave(target, false); expect(aborted).toBe(0); // salida definitiva: el navegador cierra todo
-      leave(target, true); expect(aborted).toBe(1); expect(stopped).toBe(0);
-      expect(await port.ready()).toBe(true); expect(built).toBe(2);
-      await port.close(); leave(target, true); expect(aborted).toBe(1);
+      const server = leaseServer();
+      for (let reload = 1; reload <= 9; reload++) {
+        const port = createCatalogDirectPort({ enabled: () => true, runtime: () => fakeRuntime(), api: server.api() }); // una carga de la página
+        expect(await port.ready(), `carga ${reload}`).toBe(true);
+        expect(server.live.size).toBe(1);
+        leave(target, false); // recarga: la página se va sin close()
+        expect(server.live.size).toBe(0);
+      }
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("con una subida en curso no corta nada", async () => {
+  it("salir con la apertura a medias suelta el arriendo ya reservado, que el servidor pudo vincular; la apertura cortada no lo suelta otra vez", async () => {
     const target = new EventTarget(); vi.stubGlobal("window", target);
     try {
-      let aborted = 0; let finish!: () => void;
+      const stops: string[] = []; let binding!: () => void; const bindStarted = new Promise<void>((resolve) => { binding = resolve; });
+      let cut!: (error: Error) => void; const bound = new Promise<never>((_, reject) => { cut = reject; });
+      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => fakeRuntime(), api: fakeApi({ bind: () => { binding(); return bound; }, stop: async (id: string) => { stops.push(id); } }) });
+      const opening = port.ready(); await bindStarted;
+      leave(target, false);
+      expect(stops).toEqual(["ds-1"]);
+      cut(new Error("page gone")); expect(await opening).toBe(false); expect(stops).toEqual(["ds-1"]);
+      // sin sesión ni apertura no hay nada que soltar
+      const idle = createCatalogDirectPort({ enabled: () => true, runtime: () => fakeRuntime(), api: fakeApi({ stop: async (id: string) => { stops.push(id); } }) });
+      leave(target, false); expect(stops).toEqual(["ds-1"]);
+      await idle.close();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("al guardarse para «atrás» corta el Worker y suelta el arriendo; al volver abre una sesión nueva", async () => {
+    const target = new EventTarget(); vi.stubGlobal("window", target);
+    try {
+      let aborted = 0; let built = 0; const stops: string[] = [];
+      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => { built++; return Object.assign(fakeRuntime(), { abortImmediately: () => { aborted++; } }); }, api: fakeApi({ stop: async (id: string) => { stops.push(id); } }) });
+      await port.ready();
+      leave(target, true); expect(aborted).toBe(1); expect(stops).toEqual(["ds-1"]);
+      leave(target, true); expect(aborted).toBe(1); expect(stops).toEqual(["ds-1"]); // ya sin sesión: nada más
+      expect(await port.ready()).toBe(true); expect(built).toBe(2);
+      await port.close(); expect(stops).toEqual(["ds-1", "ds-1"]); // el cierre ordenado suelta la sesión nueva
+      leave(target, true); expect(aborted).toBe(1); expect(stops).toHaveLength(2);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("guardada para «atrás» con una subida en curso no corta nada ni suelta el arriendo", async () => {
+    const target = new EventTarget(); vi.stubGlobal("window", target);
+    try {
+      let aborted = 0; let stopped = 0; let finish!: () => void;
       const sent = new Promise<void>((resolve) => { finish = resolve; });
       let started!: () => void; const sending = new Promise<void>((resolve) => { started = resolve; });
       const rt = Object.assign(fakeRuntime({ catalogSend: async (i) => { started(); await sent; return { messageId: 1, documentId: null, size: i.size, senderId: "20", chatId: "-1001" }; } }), { abortImmediately: () => { aborted++; } });
-      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
+      const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ stop: async () => { stopped++; } }) });
       const upload = port.send(sendRequest()); await sending;
-      leave(target, true); expect(aborted).toBe(0);
+      leave(target, true); expect(aborted).toBe(0); expect(stopped).toBe(0); expect(port.lease()).toEqual({ sessionId: "ds-1", transportId: "Bot20" });
       finish(); expect((await upload).messageId).toBe(1);
-      leave(target, true); expect(aborted).toBe(1);
+      leave(target, true); expect(aborted).toBe(1); expect(stopped).toBe(1);
     } finally { vi.unstubAllGlobals(); }
   });
 });

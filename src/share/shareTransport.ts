@@ -132,10 +132,8 @@ export function createShareTransport({
   /** La página se va: se suelta el arriendo (con `keepalive`, para que llegue) y se corta el Worker sin esperar. */
   function leave(): void {
     const c = controller;
-    const sessionId = c?.currentSession?.session_id;
     controller = null;
-    c?.abandon();
-    if (sessionId) void api.stop(sessionId).catch(() => {});
+    c?.leave();
   }
   // Al volver a la pestaña: una clave caducada se cambia por una sesión nueva y una a punto de caducar se renueva, antes del siguiente toque.
   function resume(): void {

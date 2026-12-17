@@ -21,7 +21,7 @@ const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const { createCatalogDirect } = require('../../catalog/direct.js');
-const { createDrawers } = require('../../catalog/drawers.js');
+const { createDrawers, USER_LEASES_MAX } = require('../../catalog/drawers.js');
 const { transformSession } = require('../../productive-temp-auth-boundary.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
@@ -363,6 +363,39 @@ test('sesión: un arriendo por sesión en el bot menos ocupado, cajones en lugar
     await assert.rejects(m.ops.createOperation({ ...hdrOf(A), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', Buffer.alloc(100, 1), 'MASTER', 'MASTER')], metadata: { name: 'Closed' } } }),
       (e) => e.code === 'DRAWERS_NOT_READY' && e.status === 503);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM direct_session_leases')).rows[0].n, 2, 'ningún arriendo nuevo');
+  });
+});
+
+// F6 (verificación en navegador, 2026-12-17): cada carga de la Gallery reserva y vincula un arriendo que vive lo que su clave temporal (10 min).
+// La Web lo suelta al salir de la página (pagehide → /direct/session/stop); si no llegara ese aviso, el tope por usuario es lo que se ve.
+test('recargas: ocho cargas que no sueltan su arriendo agotan el tope del usuario (429); soltándolo al salir, cada recarga abre sesión y sigue enviando', async () => {
+  await withDb(async (pool) => {
+    const A = await nativeLibrary(pool); const B = await nativeLibrary(pool); const m = modules(pool);
+    const web = webOf('A');
+    const load = async () => (await openSession(m, A.userId, web)).sessionId;
+    const live = async (userId) => (await pool.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE user_id = $1 AND status IN ('RESERVED', 'ACTIVE') AND expires_at > now()", [userId])).rows[0].n;
+    // el fallo: la misma pestaña recargada ocho veces sin avisar deja ocho arriendos ACTIVE; la novena carga no abre sesión
+    const leaked = [];
+    for (let i = 0; i < USER_LEASES_MAX; i++) leaked.push(await load());
+    assert.equal(new Set(leaked).size, USER_LEASES_MAX, 'un arriendo vinculado nunca se reutiliza en la carga siguiente');
+    await assert.rejects(m.direct.startSession({ userId: A.userId, webSessionHash: web }), (e) => e.code === 'SESSION_LEASE_LIMIT' && e.status === 429 && e.detail.reason === 'USER_CAP');
+    assert.equal(await live(A.userId), USER_LEASES_MAX);
+    await openSession(m, B.userId, webOf('B')); // otra cuenta no se ve afectada
+    // el arreglo: al salir, cada página suelta el suyo (también una reserva aún sin vincular); el tope vuelve a medir pestañas abiertas
+    for (const sessionId of leaked) assert.deepEqual(await m.direct.stopSession({ userId: A.userId, webSessionHash: web, sessionId }), { released: true });
+    assert.equal(await live(A.userId), 0);
+    for (let i = 0; i < USER_LEASES_MAX + 4; i++) {
+      const sessionId = i % 2 ? await load() : (await m.direct.startSession({ userId: A.userId, webSessionHash: web })).session_id;
+      assert.equal(await live(A.userId), 1);
+      assert.deepEqual(await m.direct.stopSession({ userId: A.userId, webSessionHash: web, sessionId }), { released: true });
+    }
+    assert.equal(await live(A.userId), 0);
+    // un aviso repetido o tardío no toca nada, y la sesión abierta después sirve para enviar
+    assert.deepEqual(await m.direct.stopSession({ userId: A.userId, webSessionHash: web, sessionId: leaked[0] }), { released: false });
+    A.session = await openSession(m, A.userId, web);
+    const master = Buffer.alloc(2048, 5);
+    const op = await m.ops.createOperation({ ...hdrOf(A), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name: 'Tras recargar' } } });
+    assert.equal((await sendPartDirect(m, A, op.operationId, 'm0', master)).t.botId, 'Bot20');
   });
 });
 
