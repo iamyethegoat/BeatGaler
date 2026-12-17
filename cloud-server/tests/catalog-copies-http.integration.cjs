@@ -14,7 +14,7 @@ const { buildDoors } = require('../catalog/shared-media');
 const { createSavedCopies } = require('../catalog/saved-copies');
 const { createCatalogRouter } = require('../catalog/routes');
 const { buildSocial, createSocialRouter } = require('../social/routes');
-const { prepareLab, modules, nativeLibrary, seedBeat, sharing, currentFile, key } = require('./helpers/catalog-copies-lab.cjs');
+const { prepareLab, modules, nativeLibrary, seedBeat, sharing, currentFile, key, linkFor } = require('./helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 const { catalogLimits } = require('../access-runtime.js');
 
@@ -75,15 +75,15 @@ test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo
     assert.deepEqual((await on.call(V, 'GET', `/social/v1/relationship/${A.userId}`)).body, { relationship: 'FRIEND' });
 
     // A comparte por un enlace con descarga; V lo escucha y lo guarda
-    const door = await on.call(A, 'POST', '/catalog/v1/doors', { headers: write(A), body: { kind: 'LINK', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', beatIds: [beat] } });
-    assert.equal(door.status, 201);
+    // Desde la Ola 3 los enlaces nacen en share-store (no por POST /doors).
+    const door = { body: await linkFor(m, A, beat, true) };
     const shared = { ownerId: A.userId, beatId: beat, doorToken: door.body.doorToken };
     assert.equal((await on.call(V, 'POST', `/catalog/v1/shared/${A.userId}/beats/${beat}/files/MASTER/access`, { body: { doorToken: door.body.doorToken } })).status, 201);
     assert.equal((await on.call(V, 'POST', '/catalog/v1/copies', { headers: write(V), body: { ownerId: A.userId, beatId: beat } })).status, 404, 'sin una puerta no hay nada que guardar, aunque sean amigos');
     assert.equal((await on.call(V, 'POST', '/catalog/v1/copies', { body: shared })).status, 428);
     const headers = write(V);
     const saved = await on.call(V, 'POST', '/catalog/v1/copies', { headers, body: shared });
-    assert.deepEqual([saved.status, saved.body.replay, saved.body.copy.via], [201, false, { doorId: door.body.door.doorId, kind: 'LINK' }]);
+    assert.deepEqual([saved.status, saved.body.replay, saved.body.copy.via], [201, false, { doorId: door.body.linkId, kind: 'LINK' }]);
     const again = await on.call(V, 'POST', '/catalog/v1/copies', { headers, body: shared });
     assert.deepEqual([again.status, again.body.replay, again.body.beatId], [200, true, saved.body.beatId]);
     const twice = await on.call(V, 'POST', '/catalog/v1/copies', { headers: write(V), body: shared });
