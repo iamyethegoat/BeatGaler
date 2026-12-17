@@ -6,7 +6,7 @@
 // The rule (owner decision):
 //  - The beat must be ACTIVE; otherwise nobody gets it, owner included (as media.issueAccess does today).
 //  - The owner always listens and downloads.
-//  - A door is usable when it is ACTIVE, inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
+//  - A door is usable when it is ACTIVE (never PAUSED or REVOKED), inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
 //    beat.profileVisible; scope ITEMS: coversBeat), was reached with its token when its kind needs one (tokenMatch), and the viewer
 //    passes it (OPEN, or RESTRICTED with a member match; an anonymous viewer is never a member).
 //  - listen = any usable door. download = any usable door with rights LISTEN_DOWNLOAD and (beat.downloadable or the kind overrides the
@@ -31,7 +31,7 @@ const BEAT_STATES = new Set(['ACTIVE', 'TRASH', 'PURGING', 'PURGED']);
 const DOOR_MODES = new Set(['OPEN', 'RESTRICTED']);
 const DOOR_RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_SCOPES = new Set(['ITEMS', 'PROFILE_PUBLIC']);
-const DOOR_STATES = new Set(['ACTIVE', 'REVOKED']);
+const DOOR_STATES = new Set(['ACTIVE', 'PAUSED', 'REVOKED']); // PAUSED (Ola 3): a pack or link turned off; like REVOKED, it never serves
 const PURPOSES = new Set(['LISTEN', 'DOWNLOAD']);
 
 // Why the verdict came out as it did. For logs and metrics only: the client sees 404 for every deny.

@@ -61,13 +61,12 @@ test('0060: PAUSED va y vuelve en PACK y LINK; no existe en un tipo sin token; R
   assert.equal(await setDoor(pool, 2, "state = 'REVOKED', revoked_at = now()"), 'OK');
   assert.equal(await setDoor(pool, 2, "state = 'ACTIVE', revoked_at = NULL"), 'BGN04');
   assert.equal(await setDoor(pool, 2, "state = 'PAUSED', revoked_at = NULL"), 'BGN04');
-  // el token es fijo: ni otro hash ni otra versión de clave; una puerta sin versión de clave puede recibir la primera
+  // el token es fijo: ni otro hash ni otra versión de clave; un token nuevo nombra siempre su clave
   assert.equal(await setDoor(pool, 1, `token_hash = '${sha('other')}'`), 'BGN04');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 2'), 'BGN04');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = NULL'), 'BGN04');
   assert.equal(await setDoor(pool, 1, 'token_hash = NULL'), 'BGN04');
-  assert.equal(await door(pool, 5, 'LINK', { kek: null }), 'OK');
-  assert.equal(await setDoor(pool, 5, 'token_kek_version = 1'), 'OK');
+  assert.equal(await door(pool, 5, 'LINK', { kek: null }), '23514', 'access_doors_token_kek_check');
   assert.equal(await door(pool, 6, 'LINK', { kek: 0 }), '23514', 'una versión de clave es positiva');
   assert.equal(await setDoor(pool, 1, "version = version + 1, expires_at = now() + interval '7 days'"), 'OK', 'lo demás sigue cambiando');
 }));
@@ -159,7 +158,9 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
   const all = mig.listMigrations();
   const up = await mig.applyMigrations(pool);
   assert.deepEqual(up.applied, OLA3);
-  assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }]);
+  assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }], 'NOT VALID: la puerta de antes se queda');
+  assert.equal(await setDoor(pool, 1, 'token_kek_version = 1'), 'OK', 'una puerta de antes puede recibir su primera versión de clave');
+  assert.equal(await setDoor(pool, 1, 'token_kek_version = 2'), 'BGN04');
   assert.deepEqual((await pool.query('SELECT principal, door_id, origin_hash FROM direct_session_leases')).rows, [{ principal: 'USER', door_id: null, origin_hash: null }]);
   const recorded = (await pool.query('SELECT version, checksum_sha256 FROM schema_migrations WHERE version = ANY($1::text[]) ORDER BY version', [OLA3])).rows;
   assert.deepEqual(recorded, all.filter((m) => OLA3.includes(m.version)).map((m) => ({ version: m.version, checksum_sha256: m.checksumSha256 })));

@@ -160,19 +160,19 @@ test('PostgreSQL Access needs a pool with query(); without one only the legacy p
 
 test('D11: catalog quotas follow the plan; an unlimited (or missing) quota is capped at fair use', async () => {
   const { catalogLimits } = require('../access-runtime');
+  const capped = { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300, maxPacks: 50, maxPackBeats: 500 };
   for (const access of [{ quotas: { max_beats: null } }, {}, null]) {
-    assert.deepEqual(catalogLimits(access), { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
+    assert.deepEqual(catalogLimits(access), capped);
   }
-  assert.deepEqual(catalogLimits({ quotas: { max_beats: 7 } }), { maxBeats: 7, youtubePerDay: 30, youtubePerMonth: 300 });
+  assert.deepEqual(catalogLimits({ quotas: { max_beats: 7, max_quick_packs: 2, max_quick_pack_beats: 9 } }), { ...capped, maxBeats: 7, maxPacks: 2, maxPackBeats: 9 });
   const plan = (subscription) => createAccessRuntime({ pool: { async query(sql) {
     return { rows: sql.includes('billing_subscription_state') && subscription ? [subscription] : [] };
   } }, now: () => NOW });
-  assert.deepEqual(await plan(null).catalogAccess('u1'), { maxBeats: 20, youtubePerDay: 3, youtubePerMonth: 31 });
+  assert.deepEqual(await plan(null).catalogAccess('u1'), { maxBeats: 20, youtubePerDay: 3, youtubePerMonth: 31, maxPacks: 3, maxPackBeats: 20 });
   assert.deepEqual(await plan({ plan_id: 'paid_entry', status: 'active', paid_through: NOW + DAY }).catalogAccess('u1'),
-    { maxBeats: 100, youtubePerDay: 10, youtubePerMonth: 60 });
-  assert.deepEqual(await plan({ plan_id: 'highest_paid', status: 'active', paid_through: NOW + DAY }).catalogAccess('u1'),
-    { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
-  assert.deepEqual(await createAccessRuntime().catalogAccess('u1'), { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300 });
+    { maxBeats: 100, youtubePerDay: 10, youtubePerMonth: 60, maxPacks: 20, maxPackBeats: 100 });
+  assert.deepEqual(await plan({ plan_id: 'highest_paid', status: 'active', paid_through: NOW + DAY }).catalogAccess('u1'), capped);
+  assert.deepEqual(await createAccessRuntime().catalogAccess('u1'), capped);
 });
 
 test('PROJECT Access: plan with upload_project and a byte ceiling; otherwise 403 PROJECT_UPLOAD_DENIED', async () => {

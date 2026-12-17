@@ -7,6 +7,8 @@
 //    cuarentena), idempotentes con access_door_requests (misma clave y mismo contenido → mismo resultado; distinto → 409 IDEMPOTENCY_MISMATCH),
 //    con la versión de la puerta como If-Match (otra → 409 VERSION_CONFLICT). Las reglas de cada tipo (siempre RESTRICTED, token obligatorio)
 //    las impone el trigger de 0054: su BGN04 llega como 409 CATALOG_NATIVE_RULE (library-tx). No tocan la revisión del catálogo.
+//  - Ola 3 (S2): doorCommands (las piezas de una orden, que comparte share-store para packs y enlaces) y resolveToken (hash → puerta, para
+//    la API pública). Los tokens de PACK y LINK se derivan (door-tokens); aquí solo se guardan su sha256 y la versión de la clave.
 // Sin red ni Telegram. Se construye solo con BEATGALER_DOORS_ENABLED (shared-media.buildDoors).
 
 const crypto = require('crypto');
@@ -21,6 +23,7 @@ const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const MODES = new Set(['OPEN', 'RESTRICTED']);
 const RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_BEATS_MAX = 500;
+const MANAGED_KINDS = new Set(['PACK', 'LINK']); // los crea y cambia share-store (Ola 3)
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
 const KINDS_SQL = 'SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token FROM access_door_kinds';
@@ -41,7 +44,7 @@ const DOORS_SQL = `WITH reach AS (
       AND m.member_user_id = $3 AND m.state = 'ACTIVE')) AS member_match
   FROM reach JOIN access_doors d ON d.owner_user_id = $1 AND d.door_id = reach.door_id
   ORDER BY d.door_id`;
-const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, starts_at, expires_at, created_at, revoked_at`;
+const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, token_kek_version, starts_at, expires_at, created_at, revoked_at`;
 
 // access_door_kinds → Map(kind → fila con la forma de doors.DOOR_KINDS). Sin caché aquí: el almacén la guarda para todo el proceso.
 async function loadDoorKinds(queryable) {
@@ -71,8 +74,79 @@ function versionOf(expectedVersion) {
   return v;
 }
 
-function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomToken = () => crypto.randomBytes(32).toString('base64url') } = {}) {
+// Los beats (distintos) están ACTIVE en la generación activa del dueño; si falta alguno, 404 sin decir cuál.
+async function assertActiveBeats(client, uid, beatIds) {
+  const found = (await client.query(`SELECT count(*)::int AS n FROM catalog_libraries l JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id
+    WHERE l.user_id = $1 AND b.beat_id = ANY($2::text[]) AND b.state = 'ACTIVE'`, [uid, beatIds])).rows[0].n;
+  if (found !== beatIds.length) throw notFound('beat');
+}
+
+// Las piezas de una orden del dueño sobre sus puertas, compartidas por este almacén y por share-store (packs y enlaces, S2).
+//  command(op, h, request, apply, finish?)  idempotente con access_door_requests: misma clave y mismo contenido → el resultado guardado
+//      con replay:true; distinto → 409 IDEMPOTENCY_MISMATCH. `apply` corre solo la primera vez y su resultado se guarda (≤ 16 KiB y nada
+//      derivable de un token); `finish(client, uid, result)` corre en la misma transacción las dos veces y su salida no se guarda.
+//  lockDoor(client, uid, doorId, expected, kind?)  la puerta bloqueada con la versión que leyó el cliente (If-Match). Ajena o inexistente →
+//      404 sin distinguir; con `kind`, también si es de otro tipo o está REVOKED.
+//  bumpDoor(client, uid, doorId, set?)  versión + 1 (y lo que diga `set`).
+//  insertDoor(client, uid, door)  crea la puerta y sus beats en orden; un beat ausente o fuera de ACTIVE → 404.
+function doorCommands(libraryTx) {
+  if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('doorCommands requires the library transaction');
+
+  function command(op, { userId, era, epoch, idempotencyKey }, request, apply, finish = null) {
+    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    const hash = sha256Hex(canonicalJson({ op, ...request }));
+    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, ctx }) => {
+      const prior = (await client.query('SELECT request_hash, result_json FROM access_door_requests WHERE owner_user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
+      let result;
+      let replay = false;
+      if (prior) {
+        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
+        result = JSON.parse(prior.result_json);
+        replay = true;
+      } else {
+        result = await apply(client, uid, ctx);
+        await client.query('INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
+      }
+      return { ...result, ...(finish ? await finish(client, uid, result) : {}), replay };
+    });
+  }
+
+  async function lockDoor(client, uid, doorId, expected, kind = null) {
+    const door = (await client.query(`SELECT ${DOOR_COLUMNS} FROM access_doors WHERE owner_user_id = $1 AND door_id = $2 FOR UPDATE`, [uid, doorId])).rows[0];
+    if (!door || (kind !== null && (door.kind !== kind || door.state === 'REVOKED'))) throw notFound('door');
+    if (door.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'door version does not match', { current_version: door.version, expected_version: expected });
+    return door;
+  }
+  const bumpDoor = async (client, uid, doorId, set = '') => (await client.query(`UPDATE access_doors SET ${set}version = version + 1
+    WHERE owner_user_id = $1 AND door_id = $2 RETURNING ${DOOR_COLUMNS}`, [uid, doorId])).rows[0];
+
+  // token: { tokenHash, kekVersion } | null. expiresAt (ISO) o expiresInDays (la fecha la pone SQL: now() + días).
+  async function insertDoor(client, uid, { doorId, kind, mode, rights, token = null, startsAt = null, expiresAt = null, expiresInDays = null, beatIds = [] }) {
+    if (beatIds.length) await assertActiveBeats(client, uid, beatIds);
+    const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version, starts_at, expires_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, coalesce($9::timestamptz, now() + make_interval(days => $10::int))) RETURNING ${DOOR_COLUMNS}`,
+    [uid, doorId, kind, mode, rights, token ? token.tokenHash : null, token ? token.kekVersion : null, startsAt, expiresAt, expiresInDays])).rows[0];
+    if (beatIds.length) {
+      await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
+        SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
+    }
+    return door;
+  }
+
+  return Object.freeze({ command, lockDoor, bumpDoor, insertDoor });
+}
+
+// Puerta de un token, en cualquier estado (la API pública decide qué hacer con ella). El token llega ya como sha256 hex.
+async function resolveToken(queryable, tokenHash) {
+  if (typeof tokenHash !== 'string' || !HASH_RE.test(tokenHash)) throw new TypeError('resolveToken requires a sha256 hex token hash');
+  const row = (await queryable.query('SELECT owner_user_id, door_id, kind FROM access_doors WHERE token_hash = $1', [tokenHash])).rows[0];
+  return row ? { ownerId: row.owner_user_id, doorId: row.door_id, kind: row.kind } : null;
+}
+
+// tokens: door-tokens.createDoorTokens; solo hace falta si un tipo no gestionado pide token (hoy ninguno: PACK y LINK son de share-store).
+function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createDoorStore requires the library transaction');
+  const { command, lockDoor, bumpDoor, insertDoor } = doorCommands(libraryTx);
   let kindsCache = null; // caché de proceso: un tipo nuevo llega con una migración y un despliegue
 
   async function kindsOf(client) {
@@ -100,39 +174,13 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     };
   }
 
-  // ---------- órdenes del dueño ----------
-  // Una orden: validada antes de abrir la transacción; dentro, la repetición idempotente y después el cambio con su resultado persistido.
-  function command(op, { userId, era, epoch, idempotencyKey }, request, apply) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    const hash = sha256Hex(canonicalJson({ op, ...request }));
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, ctx }) => {
-      const prior = (await client.query('SELECT request_hash, result_json FROM access_door_requests WHERE owner_user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
-      if (prior) {
-        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
-        return { ...JSON.parse(prior.result_json), replay: true };
-      }
-      const result = await apply(client, uid, ctx);
-      await client.query('INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
-      return { ...result, replay: false };
-    });
-  }
-
-  // Puerta del dueño bloqueada y con la versión que el cliente leyó; si no es suya o no existe, 404 (sin distinguir).
-  async function lockDoor(client, uid, doorId, expected) {
-    const door = (await client.query(`SELECT ${DOOR_COLUMNS} FROM access_doors WHERE owner_user_id = $1 AND door_id = $2 FOR UPDATE`, [uid, doorId])).rows[0];
-    if (!door) throw notFound('door');
-    if (door.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'door version does not match', { current_version: door.version, expected_version: expected });
-    return door;
-  }
-  const bumpDoor = async (client, uid, doorId, set = '') => (await client.query(`UPDATE access_doors SET ${set}version = version + 1
-    WHERE owner_user_id = $1 AND door_id = $2 RETURNING ${DOOR_COLUMNS}`, [uid, doorId])).rows[0];
-
   // ---------- POST /doors ----------
-  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). Si el tipo pide token (LINK/PACK) el
-  // servidor lo crea (32 bytes aleatorios, base64url), guarda solo su sha256 y lo devuelve una sola vez, en `doorToken` de la respuesta que
-  // crea la puerta: una repetición idempotente no lo trae (no se guarda en ningún sitio).
+  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). PACK y LINK no se crean aquí
+  // (400 KIND_MANAGED): son de share-store, con su título, sus límites de plan y su enlace. Si otro tipo pidiera token, el servidor lo deriva
+  // (door-tokens), guarda su sha256 y la versión de la clave, y lo devuelve solo en la respuesta que crea la puerta.
   async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null } = {}) {
     if (typeof kind !== 'string' || !KIND_RE.test(kind)) throw inputInvalid('KIND');
+    if (MANAGED_KINDS.has(kind)) throw inputInvalid('KIND_MANAGED');
     if (!MODES.has(mode)) throw inputInvalid('MODE');
     if (!RIGHTS.has(rights)) throw inputInvalid('RIGHTS');
     if (!Array.isArray(beatIds) || beatIds.length > DOOR_BEATS_MAX || !beatIds.every((b) => isText(b)) || new Set(beatIds).size !== beatIds.length) throw inputInvalid('BEAT_IDS', { max: DOOR_BEATS_MAX });
@@ -140,28 +188,20 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     const expires = instantOf(expiresAt, 'EXPIRES_AT');
     if (expires !== null && (Date.parse(expires) <= new Date(now()).getTime() || (starts !== null && Date.parse(expires) <= Date.parse(starts)))) throw inputInvalid('EXPIRES_AT');
     const request = { kind, mode, rights, beatIds, startsAt: starts, expiresAt: expires };
-    const token = randomToken();
-    let issued = false;
-    const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid, ctx) => {
+    let issued = null;
+    const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid) => {
       const k = (await kindsOf(client)).get(kind);
       if (!k) throw inputInvalid('KIND');
       if ((k.scope === 'ITEMS') !== (beatIds.length > 0)) throw inputInvalid('BEAT_IDS', { scope: k.scope });
-      if (beatIds.length) {
-        const found = (await client.query(`SELECT count(*)::int AS n FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) AND state = 'ACTIVE'`,
-          [uid, ctx.generation_id, beatIds])).rows[0].n;
-        if (found !== beatIds.length) throw notFound('beat');
-      }
       const doorId = `door-${randomUUID()}`;
-      issued = k.needsToken;
-      const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, starts_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz) RETURNING ${DOOR_COLUMNS}`, [uid, doorId, kind, mode, rights, issued ? sha256Hex(token) : null, starts, expires])).rows[0];
-      if (beatIds.length) {
-        await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
-          SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
+      if (k.needsToken) {
+        if (!tokens) throw new Error('createDoorStore requires door tokens for a kind that needs a token');
+        issued = tokens.tokenFor({ ownerId: uid, doorId });
       }
+      const door = await insertDoor(client, uid, { doorId, kind, mode, rights, token: issued, startsAt: starts, expiresAt: expires, beatIds });
       return { door: doorDto(door), beatCount: beatIds.length };
     });
-    return issued && !out.replay ? { ...out, doorToken: token } : out;
+    return issued && !out.replay ? { ...out, doorToken: issued.token } : out;
   }
 
   // ---------- POST /doors/:doorId/members ----------
@@ -212,7 +252,7 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     const expected = versionOf(expectedVersion);
     return command('revokeDoor', { userId, era, epoch, idempotencyKey }, { doorId, expectedVersion: expected }, async (client, uid) => {
       const door = await lockDoor(client, uid, doorId, expected);
-      if (door.state !== 'ACTIVE') return { door: doorDto(door), changed: false };
+      if (door.state === 'REVOKED') return { door: doorDto(door), changed: false };
       return { door: doorDto(await bumpDoor(client, uid, doorId, "state = 'REVOKED', revoked_at = now(), ")), changed: true };
     });
   }
@@ -220,4 +260,4 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
   return Object.freeze({ loadFacts, createDoor, addMember, revokeMember, revokeDoor });
 }
 
-module.exports = { DOOR_BEATS_MAX, loadDoorKinds, createDoorStore };
+module.exports = { DOOR_BEATS_MAX, MANAGED_KINDS, DOOR_ID_RE, versionOf, assertActiveBeats, loadDoorKinds, doorCommands, resolveToken, createDoorStore };

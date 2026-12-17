@@ -134,9 +134,9 @@ test('no doors: only the owner gets in', () => {
   }
 });
 
-test('door life: revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
+test('door life: paused (Ola 3), revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
   const ROWS = [
-    [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
+    [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ state: 'PAUSED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
     [{ startsAt: NOW + 1 }, null, false], [{ startsAt: NOW }, null, true], [{ startsAt: new Date(NOW - 1) }, null, true],
     [{ expiresAt: NOW }, null, false], [{ expiresAt: NOW + 1 }, null, true], [{ expiresAt: new Date(NOW - 60_000) }, null, false],
     [{ startsAt: NOW - 10, expiresAt: NOW + 10 }, null, true],
@@ -146,6 +146,22 @@ test('door life: revoked, time window [startsAt, expiresAt), not covering, no to
   for (const [over, viewerId, listen] of ROWS) {
     assert.equal(decide({ viewerId, doors: [door(over)] }).listen, listen, JSON.stringify({ over, viewerId }));
   }
+});
+
+test('a PAUSED pack or link never serves, to anyone who came with its token, for any purpose; turned on again it serves as before; the owner is not affected', () => {
+  for (const kind of NEEDS_TOKEN) for (const rights of ['LISTEN', 'LISTEN_DOWNLOAD']) for (const purpose of PURPOSES) for (const [who, viewer] of Object.entries(VIEWERS)) {
+    const b = beat({ downloadable: true, profileVisible: true });
+    const paused = plain(decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, rights, state: 'PAUSED', memberMatch: viewer.memberMatch })], purpose }));
+    const label = JSON.stringify({ kind, rights, purpose, who });
+    if (who === 'owner') { assert.equal(paused.allowed, true, label); continue; }
+    assert.deepEqual(paused, { allowed: false, listen: false, download: false, via: null, reason: REASONS.NO_DOOR }, label);
+    const on = decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, rights, memberMatch: viewer.memberMatch })], purpose });
+    assert.equal(on.allowed, purpose === 'LISTEN' || rights === 'LISTEN_DOWNLOAD', label);
+  }
+  // a paused door next to a usable one does not block it
+  const both = [door({ doorId: 'door-a', kind: 'PACK', state: 'PAUSED', rights: 'LISTEN_DOWNLOAD' }), door({ doorId: 'door-b', kind: 'LINK' })];
+  assert.deepEqual(plain(decide({ doors: both })).via, { doorId: 'door-b', kind: 'LINK' });
+  assert.equal(decide({ doors: both, purpose: 'DOWNLOAD' }).allowed, false);
 });
 
 test('several doors: fixed priority by kind, then lowest doorId; listen and download may name different doors; order-free', () => {
@@ -195,7 +211,7 @@ test('invalid facts throw DoorInputError (never a verdict), even when the beat i
     ['open cowork door', { doors: [door({ kind: 'COWORK' })] }, 'doors[0].mode'],
     ['open inbox door', { doors: [door({ kind: 'INBOX' })] }, 'doors[0].mode'],
     ['unknown rights', { doors: [door({ rights: 'DOWNLOAD' })] }, 'doors[0].rights'],
-    ['unknown door state', { doors: [door({ state: 'PAUSED' })] }, 'doors[0].state'],
+    ['unknown door state', { doors: [door({ state: 'OFF' })] }, 'doors[0].state'],
     ['restricted door without memberMatch', { doors: [door({ mode: 'RESTRICTED', memberMatch: undefined })] }, 'doors[0].memberMatch'],
     ['memberMatch as a string', { doors: [door({ mode: 'RESTRICTED', memberMatch: 'true' })] }, 'doors[0].memberMatch'],
     ['items door without coversBeat', { doors: [door({ coversBeat: undefined })] }, 'doors[0].coversBeat'],

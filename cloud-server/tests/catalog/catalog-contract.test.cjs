@@ -64,6 +64,7 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'direct.js') allowed.push('./transport-gateway', './operations'); // E70: Direct B; solo caption/identidad del gateway (sin SDK ni red); sesión y vinculación inyectadas. Ola 2: de ./operations solo la regla SQL de posible envío (C7.8)
     if (f === 'visitor-direct.js') allowed.push('./direct'); // Ola 3 S4: el Bootstrap y el precalentado de direct.js; sesión y vinculación inyectadas
     if (f === 'shared-media.js') allowed.push('./doors', './door-store', './media'); // Ola 2 S6b: regla pura, hechos SQL y fila/DTO de acceso de S3; sin transporte ni red
+    if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
     if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
     if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
     if (f === 'routes.js') allowed.push('express');
