@@ -10,6 +10,8 @@ const TAGS_MAX = 30;
 // Nombre de beat: máximo 50 caracteres (code points). Se rechaza con detalle; nunca se recorta. Espejo de src/lib/metadataValidation.ts (BEAT_NAME_MAX).
 const NAME_MAX_CHARS = 50;
 const COLOR_MAX = 64;
+// Texto libre que se pinta a otros (línea del perfil, nombre de carpeta; DISENO-OLA4 §4 Texto): sin controles, marcas bidi ni caracteres de ancho cero.
+const FORBIDDEN_TEXT = /[\p{Cc}\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/u;
 
 function normalizeTag(value) { return String(value).trim().toLowerCase().replace(/\s+/g, ' '); }
 function validateTag(value) {
@@ -118,4 +120,4 @@ function validatePatch(input, { allowArtworkRemoval = false } = {}) {
   return { ok: errors.length === 0, set, errors };
 }
 
-module.exports = { TAG_MAX, TAGS_MAX, NAME_MAX_CHARS, COLOR_MAX, PATCH_FIELDS, normalizeTag, validateTag, validateBpm, validateMusicKey, validatePatch };
+module.exports = { TAG_MAX, TAGS_MAX, NAME_MAX_CHARS, COLOR_MAX, FORBIDDEN_TEXT, PATCH_FIELDS, normalizeTag, validateTag, validateBpm, validateMusicKey, validatePatch };
