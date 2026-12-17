@@ -46,7 +46,7 @@ const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
 
 // Beats que salen del dueño $1. El llamador añade condiciones con sus parámetros.
 const BEATS_FROM = `FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = $1`;
-const BEAT_COLUMNS = `s.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, ${BEAT_TAGS},
+const BEAT_COLUMNS = `s.beat_id, s.downloadable, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, ${BEAT_TAGS},
   (SELECT fv.revision::text FROM catalog_current_files cf
      JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
      WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK') AS artwork_revision,
@@ -64,7 +64,7 @@ const profileDto = (r) => ({
   xVerified: r.x_verified === true, publicBeats: r.public_beats, publicFolders: r.public_folders,
 });
 const beatDto = (r, handle) => ({
-  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, tags: r.tags || [], color: r.color, color2: r.color2,
+  beatId: r.beat_id, downloadable: r.downloadable === true, name: r.name, bpm: r.bpm, key: r.key, tags: r.tags || [], color: r.color, color2: r.color2,
   artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // price: Ola 7
   owner: { handle },
 });
@@ -257,7 +257,19 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner } = {}
     return { items: wanted.map((it) => ({ beatId: it.beatId, slotKey: it.slotKey, access: byKey.get(`${it.slotKey}\u0000${it.beatId}`) ?? null })) };
   }
 
-  return Object.freeze({ profile, beats, beat, tags, folders, folder, folderBeats, access });
+  function visitorDoor({ handle, viewerId }) {
+    return open(handle, async ({ client, uid, profile }) => {
+      if (uid === viewerId) throw hidden();
+      const { rows } = await client.query(`SELECT d.door_id FROM catalog_public_profiles p
+        JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id
+        WHERE p.user_id = $1 AND p.profile_id = $2 AND d.kind = 'PROFILE' AND d.state = 'ACTIVE'
+          AND (d.starts_at IS NULL OR d.starts_at <= now()) AND (d.expires_at IS NULL OR d.expires_at > now())`, [uid, profile.profile_id]);
+      if (!rows.length) throw hidden();
+      return rows[0].door_id;
+    });
+  }
+
+  return Object.freeze({ visitorDoor, profile, beats, beat, tags, folders, folder, folderBeats, access });
 }
 
 module.exports = { createPublicGallery, LIMITS };

@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
+import { BGE1_SCHEME, cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
+import * as transport from "../../src/share/shareTransport";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -147,4 +150,67 @@ describe("public profile", () => {
     await click("Download");
     expect(onDownload).toHaveBeenCalledExactlyOnceWith(loose);
   });
+});
+
+it("plays through a visitor transport, renders artwork and offers only permitted downloads", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const close = vi.fn(async () => {});
+  const read = vi.fn(async () => ({ buffer: new Uint8Array([1, 2, 3]).buffer, sha256: "a".repeat(64) }));
+  vi.spyOn(transport, "createShareTransport").mockReturnValue({ read, close, adopt: vi.fn(), ready: vi.fn() });
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  let urls = 0;
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:test-" + ++urls; }
+    static revokeObjectURL() {}
+  });
+  const fallback = server();
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/access")) {
+      const { items } = JSON.parse(String(init?.body));
+      return Response.json({ items: items.map((item: { slotKey: string }) => ({ ...item, access: {
+        cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
+        encryption: { scheme: BGE1_SCHEME, key: "A".repeat(43), parts: [{ partIndex: 0, plainSize: 3, cipherSize: cipherSizeOf(3),
+          documentId: "1", chatId: "2", messageId: 3, cipherSha256: "a".repeat(64) }] },
+      } })) });
+    }
+    if (String(input).includes("/beats?")) return Response.json({ items: [
+      { ...inside, downloadable: false, artwork: { revision: "1" } }, { ...loose, downloadable: true },
+    ], nextCursor: null });
+    return fallback(input);
+  });
+  await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test");
+  });
+  await click("Play Moonlight");
+  await vi.waitFor(() => expect(play.mock.instances.some(audio => (audio as unknown as HTMLAudioElement).src.startsWith("blob:test"))).toBe(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  await click("More options for Moonlight");
+  expect(named("Download")).toBeUndefined();
+  await click("More options for Moonlight");
+  await click("More options for City lights");
+  expect(named("Download")).toBeDefined();
+  await act(async () => root.render(null));
+  expect(close).toHaveBeenCalled();
+});
+
+it("uses the same visitor across profile session operations and retries a stale cookie once", async () => {
+  const calls: { url: string; body: Record<string, unknown>; keepalive?: boolean }[] = [];
+  const api = createPublicProfileApi(async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)), keepalive: init?.keepalive });
+    return Response.json({}, { status: calls.length === 1 ? 401 : 200 });
+  });
+  const visitor = api.visitor("mika", new AbortController().signal);
+  await visitor.session();
+  await visitor.report("lease", 7000);
+  await visitor.stop("lease");
+  expect(calls.map(call => call.url)).toEqual(["", "", "/report", "/stop"].map(suffix =>
+    "/beatgaler-api/catalog/v1/public/profiles/mika/session" + suffix));
+  expect(calls[0].body.visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(calls.every(call => call.body.visitor === calls[0].body.visitor)).toBe(true);
+  expect(calls[2].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
+  expect(calls[3].keepalive).toBe(true);
 });

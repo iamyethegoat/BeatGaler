@@ -224,7 +224,7 @@ test('buildDoors: off unless the flag is exactly true; off builds nothing and to
   assert.equal(on.sharePublic, null, 'without the visitor Direct B there is no public share API');
   const visitorDirect = { reserve() {}, session() {}, stop() {}, reportFlood() {} };
   const withVisitors = buildDoors({ enabled: true, pool, authority, fileKeys, keyring, resolveAccess, visitorDirect });
-  assert.deepEqual(Object.keys(withVisitors.sharePublic).sort(), ['access', 'downloaded', 'open', 'played', 'report', 'session', 'stop']);
+  assert.deepEqual(Object.keys(withVisitors.sharePublic).sort(), ['access', 'downloaded', 'open', 'played', 'report', 'session', 'sessionsFor', 'stop']);
   assert.throws(() => buildDoors({ enabled: true }), /requires pool and authority/);
   assert.throws(() => buildDoors({ enabled: true, pool, authority, fileKeys, resolveAccess }), /requires the server keyring/);
   assert.throws(() => buildDoors({ enabled: true, pool, authority, fileKeys, keyring }), /resolveAccess/);

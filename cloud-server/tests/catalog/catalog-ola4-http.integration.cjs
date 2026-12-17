@@ -38,7 +38,9 @@ async function cloud(pool, { doorsEnabled = true } = {}) {
   const fileKeys = testFileKeys(keyring);
   const queries = createCatalogQueries({ pool, authority, cursorKeys: KEYS });
   const commands = createCatalogCommands({ pool, authority });
-  const doors = buildDoors({ enabled: doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: async () => ({}) });
+  const leases = [];
+  const visitorDirect = { session(input) { leases.push(input); return { session_id: 's' }; } };
+  const doors = buildDoors({ visitorDirect, enabled: doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: async () => ({}) });
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers: null, gateway: null });
   const app = express();
   app.use(createCatalogRouter({ authority, queries, commands, doors, publicSide, authenticate, getActor }));
@@ -63,7 +65,7 @@ async function cloud(pool, { doorsEnabled = true } = {}) {
     const res = await inject(method, `/catalog/v1${p}`, { ...(as ? { authorization: `Bearer ${as}` } : {}), ...order, ...headers }, body === undefined ? undefined : JSON.parse(JSON.stringify(body)));
     return { ...res, body: JSON.parse(res.text) };
   };
-  return { call, close: async () => {} };
+  return { call, leases, close: async () => {} };
 }
 let orderSeq = 0; // una clave de orden nunca se repite entre las nubes de una misma base
 const verify = (pool, userId) => pool.query('INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, now())', [userId, emailHash(`${userId}@fake.invalid`)]);
@@ -96,8 +98,10 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
     const P = '/public/profiles/purp4821';
     // Con perfil pero sin nada público, desde fuera no existe (D11): el mismo 404 que un @ que nadie tiene.
+    const session = (path = P, as = null) => c.call('POST', path + '/session', { as, body: { visitor: 'A'.repeat(43) } });
     const hidden = await c.call('GET', P);
     assert.deepEqual([hidden.status, hidden.body, hidden.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store']);
+    for (const path of [P, '/public/profiles/nobody0000']) assert.equal((await session(path)).text, hidden.text);
     assert.equal((await c.call('GET', '/public/profiles/nobody0000')).text, hidden.text);
 
     // ----- público: un beat suelto por PATCH sharing y una carpeta pública con dos beats -----
@@ -123,9 +127,18 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     assert.deepEqual(seen.body, { profile: { handle: 'purp4821', line: 'Beats', colors: ['#112233'], image: null, xVerified: false, publicBeats: 3, publicFolders: 1 }, viewer: { isOwner: false } });
     assert.equal(seen.headers.get('cache-control'), 'no-store');
     assert.equal(ok(await c.call('GET', P, { as: O.userId })).body.viewer.isOwner, true);
+    ok(await session());
+    ok(await session(P, V.userId));
+    assert.equal((await session(P, O.userId)).text, hidden.text);
+    const door = (await pool.query('SELECT profile_door_id FROM catalog_public_profiles WHERE user_id = $1', [O.userId])).rows[0];
+    assert.deepEqual(c.leases.map(x => x.doorId), [door.profile_door_id, door.profile_door_id]);
     assert.equal(ok(await c.call('GET', '/public/profiles/@PURP4821')).body.profile.handle, 'purp4821', 'the @ as a person types it');
     const loose = ok(await c.call('GET', `${P}/beats`));
     assert.deepEqual([loose.body.items.map((b) => b.beatId), loose.body.nextCursor], [[b0], null], 'only the loose public beat; the folder shows its own');
+    await pool.query('UPDATE catalog_beat_sharing SET downloadable = true WHERE owner_user_id = $1 AND beat_id = $2', [O.userId, b0]);
+    assert.equal(ok(await c.call('GET', P + '/beats/' + b0)).body.beat.downloadable, true);
+    await pool.query('UPDATE catalog_beat_sharing SET downloadable = false WHERE owner_user_id = $1 AND beat_id = $2', [O.userId, b0]);
+    assert.equal(ok(await c.call('GET', P + '/beats')).body.items[0].downloadable, false);
     assert.deepEqual(loose.body.items[0].owner, { handle: 'purp4821' });
     const folders = ok(await c.call('GET', `${P}/folders`));
     assert.deepEqual(folders.body.items.map((f) => [f.folderId, f.name, f.beatCount]), [[folderId, 'Night', 2]]);
@@ -178,6 +191,7 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
 
     // ----- la carpeta deja de ser pública: sus beats salen del perfil; al borrarla quedan privados -----
     ok(await c.call('PATCH', `/folders/${folderId}`, { ...owner, headers: { 'if-match': opened.headers.get('etag') }, body: { visibility: 'PRIVATE' } }));
+    assert.equal((await session()).text, hidden.text, 'withdrawn beat and private folder cannot open a session');
     assert.equal((await c.call('GET', P)).text, hidden.text, 'nothing public is left: the profile is gone from outside');
     ok(await c.call('POST', `/folders/${folderId}/items/remove`, { ...owner, body: { beatIds: [b2] } }));
     ok(await c.call('POST', `/folders/${folderId}/items`, { ...owner, body: { beatIds: [b3] } }));

@@ -1,6 +1,6 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 17,
+  "version": 18,
   "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4",
   "date": "2026-11-09",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
@@ -1394,7 +1394,7 @@
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
       ],
-      "notes": "PublicBeat = {beatId, name, bpm, key, tags, color, color2, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
+      "notes": "PublicBeat = {beatId, name, bpm, key, tags, color, color2, downloadable, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
     },
     {
       "status": "delivered",
@@ -1460,6 +1460,54 @@
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
       ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (BEATGALER_DOORS_ENABLED)",
+      "method": "POST",
+      "path": "/public/profiles/:handle/session",
+      "session": "optional",
+      "body": "{visitor, sessionId?, tempAuthMetadata?, rebind?}",
+      "response": "200 VISITOR session",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED",
+        "503 UNAVAILABLE"
+      ],
+      "notes": "PROFILE activa, 30/min por origen"
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (BEATGALER_DOORS_ENABLED)",
+      "method": "POST",
+      "path": "/public/profiles/:handle/session/stop",
+      "session": "optional",
+      "body": "{visitor, sessionId}",
+      "response": "200 {released}",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED",
+        "503 UNAVAILABLE"
+      ],
+      "notes": "Cierre por secreto incluso tras retirada"
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (BEATGALER_DOORS_ENABLED)",
+      "method": "POST",
+      "path": "/public/profiles/:handle/session/report",
+      "session": "optional",
+      "body": "{visitor, sessionId, code: FLOOD_WAIT, retryAfterMs}",
+      "response": "200 {accepted}",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED",
+        "503 UNAVAILABLE"
+      ],
+      "notes": "6/h por visitante"
     },
     {
       "status": "delivered",

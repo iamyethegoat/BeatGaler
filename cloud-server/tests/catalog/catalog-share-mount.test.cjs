@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S5 — montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
-// y el contrato de los dos manifiestos (catalog/api-manifest.json v17 y catalog/share-api-manifest.json v1) contra las rutas montadas.
+// y el contrato de los dos manifiestos (catalog/api-manifest.json v18 y catalog/share-api-manifest.json v1) contra las rutas montadas.
 // Servidor en 127.0.0.1 (política loopback); sin DB ni Telegram. El montaje antes del resolutor de sesión lo prueba
 // tests/share-mount-composition.test.cjs sobre el Cloud compuesto.
 const test = require('node:test');
@@ -134,8 +134,8 @@ test('/context announces capabilities.sharing only with the owner store and the 
 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
-test('(2) contract: api-manifest v17 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 17, '/catalog/v1']);
+test('(2) contract: api-manifest v18 lists exactly the /catalog/v1 routes that are mounted', () => {
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 18, '/catalog/v1']);
   const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();
@@ -149,9 +149,9 @@ test('(2) contract: api-manifest v17 lists exactly the /catalog/v1 routes that a
   for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_EMPTY', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
 });
 
-test('(2) contract: the public side of api-manifest v17 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
+test('(2) contract: the public side of api-manifest v18 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
   const optional = catalogManifest.endpoints.filter((e) => e.session === 'optional').map((e) => `${e.method} ${e.path}`);
-  assert.equal(optional.length, 9);
+  assert.equal(optional.length, 12);
   assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');
   const L = PUBLIC_LIMITS;
   assert.deepEqual(catalogManifest.public.limits, { profilePerMin: L.profile.max, listPerMin: L.list.max, tagsPerMin: L.tags.max, accessPerMin: L.access.max,

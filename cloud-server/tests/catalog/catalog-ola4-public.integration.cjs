@@ -155,7 +155,7 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
 
   const p1 = await m.gallery.beats({ handle, limit: 2 });
   assert.deepEqual(p1.items.map((b) => b.beatId), ['a004', 'a003']);
-  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'key', 'name', 'owner', 'price', 'publishedOn', 'tags']);
+  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'downloadable', 'key', 'name', 'owner', 'price', 'publishedOn', 'tags']);
   assert.deepEqual(p1.items[0].owner, { handle }); assert.match(p1.items[0].publishedOn, /^\d{4}-\d{2}-\d{2}$/);
   await rawSharing(pool, A, ids[7], 'PUBLIC'); // nueva publicación entre páginas: sale arriba, no en las siguientes
   const rest = [];
