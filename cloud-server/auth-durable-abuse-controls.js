@@ -277,5 +277,6 @@ module.exports = {
   requestIp,
   targetIdentity,
   createDurableAuthAbuseControls,
+  createDurableRateLimitStore,
   withTargetConcurrency,
 };
