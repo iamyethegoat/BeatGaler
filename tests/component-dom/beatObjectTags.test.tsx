@@ -66,15 +66,26 @@ describe("Edit N beats", () => {
     return { onWebSave, onClose };
   };
 
-  it("edits tags and rating, not BPM or key; the object is named and visibility is drawn but switched off", () => {
+  it("edits tags and rating, not BPM or key; the object is named and visibility is absent without the server capability", () => {
     open();
     expect(host.querySelector("h2")?.textContent).toBe("Edit 2 beats");
     expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-labelledby")).toBe(host.querySelector("h2")?.id);
     expect(host.querySelector('input[inputmode="decimal"]')).toBeNull();
     expect(host.querySelectorAll('[data-star-filled="true"]')).toHaveLength(0); expect(host.querySelectorAll("[data-star-filled]")).toHaveLength(5); // rating: "Keep"
-    const visibility = host.querySelector('[role="group"][aria-label="Visibility"]')!;
-    expect(visibility.closest("[inert]")).not.toBeNull(); expect(visibility.closest("[data-note]")?.getAttribute("data-note")).toBe("Coming soon");
+    expect(host.querySelector('[role="group"][aria-label="Visibility"]')).toBeNull(); // W3: no capability, no row (not a "Coming soon" one)
     expect(button("Save").disabled).toBe(true); // nothing to apply yet
+  });
+
+  it("with the visibility capability, the bulk row offers Keep and sends the privacy with the save", async () => {
+    const onWebSave = vi.fn(async () => {}); const selected = [beat("a", []), beat("b", [])];
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    const group = host.querySelector('[role="group"][aria-label="Visibility"]')!;
+    expect(group.closest("[inert]")).toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    act(() => { (Array.from(group.querySelectorAll("button, [role=radio]")).find((n) => n.textContent === "Private") as HTMLElement).click(); });
+    expect(button("Save").disabled).toBe(false);
+    await act(async () => { button("Save").click(); });
+    expect(onWebSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulk", options: { privacy: "PRIVATE" } }));
   });
 
   it("saves the written tags with the chosen operation, including a tag that was typed but not confirmed", async () => {
