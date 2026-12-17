@@ -8,8 +8,8 @@
 //  - A request to someone who already asked me (or whose request I declined less than 90 days ago) makes us friends at once.
 //  - Declining is silent: the sender keeps seeing PENDING, and for 90 days a new request to the same person returns that same request
 //    without telling them (shadow cooldown). Unfriending is silent too.
-//  - Blocking, in one transaction: removes the friendship, cancels pending requests both ways (and their notices) and clears the blocked
-//    user from the blocker's Inbox. INBOX doors close by themselves (requires_friend); saved copies stay.
+//  - Blocking, in one transaction: removes the friendship, cancels pending requests both ways (and their notices) and clears each
+//    user from the other's Inbox. INBOX doors close by themselves (requires_friend); saved copies stay.
 //  - An invisible target (missing, provisional account or a block either way) is 404 USER_NOT_FOUND, whichever the case.
 //  - Sending a request needs a final account and, if it has an e-mail, a verified one (403 ACCOUNT_NOT_VERIFIED).
 
@@ -50,8 +50,11 @@ async function lockUsers(client, a, b) {
   for (const id of [...new Set(pair(a, b))]) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('social-user:' || $1, 0))`, [id]);
 }
 const friendCount = async (client, userId) => (await client.query(`SELECT count(*)::int AS n FROM social_friendships WHERE user_a = $1 OR user_b = $1`, [userId])).rows[0].n;
-const visible = async (client, viewerId, userId) => (await client.query(`SELECT 1 FROM users u WHERE u.id = $2 AND u.provisional_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM social_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = $2) OR (b.blocker_id = $2 AND b.blocked_id = $1))`, [viewerId, userId])).rowCount > 0;
+// The ids among `ids` that viewerId may see: existing, final accounts with no block either way.
+const visibleIds = async (client, viewerId, ids) => (await client.query(`SELECT u.id FROM users u WHERE u.id = ANY($2::text[]) AND u.provisional_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM social_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $1))`,
+[viewerId, ids])).rows.map((r) => r.id);
+const visible = async (client, viewerId, userId) => (await visibleIds(client, viewerId, [userId])).length > 0;
 
 async function assertCanSend(client, userId) {
   const u = (await client.query('SELECT provisional_id, email FROM users WHERE id = $1', [userId])).rows[0];
@@ -219,7 +222,9 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
       const canceled = (await client.query(`UPDATE social_friend_requests SET state = 'CANCELED', resolved_at = now() WHERE state = 'PENDING'
         AND least(from_user_id, to_user_id) = $1 AND greatest(from_user_id, to_user_id) = $2 RETURNING request_id`, [a, b])).rows.map((r) => r.request_id);
       await inbox.retract(client, { kind: 'FRIEND_REQUEST', refId: canceled });
+      // Both ways: a notice the other one may no longer see would stay unread behind the list for good.
       await inbox.forgetActor(client, { userId, actorUserId: otherId });
+      await inbox.forgetActor(client, { userId: otherId, actorUserId: userId });
       return { changed };
     });
   }
@@ -330,6 +335,14 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     });
   }
 
+  // The public cards of the users among `ids` that userId may see (the actors of an Inbox page). → Map(id → UserCard)
+  async function visibleCards(userId, ids) {
+    requireUser(userId);
+    const wanted = [...new Set(ids)].filter((id) => isId(id) && id !== userId);
+    if (!wanted.length) return new Map();
+    return tx(async (client) => cards(client, await visibleIds(client, userId, wanted)));
+  }
+
   // People: my friends, or everyone discoverable [interfaz Ola 4] (without that directory, Everyone shows nobody). q: at least 2
   // characters. 60 calls a minute. → { items: [{ user, relationship, status, counts: { friends } }], next }
   async function people({ userId, filter = 'everyone', q = null, after = null, limit = 60 } = {}) {
@@ -362,7 +375,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
 
   return Object.freeze({
     requestFriend, acceptRequest, declineRequest, cancelRequest, unfriend, block, unblock, setStatus,
-    relationship, listFriends, listRequests, listBlocks, people,
+    relationship, listFriends, listRequests, listBlocks, people, visibleCards,
   });
 }
 
