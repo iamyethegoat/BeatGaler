@@ -14,8 +14,8 @@ const crypto = require('crypto');
 const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { SHARE_LIMITS, createShareLimits } = require('./share-limits');
+const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
 
-const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/; // = door-tokens.TOKEN_RE (128 bits)
 const VISITOR_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
 const PUBLIC_SLOTS = new Set(['MASTER', 'ARTWORK']);
@@ -105,7 +105,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   // El token → su puerta (PACK o LINK) y su dueño, en cualquier estado; la vida de la puerta la mira la lectura del dueño.
   async function resolve(token) {
     if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw hidden();
-    const r = await doorStore.resolveToken(pool, sha256Hex(token));
+    const r = await doorStore.resolveToken(pool, tokenHashOf(token));
     if (!r || !SHARE_KINDS.has(r.kind)) throw hidden();
     return r;
   }
@@ -234,4 +234,4 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   return Object.freeze({ open, session, stop, report, access, played });
 }
 
-module.exports = { TOKEN_RE, VISITOR_RE, ITEMS_MAX, SHARE_LIMITS, createSharePublic };
+module.exports = { VISITOR_RE, ITEMS_MAX, SHARE_LIMITS, createSharePublic };
