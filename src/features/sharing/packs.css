@@ -21,6 +21,9 @@
 .bgs-pack > aside > .bg-pile { cursor: default; width: 340px; }
 .bgs-pack > aside > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 28px 0 4px; }
 .bgs-pack > aside > p { color: var(--bg-text-3); margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.bgs-pack > aside > .bgs-pack-activity { font-size: 13px; margin-top: -2px; }
+/* The beats sit on the page itself: no well behind them (owner, 2026-12-16). */
+.bgs-pack > .bg-list { background: none; border-radius: 0; padding: 0; }
 .bgs-pack-acts { display: flex; gap: 8px; margin-top: 20px; }
 /* The title is text until it is clicked; then the same text, editable. */
 .bgs-pack-title { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; text-align: center; cursor: text; }

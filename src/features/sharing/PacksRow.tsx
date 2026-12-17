@@ -17,9 +17,13 @@ const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 /** «Link on · 7 days left», «Link on · never expires» or «Link off». */
 export const packRowNote = ({ state, expiresAt }: Pick<PackSummary, "state" | "expiresAt">, now = Date.now()) =>
   state === "OFF" ? "Link off" : `Link on · ${expiresAt ? `${days(daysLeft(expiresAt, now))} left` : "never expires"}`;
-/** The pack page's line: «Link on · expires in 7 days · 12 plays». */
-export const packStatusLine = ({ state, expiresAt, plays }: Pick<PackSummary, "expiresAt" | "plays"> & { state: string }, now = Date.now()) =>
-  `${state === "ON" ? "Link on" : "Link off"} · ${expiresAt ? `expires in ${days(daysLeft(expiresAt, now))}` : "never expires"} · ${plays} play${plays === 1 ? "" : "s"}`;
+/** The pack page's link line: «Link on · expires in 7 days». */
+export const packStatusLine = ({ state, expiresAt }: Pick<PackSummary, "expiresAt"> & { state: string }, now = Date.now()) =>
+  `${state === "ON" ? "Link on" : "Link off"} · ${expiresAt ? `expires in ${days(daysLeft(expiresAt, now))}` : "never expires"}`;
+/** The pack page's activity line, «12 plays · 3 downloads · 1 save», with only the counters the server sends. */
+const count = (n: number | undefined, name: string) => (n === undefined ? [] : [`${n} ${name}${n === 1 ? "" : "s"}`]);
+export const packActivityLine = ({ plays, downloads, saves }: Pick<PackSummary, "plays" | "downloads" | "saves">) =>
+  [...count(plays, "play"), ...count(downloads, "download"), ...count(saves, "save")].join(" · ");
 
 /** A pack's pile: its first beat on top, as in Studio. Beats without a cover yet are left out. */
 export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => string | null) =>

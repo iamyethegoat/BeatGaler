@@ -9,7 +9,7 @@ import { CatalogApiError } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
 import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
-import { packStatusLine, pileOf } from "./PacksRow";
+import { packActivityLine, packStatusLine, pileOf } from "./PacksRow";
 import { shareUrl, type Pack, type SharesApi } from "./sharesApi";
 import "./packs.css";
 
@@ -105,6 +105,7 @@ export function PackPage({ view, coverOf, playingId, onPlay, onCopy, onAddBeats 
       <aside>
         <div className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</div>
         <PackTitle key={pack.title} title={pack.title} onRename={(title) => { void view.rename(title); }} />
+        <p className="bgs-pack-activity">{packActivityLine(pack)}</p>
         <p>{pack.beatCount} beat{pack.beatCount === 1 ? "" : "s"}</p>
         <p><Dot tone={on ? "shared" : "private"} />{packStatusLine(pack)}</p>
         <div className="bgs-pack-acts">

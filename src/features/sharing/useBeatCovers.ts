@@ -16,7 +16,7 @@ export function useBeatCovers(ids: readonly string[], ports: {
   const key = ids.join("\n");
   useEffect(() => {
     const { asked, queue } = work.current;
-    for (const id of ids) if (!asked.has(id)) { asked.add(id); queue.push(id); }
+    for (const id of key ? key.split("\n") : []) if (!asked.has(id)) { asked.add(id); queue.push(id); }
     const remember = (id: string, value: Known) => setKnown((previous) => new Map(previous).set(id, value));
     const read = async (id: string) => {
       try {
@@ -35,7 +35,7 @@ export function useBeatCovers(ids: readonly string[], ports: {
       }
     };
     pump();
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps -- the list is its key
+  }, [key]);
   return {
     dtoOf: (beatId: string) => known.get(beatId)?.dto ?? null,
     coverOf: (beatId: string) => known.get(beatId)?.cover ?? null,

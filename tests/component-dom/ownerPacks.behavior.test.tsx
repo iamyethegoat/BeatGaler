@@ -20,14 +20,14 @@ const BASE = "https://cloud.invalid/api";
 const DAY = 86_400_000;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const id = (n: number) => `door-00000000-0000-4000-8000-00000000000${n}`;
-type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; beats: string[]; version: number; deleted?: boolean };
+type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; counts?: { downloads: number; saves: number }; beats: string[]; version: number; deleted?: boolean };
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 
 /** The owner's pack routes (§3.2) in front of the catalog fake. */
 function packsServer(inner: typeof fetch, packs: FakePack[]) {
   const calls: Call[] = [];
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
-  const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, beatCount: pack.beats.length,
+  const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
     coverBeatIds: pack.beats.slice(0, 3), path: `/p/TOKEN-${pack.packId.slice(-1)}`, version: String(pack.version) });
   const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, allowDownloads: true, createdAt: "2026-12-16T00:00:00Z",
     beats: pack.beats.map((beatId, position) => { const beat = beats.get(beatId)!; return { beatId, position, name: beat.name, bpm: beat.bpm, key: beat.key, color: null, color2: null, hasArtwork: false }; }) });
@@ -73,7 +73,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
 }
 
 const packsOf = (): FakePack[] => [
-  { packId: id(1), title: "Dark pack", state: "ON", expiresAt: new Date(Date.now() + 6.5 * DAY).toISOString(), plays: 12, beats: ["g0", "g2", "g4"], version: 3 },
+  { packId: id(1), title: "Dark pack", state: "ON", expiresAt: new Date(Date.now() + 6.5 * DAY).toISOString(), plays: 12, counts: { downloads: 3, saves: 1 }, beats: ["g0", "g2", "g4"], version: 3 },
   { packId: id(2), title: "For nine", state: "OFF", expiresAt: null, plays: 0, beats: ["g1"], version: 1 },
   { packId: id(3), title: "Rage ideas", state: "ON", expiresAt: null, plays: 1, beats: ["g3", "g5"], version: 1 },
   // Expired since the last read of the shares (D5): it is gone from the row.
@@ -149,7 +149,8 @@ describe("the owner's page of a pack", () => {
     expect(new URLSearchParams(window.location.search).get("pack")).toBe(id(1));
     const page = g.page()!;
     expect(page.querySelector("h1")!.textContent).toBe("Dark pack");
-    expect(page.textContent).toContain("Link on · expires in 7 days · 12 plays");
+    expect(page.textContent).toContain("Link on · expires in 7 days");
+    expect(page.querySelector(".bgs-pack-activity")!.textContent).toBe("12 plays · 3 downloads · 1 save");
     expect(page.querySelector('aside .bg-dot[data-tone="shared"]')).not.toBeNull();
     expect(g.rows()).toEqual(["Beat 0", "Beat 2", "Beat 4"]);
     expect(g.host.querySelector(".bg-catalog-track")).toBeNull(); // the page takes the Gallery's place
@@ -202,13 +203,14 @@ describe("the owner's page of a pack", () => {
     press(menuItem("Turn off link"));
     await flush();
     expect(g.server.of(`/packs/${id(3)}`, "PATCH").map((call) => [call.body, call.headers["If-Match"]])).toEqual([[{ linkOn: false }, '"1"']]);
-    expect(g.page()!.textContent).toContain("Link off · never expires · 1 play");
+    expect(g.page()!.textContent).toContain("Link off · never expires");
+    expect(g.page()!.querySelector(".bgs-pack-activity")!.textContent).toBe("1 play"); // no downloads or saves counted yet
     expect(g.page()!.querySelector('aside .bg-dot[data-tone="shared"]')).toBeNull();
     press(g.page()!.querySelector('button[aria-label="More options"]'));
     press(menuItem("Turn on link"));
     await flush();
     expect(g.server.of(`/packs/${id(3)}`, "PATCH").map((call) => [call.body, call.headers["If-Match"]])[1]).toEqual([{ linkOn: true }, '"2"']);
-    expect(g.page()!.textContent).toContain("Link on · never expires · 1 play");
+    expect(g.page()!.textContent).toContain("Link on · never expires");
 
     confirm.mockResolvedValueOnce(false);
     press(g.page()!.querySelector('button[aria-label="More options"]'));
