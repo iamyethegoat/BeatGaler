@@ -39,7 +39,7 @@ function server({ busy = false, badReceipt = false, lostPublish = false }: { bus
       if (body.plainSize > 1024 * 1024 || body.sizeBytes !== cipherSizeOf(body.plainSize)) return reply(400, { code: "INPUT_INVALID" });
       staged = body;
       return reply(201, { imageId, sessionId: body.sessionId, randomId: "-42", caption, chatId: "-1001", botId: "Bot20",
-        filename: "photo.bgimg", mime: "application/octet-stream", size: body.sizeBytes, plainSize: body.plainSize });
+        filename: "photo.image.bin", mime: "application/octet-stream", size: body.sizeBytes, plainSize: body.plainSize });
     }
     if (path === `/catalog/v1/profile-images/${imageId}/publish`) {
       const { messageId } = body.receipt;
