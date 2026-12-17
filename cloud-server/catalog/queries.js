@@ -318,12 +318,17 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const r = await client.query(`SELECT ${QUERY_BEAT_COLUMNS}, b.sort_order, b.telegram_topic_id::text AS telegram_topic_id, b.created_at, b.updated_at,
           (SELECT json_build_object('trashId', te.trash_id, 'trashedAt', te.trashed_at, 'purgeAfter', te.purge_after) FROM catalog_trash_entries te
-             WHERE te.user_id = b.user_id AND te.generation_id = b.generation_id AND te.beat_id = b.beat_id) AS trash
+             WHERE te.user_id = b.user_id AND te.generation_id = b.generation_id AND te.beat_id = b.beat_id) AS trash,
+          (SELECT json_build_object('sourceBeatId', c.source_beat_id, 'userId', u.id, 'handle', u.username) FROM catalog_beat_copies c LEFT JOIN users u ON u.id = c.source_owner_id
+             WHERE c.user_id = b.user_id AND c.generation_id = b.generation_id AND c.beat_id = b.beat_id AND c.state = 'ACTIVE') AS copy_source
         FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3 AND b.state IN ('ACTIVE', 'TRASH', 'PURGING')`, [uid, lib.active_generation_id, beatId]);
       const row = r.rows[0];
       if (!row) throw new CatalogQueryError('NOT_FOUND', 404, 'beat is not accessible', {});
       const dto = itemDto(row);
-      return { ...dto, manualRank: row.manual_rank, trash: row.trash || null, updatedAt: row.updated_at, etag: `W/"${row.id.length}-${row.version}"`,
+      // Ola 5: procedencia de una copia guardada; source null si la cuenta del autor ya no existe (la Web dice «Deleted account»).
+      const src = row.copy_source;
+      const copy = dto.copy && { ...dto.copy, sourceBeatId: src.sourceBeatId, source: src.userId === null ? null : { userId: src.userId, handle: src.handle } };
+      return { ...dto, copy, manualRank: row.manual_rank, trash: row.trash || null, updatedAt: row.updated_at, etag: `W/"${row.id.length}-${row.version}"`,
         authorityEra: lib.authority_era, epoch: lib.authority_epoch, revision: lib.revision, generationId: lib.active_generation_id };
     });
   }

@@ -31,12 +31,15 @@ const MP3_SQL = "(lower(coalesce(fv.mime, '')) IN ('audio/mpeg', 'audio/mp3') OR
 const inputInvalid = (reason) => new CatalogQueryError('INPUT_INVALID', 400, 'invalid MAIN pack request', { reason });
 
 // Prefijos vigentes: MASTER MP3 VERIFIED de beats ACTIVE con clave ACTIVE, tamaño en claro en todas sus partes y ubicación PRIMARY conocida de la
-// parte 0. `file_sha256` y `file_size` son los del contenido en claro.
+// parte 0. `file_sha256` y `file_size` son los del contenido en claro. Ola 5: la clave de una copia guardada es su retención ACTIVE (con el
+// plain_sha256 de la clave del autor), así que el MAIN del receptor incluye sus copias.
 const CANDIDATES_SQL = `SELECT cf.file_id, k.plain_sha256 AS file_sha256, s.plain_size::text AS file_size, p.plain_size::text AS part0_size
   FROM catalog_current_files cf
   JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
   JOIN catalog_beats b ON b.user_id = cf.user_id AND b.generation_id = cf.generation_id AND b.beat_id = cf.beat_id
-  JOIN catalog_file_keys k ON k.user_id = fv.user_id AND k.generation_id = fv.generation_id AND k.file_id = fv.file_id AND k.state = 'ACTIVE' AND k.plain_sha256 IS NOT NULL
+  JOIN LATERAL (SELECT o.plain_sha256 FROM catalog_file_keys o WHERE o.user_id = fv.user_id AND o.generation_id = fv.generation_id AND o.file_id = fv.file_id AND o.state = 'ACTIVE'
+    UNION ALL SELECT a.plain_sha256 FROM catalog_key_holds h JOIN catalog_file_keys a ON a.key_id = h.key_id
+    WHERE h.holder_user_id = fv.user_id AND h.holder_generation_id = fv.generation_id AND h.holder_file_id = fv.file_id AND h.state = 'ACTIVE' LIMIT 1) k ON k.plain_sha256 IS NOT NULL
   JOIN LATERAL (SELECT sum(x.plain_size) AS plain_size, count(*) FILTER (WHERE x.plain_size IS NULL) AS unknown FROM catalog_file_parts x
     WHERE x.user_id = fv.user_id AND x.generation_id = fv.generation_id AND x.file_id = fv.file_id) s ON s.unknown = 0
   JOIN catalog_file_parts p ON p.user_id = fv.user_id AND p.generation_id = fv.generation_id AND p.file_id = fv.file_id AND p.part_index = 0

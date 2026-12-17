@@ -101,6 +101,36 @@ test('retract removes the notices about an object and bumps each recipient once'
   assert.deepEqual((await inbox.list(b)).items.length, 1);
 });
 
+// Lock order (Inbox state row before its notices): forgetActor used to lock the notices first and the state row last, while notify takes
+// the state row first; on the same grouped notice the two crossed and PostgreSQL killed one with a deadlock (40P01).
+test('forgetActor and a grouped notify on the same notice wait for each other instead of deadlocking', async () => {
+  const me = await user(); const a = await user(); const b = await user();
+  const groupKey = 'door-q:2026-12-16';
+  await notify({ userId: me, kind: 'PACK_ACTIVITY', actorUserId: a, groupKey, subject: { opens: 1 } });
+  let resume; const gate = new Promise((r) => { resume = r; });
+  let paused; const reached = new Promise((r) => { paused = r; });
+  // T1: forgetActor stops right after its first statement, holding whatever that statement locked.
+  const t1 = inTx(async (client) => {
+    let first = true;
+    const held = { query: async (...args) => { const res = await client.query(...args); if (first) { first = false; paused(); await gate; } return res; } };
+    return inbox.forgetActor(held, { userId: me, actorUserId: a });
+  });
+  await reached;
+  // T2: a grouped notify on the same notice; it must queue behind T1 (one lock wait), not take half of what T1 needs.
+  const t2 = notify({ userId: me, kind: 'PACK_ACTIVITY', actorUserId: b, groupKey, subject: { opens: 1 } });
+  for (let i = 0; i < 200; i++) {
+    const waiting = (await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n;
+    if (waiting === 1) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  resume();
+  const [forgot, grouped] = await Promise.all([t1, t2]);
+  assert.equal(forgot, 1);
+  assert.equal(grouped.created, false);
+  const { items } = await inbox.list(me);
+  assert.deepEqual([items.length, items[0].subject.actorIds, items[0].count], [1, [b], 2]);
+});
+
 test('a notice rolls back with the transaction that caused it', async () => {
   const me = await user(); const a = await user();
   await assert.rejects(inTx(async (c) => { await inbox.notify(c, { userId: me, kind: 'FRIEND_ACCEPTED', actorUserId: a }); throw new Error('cause failed'); }));

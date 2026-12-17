@@ -50,6 +50,26 @@ test('la AAD ata la clave a key_id y dueño: otro key_id, otro dueño o bytes al
   unavailable({ keyId: KEY_ID, ownerId: OWNER, wrappedKey: `${w.wrappedKey}.x`, kekVersion: 1 });
 });
 
+test('Ola 5 · retenciones: la clave del autor envuelta para el receptor solo se abre para él y por su motivo; la del dueño sigue siendo suya', () => {
+  const keys = testFileKeys();
+  const own = { keyId: KEY_ID, holder: null, ...keys.wrapFileKey({ keyId: KEY_ID, ownerId: OWNER, raw: rawKey() }) };
+  assert.deepEqual(keys.unwrapKeyRow(own, { userId: OWNER }), rawKey());
+  const held = keys.rewrapForHolder({ key: own, ownerId: OWNER, holderUserId: 'u-copy', reason: 'SAVED' });
+  assert.equal(held.wrappedKey.includes(RAW_B64), false);
+  assert.notEqual(held.wrappedKey, own.wrappedKey);
+  const hold = { keyId: KEY_ID, holder: { userId: 'u-copy', reason: 'SAVED' }, ...held };
+  assert.deepEqual(keys.unwrapKeyRow(hold, { userId: 'u-copy' }), rawKey());
+  const unavailable = (fn) => assert.throws(fn, (e) => e.code === 'FILE_KEY_UNAVAILABLE' && Object.keys(e.detail).length === 0 && !leaks(e, RAW_B64));
+  unavailable(() => keys.unwrapKeyRow(hold, { userId: OWNER })); // el autor no abre la retención de otro
+  unavailable(() => keys.unwrapKeyRow(hold, { userId: 'u-third' }));
+  unavailable(() => keys.unwrapKeyRow({ ...hold, holder: { userId: 'u-copy', reason: 'PURCHASED' } }, { userId: 'u-copy' })); // el motivo va en la AAD
+  unavailable(() => keys.unwrapKeyRow({ ...hold, holder: null }, { userId: 'u-copy' })); // no se hace pasar por clave propia
+  unavailable(() => keys.unwrapKeyRow(own, { userId: 'u-copy' }));
+  unavailable(() => keys.rewrapForHolder({ key: own, ownerId: 'u-copy', holderUserId: 'u-third', reason: 'SAVED' }));
+  assert.throws(() => keys.rewrapForHolder({ key: own, ownerId: OWNER, holderUserId: OWNER, reason: 'SAVED' }), TypeError);
+  assert.throws(() => keys.rewrapForHolder({ key: own, ownerId: OWNER, holderUserId: 'u-copy', reason: 'GIFT' }), TypeError);
+});
+
 test('restore en otro servidor (anillo sin esa versión de KEK) → la clave no está disponible; con la versión antigua conservada, sí', () => {
   const w = testFileKeys().wrapFileKey({ keyId: KEY_ID, ownerId: OWNER, raw: rawKey() });
   const otherServer = testFileKeys(testKeyring({ 2: crypto.createHash('sha256').update('other-kek').digest() }, 2));
@@ -103,7 +123,7 @@ function fakeCreate({ replayHash = null } = {}) {
   const client = { async query(sql, params = []) {
     trace.push([sql, params]);
     if (/idempotency_key = \$2/.test(sql)) return { rows: replayHash ? [{ operation_id: 'top-1', request_hash: replayHash }] : [] };
-    if (/active_count::int AS a/.test(sql)) return { rows: [{ a: 0, t: 0, p: 0, n: 0 }] };
+    if (/active_count::int AS a/.test(sql)) return { rows: [{ a: 0, t: 0, p: 0, n: 0, copies: 0 }] };
     if (/FROM catalog_transfer_operations o WHERE/.test(sql)) return { rows: [{ operation_id: 'top-1', kind: 'IMPORT', status: 'PREPARED', intent_json: '{}' }] };
     return { rows: [] };
   }, release() {} };

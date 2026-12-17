@@ -67,6 +67,17 @@ function randomInt64String(bytes = crypto.randomBytes) {
 // (32 bits), que podían chocar con otra operación de la misma biblioteca y su generación (clave primaria de catalog_file_versions).
 const fileIdPrefix = (operationId) => `f-${operationId.slice(4)}-`;
 const fileIdOf = (operationId, slotKey) => `${fileIdPrefix(operationId)}${slotKey.replace(':', '_')}`;
+// Alta prepend (C6): rango menor que el mínimo de los beats ACTIVE, sin renumerar. También la usa la copia guardada (saved-copies).
+async function prependRank(client, uid, gen) {
+  const rank = (await client.query("SELECT coalesce(min(manual_rank), 1000)::text AS r FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE'", [uid, gen])).rows[0].r;
+  return (BigInt(rank) - 1000n).toString();
+}
+// Ruta heredada de la versión de archivo de un slot: MASTER → $.master, FILES:3 → $.files[3].
+const legacyPathOf = (slotKey) => `$.${slotKey.toLowerCase().replace('files:', 'files[')}${slotKey.startsWith('FILES:') ? ']' : ''}`;
+// Plazas de la cuota C1.10. Ola 5 (P2, propietario 16-dic): una copia guardada ACTIVE no ocupa plaza; tiene su propio límite (saved-copies).
+const USAGE_SQL = `SELECT l.active_count::int AS a, l.trash_count::int AS t, l.purging_count::int AS p, l.pending_count::int AS n,
+    (SELECT count(*)::int FROM catalog_beat_copies c WHERE c.user_id = l.user_id AND c.generation_id = l.active_generation_id AND c.state = 'ACTIVE') AS copies
+  FROM catalog_libraries l WHERE l.user_id = $1`;
 const int64 = (s) => typeof s === 'string' && /^-?[0-9]{1,19}$/.test(s) && BigInt(s) >= -(2n ** 63n) && BigInt(s) <= 2n ** 63n - 1n;
 
 // ---------- validación de la intención (C5/C7) ----------
@@ -194,8 +205,8 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
   async function assertQuota(client, uid, intent) {
     const access = await resolveAccess(uid);
     const max = access && access.maxBeats !== undefined ? access.maxBeats : null;
-    const c = (await client.query('SELECT active_count::int AS a, trash_count::int AS t, purging_count::int AS p, pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
-    const used = c.a + c.t + c.p + c.n;
+    const c = (await client.query(USAGE_SQL, [uid])).rows[0];
+    const used = c.a + c.t + c.p + c.n - c.copies;
     if (max !== null && used >= max + quotaExtra(intent)) throw new CatalogQueryError('QUOTA_EXCEEDED', 409, 'library quota is exhausted', { used, max, counts: { active: c.a, trash: c.t, purging: c.p, pending: c.n } });
     return { used, max };
   }
@@ -235,6 +246,10 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         if (tomb.rows.length || b.state === 'PURGING') throw new CatalogQueryError('PURGE_PENDING', 409, 'beat is being purged or has a tombstone', { state: b.state });
         if (b.state !== 'ACTIVE') throw new CatalogQueryError('BEAT_NOT_ACTIVE', 409, 'only ACTIVE beats can be replaced', { state: b.state });
         if (b.version !== v.expectedVersion) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version does not match', { current_version: b.version, expected_version: v.expectedVersion });
+        // Ola 5: una copia guardada conserva los archivos del autor (el trigger de 0083 es el respaldo).
+        if ((await client.query("SELECT 1 FROM catalog_beat_copies WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND state = 'ACTIVE'", [uid, gen, beatId])).rows.length) {
+          throw new CatalogQueryError('COPY_READ_ONLY', 409, 'a saved copy keeps its files', {});
+        }
         if (v.metadata && typeof v.metadata.name === 'string') await assertNameFree(client, uid, gen, v.metadata.name, beatId);
       }
       const { chatId } = await writeDrawerFor(client);
@@ -263,7 +278,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
           if (p.partIndex !== 0) continue;
           const fileId = fileIdOf(operationId, p.slotKey);
           await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, status)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,'STAGED') ON CONFLICT DO NOTHING`, [uid, gen, fileId, beatId, p.role, `$.${p.slotKey.toLowerCase().replace('files:', 'files[')}${p.slotKey.startsWith('FILES:') ? ']' : ''}`, p.filename, p.mime, v.parts.filter((x) => x.slotKey === p.slotKey).reduce((n, x) => n + x.size, 0), p.sha256]);
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,'STAGED') ON CONFLICT DO NOTHING`, [uid, gen, fileId, beatId, p.role, legacyPathOf(p.slotKey), p.filename, p.mime, v.parts.filter((x) => x.slotKey === p.slotKey).reduce((n, x) => n + x.size, 0), p.sha256]);
         }
       }
       return opDto(client, uid, operationId, { replay: false, created: true });
@@ -420,9 +435,10 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         const res = (await client.query('SELECT state FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 FOR UPDATE', [uid, operationId])).rows[0];
         if (!res || res.state !== 'HELD') throw new CatalogQueryError('RESERVATION_INVALID', 409, 'reservation is not held', { state: res ? res.state : null });
         const access = await resolveAccess(uid);
-        const c = (await client.query('SELECT active_count::int AS a, trash_count::int AS t, purging_count::int AS p, pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
-        if (access && access.maxBeats !== null && access.maxBeats !== undefined && c.a + c.t + c.p + (c.n - 1) >= access.maxBeats + quotaExtra(intent)) {
-          throw new CatalogQueryError('QUOTA_EXCEEDED', 409, 'library quota no longer admits this import', { used: c.a + c.t + c.p + c.n - 1, max: access.maxBeats });
+        const c = (await client.query(USAGE_SQL, [uid])).rows[0];
+        const used = c.a + c.t + c.p + (c.n - 1) - c.copies;
+        if (access && access.maxBeats !== null && access.maxBeats !== undefined && used >= access.maxBeats + quotaExtra(intent)) {
+          throw new CatalogQueryError('QUOTA_EXCEEDED', 409, 'library quota no longer admits this import', { used, max: access.maxBeats });
         }
       }
       let beatVersion; let facetsBefore = []; let tagsChanged = false;
@@ -430,9 +446,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         await assertNameFree(client, uid, gen, intent.metadata.name); // carrera entre importaciones simultáneas: la segunda en confirmar recibe NAME_TAKEN
         const doc = nativeBeatDocument(o.beat_id, intent.metadata);
         const rows = beatRowsFromDoc(doc);
-        const rank = (await client.query("SELECT coalesce(min(manual_rank), 1000)::text AS r FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE'", [uid, gen])).rows[0].r;
-        const newRank = (BigInt(rank) - 1000n).toString(); // alta prepend (C6): rango menor que el mínimo, sin renumerar
-        await insertBeatDoc(client, [uid, gen, o.beat_id], rows, { manualRank: newRank, hasArtwork: parts.some((x) => x.slot_key === 'ARTWORK') });
+        await insertBeatDoc(client, [uid, gen, o.beat_id], rows, { manualRank: await prependRank(client, uid, gen), hasArtwork: parts.some((x) => x.slot_key === 'ARTWORK') });
         beatVersion = '1';
       } else {
         const b = (await client.query('SELECT state, version::text AS version FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 FOR UPDATE', [uid, gen, o.beat_id])).rows[0];
@@ -461,7 +475,7 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
         await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, verified_sha256, status)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,$11,'VERIFIED')
           ON CONFLICT (user_id, generation_id, file_id) DO UPDATE SET status = 'VERIFIED', size_bytes = EXCLUDED.size_bytes, verified_sha256 = EXCLUDED.verified_sha256`,
-        [uid, gen, fileId, o.beat_id, first.role, `$.${slotKey.toLowerCase().replace('files:', 'files[')}${slotKey.startsWith('FILES:') ? ']' : ''}`, first.filename, first.mime, total, first.declared_sha256, slotParts.length === 1 ? first.verified_sha256 : null]);
+        [uid, gen, fileId, o.beat_id, first.role, legacyPathOf(slotKey), first.filename, first.mime, total, first.declared_sha256, slotParts.length === 1 ? first.verified_sha256 : null]);
         for (const p of slotParts) {
           const objectId = `tg:${p.chat_id}:${p.provider_message_id}`;
           // sender numérico del proveedor (recibo) — la identidad del bot de transporte no es un id de Telegram.
@@ -684,4 +698,4 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
 
 function buildCatalogOperations(options = null) { return options && options.pool && options.authority && options.resolveAccess ? createCatalogOperations(options) : null; }
 
-module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, UNBOUND, PART_MAY_HAVE_SENT_SQL, randomInt64String, int64, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };
+module.exports = { RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX, UNBOUND, PART_MAY_HAVE_SENT_SQL, randomInt64String, int64, legacyPathOf, prependRank, validateIntent, validateParts, nativeBeatDocument, createCatalogOperations, buildCatalogOperations };
