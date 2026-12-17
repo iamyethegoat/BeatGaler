@@ -35,6 +35,8 @@ export interface ShareSession {
   audio: HTMLAudioElement;
   /** A play counted after 1 s of audio (the server keeps one per visitor, beat and 30 min). */
   played(beatId: string): void;
+  /** A downloaded MP3 (alone or in «Download all»): counted by the server, never in the way of the download. */
+  downloaded(beatId: string): void;
   /** The transport is waiting because the server is busy: how long until it tries again. */
   onBusy(listener: (retryAfterMs: number) => void): () => void;
 }
@@ -248,14 +250,18 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     if (downloading.current.has(beat.beatId)) return;
     downloading.current.add(beat.beatId);
     setToast({ text: `Downloading ${beat.name}.mp3`, download: true });
-    void beatMp3(beat, ports).then((got) => { if (got) saveBlobWithBrowser(got.blob, got.filename); }, () => setToast({ text: `Couldn't download ${beat.name}.` }))
+    void beatMp3(beat, ports).then((got) => {
+      if (!got) return;
+      saveBlobWithBrowser(got.blob, got.filename);
+      session.downloaded(beat.beatId);
+    }, () => setToast({ text: `Couldn't download ${beat.name}.` }))
       .finally(() => downloading.current.delete(beat.beatId));
   };
   const downloadAll = () => {
     if (zipping !== null) return;
     setZipping(0);
     void packZip(page.title, beats, ports, { limitBytes: isPhone() ? ZIP_LIMIT_BYTES.phone : ZIP_LIMIT_BYTES.computer, onProgress: setZipping }).then((result) => {
-      if (result.status === "done") saveBlobWithBrowser(result.blob, result.filename);
+      if (result.status === "done") { saveBlobWithBrowser(result.blob, result.filename); for (const beatId of result.beatIds) session.downloaded(beatId); }
       else if (result.status === "too-large") setToast({ text: "This pack is too big to download at once. Download each beat." });
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
   };

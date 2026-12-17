@@ -77,12 +77,13 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   delete require.cache[assemblyPath];
   t.after(() => { delete require.cache[assemblyPath]; });
   const assembly = require(assemblyPath);
+  const ownerNameOf = async () => 'purp';
   const runServer = (env = {}, { pool: serverPool = pool } = {}) => assembly.assembleServerCatalog({
-    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
+    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring, ownerNameOf,
   });
   return {
     assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
-    prepareControlPlaneCutover, runServer,
+    prepareControlPlaneCutover, runServer, ownerNameOf,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
   };
@@ -100,7 +101,8 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('operations').fileKeys, f.fileKeys);
   assert.equal(f.input('media').fileKeys, f.fileKeys);
   const { resolveAccess, log: doorsLog, ...doorsInput } = f.input('doors');
-  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null });
+  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null,
+    ownerNameOf: f.ownerNameOf }, 'the public name of the owner (identity-authority.publicName) reaches the doors as server.js hands it');
   assert.deepEqual([typeof resolveAccess, typeof doorsLog], ['function', 'function']);
   assert.deepEqual([services.drawers, services.doors, services.stopMembershipMonitor], [null, null, null], 'sin Direct no hay cajones ni monitor');
   assert.equal(services.authority, f.authority);

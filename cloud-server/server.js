@@ -135,7 +135,7 @@ async function start(boot) {
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
   const { stopMembershipMonitor, ...catalogServices } = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring,
+    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
   stopCatalogMonitor = stopMembershipMonitor;
