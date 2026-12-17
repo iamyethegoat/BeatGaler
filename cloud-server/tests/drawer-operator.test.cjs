@@ -5,7 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const op = require('../drawer-operator');
-const { createDrawersCli } = require('../operator/drawers-cli');
+const { createDrawersCli, redact } = require('../operator/drawers-cli');
+const { databaseUrlArg } = require('../operator/database-url-arg');
 
 const ACTION = ['changeInfo', 'postMessages', 'editMessages', 'deleteMessages', 'banUsers', 'inviteUsers', 'pinMessages', 'addAdmins',
   'anonymous', 'manageCall', 'manageTopics', 'postStories', 'editStories', 'deleteStories'];
@@ -20,6 +21,18 @@ test('permisos por papel: TRANSPORT solo publica; VISITOR ninguno (sigue siendo 
   assert.deepEqual(granted(visitor), []);
   assert.equal(visitor.other, true, 'sin `other` Telegram le quitaría el cargo de admin');
   for (const role of ['FORWARDER', 'MASTER', '', undefined]) assert.throws(() => op.drawerAdminRights(role), (e) => e.code === 'DRAWER_ROLE_INVALID');
+});
+
+test('rightsMatch: acepta lo que Telegram devuelve de verdad a un TRANSPORT (banUsers y other impuestos) y detecta la deriva', () => {
+  // Telegram real (M1, 2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
+  const real = { postMessages: true, banUsers: true, other: true };
+  assert.equal(op.rightsMatch(real, 'TRANSPORT'), true);
+  assert.equal(op.rightsMatch({ postMessages: true }, 'TRANSPORT'), true);
+  assert.equal(op.rightsMatch({ ...real, deleteMessages: true }, 'TRANSPORT'), false, 'borrar mensajes sí es deriva');
+  assert.equal(op.rightsMatch({ ...real, editMessages: true }, 'TRANSPORT'), false, 'editar mensajes sí es deriva');
+  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'TRANSPORT'), false, 'sin publicar no es TRANSPORT');
+  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'VISITOR'), true);
+  assert.equal(op.rightsMatch({ postMessages: true, banUsers: true, other: true }, 'VISITOR'), false);
 });
 
 test('promoteInDrawer: un EditAdmin al canal y al bot con los derechos del papel', async () => {
@@ -98,7 +111,8 @@ function cliHarness({ confirmed = false } = {}) {
   const calls = []; const masters = []; const confirms = [];
   const createOperator = ({ master }) => {
     const rec = (name) => async (args) => { calls.push({ name, args, master: Boolean(master) }); return { name, dryRun: args.dryRun }; };
-    return { createDrawer: rec('createDrawer'), addBots: rec('addBots'), openDrawer: rec('openDrawer'), sealDrawer: rec('sealDrawer'), monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog') };
+    return { createDrawer: rec('createDrawer'), addBots: rec('addBots'), addBotsToFamily: rec('addBotsToFamily'), openDrawer: rec('openDrawer'), sealDrawer: rec('sealDrawer'),
+      monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog'), syncBots: rec('syncBots'), retireBot: rec('retireBot') };
   };
   const pool = { query: async () => ({ rows: [] }) };
   const openMaster = async ({ pool: lockPool, masterId }) => { assert.equal(lockPool, pool, 'el cerrojo MASTER usa el pool de la CLI'); const s = { masterId, closed: false }; masters.push(s); return { port: { client: {} }, close: async () => { s.closed = true; } }; };
@@ -155,4 +169,62 @@ test('CLI: errores de uso (exit 2) y ayuda', async () => {
   }
   assert.match((await h.cli.run(['--help'])).result.help, /add-bots/);
   assert.equal(h.calls.length, 0);
+});
+
+// ---------- M2 ----------
+
+const TOKEN = '123456789:AAH-secret_secret_secret_secret_secret';
+
+test('identidad de un bot del pool: getMe con su credencial y plazo; el token no aparece en ningún error', async () => {
+  const urls = [];
+  const credential = async () => ({ token: TOKEN, telegramUserId: '42' });
+  const ok = async (url, init) => { urls.push(url); assert.ok(init.signal instanceof AbortSignal, 'getMe lleva plazo'); return { json: async () => ({ ok: true, result: { id: 42, is_bot: true, username: 'galer_bot' } }) }; };
+  assert.deepEqual(await op.poolBotIdentity('Bot01', { credential, fetchImpl: ok }), { username: 'galer_bot', telegramUserId: '42' });
+  assert.equal(urls[0], `https://api.telegram.org/bot${TOKEN}/getMe`);
+  const noSecret = (code) => (e) => { assert.equal(e.code, code); assert.doesNotMatch(JSON.stringify({ m: e.message, d: e.detail }), /secret/); return true; };
+  // Sin respuesta en plazo: la señal aborta la petición.
+  // El temporizador de AbortSignal.timeout no retiene el proceso: uno propio lo mantiene vivo hasta el aborto.
+  const hang = (url, init) => new Promise((_, reject) => { const keep = setTimeout(() => {}, 5_000); init.signal.addEventListener('abort', () => { clearTimeout(keep); reject(new Error(`timeout ${url}`)); }); });
+  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: hang, timeoutMs: 20 }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
+  const leaky = async (url) => { throw new Error(`fetch failed for ${url}`); };
+  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: leaky }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
+  const other = async () => ({ json: async () => ({ ok: true, result: { id: 7, is_bot: true, username: 'x_bot' } }) });
+  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: other }), noSecret('BOT_IDENTITY_MISMATCH'));
+  const noCred = async () => { throw Object.assign(new Error(`Bot01: bad ${TOKEN}`), { code: 'BOT_UNKNOWN' }); };
+  await assert.rejects(op.poolBotIdentity('Bot01', { credential: noCred, fetchImpl: ok }), (e) => noSecret('BOT_CREDENTIAL_UNAVAILABLE')(e) && e.detail.cause === 'BOT_UNKNOWN');
+});
+
+test('CLI: redacta tokens; la URL de PostgreSQL solo llega de forma explícita (--database-url o --database-url-env NOMBRE)', () => {
+  assert.equal(redact(`x ${TOKEN} y`), 'x <redacted> y');
+  assert.equal(redact('Bot20 1020 dr-A-0123456789'), 'Bot20 1020 dr-A-0123456789');
+  const env = { DATABASE_URL: 'postgres://u@h/db', OTHER: '' };
+  assert.deepEqual(databaseUrlArg(['status', '--database-url', 'postgres://a@b/c'], env), { url: 'postgres://a@b/c', rest: ['status'] });
+  assert.deepEqual(databaseUrlArg(['--database-url-env', 'DATABASE_URL', 'status'], env), { url: 'postgres://u@h/db', rest: ['status'] });
+  for (const argv of [['status'], ['--database-url-env', 'OTHER', 'status'], ['--database-url-env', 'MISSING'], ['--database-url-env', 'lower'], ['--database-url', '--apply']]) {
+    assert.equal(databaseUrlArg(argv, env), null, JSON.stringify(argv));
+  }
+});
+
+test('CLI M2: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm exacto aplica sin terminal y otro no', async () => {
+  const h = cliHarness();
+  await h.cli.run(['sync-bots']);
+  await h.cli.run(['retire-bot', '--bot', 'Bot21', '--reason', 'token expuesto']);
+  await h.cli.run(['add-bots', '--family', 'A', '--role', 'TRANSPORT']);
+  await h.cli.run(['add-bots', '--family', 'A', '--role', 'VISITOR', '--bots', 'Bot30']);
+  assert.deepEqual(h.calls.map((c) => [c.name, c.args, c.master]), [
+    ['syncBots', { dryRun: true }, false],
+    ['retireBot', { botId: 'Bot21', reason: 'token expuesto', dryRun: true }, false],
+    ['addBotsToFamily', { familyId: 'A', botIds: null, role: 'TRANSPORT', dryRun: true }, false],
+    ['addBotsToFamily', { familyId: 'A', botIds: ['Bot30'], role: 'VISITOR', dryRun: true }, false],
+  ]);
+  await assert.rejects(h.cli.run(['add-bots', '--family', 'A', '--drawer', 'dr-A-1', '--role', 'TRANSPORT']), (e) => h.cli.describeError(e).exit_code === 2);
+  await assert.rejects(h.cli.run(['retire-bot', '--bot', 'Bot21']), (e) => h.cli.describeError(e).exit_code === 2);
+
+  const y = cliHarness({ confirmed: false });
+  await assert.rejects(y.cli.run(['sync-bots', '--apply', '--confirm', 'Bot21']), (e) => y.cli.describeError(e).code === 'NOT_CONFIRMED');
+  assert.equal(y.confirms.length, 0, 'con --confirm no se pregunta en la terminal');
+  const out = await y.cli.run(['add-bots', '--family', 'A', '--role', 'TRANSPORT', '--apply', '--confirm', 'A']);
+  assert.equal(out.result.mode, 'apply');
+  assert.deepEqual(y.calls.map((c) => [c.name, c.args.dryRun, c.master]), [['syncBots', true, false], ['addBotsToFamily', true, true], ['addBotsToFamily', false, true]]);
+  assert.ok(y.masters.every((m) => m.closed));
 });

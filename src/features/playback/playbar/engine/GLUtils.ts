@@ -31,6 +31,43 @@ interface RenderPassConfig {
   resolutionScale?: number;
 }
 
+// Compiling and linking only queue work for the GPU process: what holds the page is the first read of a result (a compile or
+// link status, the active uniforms). So every program is started first and read only once the driver has finished it.
+interface PendingProgram { program: WebGLProgram; shaders: WebGLShader[] }
+
+function startProgram(gl: GL, source: ShaderSource): PendingProgram {
+  const program = gl.createProgram();
+  if (!program) throw new Error("Failed to create program");
+  const pending: PendingProgram = { program, shaders: [] };
+  for (const [type, text] of [[gl.VERTEX_SHADER, source.vertex], [gl.FRAGMENT_SHADER, source.fragment]] as const) {
+    const shader = gl.createShader(type);
+    if (!shader) { discardProgram(gl, pending); throw new Error("Failed to create shader"); }
+    pending.shaders.push(shader);
+    gl.shaderSource(shader, text);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  return pending;
+}
+
+function finishProgram(gl: GL, pending: PendingProgram): WebGLProgram {
+  const { program, shaders } = pending;
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const failed = shaders.find((shader) => !gl.getShaderParameter(shader, gl.COMPILE_STATUS));
+    const info = failed ? `Shader compile error: ${gl.getShaderInfoLog(failed)}` : `Program link error: ${gl.getProgramInfoLog(program)}`;
+    discardProgram(gl, pending);
+    throw new Error(info);
+  }
+  shaders.forEach((shader) => gl.deleteShader(shader));
+  return program;
+}
+
+function discardProgram(gl: GL, { program, shaders }: PendingProgram): void {
+  shaders.forEach((shader) => gl.deleteShader(shader));
+  gl.deleteProgram(program);
+}
+
 // 着色器程序类
 export class ShaderProgram {
   private gl: GL;
@@ -38,55 +75,12 @@ export class ShaderProgram {
   private uniforms: Map<string, UniformInfo> = new Map();
   private attributes: Map<string, AttributeInfo> = new Map();
 
-  constructor(gl: GL, source: ShaderSource) {
+  /** `program` is already linked (finishProgram). */
+  constructor(gl: GL, program: WebGLProgram) {
     this.gl = gl;
-    this.program = this.createProgram(source);
+    this.program = program;
     this.detectAttributes();
     this.detectUniforms();
-  }
-
-  private createShader(type: number, source: string): WebGLShader {
-    const gl = this.gl;
-    const shader = gl.createShader(type);
-    if (!shader) throw new Error("Failed to create shader");
-
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      const info = gl.getShaderInfoLog(shader);
-      gl.deleteShader(shader);
-      throw new Error(`Shader compile error: ${info}`);
-    }
-
-    return shader;
-  }
-
-  private createProgram(source: ShaderSource): WebGLProgram {
-    const gl = this.gl;
-    const program = gl.createProgram();
-    if (!program) throw new Error("Failed to create program");
-
-    const vertexShader = this.createShader(gl.VERTEX_SHADER, source.vertex);
-    const fragmentShader = this.createShader(
-      gl.FRAGMENT_SHADER,
-      source.fragment
-    );
-
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
-
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      const info = gl.getProgramInfoLog(program);
-      gl.deleteProgram(program);
-      throw new Error(`Program link error: ${info}`);
-    }
-
-    gl.deleteShader(vertexShader);
-    gl.deleteShader(fragmentShader);
-
-    return program;
   }
 
   private detectAttributes(): void {
@@ -401,18 +395,20 @@ export class RenderPass {
 
   constructor(
     gl: GL,
-    shaderSource: ShaderSource,
-    outputToScreen: boolean = false
+    program: ShaderProgram,
+    config: RenderPassConfig
   ) {
     this.gl = gl;
-    this.config = { name: "", shader: shaderSource };
+    this.config = config;
     this.targetWidth = gl.canvas.width;
     this.targetHeight = gl.canvas.height;
-    this.program = new ShaderProgram(gl, shaderSource);
+    this.program = program;
+    const outputToScreen = config.outputToScreen ?? false;
     this.frameBuffer = !outputToScreen
       ? new FrameBuffer(gl, gl.canvas.width, gl.canvas.height)
       : null;
     this.vao = this.createVAO();
+    if (config.resolutionScale !== undefined) this.resize(gl.canvas.width, gl.canvas.height);
   }
 
   private createVAO(): WebGLVertexArrayObject {
@@ -442,11 +438,6 @@ export class RenderPass {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
     return vao;
-  }
-
-  public setConfig(config: RenderPassConfig) {
-    this.config = config;
-    if (config.resolutionScale !== undefined) this.resize(this.gl.canvas.width, this.gl.canvas.height);
   }
 
   public render(uniforms?: Record<string, any>): void {
@@ -531,7 +522,22 @@ export class MultiPassRenderer {
   private passesArray: RenderPass[] = [];
   private globalUniforms: Record<string, any> = {};
 
-  constructor(canvas: HTMLCanvasElement, configs: RenderPassConfig[]) {
+  private constructor(gl: GL, configs: RenderPassConfig[], programs: WebGLProgram[]) {
+    this.gl = gl;
+    configs.forEach((cfg, index) => {
+      const pass = new RenderPass(gl, new ShaderProgram(gl, programs[index]), cfg);
+      this.passes.set(cfg.name, pass);
+      this.passesArray[index] = pass;
+    });
+  }
+
+  /**
+   * Builds the passes on the canvas's WebGL2 context without holding the page while the driver compiles them (seconds on a modest
+   * GPU): every shader is queued at once and nothing reads a result before the driver reports it done. With
+   * KHR_parallel_shader_compile that is asked between `wait`s; without it the results are read after one `wait`, and that read
+   * blocks. A `wait` that throws abandons the build and frees what it queued.
+   */
+  static async create(canvas: HTMLCanvasElement, configs: RenderPassConfig[], wait: () => Promise<void>): Promise<MultiPassRenderer> {
     const gl = canvas.getContext("webgl2");
     if (!gl) throw new Error("WebGL 2 not supported");
 
@@ -539,16 +545,17 @@ export class MultiPassRenderer {
     const ext = gl.getExtension("EXT_color_buffer_float");
     if (!ext) throw new Error("EXT_color_buffer_float not supported");
 
-    this.gl = gl;
-
-    const passesArray: typeof this.passesArray = []
-    for (const [index, cfg] of configs.entries()) {
-      const pass = new RenderPass(gl, cfg.shader, cfg.outputToScreen);
-      pass.setConfig(cfg);
-      this.passes.set(cfg.name, pass);
-      passesArray[index] = pass;
+    const parallel = gl.getExtension("KHR_parallel_shader_compile");
+    const pending: PendingProgram[] = [];
+    try {
+      for (const cfg of configs) pending.push(startProgram(gl, cfg.shader));
+      do await wait();
+      while (parallel && !pending.every(({ program }) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)));
+      return new MultiPassRenderer(gl, configs, pending.map((p) => finishProgram(gl, p)));
+    } catch (error) {
+      pending.forEach((p) => discardProgram(gl, p));
+      throw error;
     }
-    this.passesArray = passesArray;
   }
 
   public resize(width: number, height: number): void {
