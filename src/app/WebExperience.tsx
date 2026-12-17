@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
 import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
 import { galleryLocation } from "./galleryLocation";
 import "../design-system/tokens.css";
@@ -8,6 +8,18 @@ const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"))
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
+
+// Las rutas propias de la Web. El primer segmento de cada una nunca puede ser el @ de un perfil público: una prueba compara esta tabla con
+// las palabras reservadas del Cloud (cloud-server/catalog/handle-rules.js), así una ruta nueva sin reservar hace fallar CI.
+export const WEB_ROUTES: Record<string, () => ReactElement> = {
+  "/": () => <LandingPage />,
+  "/create": () => <GuestGallery />,
+  "/privacy": () => <LegalPage kind="privacy"/>,
+  "/terms": () => <LegalPage kind="terms"/>,
+  "/gallery": () => <AuthenticatedPage initialPhase="login" />,
+  "/login": () => <AuthenticatedPage initialPhase="login" />,
+  "/signup": () => <AuthenticatedPage initialPhase="register" />,
+};
 
 // Quien vuelve con una sesión posible (el marcador o, si el navegador perdió su almacenamiento local, la cookie CSRF; o con un marcador antiguo
 // de la paginación en la raíz) entra directo a la Gallery. Se resuelve antes del primer render para que la Landing no llegue a pintarse, y con
@@ -32,8 +44,6 @@ export default function WebExperience() {
   }, []);
   useEffect(() => { document.title = path === "/" ? "BeatGaler — Your beats, organized" : path === "/privacy" ? "Privacy Policy — BeatGaler" : path === "/terms" ? "Terms of Service — BeatGaler" : "BeatGaler — Gallery"; }, [path]);
   return <Suspense fallback={<main aria-busy="true" aria-label="Loading BeatGaler" />}>
-    {path === "/" ? <LandingPage /> : path === "/create" ? <GuestGallery /> : path === "/privacy" || path === "/terms" ? <LegalPage kind={path === "/privacy" ? "privacy" : "terms"}/> : ["/gallery", "/login", "/signup"].includes(path)
-      ? <AuthenticatedPage initialPhase={path === "/signup" ? "register" : "login"} />
-      : <main className="bg-root bg-public-note" data-public-page-ready="true"><h1>Page not found</h1><a className="bg-btn" href="/">Back to BeatGaler</a></main>}
+    {WEB_ROUTES[path]?.() ?? <main className="bg-root bg-public-note" data-public-page-ready="true"><h1>Page not found</h1><a className="bg-btn" href="/">Back to BeatGaler</a></main>}
   </Suspense>;
 }

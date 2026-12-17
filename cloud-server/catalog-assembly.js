@@ -11,6 +11,13 @@ const catalogGateway = require('./catalog-gateway-runtime');
 const { getCatalogTelegramTransport } = require('./catalog-telegram-transport');
 const { writeDrawerFor, recordStored, createDrawers } = require('./catalog/drawers');
 const { createVisitorDirect } = require('./catalog/visitor-direct');
+const { createLibraryTx, API_TIMEOUT_MS } = require('./catalog/library-tx');
+const { insertDoorInTx } = require('./catalog/door-store');
+const { createProfiles, resolveHandle } = require('./catalog/profiles');
+const { createFolders } = require('./catalog/folders');
+const { createPublicGallery } = require('./catalog/public-gallery');
+const { createModeration } = require('./catalog/moderation');
+const { createProfileImages } = require('./catalog/profile-images');
 
 // Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
 const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
@@ -31,6 +38,22 @@ function configurePurge(config, gateway, journalDir) {
     gateway,
     journal: journalDir ? createFileDeletionJournal({ dir: journalDir }) : null,
   } : null);
+}
+
+// Ola 4: perfiles, carpetas, galería pública, denuncias y foto de perfil. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
+// null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
+function assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway }) {
+  if (!doors) return null;
+  const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
+  const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
+  const handles = { resolveHandle };
+  return Object.freeze({
+    profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
+    folders: createFolders({ libraryTx: tx('folders') }),
+    gallery: createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer }),
+    moderation: createModeration({ pool, libraryTx: reader, profiles: handles, doorStore: doors.doorStore }),
+    images: createProfileImages({ pool, authority, gateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, profiles: handles }),
+  });
 }
 
 // Monitor de membresía de los cajones: una pasada cada 10 min, cada una con su propia sesión MASTER acotada (cerrojo MASTER, abre, revisa,
@@ -115,6 +138,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const doors = require('./catalog/shared-media').buildDoors({
     enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, log: console.warn,
   });
+  const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway: mediaGateway });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
@@ -130,7 +154,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     if (typeof timer.unref === 'function') timer.unref();
   }
   console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, stopMembershipMonitor };
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, stopMembershipMonitor };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
@@ -159,4 +183,4 @@ async function assembleWorkerCatalog({ ctx, env }) {
   return { worker, gatewayRuntime, mediaGateway };
 }
 
-module.exports = { assembleServerCatalog, assembleWorkerCatalog };
+module.exports = { assembleServerCatalog, assembleWorkerCatalog, assemblePublicSide };
