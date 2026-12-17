@@ -230,6 +230,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola4-catalog-profiles",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola4-profiles.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t10-catalog-worker",
           "cmd": [
             "node",
@@ -635,6 +645,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-ola4-folders.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-public-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-public.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 600000

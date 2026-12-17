@@ -53,7 +53,9 @@ test('catalog/ no importa transporte ni red', () => {
     // T06: ./cursor y ./queries son módulos internos (SQL + HMAC); routes.js es el único que requiere express (servidor HTTP, no cliente de red).
     // M4.3: ./library-tx es módulo interno (política de transacción + SQL); sin transporte ni red.
     // Ola 2: ./file-keys es módulo interno (SQL + envolver claves con ../secret-envelope, que solo usa crypto); sin transporte ni red.
-    const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys'];
+    const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys',
+      // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL) y los perfiles: SQL y reglas, sin red.
+      './requests', './handle-rules', './public-visibility', './profiles'];
     if (f === 'config.js') allowed.push('../runtime-env');
     if (f === 'file-keys.js') allowed.push('../secret-envelope');
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');
@@ -75,6 +77,7 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'routes.js') allowed.push('express');
     if (f === 'share-public.js') allowed.push('./share-limits', './door-tokens'); // Ola 3 S3: límites en memoria y forma/hash del token; acceso y arriendos inyectados
     if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
+    if (f === 'profiles.js') allowed.push('../identity-keys'); // S2: el cerrojo de nombres de la identidad (advisory lock en la misma transacción)
     for (const r of reqs) assert.ok(allowed.includes(r), `${f} requiere ${r}`);
   }
 });

@@ -220,5 +220,5 @@ function itemDto(row) {
 module.exports = {
   SEARCH_TEXT_SEP, projectBeat, deepDiff, applyPatchToDoc, nativeBeatDocument, tagsEqual, beatRowsFromDoc,
   writeBeatDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets,
-  PATCH_BEAT_COLUMNS, QUERY_BEAT_COLUMNS, patchBeatDto, itemDto,
+  BEAT_TAGS, PATCH_BEAT_COLUMNS, QUERY_BEAT_COLUMNS, patchBeatDto, itemDto,
 };
