@@ -37,6 +37,7 @@ export interface GalleryChromeScope {
   handleDisconnectTelegramAccount: () => void;
   /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
   openUpgrade?: () => void;
+  openInbox?: () => void;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
 }
@@ -86,7 +87,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
       onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
     <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
       onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
-    <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onAction={action => {
+    <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onInbox={scope.openInbox} onAction={action => {
       if (action === "upgrade") scope.openUpgrade?.();
       else if (action === "settings") scope.setShowSettings(true);
       else void scope.handleDisconnectTelegramAccount();

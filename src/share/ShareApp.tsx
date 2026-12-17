@@ -48,6 +48,7 @@ export async function connectShare({ token, runtime, audio, fetchImpl }: {
   transport.adopt(open);
   return {
     page: open.page,
+    report: { doorToken: token, fetchImpl },
     media: createShareMedia({ api, transport, prefetch: open.prefetch }),
     audio,
     played: beatId => { void api.played(beatId).catch(() => {}); },
