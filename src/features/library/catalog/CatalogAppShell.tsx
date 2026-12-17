@@ -10,6 +10,9 @@ import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";
 import { BeatTagPeekLayer, useBeatTagPeek } from "../../design/shared/BeatTagPeek";
 import AddBeatModal from "../../../components/AddBeatModal";
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
+import { SendToFriend } from "../../social/send/SendToFriend.tsx";
+import { ObjectLayer } from "../../../components/ObjectLayer";
+import { successNotice, errorNotice } from "../../../lib/notice";
 import { CatalogBeatCard, ProvisionalBeatCard } from "./CatalogBeatCards";
 import Drawer from "../../../components/Drawer";
 import Player from "../../../components/Player";
@@ -108,16 +111,25 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
     account: <AccountMenu canUpgrade={upgradable} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+  const [sending, setSending] = useState<readonly Beat[] | null>(null);
+  const send = services.inboxSend;
+  const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
+  const selected = scope.selection.selectedBeats;
+  const onBulkSend = useMemo(() => send && !selected.some(b => b.copy) ? () => {
+    if (selectedCount > 20 || selected.length !== selectedCount) actions.notify(errorNotice("Choose up to 20 beats individually."));
+    else if (selectedCount) setSending(selected);
+  } : undefined, [send, selected, selectedCount, actions]);
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
+    acquireInbox: services.media.acquireInbox, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
     openUpgrade: upgradable ? actions.openUpgrade : undefined, onBack: folders.inFolder ? leaveFolder : undefined,
-  }), [actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, folders.inFolder, leaveFolder]);
+  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, folders.inFolder, leaveFolder]);
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
     return (
-      <CatalogBeatCard {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
+      <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
         onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} shared={sharing.sharedBeatIds.has(beat.id)} beat={beat} playbackInteractive={Boolean(item.playback)}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
     );
@@ -129,7 +141,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
-        <SelectionDock count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
+        <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename.tagRename && (
@@ -197,6 +209,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onDetail={actions.onDetail} onEdit={actions.onEdit} onDelete={actions.onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
       {sharing.layer}
+      {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>
+        <SendToFriend beats={sending} send={send} onClose={() => setSending(null)}
+          onSent={() => { setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
+      </ObjectLayer>}
       {folders.layer}
       {profile.layer}
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />

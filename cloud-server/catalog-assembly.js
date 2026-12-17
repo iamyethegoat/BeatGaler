@@ -116,7 +116,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, log: console.warn,
   });
   // Ola 5: amigos e Inbox (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null y /social/v1 responde 404.
-  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool }) : null;
+  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool, ...(doors?.doorStore && { doorStore: doors.doorStore }) }) : null;
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers

@@ -22,7 +22,7 @@ const PURPOSES = ['LISTEN', 'DOWNLOAD'];
 
 const beat = (over = {}) => ({ ownerId: OWNER, beatId: 'b-1', state: 'ACTIVE', profileVisible: false, downloadable: false, ...over });
 const door = (over = {}) => ({ doorId: 'door-a', ownerId: OWNER, kind: 'PACK', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE',
-  startsAt: null, expiresAt: null, memberMatch: false, coversBeat: true, tokenMatch: true, ...over });
+  startsAt: null, expiresAt: null, memberMatch: false, coversBeat: true, tokenMatch: true, friendMatch: true, ...over });
 const member = (over = {}) => door({ mode: 'RESTRICTED', memberMatch: true, ...over });
 const decide = (over = {}) => decideAccess({ viewerId: null, beat: beat(), doors: [], purpose: 'LISTEN', now: NOW, ...over });
 const plain = (r) => ({ ...r, via: r.via && typeof r.via === 'object' ? { ...r.via } : r.via });
@@ -183,7 +183,7 @@ test('several doors: fixed priority by kind, then lowest doorId; listen and down
 });
 
 test('a new kind is a table row, not code', () => {
-  const gift = { priority: 5, downloadOverridesBeat: true, scope: 'ITEMS', restrictedOnly: true, needsToken: false };
+  const gift = { requiresFriend: false, priority: 5, downloadOverridesBeat: true, scope: 'ITEMS', restrictedOnly: true, needsToken: false };
   const kinds = new Map([...Object.entries(DOOR_KINDS), ['GIFT', gift]]);
   const doors = [member({ doorId: 'door-gift', kind: 'GIFT', rights: 'LISTEN_DOWNLOAD' }),
     member({ doorId: 'door-purchase', kind: 'PURCHASE', rights: 'LISTEN_DOWNLOAD' })];
@@ -254,6 +254,10 @@ test('the migrations seed (and later update) access_door_kinds with exactly the 
   const camel = (column) => column.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
   const seeded = {};
   for (const { sql } of listMigrations()) {
+    for (const [, column, value] of sql.matchAll(/ALTER TABLE access_door_kinds ADD COLUMN (\w+) \w+ NOT NULL DEFAULT ([^ ;]+)/g)) {
+      for (const row of Object.values(seeded)) row[camel(column)] = literal(value);
+    }
+    for (const [, column, value, kind] of sql.matchAll(/UPDATE access_door_kinds SET (\w+) = ([^ ]+) WHERE kind = '([^']+)';/g)) seeded[kind][camel(column)] = literal(value);
     for (const [, columnList, values] of sql.matchAll(/INSERT INTO access_door_kinds\s*\(([^)]*)\)\s*VALUES([^;]*);/g)) {
       const columns = columnList.split(',').map((c) => c.trim());
       for (const [, tuple] of values.matchAll(/\(([^)]*)\)/g)) {
@@ -270,4 +274,19 @@ test('the migrations seed (and later update) access_door_kinds with exactly the 
     }
   }
   assert.deepEqual(seeded, DOOR_KINDS);
+});
+
+test('INBOX requires live friendship for listening and downloading, even for a member', () => {
+  const inbox = member({ kind: 'INBOX', rights: 'LISTEN_DOWNLOAD' });
+  for (const viewerId of [null, 'friend', OWNER]) for (const downloadable of [false, true]) {
+    for (const friendMatch of [true, false, true]) for (const purpose of ['LISTEN', 'DOWNLOAD']) {
+      const result = decide({ viewerId, beat: beat({ downloadable }), doors: [{ ...inbox, friendMatch }], purpose });
+      const listen = viewerId === OWNER || (viewerId === 'friend' && friendMatch);
+      const download = viewerId === OWNER || (listen && downloadable);
+      assert.equal(result.listen, listen);
+      assert.equal(result.download, download);
+      assert.equal(result.allowed, purpose === 'LISTEN' ? listen : download);
+    }
+  }
+  assert.throws(() => decide({ doors: [{ ...inbox, friendMatch: undefined }] }), isDoorError('doors[0].friendMatch'));
 });

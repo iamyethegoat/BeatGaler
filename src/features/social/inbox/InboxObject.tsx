@@ -13,6 +13,7 @@ import type { Notification, SocialApi } from "../socialApi";
 import { inboxSummary } from "../inboxSummary";
 import { socialView, useSocialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
+import { useInboxPlayer, type AcquireInbox } from "./useInboxPlayer";
 import { inboxRows } from "./inboxRows";
 import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
 
@@ -22,7 +23,9 @@ const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
 
-export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.now }: {
+type Playback = { acquire?: AcquireInbox; pauseGallery?: () => void };
+
+export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose, onChanged, now = Date.now }: Playback & {
   api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
@@ -30,6 +33,7 @@ export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const player = useInboxPlayer(acquire, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
   const keys = useRef(actionKeys()).current;
   // What closing marks as read: up to the newest notice shown, if any shown was unread.
   const read = useRef({ through: 0, unread: false });
@@ -61,6 +65,7 @@ export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.
     return () => { if (removed) setItems((list) => (list ? [...list.filter((item) => item.seq !== seq), removed].sort(bySeq) : list)); };
   };
   const remove = async (seq: number) => {
+    if (player.active === seq) player.stop();
     const undo = take(seq);
     try { await api.dismiss(seq); changed.current?.(); }
     catch (error) { undo(); setNotice(errorNotice(socialErrorText(error))); }
@@ -91,7 +96,9 @@ export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.
         <List style={{ height: LIST_HEIGHT, overflowY: "auto" }}>
           {rows.map((row) => (
             <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
-              end={row.actions.length ? <>{row.actions.map((action, index) => (
+              end={player.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
+                : row.beatId && row.actor && acquire ? <Button size={36} onClick={() => void player.play(row.seq, row.actor!.userId, row.beatId!)}>{player.active === row.seq ? "Stop" : "Play"}</Button>
+                : row.actions.length ? <>{row.actions.map((action, index) => (
                 <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>
               ))}</> : undefined}
               onRemove={() => void remove(row.seq)} />
@@ -107,12 +114,12 @@ export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.
 }
 
 /** The Inbox over whatever page is open, while the social view says it is open. */
-export function InboxLayer() {
+export function InboxLayer(props: Playback) {
   const { inbox } = useSocialView();
   if (!inbox) return null;
   return (
     <ObjectLayer kind="social" onClose={socialView.closeInbox}>
-      <InboxObject onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
+      <InboxObject {...props} onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
     </ObjectLayer>
   );
 }

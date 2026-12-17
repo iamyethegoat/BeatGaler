@@ -916,6 +916,17 @@
     },
     {
       "status": "delivered",
+      "task": "Ola 5 (BEATGALER_SOCIAL_ENABLED + BEATGALER_DOORS_ENABLED)",
+      "method": "POST",
+      "path": "/inbox/send",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{beatIds[1..20], toUserIds[1..10], allowDownload}",
+      "response": "201 {door, recipients, beatCount, replay}",
+      "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 NOT_FRIENDS", "409 COPY_NOT_SHAREABLE", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED", "429 RATE_LIMITED"],
+      "notes": "Solo amigos. 50 envíos al día."
+    },
+    {
+      "status": "delivered",
       "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/doors",

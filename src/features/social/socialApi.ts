@@ -60,6 +60,7 @@ export function createSocialApi(options: CatalogHttpOptions = {}) {
     inbox: (before?: string | null, limit = 50) => call<InboxPage>("GET", `/inbox${query({ before: before ?? undefined, limit })}`),
     markRead: (throughSeq: number) => call<{ unread: number; version: number }>("POST", "/inbox/read", { body: { throughSeq } }),
     async dismiss(seq: number): Promise<void> { await call("DELETE", `/inbox/${encodeURIComponent(String(seq))}`); },
+    friends: (after?: string, signal?: AbortSignal) => call<{ items: { user: UserCard | null }[]; next: string | null }>("GET", `/friends${query({ after })}`, { signal }),
     people: (filter: PeopleFilter, q: string, signal?: AbortSignal) => call<{ items: PersonItem[]; next: string | null }>("GET", `/people${query({ filter, q })}`, { signal }),
     relationship: (userId: string) => call<{ relationship: Relationship; requestId?: string }>("GET", `/relationship/${encodeURIComponent(userId)}`),
     requestFriend: (userId: string, idempotencyKey: string) => call<RequestResult>("POST", "/friends/requests", { body: { userId }, idempotencyKey }),

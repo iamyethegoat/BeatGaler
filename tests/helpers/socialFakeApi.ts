@@ -57,6 +57,7 @@ export function createSocialFake({ csrf = "csrf-1" } = {}) {
         return json(200, { unread: 0, version: state.summary.version });
       }
       case "DELETE /inbox/:seq": state.inbox = state.inbox.filter((item) => String(item.seq) !== url.pathname.split("/").pop()); return new Response(null, { status: 204 });
+      case "GET /friends": return json(200, { items: state.people.filter(item => item.relationship === "FRIEND"), next: null });
       case "GET /people": {
         const filter = url.searchParams.get("filter") ?? "everyone", q = url.searchParams.get("q") ?? "";
         const items = state.people.filter((item) => (filter === "everyone" || item.relationship === "FRIEND") && item.user.handle.includes(q));

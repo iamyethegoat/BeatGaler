@@ -46,6 +46,7 @@ export interface CatalogBeatDto {
   hasProject: boolean;
   fileCount: number;
   /** Ola 5: a saved copy of someone else's beat. Only the detail says where it came from (`source: null`: the author's account is gone). */
+  downloadable?: boolean;
   copy?: { savedAt: string; sourceBeatId?: string; source?: { userId: string; handle: string } | null } | null;
 }
 

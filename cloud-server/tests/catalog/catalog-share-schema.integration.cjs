@@ -145,8 +145,8 @@ test('0061: un arriendo de visitante usa un bot VISITOR y uno de cuenta un TRANS
 }));
 
 test('semilla de access_door_kinds = DOOR_KINDS tras todas las migraciones', () => withDb(async (pool) => {
-  const rows = (await pool.query('SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token FROM access_door_kinds')).rows;
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, downloadOverridesBeat: r.download_overrides_beat, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token }])),
+  const rows = (await pool.query('SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds')).rows;
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, downloadOverridesBeat: r.download_overrides_beat, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend }])),
     JSON.parse(JSON.stringify(DOOR_KINDS)));
 }));
 

@@ -16,6 +16,7 @@ export interface InboxRowModel {
   actions: InboxAction[];
   /** FRIEND_REQUEST: the request that Accept and Decline answer. */
   requestId?: string;
+  beatId?: string;
 }
 
 const nameOf = (user: UserCard) => user.displayName || user.handle;
@@ -59,14 +60,13 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       if (!actor) return null;
       return { ...base, actor, title: [{ bold: nameOf(actor) }, " accepted your friend request"] };
     case "BEAT_RECEIVED": {
-      // Play and Save come with "Send to friend" (W4/W5): until then the notice says what arrived.
       if (!actor) return null;
       const beats = Array.isArray(notice.subject.beats) ? notice.subject.beats as Record<string, unknown>[] : [];
       const count = Math.max(number(notice.subject.beatCount), beats.length, 1);
       const first = beats[0];
       const bpm = first && (text(first.bpm) || (number(first.bpm) ? String(number(first.bpm)) : ""));
       const note = count === 1 && first ? [text(first.name), bpm ? `${bpm} BPM` : "", text(first.key)].filter(Boolean).join(" · ") : beats.map((beat) => text(beat.name)).filter(Boolean).join(", ");
-      return { ...base, actor, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
+      return { ...base, actor, beatId: notice.actions.includes("PLAY") && first ? text(first.beatId) : undefined, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
     }
     case "COPY_SAVED": {
       const actors = actorsOf(notice);

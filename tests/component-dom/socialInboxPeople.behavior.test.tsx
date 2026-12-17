@@ -12,6 +12,9 @@ vi.mock("../../src/features/social/socialApi", async (importOriginal) => {
 });
 
 import { inboxRow, inboxRows } from "../../src/features/social/inbox/inboxRows";
+import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
+import { SendToFriend } from "../../src/features/social/send/SendToFriend.tsx";
+import type { Beat } from "../../src/types";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
 import { AccountMenu, PlacesMenu } from "../../src/features/library/shell/HeaderMenus";
 import { PeoplePlace } from "../../src/features/social/people/PeoplePlace";
@@ -209,5 +212,60 @@ describe("header and People", () => {
     expect(fake.callsTo("POST", "/friends/requests/r-9/accept")).toHaveLength(1);
     expect(buttons("Add friend")).toHaveLength(0);
     expect(buttons("Accept request")).toHaveLength(0);
+  });
+});
+
+describe("Send to friend", () => {
+  it("uses just Allow download for download and save on an eligible beat", async () => {
+    fake.state.people = [person("nine", "FRIEND")];
+    const send = vi.fn().mockResolvedValue({});
+    const beat = { id: "b", name: "Haze", bpm: "84", key: "A", downloadable: true } as Beat;
+    await render(<SendToFriend beats={[beat]} send={send} onClose={vi.fn()} onSent={vi.fn()} />);
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    expect(host.textContent).toContain("They can download it and save a copy");
+    const toggle = buttons("Allow download")[0];
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await click(toggle);
+    await click(Array.from(host.querySelectorAll(".bg-row-text b")).find(el => el.textContent === "nine"));
+    await click(buttons("Send to 1 friend")[0]);
+    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"], allowDownload: true });
+  });
+
+  it("lists only friends, disables download, translates errors and retries with the same key", async () => {
+    fake.state.people = [person("nine", "FRIEND"), person("stranger"), person("waiting", "OUTGOING")];
+    const send = vi.fn().mockRejectedValueOnce(new CatalogApiError(409, "NOT_FRIENDS", "internal")).mockResolvedValue({});
+    const done = vi.fn();
+    await render(<SendToFriend beats={[{ id: "b", name: "Haze", bpm: "84", key: "A" } as Beat]} send={send} onClose={vi.fn()} onSent={done} />);
+    expect(rowTitles()).toContain("nine");
+    expect(rowTitles()).not.toContain("stranger");
+    expect(rowTitles()).not.toContain("waiting");
+    expect(buttons("Allow download")[0].disabled).toBe(true);
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    expect(host.textContent).toContain("This beat can't be downloaded or saved");
+    await click(Array.from(host.querySelectorAll(".bg-row-text b")).find(el => el.textContent === "nine"));
+    await click(buttons("Send to 1 friend")[0]);
+    expect(host.textContent).toContain("only send beats to current friends");
+    expect(host.textContent).not.toContain("NOT_FRIENDS");
+    await click(buttons("Send to 1 friend")[0]);
+    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"], allowDownload: false });
+    expect(send.mock.calls[0][1]).toBeTruthy();
+    expect(send.mock.calls[1][1]).toBe(send.mock.calls[0][1]);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers removal after a denied Play", async () => {
+    fake.state.inbox = [notice(9, "BEAT_RECEIVED", { actions: ["PLAY"], subject: { beats: [{ beatId: "b", name: "Haze" }] } })];
+    const acquire = vi.fn().mockRejectedValue(new CatalogApiError(404, "NOT_FOUND", "hidden"));
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    try {
+      await render(<InboxObject api={fake.api} acquire={acquire} onClose={vi.fn()} />);
+      await click(buttons("Play")[0]);
+      expect(acquire).toHaveBeenCalledWith("u-mika", "b", expect.any(AbortSignal));
+      expect(host.textContent).toContain("No longer available");
+      await click(buttons("Remove").find(button => button.textContent === "Remove"));
+      expect(host.textContent).not.toContain("Haze");
+    } finally { pause.mockRestore(); }
   });
 });

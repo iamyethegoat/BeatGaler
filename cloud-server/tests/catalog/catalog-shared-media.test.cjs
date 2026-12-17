@@ -68,7 +68,7 @@ function world({ facts = { beat: beat(), doors: [] }, rows = { MASTER: accessRow
       assert.equal(client.tag, 'owner-snapshot', 'los hechos salen de la lectura del dueño');
       log.push({ facts: args });
       const doors = facts.doors.map(({ tokenHash, members, ...d }) => ({ ...d,
-        tokenMatch: args.doorTokenHash !== null && args.doorTokenHash === tokenHash, memberMatch: args.viewerId !== null && members.includes(args.viewerId) }));
+        friendMatch: true, tokenMatch: args.doorTokenHash !== null && args.doorTokenHash === tokenHash, memberMatch: args.viewerId !== null && members.includes(args.viewerId) }));
       return { beat: facts.beat, doors, kinds: new Map(Object.entries(DOOR_KINDS)) };
     },
   };

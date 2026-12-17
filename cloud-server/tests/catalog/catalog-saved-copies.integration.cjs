@@ -1,7 +1,7 @@
 'use strict';
 // Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, receptor V, archivos sembrados
 // como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store, saved-copies, file-keys, media, queries, purge y el Inbox.
-// Cubre: sin puerta / puerta de escucha / sin «permitir descarga» → 404 idéntico; INBOX entre no amigos con dobles de la firma de S5; guardar por
+// Cubre: sin puerta / puerta de escucha / sin «permitir descarga» → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
 // LINK con descarga; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y
 // la escritura (409 sin escribir nada); la copia suena con la clave del autor DESTROYED; MAIN de la copia; la cuota no cuenta copias; proyección
 // (lista y detalle); copia de solo lectura (REPLACE, puertas, compartir); aviso COPY_SAVED; purga cruzada (KEPT mientras el otro vive, borrado
@@ -27,7 +27,6 @@ const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const { seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('../helpers/catalog-file-keys.cjs');
 const { buildDoors } = require('../../catalog/shared-media.js');
-const doors = require('../../catalog/doors.js');
 const { insertDoorInTx } = require('../../catalog/door-store.js');
 const { ensureProfileInTx } = require('../../catalog/profiles.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
@@ -58,7 +57,7 @@ async function withDb(fn) {
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
-function modules(pool, { maxCopies = null, savedOptions = {}, poolForCopies = pool } = {}) {
+function modules(pool, { maxCopies = null } = {}) {
   const a = auth(pool);
   const server = createFakeTelegramServer();
   const client = server.session({ selfId: '20' });
@@ -72,7 +71,7 @@ function modules(pool, { maxCopies = null, savedOptions = {}, poolForCopies = po
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, purge, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
   const { doorStore, shares } = buildDoors({ enabled: true, pool, authority: a, fileKeys, keyring: testKeyring(), resolveAccess: async () => catalogLimits(null) });
-  const copies = createSavedCopies({ pool: poolForCopies, authority: auth(poolForCopies), fileKeys, resolveAccess: async () => ({ maxBeats: maxCopies }), inbox: createInbox({ pool: poolForCopies }), ...savedOptions });
+  const copies = createSavedCopies({ pool, authority: auth(pool), fileKeys, resolveAccess: async () => ({ maxBeats: maxCopies }), inbox: createInbox({ pool }) });
   return { a, fileKeys, ops, q, cmd, transport, worker, purge, media, doorStore, shares, copies, server };
 }
 async function nativeLibrary(pool) {
@@ -148,18 +147,17 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   await rejects(m.copies.saveCopy({ ...hdrOf(A), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'NOT_FOUND');
   await rejects(save({ doorToken: 'short' }), 'INPUT_INVALID');
 
-  // 2) INBOX entre no amigos (S5: requiresFriend) con dobles de su firma: hechos con friendMatch y la regla que exige amistad → 404; amigos → sí
+  // 2) La puerta existe y el destinatario es miembro. Sin amistad sigue cerrada.
   const inboxDoor = await openDoor(m, A, beat, { kind: 'INBOX', mode: 'RESTRICTED' });
   await m.doorStore.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: inboxDoor.door.doorId, memberUserId: V.userId, expectedVersion: inboxDoor.door.version });
-  // Una puerta con descarga cuyo tipo no pasa por encima del beat (INBOX; PACK y LINK sí desde la Ola 3, D1/D3) no guarda si el beat no la permite.
   await sharing(pool, A, beat, 'PRIVATE', false);
-  await hidden({}, 'LISTEN_DOWNLOAD door but the beat does not allow downloads');
+  await hidden({}, 'not friends, download disabled');
   await sharing(pool, A, beat, 'PRIVATE', true);
-  const s5 = (friend) => modules(pool, { poolForCopies: pool, savedOptions: {
-    doorStore: { loadFacts: async (client, args) => { const f = await m.doorStore.loadFacts(client, args); return { ...f, doors: f.doors.map((d) => ({ ...d, friendMatch: friend })) }; } },
-    decideAccess: (input) => doors.decideAccess({ ...input, doors: input.doors.filter((d) => d.kind !== 'INBOX' || d.friendMatch) }),
-  } }).copies;
-  await rejects(s5(false).saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'NOT_FOUND');
+  await hidden({}, 'not friends, download enabled');
+  await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES ($1,$2)', [A.userId, V.userId].sort());
+  await sharing(pool, A, beat, 'PRIVATE', false);
+  await hidden({}, 'friends with LISTEN_DOWNLOAD but the beat does not allow downloads');
+  await sharing(pool, A, beat, 'PRIVATE', true);
   assert.deepEqual(await written(pool, V.userId), before, 'nothing was written by any refusal');
 
   // 3) Guardar por el enlace con descarga: beat nuevo del receptor con todos los slots, mismos mensajes, retenciones y procedencia
@@ -201,8 +199,8 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   assert.deepEqual([replay.replay, replay.beatId, replay.copy.savedAt], [true, saved.beatId, saved.copy.savedAt]);
   await rejects(save({ idempotencyKey: k1 }), 'IDEMPOTENCY_MISMATCH');
   await rejects(save({ doorToken: link.doorToken }), 'ALREADY_SAVED', (e) => e.status === 409 && e.detail.beatId === saved.beatId);
-  // control del doble de S5: entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
-  await rejects(s5(true).saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'ALREADY_SAVED');
+  // S5: entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
+  await rejects(m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'ALREADY_SAVED');
 
   // 6) Aviso COPY_SAVED al autor, con el receptor como actor
   const notice = (await pool.query("SELECT kind, subject_json FROM social_notifications WHERE user_id = $1 AND kind = 'COPY_SAVED'", [A.userId])).rows;

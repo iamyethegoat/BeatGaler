@@ -12,17 +12,19 @@
 const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError, inputInvalid } = require('../catalog/cursor');
-const { createSocialGraph } = require('./graph');
+const { createSocialGraph, lockUsers, areFriends } = require('./graph');
 const { createInbox } = require('./inbox');
-const { createSocialLimits } = require('./limits');
+const { createSocialLimits, SOCIAL_LIMITS } = require('./limits');
 const { noticeActions } = require('./notification-kinds');
 
 const SOCIAL_PREFIX = '/social/v1';
 
 // The services behind /social/v1. profiles: [interfaz Ola 4] loadUserCards/searchDiscoverable; null = username without a photo.
-function buildSocial({ pool, profiles = null }) {
+function buildSocial({ pool, doorStore = null, profiles = null }) {
   const inbox = createInbox({ pool });
-  return Object.freeze({ inbox, graph: createSocialGraph({ pool, inbox, limits: createSocialLimits({ pool }), profiles }) });
+  const limits = createSocialLimits({ pool });
+  const send = doorStore && require('../catalog/inbox-send').createInboxSend({ doorStore, inbox, limits, areFriends, lockUsers, recipientsPerSend: SOCIAL_LIMITS.recipientsPerSend });
+  return Object.freeze({ inbox, send, graph: createSocialGraph({ pool, inbox, limits, profiles }) });
 }
 
 function respondError(res, error) {
