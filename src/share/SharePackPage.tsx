@@ -31,7 +31,7 @@ export const SHARE_TEXT = {
 /** What the page needs from an open link: its contents, its files and the one audio element. */
 export interface ShareSession {
   page: SharePage;
-  report?: { doorToken: string; fetchImpl?: typeof fetch };
+  report?: { doorToken: string };
   media: ShareMedia;
   audio: HTMLAudioElement;
   /** A play counted after 1 s of audio (the server keeps one per visitor, beat and 30 min). */
@@ -44,7 +44,9 @@ export interface ShareSession {
 // page stays light (≤ 90 KB). The sound never waits for it: it lives in `sharePlayer`.
 const loadPlayer = () => import("../components/Player");
 const Player = lazy(loadPlayer);
-const VisitorReportObject = lazy(() => import("../features/moderation/VisitorReportObject"));
+/** Report opens the main Web in another tab: this page carries no session. The fragment never travels to the server. */
+const reportBeat = (doorToken: string, beatId: string) =>
+  window.open(`/report#door=${encodeURIComponent(doorToken)}&beat=${encodeURIComponent(beatId)}`, "_blank", "noopener");
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 /** A cover on its way: an empty picture over the dark square of share.css. */
@@ -186,7 +188,6 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   }, () => !audio.paused);
   const [busyUntil, setBusyUntil] = useState(0);
   const [toast, setToast] = useState<{ text: string; download?: boolean } | null>(null);
-  const [reportedBeat, setReportedBeat] = useState<ShareBeat | null>(null);
   const [zipping, setZipping] = useState<number | null>(null);
   const downloading = useRef(new Set<string>());
 
@@ -288,7 +289,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               current={started && state.index === index} onClick={() => playAt(index)}
               end={<>
                 {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
-                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); setReportedBeat(beat); }}>Report</Button>}
+                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat.beatId); }}>Report</Button>}
               </>} />)}
           </List>
         </> : link && (
@@ -299,7 +300,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
-              {session.report && <Button variant="bare" size={36} onClick={() => setReportedBeat(link)}>Report</Button>}
+              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link.beatId)}>Report</Button>}
             </div>
           </header>
         )}
@@ -311,11 +312,6 @@ export function SharePackPage({ session }: { session: ShareSession }) {
         onAddBeat={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} /></Suspense>}
       {busy && <div className="sm-toast" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
-      {reportedBeat && session.report && <Suspense fallback={null}>
-        <VisitorReportObject target={{ kind: "BEAT", doorToken: session.report.doorToken, beatId: reportedBeat.beatId }}
-          subject={{ title: reportedBeat.name, image: covers[reportedBeat.beatId], note: [page.ownerName && `by ${page.ownerName}`, noteOf(reportedBeat)].filter(Boolean).join(" · ") }}
-          fetchImpl={session.report.fetchImpl} onClose={() => setReportedBeat(null)} />
-      </Suspense>}
     </main>
   );
 }

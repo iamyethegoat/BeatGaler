@@ -176,4 +176,20 @@ describe("visitor's page", () => {
     root = null;
     for (const text of texts) expect(text).not.toMatch(/telegram/i);
   });
+
+  it("Report opens the main Web in another tab with the door and the beat in the fragment, and loads no moderation code", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    for (const [page, expected] of [[PACK, ["b1", "b2", "b3"]], [LINK, ["b2"]]] as const) {
+      act(() => root?.unmount()); root = null; open.mockClear();
+      const double = await show(page);
+      double.session.report = { doorToken: "door token/1" };
+      act(() => root?.unmount()); root = createRoot(host);
+      act(() => root!.render(<SharePackPage session={double.session} />));
+      await settle();
+      const reports = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Report");
+      expect(reports).toHaveLength(expected.length);
+      act(() => reports[0].click());
+      expect(open).toHaveBeenCalledWith(`/report#door=door%20token%2F1&beat=${expected[0]}`, "_blank", "noopener");
+    }
+  });
 });

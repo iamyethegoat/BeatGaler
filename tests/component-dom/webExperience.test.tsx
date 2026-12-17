@@ -73,6 +73,12 @@ describe("public and authenticated entry routes", () => {
     expect(host.querySelector('a[href="mailto:support@beatgaler.com"]')).not.toBeNull();
     expect(renders.auth).not.toHaveBeenCalled();
   });
+  it("opens /report with the fragment's beat and no landing or auth gate", async () => {
+    await open("/report#door=opaque-visitor-token-1&beat=001");
+    for (let i = 0; i < 200 && !host.querySelector('[aria-label="Log in to report"]'); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(host.querySelector('[aria-label="Log in to report"]')).not.toBeNull();
+    expect(renders.auth).not.toHaveBeenCalled(); expect(renders.landing).not.toHaveBeenCalled();
+  });
   it("shows a usable missing-page result", async () => {
     // A handle-shaped path now asks the public catalog whether it exists.
     const fetch = vi.fn(async () => Response.json({ code: "NOT_FOUND" }, { status: 404 }));
