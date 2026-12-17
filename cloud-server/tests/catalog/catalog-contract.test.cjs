@@ -20,36 +20,12 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
   // P-6/P-7 añade 0049_catalog_publish_permits.sql (catálogo, aditiva): permisos de publicación.
   // 0050_session_client_name.sql (identidad, aditiva): nombre del navegador de cada sesión.
   // Ola 2 (additive, inert until switched on): drawers, BGE1 file keys, drawer storage, access doors and the document of a verified part.
-  assert.equal(all.length, 55);
-  assert.deepEqual(all.map((m) => m.version), Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')));
-  assert.equal(all.at(-1).name, '0055_verified_part_document.sql');
-  assert.equal(all.at(-2).name, '0054_access_doors.sql');
-  assert.equal(all.at(-3).name, '0053_drawer_storage.sql');
-  assert.equal(all.at(-4).name, '0052_catalog_file_keys.sql');
-  assert.equal(all.at(-5).name, '0051_transport_drawers.sql');
-  assert.equal(all.at(-6).name, '0050_session_client_name.sql');
-  assert.equal(all.at(-7).name, '0049_catalog_publish_permits.sql');
-  assert.equal(all.at(-8).name, '0048_catalog_publisher_presets.sql');
-  assert.equal(all.at(-9).name, '0047_account_authority.sql');
-  assert.equal(all.at(-10).name, '0046_vault_creations.sql');
-  assert.equal(all.at(-11).name, '0045_account_installations.sql');
-  assert.equal(all.at(-12).name, '0044_identity_command_id.sql');
-  assert.equal(all.at(-13).name, '0043_account_tombstones.sql');
-  assert.equal(all.at(-14).name, '0042_catalog_reused_bots.sql');
-  assert.equal(all.at(-15).name, '0041_catalog_prefix_packs.sql');
-  assert.equal(all.at(-16).name, '0040_catalog_autovacuum.sql');
-  assert.equal(all.at(-17).name, '0039_catalog_search_gram_counts.sql');
-  assert.equal(all.at(-18).name, '0038_catalog_search_indexes.sql');
-  assert.equal(all.at(-19).name, '0037_catalog_search_text.sql');
-  assert.equal(all.at(-20).name, '0036_catalog_beat_tags_label_stats.sql');
-  assert.equal(all.at(-21).name, '0035_catalog_restore.sql');
-  assert.equal(all.at(-22).name, '0034_catalog_native_cli.sql');
-  assert.equal(all.at(-23).name, '0033_catalog_purge.sql');
-  assert.equal(all.at(-24).name, '0032_catalog_playback.sql');
-  assert.equal(all.at(-25).name, '0031_catalog_transfer_capabilities.sql');
-  assert.equal(all.at(-26).name, '0030_catalog_transfer_operations.sql');
-  assert.equal(all.at(-27).name, '0029_catalog_commands.sql');
-  assert.equal(all.at(-28).name, '0028_catalog_queries.sql');
+  // Ola 5 (additive, inert until switched on): social graph, Inbox and requires_friend on door kinds. Each wave numbers in its block
+  // (Ola 3 = 0060–0069, Ola 4 = 0070–0079, Ola 5 = 0080–0089): the runner sorts by name and accepts gaps.
+  assert.equal(all.length, 58);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0080', '0081', '0082']);
+  const named = new Set(all.map((m) => m.name));
+  for (const name of ['0082_inbox_doors.sql', '0081_social_inbox.sql', '0080_social_graph.sql', '0055_verified_part_document.sql', '0054_access_doors.sql', '0053_drawer_storage.sql', '0052_catalog_file_keys.sql', '0051_transport_drawers.sql', '0050_session_client_name.sql', '0049_catalog_publish_permits.sql', '0048_catalog_publisher_presets.sql', '0047_account_authority.sql', '0046_vault_creations.sql', '0045_account_installations.sql', '0044_identity_command_id.sql', '0043_account_tombstones.sql', '0042_catalog_reused_bots.sql', '0041_catalog_prefix_packs.sql', '0040_catalog_autovacuum.sql', '0039_catalog_search_gram_counts.sql', '0038_catalog_search_indexes.sql', '0037_catalog_search_text.sql', '0036_catalog_beat_tags_label_stats.sql', '0035_catalog_restore.sql', '0034_catalog_native_cli.sql', '0033_catalog_purge.sql', '0032_catalog_playback.sql', '0031_catalog_transfer_capabilities.sql', '0030_catalog_transfer_operations.sql', '0029_catalog_commands.sql', '0028_catalog_queries.sql']) assert.ok(named.has(name), name);
   mig.assertInitialSchemaContract(all);
 });
 
