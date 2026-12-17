@@ -171,6 +171,28 @@ describe("header and People", () => {
     expect(host.querySelector(".bgs-account-dot")).toBeNull();
   });
 
+  it("People resolves public photos and releases them on exit", async () => {
+    const mika = person("mika");
+    mika.user.avatar = { imageId: "published" };
+    mika.user.line = "Producer";
+    fake.state.people = [mika];
+    const load = vi.fn(async () => new Blob());
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL() { return "blob:public"; }
+      static revokeObjectURL = revoke;
+    });
+    try {
+      await render(<PeoplePlace header={null} photos={{ load }} />);
+      expect(load).toHaveBeenCalledWith(expect.anything(), { handle: "mika", imageId: "published" });
+      expect(host.querySelector("img")?.src).toBe("blob:public");
+      await click(host.querySelector('[data-person="mika"]')!);
+      expect(document.body.textContent).toContain("Producer");
+      await render(<div />);
+      expect(revoke).toHaveBeenCalledWith("blob:public");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("People: Everyone / Friends, search from two letters, Requests opens the Inbox", async () => {
     fake.state.summary = { unread: 0, pendingRequests: 2, version: 9 };
     fake.state.people = [person("mika", "FRIEND"), person("sol.wav"), person("nine")];

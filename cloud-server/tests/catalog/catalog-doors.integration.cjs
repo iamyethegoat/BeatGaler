@@ -179,8 +179,12 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     const profile = { door: { doorId: (await pool.query('SELECT profile_door_id FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0].profile_door_id } };
     assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind the PROFILE door');
     assert.equal((await ask()).fileId, got.fileId);
-    await sharing('PRIVATE', false);
+    await hidden({ slotKey: 'FILES:0' }, 'public beat without downloads');
+    await sharing('PUBLIC', true);
+    assert.equal((await ask({ slotKey: 'FILES:0' })).beatId, beatA);
+    await sharing('PRIVATE', true);
     await hidden({ viewerId: null }, 'private beat behind a PROFILE door');
+    await hidden({ slotKey: 'FILES:0' }, 'private beat even with downloads enabled');
     await sharing('PUBLIC', false);
     const revoked = await ds.revokeDoor({ ...hdrOf(A), idempotencyKey: key(), doorId: profile.door.doorId, expectedVersion: '1' });
     assert.deepEqual([revoked.door.state, revoked.door.version, revoked.changed, typeof revoked.door.revokedAt], ['REVOKED', '2', true, 'string']);

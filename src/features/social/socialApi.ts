@@ -5,8 +5,8 @@ import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson }
 import type { CatalogHttpOptions } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
 
-/** [Ola 4 interface] Today `handle` and `displayName` are the account's username and there is no picture. */
-export interface UserCard { userId: string; handle: string; displayName: string; avatar: { url: string } | null }
+/** Public photos are resolved via direct transport in People. */
+export interface UserCard { userId: string; handle: string; displayName: string; line?: string; avatar: { url?: string; imageId?: string } | null }
 export type Relationship = "SELF" | "NONE" | "FRIEND" | "OUTGOING" | "INCOMING" | "BLOCKED";
 export interface InboxSummary { unread: number; pendingRequests: number; version: number }
 export type SummaryFetch = { kind: "fresh"; summary: InboxSummary; etag: string | null } | { kind: "unchanged" };

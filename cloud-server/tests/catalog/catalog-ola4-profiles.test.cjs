@@ -96,3 +96,38 @@ test('S5: el predicado solo admite alias simples (ningún llamador puede inyecta
   assert.match(publicBeatSql('b', 's'), /s\.privacy = 'PUBLIC'/);
   for (const bad of ['b; DROP TABLE x', 'pv_b', 'B', '']) assert.throws(() => publicBeatSql(bad, 's'), /invalid SQL alias/);
 });
+
+test('People: public card projection, pagination and private username fallback', async () => {
+  const { searchDiscoverable, loadUserCards } = require('../../catalog/social-profiles');
+  const rows = [{ id: 'a', handle: 'mika', line: 'Producer', image_id: 'photo', email: 'private', profile_id: 'hidden' },
+    { id: 'b', username: 'friend' }];
+  const client = { query: async () => ({ rows }) };
+  const page = await searchDiscoverable(client, { q: 'mi', limit: 1, excludeIds: ['self'] });
+  assert.deepEqual(page, { cards: [{ userId: 'a', handle: 'mika', displayName: 'mika', line: 'Producer', avatar: { imageId: 'photo' } }], next: 'mika' });
+  const cards = await loadUserCards(client, ['a', 'b']);
+  assert.deepEqual(cards.get('a'), page.cards[0]);
+  assert.deepEqual(cards.get('b'), { userId: 'b', handle: 'friend', displayName: 'friend', line: '', avatar: null });
+});
+
+test('ensureProfileInTx creates one open PROFILE door governed by the beat download switch', async () => {
+  const { ensureProfileInTx } = require('../../catalog/profiles');
+  const doors = [];
+  let profile;
+  const client = { async query(sql, args) {
+    if (sql.includes('hashtext')) return { rows: [{ hash: 1 }] };
+    if (sql.includes(' AS taken')) return { rows: [{ taken: false }] };
+    if (sql.startsWith('INSERT INTO catalog_public_profiles')) {
+      profile = { profile_id: args[1], handle: args[2], profile_door_id: args[3] };
+    }
+    return { rows: profile ? [profile] : [] };
+  } };
+  const insertDoorInTx = async (_client, uid, spec) => {
+    doors.push({ uid, ...spec });
+    return { doorId: 'door-1' };
+  };
+  const ensure = () => ensureProfileInTx(client, { uid: 'a', handle: 'mika1234', insertDoorInTx });
+  assert.equal((await ensure()).created, true);
+  assert.equal(profile.profile_door_id, 'door-1');
+  assert.equal((await ensure()).created, false);
+  assert.deepEqual(doors, [{ uid: 'a', kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }]);
+});

@@ -21,12 +21,13 @@ CREATE TABLE catalog_public_profiles (
   FOREIGN KEY (user_id, profile_door_id) REFERENCES access_doors(owner_user_id, door_id)
 );
 
--- SQLSTATE BGN04 = CATALOG_NATIVE_RULE (409): the profile's door is the owner's PROFILE door, OPEN and LISTEN.
+-- SQLSTATE BGN04 = CATALOG_NATIVE_RULE (409): the profile's door is the owner's PROFILE door, OPEN and LISTEN_DOWNLOAD.
+-- PROFILE never overrides the download switch of a public beat.
 CREATE FUNCTION catalog_public_profile_door_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM access_doors d WHERE d.owner_user_id = NEW.user_id AND d.door_id = NEW.profile_door_id
-      AND d.kind = 'PROFILE' AND d.mode = 'OPEN' AND d.rights = 'LISTEN') THEN
-    RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a profile needs its own OPEN LISTEN PROFILE door' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || NEW.user_id;
+      AND d.kind = 'PROFILE' AND d.mode = 'OPEN' AND d.rights = 'LISTEN_DOWNLOAD') THEN
+    RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a profile needs its own OPEN LISTEN_DOWNLOAD PROFILE door' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || NEW.user_id;
   END IF;
   RETURN NEW;
 END $$;

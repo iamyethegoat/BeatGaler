@@ -148,17 +148,31 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   // 9) Límite de copias = límite de beats del plan; nombre ocupado → sufijo
   const beat2 = await seedBeat(pool, m, A, 'Haze 2');
   await sharing(pool, A, beat2, 'PUBLIC', true);
-  // Ola 4: la puerta del perfil es siempre OPEN y LISTEN (0070): un beat público se escucha desde el perfil, pero ni se descarga ni se guarda por él.
   await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
-  await hidden({ beatId: beat2 }, 'the profile door only listens');
+  const profile = (await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0];
+  const profileOwner = '@' + profile.handle;
   const link2 = await linkFor(m, A, beat2, true);
   const limited = modules(pool, { maxCopies: 1 }).copies;
   await rejects(limited.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat2, doorToken: link2.doorToken }), 'COPY_LIMIT', (e) => e.detail.used === 1 && e.detail.max === 1);
   await seedBeat(pool, m, V, 'Haze 2'); // V ya tiene un beat con ese nombre
-  const second = await save({ beatId: beat2, doorToken: link2.doorToken });
+  const { shareOwnerRef } = require('../../catalog/door-store');
+  const linkHash = require('../../catalog/door-tokens').tokenHashOf(link2.doorToken);
+  await hidden({ beatId: beat2, doorToken: link2.doorToken, ownerId: shareOwnerRef(linkHash, V.userId) }, 'wrong public owner');
+  const second = await save({ beatId: beat2, doorToken: link2.doorToken, ownerId: shareOwnerRef(linkHash, A.userId) });
   assert.deepEqual(second.copy.via, { doorId: link2.linkId, kind: 'LINK' }, 'a link with downloads allowed saves, no friendship needed');
   const names = (await m.q.listBeats({ userId: V.userId, query: { limit: '50' } })).items.map((i) => i.name).sort();
   assert.deepEqual(names, ['Haze', 'Haze 2', 'Haze 2 (2)']);
+
+  const third = await seedBeat(pool, m, A, 'Profile beat');
+  await sharing(pool, A, third, 'PRIVATE', true);
+  await hidden({ ownerId: profileOwner, beatId: third }, 'private beat even with downloads enabled');
+  await sharing(pool, A, third, 'PUBLIC', false);
+  await hidden({ beatId: third }, 'a bare id cannot bypass disabled downloads');
+  await hidden({ ownerId: profileOwner, beatId: third }, 'profile without downloads');
+  await sharing(pool, A, third, 'PUBLIC', true);
+  const copy = await save({ ownerId: profileOwner, beatId: third });
+  assert.equal(copy.copy.via.kind, 'PROFILE');
+  await rejects(save({ beatId: third }), 'ALREADY_SAVED', e => e.detail.beatId === copy.beatId);
 
   // 10) La clave del autor destruida no apaga la copia (la retención lleva su propia envoltura)
   const keyId = ownerAccess.encryption.keyId;

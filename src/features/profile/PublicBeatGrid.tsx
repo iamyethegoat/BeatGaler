@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
-import type { VisitorActions } from "./VisitorBeatObject";
+import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
 export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
@@ -28,7 +28,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
         { id: "link", label: "Copy link", icon: "link" },
       ];
       if (actions.canDownload?.(beat) && actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
-      if (!isOwner && actions.signedIn && actions.canSaveCopy?.(beat) && actions.onSaveCopy) {
+      const save = visitorSaveAction(actions, beat, isOwner);
+      if (save) {
         items.push({ id: "save", label: "Save a copy", icon: "plus" });
       }
       if (actions.signedIn && actions.onReport && !isOwner) items.push({ id: "s", kind: "separator" }, { id: "report", label: "Report" });
@@ -37,7 +38,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
       function pick(id: string) {
         if (id === "details") onDetails(beat);
         if (id === "link") onCopyLink(beat);
-        if (id === "save" && actions.onSaveCopy) onAction(() => actions.onSaveCopy!(beat));
+        if (id === "save" && save) onAction(save);
         if (id === "download" && actions.onDownload) onAction(() => actions.onDownload!(beat));
         if (id === "report") actions.onReport?.(beat);
       }

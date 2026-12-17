@@ -40,7 +40,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   assert.ok(p, 'the first PUBLIC creates the profile');
   assert.deepEqual(pub.profile, { handle: p.handle, created: true });
   const door = (await pool.query('SELECT kind, mode, rights, state FROM access_doors WHERE owner_user_id = $1 AND door_id = $2', [lib.userId, p.profile_door_id])).rows[0];
-  assert.deepEqual(door, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE' });
+  assert.deepEqual(door, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', state: 'ACTIVE' });
   const ev = await lastEvent(pool, lib);
   assert.deepEqual([ev.kind, JSON.parse(ev.payload_json)], ['BEAT_PATCHED', { fields: [], sharing: true }]);
 
@@ -188,7 +188,7 @@ test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de be
   await compare('profile held');
   // una puerta PROFILE que no es la del perfil no alcanza nada
   await pool.query("UPDATE moderation_holds SET state = 'LIFTED', lifted_at = now() WHERE target_owner_id = $1", [A.userId]);
-  await libraryTx.mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN' }));
+  await libraryTx.mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }));
   const facts = await store.loadFacts(pool, { ownerId: A.userId, beatId: public0, viewerId: null, doorTokenHash: null });
   assert.deepEqual(facts.doors.filter((d) => d.kind === 'PROFILE').map((d) => d.doorId), [p.profile_door_id]);
   await assert.rejects(store.loadFactsMany(pool, { ownerId: A.userId, beatIds: Array.from({ length: FACTS_MANY_MAX + 1 }, (_, i) => `b${i}`) }), TypeError);

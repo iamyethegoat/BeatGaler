@@ -60,7 +60,7 @@ async function owner(pool, { profile = true } = {}) {
   const lib = { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, handle: null, profileId: null };
   if (profile) {
     const doorId = `door-${crypto.randomUUID()}`;
-    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN')", [id, doorId]);
+    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD')", [id, doorId]);
     lib.handle = `user${seq}.1234`; lib.profileId = `pf-${crypto.randomUUID()}`;
     await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [id, lib.profileId, lib.handle, doorId]);
   }

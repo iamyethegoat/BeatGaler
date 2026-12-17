@@ -316,4 +316,7 @@ function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), ran
   return Object.freeze({ loadFacts, loadFactsMany, insertDoorInTx, createDoor, addMember, revokeMember, revokeDoor });
 }
 
-module.exports = { DOOR_BEATS_MAX, FACTS_MANY_MAX, MANAGED_KINDS, DOOR_ID_RE, versionOf, assertActiveBeats, loadDoorKinds, insertDoorInTx, doorCommands, resolveToken, createDoorStore };
+// Link-scoped owner reference. No account id in the public response.
+const shareOwnerRef = (tokenHash, ownerId) => 'share:' + sha256Hex(JSON.stringify([tokenHash, ownerId]));
+
+module.exports = { shareOwnerRef, DOOR_BEATS_MAX, FACTS_MANY_MAX, MANAGED_KINDS, DOOR_ID_RE, versionOf, assertActiveBeats, loadDoorKinds, insertDoorInTx, doorCommands, resolveToken, createDoorStore };

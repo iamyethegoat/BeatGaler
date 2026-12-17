@@ -185,7 +185,7 @@ test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL
     const f = fixture(t);
     const services = await f.runServer(env);
     assert.equal(services.social, on ? f.social : null);
-    assert.deepEqual(f.input('social'), on ? { pool: f.pool } : undefined);
+    assert.deepEqual(f.input('social'), on ? { pool: f.pool, profiles: require('../catalog/social-profiles') } : undefined);
     assert.deepEqual([services.copies, services.stopInboxSweep], on ? [f.copies, f.stopSweep] : [null, null]);
     if (!on) { assert.deepEqual([f.input('copies'), f.input('sweep')], [undefined, undefined]); continue; }
     const { resolveAccess, ...wired } = f.input('copies');

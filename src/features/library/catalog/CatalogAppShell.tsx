@@ -24,6 +24,7 @@ import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
 import type { CatalogServices } from "./catalogLibraryProvider";
+import { useOpenSavedCopy } from "./catalogCopies";
 import { useCatalogGalleryScope } from "./useCatalogGalleryScope";
 import { appAlert } from "../../../lib/dialog";
 import { FloatingNotice } from "../../../components/FloatingNotice";
@@ -67,6 +68,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { snapshot, interaction, playback, audio, currentBeat, notice, actions } = scope;
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
+  useOpenSavedCopy(services.mutations, setDrawer);
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
   const planName = scope.settings.plans.current?.label ?? null;
@@ -148,7 +150,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
-      {packs.header || <GalleryChrome scope={chromeScope} />}
+      {packs.header || <GalleryChrome scope={chromeScope} photos={services.profileImages} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />

@@ -74,11 +74,15 @@ test('S1: nombre de carpeta único sin mayúsculas; un beat no entra en la carpe
   await rejects(pool.query("INSERT INTO catalog_events(user_id, event_seq, generation_id, revision, kind) VALUES ($1, 999, $2, 1, 'NOPE')", [A.userId, A.generationId]), '23514');
 }));
 
-test('S1: perfil con su puerta PROFILE (OPEN, LISTEN), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
+test('S1: perfil con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const R = await nativeLibrary(pool);
-  const door = async (lib, kind, mode = 'OPEN', token = null) => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6, $7)', [lib.userId, id, kind, mode, 'LISTEN', token, token && 1]); return id; };
+  const door = async (lib, kind, mode = 'OPEN', token = null, rights = 'LISTEN_DOWNLOAD') => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6, $7)', [lib.userId, id, kind, mode, rights, token, token && 1]); return id; };
   const profileDoor = await door(A, 'PROFILE'); const linkDoor = await door(A, 'LINK', 'OPEN', sha('t'));
   const profile = (lib, doorId, handle) => pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [lib.userId, `pf-${uuid()}`, handle, doorId]);
+  assert.equal((await pool.query("SELECT download_overrides_beat FROM access_door_kinds WHERE kind = 'PROFILE'")).rows[0].download_overrides_beat, false);
+  await rejects(profile(A, await door(A, 'PROFILE', 'OPEN', null, 'LISTEN'), 'purp1234'), 'BGN04');
+  await rejects(profile(A, await door(A, 'PROFILE', 'RESTRICTED'), 'purp1234'), 'BGN04');
+  await rejects(profile(R, profileDoor, 'purp1234'), 'BGN04');
   await rejects(profile(A, linkDoor, 'purp1234'), 'BGN04');
   for (const bad of ['Purp1234', 'ab', 'a..b', '.ab', 'x'.repeat(21), 'pu rp']) await rejects(profile(A, profileDoor, bad), '23514');
   await profile(A, profileDoor, 'purp1234');
@@ -103,7 +107,7 @@ test('S1: backup y restore llevan perfiles, carpetas, peticiones, foto y las tab
   const A = await nativeLibrary(src); const R = await nativeLibrary(src);
   await seedBeats(src, A, 2);
   const doorId = `door-${uuid()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN')", [A.userId, doorId]);
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD')", [A.userId, doorId]);
   await src.query("INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, 'purp1234', $3)", [A.userId, `pf-${uuid()}`, doorId]);
   const fA = `fo-${uuid()}`;
   await src.query("INSERT INTO catalog_folders(user_id, folder_id, name, visibility) VALUES ($1, $2, 'Live', 'PUBLIC')", [A.userId, fA]);

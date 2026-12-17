@@ -202,6 +202,8 @@ test('(1) open: the page of a PACK without user or door ids, only ACTIVE beats i
   w.doors[LINK_DOOR].rights = 'LISTEN_DOWNLOAD';
   const link = await w.share.open({ token: LINK_TOKEN, visitor: VISITOR, ip: '203.0.113.9' });
   assert.deepEqual([link.page.kind, link.page.title, link.page.downloads], ['LINK', 'First', true]);
+  assert.match(link.page.ownerId, /^share:[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(link.page).includes(OWNER), false);
   assert.deepEqual(link.page.beats[0].files, [{ slot: 'MASTER', filename: 'b1.mp3', mime: 'audio/mpeg', plainSize: VECTOR.length }]);
 
   // no lease free: the page still opens, with session null and a retry time
