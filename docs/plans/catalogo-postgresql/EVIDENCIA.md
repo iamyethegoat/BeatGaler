@@ -1320,4 +1320,4 @@ Sonda nueva: `scripts/catalog-lab/probe-e2e-ui.mjs --phase auth|edit|filter|tras
 
 **Solo lo confirma un teléfono real:** Safari de iPhone (ManagedMediaSource; aquí `mms:false`), navegadores dentro de apps (arranque por tramos sin MSE), el toque real y el desbloqueo de audio, la pantalla de bloqueo (Media Session), la descarga y el ZIP en el móvil (dónde se guardan, memoria), la red 4G y los tiempos de G-SHARE.
 
-**Pruebas:** no cambia código del producto ni pruebas. CI de la rama: ver el informe.
+**Pruebas:** no cambia código del producto. El CI Web venía en rojo desde M1 (`13f04dc`): `tests/vite-watch.test.mjs` armaba su espacio en `tmp/`, que Vite ignora desde entonces; ahora lo arma en `.vite-watch-*` y comprueba además que `tmp/` se ignora. CI de la rama en verde (run 49987515310, `bced45f`).
