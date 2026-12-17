@@ -67,6 +67,8 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
     // D8 needs the P5 evidence and the guard epoch of PostgreSQL: here both fail closed.
     verifyProviderReauth: unavailable,
     completeProviderReauth: unavailable,
+    // Ola 3: the public name of an owner (identity-accounts.publicNameOf); the memory port knows none.
+    publicName: async () => null,
     isOpen: () => open,
     closedReason: () => (open ? null : 'CLOSED'),
     close() { open = false; oauthFlows.clear(); },

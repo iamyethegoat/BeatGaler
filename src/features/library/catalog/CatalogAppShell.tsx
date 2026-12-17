@@ -39,6 +39,7 @@ import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
 import { AccountMenu } from "../shell/HeaderMenus";
 import { useGalleryFolders } from "./useGalleryFolders";
 import { useMyProfile } from "../../profile/useMyProfile";
+import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
 
 /** Whether the account signs in with X (Edit profile: its @ may be its X username). */
@@ -98,7 +99,15 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const upgradable = canUpgrade(scope.settings.plans.current);
   // Ola 4: las carpetas (pilas delante de la rejilla, carpeta abierta, «Add to folder») y el perfil del dueño, solo si el servidor los anuncia.
   const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0;
-  const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
+  const profile = useMyProfile({ api: services.profile ?? null, photos: services.profileImages, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
+  const moderation = useOwnerModeration({
+    api: services.moderation,
+    beat: drawer?.mode === "detail" ? drawer.beat : undefined,
+    getBeat: useMemo(() => async (id: string) => {
+      const beat = await services.mutations.getBeat(id);
+      return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
+    }, [services]),
+  });
   const folders = useGalleryFolders({ api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering, profile, revision: snapshot.revision,
     selection: { count: selectedCount, beats: scope.selection.selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
@@ -110,7 +119,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
-    account: <AccountMenu canUpgrade={upgradable} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+    account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
@@ -122,8 +131,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
-    openUpgrade: upgradable ? actions.openUpgrade : undefined, onBack: folders.inFolder ? leaveFolder : undefined,
-  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, folders.inFolder, leaveFolder]);
+    openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, onBack: folders.inFolder ? leaveFolder : undefined,
+  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, folders.inFolder, leaveFolder]);
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
@@ -189,7 +198,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           profile={profile.handle && profile.edit ? { handle: profile.handle, onEdit: () => { scope.settings.setShowSettings(false); profile.edit!(); } } : undefined} />
       )}
       {drawer && (
-        <Drawer beat={drawer.beat} mode={drawer.mode} tagSuggestions={scope.filters.tagSuggestions} onClose={() => { setDrawer(null); }}
+        <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.tagSuggestions}
+          onClose={() => { if (!moderation.layerOpen) setDrawer(null); }}
           onReleaseAudio={() => { if (audio.playingId === drawer.beat.id) scope.transport.releaseFile(); }}
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
@@ -215,6 +225,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       </ObjectLayer>}
       {folders.layer}
       {profile.layer}
+      {moderation.layer}
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>

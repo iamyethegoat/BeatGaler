@@ -48,11 +48,12 @@ export function sessionDouble(page: SharePage) {
   const { media, data } = mediaDouble(page);
   const listeners = new Set<(ms: number) => void>();
   const played = vi.fn();
+  const downloaded = vi.fn();
   const session: ShareSession = {
-    page, media, audio: audio as unknown as HTMLAudioElement, played,
+    page, media, audio: audio as unknown as HTMLAudioElement, played, downloaded,
     onBusy: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
-  return { session, audio, media, data, played, busy: (ms: number) => { for (const listener of listeners) listener(ms); } };
+  return { session, audio, media, data, played, downloaded, busy: (ms: number) => { for (const listener of listeners) listener(ms); } };
 }
 
 /** Lo que el navegador guarda: URL de objeto → Blob, y cada descarga (nombre y bytes) al pulsar su enlace. */

@@ -24,6 +24,7 @@ const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = req
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createSharePublic } = require('../../catalog/share-public.js');
+const { publicNameOf } = require('../../identity-accounts.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
@@ -123,6 +124,10 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   const link = await tokenDoor(pool, A, { kind: 'LINK', rights: 'LISTEN_DOWNLOAD', beatIds: [b1] });
 
   const { sharedMedia } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
+  // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-accounts.publicNameOf) sobre esta base.
+  await pool.query("UPDATE users SET username = 'purp' WHERE id = $1", [A.userId]);
+  const ownerNameOf = (id) => publicNameOf((sql, values) => pool.query(sql, values), id);
+  assert.equal(await ownerNameOf(B.userId), null, 'without a username there is no public name');
   const leases = [];
   const visitorDirect = {
     async reserve(a) { leases.push(a); return { session_id: 'ds-v', lease_state: 'RESERVED', drawers: [] }; },
@@ -131,7 +136,7 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
     async reportFlood() { return { accepted: true }; },
   };
   const share = createSharePublic({ doorStore: { resolveToken }, pool, sharedMedia, libraryTx: createLibraryTx({ pool, authority: m.a, variant: 'share' }), visitorDirect,
-    ownerNameOf: () => 'purp', keyring: testKeyring() });
+    ownerNameOf, keyring: testKeyring() });
   const visitor = crypto.randomBytes(32).toString('base64url');
   let ipN = 0;
   const as = (token, over = {}) => ({ token, visitor, ip: `192.0.2.${++ipN % 250}`, ...over });

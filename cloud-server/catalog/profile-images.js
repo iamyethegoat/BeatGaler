@@ -12,7 +12,7 @@ const { requireUserId } = require('./contract');
 const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { imageCaptionFor } = require('./transport-gateway');
+const { imageCaptionFor, storedDocumentFor } = require('./transport-gateway');
 const fileKeysMod = require('./file-keys');
 
 const IMAGE_PLAIN_MAX = 1024 * 1024; // 0073: como mucho 1 MiB en claro (el cliente la deja en ≤ 200 KB)
@@ -85,7 +85,7 @@ function createProfileImages({ pool = null, authority = null, gateway = null, dr
         if (error && error.code === '23505') throw new CatalogQueryError('IMAGE_UPLOAD_IN_PROGRESS', 409, 'another profile image upload is in progress', { retryAfterMs: 1000 });
         throw Object.assign(new Error('profile image insert failed'), { code: error && error.code });
       }
-      return { imageId, attempt: 1, randomId, caption, chatId: String(chatId), botId: String(lease.botId), sessionId: lease.sessionId, filename: `${imageId}.bgimg`, mime: 'application/octet-stream', size: sizeBytes, plainSize, expiresInMs: uploadTtlMs };
+      return { imageId, attempt: 1, randomId, caption, chatId: String(chatId), botId: String(lease.botId), sessionId: lease.sessionId, ...storedDocumentFor({ operationId: imageId, partKey: 'image' }), size: sizeBytes, plainSize, expiresInMs: uploadTtlMs };
     });
     metrics.tickets++;
     return out;

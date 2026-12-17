@@ -48,7 +48,7 @@ describe("Issue #97 production runtime follow-up", () => {
     expect(main).not.toContain('void import("./features/playback/webStartupPlaybackCoordinator").then(');
     expect(main).not.toContain("new WebGalerCloudTransport");
 
-    expect(experience).toContain('path === "/" ? <LandingPage />');
+    expect(experience).toContain('"/": () => <LandingPage />');
     expect(galleryEntry).toContain('<AuthExperienceGate initialPhase={initialPhase} onAuthenticated={accountReady} onClose={backToLanding}>');
     expect(experienceGate).toContain('if (account?.id) return <React.Fragment key={account.id}>{children}</React.Fragment>;');
     // T25: la Gallery no monta App ni esta preconexión (comportamiento en webGalleryWorkspaceComposition.behavior.test.tsx).

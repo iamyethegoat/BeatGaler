@@ -63,7 +63,7 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
   const stats = {};
   const rows = {};
   for (const b of ['b1', 'b3', 'b9']) for (const s of ['MASTER', 'ARTWORK', 'PROJECT', 'FILES:0']) rows[`${b}|${s}`] = accessRow(b, s);
-  const state = { quarantined: false, reads: 0, writes: 0, resolved: [] };
+  const state = { quarantined: false, reads: 0, writes: 0, resolved: [], handle: null };
   const now = () => new Date(clock.t);
   const live = (d) => d.state === 'ACTIVE' && (!d.expiresAt || d.expiresAt > clock.t);
 
@@ -82,6 +82,7 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
           beat_id: id, name: beats[id].name, bpm: '140', key: 'Am', color: '#123456', color2: '', has_artwork: beats[id].hasArtwork,
           downloadable: beats[id].downloadable, filename: `${id}.mp3`, mime: 'audio/mpeg', plain_size: String(VECTOR.length) })) };
       }
+      if (sql.includes('FROM catalog_public_profiles')) return { rows: state.handle ? [{ handle: state.handle }] : [] }; // el @ del perfil del dueño
       if (sql.includes('AND db.beat_id = $3')) { // played/downloaded: el beat en la puerta y si se descarga
         const d = doors[params[1]]; const id = params[2];
         return { rows: d && d.beats.includes(id) && beats[id] && beats[id].state === 'ACTIVE' ? [{ downloadable: beats[id].downloadable }] : [] };
@@ -169,6 +170,14 @@ async function serve(share, { allowedOrigins = ['https://beatgaler.com'], before
   });
   return { post, logs, close: () => new Promise((r) => server.close(r)) };
 }
+
+test('(1) open: the owner name is the @ of the public profile when there is one, and the account name when there is none', async () => {
+  const w = world();
+  assert.equal((await w.share.open({ token: TOKEN, visitor: VISITOR, ip: '203.0.113.9' })).page.ownerName, 'purp', 'no profile yet: the account name');
+  w.state.handle = 'purp4821';
+  assert.equal((await w.share.open({ token: TOKEN, visitor: VISITOR, ip: '203.0.113.9' })).page.ownerName, 'purp4821', 'the @ of the profile wins');
+  assert.equal((await w.share.open({ token: LINK_TOKEN, visitor: VISITOR, ip: '203.0.113.9' })).page.ownerName, 'purp4821', 'also on a link');
+});
 
 test('(1) open: the page of a PACK without user or door ids, only ACTIVE beats in order, a private beat playable, session and prefetch', async () => {
   const w = world();

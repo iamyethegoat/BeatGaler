@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
+import { BGE1_SCHEME, cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
+import * as transport from "../../src/share/shareTransport";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import WebExperience from "../../src/app/WebExperience";
+import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
+import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
+
+const folderId = "fo-00000000-0000-4000-8000-000000000001";
+const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], image: null, xVerified: false, publicBeats: 3, publicFolders: 1 };
+const folder = { folderId, name: "Late nights", beatCount: 1, coverBeatIds: ["inside"] };
+const beat = (beatId: string, name: string): PublicBeat => ({
+  beatId, name, bpm: 120, key: "A minor", tags: ["Dark"], color: null, color2: null, artwork: null,
+  publishedOn: "2026-12-16", price: null, owner: { handle: "mika" },
+});
+const loose = beat("loose", "City lights");
+const inside = beat("inside", "Moonlight");
+const second = beat("next", "Drift");
+
+function server() {
+  const json = (data: unknown, status = 200) => Response.json(data, { status });
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname, searchParams } = new URL(String(input), "https://beatgaler.invalid");
+    const prefix = "/beatgaler-api/catalog/v1/public/profiles/mika";
+    if (pathname === prefix) return json({ profile, viewer: { isOwner: false } });
+    if (pathname === prefix + "/folders") return json({ items: [folder], nextCursor: null });
+    if (pathname === prefix + "/tags") return json({ tags: [{ label: "Dark", count: 3 }] });
+    if (pathname === prefix + "/beats") {
+      if (searchParams.get("tag") === "Dark") return json({ items: [loose, inside, second], nextCursor: null });
+      if (searchParams.get("cursor") === "loose-next") return json({ items: [loose, second], nextCursor: null });
+      return json({ items: [loose], nextCursor: "loose-next" });
+    }
+    if (pathname === prefix + "/folders/" + folderId) return json({ folder });
+    if (pathname === prefix + "/folders/" + folderId + "/beats") return json({ items: [inside], nextCursor: null });
+    if (pathname === prefix + "/beats/inside") return json({ beat: inside });
+    return json({ code: "NOT_FOUND" }, 404);
+  });
+}
+
+let root: Root;
+let host: HTMLDivElement;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const named = (name: string) => [...host.querySelectorAll<HTMLElement>("button, a")].find(el =>
+  (el.getAttribute("aria-label") ?? el.textContent) === name);
+async function click(name: string) {
+  const target = named(name);
+  expect(target, name).toBeDefined();
+  await act(async () => target!.click());
+}
+async function open(path: string) {
+  history.replaceState(null, "", path);
+  await act(async () => root.render(<WebExperience />));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(host.querySelector("h1")).not.toBeNull();
+  });
+}
+
+describe("public profile", () => {
+  it("canonicalizes the handle, puts piles first, opens the folder and returns via history", async () => {
+    vi.stubGlobal("fetch", server());
+    await open("/@MIKA");
+    expect(location.pathname).toBe("/mika");
+    expect([...host.querySelectorAll(".bg-card-name")].map(el => el.textContent)).toEqual(["Late nights", "City lights···"]);
+    await click("Open Late nights");
+    expect(location.pathname).toBe("/mika/f/" + folderId);
+    expect(host.textContent).toContain("@mika · 1 beats");
+    expect(named("Play Moonlight")).toBeDefined();
+    expect(named("Play City lights")).toBeUndefined();
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+        history.back();
+      });
+    });
+    await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("@mika"));
+  });
+
+  it("uses cursor pages without duplicate cards and finds folder beats by tag", async () => {
+    const fetch = server();
+    vi.stubGlobal("fetch", fetch);
+    await open("/mika");
+    await click("Load more");
+    expect(host.querySelectorAll('[aria-label="Play City lights"]')).toHaveLength(1);
+    expect(named("Play Drift")).toBeDefined();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("cursor=loose-next"))).toBe(true);
+    await click("Dark");
+    expect(named("Open Late nights")).toBeUndefined();
+    expect(named("Play Moonlight")).toBeDefined();
+  });
+
+  it.each(["/unknown", "/profile", "/mika/f/fo-00000000-0000-4000-8000-000000000002", "/mika/b/withdrawn"])(
+    "shows the same neutral screen for %s", async path => {
+      vi.stubGlobal("fetch", server());
+      await open(path);
+      expect(host.querySelector("h1")?.textContent).toBe("This page isn't available");
+      expect(host.textContent).not.toContain("@mika");
+    },
+  );
+
+  it("opens a beat by link and shows only the public author handle", async () => {
+    vi.stubGlobal("fetch", server());
+    await open("/mika/b/inside");
+    const object = host.querySelector('[role="dialog"]');
+    expect(object?.querySelector("#public-beat-heading")?.textContent).toBe("Moonlight");
+    expect(object?.textContent).toContain("@mika");
+    expect(host.textContent).not.toContain("usr_");
+  });
+
+  it("offers an actual login link to anonymous visitors and gates both actions", async () => {
+    const onDownload = vi.fn(async () => {});
+    const onSaveCopy = vi.fn(async () => {});
+    const api = createPublicProfileApi(server());
+    const render = async (signedIn: boolean, allowed: boolean) => {
+      await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()}
+        actions={{ signedIn, onDownload, canDownload: () => allowed, onSaveCopy, canSaveCopy: () => allowed }} />));
+      await click("More options for City lights");
+    };
+    await render(false, false);
+    expect(named("Log in")?.getAttribute("href")).toBe("/login");
+    expect(named("Save a copy")).toBeUndefined();
+    expect(named("Download")).toBeUndefined();
+    await click("More options for City lights");
+    await render(false, true);
+    expect(named("Save a copy")).toBeUndefined();
+    expect(named("Download")).toBeDefined();
+    await click("More options for City lights");
+    await render(true, true);
+    expect(named("Log in")).toBeUndefined();
+    await click("Save a copy");
+    expect(onSaveCopy).toHaveBeenCalledExactlyOnceWith(loose);
+    await click("More options for City lights");
+    await click("Download");
+    expect(onDownload).toHaveBeenCalledExactlyOnceWith(loose);
+  });
+});
+
+it("plays through a visitor transport, renders artwork and offers only permitted downloads", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const close = vi.fn(async () => {});
+  const read = vi.fn(async () => ({ buffer: new Uint8Array([1, 2, 3]).buffer, sha256: "a".repeat(64) }));
+  vi.spyOn(transport, "createShareTransport").mockReturnValue({ read, close, adopt: vi.fn(), ready: vi.fn() });
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  let urls = 0;
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:test-" + ++urls; }
+    static revokeObjectURL() {}
+  });
+  const fallback = server();
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/access")) {
+      const { items } = JSON.parse(String(init?.body));
+      return Response.json({ items: items.map((item: { slotKey: string }) => ({ ...item, access: {
+        cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
+        encryption: { scheme: BGE1_SCHEME, key: "A".repeat(43), parts: [{ partIndex: 0, plainSize: 3, cipherSize: cipherSizeOf(3),
+          documentId: "1", chatId: "2", messageId: 3, cipherSha256: "a".repeat(64) }] },
+      } })) });
+    }
+    if (String(input).includes("/beats?")) return Response.json({ items: [
+      { ...inside, downloadable: false, artwork: { revision: "1" } }, { ...loose, downloadable: true },
+    ], nextCursor: null });
+    return fallback(input);
+  });
+  await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test");
+  });
+  await click("Play Moonlight");
+  await vi.waitFor(() => expect(play.mock.instances.some(audio => (audio as unknown as HTMLAudioElement).src.startsWith("blob:test"))).toBe(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  await click("More options for Moonlight");
+  expect(named("Download")).toBeUndefined();
+  await click("More options for Moonlight");
+  await click("More options for City lights");
+  expect(named("Download")).toBeDefined();
+  await act(async () => root.render(null));
+  expect(close).toHaveBeenCalled();
+});
+
+it("uses the same visitor across profile session operations and retries a stale cookie once", async () => {
+  const calls: { url: string; body: Record<string, unknown>; keepalive?: boolean }[] = [];
+  const api = createPublicProfileApi(async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)), keepalive: init?.keepalive });
+    return Response.json({}, { status: calls.length === 1 ? 401 : 200 });
+  });
+  const visitor = api.visitor("mika", new AbortController().signal);
+  await visitor.session();
+  await visitor.report("lease", 7000);
+  await visitor.stop("lease");
+  expect(calls.map(call => call.url)).toEqual(["", "", "/report", "/stop"].map(suffix =>
+    "/beatgaler-api/catalog/v1/public/profiles/mika/session" + suffix));
+  expect(calls[0].body.visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(calls.every(call => call.body.visitor === calls[0].body.visitor)).toBe(true);
+  expect(calls[2].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
+  expect(calls[3].keepalive).toBe(true);
+});

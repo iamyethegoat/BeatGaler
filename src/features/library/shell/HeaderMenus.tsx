@@ -1,5 +1,6 @@
 // The two menus at the ends of the Gallery header: Places (left) and the account (right). People and the Inbox work where Galer
-// Cloud has friends on (its Inbox summary answers); elsewhere they stay "Coming soon".
+// Cloud has friends on (its Inbox summary answers); elsewhere they stay "Coming soon". The Inbox also opens where Galer Cloud has
+// moderation notices for the owner (`notices`).
 import { Button, MenuButton } from "../../../design-system/components";
 import type { MenuItem } from "../../../design-system/components";
 import { soonItem, soonUnless } from "../../comingSoon";
@@ -20,12 +21,16 @@ export function PlacesMenu() {
 }
 
 export type AccountAction = "upgrade" | "settings" | "logout";
-export function AccountMenu({ canUpgrade, onAction }: { /** There is a plan above the current one. */ canUpgrade: boolean; onAction: (action: AccountAction) => void }) {
+export function AccountMenu({ canUpgrade, notices = false, onAction }: {
+  /** There is a plan above the current one. */ canUpgrade: boolean;
+  /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
+  onAction: (action: AccountAction) => void;
+}) {
   const summary = useInboxSummary();
   const social = summary.status === "on";
   const items: MenuItem[] = [
     soonItem("profile", { id: "profile", label: "My profile", icon: "user" }),
-    soonUnless(social, { id: "inbox", label: "Inbox", icon: "inbox", trail: summary.unread || undefined, trailTone: "new" }),
+    soonUnless(social || notices, { id: "inbox", label: "Inbox", icon: "inbox", trail: summary.unread || undefined, trailTone: "new" }),
     { id: "s1", kind: "separator" },
     ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),
     { id: "settings", label: "Settings", icon: "gear" },

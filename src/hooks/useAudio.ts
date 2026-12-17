@@ -3,6 +3,7 @@ import { platform } from "../platform";
 import { playTrace } from "../features/playback/playTrace";
 import { invalidateAllWebPlaybackIntents, invalidateWebPlaybackIntentForBeat, preparedWebPlaybackIntentIdForUrl, shouldAcceptWebPlaybackRequest } from "../features/playback/webPlaybackIntent";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "../features/cloud/webTransportEvents";
+import { markSoundStarted } from "../features/playback/firstSound";
 
 let silentGestureUrl: string | null = null;
 
@@ -116,7 +117,7 @@ export function useAudio(onUnavailable?: () => void) {
     const onLoadedMeta = syncDuration;
     const onEnded = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; clock.set(0, clock.get().duration); setState(s => (s.isPlaying ? { ...s, isPlaying: false } : s)); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); clock.end(); };
     const onPlay = () => { waitingRef.current = false; playTrace("AUDIO_EVENT_PLAY", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); };
-    const onPlaying = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; playTrace("AUDIO_EVENT_PLAYING", { beat_id: beatId, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState, current_time: audio.currentTime }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-playing", { detail: { beatId } })); };
+    const onPlaying = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; playTrace("AUDIO_EVENT_PLAYING", { beat_id: beatId, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState, current_time: audio.currentTime }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-playing", { detail: { beatId } })); if (beatId && !primingRef.current) markSoundStarted(); };
     const onWaiting = () => { waitingRef.current = true; playTrace("AUDIO_EVENT_WAITING", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState, current_time: audio.currentTime }); publishPlaybackState(); };
     const onCanPlay = () => { waitingRef.current = false; playTrace("AUDIO_EVENT_CANPLAY", { beat_id: currentBeatIdRef.current, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState }); publishPlaybackState(); };
     const onPause = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; setState(s => (s.isPlaying ? { ...s, isPlaying: false } : s)); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); };

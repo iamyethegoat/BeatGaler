@@ -42,6 +42,8 @@ export interface GalleryChromeScope {
   handleDisconnectTelegramAccount: () => void;
   /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
   openUpgrade?: () => void;
+  /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
+  inboxNotices?: ReactNode[];
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
 }
@@ -86,7 +88,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   const { place } = useSocialView();
-  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onAction={action => {
+  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} onAction={action => {
     if (action === "upgrade") scope.openUpgrade?.();
     else if (action === "settings") scope.setShowSettings(true);
     else void scope.handleDisconnectTelegramAccount();
@@ -102,6 +104,6 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     </GalleryHeader>
     {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
     {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu />{account}</GalleryHeader>} />}
-    <InboxLayer acquire={scope.acquireInbox} pauseGallery={scope.pauseGallery} />
+    <InboxLayer acquire={scope.acquireInbox} pauseGallery={scope.pauseGallery} notices={scope.inboxNotices} />
   </>;
 }

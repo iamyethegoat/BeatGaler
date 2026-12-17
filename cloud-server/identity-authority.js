@@ -104,7 +104,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   const transactions = createIdentityTransactions({ pool: gated });
   const oauthFlows = createOAuthFlows({ proveH4, readStart: createOAuthStart(gated, epoch),
     ...(typeof flowNow === 'function' ? { now: flowNow } : {}) });
-  const { sessions, accounts, mfa, completeProviderReauth } = createPostgresAccounts({ pool: gated, transactions, keyring, signupPepper, commandOptions,
+  const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated, transactions, keyring, signupPepper, commandOptions,
     alert, oauthFlows, providerRegistrationOpen: providerRegistrationOpen === true });
   const installations = createIdentityInstallations({ pool: gated, transactions });
   const vaults = createIdentityVaults({ pool: gated, transactions });
@@ -132,6 +132,8 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
     verifyProviderReauth,
     // D8: permit and admission of a verified reauth flow in one transaction (identity-accounts).
     completeProviderReauth,
+    // Ola 3: userId → public name | null, without a session (identity-accounts.publicNameOf). The catalog injects it as ownerNameOf.
+    publicName,
     isOpen: () => open,
     closedReason: () => closedReason,
     // Synchronous: empties P5 and closes admission before the caller drains HTTP and exits.

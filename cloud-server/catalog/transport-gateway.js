@@ -62,6 +62,14 @@ function randomIdToLong(text, bigInt) {
 // Identidad de envío nueva (C7.3): int64 con signo uniforme, en texto, para persistir ANTES de cualquier efecto.
 function newRandomId() { return crypto.randomBytes(8).readBigInt64BE(0).toString(); }
 
+// ADR-0005: en Telegram el documento de una parte no dice nada del beat: nombre `<opId>.<partKey>.bin` y mime neutro (los reales viven en
+// PostgreSQL y vuelven con el acceso). M1 (Telegram real) encontró el nombre del beat y audio/mpeg en el cajón.
+const STORED_MIME = 'application/octet-stream';
+function storedDocumentFor({ operationId, partKey } = {}) {
+  captionFor({ operationId, partKey }); // mismas validaciones que el marcador del caption
+  return { filename: `${operationId}.${partKey}.bin`, mime: STORED_MIME };
+}
+
 function captionFor({ operationId, partKey } = {}) {
   // Validación previa a cualquier efecto: se declara sin efecto posible y permanente (nunca UNCERTAIN ni reconcile).
   if (typeof operationId !== 'string' || !OPERATION_ID_RE.test(operationId)) throw new GatewayError('OPERATION_ID_INVALID', 'operationId is required for the caption marker', { transient: false, effectPossible: false, classification: { kind: 'PERMANENT', effectPossible: false } });
@@ -257,7 +265,7 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
 
 module.exports = Object.freeze({
   GatewayError, SDK_CONTRACT, RESEND_POLICY, ERROR_TABLE, CAPTION_PREFIX,
-  newRandomId, randomIdToLong, longToText, toInt, captionFor, parseCaption, packCaptionFor, PACK_CAPTION_RE, imageCaptionFor, IMAGE_CAPTION_RE,
+  newRandomId, randomIdToLong, longToText, toInt, captionFor, storedDocumentFor, STORED_MIME, parseCaption, packCaptionFor, PACK_CAPTION_RE, imageCaptionFor, IMAGE_CAPTION_RE,
   buildSearch, buildGetMessages, classifyError,
   describeMessage, matchCandidates, reconcileDecision, receiptFromUpdates,
   createTelegramGateway,

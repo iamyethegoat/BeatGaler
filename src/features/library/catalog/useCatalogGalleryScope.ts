@@ -5,7 +5,7 @@ import type { WebDrawerSave } from "../../../components/Drawer";
 import { useGalleryAudio } from "./useGalleryAudio";
 import { useTagColors } from "../../../lib/tagColors";
 import { platform } from "../../../platform";
-import { logoutBeatGalerAccount } from "../../auth/webSession";
+import { getBeatGalerAccountInfo, logoutBeatGalerAccount } from "../../auth/webSession";
 import { createKnownGalleryCards } from "./catalogGalleryCards";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { createGallerySelection, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
@@ -135,7 +135,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const loading = snapshot.status === "loading" || snapshot.status === "resolving";
   const rejectOfflineMutation = (_action: string) => { if (connectionState !== "online") { setNotice(errorNotice("Reconnect to verify your Galer Cloud library.")); return true; } return false; };
   // ---- «Download» de una BeatCard: MP3 / WAV / PROJECT / todo, por el cliente de medios del catálogo (verifica tamaño y hash) ----
-  const downloadPorts = useRef<GalleryDownloadsPorts | null>(null); downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser };
+  const downloadPorts = useRef<GalleryDownloadsPorts | null>(null); downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser, ownerName: () => getBeatGalerAccountInfo().then((account) => account.username || null) };
   const [downloads] = useState(() => createGalleryDownloadsStore(() => downloadPorts.current!));
   const { cloudFiles, downloadBusy, downloaded } = useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
   const publish = (beats: Beat[]) => { if (!beats.length) return; if (publisherFitsScreen()) setPublishing(beats); else void appAlert(PUBLISHER_NEEDS_COMPUTER); };

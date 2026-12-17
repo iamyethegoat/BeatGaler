@@ -1,7 +1,9 @@
 // Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), of a fixed size, its list scrolling inside.
 // Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
-// Closing marks everything shown as read.
+// Closing marks everything shown as read. The one Inbox of the product: moderation notices (Ola 4) come first as rows built by their
+// owner (`notices`); where friends are off (`social` false) it shows only those.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Button, GlassObject, List, Row } from "../../../design-system/components";
 import { FloatingNotice } from "../../../components/FloatingNotice";
 import { ObjectLayer } from "../../../components/ObjectLayer";
@@ -10,7 +12,7 @@ import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
-import { inboxSummary } from "../inboxSummary";
+import { inboxSummary, useInboxSummary } from "../inboxSummary";
 import { socialView, useSocialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
 import { useInboxPlayer, type AcquireInbox } from "./useInboxPlayer";
@@ -23,10 +25,10 @@ const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
 
-type Playback = { acquire?: AcquireInbox; pauseGallery?: () => void };
+type Playback = { acquire?: AcquireInbox; pauseGallery?: () => void; /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[] };
 
-export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose, onChanged, now = Date.now }: Playback & {
-  api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
+export function InboxObject({ acquire, pauseGallery, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: Playback & {
+  /** Friends are on in Galer Cloud; off: only `notices`. */ social?: boolean; api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose,
       setNotice(errorNotice(socialErrorText(error)));
     }
   }, [api]);
-  useEffect(() => { void load(null); }, [load]);
+  useEffect(() => { if (social) void load(null); }, [load, social]);
   useEffect(() => () => {
     const { through, unread } = read.current;
     if (!unread) return;
@@ -94,6 +96,7 @@ export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose,
     <>
       <GlassObject size="medium" title="Inbox" onClose={onClose}>
         <List style={{ height: LIST_HEIGHT, overflowY: "auto" }}>
+          {notices}
           {rows.map((row) => (
             <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
@@ -103,7 +106,7 @@ export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose,
               ))}</> : undefined}
               onRemove={() => void remove(row.seq)} />
           ))}
-          {items !== null && rows.length === 0 && <Row hover={false} title="Nothing new" note="You're all caught up" />}
+          {(items !== null || !social) && rows.length === 0 && !notices?.length && <Row hover={false} title="Nothing new" note="You're all caught up" />}
           {failed && <Row hover={false} title="Inbox unavailable" note="Could not reach Galer Cloud" end={<Button size={36} onClick={() => void load(null)}>Try again</Button>} />}
           {next && <Row title="Show older" onClick={() => void load(next)} />}
         </List>
@@ -116,10 +119,11 @@ export function InboxObject({ acquire, pauseGallery, api = socialApi(), onClose,
 /** The Inbox over whatever page is open, while the social view says it is open. */
 export function InboxLayer(props: Playback) {
   const { inbox } = useSocialView();
+  const social = useInboxSummary().status === "on";
   if (!inbox) return null;
   return (
     <ObjectLayer kind="social" onClose={socialView.closeInbox}>
-      <InboxObject {...props} onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
+      <InboxObject {...props} social={social} onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
     </ObjectLayer>
   );
 }

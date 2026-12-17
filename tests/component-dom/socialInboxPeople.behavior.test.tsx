@@ -143,6 +143,20 @@ describe("header and People", () => {
     expect(menuItems()).toContain("PeopleComing soon (off)");
   });
 
+  it("friends off but moderation notices on: the same Inbox entry opens, and the Inbox shows only those rows without asking for social notices", async () => {
+    fake.state.off = true;
+    await render(<AccountMenu canUpgrade={false} notices onAction={() => {}} />);
+    await click(buttons("Account")[0]);
+    expect(menuItems()).toContain("Inbox");
+    await click(buttons("Inbox")[0]);
+    expect(socialView.get().inbox).toBe(true);
+    const inbox = vi.fn(fake.api.inbox);
+    await render(<InboxObject api={{ ...fake.api, inbox }} social={false} notices={[<p key="n">A beat is hidden from others</p>]} onClose={vi.fn()} />);
+    expect(host.textContent).toContain("A beat is hidden from others");
+    expect(host.textContent).not.toContain("Nothing new");
+    expect(inbox).not.toHaveBeenCalled();
+  });
+
   it("the dot comes with unread notices and goes when they are read; the Inbox entry opens the Inbox", async () => {
     fake.state.summary = { unread: 2, pendingRequests: 1, version: 7 };
     await render(<AccountMenu canUpgrade={false} onAction={() => {}} />);

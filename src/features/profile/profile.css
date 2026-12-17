@@ -1,8 +1,8 @@
 /* Ola 4 · W5: Edit profile, ported from Studio (ola45.css .o45-face-big, .o45-center, .o45-stack, .o45-label, .o45-hint,
    .o45-x; visual.css .vx-person). Layout only: every control is a base component and every value comes from the tokens. */
 .bgp-face { display: grid; justify-items: center; padding: 8px; }
-/* Until there is a photo (W7): the first letter of the @. */
 .bgp-face > span { width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); font-size: 40px; font-weight: 600; text-transform: uppercase; }
+.bgp-face > img { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; }
 .bgp-center { display: flex; justify-content: center; margin: -4px 0 4px; }
 .bgp-stack { display: grid; gap: 10px; margin-top: 12px; }
 .bgp-label { display: block; font-size: 14px; font-weight: 600; color: var(--bg-text-1); margin: 4px 8px -2px; }

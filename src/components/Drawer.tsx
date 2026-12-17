@@ -32,6 +32,7 @@ export type WebDrawerSave = (request:
 
 interface Props {
   beat: Beat;
+  notice?: ReactNode;
   mode: "detail" | "edit";
   tagSuggestions?: string[];
   onClose: () => void;
@@ -92,7 +93,7 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -467,6 +468,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                   {copy.source ? `Saved from @${copy.source.handle}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
+                {notice}
               </>}
 
               {!reviewInfo && !copy && (

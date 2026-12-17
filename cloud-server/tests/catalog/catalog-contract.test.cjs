@@ -78,9 +78,10 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
     if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
     if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
-    if (f === 'routes.js') allowed.push('express');
+    if (f === 'routes.js') allowed.push('express', './public-routes'); // Ola 4 S8: las rutas de la Ola 4 se montan sobre el mismo router
     if (f === 'share-public.js') allowed.push('./share-limits', './door-tokens'); // Ola 3 S3: límites en memoria y forma/hash del token; acceso y arriendos inyectados
     if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
+    if (f === 'public-routes.js') allowed.push('./share-limits'); // Ola 4 S8: los mismos límites en memoria para la galería pública; servicios inyectados, sin red
     if (f === 'profiles.js') allowed.push('../identity-keys'); // S2: el cerrojo de nombres de la identidad (advisory lock en la misma transacción)
     for (const r of reqs) assert.ok(allowed.includes(r), `${f} requiere ${r}`);
   }

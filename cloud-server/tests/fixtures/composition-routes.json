@@ -11,7 +11,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -27,7 +27,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -43,7 +43,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": true
@@ -61,7 +61,7 @@
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -76,7 +76,7 @@
       "cache-control": "no-store",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false

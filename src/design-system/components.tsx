@@ -98,13 +98,13 @@ export function Switch({ checked, onChange, label, disabled }: { disabled?: bool
 /* Menu. Items always carry a symbol. `current` marks the chosen one; `trail` is a count or a direction arrow at the end.
    `disabled` draws the item switched off: it cannot be chosen and the arrow keys skip it. */
 export type MenuItem =
-  | { kind?: "item"; id: string; label: string; icon?: IconName; danger?: boolean; current?: boolean; disabled?: boolean; trail?: ReactNode; trailTone?: "new"; flip?: boolean }
+  | { kind?: "item"; id: string; label: string; href?: string; icon?: IconName; danger?: boolean; current?: boolean; disabled?: boolean; trail?: ReactNode; trailTone?: "new"; flip?: boolean }
   | { kind: "separator"; id: string }
   | { kind: "header"; id: string; label: string };
 /** `autoFocus`: the menu was opened with the keyboard, so its first item takes the focus. Arrows, Home and End move between items. */
 export function Menu({ items, onPick, label, pop, style, autoFocus }: { items: readonly MenuItem[]; onPick?: (id: string) => void; label: string; pop?: boolean; style?: CSSProperties; autoFocus?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const enabled = () => Array.from(host.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+  const enabled = () => Array.from(host.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []);
   useEffect(() => { if (autoFocus) enabled()[0]?.focus(); }, [autoFocus]);
   const move = (event: ReactKeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -112,13 +112,15 @@ export function Menu({ items, onPick, label, pop, style, autoFocus }: { items: r
     const all = enabled();
     if (!all.length) return;
     event.preventDefault();
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const at = all.indexOf(document.activeElement as HTMLElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length;
     all[next].focus();
   };
   return (
     <div ref={host} className="bg-menu" role="menu" aria-label={label} data-pop={pop ? "" : undefined} style={style} onKeyDown={move}>
-      {items.map((item) => item.kind === "separator" ? <hr key={item.id} /> : item.kind === "header" ? <h5 key={item.id}>{item.label}</h5> : (
+      {items.map((item) => item.kind === "separator" ? <hr key={item.id} /> : item.kind === "header" ? <h5 key={item.id}>{item.label}</h5> : item.href ? (
+        <a role="menuitem" key={item.id} href={item.href}>{item.label}</a>
+      ) : (
         <button type="button" role="menuitem" key={item.id} data-danger={item.danger ? "" : undefined} aria-current={item.current ? "true" : undefined}
           disabled={item.disabled} aria-disabled={item.disabled ? "true" : undefined} onClick={() => onPick?.(item.id)}>
           {item.icon && <Icon name={item.icon} />}{item.label}

@@ -68,7 +68,7 @@ const COUNT_SQL = Object.freeze({
 
 // doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store, S2), consultado sobre `pool`.
 // sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct (S4).
-// ownerNameOf(userId) → username | null. keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
+// ownerNameOf(userId) → nombre público | null (identity-authority.publicName; hoy users.username). keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
 function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDirect, ownerNameOf = () => null, limits = null, keyring, now = () => new Date(), log = () => {} } = {}) {
   if (!doorStore || typeof doorStore.resolveToken !== 'function') throw new Error('createSharePublic requires doorStore.resolveToken');
   if (!pool || typeof pool.query !== 'function') throw new Error('createSharePublic requires the pool');
@@ -137,17 +137,19 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     limit('open', originHash);
     const visitorHash = visitorHashOf(visitor);
     const ref = await resolve(token);
-    const page = await asOwner('read', ref.ownerId, async ({ client, uid, ctx }) => {
+    // Ola 4: el nombre que se muestra del dueño es el @ de su perfil; sin perfil todavía, el de ownerNameOf.
+    const { page, handle } = await asOwner('read', ref.ownerId, async ({ client, uid, ctx }) => {
       const door = await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
       const rows = (await client.query(BEATS_SQL, [uid, ref.doorId, ctx.active_generation_id])).rows;
       if (!rows.length) throw hidden();
-      return pageOf(door, rows);
+      const profile = (await client.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [uid])).rows[0];
+      return { page: pageOf(door, rows), handle: profile ? profile.handle : null };
     });
     const firstArt = page.beats.filter((b) => b.hasArtwork).slice(0, PREFETCH_ARTWORK);
     const wanted = [{ beatId: page.beats[0].beatId, slotKey: 'MASTER' }, ...firstArt.map((b) => ({ beatId: b.beatId, slotKey: 'ARTWORK' }))];
     const [session, ownerName, prefetch] = await Promise.all([
       visitorDirect.reserve({ visitorHash, doorId: ref.doorId, originHash }).then((body) => ({ body }), (error) => ({ error })),
-      Promise.resolve().then(() => ownerNameOf(ref.ownerId)).catch(() => null),
+      Promise.resolve().then(() => handle || ownerNameOf(ref.ownerId)).catch(() => null),
       sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: wanted }),
     ]);
     const out = { page: { ...page, ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
@@ -178,27 +180,34 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     };
   }
 
-  // ---------- POST /share/v1/session {token, visitor, sessionId?, tempAuthMetadata?, rebind?} ----------
-  const session = op(async ({ token, visitor, sessionId = null, tempAuthMetadata = null, rebind = false }, originHash) => {
-    limit('session', originHash);
-    const visitorHash = visitorHashOf(visitor);
+
+  // Ambos puntos de entrada comparten origen, cupos y secreto. Solo cambia cómo se valida la puerta.
+  function sessionsFor(resolveDoor) {
+    const session = op(async (input, originHash) => {
+      limit('session', originHash);
+      const visitorHash = visitorHashOf(input.visitor);
+      const doorId = await resolveDoor(input);
+      const { sessionId = null, tempAuthMetadata = null, rebind } = input;
+      return visitorDirect.session({ visitorHash, sessionId, tempAuthMetadata, rebind: rebind === true, doorId, originHash });
+    });
+    // El secreto basta para soltar incluso un arriendo cuya puerta ya se cerró.
+    const stop = op(async ({ visitor, sessionId }) => visitorDirect.stop({ visitorHash: visitorHashOf(visitor), sessionId }));
+    const report = op(async (input, originHash) => {
+      const visitorHash = visitorHashOf(input.visitor);
+      const { sessionId, code, retryAfterMs } = input;
+      if (code !== 'FLOOD_WAIT') throw inputInvalid('CODE');
+      if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
+      limit('report', visitorHash);
+      await resolveDoor(input);
+      return visitorDirect.reportFlood({ visitorHash, sessionId, retryAfterMs, originHash });
+    });
+    return { session, stop, report };
+  }
+
+  const { session, stop, report } = sessionsFor(async ({ token }) => {
     const ref = await resolve(token);
     await asOwner('read', ref.ownerId, ({ client, uid }) => liveDoor(client, { ownerId: uid, doorId: ref.doorId }));
-    return visitorDirect.session({ visitorHash, sessionId: sessionId ?? null, tempAuthMetadata: tempAuthMetadata ?? null, rebind: rebind === true, doorId: ref.doorId, originHash });
-  });
-
-  // ---------- POST /share/v1/session/stop {visitor, sessionId} (sin token: cerrar siempre se puede) ----------
-  const stop = op(async ({ visitor, sessionId }) => visitorDirect.stop({ visitorHash: visitorHashOf(visitor), sessionId }));
-
-  // ---------- POST /share/v1/session/report {token, visitor, sessionId, code:'FLOOD_WAIT', retryAfterMs} ----------
-  const report = op(async ({ token, visitor, sessionId, code, retryAfterMs }, originHash) => {
-    const visitorHash = visitorHashOf(visitor);
-    if (code !== 'FLOOD_WAIT') throw inputInvalid('CODE');
-    if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
-    limit('report', visitorHash);
-    const ref = await resolve(token);
-    await asOwner('read', ref.ownerId, ({ client, uid }) => liveDoor(client, { ownerId: uid, doorId: ref.doorId }));
-    return visitorDirect.reportFlood({ visitorHash, sessionId, retryAfterMs, originHash });
+    return ref.doorId;
   });
 
   // ---------- POST /share/v1/access {token, visitor, items: [{beatId, slot}] (1..24)} ----------
@@ -244,7 +253,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   const played = counter('plays');
   const downloaded = counter('downloads');
 
-  return Object.freeze({ open, session, stop, report, access, played, downloaded });
+  return Object.freeze({ open, sessionsFor, session, stop, report, access, played, downloaded });
 }
 
 module.exports = { VISITOR_RE, ITEMS_MAX, SHARE_LIMITS, createSharePublic };

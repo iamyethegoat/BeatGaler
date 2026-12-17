@@ -365,6 +365,17 @@
           ],
           "kind": "node-test",
           "network": "loopback"
+        },
+        {
+          "id": "ola4-catalog-routes",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola4-routes.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
         }
       ]
     },
@@ -669,6 +680,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-ola4-sharing.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-http-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-http.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 600000

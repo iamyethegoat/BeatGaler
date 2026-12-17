@@ -102,6 +102,27 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 - Los cajones y la pertenencia de sus bots los prepara el operador con `cloud-server/operator/drawers-cli.js` (MASTER, fuera del Cloud). Sin un cajón OPEN y al menos un bot elegible, el alta de biblioteca, la sesión Direct, los tickets y el MAIN responden `503 DRAWERS_NOT_READY`; `/readyz` no lo muestra.
 - El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off share=on|off` (`share`: la API pública `/share/v1`, que pide puertas y Direct B).
 
+### Preparar producción (M2): bots y cajones
+
+Tras desplegar el SHA de la Ola 2. Todo en la instancia como `ec2-user` con `beatgaler-start drawers …`: usa el pool (`TRANSPORT_BOTS_FILE`), MANAGER y MASTER del Cloud, y le pasa la URL de PostgreSQL por nombre de variable. Ningún token sale en la salida. Sin `--apply` solo simula. Con `--apply`, `--confirm <destino>` hace de confirmación (por SSM no hay terminal). Se puede hacer con el Cloud en marcha. Si coincide con el monitor responde `MASTER_BUSY`: repetir en unos minutos. Ante `FLOOD_WAIT` o `MASTER_DEADLINE_EXCEEDED` se para: repetir más tarde (todo es idempotente).
+
+Por SSM (cada orden, primero sin `--apply`; leer la salida con `aws ssm get-command-invocation --instance-id … --command-id …`):
+
+```bash
+aws ssm send-command --region us-east-2 --instance-ids i-0053e156e4646e799 --document-name AWS-RunShellScript \
+  --parameters 'commands=["sudo -u ec2-user /usr/local/bin/beatgaler-start drawers status"]'
+```
+
+1. `drawers status`: bots (papel, familia, identidad, `allowed`, `eligible`, arriendos), familias y cajones con `missing`.
+2. Bots nuevos: el propietario los añade antes al archivo del pool (gestionados por MANAGER). Después, `drawers sync-bots` y `drawers sync-bots --apply --confirm transport_bots`. Da de alta los que faltan con su identidad (`getMe`). No toca los conflictos (`conflicts`) ni da de baja a nadie (`notInPool` solo avisa).
+3. Si `sync-bots` lista `notAllowed`: `beatgaler-start native allow-bots --manifest /tmp/allow-bots.json`, y después con `--apply`. El manifiesto es `{ environment_id, add_bot_ids, approval_ref }`. Sin esto ese bot nunca es elegible.
+4. `drawers create-drawer --family A`, después `--apply --confirm A`. Anotar el `drawerId` de la salida.
+5. `drawers add-bots --family A --role TRANSPORT --bots Bot01,Bot02,Bot03`, después `--apply --confirm A`. Lo mismo con `--role VISITOR` para los de visitante. MASTER nombra admin a cada bot en cada cajón vivo de la familia, uno cada 2 s. Repetirlo solo completa lo que falte. Sin `--bots`, toma los bots de la familia con ese papel (sirve tras crear un cajón nuevo).
+6. `drawers open-drawer --drawer dr-A-…`, después `--apply --confirm dr-A-…`.
+7. `drawers status`: cada TRANSPORT con `eligible: true` y cada cajón con `missing: []`. Desde ahí el alta, la sesión Direct y los tickets dejan de responder `503 DRAWERS_NOT_READY`.
+
+Retirar un bot: `drawers retire-bot --bot BotNN --reason "…"`, después `--apply --confirm BotNN`. Deja de ser elegible, sale de los cajones en SQL (REMOVED) y queda en `audit_events`; no borra historia. Sus arriendos vivos pasan a otro bot en la siguiente renovación. En Telegram sigue como admin hasta que MASTER lo quite (el monitor lo enseña en `unknownAdmins`).
+
 ## Restauración de PostgreSQL
 
 Procedimiento, alcance y pasos pendientes de verificar: [POSTGRES-RESTORE.md](POSTGRES-RESTORE.md).

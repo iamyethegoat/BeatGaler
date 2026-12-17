@@ -36,6 +36,13 @@ test('caption: marcador no ambiguo op/part, parse estricto, ids inválidos recha
   for (const partKey of ['MASTER:0', 'FILES:0:0', 'ARTWORK:0', 'PROJECT:0', 'a.b-c_d']) assert.deepEqual(g.parseCaption(g.captionFor({ operationId: 'top-abc', partKey })), { operationId: 'top-abc', partKey });
 });
 
+test('documento guardado: nombre <opId>.<partKey>.bin y mime neutro, sin nada del beat; ids inválidos se rechazan como el caption', () => {
+  assert.deepEqual(g.storedDocumentFor({ operationId: 'top-abc', partKey: 'MASTER:0' }), { filename: 'top-abc.MASTER:0.bin', mime: 'application/octet-stream' });
+  assert.equal(g.STORED_MIME, 'application/octet-stream');
+  assert.throws(() => g.storedDocumentFor({ operationId: 'top abc', partKey: 'm0' }), (e) => e.code === 'OPERATION_ID_INVALID');
+  assert.throws(() => g.storedDocumentFor({ operationId: 'top-abc', partKey: '' }), (e) => e.code === 'PART_KEY_INVALID');
+});
+
 test('peticiones TL del SDK instalado: SendMedia con randomId explícito y forceFile, Search con filtro documento y límite ≤100, GetMessages por tipo de peer; serializan', () => {
   const caption = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
   const send = telegramOp.buildSendMedia(sdk, { peer: channel(), inputFile: inputFile(), mimeType: 'audio/wav', fileName: 'a.wav', caption, randomId: '-5' });

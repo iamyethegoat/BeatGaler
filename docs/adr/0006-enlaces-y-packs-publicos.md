@@ -13,7 +13,8 @@
 **Consecuencias.**
 - Manifiestos: `catalog/api-manifest.json` v16 (rutas del dueño) y `catalog/share-api-manifest.json` v1; una prueba los compara con las rutas montadas.
 - nginx sirve `/p/` y `/l/` con `share.html` y enmascara el token en el log; cada `location` con `add_header` propio repite las cabeceras de seguridad (nginx no las hereda).
-- Sin probar con proveedor real: capacidad de los bots VISITOR (puerta G-SHARE, B1). El nombre público del dueño (`ownerName`) llega `null` hasta que el puerto de cuentas exponga una lectura pública.
+- Sin probar con proveedor real: capacidad de los bots VISITOR (puerta G-SHARE, B1).
+- El nombre público del dueño (`ownerName`) lo da una sola función inyectada, `identity-authority.publicName` (hoy `users.username` de una cuenta viva; la Ola 4 la cambia por el @ del perfil público). Nunca sale el id, el correo ni nada privado.
 
 **Estado.** Aceptada (S5 integrada en `local/limpieza-ola3-s5-20261217`); producción solo tras la Ola 2 y con la bandera encendida por el propietario.
 

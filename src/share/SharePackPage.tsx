@@ -31,10 +31,13 @@ export const SHARE_TEXT = {
 /** What the page needs from an open link: its contents, its files and the one audio element. */
 export interface ShareSession {
   page: SharePage;
+  report?: { doorToken: string };
   media: ShareMedia;
   audio: HTMLAudioElement;
   /** A play counted after 1 s of audio (the server keeps one per visitor, beat and 30 min). */
   played(beatId: string): void;
+  /** A downloaded MP3 (alone or in «Download all»): counted by the server, never in the way of the download. */
+  downloaded(beatId: string): void;
   /** The transport is waiting because the server is busy: how long until it tries again. */
   onBusy(listener: (retryAfterMs: number) => void): () => void;
 }
@@ -43,6 +46,9 @@ export interface ShareSession {
 // page stays light (≤ 90 KB). The sound never waits for it: it lives in `sharePlayer`.
 const loadPlayer = () => import("../components/Player");
 const Player = lazy(loadPlayer);
+/** Report opens the main Web in another tab: this page carries no session. The fragment never travels to the server. */
+const reportBeat = (doorToken: string, beatId: string) =>
+  window.open(`/report#door=${encodeURIComponent(doorToken)}&beat=${encodeURIComponent(beatId)}`, "_blank", "noopener");
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 /** A cover on its way: an empty picture over the dark square of share.css. */
@@ -248,14 +254,18 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     if (downloading.current.has(beat.beatId)) return;
     downloading.current.add(beat.beatId);
     setToast({ text: `Downloading ${beat.name}.mp3`, download: true });
-    void beatMp3(beat, ports).then((got) => { if (got) saveBlobWithBrowser(got.blob, got.filename); }, () => setToast({ text: `Couldn't download ${beat.name}.` }))
+    void beatMp3(beat, ports).then((got) => {
+      if (!got) return;
+      saveBlobWithBrowser(got.blob, got.filename);
+      session.downloaded(beat.beatId);
+    }, () => setToast({ text: `Couldn't download ${beat.name}.` }))
       .finally(() => downloading.current.delete(beat.beatId));
   };
   const downloadAll = () => {
     if (zipping !== null) return;
     setZipping(0);
     void packZip(page.title, beats, ports, { limitBytes: isPhone() ? ZIP_LIMIT_BYTES.phone : ZIP_LIMIT_BYTES.computer, onProgress: setZipping }).then((result) => {
-      if (result.status === "done") saveBlobWithBrowser(result.blob, result.filename);
+      if (result.status === "done") { saveBlobWithBrowser(result.blob, result.filename); for (const beatId of result.beatIds) session.downloaded(beatId); }
       else if (result.status === "too-large") setToast({ text: "This pack is too big to download at once. Download each beat." });
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
   };
@@ -283,7 +293,10 @@ export function SharePackPage({ session }: { session: ShareSession }) {
           <List>
             {beats.map((beat, index) => <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={noteOf(beat)}
               current={started && state.index === index} onClick={() => playAt(index)}
-              end={canDownload(beat) ? <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} /> : undefined} />)}
+              end={<>
+                {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
+                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat.beatId); }}>Report</Button>}
+              </>} />)}
           </List>
         </> : link && (
           <header className="sm-head sm-one">
@@ -293,6 +306,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
+              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link.beatId)}>Report</Button>}
             </div>
           </header>
         )}

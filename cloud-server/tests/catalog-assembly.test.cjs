@@ -83,12 +83,13 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   delete require.cache[assemblyPath];
   t.after(() => { delete require.cache[assemblyPath]; });
   const assembly = require(assemblyPath);
+  const ownerNameOf = async () => 'purp';
   const runServer = (env = {}, { pool: serverPool = pool } = {}) => assembly.assembleServerCatalog({
-    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
+    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring, ownerNameOf,
   });
   return {
     assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social, copies, stopSweep,
-    prepareControlPlaneCutover, runServer,
+    prepareControlPlaneCutover, runServer, ownerNameOf,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
   };
@@ -106,7 +107,8 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('operations').fileKeys, f.fileKeys);
   assert.equal(f.input('media').fileKeys, f.fileKeys);
   const { resolveAccess, log: doorsLog, ...doorsInput } = f.input('doors');
-  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null });
+  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null,
+    ownerNameOf: f.ownerNameOf }, 'the public name of the owner (identity-authority.publicName) reaches the doors as server.js hands it');
   assert.deepEqual([typeof resolveAccess, typeof doorsLog], ['function', 'function']);
   assert.deepEqual([services.drawers, services.doors, services.stopMembershipMonitor], [null, null, null], 'sin Direct no hay cajones ni monitor');
   assert.equal(services.authority, f.authority);
@@ -287,4 +289,30 @@ test('X120: el worker acepta las banderas G2 sin consultar la exposición de la 
     assert.equal(f.input(consumer).catalogConfig, config);
   }
   await assert.rejects(f.runServer(env), /requires REUSED_UNROTATED SQL activation/);
+});
+
+test('Ola 4: perfiles, carpetas, galería pública, denuncias y foto solo existen con las puertas, sobre sus mismos servicios', async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.runServer({ BEATGALER_DOORS_ENABLED: 'true' })).publicSide, null, 'sin puertas construidas no hay lado público');
+  const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (this.filename === assemblyPath && request === './catalog/shared-media') return { buildDoors: ({ enabled }) => (enabled ? doors : null) };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  f.queries.signer = { sign: () => 'cursor', verify: () => ({ payload: {} }) };
+  f.authority.requireLibraryForMutation = async () => ({});
+  const pool = { ...f.pool, connect: async () => assert.fail('assembling opens no connection') };
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  assert.equal((await run({})).publicSide, null, 'bandera apagada: null y sus rutas responden 404');
+  const { publicSide, doors: mounted } = await run({ BEATGALER_DOORS_ENABLED: 'true' });
+  assert.equal(mounted, doors);
+  assert.deepEqual(Object.keys(publicSide).sort(), ['folders', 'gallery', 'images', 'moderation', 'profiles', 'sessions']);
+  assert.deepEqual(Object.keys(publicSide.profiles).sort(), ['checkHandle', 'getMine', 'putMine']);
+  assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags', 'visitorDoor']);
+  for (const name of ['list', 'create', 'update', 'remove', 'addItems', 'removeItems']) assert.equal(typeof publicSide.folders[name], 'function', name);
+  for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
+  for (const name of ['begin', 'publish', 'cancel', 'access', 'publicAccess']) assert.equal(typeof publicSide.images[name], 'function', name);
 });

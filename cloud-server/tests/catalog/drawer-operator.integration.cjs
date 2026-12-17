@@ -36,13 +36,13 @@ async function withDb(fn) {
 // MASTER doble: canales con sus admins y un registro de cada RPC con el estado SQL del miembro en ese momento.
 function fakeMaster(pool, clock) {
   const channels = new Map(); let next = 7_000_000_001n;
-  const timeline = []; const failEdit = new Map(); let adminLog = [];
+  const timeline = []; const failEdit = new Map(); const lookups = []; let adminLog = [];
   const byUsername = new Map(Object.entries(TG).map(([botId, id]) => [`${botId.toLowerCase()}_bot`, id]));
   const botOf = (tg) => Object.keys(TG).find((b) => TG[b] === String(tg));
   const chOf = (entity) => { const c = channels.get(String(entity.id)); if (!c) throw rpcError('CHANNEL_INVALID'); return c; };
   const client = {
     async *iterDialogs() { for (const id of channels.keys()) yield { entity: { className: 'Channel', id: bigInt(id) } }; },
-    async getEntity(name) { const id = byUsername.get(String(name).replace(/^@/, '')); if (!id) throw rpcError('USERNAME_NOT_OCCUPIED'); return { className: 'User', id: bigInt(id) }; },
+    async getEntity(name) { lookups.push(String(name)); const id = byUsername.get(String(name).replace(/^@/, '')); if (!id) throw rpcError('USERNAME_NOT_OCCUPIED'); return { className: 'User', id: bigInt(id) }; },
     async invoke(req) {
       const entry = { rpc: req.className, at: clock.now(), busy: pool.totalCount - pool.idleCount };
       timeline.push(entry);
@@ -54,8 +54,10 @@ function fakeMaster(pool, clock) {
       if (req.className === 'channels.EditAdmin') {
         const tg = String(req.userId.id); entry.botId = botOf(tg); entry.rights = granted(req.adminRights); entry.other = req.adminRights.other === true;
         entry.sqlState = (await pool.query("SELECT m.state FROM transport_drawer_members m JOIN transport_drawers d ON d.drawer_id = m.drawer_id WHERE d.chat_id = $1 AND m.bot_id = $2", [`-100${req.channel.id}`, entry.botId])).rows[0]?.state ?? null;
+        if (failEdit.get(entry.botId) === 'HANG') return new Promise(() => {});
         if (failEdit.has(entry.botId)) throw rpcError(failEdit.get(entry.botId));
-        if (!entry.rights.length && !entry.other) ch.admins.delete(tg); else ch.admins.set(tg, req.adminRights);
+        // Como Telegram real (M1): todo admin de canal vuelve también con banUsers y other.
+        if (!entry.rights.length && !entry.other) ch.admins.delete(tg); else ch.admins.set(tg, { ...req.adminRights, banUsers: true, other: true });
         return {};
       }
       if (req.className === 'channels.GetParticipant') {
@@ -72,7 +74,7 @@ function fakeMaster(pool, clock) {
     },
   };
   const port = op.createMasterPort({ client, masterId: 'Master01', botIdentity: async (botId) => ({ username: `${botId.toLowerCase()}_bot`, telegramUserId: TG[botId] }) });
-  return { client, port, channels, timeline, failEdit, setAdminLog: (events) => { adminLog = events; }, channelOf: (chatId) => channels.get(String(chatId).replace(/^-100/, '')) };
+  return { client, port, channels, timeline, failEdit, lookups, setAdminLog: (events) => { adminLog = events; }, channelOf: (chatId) => channels.get(String(chatId).replace(/^-100/, '')) };
 }
 function fakeClock() { let t = 0; return { now: () => t, sleep: async (ms) => { t += ms; }, advance: (ms) => { t += ms; } }; }
 const rpcs = (m, name) => m.timeline.filter((e) => e.rpc === name);
@@ -263,4 +265,137 @@ test('CLI contra SQL real: simulación sin efectos; --apply sin confirmar no cam
   const status = (await cli.run(['status'])).result;
   assert.deepEqual(status.drawers.map((x) => [x.drawer_id, x.state, x.members]), [[d.drawerId, 'OPEN', { ACTIVE: 1 }]]);
   await assert.rejects(cli.run(['seal-drawer', '--drawer', 'dr-nope', '--reason', 'x']), (e) => { const x = cli.describeError(e); return x.code === 'DRAWER_UNKNOWN' && x.exit_code === 3; });
+}));
+
+// ---------- M2: alta de bots desde el pool, alta por familia, retirada e informe ----------
+
+test('sync-bots: el pool del servidor entra en transport_bots con su identidad; simulación sin efectos, idempotente y sin tocar conflictos', () => withDb(async (pool) => {
+  await pool.query("UPDATE transport_bots SET telegram_user_id = '1021' WHERE id = 'Bot21'");
+  await pool.query("UPDATE transport_bots SET telegram_user_id = '9999' WHERE id = 'Bot22'");
+  const ids = { Bot20: '1020', Bot21: '1021', Bot22: '1022', Bot30: '1030', Bot32: '1021' };
+  let asked = 0;
+  const botIdentity = async (botId) => {
+    asked++;
+    if (botId === 'Bot31') throw Object.assign(new Error('no identity'), { code: 'BOT_IDENTITY_UNAVAILABLE' });
+    return { username: `${botId.toLowerCase()}_bot`, telegramUserId: ids[botId] };
+  };
+  const poolBotIds = async () => ['Bot20', 'Bot21', 'Bot22', 'Bot30', 'Bot31', 'Bot32'];
+  const o = op.createDrawerOperator({ pool, botIdentity, poolBotIds });
+  const snap = await tableHash(pool);
+  const dry = await o.syncBots({ dryRun: true });
+  assert.equal(await tableHash(pool), snap, 'la simulación no escribe');
+  assert.deepEqual([dry.pool, dry.insert, dry.identify, dry.unchanged], [6, [{ botId: 'Bot30', telegramUserId: '1030' }], [{ botId: 'Bot20', telegramUserId: '1020' }], ['Bot21']]);
+  assert.deepEqual(dry.conflicts, [{ botId: 'Bot22', code: 'BOT_IDENTITY_MISMATCH' }, { botId: 'Bot32', code: 'BOT_IDENTITY_TAKEN', heldBy: 'Bot21' }]);
+  assert.deepEqual([dry.failed, dry.notInPool, dry.retired, dry.notAllowed], [[{ botId: 'Bot31', code: 'BOT_IDENTITY_UNAVAILABLE' }], ['Bot23'], [], []]);
+
+  const applied = await o.syncBots();
+  assert.equal(asked, 6, 'getMe una vez por bot y operador: la aplicación usa lo que vio la simulación');
+  assert.deepEqual([applied.insert.length, applied.identify.length, applied.conflicts.length], [1, 1, 2]);
+  assert.deepEqual((await pool.query('SELECT id, telegram_user_id, role, family_id, quarantined FROM transport_bots ORDER BY id')).rows, [
+    { id: 'Bot20', telegram_user_id: '1020', role: 'TRANSPORT', family_id: null, quarantined: false },
+    { id: 'Bot21', telegram_user_id: '1021', role: 'TRANSPORT', family_id: null, quarantined: false },
+    { id: 'Bot22', telegram_user_id: '9999', role: 'TRANSPORT', family_id: null, quarantined: false },
+    { id: 'Bot23', telegram_user_id: null, role: 'TRANSPORT', family_id: null, quarantined: false },
+    { id: 'Bot30', telegram_user_id: '1030', role: 'TRANSPORT', family_id: null, quarantined: false },
+  ], 'el conflicto (Bot22) y el bot sin identidad (Bot31) no se tocan; nadie se da de baja');
+  const again = await op.createDrawerOperator({ pool, botIdentity, poolBotIds }).syncBots();
+  assert.deepEqual([again.insert, again.identify, again.unchanged], [[], [], ['Bot20', 'Bot21', 'Bot30']], 'repetir no cambia nada');
+  await rejects(op.createDrawerOperator({ pool, botIdentity, poolBotIds: async () => [] }).syncBots({ dryRun: true }), 'BOT_POOL_EMPTY');
+  await rejects(op.createDrawerOperator({ pool, botIdentity, poolBotIds: async () => ['Bot20', 'Bot20'] }).syncBots({ dryRun: true }), 'BOT_POOL_INVALID');
+}));
+
+test('add-bots por familia: cada cajón vivo, idempotente, una resolución por bot; un bot nuevo de la familia solo es elegible dentro de todos', () => withDb(async (pool) => {
+  const { m, o, d } = await openFamily(pool);
+  const d2 = await o.createDrawer({ familyId: 'A' });
+  const edits = () => rpcs(m, 'channels.EditAdmin').length;
+  const before = edits(); const snap = await tableHash(pool);
+  const dry = await o.addBotsToFamily({ familyId: 'A', role: 'TRANSPORT', dryRun: true });
+  assert.deepEqual(dry.bots, ['Bot20', 'Bot21'], 'sin lista: los bots de la familia con ese papel');
+  assert.deepEqual(Object.fromEntries(dry.drawers.map((x) => [x.drawerId, [x.add, x.alreadyActive]])), { [d.drawerId]: [[], ['Bot20', 'Bot21']], [d2.drawerId]: [['Bot20', 'Bot21'], []] });
+  assert.equal(await tableHash(pool), snap); assert.equal(edits(), before);
+
+  const lookups = m.lookups.length;
+  const r = await o.addBotsToFamily({ familyId: 'A', role: 'TRANSPORT' });
+  assert.equal(r.stoppedBy, null);
+  assert.equal(edits() - before, 2, 'solo los que faltan');
+  await o.addBotsToFamily({ familyId: 'A', role: 'VISITOR' });
+  assert.equal((await o.openDrawer({ drawerId: d2.drawerId })).changed, true, 'con toda la familia dentro, el cajón nuevo abre');
+  assert.equal(m.lookups.length, lookups, 'los bots ya resueltos en esta sesión MASTER no se vuelven a buscar');
+  const repeat = edits();
+  await o.addBotsToFamily({ familyId: 'A', role: 'TRANSPORT' });
+  assert.equal(edits(), repeat, 'repetir no llama a Telegram');
+
+  // Un bot nuevo entra en la familia por la lista; no es elegible hasta estar ACTIVE en todos los cajones vivos.
+  await pool.query("UPDATE transport_bots SET telegram_user_id = '1023' WHERE id = 'Bot23'");
+  m.failEdit.set('Bot23', 'CHAT_ADMIN_REQUIRED');
+  const half = await o.addBotsToFamily({ familyId: 'A', role: 'TRANSPORT', botIds: ['Bot23'] });
+  assert.deepEqual(half.drawers.map((x) => x.failed.map((f) => f.code)), [['CHAT_ADMIN_REQUIRED'], ['CHAT_ADMIN_REQUIRED']]);
+  const bot23 = async () => (await o.status()).bots.find((b) => b.id === 'Bot23');
+  assert.deepEqual([(await bot23()).family_id, (await bot23()).eligible], ['A', false]);
+  assert.deepEqual((await o.status()).drawers.map((x) => x.missing), [['Bot23'], ['Bot23']]);
+  m.failEdit.clear();
+  await o.addBotsToFamily({ familyId: 'A', role: 'TRANSPORT', botIds: ['Bot23'] });
+  assert.equal((await bot23()).eligible, true);
+  assert.equal(m.lookups.length - lookups, 1, 'Bot23 se busca una sola vez en dos cajones y dos intentos');
+  const st = await o.status();
+  assert.deepEqual(st.drawers.map((x) => [x.state, x.members, x.missing]), [['OPEN', { ACTIVE: 4 }, []], ['OPEN', { ACTIVE: 4 }, []]]);
+  assert.deepEqual(st.bots.map((b) => [b.id, b.role, b.family_id, b.allowed, b.eligible, b.live_leases]),
+    [['Bot20', 'TRANSPORT', 'A', true, true, 0], ['Bot21', 'TRANSPORT', 'A', true, true, 0], ['Bot22', 'VISITOR', 'A', true, false, 0], ['Bot23', 'TRANSPORT', 'A', true, true, 0]]);
+  await rejects(o.addBotsToFamily({ familyId: 'B', role: 'TRANSPORT' }), 'DRAWER_FAMILY_EMPTY');
+}));
+
+test('add-bots: un EditAdmin sin respuesta vence su plazo, para la tanda y deja el miembro PENDING (no elegible); repetir lo completa', () => withDb(async (pool) => {
+  const clock = fakeClock(); const m = fakeMaster(pool, clock);
+  const o = op.createDrawerOperator({ pool, master: m.port, now: clock.now, sleep: clock.sleep, rpcTimeoutMs: 50 });
+  const d = await o.createDrawer({ familyId: 'A' });
+  m.failEdit.set('Bot20', 'HANG');
+  const r = await o.addBots({ drawerId: d.drawerId, botIds: ['Bot20', 'Bot21'], role: 'TRANSPORT' });
+  assert.deepEqual([r.failed, r.skipped, r.stoppedBy], [[{ botId: 'Bot20', code: 'MASTER_DEADLINE_EXCEEDED' }], ['Bot21'], { code: 'MASTER_DEADLINE_EXCEEDED' }]);
+  assert.equal((await member(pool, d.drawerId, 'Bot20')).state, 'PENDING');
+  m.failEdit.clear();
+  assert.deepEqual((await o.addBots({ drawerId: d.drawerId, botIds: ['Bot20', 'Bot21'], role: 'TRANSPORT' })).active, ['Bot20', 'Bot21']);
+}));
+
+test('retire-bot: deja de ser elegible y sale de los cajones en SQL sin borrar historia; el monitor no lo repara; idempotente', () => withDb(async (pool) => {
+  const { m, o, d, clock } = await openFamily(pool);
+  await pool.query(`INSERT INTO direct_session_leases(session_id, user_id, web_session_hash, bot_id, family_id, status, expires_at)
+    VALUES ($1, 'u1', $2, 'Bot21', 'A', 'ACTIVE', now() + interval '10 minutes')`, [`ds-${crypto.randomUUID()}`, 'a'.repeat(64)]);
+  await rejects(o.retireBot({ botId: 'Bot21', reason: ' ' }), 'BOT_RETIRE_REASON_REQUIRED');
+  await rejects(o.retireBot({ botId: 'Nope', reason: 'x' }), 'BOT_UNKNOWN');
+  const snap = await tableHash(pool);
+  assert.deepEqual(await o.retireBot({ botId: 'Bot21', reason: 'token expuesto', dryRun: true }), { dryRun: true, botId: 'Bot21', quarantine: true, removeFrom: [d.drawerId], liveLeases: 1 });
+  assert.equal(await tableHash(pool), snap);
+  const r = await o.retireBot({ botId: 'Bot21', reason: 'token expuesto' });
+  assert.deepEqual([r.changed, r.removeFrom], [true, [d.drawerId]]);
+  assert.deepEqual(await member(pool, d.drawerId, 'Bot21'), { state: 'REMOVED', rights: 'POST_ONLY', repair_attempts: 0, verified: true }, 'la fila sigue');
+  const audit = (await pool.query("SELECT subject_id, details FROM audit_events WHERE event_type = 'drawers.retire_bot'")).rows;
+  assert.deepEqual(audit.map((a) => [a.subject_id, a.details.reason, a.details.removedFrom, a.details.liveLeases]), [['Bot21', 'token expuesto', [d.drawerId], 1]]);
+  const bot21 = (await o.status()).bots.find((b) => b.id === 'Bot21');
+  assert.deepEqual([bot21.quarantined, bot21.eligible], [true, false]);
+  assert.deepEqual((await o.status()).drawers[0].missing, [], 'un bot retirado no falta en ningún cajón');
+  assert.deepEqual((await o.retireBot({ botId: 'Bot21', reason: 'otra vez' })).changed, false);
+  await rejects(o.addBots({ drawerId: d.drawerId, botIds: ['Bot21'], role: 'TRANSPORT' }), 'BOT_NOT_READY');
+  // Aunque salga del canal, el monitor ya no lo vuelve a nombrar; si sigue dentro, lo enseña como admin desconocido.
+  const editsBefore = rpcs(m, 'channels.EditAdmin').length; clock.advance(60_000);
+  const pass = await o.monitorOnce();
+  assert.deepEqual([pass.missing, pass.repaired, pass.unknownAdmins], [[], [], [{ drawerId: d.drawerId, telegramUserId: TG.Bot21 }]]);
+  assert.equal(rpcs(m, 'channels.EditAdmin').length, editsBefore);
+}));
+
+test('CLI: sync-bots, add-bots --family y retire-bot con --confirm (sin terminal); un --confirm distinto no aplica', () => withDb(async (pool) => {
+  const clock = fakeClock(); const m = fakeMaster(pool, clock);
+  const poolBotIds = async () => ['Bot20', 'Bot21'];
+  const botIdentity = async (botId) => ({ username: `${botId.toLowerCase()}_bot`, telegramUserId: TG[botId] });
+  const createOperator = (opts) => op.createDrawerOperator({ ...opts, botIdentity, poolBotIds });
+  const cli = createDrawersCli({ pool, openMaster: async () => ({ port: m.port, close: async () => {} }), confirm: async () => { throw new Error('no terminal'); }, now: clock.now, sleep: clock.sleep, createOperator });
+  const snap = await tableHash(pool);
+  await assert.rejects(cli.run(['sync-bots', '--apply', '--confirm', 'otra-cosa']), (e) => cli.describeError(e).code === 'NOT_CONFIRMED');
+  assert.equal(await tableHash(pool), snap);
+  assert.equal((await cli.run(['sync-bots', '--apply', '--confirm', 'transport_bots'])).result.result.identify.length, 2);
+  await cli.run(['create-drawer', '--family', 'A', '--apply', '--confirm', 'A']);
+  const added = (await cli.run(['add-bots', '--family', 'A', '--bots', 'Bot20,Bot21', '--role', 'TRANSPORT', '--apply', '--confirm', 'A'])).result.result;
+  assert.deepEqual(added.drawers.map((x) => x.active), [['Bot20', 'Bot21']]);
+  assert.equal((await cli.run(['retire-bot', '--bot', 'Bot21', '--reason', 'prueba', '--apply', '--confirm', 'Bot21'])).result.result.changed, true);
+  const st = (await cli.run(['status'])).result;
+  assert.deepEqual([st.mode, st.bots.map((b) => [b.id, b.quarantined]), st.drawers.map((x) => x.members)], ['read-only', [['Bot20', false], ['Bot21', true], ['Bot22', false], ['Bot23', false]], [{ ACTIVE: 1, REMOVED: 1 }]]);
 }));

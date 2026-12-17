@@ -9,6 +9,7 @@ const { assertProductionStateDir } = require("./state-dir");
 const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
+const { createModerationMail } = require("./moderation-mail");
 const { installProductiveTempAuthBoundary } = require("./productive-temp-auth-boundary");
 const { installSecurityHeaders } = require("./security-headers");
 const { postgresConfig } = require("./postgres-runtime-config");
@@ -49,6 +50,7 @@ async function start(boot) {
   let externalWaitPool = null;
   let catalogGatewayRuntime = null;
   let stopCatalogTimers = null;
+  let moderationMail = null;
   // The server keyring, resolved once: the account authority and the catalog file keys share it.
   let keyring = null;
   let account = null;
@@ -108,6 +110,7 @@ async function start(boot) {
       stopping = true;
       identity?.close('SHUTDOWN');
       await account?.stopWorker();
+      await moderationMail?.stop();
       await stopCatalogTimers?.();
       await catalogGatewayRuntime?.close?.();
       await Promise.all([lifecycleRuntime.stop(), reconciliationRuntime.stop()]);
@@ -121,11 +124,12 @@ async function start(boot) {
 
   // One storage lifecycle over the vaults of the authority (SQL rows only since Ola 2): A and B provision through it.
   const storage = createCloudStorage({ vaults: identity.port.vaults });
+  const mailNotifier = createAccountEmailNotifier({ env });
   account = createAccountComposition({
     identity, express, env, pool, durableStore: booted.durableStore, storage,
     resolveUserPlan: accessRuntime.resolveUserPlan,
     registrationOpen: () => publicRegistrationOpen(getRuntimeEnv()),
-    sesNotifier: createAccountEmailNotifier({ env }),
+    sesNotifier: mailNotifier,
     alert: portAlerts.alert,
   });
   installProductiveTempAuthBoundary(guardContext);
@@ -135,7 +139,7 @@ async function start(boot) {
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
   const { stopMembershipMonitor, stopInboxSweep, ...catalogServices } = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring,
+    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
   // The drawer membership monitor and the hourly Inbox sweep stop before PostgreSQL closes (beforeClose).
@@ -191,6 +195,10 @@ async function start(boot) {
   reconciliationRuntime.start();
   // B: the mail worker starts once writes are admitted, and stops before PostgreSQL closes (beforeClose).
   account.startWorker();
+  // Ola 4: moderation notices (reports, decisions, appeals) leave through the same mail notifier; only with the doors on.
+  if (pool && catalogServices.publicSide && typeof mailNotifier === 'function') {
+    moderationMail = createModerationMail({ pool, send: mailNotifier, alertTo: catalogContext.config.moderationAlertTo }).start();
+  }
 }
 
 const boot = { serving: false, closePools: null };

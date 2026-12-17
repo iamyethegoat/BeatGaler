@@ -1,5 +1,5 @@
 'use strict';
-// LAB navegador: orquestador. Uso: node scripts/catalog-lab/lab.cjs <up|down|status|detect|cloud-restart> [--keep-pg] [--seed N]
+// LAB navegador: orquestador. Uso: node scripts/catalog-lab/lab.cjs <up|down|status|detect|cloud-restart|web-restart> [--keep-pg] [--seed N]
 //   up     PG efímero propio (WSL) → bootstrap → Cloud real + gateway fake + siembra → Vite → espera siembra
 //   down   mata Cloud/Vite, borra la DB/rol del LAB y detiene+borra el clúster WSL (salvo --keep-pg)
 //   status procesos, puertos y estado de siembra
@@ -43,10 +43,26 @@ function cloudEnv(cfg) {
   const env = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP, USERPROFILE: process.env.USERPROFILE, ...cfg.env, DATABASE_URL: cfg.databaseUrl, LAB_STATE_DIR: L2.STATE_DIR, LAB_SEED_N: String(cfg.seedN), ...(process.env.LAB_SYNTH_AUDIO ? { LAB_SYNTH_AUDIO: process.env.LAB_SYNTH_AUDIO } : {}),
     // E77: Direct B es el único transporte de archivos también en el LAB FAKE (el navegador usa el doble HTTP del «Telegram» simulado).
     ...(REAL ? {} : { BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' }),
-    ...(REAL ? Object.fromEntries(['BEATGALER_CATALOG_DIRECT_ENABLED', 'BEATGALER_CATALOG_PREFIX_PACKS_ENABLED', 'BEATGALER_CATALOG_DIRECT_PREWARM_BOTS'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])) : {}),
-    ...(REAL ? { LAB_REAL: '1', LAB_REAL_DESCRIPTOR: process.env.LAB_REAL_DESCRIPTOR, BEATGALER_T11_SANDBOX_APPROVAL: process.env.BEATGALER_T11_SANDBOX_APPROVAL, BEATGALER_CATALOG_JOURNAL_DIR: L2.statePath('journal').split(path.sep).join('/') } : {}) };
+    ...(REAL ? Object.fromEntries(['BEATGALER_CATALOG_DIRECT_ENABLED', 'BEATGALER_CATALOG_PREFIX_PACKS_ENABLED', 'BEATGALER_CATALOG_DIRECT_PREWARM_BOTS', 'BEATGALER_DOORS_ENABLED'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])) : {}),
+    ...(REAL ? { LAB_REAL: '1', LAB_REAL_DESCRIPTOR: process.env.LAB_REAL_DESCRIPTOR, BEATGALER_T11_SANDBOX_APPROVAL: process.env.BEATGALER_T11_SANDBOX_APPROVAL, ...(process.env.LAB_REAL_CRED_DIR ? { LAB_REAL_CRED_DIR: process.env.LAB_REAL_CRED_DIR } : {}), BEATGALER_CATALOG_JOURNAL_DIR: L2.statePath('journal').split(path.sep).join('/') } : {}) };
   if (REAL) fs.mkdirSync(L2.statePath('journal'), { recursive: true });
   return env;
+}
+
+function startVite(name, port) {
+  const lf = fs.openSync(L2.statePath(`web-${port}.log`), 'w');
+  const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', 'web', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: L2.ROOT, env: { ...process.env, STAGE1_CLOUD_URL: `http://127.0.0.1:${L2.PORTS.cloud}`, ...(REAL ? {} : { VITE_CATALOG_LAB_DIRECT: `http://127.0.0.1:${L2.PORTS.cloud + 5}` }) }, stdio: ['ignore', lf, lf], detached: true, windowsHide: true });
+  fs.writeFileSync(pidFile(name), String(child.pid)); child.unref();
+  log(`Vite ${name} pid=${child.pid} :${port}`);
+}
+
+async function webRestart() { // reinicia SOLO Vite (p. ej. tras cambiar vite.config.ts); Cloud, base y biblioteca siguen intactos
+  if (!fs.existsSync(L2.CFG_FILE)) throw new Error('No hay LAB configurado (lab.env.json no existe)');
+  killPid('web-postgres');
+  await waitFor(async () => !(await tcpUp(L2.PORTS.webPostgres)), 30000, 'puerto Vite libre');
+  startVite('web-postgres', L2.PORTS.webPostgres);
+  await waitFor(() => httpOk(L2.PORTS.webPostgres, '/beatgaler-api/healthz'), 180000, 'Vite con proxy al Cloud');
+  log('Vite reiniciado');
 }
 
 async function up() {
@@ -67,13 +83,6 @@ async function up() {
   const cloud = spawn(process.execPath, ['--require', path.join(__dirname, REAL ? 'real-preload.cjs' : 'lab-preload.cjs'), path.join(L2.ROOT, 'cloud-server', 'server.js')], { cwd: L2.STATE_DIR, env, stdio: ['ignore', cl, cl], detached: true, windowsHide: true });
   fs.writeFileSync(pidFile('cloud'), String(cloud.pid)); cloud.unref();
   log(`Cloud pid=${cloud.pid} :${L2.PORTS.cloud} log=${cloudLog}`);
-  const cloudUrl = `http://127.0.0.1:${L2.PORTS.cloud}`;
-  const startVite = (name, port) => {
-    const lf = fs.openSync(L2.statePath(`web-${port}.log`), 'w');
-    const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', 'web', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: L2.ROOT, env: { ...process.env, STAGE1_CLOUD_URL: cloudUrl, ...(REAL ? {} : { VITE_CATALOG_LAB_DIRECT: `http://127.0.0.1:${L2.PORTS.cloud + 5}` }) }, stdio: ['ignore', lf, lf], detached: true, windowsHide: true });
-    fs.writeFileSync(pidFile(name), String(child.pid)); child.unref();
-    log(`Vite ${name} pid=${child.pid} :${port}`);
-  };
   startVite('web-postgres', L2.PORTS.webPostgres);
   const seedTimeout = Math.max(240000, cfg.seedN * 4000);
   if (!REAL) await waitFor(() => { const t = fs.readFileSync(cloudLog, 'utf8'); if (/\[lab\] seed failed|commit not committed|EADDRINUSE|startup failed/.test(t)) throw new Error('Cloud/seed falló: ver ' + cloudLog); return /\[lab\] (seed done|library already seeded)/.test(t); }, seedTimeout, 'siembra del Cloud');
@@ -124,5 +133,5 @@ function detect() {
   console.log(JSON.stringify(out, null, 2)); return out;
 }
 
-({ up, down, status, detect, 'cloud-restart': cloudRestart }[cmd] || (async () => { console.error('uso: lab.cjs <up|down|status|detect|cloud-restart> [--keep-pg] [--seed N]'); process.exit(2); }))()
+({ up, down, status, detect, 'cloud-restart': cloudRestart, 'web-restart': webRestart }[cmd] || (async () => { console.error('uso: lab.cjs <up|down|status|detect|cloud-restart|web-restart> [--keep-pg] [--seed N]'); process.exit(2); }))()
   .catch((e) => { console.error('[lab] ERROR', e.message); process.exit(1); });

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { MultiPassRenderer } from "./engine/GLUtils";
+import { afterFirstSound } from "../firstSound";
 import vertex from "./engine/vertex.glsl?raw";
 import bg from "./engine/fragment-bg.glsl?raw";
 import main from "./engine/fragment-main.glsl?raw";
@@ -37,20 +38,28 @@ const include = (s: string) => s.replace(/^#include ['"]\.\/lib\/(sdf|math|color
 const originalMain = include(main);
 const output = /\bfragColor\s*=\s*outColor\s*;\s*\}\s*$/;
 
+// The vendored shader can draw ten debugging steps, picked by its STEP uniform; the glass always draws the preset's. As a constant
+// the driver drops the nine others instead of compiling them five times over (the antialiasing evaluates the shader per sample):
+// on a modest GPU that was ~20 s of compiling for the first Play of a browser.
+const fixedStep = (shader: string, step: number) => shader.replace(/^uniform int STEP;$/m, `const int STEP = ${step};`);
+
 // Outside the lens render a transparent shadow rather than overwrite live DOM.
 // The actual refraction/glare/tint and interior shadow remain the vendored shader.
 function buildMaterial() {
   const { controls: preset, timestamp } = grayPreset;
-  const transparentMain = originalMain.replace(output, `
+  const shadowed = originalMain.replace(output, `
   float a=1.0-smoothstep(-0.001,0.001,merged);
   float shadowDistance=mainSDF(p1,p2,gl_FragCoord.xy+vec2(${-preset.shadowPosition.x},${-preset.shadowPosition.y})*u_dpr);
   float shadow=exp(-abs(shadowDistance)*u_resolution.y/${Math.max(.001, preset.shadowExpand)})*${.6 * preset.shadowFactor / 100};
   fragColor=vec4(outColor.rgb,a);
   if (merged>0.001) fragColor=vec4(0.0,0.0,0.0,shadow);
 }`);
-  const capsuleAA = buildStudioAA(originalMain, "shadow", {
+  // null: the vendored shader no longer has the shape this patch expects (the host keeps its CSS glass).
+  const transparentMain = shadowed === originalMain ? null : fixedStep(shadowed, preset.step);
+  const antialiased = buildStudioAA(originalMain, "shadow", {
     x: preset.shadowPosition.x, y: preset.shadowPosition.y, expand: preset.shadowExpand, factor: preset.shadowFactor,
   });
+  const capsuleAA = antialiased && fixedStep(antialiased, preset.step);
   // The blur runs at half resolution with paired taps, so its weights are scaled to that resolution.
   const blurWeights = scaledGaussianWeights(preset.blurRadius, .5);
   return { preset, timestamp, transparentMain, capsuleAA, blurWeights };
@@ -77,12 +86,19 @@ function paintScene(ctx: CanvasRenderingContext2D, host: HTMLElement, left: numb
   });
 }
 
+/** If no sound comes (a beat left paused, a play that failed), the glass is built anyway after this long. */
+const FIRST_SOUND_WAIT_MS = 4000;
+/** How often the driver is asked whether the shaders are compiled. */
+const COMPILE_CHECK_MS = 32;
+
 const reducedTransparency = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-transparency: reduce)").matches;
 
 /**
  * Draws the glass of `hostRef` (the playbar capsule, or its volume popover) on a canvas behind the host's content and
  * marks the host `data-studio-material="ready"`. It only draws on demand (scroll, resize, covers changing), never while
  * the tab is hidden, and gives its WebGL context back when the host unmounts.
+ * The sound comes first: the WebGL context and its shaders (seconds to compile on a modest GPU) are only created after the first
+ * sound of the page, and compiled without holding the page. Until the glass is ready the host keeps its CSS glass.
  */
 export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDivElement | null> }) {
   const display = useRef<HTMLCanvasElement>(null);
@@ -94,52 +110,64 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
       host.dataset.studioMaterial = "fallback";
       return () => { delete host.dataset.studioMaterial; };
     }
-    const { preset, timestamp, transparentMain, capsuleAA, blurWeights } = material();
     const surface = document.createElement("canvas");
     const source = document.createElement("canvas");
     const ctx = source.getContext("2d"), visible = canvas.getContext("2d");
-    const gl = surface.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false });
-    const release = () => gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    if (!gl || !ctx || !visible || capsuleSdf === sdf || transparentMain === originalMain) {
-      release();
-      host.dataset.studioMaterial = "fallback";
-      return () => { delete host.dataset.studioMaterial; };
-    }
+    let gl: WebGL2RenderingContext | null = null;
     let renderer: MultiPassRenderer | undefined;
     let texture: WebGLTexture | null = null;
     let frame = 0, disposed = false;
+    const release = () => gl?.getExtension("WEBGL_lose_context")?.loseContext();
     const fallback = () => {
       host.dataset.studioMaterial = "fallback";
-      visible.clearRect(0, 0, canvas.width, canvas.height);
+      visible?.clearRect(0, 0, canvas.width, canvas.height);
     };
-    try {
-      surface.width = 2; surface.height = 2;
-      renderer = new MultiPassRenderer(surface, [
-        { name: "bgPass", shader: { vertex, fragment: include(bg).replace(
-          "mainSDF(p1, p2, gl_FragCoord.xy)",
-          "mainSDF(p1, p2, gl_FragCoord.xy + u_shadowPosition * u_dpr)",
-        ) } },
-        { name: "downsamplePass", shader: { vertex, fragment: downsampleShader }, inputs: { u_prevPassTexture: "bgPass" }, resolutionScale: .5 },
-        { name: "vBlurPass", shader: { vertex, fragment: pairedGaussianShader("x", blurWeights) }, inputs: { u_prevPassTexture: "downsamplePass" }, resolutionScale: .5 },
-        { name: "hBlurPass", shader: { vertex, fragment: pairedGaussianShader("y", blurWeights) }, inputs: { u_prevPassTexture: "vBlurPass" }, resolutionScale: .5 },
-        { name: "mainPass", shader: { vertex, fragment: capsuleAA ?? transparentMain },
-          inputs: { u_blurredBg: "hBlurPass", u_bg: "bgPass" }, outputToScreen: true },
-      ]);
-      texture = gl.createTexture();
-      if (!texture) throw Error("Playbar texture unavailable");
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-    } catch (error) {
-      fallback(); renderer?.dispose(); if (texture) gl.deleteTexture(texture); release();
-      console.warn("Playbar WebGL:", error);
-      return () => { delete host.dataset.studioMaterial; };
-    }
+    // Between two questions to the driver; a host that left (or a lost context) abandons the build.
+    const nextCheck = () => new Promise<void>((resolve, reject) => setTimeout(() => {
+      if (disposed || gl?.isContextLost()) reject(new Error("Playbar material abandoned")); else resolve();
+    }, COMPILE_CHECK_MS));
+    const build = async () => {
+      const { transparentMain, capsuleAA, blurWeights } = material();
+      const context = gl = surface.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false });
+      if (!context || !ctx || !visible || capsuleSdf === sdf || !transparentMain) {
+        release(); fallback();
+        return;
+      }
+      try {
+        surface.width = 2; surface.height = 2;
+        const built = await MultiPassRenderer.create(surface, [
+          { name: "bgPass", shader: { vertex, fragment: include(bg).replace(
+            "mainSDF(p1, p2, gl_FragCoord.xy)",
+            "mainSDF(p1, p2, gl_FragCoord.xy + u_shadowPosition * u_dpr)",
+          ) } },
+          { name: "downsamplePass", shader: { vertex, fragment: downsampleShader }, inputs: { u_prevPassTexture: "bgPass" }, resolutionScale: .5 },
+          { name: "vBlurPass", shader: { vertex, fragment: pairedGaussianShader("x", blurWeights) }, inputs: { u_prevPassTexture: "downsamplePass" }, resolutionScale: .5 },
+          { name: "hBlurPass", shader: { vertex, fragment: pairedGaussianShader("y", blurWeights) }, inputs: { u_prevPassTexture: "vBlurPass" }, resolutionScale: .5 },
+          { name: "mainPass", shader: { vertex, fragment: capsuleAA ?? transparentMain },
+            inputs: { u_blurredBg: "hBlurPass", u_bg: "bgPass" }, outputToScreen: true },
+        ], nextCheck);
+        if (disposed) { built.dispose(); return; }
+        renderer = built;
+        texture = context.createTexture();
+        if (!texture) throw Error("Playbar texture unavailable");
+        context.activeTexture(context.TEXTURE0); context.bindTexture(context.TEXTURE_2D, texture);
+        context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_S, context.CLAMP_TO_EDGE);
+        context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_T, context.CLAMP_TO_EDGE);
+        context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MIN_FILTER, context.LINEAR);
+        context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MAG_FILTER, context.LINEAR);
+        context.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 1);
+      } catch (error) {
+        if (disposed) return;
+        fallback(); renderer?.dispose(); renderer = undefined; if (texture) context.deleteTexture(texture); texture = null; release();
+        console.warn("Playbar WebGL:", error);
+        return;
+      }
+      refresh();
+    };
     const draw = () => {
-      if (disposed || !renderer || !texture || gl.isContextLost()) return;
+      const g = gl;
+      if (disposed || !g || !ctx || !visible || !renderer || !texture || g.isContextLost()) return;
+      const { preset, timestamp } = material();
       const bounds = canvas.getBoundingClientRect();
       const w = Math.max(2, Math.round(bounds.width));
       const cropH = Math.max(2, Math.round(bounds.height));
@@ -154,9 +182,9 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
       paintScene(ctx, host, left, top, w, h);
       const r = host.getBoundingClientRect();
       const lens = [r.left - left + r.width / 2, h - (r.top - top + r.height / 2), r.width, r.height];
-      gl.viewport(0, 0, w, h);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      g.viewport(0, 0, w, h);
+      g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, texture);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, source);
       renderer.setUniforms({
         u_resolution: [w, h], u_dpr: 1, u_playbarLens: lens,
         u_mouse: [w / 2, h / 2], u_mouseSpring: [w / 2, h / 2],
@@ -177,7 +205,7 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
           u_refFresnelFactor: preset.refFresnelFactor / 100, u_glareRange: preset.glareRange,
           u_glareHardness: preset.glareHardness / 100, u_glareFactor: preset.glareFactor / 100,
           u_glareConvergence: preset.glareConvergence / 100,
-          u_glareOppositeFactor: preset.glareOppositeFactor / 100, u_blurEdge: preset.blurEdge ? 1 : 0, STEP: preset.step },
+          u_glareOppositeFactor: preset.glareOppositeFactor / 100, u_blurEdge: preset.blurEdge ? 1 : 0 },
       });
       // Copy immediately, before the WebGL drawing buffer may be discarded.
       visible.drawImage(surface, 0, offset, w, cropH, 0, 0, w, cropH);
@@ -203,13 +231,13 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
     document.addEventListener("load", refresh, true);
     document.addEventListener("visibilitychange", refresh);
     surface.addEventListener("webglcontextlost", lost);
-    refresh();
+    const cancelBuild = afterFirstSound(() => { void build(); }, FIRST_SOUND_WAIT_MS);
     return () => {
-      disposed = true; cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
+      disposed = true; cancelBuild(); cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
       window.removeEventListener("resize", refresh); window.removeEventListener("scroll", refresh, true);
       document.removeEventListener("load", refresh, true); document.removeEventListener("visibilitychange", refresh);
       surface.removeEventListener("webglcontextlost", lost);
-      renderer?.dispose(); gl.deleteTexture(texture); release(); delete host.dataset.studioMaterial;
+      renderer?.dispose(); if (texture) gl?.deleteTexture(texture); release(); delete host.dataset.studioMaterial;
     };
   }, [hostRef]);
   return <div className="bg-playbar-optics" aria-hidden="true"><canvas ref={display} draggable={false} /></div>;
