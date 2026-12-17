@@ -120,6 +120,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
 
   // Turns a request into a friendship (both users already locked). → since (ISO)
   async function befriend(client, requestId, fromId, toId) {
+    await inbox.lockInboxes(client, [fromId, toId]); // it writes to both Inboxes: lock them first, in id order
     for (const id of [fromId, toId]) if (await friendCount(client, id) >= SOCIAL_LIMITS.maxFriends) throw conflict('FRIEND_LIMIT', 'friend limit reached', { max: SOCIAL_LIMITS.maxFriends });
     await client.query(`UPDATE social_friend_requests SET state = 'ACCEPTED', resolved_at = coalesce(resolved_at, now()) WHERE request_id = $1`, [requestId]);
     const [a, b] = pair(fromId, toId);
@@ -216,6 +217,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     return tx(async (client) => {
       await lockUsers(client, userId, otherId);
       if (!(await client.query('SELECT 1 FROM users WHERE id = $1 AND provisional_id IS NULL', [otherId])).rowCount) throw userNotFound();
+      await inbox.lockInboxes(client, [userId, otherId]); // it clears both Inboxes: lock them first, in id order
       const changed = (await client.query('INSERT INTO social_blocks(blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, otherId])).rowCount > 0;
       const [a, b] = pair(userId, otherId);
       await client.query('DELETE FROM social_friendships WHERE user_a = $1 AND user_b = $2', [a, b]);

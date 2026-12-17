@@ -19,6 +19,9 @@
 //    evento explícito (nueva purga del usuario, liberación de restore_hold, operador) y solo si su causa ya no aplica; REJECTED y el tope de
 //    intentos quedan para reconciliación del operador. Sin temporizadores ni políticas nuevas.
 //  - `releaseRestoreHold`: solo con el journal externo reconciliado y `cleanup_enabled` aprobado. Cleanup real: apagado (T24); aquí solo fakes.
+//  - Ola 5 · copias guardadas: la copia de otro usuario nombra los mismos mensajes con sus propias filas. Un objeto que una versión viva o retenida
+//    de OTRO usuario sigue usando (crossUserLiveRefs) queda KEPT, en las dos direcciones: el autor no borra lo que una copia lee, y purgar la
+//    copia solo borra el mensaje cuando el autor ya no lo usa. Purgar una copia libera sus retenciones de clave y cierra su procedencia.
 // Solo SQL + crypto. Gateway (T11) y journal se inyectan.
 
 const crypto = require('crypto');
@@ -27,6 +30,7 @@ const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx, PurgeStepError } = require('./library-tx');
 const facets = require('./facets');
+const { releaseHolds } = require('./file-keys');
 
 const ENUMERATE_BATCH = 50;
 const OBJECT_MAX_ATTEMPTS = 8;
@@ -48,6 +52,15 @@ function evaluateBeatBlock({ opaque = false, pendingOperations = 0 } = {}) {
   return null;
 }
 // Objeto de limpieza: referencias ajenas y retención (KEPT) antes que los flags de la biblioteca (DEFERRED).
+// Versiones vivas o retenidas de OTROS usuarios que apuntan al mismo mensaje (copias guardadas). También para el futuro borrado de cuentas:
+// MASTER no borrará esos mensajes. → número de referencias
+async function crossUserLiveRefs(queryable, { userId, chatId, messageId } = {}) {
+  return (await queryable.query(`SELECT count(*)::int AS n FROM catalog_media_objects o
+      JOIN catalog_part_locations l ON l.user_id = o.user_id AND l.object_id = o.object_id
+      JOIN catalog_file_versions fv ON fv.user_id = l.user_id AND fv.generation_id = l.generation_id AND fv.file_id = l.file_id
+    WHERE o.provider = 'telegram' AND o.chat_id = $2 AND o.message_id = $3::bigint AND o.user_id <> $1
+      AND (fv.status NOT IN ('DELETED', 'RETIRED') OR (fv.status = 'RETIRED' AND fv.retained_until > now()))`, [userId, String(chatId), String(messageId)])).rows[0].n;
+}
 function evaluateObjectBlock({ otherLiveRefs = 0, retainedUntilFuture = false, restoreHold = false, cleanupEnabled = true } = {}) {
   if (otherLiveRefs > 0) return 'SHARED_OBJECT';
   if (retainedUntilFuture) return 'RETENTION_WINDOW';
@@ -107,6 +120,11 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
     const facetsBefore = await facets.snapshotGroups(client, uid, gen, [beatId]);
     await client.query("UPDATE catalog_beats SET state = 'PURGED', version = version + 1, updated_at = now() WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3", [uid, gen, beatId]);
     await client.query("UPDATE catalog_file_versions SET status = 'DELETED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status <> 'DELETED'", [uid, gen, beatId]);
+    // Ola 5: una copia guardada suelta aquí las claves del autor (sus retenciones) y su procedencia queda RELEASED, en la misma transacción.
+    if ((await client.query("UPDATE catalog_beat_copies SET state = 'RELEASED', released_at = now() WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND state = 'ACTIVE'", [uid, gen, beatId])).rowCount) {
+      const fileIds = (await client.query('SELECT file_id FROM catalog_file_versions WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, beatId])).rows.map((r) => r.file_id);
+      await releaseHolds(client, { holderUserId: uid, generationId: gen, fileIds });
+    }
     // Facetas por delta (la faceta TRASH deja de contar el beat; los grupos siguen al estado por FK ON UPDATE CASCADE), bajo el lock de biblioteca.
     await facets.applyFacetDelta(client, uid, gen, facetsBefore, await facets.snapshotGroups(client, uid, gen, [beatId]), revision);
     // tombstone CATALOG (R11: compatible con el exportador) en la misma transacción que el PURGED; 0026 lo prohíbe mientras el beat está vivo
@@ -274,7 +292,8 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
         WHERE l.user_id = $1 AND l.object_id = $2 AND fv.beat_id <> $3 AND fv.status = 'RETIRED' AND fv.retained_until IS NOT NULL AND fv.retained_until > now()`, [uid, po.object_id, po.beat_id])).rows[0].n;
     const otherGenRefs = (await client.query(`SELECT count(*)::int AS n FROM catalog_part_locations l JOIN catalog_generations g ON g.user_id = l.user_id AND g.generation_id = l.generation_id
         WHERE l.user_id = $1 AND l.object_id = $2 AND l.generation_id <> $3 AND g.status = 'RETIRED'`, [uid, po.object_id, gen])).rows[0].n; // generaciones RETIRED protegidas hasta su retención (0027)
-    return evaluateObjectBlock({ otherLiveRefs: others + otherGenRefs, retainedUntilFuture: retained > 0, restoreHold: flags.restore_hold, cleanupEnabled: flags.cleanup_enabled });
+    const otherUsers = await crossUserLiveRefs(client, { userId: uid, chatId: po.chat_id, messageId: po.message_id }); // Ola 5: copias guardadas
+    return evaluateObjectBlock({ otherLiveRefs: others + otherGenRefs + otherUsers, retainedUntilFuture: retained > 0, restoreHold: flags.restore_hold, cleanupEnabled: flags.cleanup_enabled });
   }
   // Escritura fuera de transacción tras una llamada externa: nunca pisa un resultado DELETED (un worker con lease vencido llega tarde).
   // `attempts` (opcional) la condiciona además a seguir siendo el dueño del intento: reclamación optimista antes de cualquier efecto externo.
@@ -440,4 +459,4 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
 
 function buildCatalogPurge(options = null) { return options && options.pool && options.authority ? createCatalogPurge(options) : null; }
 
-module.exports = { ENUMERATE_BATCH, OBJECT_MAX_ATTEMPTS, BLOCK_REASONS, KEPT_REASONS, DEFERRED_REASONS, PurgeStepError, evaluateBeatBlock, evaluateObjectBlock, classifyProviderError, createCatalogPurge, buildCatalogPurge };
+module.exports = { ENUMERATE_BATCH, OBJECT_MAX_ATTEMPTS, BLOCK_REASONS, KEPT_REASONS, DEFERRED_REASONS, PurgeStepError, evaluateBeatBlock, evaluateObjectBlock, crossUserLiveRefs, classifyProviderError, createCatalogPurge, buildCatalogPurge };

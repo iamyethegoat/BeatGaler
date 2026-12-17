@@ -8,7 +8,7 @@ const { cipherSizeOf } = require('../../catalog/file-keys.js');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '1255b6fc12a09d9de9200d026e33b59c1d4185ccd9206150aed530aaa3b9aaf3' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: 'bc100e4d4ac4bacf0752538f7a20fce915e9b0a05d86bcd69e63c60fe7f35429' },
     { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '389c7b8878ee2ea961f367c08316dcced9ba4fcc02114b5706b84f36b2bb20fd' },
     { kind: 'REPLACE', metadata: null, version: '2', golden: '93382f1a4aeab9d947cf478cc55fb3f84666593356a1609582af4ec01e408945' },
   ];
@@ -22,7 +22,7 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
         [/FROM catalog_operation_parts p/, [{ slot_key: 'MASTER', role: 'MASTER', part_index: 0, dispatch_state: 'VERIFIED', verified_size: '26', plain_size: '10', chat_id: '-1', provider_message_id: '2' }]],
         [/RETURNING key_id/, [{ key_id: 'k1' }]],
         [/SELECT state FROM catalog_reservations/, [{ state: 'HELD' }]],
-        [/active_count::int AS a/, [{ a: 0, t: 0, p: 0, n: 1 }]],
+        [/active_count::int AS a/, [{ a: 0, t: 0, p: 0, n: 1, copies: 0 }]],
         [/min\(manual_rank\)/, [{ r: '1000' }]],
         [/SELECT state, version::text/, [{ state: 'ACTIVE', version: '1' }]],
         [/SELECT legacy_json FROM catalog_beats/, [{ legacy_json: '{"name":"Écho","tags":[" Old  Tag "],"rating":5}' }]],
@@ -45,7 +45,7 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
       const response = await service.commitOperation({ userId: 'u1', era: 'era-1', epoch: '1', operationId: operation.operation_id });
       assert.equal(response.status, 200);
       assert.equal(response.operation.result.version, version);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2.
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2. Ola 5: la cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
       assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
     });
   }

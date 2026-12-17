@@ -7,6 +7,10 @@
 //  - stageOperationKeys / installKeysAtCommit / loadFileKey: solo SQL (el worker los usa sin anillo). La clave preparada queda en SQL con la
 //    operación, antes de cualquier envío (C7.8), y se copia tal cual a catalog_file_keys en el commit: la AAD no lleva operación ni archivo.
 //  - Purgar no destruye claves (D10): destruirlas equivale a borrar y va con la limpieza real.
+//  - Ola 5 · retenciones (catalog_key_holds): una copia guardada conserva la key_id y la clave del autor (la AAD de cada trozo BGE1 lleva la
+//    key_id), envuelta de nuevo para el receptor con su propio enlace (holdAad). loadFileKey cae a la retención cuando el archivo no tiene
+//    fila propia, y unwrapKeyRow elige el enlace: el del dueño o el de la retención, que solo se desenvuelve para su receptor. Destruir la
+//    clave del autor no toca las retenciones; liberar una retención borra su envoltura.
 // Ningún error de estas sentencias lleva texto de PostgreSQL: su DETAIL podría contener la clave envuelta.
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope');
 const { CatalogQueryError } = require('./cursor');
@@ -21,6 +25,8 @@ const KEY_B64U_RE = /^[A-Za-z0-9_-]{43}$/;
 // Réplica exacta de catalog_bge1_cipher_size (0052) y de cipherSizeOf (catalogFileCipher.ts).
 const cipherSizeOf = (plain) => plain + TAG_BYTES * Math.ceil(plain / PLAIN_CHUNK_BYTES);
 const keyAad = (keyId, ownerId) => `bg-file-key:v1|${keyId}|${ownerId}|${SCHEME}`;
+const holdAad = (keyId, holderId, reason) => `bg-file-key-hold:v1|${keyId}|${holderId}|${reason}|${SCHEME}`;
+const HOLD_REASONS = new Set(['SAVED', 'PURCHASED']);
 const isKeyId = (v) => typeof v === 'string' && KEY_ID_RE.test(v);
 // 32 bytes en base64url canónico (sin relleno); null si no lo es.
 function decodeRawKey(v) {
@@ -38,24 +44,43 @@ function createFileKeys({ keyring = null } = {}) {
   if (!keyring || !Buffer.isBuffer(keyring.encryptKey) || typeof keyring.resolveKey !== 'function' || !Number.isInteger(keyring.activeKeyVersion)) {
     throw new Error('createFileKeys requires the server keyring { activeKeyVersion, encryptKey, resolveKey }');
   }
-  function wrapFileKey({ keyId, ownerId, raw } = {}) {
-    if (!isKeyId(keyId) || typeof ownerId !== 'string' || !ownerId || !Buffer.isBuffer(raw) || raw.length !== KEY_BYTES) throw new TypeError('wrapFileKey requires keyId, ownerId and a 32-byte key');
-    const b64 = raw.toString('base64url');
-    const s = encryptSecretForStorage(b64, { key: keyring.encryptKey, keyVersion: keyring.activeKeyVersion, aad: keyAad(keyId, ownerId) });
+  function wrap(raw, aad) {
+    const s = encryptSecretForStorage(raw.toString('base64url'), { key: keyring.encryptKey, keyVersion: keyring.activeKeyVersion, aad });
     return { wrappedKey: `${s.nonce.toString('base64url')}.${s.ciphertext.toString('base64url')}`, kekVersion: s.keyVersion };
   }
-  function unwrapFileKey({ keyId, ownerId, wrappedKey, kekVersion } = {}) {
+  function unwrap(wrappedKey, kekVersion, aad) {
     let raw = null;
     try {
       const [nonce, ciphertext, extra] = String(wrappedKey).split('.');
       if (extra !== undefined || !nonce || !ciphertext) throw new Error('malformed');
       raw = decodeRawKey(decryptSecretFromStorage({ nonce: Buffer.from(nonce, 'base64url'), ciphertext: Buffer.from(ciphertext, 'base64url'), keyVersion: Number(kekVersion) },
-        { resolveKey: keyring.resolveKey, aad: keyAad(keyId, ownerId) }));
+        { resolveKey: keyring.resolveKey, aad }));
     } catch { raw = null; }
     if (!raw) throw keyUnavailable();
     return raw;
   }
-  return Object.freeze({ wrapFileKey, unwrapFileKey });
+  function wrapFileKey({ keyId, ownerId, raw } = {}) {
+    if (!isKeyId(keyId) || typeof ownerId !== 'string' || !ownerId || !Buffer.isBuffer(raw) || raw.length !== KEY_BYTES) throw new TypeError('wrapFileKey requires keyId, ownerId and a 32-byte key');
+    return wrap(raw, keyAad(keyId, ownerId));
+  }
+  function unwrapFileKey({ keyId, ownerId, wrappedKey, kekVersion } = {}) {
+    return unwrap(wrappedKey, kekVersion, keyAad(keyId, ownerId));
+  }
+  // Clave de un archivo de la biblioteca de userId tal como la devuelve loadFileKey: la propia (enlace del dueño) o una retención, que solo
+  // desenvuelve su receptor.
+  function unwrapKeyRow(key, { userId } = {}) {
+    if (!key || typeof userId !== 'string' || !userId) throw keyUnavailable();
+    if (!key.holder) return unwrap(key.wrappedKey, key.kekVersion, keyAad(key.keyId, userId));
+    if (key.holder.userId !== userId) throw keyUnavailable();
+    return unwrap(key.wrappedKey, key.kekVersion, holdAad(key.keyId, userId, key.holder.reason));
+  }
+  // La misma clave envuelta de nuevo para holderUserId (solo CPU). La clave en claro se pone a cero antes de volver.
+  function rewrapForHolder({ key, ownerId, holderUserId, reason } = {}) {
+    if (typeof holderUserId !== 'string' || !holderUserId || holderUserId === ownerId || !HOLD_REASONS.has(reason)) throw new TypeError('rewrapForHolder requires another holder and a hold reason');
+    const raw = unwrapKeyRow(key, { userId: ownerId });
+    try { return wrap(raw, holdAad(key.keyId, holderUserId, reason)); } finally { raw.fill(0); }
+  }
+  return Object.freeze({ wrapFileKey, unwrapFileKey, unwrapKeyRow, rewrapForHolder });
 }
 
 // Sentencia que toca claves envueltas: el error conserva solo el SQLSTATE y la restricción.
@@ -96,14 +121,34 @@ async function installKeysAtCommit(client, { userId, operationId, generationId, 
   if (r.rows.length !== files.length) throw keyMissing({ reason: 'NOT_STAGED' });
 }
 
+// La clave del archivo: la propia o, si no tiene, la de su retención (copia guardada) con scheme y plain_sha256 de la clave del autor.
+// `holder` es null en la propia; en una retención, `state` es el de la retención (la clave del autor puede estar DESTROYED).
 async function loadFileKey(queryable, { userId, generationId, fileId } = {}) {
-  const r = await keyQuery(queryable, `SELECT key_id::text AS key_id, scheme, wrapped_key, kek_version, plain_sha256, state
-    FROM catalog_file_keys WHERE user_id = $1 AND generation_id = $2 AND file_id = $3`, [userId, generationId, fileId]);
-  const k = r.rows[0];
-  return k ? { keyId: k.key_id, scheme: k.scheme, wrappedKey: k.wrapped_key, kekVersion: k.kek_version, plainSha256: k.plain_sha256, state: k.state } : null;
+  const params = [userId, generationId, fileId];
+  const own = (await keyQuery(queryable, `SELECT key_id::text AS key_id, scheme, wrapped_key, kek_version, plain_sha256, state
+    FROM catalog_file_keys WHERE user_id = $1 AND generation_id = $2 AND file_id = $3`, params)).rows[0];
+  const k = own || (await keyQuery(queryable, `SELECT h.key_id::text AS key_id, k.scheme, h.wrapped_key, h.kek_version, k.plain_sha256, h.state, h.reason
+    FROM catalog_key_holds h JOIN catalog_file_keys k ON k.key_id = h.key_id
+    WHERE h.holder_user_id = $1 AND h.holder_generation_id = $2 AND h.holder_file_id = $3`, params)).rows[0];
+  return k ? { keyId: k.key_id, scheme: k.scheme, wrappedKey: k.wrapped_key, kekVersion: k.kek_version, plainSha256: k.plain_sha256, state: k.state,
+    holder: own ? null : { userId, reason: k.reason } } : null;
+}
+
+// En la transacción que instala la copia: una retención ACTIVE por archivo del receptor, con la clave ya envuelta para él (rewrapForHolder).
+async function insertHolds(client, { holderUserId, generationId, reason, holds } = {}) {
+  await keyQuery(client, `INSERT INTO catalog_key_holds(key_id, holder_user_id, holder_generation_id, holder_file_id, reason, wrapped_key, kek_version)
+    SELECT h.key_id, $1, $2, h.file_id, $3, h.wrapped_key, h.kek_version
+    FROM jsonb_to_recordset($4::jsonb) AS h(key_id uuid, file_id text, wrapped_key text, kek_version integer)`,
+  [holderUserId, generationId, reason, JSON.stringify(holds.map((h) => ({ key_id: h.keyId, file_id: h.fileId, wrapped_key: h.wrappedKey, kek_version: h.kekVersion })))]);
+}
+
+// Al purgar la copia: sus retenciones pasan a RELEASED y pierden la envoltura (la clave del autor ya no queda fijada por ellas). → filas liberadas
+async function releaseHolds(client, { holderUserId, generationId, fileIds } = {}) {
+  return (await keyQuery(client, `UPDATE catalog_key_holds SET state = 'RELEASED', released_at = now(), wrapped_key = NULL, kek_version = NULL
+    WHERE holder_user_id = $1 AND holder_generation_id = $2 AND holder_file_id = ANY($3::text[]) AND state = 'ACTIVE'`, [holderUserId, generationId, fileIds])).rowCount;
 }
 
 module.exports = {
   SCHEME, KEY_BYTES, PLAIN_CHUNK_BYTES, cipherSizeOf, keyAad, isKeyId, decodeRawKey, keyMissing, noKeyring,
-  createFileKeys, assertKeyIdsFree, stageOperationKeys, installKeysAtCommit, loadFileKey,
+  createFileKeys, assertKeyIdsFree, stageOperationKeys, installKeysAtCommit, loadFileKey, insertHolds, releaseHolds,
 };

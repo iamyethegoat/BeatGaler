@@ -184,7 +184,8 @@ const QUERY_BEAT_COLUMNS = `${BEAT_HEADER}
   ${BEAT_TAGS},
   (SELECT coalesce(json_agg(json_build_object('slot', cf.slot_key, 'fileId', cf.file_id, 'role', fv.role, 'revision', fv.revision::text) ORDER BY cf.slot_key), '[]'::json)
      FROM catalog_current_files cf JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
-     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id) AS files`;
+     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id) AS files,
+  (SELECT c.saved_at FROM catalog_beat_copies c WHERE c.user_id = b.user_id AND c.generation_id = b.generation_id AND c.beat_id = b.beat_id AND c.state = 'ACTIVE') AS copy_saved_at`;
 
 function beatFields(row, tags) {
   return {
@@ -206,6 +207,8 @@ function itemDto(row) {
     artwork: ref(slot('ARTWORK')), playback: ref(slot('MASTER')),
     hasArtwork: row.has_artwork === true || slot('ARTWORK') !== null, hasWav: files.some((f) => f.role === 'WAV'), hasStems: files.some((f) => f.role === 'STEMS'),
     hasProject: slot('PROJECT') !== null, fileCount: files.length,
+    // Ola 5: un beat que es copia guardada (solo lectura de archivos, nunca compartible); el detalle añade su procedencia.
+    copy: row.copy_saved_at ? { savedAt: new Date(row.copy_saved_at).toISOString() } : null,
   };
 }
 

@@ -2,8 +2,9 @@
 // Ola 5 · Inbox (ADR-0006 draft, §2.4, §2.9). Typed notices per user in social_notifications; the summary version is the ETag the Web
 // polls (§2.8). Every write that changes what a user sees bumps their version.
 //  - notify / retract / forgetActor run in the CALLER's transaction (graph, catalog): the notice commits or rolls back with its cause.
-//    notify locks the recipient's social_inbox_state row first, which orders the writes to one Inbox; with several recipients the
-//    caller notifies them in id order.
+//  - Lock order, the same for every write: an Inbox's social_inbox_state row before any of its notices, and several Inboxes in id order
+//    (lockInboxes, or notify's own upsert for one recipient). No write holds a notice and then waits for a state row, so two writers of
+//    one Inbox cannot deadlock. A caller that writes to several Inboxes in one transaction locks them all first (lockInboxes).
 //  - summary / list / markRead / dismiss / sweep open their own short transaction (sharedTx).
 // Actor user cards and blocked-actor filtering are the HTTP layer's job (S4): here notices carry ids only.
 
@@ -26,6 +27,10 @@ const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOStri
 const TAKE_SEQ_SQL = `INSERT INTO social_inbox_state(user_id, next_seq, version) VALUES ($1, 2, 2)
   ON CONFLICT (user_id) DO UPDATE SET next_seq = social_inbox_state.next_seq + 1, version = social_inbox_state.version + 1, updated_at = now()
   RETURNING (next_seq - 1)::text AS seq`;
+// Creates the missing state rows and locks all of them, in id order (the INSERT walks the sorted ids).
+const LOCK_SQL = `INSERT INTO social_inbox_state(user_id) SELECT id FROM unnest($1::text[]) AS id ORDER BY id
+  ON CONFLICT (user_id) DO UPDATE SET next_seq = social_inbox_state.next_seq`;
+const LOCK_EXISTING_SQL = 'SELECT 1 FROM social_inbox_state WHERE user_id = ANY($1::text[]) ORDER BY user_id FOR UPDATE';
 const BUMP_SQL = 'UPDATE social_inbox_state SET version = version + 1, updated_at = now() WHERE user_id = ANY($1::text[])';
 const SUMMARY_SQL = `SELECT coalesce((SELECT version::text FROM social_inbox_state WHERE user_id = $1), '0') AS version,
   (SELECT count(*)::int FROM (SELECT 1 FROM social_notifications WHERE user_id = $1 AND read_at IS NULL AND expires_at > now() LIMIT ${UNREAD_CAP}) u) AS unread,
@@ -37,6 +42,15 @@ function subjectJson(subject) {
   return json;
 }
 const bump = (client, userIds) => (userIds.length ? client.query(BUMP_SQL, [[...new Set(userIds)]]) : null);
+// Locks the Inboxes of userIds (state rows, created when missing) before the caller touches their notices. For a caller that writes to
+// several Inboxes in one transaction: a row created later, out of order, could still deadlock. Idempotent within a transaction.
+async function lockInboxes(client, userIds) {
+  const ids = [...new Set(userIds)];
+  if (!ids.every((id) => isId(id))) throw new TypeError('lockInboxes requires user ids');
+  if (ids.length) await client.query(LOCK_SQL, [ids]);
+}
+// The same for Inboxes that already have notices to change (their state row exists): nothing is created, so a summary stays at '0'.
+const lockExisting = (client, userIds) => client.query(LOCK_EXISTING_SQL, [[...new Set(userIds)]]);
 
 // ---------- writes in the caller's transaction ----------
 
@@ -73,8 +87,11 @@ async function retract(client, { kind, refId, userId = null } = {}) {
   const refIds = Array.isArray(refId) ? refId : [refId];
   if (!refIds.every((r) => isId(r, 128)) || (userId !== null && !isId(userId))) throw new TypeError('retract requires refId and a valid userId');
   if (!refIds.length) return 0;
-  const gone = (await client.query(`DELETE FROM social_notifications WHERE kind = $1 AND ref_id = ANY($2::text[]) AND ($3::text IS NULL OR user_id = $3)
-    RETURNING user_id`, [kind, refIds, userId])).rows;
+  const where = 'kind = $1 AND ref_id = ANY($2::text[]) AND ($3::text IS NULL OR user_id = $3)';
+  const owners = (await client.query(`SELECT DISTINCT user_id FROM social_notifications WHERE ${where}`, [kind, refIds, userId])).rows.map((r) => r.user_id);
+  if (!owners.length) return 0;
+  await lockExisting(client, owners);
+  const gone = (await client.query(`DELETE FROM social_notifications WHERE ${where} AND user_id = ANY($4::text[]) RETURNING user_id`, [kind, refIds, userId, owners])).rows;
   await bump(client, gone.map((r) => r.user_id));
   return gone.length;
 }
@@ -82,6 +99,7 @@ async function retract(client, { kind, refId, userId = null } = {}) {
 // After userId blocks actorUserId: their single notices leave userId's Inbox and their id leaves the grouped ones. → notices touched.
 async function forgetActor(client, { userId, actorUserId } = {}) {
   if (!isId(userId) || !isId(actorUserId)) throw new TypeError('forgetActor requires userId and actorUserId');
+  await lockExisting(client, [userId]);
   const rows = (await client.query(`SELECT seq::text AS seq, group_key, subject_json FROM social_notifications
     WHERE user_id = $1 AND (actor_user_id = $2 OR (group_key IS NOT NULL AND strpos(subject_json, $3) > 0)) FOR UPDATE`,
   [userId, actorUserId, JSON.stringify(actorUserId)])).rows;
@@ -143,6 +161,7 @@ function createInbox({ pool } = {}) {
     requireUser(userId);
     const through = seqOf(throughSeq, 'THROUGH_SEQ');
     return tx(async (client) => {
+      await lockExisting(client, [userId]);
       const n = (await client.query(`UPDATE social_notifications SET read_at = now(), expires_at = least(expires_at, now() + interval '30 days')
         WHERE user_id = $1 AND seq <= $2::bigint AND read_at IS NULL`, [userId, through])).rowCount;
       if (n) await bump(client, [userId]);
@@ -156,6 +175,7 @@ function createInbox({ pool } = {}) {
     requireUser(userId);
     const s = seqOf(seq, 'SEQ');
     return tx(async (client) => {
+      await lockExisting(client, [userId]);
       const removed = (await client.query('DELETE FROM social_notifications WHERE user_id = $1 AND seq = $2::bigint', [userId, s])).rowCount > 0;
       if (removed) await bump(client, [userId]);
       return { removed };
@@ -168,14 +188,18 @@ function createInbox({ pool } = {}) {
   async function sweep({ batch = 5000 } = {}) {
     if (!Number.isInteger(batch) || batch < 1) throw new TypeError('sweep batch must be a positive integer');
     const expired = await tx(async (client) => {
-      const gone = (await client.query(`DELETE FROM social_notifications WHERE (user_id, seq) IN
-        (SELECT user_id, seq FROM social_notifications WHERE expires_at <= now() LIMIT $1) RETURNING user_id`, [batch])).rows;
+      const due = (await client.query('SELECT user_id, seq FROM social_notifications WHERE expires_at <= now() LIMIT $1', [batch])).rows;
+      if (!due.length) return 0;
+      await lockExisting(client, due.map((r) => r.user_id));
+      const gone = (await client.query(`DELETE FROM social_notifications n USING unnest($1::text[], $2::bigint[]) AS d(user_id, seq)
+        WHERE n.user_id = d.user_id AND n.seq = d.seq AND n.expires_at <= now() RETURNING n.user_id`, [due.map((r) => r.user_id), due.map((r) => r.seq)])).rows;
       await bump(client, gone.map((r) => r.user_id));
       return gone.length;
     });
     const trimmed = await tx(async (client) => {
       const over = (await client.query(`SELECT user_id FROM social_notifications GROUP BY user_id HAVING count(*) > ${MAX_PER_USER} LIMIT $1`, [batch])).rows.map((r) => r.user_id);
       if (!over.length) return 0;
+      await lockExisting(client, over);
       const gone = (await client.query(`DELETE FROM social_notifications n USING (
           SELECT user_id, seq, row_number() OVER (PARTITION BY user_id ORDER BY (read_at IS NULL) DESC, seq DESC) AS rn
           FROM social_notifications WHERE user_id = ANY($1::text[])) r
@@ -197,7 +221,7 @@ function createInbox({ pool } = {}) {
     return { expired, trimmed, requestsExpired, requestsDeleted, idempotencyDeleted };
   }
 
-  return Object.freeze({ notify, retract, forgetActor, summary, list, markRead, dismiss, sweep });
+  return Object.freeze({ notify, retract, forgetActor, lockInboxes, summary, list, markRead, dismiss, sweep });
 }
 
 module.exports = { createInbox, MAX_PER_USER };

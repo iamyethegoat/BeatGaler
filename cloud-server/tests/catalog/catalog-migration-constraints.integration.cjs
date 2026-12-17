@@ -209,9 +209,17 @@ test('0052/0054: file keys and beats keep their owner; keys go only ACTIVE → D
   assert.equal(await update("state = 'DESTROYED', destroyed_at = now()"), '23514', 'destroying drops the wrapped copy');
   assert.equal(await update("state = 'DESTROYED', destroyed_at = now(), destroy_reason = 'ACCOUNT_DELETED', wrapped_key = NULL, kek_version = NULL"), 'OK');
   assert.equal(await update("state = 'ACTIVE', destroyed_at = NULL, wrapped_key = 'wrapped', kek_version = 1"), 'BGN04', 'a destroyed key never comes back');
-  await pool.query("INSERT INTO catalog_key_holds(key_id, holder_user_id, reason, object_refs_json) VALUES ($1, 'u2', 'SAVED', '[]')", [keyId]);
+  // 0083: one hold per file of the holder, with its own wrap; identity fixed, releasing drops the wrap and is final.
+  const hold = () => one(pool, "INSERT INTO catalog_key_holds(key_id, holder_user_id, holder_generation_id, holder_file_id, reason, wrapped_key, kek_version) VALUES ($1, 'u2', 'g2', 'cp-1', 'SAVED', 'held', 1)", [keyId]);
+  assert.equal(await one(pool, "INSERT INTO catalog_key_holds(key_id, holder_user_id, holder_generation_id, holder_file_id, reason) VALUES ($1, 'u2', 'g2', 'cp-1', 'SAVED')", [keyId]), '23514', 'an ACTIVE hold carries its wrap');
+  assert.equal(await hold(), 'OK');
+  assert.equal(await hold(), '23505', 'one hold per file of the holder');
+  const updateHold = (set) => one(pool, `UPDATE catalog_key_holds SET ${set} WHERE key_id = $1`, [keyId]);
+  for (const set of ["holder_user_id = 'u3'", "holder_file_id = 'cp-2'", "reason = 'PURCHASED'", 'key_id = gen_random_uuid()']) assert.equal(await updateHold(set), 'BGN04', set);
+  assert.equal(await updateHold("state = 'RELEASED', released_at = now()"), '23514', 'releasing drops the wrap');
   assert.equal(await one(pool, 'DELETE FROM catalog_file_keys WHERE key_id = $1', [keyId]), 'BGC02', 'an ACTIVE hold keeps the key');
-  await pool.query("UPDATE catalog_key_holds SET state = 'RELEASED' WHERE key_id = $1", [keyId]);
+  assert.equal(await updateHold("state = 'RELEASED', released_at = now(), wrapped_key = NULL, kek_version = NULL"), 'OK');
+  assert.equal(await updateHold("state = 'ACTIVE', released_at = NULL, wrapped_key = 'held', kek_version = 1"), 'BGN04', 'a released hold never comes back');
   assert.equal(await one(pool, 'DELETE FROM catalog_file_keys WHERE key_id = $1', [keyId]), 'OK', 'destroyed and not held');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_key_holds')).rows[0].n, 0, 'released holds go with the key');
   assert.equal(await tx(pool, async (c) => {

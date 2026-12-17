@@ -41,8 +41,9 @@ test('LIST conserva la forma y el orden del beat en la respuesta', async (t) => 
     { name: 'referencias y roles', row: ROW(1, { files: [
       { slot: 'ARTWORK', fileId: 'art', role: 'ARTWORK', revision: '3' },
       ...ROW(1).files, { slot: 'FILES:0', role: 'WAV' }, { slot: 'FILES:1', role: 'STEMS' }, { slot: 'PROJECT', role: 'PROJECT' },
-    ] }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":["Trap"],"rating":5,"color":null,"color2":null,"artwork":{"fileId":"art","revision":"3"},"playback":{"fileId":"f1","revision":"1"},"hasArtwork":true,"hasWav":true,"hasStems":true,"hasProject":true,"fileCount":5}' },
-    { name: 'tags y archivos ausentes; portada marcada', row: ROW(1, { tags: null, files: null, has_artwork: true }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":[],"rating":5,"color":null,"color2":null,"artwork":null,"playback":null,"hasArtwork":true,"hasWav":false,"hasStems":false,"hasProject":false,"fileCount":0}' },
+    ] }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":["Trap"],"rating":5,"color":null,"color2":null,"artwork":{"fileId":"art","revision":"3"},"playback":{"fileId":"f1","revision":"1"},"hasArtwork":true,"hasWav":true,"hasStems":true,"hasProject":true,"fileCount":5,"copy":null}' },
+    { name: 'tags y archivos ausentes; portada marcada', row: ROW(1, { tags: null, files: null, has_artwork: true }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":[],"rating":5,"color":null,"color2":null,"artwork":null,"playback":null,"hasArtwork":true,"hasWav":false,"hasStems":false,"hasProject":false,"fileCount":0,"copy":null}' },
+    { name: 'copia guardada', row: ROW(1, { files: null, copy_saved_at: new Date('2026-12-16T10:00:00Z') }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":["Trap"],"rating":5,"color":null,"color2":null,"artwork":null,"playback":null,"hasArtwork":false,"hasWav":false,"hasStems":false,"hasProject":false,"fileCount":0,"copy":{"savedAt":"2026-12-16T10:00:00.000Z"}}' },
   ];
   for (const { name, row, wire } of cases) {
     await t.test(name, async () => {
@@ -91,7 +92,7 @@ test('listBeats: transacción REPEATABLE READ READ ONLY con statement_timeout, s
   assert.deepEqual(main.params, ['u1', 'native-g', 'ACTIVE']);
   assert.equal(pool.client.released, 1);
   assert.equal(page.items.length, 2); assert.deepEqual(page.items.map((i) => i.id), ['b1', 'b2']);
-  assert.deepEqual(Object.keys(page.items[0]).sort(), ['artwork', 'bpm', 'color', 'color2', 'fileCount', 'hasArtwork', 'hasProject', 'hasStems', 'hasWav', 'id', 'key', 'name', 'playback', 'rating', 'state', 'tags', 'version']);
+  assert.deepEqual(Object.keys(page.items[0]).sort(), ['artwork', 'bpm', 'color', 'color2', 'copy', 'fileCount', 'hasArtwork', 'hasProject', 'hasStems', 'hasWav', 'id', 'key', 'name', 'playback', 'rating', 'state', 'tags', 'version']);
   assert.deepEqual(page.items[0].playback, { fileId: 'f1', revision: '1' });
   assert.deepEqual([page.startOrdinal, page.totalLibrary, page.totalMatched, page.previousCursor, page.revision, page.epoch, page.sortProfile], [0, 3, 3, null, '5', '1', 'catalog-order-v1']);
   assert.ok(page.nextCursor && page.resumeCursor);
