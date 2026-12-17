@@ -137,17 +137,19 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     limit('open', originHash);
     const visitorHash = visitorHashOf(visitor);
     const ref = await resolve(token);
-    const page = await asOwner('read', ref.ownerId, async ({ client, uid, ctx }) => {
+    // Ola 4: el nombre que se muestra del dueño es el @ de su perfil; sin perfil todavía, el de ownerNameOf.
+    const { page, handle } = await asOwner('read', ref.ownerId, async ({ client, uid, ctx }) => {
       const door = await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
       const rows = (await client.query(BEATS_SQL, [uid, ref.doorId, ctx.active_generation_id])).rows;
       if (!rows.length) throw hidden();
-      return pageOf(door, rows);
+      const profile = (await client.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [uid])).rows[0];
+      return { page: pageOf(door, rows), handle: profile ? profile.handle : null };
     });
     const firstArt = page.beats.filter((b) => b.hasArtwork).slice(0, PREFETCH_ARTWORK);
     const wanted = [{ beatId: page.beats[0].beatId, slotKey: 'MASTER' }, ...firstArt.map((b) => ({ beatId: b.beatId, slotKey: 'ARTWORK' }))];
     const [session, ownerName, prefetch] = await Promise.all([
       visitorDirect.reserve({ visitorHash, doorId: ref.doorId, originHash }).then((body) => ({ body }), (error) => ({ error })),
-      Promise.resolve().then(() => ownerNameOf(ref.ownerId)).catch(() => null),
+      Promise.resolve().then(() => handle || ownerNameOf(ref.ownerId)).catch(() => null),
       sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: wanted }),
     ]);
     const out = { page: { ...page, ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,

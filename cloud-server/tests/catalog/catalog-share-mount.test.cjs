@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S5 — montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
-// y el contrato de los dos manifiestos (catalog/api-manifest.json v16 y catalog/share-api-manifest.json v1) contra las rutas montadas.
+// y el contrato de los dos manifiestos (catalog/api-manifest.json v17 y catalog/share-api-manifest.json v1) contra las rutas montadas.
 // Servidor en 127.0.0.1 (política loopback); sin DB ni Telegram. El montaje antes del resolutor de sesión lo prueba
 // tests/share-mount-composition.test.cjs sobre el Cloud compuesto.
 const test = require('node:test');
@@ -11,6 +11,7 @@ const express = require(path.join(__dirname, '..', '..', 'node_modules', 'expres
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { ROUTES, SHARE_PREFIX } = require('../../catalog/share-routes.js');
 const { SHARE_LIMITS } = require('../../catalog/share-limits.js');
+const { PUBLIC_LIMITS, NOT_FOUND_BODY } = require('../../catalog/public-routes.js');
 const { createShareStore } = require('../../catalog/share-store.js');
 const { doorCommands } = require('../../catalog/door-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
@@ -133,9 +134,9 @@ test('/context announces capabilities.sharing only with the owner store and the 
 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
-test('(2) contract: api-manifest v16 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 16, '/catalog/v1']);
-  const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits'].map((k) => [k, {}]));
+test('(2) contract: api-manifest v17 lists exactly the /catalog/v1 routes that are mounted', () => {
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 17, '/catalog/v1']);
+  const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();
   for (const layer of router.stack) {
@@ -146,6 +147,23 @@ test('(2) contract: api-manifest v16 lists exactly the /catalog/v1 routes that a
   assert.deepEqual([...mounted].filter((r) => !listed.has(r)), [], 'mounted but not in the manifest');
   assert.deepEqual([...listed].filter((r) => !mounted.has(r)), [], 'in the manifest but not mounted');
   for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_EMPTY', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
+});
+
+test('(2) contract: the public side of api-manifest v17 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
+  const optional = catalogManifest.endpoints.filter((e) => e.session === 'optional').map((e) => `${e.method} ${e.path}`);
+  assert.equal(optional.length, 9);
+  assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');
+  const L = PUBLIC_LIMITS;
+  assert.deepEqual(catalogManifest.public.limits, { profilePerMin: L.profile.max, listPerMin: L.list.max, tagsPerMin: L.tags.max, accessPerMin: L.access.max,
+    accessItemsPerHour: L.accessItems.max, handleCheckPerMin: L.handleCheck.max, signedFactor: 2 });
+  for (const name of ['profile', 'list', 'tags', 'access', 'handleCheck']) assert.equal(L[name].windowMs, 60_000, name);
+  assert.equal(L.accessItems.windowMs, 60 * 60_000);
+  assert.equal(catalogManifest.public.notFound.split(' en ')[0], JSON.stringify(NOT_FOUND_BODY));
+  for (const code of ['FOLDER_CONTROLS_VISIBILITY', 'FOLDER_NAME_TAKEN', 'FOLDER_LIMIT', 'HANDLE_UNAVAILABLE', 'PROFILE_HELD', 'APPEAL_EXISTS', 'APPEAL_WINDOW_CLOSED']) {
+    assert.ok(catalogManifest.errors['409'].includes(code), code);
+  }
+  for (const code of ['RATE_LIMITED', 'REPORT_RATE_LIMITED', 'HANDLE_CHANGE_COOLDOWN']) assert.ok(catalogManifest.errors['429'].includes(code), code);
+  assert.doesNotMatch(JSON.stringify(catalogManifest.endpoints.filter((e) => e.task.startsWith('Ola 4'))), /telegram/i, 'the visible contract of the wave never names the provider');
 });
 
 test('(2) contract: share-api-manifest v1 lists exactly the /share/v1 routes and the limits in force', () => {

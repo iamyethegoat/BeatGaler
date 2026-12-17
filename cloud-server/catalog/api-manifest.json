@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 16,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3",
+  "version": 17,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4",
   "date": "2026-11-09",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
@@ -45,7 +45,8 @@
       "SEND_REJECTED_PERMANENT",
       "ACCESS_DENIED",
       "MEDIA_GRANT_INVALID",
-      "MEDIA_GRANT_EXPIRED"
+      "MEDIA_GRANT_EXPIRED",
+      "EMAIL_NOT_VERIFIED"
     ],
     "404": [
       "LIBRARY_NOT_PROVISIONED",
@@ -92,7 +93,18 @@
       "PACK_LIMIT",
       "PACK_BEATS_LIMIT",
       "PACK_EMPTY",
-      "PACK_EXPIRED"
+      "PACK_EXPIRED",
+      "FOLDER_CONTROLS_VISIBILITY",
+      "FOLDER_NAME_TAKEN",
+      "FOLDER_LIMIT",
+      "HANDLE_UNAVAILABLE",
+      "PROFILE_HELD",
+      "APPEAL_EXISTS",
+      "APPEAL_WINDOW_CLOSED",
+      "IMAGE_UPLOAD_IN_PROGRESS",
+      "IMAGE_STATE_CONFLICT",
+      "IMAGE_VERIFY_FAILED",
+      "KEY_ID_TAKEN"
     ],
     "410": [
       "LEGACY_CLIENT_UNSUPPORTED",
@@ -109,6 +121,12 @@
     ],
     "428": [
       "PRECONDITION_REQUIRED"
+    ],
+    "429": [
+      "RATE_LIMITED",
+      "REPORT_RATE_LIMITED",
+      "HANDLE_CHANGE_COOLDOWN",
+      "SESSION_LEASE_LIMIT"
     ],
     "501": [
       "NOT_IMPLEMENTED"
@@ -173,7 +191,8 @@
         "409 VAULT_QUARANTINED",
         "503 CATALOG_UNAVAILABLE"
       ],
-      "writes": false
+      "writes": false,
+      "notes": "capabilities: {read, provision, mutate, operations, direct, prefixPacks, sharing, profile, folders, visibility, reports}. profile, folders, visibility y reports son true solo con BEATGALER_DOORS_ENABLED."
     },
     {
       "method": "POST",
@@ -337,15 +356,15 @@
       "method": "PATCH",
       "path": "/beats/:id",
       "status": "delivered",
-      "task": "T07",
+      "task": "T07 + Ola 4 (sharing)",
       "headers": [
         "Idempotency-Key",
         "X-Catalog-Era",
         "X-Catalog-Epoch",
         "If-Match (opcional, debe coincidir con expectedVersion)"
       ],
-      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir)",
-      "response": "{noop, beat, revision, eventSeq?, operationId, replay}",
+      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir). Ola 4 (con las puertas): sharing{privacy PRIVATE|PUBLIC}, solo o junto a patch; sin las puertas, pedirlo → 404 NOT_FOUND",
+      "response": "{noop, beat (con sharing{privacy, publishedAt} si se pidió), profile{handle, created: true}? (si nació el perfil), revision, eventSeq?, operationId, replay}",
       "errors": [
         "400 INPUT_INVALID (errors[] por campo)",
         "404 NOT_FOUND",
@@ -354,7 +373,8 @@
         "409 IDEMPOTENCY_MISMATCH",
         "409 LIBRARY_FROZEN",
         "413 PAYLOAD_TOO_LARGE",
-        "428 PRECONDITION_REQUIRED"
+        "428 PRECONDITION_REQUIRED",
+        "409 FOLDER_CONTROLS_VISIBILITY (el beat está en una carpeta: detail folderId)"
       ],
       "notes": "tags deben llegar normalizados (trim+lower, 40 chars, <=30, sin duplicados); el servidor no limpia en silencio. No-op = sin versión ni revisión nuevas."
     },
@@ -410,8 +430,8 @@
       "method": "POST",
       "path": "/operations",
       "status": "delivered",
-      "task": "T07 (BULK_*|TAG_RENAME) + T09 (IMPORT|REPLACE) + T15 (PURGE → 202 purge durable)",
-      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
+      "task": "T07 (BULK_*|TAG_RENAME) + T09 (IMPORT|REPLACE) + T15 (PURGE → 202 purge durable) + Ola 4 (sharing en BULK_PATCH)",
+      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?, sharing?{privacy PRIVATE|PUBLIC} (solo BULK_PATCH, con las puertas; un beat en una carpeta queda NOT_EXECUTED FOLDER_CONTROLS_VISIBILITY)} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
       "response": "201|200 operation; transfer: {operationId top-…, kind, status PREPARED, beatId (servidor), parts[{partKey, dispatchState, declaredSize…}], reservation{expiresAt, maxUntil}, progress} | purge: 202 {operationId op-purge-…, status ENUMERATING, scope, baseRevision, progress{total, purged, blocked, pending, objects}, items[], durable true}",
       "errors": [
         "409 QUOTA_EXCEEDED (active+trash+purging+pending ≥ max_beats)",
@@ -1105,6 +1125,370 @@
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
       ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/me/profile",
+      "response": "200 {profile: OwnerProfile|null, suggestion} + ETag W/\"p-<version>\"",
+      "errors": [
+        "404 LIBRARY_NOT_PROVISIONED"
+      ],
+      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], image{imageId}|null, xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "PUT",
+      "path": "/me/profile",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch; If-Match W/\"p-<version>\" (cambiar) o If-None-Match: * (crear); exactamente una",
+      "body": "{handle?, line? (≤80), colors? (≤2 #rrggbb)}",
+      "response": "201 (creado) | 200 {profile, created, replay} + ETag",
+      "errors": [
+        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS|LINE|COLORS|PRECONDITION)",
+        "409 HANDLE_UNAVAILABLE (tomado o reservado, sin distinguir)",
+        "409 PROFILE_HELD",
+        "409 VERSION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "429 HANDLE_CHANGE_COOLDOWN (detail retryAt; Retry-After)",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN, LISTEN) y solo se ve desde fuera si tiene algo público."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/me/profile/handle-check",
+      "query": "handle",
+      "response": "200 {handle (normalizado), available}",
+      "errors": [
+        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS)",
+        "429 RATE_LIMITED (20/min por cuenta; Retry-After)"
+      ],
+      "notes": "Pista para el formulario: PUT /me/profile lo vuelve a comprobar bajo el cerrojo de nombres."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/me/profile/image/access",
+      "response": "201 DTO de acceso de la foto en uso del dueño (también con el perfil sin publicar o retirado)",
+      "errors": [
+        "404 NOT_FOUND (sin foto)",
+        "503 FILE_KEY_UNAVAILABLE"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/folders",
+      "response": "200 {items: Folder[] (≤200, de la más nueva a la más vieja), nextCursor: null}",
+      "errors": [],
+      "notes": "Folder = {folderId fo-…, name, visibility PRIVATE|PUBLIC, version, beatCount, covers (≤3), publishedAt, createdAt}. Un beat está en una sola carpeta y la carpeta manda su visibilidad. Sus beats: GET /beats?folder=<folderId>; los sueltos: GET /beats?loose=true."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/folders",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{name (1..60), beatIds? (≤500)}",
+      "response": "201 | 200 (replay) {folder, replay} + ETag W/\"f-<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER_NAME|BEAT_IDS)",
+        "404 NOT_FOUND (un beat ausente o fuera de ACTIVE)",
+        "409 FOLDER_NAME_TAKEN",
+        "409 FOLDER_LIMIT (detail max)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/folders/:folderId",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match W/\"f-<version>\" (o expectedVersion en el cuerpo)",
+      "body": "{name?, visibility?: PRIVATE|PUBLIC}",
+      "response": "200 {folder, replay} + ETag",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER|FOLDER_PATCH|FOLDER_NAME|VISIBILITY|EXPECTED_VERSION)",
+        "404 NOT_FOUND",
+        "409 FOLDER_NAME_TAKEN",
+        "409 VERSION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "visibility cambia la de todos sus beats en la misma sentencia; PUBLIC crea el perfil si aún no existe."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/folders/:folderId/delete",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match W/\"f-<version>\" (o expectedVersion en el cuerpo)",
+      "response": "200 {deleted: true, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Los beats no se borran: salen de la carpeta y pasan a PRIVATE."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/folders/:folderId/items",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{beatIds (1..500)}",
+      "response": "200 {folder, added, replay} + ETag",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER|BEAT_IDS)",
+        "404 NOT_FOUND (la carpeta, o un beat ausente o fuera de ACTIVE)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Sin If-Match: es una operación de conjunto. Un beat que estaba en otra carpeta se mueve y toma la visibilidad de esta."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/folders/:folderId/items/remove",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{beatIds (1..500)}",
+      "response": "200 {folder, removed, replay} + ETag",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER|BEAT_IDS)",
+        "404 NOT_FOUND (la carpeta, o un beat ausente o fuera de ACTIVE)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Los que no están se saltan; los que salen pasan a PRIVATE."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/profile-images",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{sessionId, plainSize (≤1 MiB), sizeBytes (cifrado), sha256 (cifrado), keyId, key}",
+      "response": "201 ticket {imageId pi-…, attempt, randomId, caption \"catalog:v1 image=…\", chatId, botId, sessionId, filename, mime, size, plainSize, expiresInMs}",
+      "errors": [
+        "400 INPUT_INVALID (reason PLAIN_SIZE|DOCUMENT|CIPHER_SIZE|KEY_ID|KEY_BYTES)",
+        "409 IMAGE_UPLOAD_IN_PROGRESS (retryAfterMs)",
+        "409 KEY_ID_TAKEN",
+        "503 DRAWERS_NOT_READY",
+        "503 TRANSFER_UNAVAILABLE NO_VERIFIER",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "El camino del MAIN para la foto: el navegador la reduce (WebP 512×512), la cifra y la sube por Direct B; el Cloud persiste la identidad del envío y la clave envuelta ANTES del efecto y nunca ve sus bytes."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/profile-images/:imageId/publish",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{receipt{messageId}}",
+      "response": "200 {image{imageId, revision}}",
+      "errors": [
+        "400 INPUT_INVALID (reason IMAGE_ID|RECEIPT)",
+        "404 NOT_FOUND",
+        "409 IMAGE_STATE_CONFLICT",
+        "409 IMAGE_VERIFY_FAILED",
+        "503 TRANSFER_UNAVAILABLE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Una foto PUBLISHED por cuenta; la anterior pasa a SUPERSEDED."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/profile-images/:imageId/cancel",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{code?}",
+      "response": "200 {cancelled}",
+      "errors": [
+        "400 INPUT_INVALID (reason IMAGE_ID)",
+        "404 NOT_FOUND",
+        "428 PRECONDITION_REQUIRED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/moderation",
+      "response": "200 {holds: [{holdId, targetKind BEAT|FOLDER|PROFILE, targetId, reason, since, reportId, appealUntil, appeal{appealId, state}|null}]}",
+      "errors": [],
+      "notes": "Las retiradas activas del contenido del dueño; nunca quién denunció ni su texto."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/moderation/reports/:reportId/appeal",
+      "headers": "Idempotency-Key",
+      "body": "{statement (1..2000), evidence? [{url https, note?}] ≤5}",
+      "response": "201 | 200 (replay) {appealId, state OPEN, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason REPORT_ID|STATEMENT|EVIDENCE|EVIDENCE_URL)",
+        "404 NOT_FOUND",
+        "409 APPEAL_EXISTS",
+        "409 APPEAL_WINDOW_CLOSED (detail days)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/public/reports",
+      "headers": "Idempotency-Key",
+      "body": "{target{kind BEAT|FOLDER|PROFILE, handle | doorToken (solo BEAT), beatId?, folderId?}, reason COPYRIGHT|IMPERSONATION|SEXUAL|HATE_OR_HARASSMENT|VIOLENCE|SPAM|OTHER, details? (≤2000), evidence? [{url https, note?}] ≤5, sworn?}",
+      "response": "201 | 200 (replay) {reportId, state OPEN, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason TARGET_KIND|TARGET_VIA|TARGET_HANDLE|TARGET_DOOR_TOKEN|TARGET_BEAT|TARGET_FOLDER|REASON|DETAILS|EVIDENCE|EVIDENCE_URL|SWORN|SWORN_REQUIRED|OWN_CONTENT)",
+        "401 UNAUTHENTICATED",
+        "403 EMAIL_NOT_VERIFIED",
+        "404 NOT_FOUND (lo que quien denuncia no ve)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "429 REPORT_RATE_LIMITED (10 al día; Retry-After)",
+        "429 RATE_LIMITED",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Sesión obligatoria con correo verificado. Solo se denuncia lo que se ve por el @ o por el token de un enlace o pack. Nada se oculta solo: decide el propietario con la CLI (operator/moderation-cli.js)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle",
+      "session": "optional",
+      "response": "200 {profile: PublicProfile, viewer{isOwner}}",
+      "notes": "PublicProfile = {handle, line, colors, image{imageId}|null, xVerified, publicBeats, publicFolders}. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Toda negativa (no existe, sin nada público, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
+      "errors": [
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/beats",
+      "session": "optional",
+      "query": "cursor, limit (1..120, por defecto 60), tag",
+      "response": "200 {items: PublicBeat[], nextCursor}",
+      "errors": [
+        "400 INPUT_INVALID (reason LIMIT|TAG)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ],
+      "notes": "PublicBeat = {beatId, name, bpm, key, tags, color, color2, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/beats/:beatId",
+      "session": "optional",
+      "response": "200 {beat: PublicBeat}",
+      "errors": [
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/tags",
+      "session": "optional",
+      "response": "200 {tags: [{label, count}] (≤30, solo de beats públicos)}",
+      "errors": [
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/folders",
+      "session": "optional",
+      "response": "200 {items: PublicFolder[] (≤200), nextCursor: null}",
+      "notes": "PublicFolder = {folderId, name, beatCount, coverBeatIds (≤3)}.",
+      "errors": [
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/folders/:folderId",
+      "session": "optional",
+      "response": "200 {folder: PublicFolder}",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER)",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/folders/:folderId/beats",
+      "session": "optional",
+      "query": "cursor, limit (1..120, por defecto 60)",
+      "response": "200 {items: PublicBeat[], nextCursor}",
+      "errors": [
+        "400 INPUT_INVALID (reason FOLDER|LIMIT)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/public/profiles/:handle/access",
+      "session": "optional",
+      "body": "{items [{beatId, slotKey ARTWORK|MASTER}] (1..48, MASTER ≤2, sin repetidos)}",
+      "response": "201 {items: [{beatId, slotKey, access | null}]} en el orden pedido",
+      "errors": [
+        "400 INPUT_INVALID (reason ITEMS)",
+        "503 FILE_KEY_UNAVAILABLE",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ],
+      "notes": "access null: el beat no sale o el archivo no existe. El dueño no entra por aquí (404): usa POST /files/:fileId/access. Cada archivo pedido cuenta contra public.limits.accessItemsPerHour."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/public/profiles/:handle/image/access",
+      "session": "optional",
+      "response": "201 DTO de acceso de la foto del perfil (cacheKey con pf-…, nunca usr_…)",
+      "errors": [
+        "503 FILE_KEY_UNAVAILABLE",
+        "404 NOT_FOUND",
+        "429 RATE_LIMITED"
+      ]
     }
   ],
   "v02a_decisions": {
@@ -1157,5 +1541,21 @@
     "activate": "única fila catalog_native_activation con precondiciones §3.1/§5.0 en SQL (cutover READY, JSON-compat = SQL, 0 cuarentena, inventario = inspect aprobado, sin R12, rol antiguo NOLOGIN con 0 backends, bots listos, instancias paradas); idempotente por environment_id+manifest_sha256",
     "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET, era nueva y época +1, sin chat (sus archivos van a los cajones); exige hash de inventario bajo lock y 0 operaciones legacy en vuelo; capacidades Direct revocadas; no registra ni retira chats; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
     "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; manifest_sha256 de activate intacto; constancia en audit_events (catalog_native.allow_bots)"
+  },
+  "public": {
+    "task": "Ola 4",
+    "prefix": "/catalog/v1/public",
+    "session": "opcional (salvo POST /public/reports). Pasa por el resolutor de sesión: una cookie caducada recibe su 401 y se borra; el cliente repite sin sesión.",
+    "limits": {
+      "profilePerMin": 60,
+      "listPerMin": 120,
+      "tagsPerMin": 30,
+      "accessPerMin": 60,
+      "accessItemsPerHour": 1500,
+      "handleCheckPerMin": 20,
+      "signedFactor": 2
+    },
+    "limitsNote": "Por cuenta con sesión (el doble) o por origen sin ella (HMAC de la IP con una clave del proceso; la IP no se guarda). En memoria: un solo proceso Cloud (ADR-0004). handleCheckPerMin es por cuenta y no se duplica.",
+    "notFound": "{\"error\":\"Not found\",\"code\":\"NOT_FOUND\",\"detail\":{}} en toda negativa de una ruta pública."
   }
 }

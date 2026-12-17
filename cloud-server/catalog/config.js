@@ -60,6 +60,8 @@ function readCatalogConfig(env = requiredEnv()) {
     prefixPacksEnabled: isTrue(env.BEATGALER_CATALOG_PREFIX_PACKS_ENABLED),
     // Shared-access doors stay off by default; while off the door routes answer 404.
     doorsEnabled: isTrue(env.BEATGALER_DOORS_ENABLED),
+    // Ola 4: where the moderation alerts go (a new report or appeal). Empty: the alert is skipped; the CLI still lists the reports.
+    moderationAlertTo: String(env.BEATGALER_MODERATION_ALERT_TO || '').trim(),
     journalDir: String(env.BEATGALER_CATALOG_JOURNAL_DIR || '').trim(),
     directPrewarmBots: prewarm === undefined || prewarm === '' ? 3 : Number(prewarm),
     // The worker toggle historically folds case without trimming.

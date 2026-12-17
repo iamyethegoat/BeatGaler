@@ -263,3 +263,29 @@ test('X120: el worker acepta las banderas G2 sin consultar la exposición de la 
   }
   await assert.rejects(f.runServer(env), /requires REUSED_UNROTATED SQL activation/);
 });
+
+test('Ola 4: perfiles, carpetas, galería pública, denuncias y foto solo existen con las puertas, sobre sus mismos servicios', async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.runServer({ BEATGALER_DOORS_ENABLED: 'true' })).publicSide, null, 'sin puertas construidas no hay lado público');
+  const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (this.filename === assemblyPath && request === './catalog/shared-media') return { buildDoors: ({ enabled }) => (enabled ? doors : null) };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  f.queries.signer = { sign: () => 'cursor', verify: () => ({ payload: {} }) };
+  f.authority.requireLibraryForMutation = async () => ({});
+  const pool = { ...f.pool, connect: async () => assert.fail('assembling opens no connection') };
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  assert.equal((await run({})).publicSide, null, 'bandera apagada: null y sus rutas responden 404');
+  const { publicSide, doors: mounted } = await run({ BEATGALER_DOORS_ENABLED: 'true' });
+  assert.equal(mounted, doors);
+  assert.deepEqual(Object.keys(publicSide).sort(), ['folders', 'gallery', 'images', 'moderation', 'profiles']);
+  assert.deepEqual(Object.keys(publicSide.profiles).sort(), ['checkHandle', 'getMine', 'putMine']);
+  assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags']);
+  for (const name of ['list', 'create', 'update', 'remove', 'addItems', 'removeItems']) assert.equal(typeof publicSide.folders[name], 'function', name);
+  for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
+  for (const name of ['begin', 'publish', 'cancel', 'access', 'publicAccess']) assert.equal(typeof publicSide.images[name], 'function', name);
+});
