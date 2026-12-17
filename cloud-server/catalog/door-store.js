@@ -7,11 +7,24 @@
 //    cuarentena), idempotentes con access_door_requests (misma clave y mismo contenido → mismo resultado; distinto → 409 IDEMPOTENCY_MISMATCH),
 //    con la versión de la puerta como If-Match (otra → 409 VERSION_CONFLICT). Las reglas de cada tipo (siempre RESTRICTED, token obligatorio)
 //    las impone el trigger de 0054: su BGN04 llega como 409 CATALOG_NATIVE_RULE (library-tx). No tocan la revisión del catálogo.
+//  - Ola 3 (S2): doorCommands (las piezas de una orden, que comparte share-store para packs y enlaces) y resolveToken (hash → puerta, para
+//    la API pública). Los tokens de PACK y LINK se derivan (door-tokens); aquí solo se guardan su sha256 y la versión de la clave.
+//  - Ola 4 (S3, DISENO-OLA4 §2.3):
+//    · Un beat con retirada BEAT activa (moderation_holds) no existe para ninguna puerta (beat null → 404 por PROFILE, PACK y LINK); el
+//      dueño no pasa por aquí y lo sigue oyendo. La puerta PROFILE solo alcanza si es la del perfil (catalog_public_profiles.profile_door_id),
+//      y beat.profileVisible es el predicado único de la galería pública (public-visibility.publicBeatSql: PUBLIC, sin retirada de beat,
+//      carpeta ni perfil): la puerta PROFILE y el perfil público deciden igual.
+//    · loadFactsMany: los hechos de hasta 48 beats en dos consultas; loadFacts es loadFactsMany de uno (mismo resultado por construcción).
+//    · insertDoorInTx: crea una puerta en la transacción del llamador (profiles.ensureProfileInTx crea así la PROFILE).
+//    · Toda orden que cambia una puerta (crear, revocar, miembros; también packs y enlaces de share-store) publica SHARING_CHANGED
+//      {all: true} en el feed: el punto amarillo (`shared`) puede haber cambiado en cualquier beat de la puerta. Sin subir la revisión: una
+//      revisión nueva invalidaría la selección de la que sale un Quick Pack (Ola 3: la selección sigue viva tras crear el pack).
 // Sin red ni Telegram. Se construye solo con BEATGALER_DOORS_ENABLED (shared-media.buildDoors).
 
 const crypto = require('crypto');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { publicBeatSql, heldSql } = require('./public-visibility');
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DOOR_ID_RE = /^door-[0-9a-f-]{36}$/;
@@ -21,27 +34,36 @@ const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const MODES = new Set(['OPEN', 'RESTRICTED']);
 const RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_BEATS_MAX = 500;
+const FACTS_MANY_MAX = 48;
+const MANAGED_KINDS = new Set(['PACK', 'LINK']); // los crea y cambia share-store (Ola 3)
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
 const KINDS_SQL = 'SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token FROM access_door_kinds';
-// Estado del beat en la generación activa y su fila de compartir (sin fila: PRIVATE y no descargable).
-const BEAT_SQL = `SELECT b.state, s.privacy, s.downloadable FROM catalog_libraries l
-  JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = $2
+// Estado de los beats ($2) en la generación activa, su fila de compartir (sin fila: PRIVATE y no descargable) y si sale en público.
+// Un beat retirado no sale: para las puertas no existe.
+const BEATS_SQL = `SELECT b.beat_id, b.state, coalesce(s.downloadable, false) AS downloadable,
+    coalesce(s.beat_id IS NOT NULL AND ${publicBeatSql('b', 's')}, false) AS profile_visible
+  FROM catalog_libraries l
+  JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = ANY($2::text[])
   LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
-  WHERE l.user_id = $1`;
-// Puertas del dueño que pueden alcanzar el beat: las que lo nombran, las de alcance PROFILE_PUBLIC y la del token. Una fila por puerta.
-const DOORS_SQL = `WITH reach AS (
-    SELECT door_id FROM access_door_beats WHERE owner_user_id = $1 AND beat_id = $2
-    UNION SELECT d.door_id FROM access_doors d JOIN access_door_kinds k ON k.kind = d.kind WHERE d.owner_user_id = $1 AND k.scope = 'PROFILE_PUBLIC'
-    UNION SELECT door_id FROM access_doors WHERE owner_user_id = $1 AND token_hash = $4)
-  SELECT d.door_id, d.kind, d.mode, d.rights, d.state, d.starts_at, d.expires_at,
-    EXISTS (SELECT 1 FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND db.beat_id = $2) AS covers_beat,
+  WHERE l.user_id = $1 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}`;
+// Puertas del dueño que pueden alcanzar cada beat ($2): las que lo nombran, la PROFILE del perfil y la del token.
+// Una fila por beat y puerta.
+const DOORS_SQL = `WITH ids AS (SELECT DISTINCT unnest($2::text[]) AS beat_id),
+  reach AS (
+    SELECT db.beat_id, db.door_id FROM access_door_beats db WHERE db.owner_user_id = $1 AND db.beat_id = ANY($2::text[])
+    UNION SELECT ids.beat_id, p.profile_door_id FROM ids CROSS JOIN catalog_public_profiles p
+      JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id JOIN access_door_kinds k ON k.kind = d.kind AND k.scope = 'PROFILE_PUBLIC'
+      WHERE p.user_id = $1
+    UNION SELECT ids.beat_id, d.door_id FROM ids CROSS JOIN access_doors d WHERE d.owner_user_id = $1 AND d.token_hash = $4)
+  SELECT reach.beat_id, d.door_id, d.kind, d.mode, d.rights, d.state, d.starts_at, d.expires_at,
+    EXISTS (SELECT 1 FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND db.beat_id = reach.beat_id) AS covers_beat,
     coalesce(d.token_hash = $4, false) AS token_match,
     ($3::text IS NOT NULL AND EXISTS (SELECT 1 FROM access_door_members m WHERE m.owner_user_id = d.owner_user_id AND m.door_id = d.door_id
       AND m.member_user_id = $3 AND m.state = 'ACTIVE')) AS member_match
   FROM reach JOIN access_doors d ON d.owner_user_id = $1 AND d.door_id = reach.door_id
-  ORDER BY d.door_id`;
-const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, starts_at, expires_at, created_at, revoked_at`;
+  ORDER BY reach.beat_id, d.door_id`;
+const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, token_kek_version, starts_at, expires_at, created_at, revoked_at`;
 
 // access_door_kinds → Map(kind → fila con la forma de doors.DOOR_KINDS). Sin caché aquí: el almacén la guarda para todo el proceso.
 async function loadDoorKinds(queryable) {
@@ -71,8 +93,93 @@ function versionOf(expectedVersion) {
   return v;
 }
 
-function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomToken = () => crypto.randomBytes(32).toString('base64url') } = {}) {
+// Los beats (distintos) están ACTIVE en la generación activa del dueño; si falta alguno, 404 sin decir cuál.
+async function assertActiveBeats(client, uid, beatIds) {
+  const found = (await client.query(`SELECT count(*)::int AS n FROM catalog_libraries l JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id
+    WHERE l.user_id = $1 AND b.beat_id = ANY($2::text[]) AND b.state = 'ACTIVE'`, [uid, beatIds])).rows[0].n;
+  if (found !== beatIds.length) throw notFound('beat');
+}
+
+// Crea una puerta (y sus beats, en orden) en la transacción del llamador, sin idempotencia ni revisión propias: la fila queda escrita antes
+// de volver. Un beat ausente o fuera de ACTIVE → 404. Las reglas de cada tipo las impone el trigger de 0054 (BGN04 → 409). → doorDto
+// expiresAt (ISO) o expiresInDays (la fecha la pone SQL: now() + días). tokenHash y kekVersion solo para los tipos con token.
+async function insertDoorInTx(client, uid, { doorId = `door-${crypto.randomUUID()}`, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null,
+  expiresInDays = null, tokenHash = null, kekVersion = null } = {}) {
+  if (beatIds.length) await assertActiveBeats(client, uid, beatIds);
+  const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version, starts_at, expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, coalesce($9::timestamptz, now() + make_interval(days => $10::int))) RETURNING ${DOOR_COLUMNS}`,
+  [uid, doorId, kind, mode, rights, tokenHash, kekVersion, startsAt, expiresAt, expiresInDays])).rows[0];
+  if (beatIds.length) {
+    await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
+      SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
+  }
+  return doorDto(door);
+}
+
+// Las piezas de una orden del dueño sobre sus puertas, compartidas por este almacén y por share-store (packs y enlaces, S2).
+//  command(op, h, request, apply, finish?)  idempotente con access_door_requests: misma clave y mismo contenido → el resultado guardado
+//      con replay:true; distinto → 409 IDEMPOTENCY_MISMATCH. `apply` corre solo la primera vez y su resultado se guarda (≤ 16 KiB y nada
+//      derivable de un token); `finish(client, uid, result)` corre en la misma transacción las dos veces y su salida no se guarda.
+//  lockDoor(client, uid, doorId, expected, kind?)  la puerta bloqueada con la versión que leyó el cliente (If-Match). Ajena o inexistente →
+//      404 sin distinguir; con `kind`, también si es de otro tipo o está REVOKED.
+//  bumpDoor(client, uid, doorId, set?)  versión + 1 (y lo que diga `set`).
+//  insertDoor(client, uid, door)  insertDoorInTx con token { tokenHash, kekVersion } | null.
+// Si la orden escribió alguna puerta (insertDoor o bumpDoor), publica SHARING_CHANGED {all: true} en la misma transacción (con la revisión vigente).
+function doorCommands(libraryTx) {
+  if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('doorCommands requires the library transaction');
+  const changed = new WeakSet(); // conexiones cuya orden en curso escribió una puerta (una transacción por conexión)
+
+  function command(op, { userId, era, epoch, idempotencyKey }, request, apply, finish = null) {
+    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    const hash = sha256Hex(canonicalJson({ op, ...request }));
+    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, ctx, publish }) => {
+      const prior = (await client.query('SELECT request_hash, result_json FROM access_door_requests WHERE owner_user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
+      let result;
+      let replay = false;
+      if (prior) {
+        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
+        result = JSON.parse(prior.result_json);
+        replay = true;
+      } else {
+        changed.delete(client);
+        result = await apply(client, uid, ctx);
+        await client.query('INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
+        if (changed.delete(client)) await publish({ events: [{ kind: 'SHARING_CHANGED', payload: { all: true } }] });
+      }
+      return { ...result, ...(finish ? await finish(client, uid, result) : {}), replay };
+    });
+  }
+
+  async function lockDoor(client, uid, doorId, expected, kind = null) {
+    const door = (await client.query(`SELECT ${DOOR_COLUMNS} FROM access_doors WHERE owner_user_id = $1 AND door_id = $2 FOR UPDATE`, [uid, doorId])).rows[0];
+    if (!door || (kind !== null && (door.kind !== kind || door.state === 'REVOKED'))) throw notFound('door');
+    if (door.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'door version does not match', { current_version: door.version, expected_version: expected });
+    return door;
+  }
+  async function bumpDoor(client, uid, doorId, set = '') {
+    changed.add(client);
+    return (await client.query(`UPDATE access_doors SET ${set}version = version + 1
+      WHERE owner_user_id = $1 AND door_id = $2 RETURNING ${DOOR_COLUMNS}`, [uid, doorId])).rows[0];
+  }
+  function insertDoor(client, uid, { token = null, ...door }) {
+    changed.add(client);
+    return insertDoorInTx(client, uid, { ...door, tokenHash: token ? token.tokenHash : null, kekVersion: token ? token.kekVersion : null });
+  }
+
+  return Object.freeze({ command, lockDoor, bumpDoor, insertDoor });
+}
+
+// Puerta de un token, en cualquier estado (la API pública decide qué hacer con ella). El token llega ya como sha256 hex.
+async function resolveToken(queryable, tokenHash) {
+  if (typeof tokenHash !== 'string' || !HASH_RE.test(tokenHash)) throw new TypeError('resolveToken requires a sha256 hex token hash');
+  const row = (await queryable.query('SELECT owner_user_id, door_id, kind FROM access_doors WHERE token_hash = $1', [tokenHash])).rows[0];
+  return row ? { ownerId: row.owner_user_id, doorId: row.door_id, kind: row.kind } : null;
+}
+
+// tokens: door-tokens.createDoorTokens; solo hace falta si un tipo no gestionado pide token (hoy ninguno: PACK y LINK son de share-store).
+function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createDoorStore requires the library transaction');
+  const { command, lockDoor, bumpDoor, insertDoor } = doorCommands(libraryTx);
   let kindsCache = null; // caché de proceso: un tipo nuevo llega con una migración y un despliegue
 
   async function kindsOf(client) {
@@ -81,58 +188,45 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
   }
 
   // ---------- hechos para decideAccess (en la lectura del dueño) ----------
-  // → { beat: { ownerId, state, profileVisible, downloadable } | null, doors: [hechos de doors.decideAccess], kinds }
-  async function loadFacts(client, { ownerId, beatId, viewerId = null, doorTokenHash = null } = {}) {
-    if (!isText(ownerId) || !isText(beatId) || (viewerId !== null && !isText(viewerId)) || (doorTokenHash !== null && !HASH_RE.test(String(doorTokenHash)))) {
-      throw new TypeError('loadFacts requires ownerId, beatId, viewerId (string|null) and doorTokenHash (sha256 hex|null)');
+  // beatIds (1..48, distintos o no) → Map(beatId → { beat: { ownerId, state, profileVisible, downloadable } | null, doors, kinds }), en dos
+  // consultas. beat null: no existe en la generación activa o tiene retirada BEAT. profileVisible: sale en el perfil público (publicBeatSql).
+  async function loadFactsMany(client, { ownerId, beatIds, viewerId = null, doorTokenHash = null } = {}) {
+    if (!isText(ownerId) || !Array.isArray(beatIds) || beatIds.length < 1 || beatIds.length > FACTS_MANY_MAX || !beatIds.every((b) => isText(b))
+      || (viewerId !== null && !isText(viewerId)) || (doorTokenHash !== null && !HASH_RE.test(String(doorTokenHash)))) {
+      throw new TypeError(`loadFacts requires ownerId, beatIds (1..${FACTS_MANY_MAX}), viewerId (string|null) and doorTokenHash (sha256 hex|null)`);
     }
     const kinds = await kindsOf(client);
-    const b = (await client.query(BEAT_SQL, [ownerId, beatId])).rows[0];
-    if (!b) return { beat: null, doors: [], kinds };
-    const rows = (await client.query(DOORS_SQL, [ownerId, beatId, viewerId, doorTokenHash])).rows;
-    return {
-      beat: { ownerId, state: b.state, profileVisible: b.privacy === 'PUBLIC', downloadable: b.downloadable === true },
-      doors: rows.map((r) => ({
-        doorId: r.door_id, ownerId, kind: r.kind, mode: r.mode, rights: r.rights, state: r.state, startsAt: r.starts_at, expiresAt: r.expires_at,
-        coversBeat: r.covers_beat, memberMatch: r.member_match, tokenMatch: r.token_match,
-      })),
-      kinds,
-    };
-  }
-
-  // ---------- órdenes del dueño ----------
-  // Una orden: validada antes de abrir la transacción; dentro, la repetición idempotente y después el cambio con su resultado persistido.
-  function command(op, { userId, era, epoch, idempotencyKey }, request, apply) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    const hash = sha256Hex(canonicalJson({ op, ...request }));
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, ctx }) => {
-      const prior = (await client.query('SELECT request_hash, result_json FROM access_door_requests WHERE owner_user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
-      if (prior) {
-        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
-        return { ...JSON.parse(prior.result_json), replay: true };
+    const ids = [...new Set(beatIds)];
+    const beats = new Map((await client.query(BEATS_SQL, [ownerId, ids])).rows.map((b) => [b.beat_id, b]));
+    const doors = new Map([...beats.keys()].map((id) => [id, []]));
+    if (beats.size) {
+      for (const r of (await client.query(DOORS_SQL, [ownerId, [...beats.keys()], viewerId, doorTokenHash])).rows) {
+        doors.get(r.beat_id).push({
+          doorId: r.door_id, ownerId, kind: r.kind, mode: r.mode, rights: r.rights, state: r.state, startsAt: r.starts_at, expiresAt: r.expires_at,
+          coversBeat: r.covers_beat, memberMatch: r.member_match, tokenMatch: r.token_match,
+        });
       }
-      const result = await apply(client, uid, ctx);
-      await client.query('INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
-      return { ...result, replay: false };
-    });
+    }
+    return new Map(ids.map((id) => {
+      const b = beats.get(id);
+      return [id, b
+        ? { beat: { ownerId, state: b.state, profileVisible: b.profile_visible === true, downloadable: b.downloadable === true }, doors: doors.get(id), kinds }
+        : { beat: null, doors: [], kinds }];
+    }));
   }
-
-  // Puerta del dueño bloqueada y con la versión que el cliente leyó; si no es suya o no existe, 404 (sin distinguir).
-  async function lockDoor(client, uid, doorId, expected) {
-    const door = (await client.query(`SELECT ${DOOR_COLUMNS} FROM access_doors WHERE owner_user_id = $1 AND door_id = $2 FOR UPDATE`, [uid, doorId])).rows[0];
-    if (!door) throw notFound('door');
-    if (door.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'door version does not match', { current_version: door.version, expected_version: expected });
-    return door;
+  // Un beat: → { beat | null, doors, kinds }.
+  async function loadFacts(client, { ownerId, beatId, viewerId = null, doorTokenHash = null } = {}) {
+    if (!isText(beatId)) throw new TypeError('loadFacts requires ownerId, beatId, viewerId (string|null) and doorTokenHash (sha256 hex|null)');
+    return (await loadFactsMany(client, { ownerId, beatIds: [beatId], viewerId, doorTokenHash })).get(beatId);
   }
-  const bumpDoor = async (client, uid, doorId, set = '') => (await client.query(`UPDATE access_doors SET ${set}version = version + 1
-    WHERE owner_user_id = $1 AND door_id = $2 RETURNING ${DOOR_COLUMNS}`, [uid, doorId])).rows[0];
 
   // ---------- POST /doors ----------
-  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). Si el tipo pide token (LINK/PACK) el
-  // servidor lo crea (32 bytes aleatorios, base64url), guarda solo su sha256 y lo devuelve una sola vez, en `doorToken` de la respuesta que
-  // crea la puerta: una repetición idempotente no lo trae (no se guarda en ningún sitio).
+  // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). PACK y LINK no se crean aquí
+  // (400 KIND_MANAGED): son de share-store, con su título, sus límites de plan y su enlace. Si otro tipo pidiera token, el servidor lo deriva
+  // (door-tokens), guarda su sha256 y la versión de la clave, y lo devuelve solo en la respuesta que crea la puerta.
   async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null } = {}) {
     if (typeof kind !== 'string' || !KIND_RE.test(kind)) throw inputInvalid('KIND');
+    if (MANAGED_KINDS.has(kind)) throw inputInvalid('KIND_MANAGED');
     if (!MODES.has(mode)) throw inputInvalid('MODE');
     if (!RIGHTS.has(rights)) throw inputInvalid('RIGHTS');
     if (!Array.isArray(beatIds) || beatIds.length > DOOR_BEATS_MAX || !beatIds.every((b) => isText(b)) || new Set(beatIds).size !== beatIds.length) throw inputInvalid('BEAT_IDS', { max: DOOR_BEATS_MAX });
@@ -140,28 +234,20 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     const expires = instantOf(expiresAt, 'EXPIRES_AT');
     if (expires !== null && (Date.parse(expires) <= new Date(now()).getTime() || (starts !== null && Date.parse(expires) <= Date.parse(starts)))) throw inputInvalid('EXPIRES_AT');
     const request = { kind, mode, rights, beatIds, startsAt: starts, expiresAt: expires };
-    const token = randomToken();
-    let issued = false;
-    const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid, ctx) => {
+    let issued = null;
+    const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid) => {
       const k = (await kindsOf(client)).get(kind);
       if (!k) throw inputInvalid('KIND');
       if ((k.scope === 'ITEMS') !== (beatIds.length > 0)) throw inputInvalid('BEAT_IDS', { scope: k.scope });
-      if (beatIds.length) {
-        const found = (await client.query(`SELECT count(*)::int AS n FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) AND state = 'ACTIVE'`,
-          [uid, ctx.generation_id, beatIds])).rows[0].n;
-        if (found !== beatIds.length) throw notFound('beat');
-      }
       const doorId = `door-${randomUUID()}`;
-      issued = k.needsToken;
-      const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, starts_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz) RETURNING ${DOOR_COLUMNS}`, [uid, doorId, kind, mode, rights, issued ? sha256Hex(token) : null, starts, expires])).rows[0];
-      if (beatIds.length) {
-        await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
-          SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
+      if (k.needsToken) {
+        if (!tokens) throw new Error('createDoorStore requires door tokens for a kind that needs a token');
+        issued = tokens.tokenFor({ ownerId: uid, doorId });
       }
-      return { door: doorDto(door), beatCount: beatIds.length };
+      const door = await insertDoor(client, uid, { doorId, kind, mode, rights, token: issued, startsAt: starts, expiresAt: expires, beatIds });
+      return { door, beatCount: beatIds.length };
     });
-    return issued && !out.replay ? { ...out, doorToken: token } : out;
+    return issued && !out.replay ? { ...out, doorToken: issued.token } : out;
   }
 
   // ---------- POST /doors/:doorId/members ----------
@@ -212,12 +298,12 @@ function createDoorStore({ libraryTx, now = () => new Date(), randomUUID = () =>
     const expected = versionOf(expectedVersion);
     return command('revokeDoor', { userId, era, epoch, idempotencyKey }, { doorId, expectedVersion: expected }, async (client, uid) => {
       const door = await lockDoor(client, uid, doorId, expected);
-      if (door.state !== 'ACTIVE') return { door: doorDto(door), changed: false };
+      if (door.state === 'REVOKED') return { door: doorDto(door), changed: false };
       return { door: doorDto(await bumpDoor(client, uid, doorId, "state = 'REVOKED', revoked_at = now(), ")), changed: true };
     });
   }
 
-  return Object.freeze({ loadFacts, createDoor, addMember, revokeMember, revokeDoor });
+  return Object.freeze({ loadFacts, loadFactsMany, insertDoorInTx, createDoor, addMember, revokeMember, revokeDoor });
 }
 
-module.exports = { DOOR_BEATS_MAX, loadDoorKinds, createDoorStore };
+module.exports = { DOOR_BEATS_MAX, FACTS_MANY_MAX, MANAGED_KINDS, DOOR_ID_RE, versionOf, assertActiveBeats, loadDoorKinds, insertDoorInTx, doorCommands, resolveToken, createDoorStore };

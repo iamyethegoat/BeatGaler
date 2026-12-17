@@ -10,7 +10,7 @@ import { Artwork } from "./ui";
 import ImageCropModal from "./ImageCropModal";
 import { ObjectLayer } from "./ObjectLayer";
 import { TagField } from "./TagField";
-import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } from "../design-system/components";
+import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars, Switch } from "../design-system/components";
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
 import { appConfirm } from "../lib/dialog";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
@@ -58,6 +58,10 @@ interface Props {
   onPlay?: (beat: Beat) => void;
   onDownload?: (beat: Beat) => void;
   onPublish?: (beat: Beat) => void;
+  /** Present where the server shares: Copy link makes (or turns on) the beat's link and copies it. Absent, "Coming soon". */
+  onCopyLink?: (beat: Beat) => void;
+  /** The beat's link, when it exists: whoever opens it may download the MP3 only if the owner allows it. */
+  link?: { allowDownload: boolean; onAllowDownload: (allow: boolean) => void } | null;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -86,7 +90,7 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, maxNameChars, playing = false, onPlay, onDownload, onPublish }: Props) {
+export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -416,8 +420,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                 <div className="bgo-acts">
                   <Button variant="primary" icon={playing ? "pause" : "play"} disabled={!onPlay} onClick={() => onPlay?.(beat)}>{playing ? "Pause" : "Play"}</Button>
                   <Button float icon="download" label="Download" disabled={!onDownload} onClick={() => onDownload?.(beat)} />
-                  {/* Coming soon: beatLink */}
-                  {soon("beatLink", <Button float icon="link" label="Copy link" />)}
+                  {onCopyLink ? <Button float icon="link" label="Copy link" onClick={() => onCopyLink(beat)} /> : soon("beatLink", <Button float icon="link" label="Copy link" />)}
                   {/* Publishing to YouTube exists only where the Publisher is mounted; elsewhere it is "Coming soon". */}
                   {onPublish ? <Button float icon="youtube" tone="youtube" label="Publish to YouTube" onClick={() => onPublish(beat)} />
                     : <Off><Button float icon="youtube" tone="youtube" label="Publish to YouTube" /></Off>}
@@ -484,6 +487,11 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                   })}
                 </List>
                 {isEdit && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
+                {!isEdit && link && (
+                  <List style={{ marginTop: 12 }}>
+                    <Row hover={false} title="Allow download" note="For whoever opens this beat's link" end={<Switch label="Allow download" checked={link.allowDownload} onChange={link.onAllowDownload} />} />
+                  </List>
+                )}
               </>}
 
               {errorLine}

@@ -3,12 +3,16 @@
 // mutaciones T13, transferencias T12); cualquier otro estado → bloqueado (fail-closed, sin fallback a INDEX). El cambio de cuenta
 // invalida y remonta: todos los servicios tienen teardown por cuenta.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createCatalogApi, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
+import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
+import { withFolderScope } from "./catalogQueryIdentity";
+import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
+import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
 import { chooseLibraryComposition, type LibraryComposition } from "./catalogComposition";
 import { isMp3Master } from "./catalogFileKinds";
 import { createCatalogCommandsApi } from "./catalogCommandsApi";
+import { createSharesApi, type SharesApi } from "../../sharing/sharesApi";
 import { createCatalogInteractionStore, type CatalogInteractionStore } from "./catalogInteractionStore";
 import { createCatalogMediaClient, type CatalogMediaClient } from "./catalogMediaClient";
 import { createCatalogMutations, type CatalogMutations } from "./catalogMutations";
@@ -38,6 +42,12 @@ export interface CatalogServices {
   mainPack?: MainPackCoordinator | null;
   /** E80: uso y limpieza de las copias locales de este dispositivo (Settings). */
   localCaches?: CatalogLocalCaches;
+  /** Ola 3: packs y enlaces del dueño; null si el servidor no anuncia `capabilities.sharing` (los controles siguen «Coming soon»). */
+  shares?: SharesApi | null;
+  /** Ola 4: the owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
+  folders?: CatalogFoldersApi | null;
+  /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
+  profile?: MyProfileApi | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -56,11 +66,13 @@ export interface UseLibraryCompositionOptions {
 const STARTUP_CACHE_GRACE_MS = 40;
 
 // Consulta de arranque cacheable: solo la del primer bloque (sin bgPage legacy ni ancla de reapertura, ni en la URL ni en history.state).
-function startupQuery(search: string) {
+function startupQuery(search: string, folders: boolean) {
   if (parseLegacyBgPage(search).kind !== "none") return null;
   const nav = readNavigationState(search, typeof window !== "undefined" ? window.history.state : null);
-  return nav.anchor ? null : { filters: nav.filters, sort: nav.sort, order: nav.order };
+  return nav.anchor ? null : { filters: withFolderScope(nav.filters, folders), sort: nav.sort, order: nav.order };
 }
+/** Ola 4: the server announces folders. */
+const hasFolders = (context: Pick<CatalogContext, "capabilities">) => context.capabilities?.folders === true;
 
 /** Servicios POSTGRES para una cuenta: creados una vez por (cuenta, época) y liberados juntos. */
 export function createCatalogServices({ api, accountId, context, fetchImpl, baseUrl, token, csrf, firstBlockCache, direct, prefixCache: prefixCacheIn, artworkCache: artworkCacheIn, prefixSyncDelayMs, directPreconnectDelayMs }: { api: CatalogApi; accountId: string; context: { authority_era: string; authority_epoch: string } & Partial<CatalogContext>; fetchImpl?: typeof fetch; baseUrl?: () => string; token?: () => string | null; csrf?: () => string | null; firstBlockCache?: FirstBlockCache; direct?: DirectPort | null; prefixCache?: PrefixCache | null; artworkCache?: ArtworkCache | null; prefixSyncDelayMs?: number | null; /** E73 (D): null lo desactiva; por defecto solo con el puerto real. */ directPreconnectDelayMs?: number | null }): CatalogServices {
@@ -79,7 +91,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   const disposePreconnect = startDirectPreconnect(directPort, preconnectDelay);
   // Cada primer bloque confirmado por PostgreSQL renueva la copia local de arranque de su identidad exacta (cuenta/vault/era/época/generación).
   const identity = firstBlockCache?.available && context.user_id && context.vault_id && context.generation_id ? identityOf(accountId, context as CatalogContext) : null;
-  const store = createCatalogQueryStore({ api, accountId, onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
+  const store = createCatalogQueryStore({ api, accountId, initialFilters: withFolderScope(DEFAULT_FILTERS, hasFolders(context)), onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
   const interaction = createCatalogInteractionStore({ commands, api, accountId: () => accountId });
   // E71: caché local de prefijos (IndexedDB; clave = cuenta + SHA-256 del archivo completo). La subida guarda el prefijo de los bytes originales.
   const prefixCache: PrefixCache | null = prefixCacheIn !== undefined ? prefixCacheIn : typeof indexedDB !== "undefined" ? createPrefixCache() : null;
@@ -129,6 +141,9 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   ];
   return Object.freeze({
     api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
+    shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
+    folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
+    profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();
@@ -169,7 +184,7 @@ export function useLibraryComposition(options: UseLibraryCompositionOptions): { 
         if (!identity) void cache.invalidateAccount(options.accountId);
         else if (cache.available) {
           void cache.invalidateAccount(options.accountId, identity);
-          const q = startupQuery(options.initialSearch ? options.initialSearch() : typeof window !== "undefined" ? window.location.search : "");
+          const q = startupQuery(options.initialSearch ? options.initialSearch() : typeof window !== "undefined" ? window.location.search : "", hasFolders(ctx));
           // Si la lectura local aún no terminó cuando la autoridad ya respondió (p. ej. primera visita: IndexedDB se está creando), se espera
           // como mucho STARTUP_CACHE_GRACE_MS y se arranca sin copia: la caché nunca puede hacer más lento el arranque normal.
           const entry = q && localCandidates ? await Promise.race([cache.pick(localCandidates, identity, filtersKey(q.filters, q.sort, q.order)).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), STARTUP_CACHE_GRACE_MS))]) : null;

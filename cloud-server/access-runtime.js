@@ -4,7 +4,9 @@
 // PostgreSQL (subscription projection + grants) is the authority; without a pool only the legacy JSON projection answers.
 
 const { resolveBillingAccess } = require('./billing-access-resolver');
-const { FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH } = require('./plan-definitions');
+const {
+  FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS, FAIR_USE_QUICK_PACK_BEATS,
+} = require('./plan-definitions');
 const { publicPlanState } = require('./plans');
 
 function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
@@ -68,6 +70,8 @@ function catalogLimits(access) {
     maxBeats: access?.quotas?.max_beats ?? FAIR_USE_MAX_BEATS,
     youtubePerDay: access?.quotas?.youtube_uploads_per_day ?? FAIR_USE_YOUTUBE_PER_DAY,
     youtubePerMonth: access?.quotas?.youtube_uploads_per_month ?? FAIR_USE_YOUTUBE_PER_MONTH,
+    maxPacks: access?.quotas?.max_quick_packs ?? FAIR_USE_QUICK_PACKS,
+    maxPackBeats: access?.quotas?.max_quick_pack_beats ?? FAIR_USE_QUICK_PACK_BEATS,
   };
 }
 

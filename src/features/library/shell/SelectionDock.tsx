@@ -4,8 +4,10 @@ import type { IconName } from "../../../design-system/components";
 import { COMING_SOON, Soon } from "../../comingSoon";
 import type { SoonFeature } from "../../comingSoon";
 
-export function SelectionDock({ count, status, onSelectAll, onEdit, onUpload, onTrash }: {
-  count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void; onEdit: () => void;
+export function SelectionDock({ count, status, onSelectAll, onAddToFolder, onQuickPack, onEdit, onUpload, onTrash }: {
+  count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
+  /** Present where the server has folders; absent, the action is "Coming soon". */ onAddToFolder?: () => void;
+  /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void; onEdit: () => void;
   /** Absent where this build has no Publisher. */ onUpload?: () => void; onTrash: () => void;
 }) {
   const idle = count === 0 || status !== "active";
@@ -18,8 +20,8 @@ export function SelectionDock({ count, status, onSelectAll, onEdit, onUpload, on
     <div className="bgs-dock" role="toolbar" aria-label="Selection">
       <b data-selection-count={count} data-selection-status={status}>{count} selected</b>
       <Button className="bgs-dock-all" variant="ghost" onClick={onSelectAll}>Select All</Button>
-      {action("folder", "Add to folder", undefined, "folders")}
-      {action("pack", "Quick Pack", undefined, "quickPacks")}
+      {action("folder", "Add to folder", onAddToFolder, onAddToFolder ? undefined : "folders")}
+      {action("pack", "Quick Pack", onQuickPack, onQuickPack ? undefined : "quickPacks")}
       {action("edit", "Edit metadata", onEdit)}
       {onUpload && action("youtube", "Upload to YouTube", onUpload)}
       {action("download", "Download", undefined, "bulkDownload")}

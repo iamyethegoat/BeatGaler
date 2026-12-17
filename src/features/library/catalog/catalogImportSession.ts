@@ -321,7 +321,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
 
 export function importLandsAtTop({ filters, firstOrdinal }: Pick<CatalogStoreSnapshot, "filters" | "firstOrdinal">, scrollTop?: number | null): boolean {
   return filters.state === "ACTIVE" && !filters.q.trim() && filters.includeTags.length === 0
-    && filters.excludeTags.length === 0 && firstOrdinal === 0 && (scrollTop == null || scrollTop < 24);
+    && filters.excludeTags.length === 0 && !filters.folder && firstOrdinal === 0 && (scrollTop == null || scrollTop < 24);
 }
 
 export function projectPendingCards(cards: PendingCard[], blocks: CatalogStoreSnapshot["blocks"]) {

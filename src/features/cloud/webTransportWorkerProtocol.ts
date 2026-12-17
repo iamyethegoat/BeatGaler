@@ -78,6 +78,11 @@ export type WebTransportWorkerCommand =
       renewal?: boolean;
       /** Con `renewal`: el arriendo nuevo sustituye al vigente con otro bot (la página ya comprobó que lo reemplaza). */
       handover?: boolean;
+      /**
+       * Ola 3: sesión de solo lectura del visitante de un enlace (bot VISITOR). Ningún cajón admite envíos (`catalog_send` → ROUTE_MISSING), el
+       * peer de cada cajón se resuelve en su primera lectura y un FLOOD_WAIT de más de 5 s se avisa con el evento `flood`.
+       */
+      readOnly?: boolean;
       session: Pick<WebTransportSession,
         | "session_id"
         | "user_id"
@@ -131,4 +136,6 @@ export type WebTransportWorkerResponse =
   /** Latido de una lectura del catálogo: bytes cifrados de esta llamada ya recibidos (también al obtener carril). Mide la inactividad, no el plazo total. */
   | { requestId: string; event: "read-progress"; loadedBytes: number }
   /** Sin petición: tras `verify`, los peers de los cajones de solo lectura (SEALED) que el Worker resolvió en segundo plano para `botId`. */
-  | { event: "drawer-peers"; botId: string; peers: WebTransportVerifiedPeers };
+  | { event: "drawer-peers"; botId: string; peers: WebTransportVerifiedPeers }
+  /** Sin petición, solo en una sesión `readOnly`: Telegram pidió esperar `retryAfterMs` (> 5 s) al bot del arriendo `sessionId`. */
+  | { event: "flood"; sessionId: string; botId: string; retryAfterMs: number };

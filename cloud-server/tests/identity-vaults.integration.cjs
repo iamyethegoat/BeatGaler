@@ -99,7 +99,7 @@ test('vault de una cuenta con PostgreSQL efímero verificado por el runner', { t
       await a.query("INSERT INTO vaults (id, user_id, telegram_chat_id) VALUES ($1, $1, '-1001000000001')", [userId]);
       const original = await A.read(userId);
       assert.deepEqual(original && { id: original.id, title: original.title }, { id: userId, title: null });
-      assert.deepEqual((await applyMigrations(a)).applied, ['0046', '0047', '0048', '0049', '0050', '0051', '0052', '0053', '0054', '0055', '0080', '0081', '0082', '0083']);
+      assert.deepEqual((await applyMigrations(a)).applied, listMigrations().map(m => m.version).filter(v => v >= '0046'));
       assert.deepEqual((await applyMigrations(a)).applied, []);
       assert.deepEqual(await A.read(userId), original);
       assert.equal((await a.query('SELECT 1 FROM vault_creations')).rowCount, 0);

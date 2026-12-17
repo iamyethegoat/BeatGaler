@@ -16,6 +16,8 @@ on:
       - 'scripts/**'
       - 'public/**'
       - 'index.html'
+      - 'share.html'
+      - 'deploy/web/**'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -32,6 +34,8 @@ on:
       - 'scripts/**'
       - 'public/**'
       - 'index.html'
+      - 'share.html'
+      - 'deploy/web/**'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -68,9 +72,14 @@ jobs:
         run: bash tests/v1-web-tls-readiness.test.sh
       - name: Prueba release-switch Web (symlink atomico, solo Linux)
         run: bash tests/v1-web-release-switch.test.sh
+      - name: Prueba nginx real de los enlaces compartidos (/p/, /l/, gzip, log enmascarado)
+        run: |
+          command -v nginx >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq nginx; }
+          bash tests/nginx-share.test.sh
       - name: Build Web como producción y humo en Chrome del bundle real
         run: |
           npm run build:web
+          node scripts/metrics/share-bundle-budget.mjs
           npm run test:web:smoke
 
   cloud:

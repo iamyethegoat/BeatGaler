@@ -1,7 +1,7 @@
 import type { CatalogOrder, CatalogQueryFilters, CatalogSort } from "./catalogApi";
 import type { CatalogInteractionStore, InteractionQuery, SelectionStatus } from "./catalogInteractionStore";
 import { LEGACY_UNRESOLVABLE_COPY, createHistoryWriter, parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
-import { playbackFiltersKey } from "./catalogQueryIdentity";
+import { playbackFiltersKey, withFolderScope } from "./catalogQueryIdentity";
 import { infoNotice, type Notice } from "../../../lib/notice";
 import type { CatalogPlaybackSession, PlaybackQuery } from "./catalogPlaybackSession";
 import type { CatalogQueryStore, CatalogStoreSnapshot } from "./catalogQueryStore";
@@ -30,9 +30,12 @@ interface QuerySessionPorts {
   playback: Pick<CatalogPlaybackSession, "setQuery">;
   history: Pick<ReturnType<typeof createHistoryWriter>, "pushQuery" | "replaceAnchor">;
   schedule: (callback: () => void, ms: number) => () => void;
+  /** Ola 4: the server has folders, so the Gallery shows the beats outside every folder and a folder can be opened (withFolderScope). */
+  folders?: boolean;
 }
 
-export function createCatalogQuerySession({ store, interaction, playback, history, schedule }: QuerySessionPorts) {
+export function createCatalogQuerySession({ store, interaction, playback, history, schedule, folders = false }: QuerySessionPorts) {
+  const scoped = (filters: CatalogQueryFilters) => withFolderScope(filters, folders);
   function start({ snapshot, readSearch, readHistoryState, setDraft, setNotice }: {
     snapshot: Pick<CatalogStoreSnapshot, "filters" | "sort" | "order">;
     readSearch: () => string;
@@ -46,8 +49,9 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     const legacy = parseLegacyBgPage(search);
     if (legacy.kind === "offset") { void store.loadLegacy(legacy.offset); return; }
     if (legacy.kind === "invalid") { setNotice(infoNotice(LEGACY_UNRESOLVABLE_COPY)); void store.loadFirst(); return; }
-    const nav = readNavigationState(search, readHistoryState());
-    if (nav.filters.q || nav.filters.includeTags.length || nav.filters.excludeTags.length || nav.sort !== snapshot.sort || nav.order !== snapshot.order || nav.filters.state !== snapshot.filters.state) {
+    const read = readNavigationState(search, readHistoryState());
+    const nav = { ...read, filters: scoped(read.filters) };
+    if (nav.filters.q || nav.filters.includeTags.length || nav.filters.excludeTags.length || nav.sort !== snapshot.sort || nav.order !== snapshot.order || nav.filters.state !== snapshot.filters.state || nav.filters.folder !== snapshot.filters.folder) {
       setDraft(nav.filters);
       void store.setQuery(nav.filters, nav.sort, nav.order);
       return;
@@ -61,12 +65,21 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     return schedule(() => {
       // El orden puede haber cambiado mientras el filtro estaba pendiente.
       const current = store.getSnapshot();
-      const filters: CatalogQueryFilters = { ...current.filters, q, includeTags: [...includedTags].sort(), excludeTags: [...excludedTags].sort() };
+      const filters = scoped({ ...current.filters, q, includeTags: [...includedTags].sort(), excludeTags: [...excludedTags].sort() });
       const same = filters.q === current.filters.q && filters.includeTags.join(",") === current.filters.includeTags.join(",") && filters.excludeTags.join(",") === current.filters.excludeTags.join(",");
       if (same) return;
       void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
       void store.setQuery(filters, current.sort, current.order);
     }, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** Ola 4: opens a folder (the same Gallery, with its beats) or, with null, goes back to the Gallery. The search and the tags stay as they are. */
+  function openFolder(folder: string | null, fallbackRevision: string): void {
+    const current = store.getSnapshot();
+    const filters = scoped({ ...current.filters, folder: folder ?? undefined });
+    if (filters.folder === current.filters.folder) return;
+    void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
+    void store.setQuery(filters, current.sort, current.order);
   }
 
   // A flip of direction also shows another sequence: the Shift anchor starts again, like with another sort.
@@ -124,7 +137,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     interaction.invalidateFacets();
   }
 
-  return { start, deferFilters, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
+  return { start, deferFilters, openFolder, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
 }
 
 interface GalleryQueryView {
@@ -133,7 +146,7 @@ interface GalleryQueryView {
   facets: QueryFacets;
 }
 
-export function createGalleryQuerySession(initialFilters: CatalogQueryFilters) {
+export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, { folders = false }: { /** Ola 4: the server has folders. */ folders?: boolean } = {}) {
   const history = createHistoryWriter();
   const listeners = new Set<() => void>();
   let draft = toDraft(initialFilters);
@@ -187,7 +200,7 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters) {
 
   function bind({ store, interaction, playback }: Pick<QuerySessionPorts, "interaction" | "playback"> & { store: CatalogQueryStore }) {
     const query = createCatalogQuerySession({
-      store, interaction, playback, history,
+      store, interaction, playback, history, folders,
       schedule(callback, ms) {
         const timer = setTimeout(callback, ms);
         return () => clearTimeout(timer);
@@ -249,7 +262,8 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters) {
     }
 
     const { setSort, refreshAfterMutation, reloadLibrary } = query;
-    return { subscribe, getSnapshot, commit, setSort, refreshAfterMutation, reloadLibrary };
+    const openFolder = (folder: string | null) => query.openFolder(folder, previous?.fallbackRevision ?? "");
+    return { subscribe, getSnapshot, commit, setSort, openFolder, refreshAfterMutation, reloadLibrary };
   }
 
   function dispose(): void {

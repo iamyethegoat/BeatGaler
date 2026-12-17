@@ -1,0 +1,98 @@
+// The owner's Quick Packs in the Gallery (contract §4.3): the row above the grid (only without a search or a tag), the
+// pack's page at /gallery?pack=<packId> (it survives a reload; Back returns to the Gallery) and «Add beats», the Gallery
+// in Select with a single action in the dock. Without the server's sharing capability (`api` null) there is none of it.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CatalogApiError } from "../library/catalog/catalogHttp";
+import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogApi";
+import { errorNotice, successNotice, type Notice } from "../../lib/notice";
+import type { Beat } from "../../types";
+import { PackAddDock, PackHeader, PackPage, usePack } from "./PackPage";
+import { PacksRow } from "./PacksRow";
+import type { Pack, SharesApi, Shares } from "./sharesApi";
+import { useBeatCovers } from "./useBeatCovers";
+
+const PARAM = "pack";
+/** The row shows what fits in one line; more packs than this never fit on a page. */
+const ROW_MAX = 12;
+const packInUrl = () => new URLSearchParams(window.location.search).get(PARAM);
+
+/** `?pack=<packId>` in the address: the page of that pack. */
+export function usePackRoute() {
+  const [packId, setPackId] = useState(packInUrl);
+  const pushed = useRef(false);
+  useEffect(() => {
+    const update = () => setPackId(packInUrl());
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, []);
+  const write = (id: string | null, push: boolean) => {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set(PARAM, id); else url.searchParams.delete(PARAM);
+    window.history[push ? "pushState" : "replaceState"](window.history.state, "", url);
+    setPackId(id);
+  };
+  return {
+    packId,
+    open: (id: string) => { pushed.current = true; write(id, true); },
+    // A page opened from here goes back in the history; one that came with the address (a reload) is replaced.
+    close: () => { if (pushed.current) { pushed.current = false; window.history.back(); } else write(null, false); },
+  };
+}
+type PackRoute = ReturnType<typeof usePackRoute>;
+
+export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planName, filtering, selection, playingId, play, getBeat, loadArtwork, account }: {
+  api: SharesApi | null; route: PackRoute; shares: Shares | null; refresh: () => void; copy: (path: string) => void; notify: (notice: Notice) => void; planName: string | null;
+  /** A search or a tag is on: the row steps aside. */ filtering: boolean;
+  selection: { selectMode: boolean; count: number; status: string; beats: readonly Beat[]; enter: () => void; finish: () => void };
+  playingId: string | null; play: (beat: CatalogBeatDto) => void;
+  getBeat: (beatId: string) => Promise<CatalogBeatDto>; loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; account: ReactNode;
+}) {
+  const [adding, setAdding] = useState<Pack | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Done (the dock's, the header's or Escape) ends «Add beats»: back to the pack's page.
+  useEffect(() => { if (adding && !selection.selectMode) setAdding(null); }, [adding, selection.selectMode]);
+  const view = usePack(api, adding ? null : route.packId, { notify, onChanged: refresh, onGone: (notice) => { route.close(); notify(notice); } });
+  const onPage = Boolean(api && route.packId && !adding);
+
+  const now = Date.now();
+  const rowPacks = api && shares && !filtering && !adding && !onPage
+    // D5: an expired pack is gone, also between two reads of the shares.
+    ? shares.packs.filter((pack) => !pack.expiresAt || Date.parse(pack.expiresAt) > now).slice(0, ROW_MAX) : [];
+  const ids = [...rowPacks.flatMap((pack) => pack.coverBeatIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
+  const key = ids.join("\n");
+  const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
+  const covers = useBeatCovers(wanted, { getBeat, loadArtwork });
+
+  const playBeat = (beatId: string) => {
+    const known = covers.dtoOf(beatId);
+    if (known) { play(known); return; }
+    getBeat(beatId).then(play, () => notify(errorNotice("Couldn't play the beat")));
+  };
+  const addTo = async (pack: Pack) => {
+    const ids = selection.beats.map((beat) => beat.id);
+    // A pack takes the beats themselves; more selected than this page holds (Select All) cannot be listed here.
+    if (ids.length !== selection.count) { notify(errorNotice("Select the beats one by one to add them.")); return; }
+    setBusy(true);
+    try {
+      await api!.addPackBeats(pack.packId, ids, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: pack.version });
+      refresh(); notify(successNotice(`Added to ${pack.title}`)); selection.finish();
+    } catch (error) {
+      const code = error instanceof CatalogApiError ? error.code : null;
+      if (code === "PACK_BEATS_LIMIT") notify(errorNotice(`${planName ?? "Your plan"} includes ${Number((error as CatalogApiError).detail.max)} beats in a Quick Pack.`));
+      else if (code === "VERSION_CONFLICT") { notify(errorNotice("This Quick Pack changed. Try again.")); selection.finish(); }
+      else notify(errorNotice("Couldn't add the beats. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return {
+    onPage,
+    row: rowPacks.length > 0 && <PacksRow packs={rowPacks} coverOf={covers.coverOf} onOpen={route.open} />,
+    header: onPage && <PackHeader pack={view.pack} onBack={route.close} account={account} />,
+    page: onPage && <PackPage view={view} coverOf={covers.coverOf} playingId={playingId} onPlay={playBeat} onCopy={copy}
+      onAddBeats={(pack) => { setAdding(pack); selection.finish(); selection.enter(); }} />,
+    dock: adding && <PackAddDock title={adding.title} count={selection.count} ready={!busy && selection.status === "active"} onAdd={() => { void addTo(adding); }} onDone={selection.finish} />,
+  };
+}

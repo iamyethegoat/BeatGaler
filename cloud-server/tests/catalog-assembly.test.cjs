@@ -27,6 +27,8 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const fileKeys = { fake: 'fileKeys' };
   const drawerSql = { writeDrawerFor() {}, recordStored() {} };
   const drawers = { leaseForTicket() {} };
+  const prewarmed = [];
+  const visitorDirect = { prewarm: async () => { prewarmed.push('VISITOR'); } };
   const social = { fake: 'social' };
   const stopMonitor = () => {};
   // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
@@ -63,6 +65,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/file-keys': { createFileKeys: record('fileKeys', fileKeys) },
     './catalog/drawers': { ...drawerSql, createDrawers: record('drawers', drawers) },
     './catalog/shared-media': { buildDoors: record('doors', null) },
+    './catalog/visitor-direct': { createVisitorDirect: record('visitorDirect', visitorDirect) },
     './social/routes': { buildSocial: record('social', social) },
     './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
@@ -80,7 +83,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
   });
   return {
-    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social,
+    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -98,7 +101,9 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('operations').drawers, f.drawerSql);
   assert.equal(f.input('operations').fileKeys, f.fileKeys);
   assert.equal(f.input('media').fileKeys, f.fileKeys);
-  assert.deepEqual(f.input('doors'), { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys });
+  const { resolveAccess, log: doorsLog, ...doorsInput } = f.input('doors');
+  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null });
+  assert.deepEqual([typeof resolveAccess, typeof doorsLog], ['function', 'function']);
   assert.deepEqual([services.drawers, services.doors, services.stopMembershipMonitor], [null, null, null], 'sin Direct no hay cajones ni monitor');
   assert.equal(services.authority, f.authority);
   assert.equal(services.queries, f.queries);
@@ -109,7 +114,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
   assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
@@ -118,8 +123,14 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
   assert.deepEqual(f.order(), [
     'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
-    'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'doors', 'monitor', 'log',
+    'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'drawers', 'visitorDirect', 'doors', 'monitor', 'log',
   ]);
+  // Ola 3: los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
+  const visitorDrawers = f.calls.filter(([name]) => name === 'drawers')[1][1];
+  assert.equal(visitorDrawers.principal, 'VISITOR');
+  const visitor = f.input('visitorDirect');
+  assert.deepEqual([visitor.drawers, visitor.sessionSource, visitor.bindBuilder], [f.drawers, f.input('direct').sessionSource, f.input('direct').bindBuilder]);
+  assert.equal(f.input('doors').visitorDirect, f.visitorDirect);
   assert.equal(f.input('drawers').pool, f.pool);
   const packs = f.input('prefixPacks');
   assert.deepEqual([packs.drawers.writeDrawerFor, packs.drawers.recordStored, packs.drawers.leaseForTicket], [f.drawerSql.writeDrawerFor, f.drawerSql.recordStored, f.drawers.leaseForTicket]);
@@ -132,7 +143,35 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off');
+});
+
+test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  const order = [];
+  const direct = { prewarm: async ({ maxBots }) => { order.push(`TRANSPORT:${maxBots}`); } };
+  f.visitorDirect.prewarm = async () => { order.push('VISITOR'); };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (request === './catalog/direct') return { buildCatalogDirect: () => direct };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  const on = { BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '2' };
+  await run(on);
+  assert.deepEqual(order, [], 'nada antes de 3 s: el arranque no espera');
+  t.mock.timers.tick(3000);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.deepEqual(order, ['TRANSPORT:2', 'VISITOR']);
+  order.length = 0;
+  await run({ ...on, BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' });
+  await run({ ...on, BEATGALER_DOORS_ENABLED: 'false' });
+  t.mock.timers.tick(3000);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.deepEqual(order, ['TRANSPORT:2'], 'con 0 no hay precalentado; sin puertas solo los TRANSPORT');
 });
 
 test('Ola 5: amigos e Inbox solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {

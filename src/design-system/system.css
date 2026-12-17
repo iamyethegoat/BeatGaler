@@ -124,6 +124,12 @@ a.bg-btn { text-decoration: none; }
 .bg-chip { height: var(--bg-h-28); padding: 0 12px 1.5px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; color: var(--bg-text-1); }
 .bg-chip[data-size="20"] { height: 20px; padding: 0 8px 1.5px; font-size: 11px; }
 
+/* State dot: green = public, yellow = other people can see it (cowork, Quick Pack). */
+.bg-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
+.bg-dot[data-tone="public"] { background: var(--bg-green); box-shadow: 0 0 8px 1px rgba(95, 208, 138, .5); }
+.bg-dot[data-tone="shared"] { background: var(--bg-yellow); box-shadow: 0 0 8px 1px rgba(242, 201, 76, .5); }
+.bg-dot[data-tone="private"] { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .4); }
+
 /* Beat card: name, «···» and stars always (stars on the left); BPM, key and tags only under the pointer. */
 .bg-card { width: 150px; position: relative; text-align: left; }
 .bg-card-cover { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #161617; cursor: pointer; transition: transform var(--bg-slow) var(--bg-ease), box-shadow var(--bg-slow) var(--bg-ease), opacity var(--bg-normal) var(--bg-ease); }
@@ -155,6 +161,14 @@ a.bg-btn { text-decoration: none; }
 .bg-card[data-selectable] .bg-card-cover { transform: none !important; box-shadow: none !important; }
 .bg-card[data-selectable] .bg-card-cover::after, .bg-card[data-selectable] .bg-card-cover > .bg-icon { display: none; }
 
+/* Pile of covers: folders and Quick Packs are the beat card with a pile instead of one cover. */
+.bg-pile { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; background: none; cursor: pointer; }
+.bg-pile > img { position: absolute; inset: 5%; width: 90%; height: 90%; object-fit: cover; border-radius: 10px; box-shadow: 0 10px 22px -10px #000; transition: transform var(--bg-slow) var(--bg-ease); }
+.bg-pile > img:nth-child(1) { transform: rotate(-9deg) translate(-5%, -3%); opacity: .5; }
+.bg-pile > img:nth-child(2) { transform: rotate(7deg) translate(5%, -3.5%); opacity: .75; }
+.bg-pile:hover > img:nth-child(1), .bg-card:hover .bg-pile > img:nth-child(1) { transform: rotate(-14deg) translate(-9%, -4%); }
+.bg-pile:hover > img:nth-child(2), .bg-card:hover .bg-pile > img:nth-child(2) { transform: rotate(11deg) translate(9%, -5%); }
+
 @media (prefers-reduced-motion: reduce) {
   .bg-root *, .bg-root *::before, .bg-root *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
@@ -165,5 +179,5 @@ a.bg-btn { text-decoration: none; }
 :root[data-theme="light"] .bg-switch[aria-checked="true"] { background: #16161a; }
 :root[data-theme="light"] .bg-stars { color: #16161a; }
 :root[data-theme="light"] .bg-menu > hr { border-top-color: rgba(22, 22, 26, .08); }
-:root[data-theme="light"] .bg-card-cover { box-shadow: 0 18px 34px -18px rgba(40, 50, 80, .45); }
+:root[data-theme="light"] .bg-card-cover, :root[data-theme="light"] .bg-pile > img { box-shadow: 0 18px 34px -18px rgba(40, 50, 80, .45); }
 :root[data-theme="light"] .bg-card-cover { background: #dfe2e8; }

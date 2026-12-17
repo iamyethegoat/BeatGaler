@@ -1,5 +1,5 @@
 // T08 / V05 — Navegación URL del catálogo (plan B §5.3 y §7; C12 §5.2 B-legacy). Sin pager POSTGRES ni location.assign.
-//  - Parámetros: bgSort, bgOrder, bgQ, bgInclude/bgExclude (repetibles), bgMode, bgState. La posición (resumeCursor opaco, largo) NO va en la URL: se guarda en
+//  - Parámetros: bgSort, bgOrder, bgQ, bgInclude/bgExclude (repetibles), bgMode, bgState, bgFolder (Ola 4: la carpeta abierta). La posición (resumeCursor opaco, largo) NO va en la URL: se guarda en
 //    `history.state` de la entrada actual (sobrevive a recargar y a atrás/adelante en esa pestaña). `bgAnchor` en la URL solo se LEE (enlaces antiguos).
 //  - bgPage legacy: parser actual (Number del primer parámetro, entero >= 0); inválido/negativo/fracción → 0;
 //    entero no seguro → LEGACY_OFFSET_INVALID con acción «primera página»; cursor + bgPage o bgPage + filtros → INPUT_INVALID.
@@ -15,6 +15,9 @@ export const BG_INCLUDE = "bgInclude";
 export const BG_EXCLUDE = "bgExclude";
 export const BG_MODE = "bgMode";
 export const BG_STATE = "bgState";
+/** Ola 4: the open folder (`fo-…`). */
+export const BG_FOLDER = "bgFolder";
+const FOLDER_ID = /^fo-[0-9a-f-]{36}$/;
 export const BG_PAGE_LEGACY = "bgPage";
 export const HISTORY_LIMIT = 16;
 export const REPLACE_DEBOUNCE_MS = 300;
@@ -59,6 +62,7 @@ export function readNavigationState(search: string, historyState: unknown = null
   const sortRaw = p.get(BG_SORT);
   const stateRaw = p.get(BG_STATE);
   const modeRaw = p.get(BG_MODE);
+  const folderRaw = p.get(BG_FOLDER);
   return {
     filters: {
       state: STATES.includes(stateRaw as CatalogState) ? (stateRaw as CatalogState) : DEFAULT_FILTERS.state,
@@ -66,6 +70,7 @@ export function readNavigationState(search: string, historyState: unknown = null
       includeTags: p.getAll(BG_INCLUDE),
       excludeTags: p.getAll(BG_EXCLUDE),
       includeMode: modeRaw === "all" ? "all" : ("any" as CatalogIncludeMode),
+      ...(folderRaw && FOLDER_ID.test(folderRaw) ? { folder: folderRaw } : {}),
     },
     sort: SORTS.includes(sortRaw as CatalogSort) ? (sortRaw as CatalogSort) : "rating",
     order: p.get(BG_ORDER) === "desc" ? "desc" : "asc",
@@ -77,7 +82,7 @@ export function buildGalleryUrl(href: string, state: CatalogNavigationState): st
   const url = new URL(href);
   url.pathname = "/gallery";
   const keep = new URLSearchParams();
-  for (const [k, v] of url.searchParams) if (![BG_ANCHOR, BG_SORT, BG_ORDER, BG_Q, BG_INCLUDE, BG_EXCLUDE, BG_MODE, BG_STATE, BG_PAGE_LEGACY].includes(k)) keep.append(k, v);
+  for (const [k, v] of url.searchParams) if (![BG_ANCHOR, BG_SORT, BG_ORDER, BG_Q, BG_INCLUDE, BG_EXCLUDE, BG_MODE, BG_STATE, BG_FOLDER, BG_PAGE_LEGACY].includes(k)) keep.append(k, v);
   if (state.sort !== "rating") keep.set(BG_SORT, state.sort);
   if (state.order === "desc") keep.set(BG_ORDER, state.order);
   if (state.filters.state !== "ACTIVE") keep.set(BG_STATE, state.filters.state);
@@ -85,6 +90,7 @@ export function buildGalleryUrl(href: string, state: CatalogNavigationState): st
   for (const t of state.filters.includeTags) keep.append(BG_INCLUDE, t);
   for (const t of state.filters.excludeTags) keep.append(BG_EXCLUDE, t);
   if (state.filters.includeMode !== "any") keep.set(BG_MODE, state.filters.includeMode);
+  if (state.filters.folder) keep.set(BG_FOLDER, state.filters.folder);
   url.search = keep.toString() ? `?${keep.toString()}` : "";
   return url.toString();
 }
