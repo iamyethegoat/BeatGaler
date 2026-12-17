@@ -44,6 +44,11 @@ interface Props {
   onQuickPack?: (beat: Beat) => void;
   onBulkQuickPack?: () => void;
   onCopyLink?: (beat: Beat) => void;
+  /** Present where the server has folders: «Add to folder» opens the picker. Absent, it is "Coming soon". */
+  onAddToFolder?: (beat: Beat) => void;
+  onBulkAddToFolder?: () => void;
+  /** Present inside an open folder: the menu can take the beat out of it. */
+  onRemoveFromFolder?: (beat: Beat) => void;
 }
 
 /**
@@ -112,7 +117,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
-  shared = false, onQuickPack, onBulkQuickPack, onCopyLink,
+  shared = false, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -215,7 +220,7 @@ function BeatCard({
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
   const menuEntries: MenuEntry[] = !menu ? [] : bulkMenu ? [
-    { id: "folder", label: "Add to folder", icon: "folder", soon: "folders" },
+    { id: "folder", label: "Add to folder", icon: "folder", ...(onBulkAddToFolder ? { run: onBulkAddToFolder } : { soon: "folders" as const }) },
     { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
     { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
     ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
@@ -225,7 +230,8 @@ function BeatCard({
   ] : [
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
     { id: "pack", label: "Quick Pack", icon: "pack", ...(onQuickPack ? { run: () => onQuickPack(beat) } : { soon: "quickPacks" as const }) },
-    { id: "folder", label: "Add to folder", icon: "folder", soon: "folders" },
+    { id: "folder", label: "Add to folder", icon: "folder", ...(onAddToFolder ? { run: () => onAddToFolder(beat) } : { soon: "folders" as const }) },
+    ...(onRemoveFromFolder ? [{ id: "unfolder", label: "Remove from folder", icon: "folder", run: () => onRemoveFromFolder(beat) } as const] : []),
     { id: "public", label: "Make public", icon: "globe", soon: "visibility" },
     ...(onUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },

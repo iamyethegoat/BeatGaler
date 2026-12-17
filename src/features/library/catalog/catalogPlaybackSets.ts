@@ -7,12 +7,13 @@ import { sleep as wait } from "../../../lib/async";
 const PLAYBACK_SET_READY_TIMEOUT_MS = 15_000;
 export const PLAYBACK_SET_POLL_MS = 120;
 export interface PlaybackSetQuery { filters: CatalogQueryFilters; sort: CatalogSort; revision: string }
+import { querySetQueryOf } from "./catalogQueryIdentity";
 export { playbackSetKey } from "./catalogQueryIdentity";
 
 export async function resolveReadyQuerySet({ commands, accountId, query, timeoutMs = PLAYBACK_SET_READY_TIMEOUT_MS, pollMs = PLAYBACK_SET_POLL_MS, sleep = wait, now = Date.now }: {
   commands: Pick<CatalogCommandsApi, "createQuerySet" | "getQuerySet">; accountId: string; query: PlaybackSetQuery; timeoutMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number;
 }): Promise<{ setId: string; memberCount: number }> {
-  let state = await commands.createQuerySet({ ...query.filters, includeTags: [...query.filters.includeTags], excludeTags: [...query.filters.excludeTags], sort: query.sort }, { id: `player-${accountId}`, kind: "SHUFFLE" });
+  let state = await commands.createQuerySet(querySetQueryOf(query.filters, query.sort), { id: `player-${accountId}`, kind: "SHUFFLE" });
   const started = now();
   while (state.status === "BUILDING") {
     if (now() - started > timeoutMs) throw new CatalogApiError(503, "QUERY_SET_BUILDING_BUSY", "Preparing the results is taking too long; try again.", { setId: state.setId });
