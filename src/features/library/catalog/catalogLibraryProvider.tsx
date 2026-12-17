@@ -9,6 +9,7 @@ import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
 import { chooseLibraryComposition, type LibraryComposition } from "./catalogComposition";
 import { isMp3Master } from "./catalogFileKinds";
 import { createCatalogCommandsApi } from "./catalogCommandsApi";
+import { createSharesApi, type SharesApi } from "../../sharing/sharesApi";
 import { createCatalogInteractionStore, type CatalogInteractionStore } from "./catalogInteractionStore";
 import { createCatalogMediaClient, type CatalogMediaClient } from "./catalogMediaClient";
 import { createCatalogMutations, type CatalogMutations } from "./catalogMutations";
@@ -38,6 +39,8 @@ export interface CatalogServices {
   mainPack?: MainPackCoordinator | null;
   /** E80: uso y limpieza de las copias locales de este dispositivo (Settings). */
   localCaches?: CatalogLocalCaches;
+  /** Ola 3: packs y enlaces del dueño; null si el servidor no anuncia `capabilities.sharing` (los controles siguen «Coming soon»). */
+  shares?: SharesApi | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -129,6 +132,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   ];
   return Object.freeze({
     api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
+    shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();

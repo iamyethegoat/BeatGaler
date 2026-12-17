@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const drawersMod = require('../../catalog/drawers.js');
 
-const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat, LEASE_LOCK_KEY, RESERVE_TTL_MS, USER_LEASES_MAX } = drawersMod;
+const { createDrawers, writeDrawerFor, recordStored, memberBotsForChat, LEASE_LOCK_KEY, VISITOR_LOCK_KEY, VISITOR_CAPS, RESERVE_TTL_MS, USER_LEASES_MAX } = drawersMod;
 const HASH = 'b'.repeat(64);
 const SID = 'ds-00000000-0000-4000-8000-000000000001';
 const never = () => { throw new Error('no debe tocar SQL'); };
@@ -35,6 +35,12 @@ test('drawers.js: constantes del contrato y el constructor exige pool y límites
   assert.throws(() => createDrawers({}), /requires a pool/);
   assert.throws(() => createDrawers({ pool: sqlFree, perBotCap: 0 }), /perBotCap/);
   assert.throws(() => createDrawers({ pool: sqlFree, reserveTtlMs: 10 }), /reserveTtlMs/);
+  assert.throws(() => createDrawers({ pool: sqlFree, principal: 'ADMIN' }), /principal/);
+  assert.equal(VISITOR_LOCK_KEY, 0x42474459);
+  assert.deepEqual(VISITOR_CAPS, { perVisitor: 2, perOrigin: 8, perDoor: 40, perBot: 150 });
+  assert.match(drawersMod.eligibleBotSql('VISITOR'), /b.role = 'VISITOR'/);
+  assert.throws(() => drawersMod.eligibleBotSql("x' OR true"), /unknown role/);
+  assert.equal(createDrawers({ pool: sqlFree }).principal, 'USER');
 });
 
 test('drawers.js: entradas inválidas se rechazan antes de tocar PostgreSQL', async () => {
@@ -148,4 +154,43 @@ test('bindLease: el primer vínculo solo vale sobre una reserva; un arriendo ya 
     assert.equal((await r.out).status, 'ACTIVE', `${status} rebind=${rebind}`);
     assert.ok(r.f.trace.some(([s]) => s.startsWith('UPDATE direct_session_leases')));
   }
+});
+
+// Ola 3 · S4: la misma instancia con papel VISITOR. El comportamiento SQL real está en catalog-visitor-leases.integration.cjs.
+test('drawers VISITOR: puerta y origen obligatorios (y prohibidos para una cuenta), cerrojo propio, bots VISITOR, topes y sin tickets', async () => {
+  const at = new Date('2026-12-16T10:00:00Z');
+  const DOOR = 'door-00000000-0000-4000-8000-000000000001'; const ORIGIN = 'c'.repeat(64);
+  const visitor = { userId: 'vs-' + 'b'.repeat(32), webSessionHash: HASH, doorId: DOOR, originHash: ORIGIN };
+  const pick = { families: 1, open_drawers: 1, eligible: 2, id: 'Bot90', family_id: 'A' };
+  const lease = (_sql, p) => [{ session_id: p[0], user_id: p[1], bot_id: p[3], family_id: p[4], status: 'RESERVED', replaces: p[5], created_at: p[6], bound_at: null, expires_at: p[7], renewals: 0 }];
+  const run = (caps, { pickRow = pick } = {}) => {
+    const f = fakePool([['WITH cand AS', [pickRow]], ['INSERT INTO direct_session_leases', lease], ['AS user_live', [{ session_id: null, user_live: 0, origin_live: 0, door_live: 0, ...caps }]]]);
+    return { f, out: createDrawers({ pool: f.pool, principal: 'VISITOR', now: () => at, randomUUID: () => '00000000-0000-4000-8000-0000000000aa' }).reserveLease(visitor) };
+  };
+  const d = createDrawers({ pool: sqlFree, principal: 'VISITOR' });
+  for (const [bad, reason] of [[{ doorId: null }, 'DOOR_ID'], [{ doorId: 'door-x' }, 'DOOR_ID'], [{ originHash: null }, 'ORIGIN'], [{ originHash: 'C'.repeat(64) }, 'ORIGIN']]) {
+    await assert.rejects(d.reserveLease({ ...visitor, ...bad }), code('INPUT_INVALID', reason), reason);
+  }
+  await assert.rejects(createDrawers({ pool: sqlFree }).reserveLease({ userId: 'u1', webSessionHash: HASH, doorId: DOOR }), code('INPUT_INVALID', 'DOOR_ID'), 'una cuenta no reserva por una puerta');
+  await assert.rejects(d.leaseForTicket({ query: never }, { userId: visitor.userId, webSessionHash: HASH, sessionId: SID }), (e) => code('SESSION_LEASE_INVALID', 'VISITOR')(e) && e.status === 409, 'un visitante nunca envía');
+  const ok = run({});
+  assert.equal((await ok.out).botId, 'Bot90');
+  assert.deepEqual(ok.f.trace[2][1], [VISITOR_LOCK_KEY], 'cerrojo propio: no compite con las reservas de los dueños');
+  const [capsSql, capsParams] = ok.f.trace[3];
+  assert.deepEqual(capsParams, [visitor.userId, HASH, at, null, DOOR, ORIGIN]);
+  assert.match(capsSql, /l\.principal = 'VISITOR'/); assert.match(capsSql, /l\.door_id = \$5/);
+  const [pickSql, pickParams] = ok.f.trace[4];
+  assert.match(pickSql, /b\.role = 'VISITOR'/); assert.doesNotMatch(pickSql, /'TRANSPORT'/);
+  assert.equal(pickParams[1], VISITOR_CAPS.perBot, 'tope por bot de visitante por defecto');
+  const insert = ok.f.trace.find(([s]) => s.startsWith('INSERT INTO direct_session_leases'));
+  assert.match(insert[0], /'VISITOR', \$9, \$10\)/); assert.deepEqual(insert[1].slice(-2), [DOOR, ORIGIN]);
+  for (const [caps, c, reason, status] of [[{ user_live: 2 }, 'SESSION_LEASE_LIMIT', 'VISITOR_CAP', 429], [{ origin_live: 8 }, 'SESSION_LEASE_LIMIT', 'ORIGIN_CAP', 429],
+    [{ door_live: 40 }, 'SHARE_BUSY', 'DOOR_CAP', 503]]) {
+    const r = run(caps);
+    await assert.rejects(r.out, (e) => code(c, reason)(e) && e.status === status, reason);
+    assert.ok(!r.f.trace.some(([s]) => s.includes('WITH cand AS') || s.includes('INSERT')), `${reason}: sin elegir bot`);
+  }
+  await assert.rejects(run({}, { pickRow: { ...pick, id: null } }).out, (e) => code('SHARE_BUSY', 'BOT_CAP')(e) && e.status === 503 && e.detail.retryAfterMs > 0);
+  const held = await run({ user_live: 2, session_id: SID, user_id: visitor.userId, bot_id: 'Bot90', family_id: 'A', status: 'RESERVED' }).out;
+  assert.equal(held.sessionId, SID, 'su reserva de esa puerta vale aunque esté en el tope');
 });

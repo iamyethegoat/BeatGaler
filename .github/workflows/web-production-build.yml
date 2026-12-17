@@ -6,6 +6,7 @@ on:
       - 'src/**'
       - 'public/**'
       - 'index.html'
+      - 'share.html'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'

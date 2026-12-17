@@ -23,10 +23,10 @@ import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogH
 import { notePlay } from "../../perf/perfMonitor";
 import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, type DirectPort, type DirectReadPriority, type DirectReadRef, type DirectReadResult } from "./catalogDirectTypes";
 import { BGE1_SCHEME, cipherSizeOf, importFileKeyText } from "./catalogFileCipher";
-import { PREFIX_BYTES, type PrefixCache, type PrefixEntry } from "./catalogPrefixCache";
+import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
-import { createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
+import { PREFIX_BYTES, createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
 import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
 import { abortError, trimOldest } from "../../../lib/async";
 

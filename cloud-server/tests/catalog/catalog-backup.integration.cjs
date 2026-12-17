@@ -272,7 +272,7 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   }
   await src.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind, detail) VALUES ('dr-test', 'Bot20', 'MISSING', 'lab')");
   const doorId = `door-${crypto.randomUUID()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3)", [lib.userId, doorId, sha('door-token')]);
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1)", [lib.userId, doorId, sha('door-token')]);
   await src.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, doorId, A.beatId]);
   await src.query("INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) VALUES ($1, $2, 'u-friend')", [lib.userId, doorId]);
   await src.query("INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, 'k-door', $2, '{}')", [lib.userId, sha('request')]);

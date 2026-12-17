@@ -12,7 +12,8 @@ import type { DirectPort, DirectReadRef } from "../../src/features/library/catal
 import { CIPHER_CHUNK_BYTES, PLAIN_CHUNK_BYTES, cipherSizeOf, importFileKeyText } from "../../src/features/library/catalog/catalogFileCipher";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import { createMainPackCoordinator, encodeMainPack, rebuildMain, restoreFromMain, type MainEntry, type MainManifest, type MainPackApi } from "../../src/features/library/catalog/catalogMainPack";
-import { PREFIX_BYTES, createPrefixCache, type PrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
+import { createPrefixCache, type PrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
+import { PREFIX_BYTES } from "../../src/features/library/catalog/catalogStreamSource";
 import { sameBytes, sha256Hex } from "../helpers/bge1Fixture";
 import { createBge1Telegram, type WireEncryption } from "../helpers/bge1Telegram";
 import { bytesOf } from "../helpers/testUtils";
