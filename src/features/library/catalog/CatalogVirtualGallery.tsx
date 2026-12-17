@@ -22,7 +22,9 @@ export interface CatalogVirtualGalleryProps {
   geometryOverride?: Partial<RowGeometry>;
   viewportHeightFallback?: number;
   /** E83: tarjetas provisionales de subidas en curso: ocupan los primeros huecos de la rejilla (posición = ordinal + n) y se retiran en el mismo render en que llega la real. */
-  leadCards?: ReadonlyArray<{ id: string; node: ReactNode }>;
+  /** Ola 4: las de `kind: "folder"` (las pilas de las carpetas) van delante de las subidas y conservan su hueco aunque el primer bloque ya no esté
+   *  en memoria: así la rejilla no cambia de columnas al bajar. */
+  leadCards?: ReadonlyArray<{ id: string; node: ReactNode; kind?: "folder" }>;
   onGoToStart?: () => void;
   /** Acciones del estado vacío (paridad con la Gallery anterior): «Add beat» en biblioteca vacía y «Clear filters» sin resultados. */
   onAddBeat?: () => void;
@@ -55,7 +57,7 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const sampleRef = useRef<HTMLDivElement | null>(null);
-  const leadCards = snapshot.firstOrdinal === 0 ? props.leadCards ?? [] : [];
+  const leadCards = (props.leadCards ?? []).filter((card) => card.kind === "folder" || snapshot.firstOrdinal === 0);
   const lead = leadCards.length;
   const rows = useCatalogVirtualRows({ store, snapshot, scrollerRef, trackRef, sampleCardRef: sampleRef, lead, measure: props.measure, geometryOverride: props.geometryOverride, viewportHeightFallback: props.viewportHeightFallback });
   const { geometry, originRow, range, firstResidentRow, lastResidentRow } = rows;
@@ -111,7 +113,7 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
         return (
           <div key={`${snapshot.queryGeneration}:${geometry.columns}:${globalRow}`} className="bg-catalog-row" role="presentation" data-catalog-row={globalRow} style={{ top: topOf(globalRow), height: geometry.rowHeight }}>
             {positions.filter((p) => p < lead).map((p) => (
-              <article key={`lead:${leadCards[p].id}`} className="lab-gallery-item" data-pending-import={leadCards[p].id}>{leadCards[p].node}</article>
+              <article key={`lead:${leadCards[p].id}`} className="lab-gallery-item" {...{ [leadCards[p].kind === "folder" ? "data-folder-card" : "data-pending-import"]: leadCards[p].id }}>{leadCards[p].node}</article>
             ))}
             {ordinals.map((ordinal, col) => {
               const item = store.itemAt(ordinal);

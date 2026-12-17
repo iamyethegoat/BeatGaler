@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import TagNavigation from "./TagNavigation";
+import { Button } from "../../../design-system/components";
 import { GalleryTools } from "../../library/shell/GalleryTools";
 import { AccountMenu, PlacesMenu } from "../../library/shell/HeaderMenus";
 import type { SortKey } from "../../library/librarySelectors";
@@ -36,6 +37,8 @@ export interface GalleryChromeScope {
   handleDisconnectTelegramAccount: () => void;
   /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
   openUpgrade?: () => void;
+  /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
+  onBack?: () => void;
 }
 
 /** The veil is fully in after this much scroll, so at rest nothing is covered. */
@@ -78,7 +81,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   return <GalleryHeader>
-    <PlacesMenu />
+    {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu />}
     <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
       onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
     <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}

@@ -11,6 +11,7 @@ import type { Beat } from "../../../types";
 import { useSyncExternalStore } from "react";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../../lib/notice";
 import { sleep as wait, trimOldest } from "../../../lib/async";
+import { querySetQueryOf } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogApi, type CatalogFacetsPage, type CatalogQueryFilters, type CatalogSort, type CatalogState } from "./catalogApi";
 import { type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
 
@@ -88,7 +89,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
 
   // ---- conjuntos READY (preparación visible; una por cuenta) ----
   async function ensureReadySet(query: InteractionQuery, gen: number): Promise<{ setId: string; memberCount: number }> {
-    const created = await commands.createQuerySet({ state: query.filters.state, q: query.filters.q, includeTags: [...query.filters.includeTags], excludeTags: [...query.filters.excludeTags], includeMode: query.filters.includeMode, sort: query.sort }, { id: consumerId, kind: "SELECTION" });
+    const created = await commands.createQuerySet(querySetQueryOf(query.filters, query.sort), { id: consumerId, kind: "SELECTION" });
     assertAccount(gen);
     let setState = created; const started = now();
     while (setState.status === "BUILDING") {
