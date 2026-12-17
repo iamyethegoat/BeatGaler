@@ -47,8 +47,13 @@ export interface ShareSession {
 const loadPlayer = () => import("../components/Player");
 const Player = lazy(loadPlayer);
 /** Report opens the main Web in another tab: this page carries no session. The fragment never travels to the server. */
-const reportBeat = (doorToken: string, beatId: string) =>
-  window.open(`/report#door=${encodeURIComponent(doorToken)}&beat=${encodeURIComponent(beatId)}`, "_blank", "noopener");
+function reportBeat(doorToken: string, beat: ShareBeat, owner: string | null | undefined, cover: string | undefined) {
+  const hash = new URLSearchParams({ door: doorToken, beat: beat.beatId, title: beat.name.slice(0, 200) });
+  if (owner) hash.set("by", owner.slice(0, 100));
+  // A same-origin object URL is a browser-local reference, not a media credential or a copy of the cover.
+  if (cover?.startsWith(`blob:${window.location.origin}/`)) hash.set("cover", cover);
+  window.open(`/report#${hash}`, "_blank", "noopener,noreferrer");
+}
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 /** A cover on its way: an empty picture over the dark square of share.css. */
@@ -287,6 +292,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     <main className="sm bg-root" data-kind={pack ? "pack" : "link"} data-started={started ? "" : undefined} style={{ "--sm-glow": glow ?? "transparent" } as CSSProperties}>
       <i className="sm-glow" aria-hidden="true" />
       <ShareBrand />
+      {busy && <div className="sm-toast sm-busy" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       <div className="sm-body" ref={body}>
         {pack ? <>
           <header className="sm-head">
@@ -305,7 +311,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               end={<>
                 {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
                 {saveButton(beat)}
-                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat.beatId); }}>Report</Button>}
+                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat, owner, covers[beat.beatId]); }}>Report</Button>}
               </>} />)}
           </List>
         </> : link && (
@@ -317,7 +323,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
               {saveButton(link)}
-              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link.beatId)}>Report</Button>}
+              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link, owner, covers[link.beatId])}>Report</Button>}
             </div>
           </header>
         )}
@@ -327,7 +333,6 @@ export function SharePackPage({ session }: { session: ShareSession }) {
         onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())} onPrev={() => player.prev()} onNext={() => player.next()}
         onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop}
         onAddBeat={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} /></Suspense>}
-      {busy && <div className="sm-toast" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
     </main>
   );

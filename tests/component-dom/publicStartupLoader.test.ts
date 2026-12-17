@@ -1,15 +1,26 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
 import WebExperience from "../../src/app/WebExperience";
 
 const renderAuth = vi.hoisted(() => vi.fn(() => null));
 vi.mock("../../src/app/WebGalleryEntry", () => ({ default: renderAuth }));
 
+vi.mock("../../src/features/auth/AuthExperienceGate", () => ({
+  default: ({ children }: { children: ReactNode }) => children,
+}));
+
 describe("public startup overlay", () => {
-  it("dismisses when the Landing renders without waiting for an account or library", async () => {
+  const cover = `blob:${location.origin}/public-cover`;
+  it.each([
+    { route: "/", heading: "BeatGaler", load: () => import("../../src/features/design/LANDING/LandingPage") },
+    { route: "/report#door=door1&beat=beat1", heading: "Log in to report", load: () => import("../../src/features/moderation/ReportPage") },
+    { route: `/report#door=door1&beat=beat1&title=Night%20Shift&by=producer&cover=${encodeURIComponent(cover)}`, heading: "Report", signedIn: true, load: () => import("../../src/features/moderation/ReportPage") },
+    { route: "/save#door=door1&owner=owner1&beat=beat1", heading: "Save a copy", signedIn: true, load: () => import("../../src/features/profile/SavePage") },
+  ])("dismisses when $route paints", async ({ route, heading, signedIn, load }) => {
     const html = readFileSync("index.html", "utf8");
     const page = new DOMParser().parseFromString(html, "text/html");
     const loader = page.getElementById("beatgaler-startup-loader")!;
@@ -17,7 +28,8 @@ describe("public startup overlay", () => {
     const startupScript = page.querySelector("body script:not([src])")!;
     const originalUrl = window.location.href;
     document.body.append(loader, host);
-    window.history.replaceState(null, "", "/");
+    window.history.replaceState(null, "", route);
+    if (signedIn) localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
@@ -38,11 +50,16 @@ describe("public startup overlay", () => {
       host.replaceChildren();
 
       await act(async () => {
-        await import("../../src/features/design/LANDING/LandingPage");
+        await load();
         root.render(createElement(WebExperience));
       });
 
-      expect(host.querySelector("h1")?.textContent).toBe("BeatGaler");
+      expect(host.querySelector("h1, h2")?.textContent).toBe(heading);
+      if (heading === "Report") {
+        expect(host.querySelector(".bg-row b")?.textContent).toBe("Night Shift");
+        expect(host.querySelector(".bg-row small")?.textContent).toBe("producer");
+        expect(host.querySelector(".bg-row img")?.getAttribute("src")).toBe(cover);
+      }
       expect(renderAuth).not.toHaveBeenCalled();
       expect(document.getElementById(loader.id)).toBeNull();
     } finally {
@@ -50,6 +67,7 @@ describe("public startup overlay", () => {
       host.remove();
       loader.remove();
       window.history.replaceState(null, "", originalUrl);
+      localStorage.removeItem(WEB_SESSION_MARKER_KEY);
       canvasContext.mockRestore();
       vi.unstubAllGlobals();
     }

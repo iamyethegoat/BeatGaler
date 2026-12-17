@@ -77,10 +77,11 @@ describe("inboxRows", () => {
 describe("Inbox", () => {
   const mount = async (onClose = vi.fn(), onChanged = vi.fn()) => { await render(<InboxObject api={fake.api} onClose={onClose} onChanged={onChanged} now={() => NOW} />); return { onClose, onChanged }; };
 
-  it("keeps its size with few notices; empty, it says so", async () => {
+  it("fits few notices and keeps scrolling available; empty, it says so", async () => {
     await mount();
     const list = host.querySelector<HTMLElement>(".bg-list")!;
-    expect(list.style.height).toBe("352px");
+    expect(list.style.height).toBe("");
+    expect(list.style.maxHeight).toBe("352px");
     expect(list.style.overflowY).toBe("auto");
     expect(rowTitles()).toEqual(["Nothing new"]);
   });
@@ -213,6 +214,9 @@ describe("header and People", () => {
     expect(Array.from(host.querySelectorAll(".lab-people-orb")).map((orb) => orb.getAttribute("data-person"))).toEqual(["sol.wav"]);
     await type("so");
     expect(fake.callsTo("GET", "/people").at(-1)?.query.get("q")).toBe("so");
+    await type("unmatched");
+    expect(host.querySelector(".lab-people-orb")).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("No people found");
     const requests = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.startsWith("Requests"));
     expect(requests?.textContent).toBe("Requests2");
     await click(requests);

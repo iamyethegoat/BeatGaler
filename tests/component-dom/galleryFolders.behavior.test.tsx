@@ -414,7 +414,9 @@ describe("beat visibility", () => {
     expect(dot("g0", "public")).toBeNull();
     g.openCardMenu("g0");
     press(menuItem("Make public"));
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("beatgaler.com/purp4821");
+    const confirm = document.querySelector<HTMLElement>('[role="dialog"][aria-label^="Make "]')!;
+    expect(confirm.querySelector(".bgo-text b")?.textContent).toBe("beatgaler.com/purp4821");
+    expect(confirm.querySelector('button[aria-label="Close"]')).not.toBeNull();
     expect(g.changes).toEqual([]);
     press(byText("Cancel"));
     expect(g.changes).toEqual([]);
@@ -428,7 +430,7 @@ describe("beat visibility", () => {
     expect(menuItem("Make public")).toBeUndefined();
     press(menuItem("Make private"));
     await flush(12);
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label^="Make "]')).toBeNull();
     expect(g.changes[1].body.sharing).toEqual({ privacy: "PRIVATE" });
     expect(dot("g0", "public")).toBeNull();
     await g.teardown();

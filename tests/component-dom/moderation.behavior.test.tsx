@@ -157,6 +157,7 @@ describe("owner moderation", () => {
     await click(button("Open Inbox"));
     const inbox = host.querySelector('[aria-label="Inbox"]')!;
     expect(inbox.textContent).toContain("Haze is hidden from others");
+    expect(inbox.querySelector('[aria-label="Unread"]')).not.toBeNull();
     await click(inbox.querySelectorAll("button")[1]);
     fill("Your answer", "My license");
     fill("Link", "https://example.invalid/license");

@@ -9,6 +9,7 @@ import { PileCard } from "../../../design-system/components";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
+import { getProceduralBeatBackgroundDataUrl } from "../../../lib/proceduralBeatBackground";
 import type { Beat } from "../../../types";
 import type { CatalogFileRef } from "./catalogApi";
 import { CatalogApiError } from "./catalogHttp";
@@ -46,7 +47,7 @@ function useFolderCovers(loadArtwork: (ref: CatalogFileRef, beatId: string) => P
     };
     pump();
   }, []);
-  const urlOf = useCallback((cover: CoverRef | undefined) => (cover?.artwork ? known.get(coverKey(cover.artwork)) ?? null : null), [known]);
+  const urlOf = useCallback((cover: CoverRef | undefined) => (cover ? (cover.artwork && known.get(coverKey(cover.artwork))) || getProceduralBeatBackgroundDataUrl(cover.beatId) : null), [known]);
   return { want, urlOf };
 }
 

@@ -12,10 +12,10 @@ function SavePrompt() {
   const [saved, setSaved] = useState(false);
   const params = new URLSearchParams(window.location.hash.slice(1));
   const doorToken = params.get("door"), ownerId = params.get("owner"), beatId = params.get("beat");
-  if (!doorToken || !ownerId || !beatId) return <main className="bg-root bg-public-note">This link isn't available.</main>;
+  if (!doorToken || !ownerId || !beatId) return <main className="bg-root bg-public-note" data-public-page-ready="true">This link isn't available.</main>;
 
   // Opening a URL alone must never mutate the signed-in account.
-  return <div className="bg-root"><Overlay onClose={close}>
+  return <div className="bg-root" data-public-page-ready="true"><Overlay onClose={close}>
     <GlassObject labelledBy="save-heading" onClose={close}>
       <h2 id="save-heading">Save a copy</h2>
       <p role="status">{notice || "Add this beat to your gallery?"}</p>
