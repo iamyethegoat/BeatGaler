@@ -208,6 +208,7 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
   let seed = 0x5eed;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const viewer = await nativeLibrary(pool);
+  let visibleRounds = 0;
   for (let round = 0; round < 6; round++) {
     const lib = await nativeLibrary(pool);
     const prefix = `r${round}x`;
@@ -258,6 +259,7 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
         () => m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call())).status, 404, `round ${round}`);
       continue;
     }
+    visibleRounds++;
     const prof = record(await m.gallery.profile({ handle }));
     assert.equal(prof.profile.publicBeats, visible.length, `round ${round}`);
     assert.equal(prof.profile.publicFolders, visibleFolders.length, `round ${round}`);
@@ -304,4 +306,5 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     }
     assert.ok(!text.includes(`"${lib.userId}"`), 'nunca el id del dueño');
   }
+  assert.ok(visibleRounds >= 3, `la semilla deja perfiles visibles que comprobar (${visibleRounds})`);
 }));
