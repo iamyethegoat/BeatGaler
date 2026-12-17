@@ -109,6 +109,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   } : null);
   // Puertas de acceso compartido: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
   const doors = require('./catalog/shared-media').buildDoors({ enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys });
+  // Ola 5: amigos e Inbox (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null y /social/v1 responde 404.
+  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool }) : null;
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
@@ -121,7 +123,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     if (typeof timer.unref === 'function') timer.unref();
   }
   console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, stopMembershipMonitor };
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, social, stopMembershipMonitor };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact

@@ -27,6 +27,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const fileKeys = { fake: 'fileKeys' };
   const drawerSql = { writeDrawerFor() {}, recordStored() {} };
   const drawers = { leaseForTicket() {} };
+  const social = { fake: 'social' };
   const stopMonitor = () => {};
   // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
   const master = { opened: [], closes: 0, pending: null };
@@ -62,6 +63,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/file-keys': { createFileKeys: record('fileKeys', fileKeys) },
     './catalog/drawers': { ...drawerSql, createDrawers: record('drawers', drawers) },
     './catalog/shared-media': { buildDoors: record('doors', null) },
+    './social/routes': { buildSocial: record('social', social) },
     './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
@@ -78,7 +80,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
   });
   return {
-    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
+    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -106,6 +108,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('purge'), { pool: f.pool, authority: f.authority, gateway: null, journal: null });
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
+  assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
@@ -130,6 +133,17 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off');
+});
+
+test('Ola 5: amigos e Inbox solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
+  for (const [env, on] of [[{ BEATGALER_SOCIAL_ENABLED: 'true' }, false], [{ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, true]]) {
+    const f = fixture(t);
+    const services = await f.runServer(env);
+    assert.equal(services.social, on ? f.social : null);
+    assert.deepEqual(f.input('social'), on ? { pool: f.pool } : undefined);
+  }
+  const off = fixture(t, { cutoverAuthority: 'json' });
+  assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');
 });
 
 test('monitor: cada pasada abre MASTER con el pool del Cloud y lo cierra; al vencer su plazo cierra MASTER y la pasada termina', async (t) => {

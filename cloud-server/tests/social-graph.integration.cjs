@@ -141,7 +141,7 @@ test('whoever declined can still ask: that makes them friends with the original 
   assert.deepEqual(await kinds(a), ['FRIEND_ACCEPTED']);
 });
 
-test('blocking removes the friendship, cancels pending requests and clears the blocked user from the blocker\'s Inbox; 404 while it stands', async () => {
+test('blocking removes the friendship, cancels pending requests and clears each user from the other\'s Inbox; 404 while it stands', async () => {
   const a = await user(); const b = await user(); const c = await user(); const d = await user();
   await befriend(a, b);
   const fromC = await graph.requestFriend({ userId: c, idempotencyKey: key(), toUserId: a });
@@ -149,6 +149,7 @@ test('blocking removes the friendship, cancels pending requests and clears the b
     await inbox.notify(client, { userId: a, kind: 'BEAT_RECEIVED', actorUserId: b, refId: `door-${crypto.randomUUID()}`, subject: { beatCount: 1 } });
     await inbox.notify(client, { userId: a, kind: 'COPY_SAVED', actorUserId: d, groupKey: 'beat-1:day', subject: { beatId: 'beat-1' } });
     await inbox.notify(client, { userId: a, kind: 'COPY_SAVED', actorUserId: b, groupKey: 'beat-1:day', subject: { beatId: 'beat-1' } });
+    await inbox.notify(client, { userId: b, kind: 'BEAT_RECEIVED', actorUserId: a, refId: `door-${crypto.randomUUID()}`, subject: { beatCount: 1 } });
   });
   const before = await inbox.summary(a);
 
@@ -160,6 +161,7 @@ test('blocking removes the friendship, cancels pending requests and clears the b
   assert.deepEqual(left.map((i) => i.kind).sort(), ['COPY_SAVED', 'FRIEND_REQUEST']);
   assert.deepEqual(left.find((i) => i.kind === 'COPY_SAVED').subject.actorIds, [d]);
   assert.notEqual((await inbox.summary(a)).version, before.version);
+  assert.deepEqual(await kinds(b), [], 'the blocked user loses the blocker\'s notices too: none stays unread behind the list');
   assert.deepEqual(await graph.relationship(a, b), { relationship: 'BLOCKED' });
   await rejectsWith(graph.relationship(b, a), 'USER_NOT_FOUND', 404);
   await rejectsWith(graph.requestFriend({ userId: b, idempotencyKey: key(), toUserId: a }), 'USER_NOT_FOUND', 404);

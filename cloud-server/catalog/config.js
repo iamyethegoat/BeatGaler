@@ -60,6 +60,8 @@ function readCatalogConfig(env = requiredEnv()) {
     prefixPacksEnabled: isTrue(env.BEATGALER_CATALOG_PREFIX_PACKS_ENABLED),
     // Shared-access doors stay off by default; while off the door routes answer 404.
     doorsEnabled: isTrue(env.BEATGALER_DOORS_ENABLED),
+    // Ola 5: friends and the Inbox, off by default; they also need the doors. While off, /social/v1 answers 404.
+    socialEnabled: isTrue(env.BEATGALER_SOCIAL_ENABLED) && isTrue(env.BEATGALER_DOORS_ENABLED),
     journalDir: String(env.BEATGALER_CATALOG_JOURNAL_DIR || '').trim(),
     directPrewarmBots: prewarm === undefined || prewarm === '' ? 3 : Number(prewarm),
     // The worker toggle historically folds case without trimming.
