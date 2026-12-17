@@ -40,13 +40,19 @@ const beat = (over = {}) => ({ ownerId: OWNER, state: 'ACTIVE', profileVisible: 
 const door = (over = {}) => ({ doorId: 'door-1', ownerId: OWNER, kind: 'LINK', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE', startsAt: null, expiresAt: null,
   coversBeat: true, tokenHash: sha(TOKEN), members: [], ...over });
 
-function world({ facts = { beat: beat(), doors: [] }, rows = { MASTER: accessRow(), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) }, readError = null, keys = fileKeys } = {}) {
+function world({ facts = { beat: beat(), doors: [] }, rows = { MASTER: accessRow(), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) }, readError = null, keys = fileKeys, tokenDoorLive = true } = {}) {
   const log = [];
+  // issueSharedAccessMany pregunta primero, en la misma lectura, si la puerta de ese token está viva (el SQL se prueba en share-public.integration).
+  const client = { tag: 'owner-snapshot', async query(sql, params) {
+    assert.match(sql, /d\.token_hash = \$2/);
+    log.push({ tokenDoor: params.slice(0, 2) });
+    return { rows: tokenDoorLive ? [{ door_id: 'door-1' }] : [] };
+  } };
   const libraryTx = {
     async read(ownerId, fn) {
       log.push(`BEGIN ${ownerId}`);
       if (readError) throw readError;
-      const out = await fn({ client: { tag: 'owner-snapshot' }, uid: ownerId });
+      const out = await fn({ client, uid: ownerId });
       log.push('COMMIT');
       return out;
     },
@@ -225,4 +231,51 @@ test('media.loadAccessRow: una parte cifrada sin el documento que fijó la verif
   assert.equal(ok.problem, null);
   const row = await media.loadAccessRow(client([part(), part({ part_index: 1, document_id: null })]), { ownerId: 'u-o', fileId: 'f-1' });
   assert.deepEqual(row.problem, { code: 'ACCESS_DENIED', reason: 'PART_DOCUMENT_UNKNOWN', detail: { part_index: 1 } });
+});
+
+test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a whole 404; per item a grant or null; public cacheKey without the owner', async () => {
+  const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) };
+  const pack = door({ kind: 'PACK' });
+  const w = world({ facts: { beat: beat(), doors: [pack] }, rows });
+  const items = [{ beatId: BEAT, slotKey: 'MASTER' }, { beatId: BEAT, slotKey: 'FILES:0' }, { beatId: BEAT, slotKey: 'ARTWORK' }, { beatId: BEAT, slotKey: 'PROJECT' }];
+  const out = await w.shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items });
+  assert.deepEqual(out.map((i) => [i.beatId, i.slotKey, Boolean(i.access)]), [[BEAT, 'MASTER', true], [BEAT, 'FILES:0', false], [BEAT, 'ARTWORK', true], [BEAT, 'PROJECT', false]]);
+  assert.deepEqual(out[0].access, media.toAccessDto(accessRow(), { rawKey: RAW, cacheKey: `${KEY_ID}:3` }), 'the owner DTO, cacheKey keyId:revision');
+  assert.equal(JSON.stringify(out).includes(OWNER), false, 'no owner id in the public answer');
+  const steps = w.log.map((l) => (typeof l === 'string' ? l : l.tokenDoor ? 'TOKEN_DOOR' : 'FACTS'));
+  assert.deepEqual(steps, [`BEGIN ${OWNER}`, 'TOKEN_DOOR', 'FACTS', ...items.map((i) => `ROW ${OWNER}/${BEAT}/${i.slotKey}`), 'COMMIT', 'UNWRAP', 'UNWRAP'], 'facts once per beat; keys after COMMIT');
+  assert.deepEqual(w.log[1].tokenDoor, [OWNER, sha(TOKEN)]);
+  assert.equal(JSON.stringify(w.log).includes(TOKEN), false);
+
+  // the token door is not alive (paused, expired, revoked, unknown): a whole 404 and nothing else is read
+  const dead = world({ facts: { beat: beat(), doors: [pack] }, rows, tokenDoorLive: false });
+  await assert.rejects(dead.shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items }), (e) => e.code === 'NOT_FOUND' && e.status === 404);
+  assert.equal(dead.log.some((l) => l.facts || l === 'UNWRAP'), false);
+  // no items: only the door check
+  assert.deepEqual(await world({ facts: { beat: beat(), doors: [pack] } }).shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items: [] }), []);
+  // a beat outside the door, a missing beat, a broken key: null, the rest still served
+  const outside = await world({ facts: { beat: beat(), doors: [door({ kind: 'PACK', coversBeat: false })] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items: items.slice(0, 1) });
+  assert.equal(outside[0].access, null);
+  const missing = await world({ facts: { beat: null, doors: [] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items: items.slice(0, 1) });
+  assert.equal(missing[0].access, null);
+  const broken = world({ facts: { beat: beat(), doors: [pack] }, rows: { ...rows, MASTER: accessRow({ problem: { code: 'FILE_KEY_MISSING', reason: 'NO_KEY' } }) } });
+  const b = await broken.shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items: [items[0], items[2]] });
+  assert.deepEqual(b.map((i) => Boolean(i.access)), [false, true]);
+  assert.equal(broken.shared.metrics.deniedBy.FILE_KEY_MISSING, 1);
+  // the owner's library unavailable or quarantined: 404 as for everything else
+  await assert.rejects(world({ readError: new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'x') }).shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items }),
+    (e) => e.code === 'NOT_FOUND' && e.status === 404);
+});
+
+test('issueSharedAccessMany: input checked before any read (400)', async () => {
+  const w = world();
+  const ok = { ownerId: OWNER, doorToken: TOKEN, items: [{ beatId: BEAT, slotKey: 'MASTER' }] };
+  const bad = [
+    [{ doorToken: null }, 'DOOR_TOKEN'], [{ doorToken: 'short' }, 'DOOR_TOKEN'], [{ ownerId: '' }, 'OWNER_ID'], [{ viewerId: '' }, 'VIEWER_ID'],
+    [{ items: null }, 'ITEMS'], [{ items: Array.from({ length: 25 }, () => ok.items[0]) }, 'ITEMS'], [{ items: [{ beatId: BEAT, slotKey: 'WAV' }] }, 'ITEMS'], [{ items: [{ beatId: '', slotKey: 'MASTER' }] }, 'ITEMS'],
+  ];
+  for (const [over, reason] of bad) {
+    await assert.rejects(w.shared.issueSharedAccessMany({ ...ok, ...over }), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, reason);
+  }
+  assert.deepEqual(w.log, []);
 });
