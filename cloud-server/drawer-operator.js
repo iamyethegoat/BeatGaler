@@ -570,6 +570,32 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
     }, { readOnly: dryRun });
   }
 
+  // Cambia el papel de un bot de la familia (TRANSPORT ↔ VISITOR). Solo SQL, sin tocar Telegram, sin cuarentena: sus miembros de cajón pasan a
+  // REMOVED (como retire-bot) y después el operador lo añade con add-bots con el papel nuevo (MASTER concede los derechos nuevos; el monitor
+  // enseña el admin viejo en unknownAdmins hasta que MASTER lo quite). Se niega con cuarentena/rotación pendiente o con arriendos vivos.
+  async function setBotRole({ botId, role, reason, dryRun = false } = {}) {
+    if (!BOT_RE.test(String(botId || ''))) throw refuse('BOT_ID_INVALID', 'invalid bot id');
+    if (!Object.hasOwn(MEMBER_RIGHTS, role)) throw refuse('DRAWER_ROLE_INVALID', 'a drawer member is TRANSPORT or VISITOR', { role: String(role) });
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw refuse('BOT_ROLE_REASON_REQUIRED', 'a reason (1–500 characters) is required to change a bot role');
+    return tx(async (c) => {
+      const bot = (await c.query(`SELECT id, role, family_id, quarantined, rotation_pending FROM transport_bots WHERE id = $1${dryRun ? '' : ' FOR UPDATE'}`, [botId])).rows[0];
+      if (!bot) throw refuse('BOT_UNKNOWN', 'the bot is not registered in transport_bots', { botId });
+      if (bot.quarantined || bot.rotation_pending) throw refuse('BOT_NOT_READY', 'the bot is quarantined or has a rotation pending', { botId });
+      const members = (await c.query("SELECT drawer_id FROM transport_drawer_members WHERE bot_id = $1 AND state <> 'REMOVED' ORDER BY drawer_id", [botId])).rows.map((r) => r.drawer_id);
+      const liveLeases = (await c.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE bot_id = $1 AND status IN ('RESERVED', 'ACTIVE') AND expires_at > now()", [botId])).rows[0].n;
+      const plan = { botId, familyId: bot.family_id, from: bot.role, to: role, removeFrom: members, liveLeases };
+      if (bot.role === role) return { ...(dryRun ? { dryRun: true } : {}), ...plan, changed: false };
+      if (liveLeases) throw refuse('BOT_ROLE_LEASES_ACTIVE', 'the bot has live session leases; wait for them to expire', { botId, liveLeases });
+      if (dryRun) return { dryRun: true, ...plan, changed: true };
+      await c.query('UPDATE transport_bots SET role = $2, updated_at = now() WHERE id = $1', [botId, role]);
+      await c.query("UPDATE transport_drawer_members SET state = 'REMOVED' WHERE bot_id = $1 AND state <> 'REMOVED'", [botId]);
+      await c.query(`INSERT INTO audit_events(id, actor_user_id, event_type, subject_type, subject_id, details) VALUES ($1, NULL, 'drawers.set_bot_role', 'transport_bot', $2, $3::jsonb)`,
+        [`drawers-set-role-${crypto.randomUUID()}`, botId, JSON.stringify({ reason: reason.trim(), from: bot.role, to: role, removedFrom: members })]);
+      log('drawer-bot-role-changed', { botId, from: bot.role, to: role });
+      return { ...plan, changed: true };
+    }, { readOnly: dryRun });
+  }
+
   // Informe de solo lectura: bots (papel, familia, identidad, permitido por la activación, elegible, arriendos vivos), familias y cajones con
   // sus miembros por estado y los bots de su familia que faltan (sin miembro ACTIVE).
   async function status() {
@@ -589,7 +615,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
     }, { readOnly: true });
   }
 
-  return Object.freeze({ createDrawer, addBots, addBotsToFamily, openDrawer, sealDrawer, monitorOnce, readAdminLog, syncBots, retireBot, status });
+  return Object.freeze({ createDrawer, addBots, addBotsToFamily, openDrawer, sealDrawer, monitorOnce, readAdminLog, syncBots, retireBot, setBotRole, status });
 }
 
 // Monitor de membresía del Cloud: una pasada cada `intervalMs`, nunca dos a la vez. Cada pasada tiene un plazo (`passMs`; al vencer, su

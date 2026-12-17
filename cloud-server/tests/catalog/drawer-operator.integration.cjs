@@ -382,6 +382,36 @@ test('retire-bot: deja de ser elegible y sale de los cajones en SQL sin borrar h
   assert.equal(rpcs(m, 'channels.EditAdmin').length, editsBefore);
 }));
 
+test('set-role: sus miembros pasan a REMOVED y cambia el papel sin cuarentena; add-bots con el papel nuevo ya no da BOT_ROLE_MISMATCH; se niega con cuarentena o arriendos vivos', () => withDb(async (pool) => {
+  const { m, o, d } = await openFamily(pool);
+  await rejects(o.setBotRole({ botId: 'Bot21', role: 'VISITOR', reason: ' ' }), 'BOT_ROLE_REASON_REQUIRED');
+  await rejects(o.setBotRole({ botId: 'Bot21', role: 'FORWARDER', reason: 'x' }), 'DRAWER_ROLE_INVALID');
+  await rejects(o.setBotRole({ botId: 'Nope', role: 'VISITOR', reason: 'x' }), 'BOT_UNKNOWN');
+  await rejects(o.addBots({ drawerId: d.drawerId, botIds: ['Bot21'], role: 'VISITOR' }), 'BOT_ROLE_MISMATCH');
+  const roleOf = async (id) => (await pool.query('SELECT role, quarantined FROM transport_bots WHERE id = $1', [id])).rows[0];
+  await pool.query(`INSERT INTO direct_session_leases(session_id, user_id, web_session_hash, bot_id, family_id, status, expires_at)
+    VALUES ($1, 'u1', $2, 'Bot21', 'A', 'ACTIVE', now() + interval '10 minutes')`, [`ds-${crypto.randomUUID()}`, 'a'.repeat(64)]);
+  await rejects(o.setBotRole({ botId: 'Bot21', role: 'VISITOR', reason: 'x' }), 'BOT_ROLE_LEASES_ACTIVE');
+  await pool.query("UPDATE direct_session_leases SET status = 'RELEASED' WHERE bot_id = 'Bot21'");
+  const snap = await tableHash(pool);
+  const dry = await o.setBotRole({ botId: 'Bot21', role: 'VISITOR', reason: 'pasa a lector', dryRun: true });
+  assert.deepEqual([dry.dryRun, dry.from, dry.to, dry.changed, dry.removeFrom], [true, 'TRANSPORT', 'VISITOR', true, [d.drawerId]]);
+  assert.equal(await tableHash(pool), snap);
+  const editsBefore = rpcs(m, 'channels.EditAdmin').length;
+  const r = await o.setBotRole({ botId: 'Bot21', role: 'VISITOR', reason: 'pasa a lector' });
+  assert.deepEqual([r.changed, await roleOf('Bot21')], [true, { role: 'VISITOR', quarantined: false }]);
+  assert.equal((await member(pool, d.drawerId, 'Bot21')).state, 'REMOVED');
+  assert.equal(rpcs(m, 'channels.EditAdmin').length, editsBefore, 'no toca Telegram');
+  const audit = (await pool.query("SELECT subject_id, details FROM audit_events WHERE event_type = 'drawers.set_bot_role'")).rows;
+  assert.deepEqual(audit.map((a) => [a.subject_id, a.details.reason, a.details.from, a.details.to, a.details.removedFrom]), [['Bot21', 'pasa a lector', 'TRANSPORT', 'VISITOR', [d.drawerId]]]);
+  assert.equal((await o.setBotRole({ botId: 'Bot21', role: 'VISITOR', reason: 'otra vez' })).changed, false);
+  const added = await o.addBots({ drawerId: d.drawerId, botIds: ['Bot21'], role: 'VISITOR' });
+  assert.deepEqual(added.active, ['Bot21']);
+  assert.equal((await member(pool, d.drawerId, 'Bot21')).rights, 'READ_ONLY');
+  await o.retireBot({ botId: 'Bot20', reason: 'cuarentena' });
+  await rejects(o.setBotRole({ botId: 'Bot20', role: 'VISITOR', reason: 'x' }), 'BOT_NOT_READY');
+}));
+
 test('CLI: sync-bots, add-bots --family y retire-bot con --confirm (sin terminal); un --confirm distinto no aplica', () => withDb(async (pool) => {
   const clock = fakeClock(); const m = fakeMaster(pool, clock);
   const poolBotIds = async () => ['Bot20', 'Bot21'];

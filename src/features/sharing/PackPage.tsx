@@ -3,6 +3,7 @@
 // or on, delete the pack); on the right the beats, without lines, under an «Add beats» row, each with its X. «View as
 // visitor» sits in the header and opens the page the link opens. Every change carries If-Match with the pack's version.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import { Button, Dot, Icon, List, MenuButton, Row, shortKey } from "../../design-system/components";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
@@ -13,6 +14,8 @@ import { packActivityLine, packStatusLine, pileOf } from "./PacksRow";
 import { shareUrl, type Pack, type SharesApi } from "./sharesApi";
 import "./packs.css";
 
+/** «120 BPM · Dm»: only the parts the beat has; nothing when it has neither. */
+const noteOf = (beat: { bpm?: string | number | null; key?: string | null }) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
 /** A row's place while its cover is still on its way, so the rows do not move when it arrives. */
 const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
@@ -123,7 +126,7 @@ export function PackPage({ view, coverOf, playingId, onPlay, onCopy, onAddBeats 
           <span className="bgs-pack-addbox"><Icon name="plus" /></span><span className="bg-row-text"><b>Add beats</b></span>
         </button>
         {pack.beats.map((beat) => (
-          <Row key={beat.beatId} large image={coverOf(beat.beatId) ?? NO_COVER} title={beat.name} note={`${beat.bpm} BPM · ${shortKey(beat.key)}`}
+          <Row key={beat.beatId} large image={coverOf(beat.beatId) ?? getProceduralBeatBackgroundDataUrl(beat.beatId) ?? NO_COVER} title={beat.name} note={noteOf(beat) || undefined}
             current={playingId === beat.beatId} onClick={() => onPlay(beat.beatId)} onRemove={() => { void view.removeBeat(beat.beatId); }} />
         ))}
       </List>
