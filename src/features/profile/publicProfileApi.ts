@@ -1,4 +1,4 @@
-import type { ShareMediaAccess } from "../../share/shareApi";
+import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } from "../../share/shareApi";
 
 export interface PublicProfile {
   handle: string;
@@ -10,6 +10,7 @@ export interface PublicProfile {
   publicFolders: number;
 }
 export interface PublicBeat {
+  downloadable?: boolean;
   beatId: string;
   name: string;
   bpm: number | null;
@@ -32,16 +33,35 @@ export class PublicProfileError extends Error {
 }
 
 export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
-  async function request<T>(handle: string, path: string, signal: AbortSignal, items?: AccessItem[]): Promise<T> {
+  async function request<T>(handle: string, path: string, signal?: AbortSignal, payload?: object, retry = true): Promise<T> {
     const response = await fetchImpl(`/beatgaler-api/catalog/v1/public/profiles/${encodeURIComponent(handle)}${path}`, {
       signal, credentials: "same-origin", cache: "no-store",
-      ...(items ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) } : {}),
+      ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), keepalive: path === "/session/stop" } : {}),
     });
+    if (response.status === 401 && retry) return request<T>(handle, path, signal, payload, false);
+    if (!response.ok && path.startsWith("/session")) {
+      throw new ShareApiError(response.status, "UNAVAILABLE", Number(response.headers.get("Retry-After")) * 1000 || null);
+    }
     if (!response.ok) throw new PublicProfileError(response.status);
     return response.json();
   }
   const folderPath = (id: string) => `/folders/${encodeURIComponent(id)}`;
   return {
+    visitor(handle: string, signal: AbortSignal): Pick<ShareApi, "session" | "stop" | "report" | "access"> {
+      const visitor = shareVisitor();
+      return {
+        session: input => request(handle, "/session", signal, { visitor, ...input }),
+        stop: sessionId => request(handle, "/session/stop", undefined, { visitor, sessionId }),
+        report: (sessionId, retryAfterMs) => request(handle, "/session/report", signal, { visitor, sessionId, code: "FLOOD_WAIT", retryAfterMs }),
+        access: async items => {
+          const result = await this.access(handle, items.map(({ beatId, slot }) => {
+            if (slot !== "MASTER" && slot !== "ARTWORK") throw new Error("Unsupported slot");
+            return { beatId, slotKey: slot };
+          }), signal);
+          return { items: result.items.map(({ beatId, slotKey, access }) => ({ beatId, slot: slotKey, access })) };
+        },
+      };
+    },
     profile: (handle: string, signal: AbortSignal) => request<{ profile: PublicProfile; viewer: { isOwner: boolean } }>(handle, "", signal),
     tags: (handle: string, signal: AbortSignal) => request<{ tags: { label: string; count: number }[] }>(handle, "/tags", signal),
     folders: (handle: string, signal: AbortSignal) => request<Page<PublicFolder>>(handle, "/folders", signal),
@@ -54,7 +74,7 @@ export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fe
       return request<Page<PublicBeat>>(handle, `${scope.folderId ? folderPath(scope.folderId) : ""}/beats?${query}`, signal);
     },
     access: (handle: string, items: AccessItem[], signal: AbortSignal) =>
-      request<{ items: (AccessItem & { access: ShareMediaAccess | null })[] }>(handle, "/access", signal, items),
+      request<{ items: (AccessItem & { access: ShareMediaAccess | null })[] }>(handle, "/access", signal, { items }),
   };
 }
 

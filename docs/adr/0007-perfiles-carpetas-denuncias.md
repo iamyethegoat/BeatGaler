@@ -14,9 +14,10 @@
 - **Rutas de la Web reservadas:** `src/app/WebExperience.tsx` declara sus rutas en una tabla y una prueba la compara con `handle-rules.RESERVED_HANDLES`.
 
 **Consecuencias.**
-- `catalog/api-manifest.json` v17 lista las rutas, los errores y los límites públicos; una prueba lo compara con lo montado.
+- `catalog/api-manifest.json` v18 lista las rutas, los errores y los límites públicos; una prueba lo compara con lo montado.
 - Los límites se pierden al reiniciar el Cloud y no se comparten entre procesos (hoy hay uno).
-- **Pendiente:** el visitante sin sesión de un perfil no tiene todavía sesión Direct B de lectura (los arriendos VISITOR solo se reservan con el token de un pack o enlace, `/share/v1`): recibe los accesos, pero no puede leer portadas ni audio hasta que exista esa sesión para la puerta PROFILE. Política de reincidencia (D7) sin definir.
+- **Lectura del visitante.** El perfil usa `/session`, `/session/stop` y `/session/report` bajo su @. Comparte con los enlaces el secreto por pestaña, el HMAC diario de origen, los límites y los arriendos VISITOR. Se comprueba el perfil visible y su puerta PROFILE activa al reservar, renovar e informar. El cierre por secreto funciona incluso tras una retirada. Los archivos siguen pasando por `/access` y la Web ofrece descarga solo con `downloadable` en el beat.
+- **Pendiente.** Política de reincidencia (D7) sin definir.
 - Sin probar con proveedor real ni con sesión en producción.
 
 **Estado.** Aceptada (S8 en `local/limpieza-ola4-s8-20261217`); producción solo con la bandera encendida por el propietario.

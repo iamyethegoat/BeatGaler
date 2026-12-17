@@ -1,15 +1,22 @@
+import { useEffect } from "react";
 import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import type { VisitorActions } from "./VisitorBeatObject";
 
-export function PublicBeatGrid({ folders, beats, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
+export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
+  loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
   onDetails: (beat: PublicBeat) => void;
   onCopyLink: (beat: PublicBeat) => void;
   onAction: (action: () => Promise<void>) => void;
 }) {
+  useEffect(() => {
+    if (!loadCover) return;
+    for (const folder of folders) folder.coverBeatIds.forEach(loadCover);
+    for (const beat of beats) if (beat.artwork) loadCover(beat.beatId);
+  }, [beats, folders, loadCover]);
   return <div className="o45-m-grid">
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={folder.coverBeatIds.map(id => coverOf?.(id) ?? null)} onOpen={() => onFolder(folder)} />)}

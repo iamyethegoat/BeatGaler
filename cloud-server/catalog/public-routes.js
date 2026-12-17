@@ -157,6 +157,12 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
     cursor: req.query.cursor, limit: req.query.limit }) })));
   // El número de archivos cuenta contra accessItems antes de validar el cuerpo: una lista inválida gasta como una entera.
   const itemCount = (req) => { const list = body(req).items; return Array.isArray(list) ? Math.min(Math.max(list.length, 1), ACCESS_ITEMS_MAX) : 1; };
+  for (const [path, operation] of [['session', 'session'], ['session/stop', 'stop'], ['session/report', 'report']]) {
+    router.post(`${profilePath}/${path}`, visitor('profile', async (req, viewerId) => {
+      if (!pub.sessions) throw notFound('route');
+      return { body: await pub.sessions[operation]({ ...body(req), ...at(req), viewerId, ip: req.ip }) };
+    }));
+  }
   router.post(`${profilePath}/access`, visitor('access', async (req, viewerId) => ({ status: 201, body: await pub.gallery.access({ ...at(req), viewerId, items: body(req).items }) }), itemCount));
   router.get(`${profilePath}/image/access`, visitor('access', async (req) => ({ status: 201, body: await pub.images.publicAccess(at(req)) }), () => 1));
 }

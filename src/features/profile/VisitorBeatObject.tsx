@@ -11,8 +11,8 @@ export interface VisitorActions {
   onReport?: (beat: PublicBeat) => void;
 }
 
-export function VisitorBeatObject({ beat, cover, onClose, onPlay }: {
-  beat: PublicBeat; cover?: string; onClose: () => void; onPlay?: () => void;
+export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload }: {
+  beat: PublicBeat; cover?: string; onClose: () => void; onPlay?: () => void; onDownload?: () => void;
 }) {
   return <Overlay onClose={onClose}>
     <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose} style={{ width: 860 }}>
@@ -21,6 +21,7 @@ export function VisitorBeatObject({ beat, cover, onClose, onPlay }: {
           {cover && <img className="vx-beat-cover" src={cover} alt="" />}
           <div className="vx-acts">
             <Button variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
+            {onDownload && <Button icon="download" onClick={onDownload}>Download</Button>}
           </div>
         </div>
         <div>

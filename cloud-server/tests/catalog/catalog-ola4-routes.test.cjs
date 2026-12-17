@@ -117,7 +117,7 @@ test('doors off: every profile, folder, image, moderation and public route answe
       const r = await call(method, p, { headers: W, body: method === 'GET' ? undefined : {} });
       assert.deepEqual([r.status, r.body.code, r.headers.get('cache-control')], [404, 'NOT_FOUND', 'no-store'], `${method} ${p}`);
     }
-    for (const [method, p] of VISITOR_ROUTES) {
+    for (const [method, p] of [...VISITOR_ROUTES, ...['session', 'session/stop', 'session/report'].map(path => ['POST', P + '/' + path])]) {
       for (const token of [null, 'tok-a']) {
         const r = await call(method, p, { token, body: method === 'GET' ? undefined : { items: [] } });
         assert.deepEqual([r.status, r.body, r.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store'], `${method} ${p}`);
@@ -361,5 +361,38 @@ test('limits: the files of the batch access count per hour, whatever the number 
     assert.equal((await call('GET', `${P}/image/access`, { token: null, ip: '203.0.113.9' })).status, 201);
     clock.t += 60 * 60_000;
     assert.equal((await call('POST', `${P}/access`, anon)).status, 201, 'the next hour');
+  });
+});
+
+test('PROFILE sessions share visitor hashes and quotas, and hide missing doors', async () => {
+  const seen = [];
+  const share = require('../../catalog/share-public').createSharePublic({
+    pool: { query() {} }, doorStore: { resolveToken() {} }, sharedMedia: { issueSharedAccessMany() {} },
+    libraryTx: { read() {}, deriveWrite() {} }, keyring: require('../helpers/catalog-file-keys.cjs').testKeyring(),
+    visitorDirect: {
+      session(input) { seen.push(input); return { session_id: 's' }; },
+      reportFlood(input) { seen.push(input); return { accepted: true }; },
+      stop(input) { seen.push(input); return { released: true }; },
+    },
+  });
+  const sessions = share.sessionsFor(({ handle }) => {
+    if (handle !== 'purp4821') throw notFound('profile');
+    return 'profile-door';
+  });
+  await withServer({ publicSide: { sessions } }, async call => {
+    const visitor = 'A'.repeat(43);
+    const post = (path, extra = {}) => call('POST', path, { token: null, body: { visitor, ...extra } });
+    assert.deepEqual((await post(P + '/session')).body, { session_id: 's' });
+    assert.equal(seen[0].doorId, 'profile-door');
+    assert.match(seen[0].originHash, /^[a-f0-9]{64}$/);
+    assert.equal(seen[0].visitorHash, require('node:crypto').createHash('sha256').update('bg-visitor:v1|' + visitor).digest('hex'));
+    assert.deepEqual((await post(P + '/session/report', { sessionId: 's', code: 'FLOOD_WAIT', retryAfterMs: 6000 })).body, { accepted: true });
+    assert.deepEqual((await post(P + '/session/stop', { sessionId: 's' })).body, { released: true });
+    assert.ok(seen.every(x => x.visitorHash === seen[0].visitorHash && !('visitor' in x)));
+    assert.deepEqual((await post('/public/profiles/missing/session')).body, NOT_FOUND_BODY);
+    for (let i = 2; i < 30; i++) assert.equal((await post(P + '/session')).status, 200);
+    const limited = await post(P + '/session');
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get('retry-after')) > 0);
   });
 });

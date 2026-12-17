@@ -180,27 +180,34 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     };
   }
 
-  // ---------- POST /share/v1/session {token, visitor, sessionId?, tempAuthMetadata?, rebind?} ----------
-  const session = op(async ({ token, visitor, sessionId = null, tempAuthMetadata = null, rebind = false }, originHash) => {
-    limit('session', originHash);
-    const visitorHash = visitorHashOf(visitor);
+
+  // Ambos puntos de entrada comparten origen, cupos y secreto. Solo cambia cómo se valida la puerta.
+  function sessionsFor(resolveDoor) {
+    const session = op(async (input, originHash) => {
+      limit('session', originHash);
+      const visitorHash = visitorHashOf(input.visitor);
+      const doorId = await resolveDoor(input);
+      const { sessionId = null, tempAuthMetadata = null, rebind } = input;
+      return visitorDirect.session({ visitorHash, sessionId, tempAuthMetadata, rebind: rebind === true, doorId, originHash });
+    });
+    // El secreto basta para soltar incluso un arriendo cuya puerta ya se cerró.
+    const stop = op(async ({ visitor, sessionId }) => visitorDirect.stop({ visitorHash: visitorHashOf(visitor), sessionId }));
+    const report = op(async (input, originHash) => {
+      const visitorHash = visitorHashOf(input.visitor);
+      const { sessionId, code, retryAfterMs } = input;
+      if (code !== 'FLOOD_WAIT') throw inputInvalid('CODE');
+      if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
+      limit('report', visitorHash);
+      await resolveDoor(input);
+      return visitorDirect.reportFlood({ visitorHash, sessionId, retryAfterMs, originHash });
+    });
+    return { session, stop, report };
+  }
+
+  const { session, stop, report } = sessionsFor(async ({ token }) => {
     const ref = await resolve(token);
     await asOwner('read', ref.ownerId, ({ client, uid }) => liveDoor(client, { ownerId: uid, doorId: ref.doorId }));
-    return visitorDirect.session({ visitorHash, sessionId: sessionId ?? null, tempAuthMetadata: tempAuthMetadata ?? null, rebind: rebind === true, doorId: ref.doorId, originHash });
-  });
-
-  // ---------- POST /share/v1/session/stop {visitor, sessionId} (sin token: cerrar siempre se puede) ----------
-  const stop = op(async ({ visitor, sessionId }) => visitorDirect.stop({ visitorHash: visitorHashOf(visitor), sessionId }));
-
-  // ---------- POST /share/v1/session/report {token, visitor, sessionId, code:'FLOOD_WAIT', retryAfterMs} ----------
-  const report = op(async ({ token, visitor, sessionId, code, retryAfterMs }, originHash) => {
-    const visitorHash = visitorHashOf(visitor);
-    if (code !== 'FLOOD_WAIT') throw inputInvalid('CODE');
-    if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
-    limit('report', visitorHash);
-    const ref = await resolve(token);
-    await asOwner('read', ref.ownerId, ({ client, uid }) => liveDoor(client, { ownerId: uid, doorId: ref.doorId }));
-    return visitorDirect.reportFlood({ visitorHash, sessionId, retryAfterMs, originHash });
+    return ref.doorId;
   });
 
   // ---------- POST /share/v1/access {token, visitor, items: [{beatId, slot}] (1..24)} ----------
@@ -246,7 +253,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   const played = counter('plays');
   const downloaded = counter('downloads');
 
-  return Object.freeze({ open, session, stop, report, access, played, downloaded });
+  return Object.freeze({ open, sessionsFor, session, stop, report, access, played, downloaded });
 }
 
 module.exports = { VISITOR_RE, ITEMS_MAX, SHARE_LIMITS, createSharePublic };

@@ -31,8 +31,13 @@ async function artworkOf(url: string | null | undefined): Promise<Mp3Artwork | n
 }
 
 /** El MP3 de un beat, etiquetado. Null si el enlace no lo deja descargar. */
-export async function beatMp3(beat: ShareBeat, { media, ownerName, artworkUrl }: ShareDownloadPorts, signal?: AbortSignal): Promise<{ blob: Blob; filename: string } | null> {
+export async function beatMp3(beat: ShareBeat, ports: ShareDownloadPorts, signal?: AbortSignal): Promise<{ blob: Blob; filename: string } | null> {
   if (!mp3Of(beat)) return null;
+  return downloadMaster(beat, ports, signal);
+}
+
+export async function downloadMaster(beat: Pick<ShareBeat, "beatId" | "name" | "bpm" | "key">,
+  { media, ownerName, artworkUrl }: ShareDownloadPorts, signal?: AbortSignal) {
   const file = await media.access(beat.beatId, "MASTER", signal);
   const audio = await media.download(file, signal);
   const blob = await withBeatGalerId3(audio, {

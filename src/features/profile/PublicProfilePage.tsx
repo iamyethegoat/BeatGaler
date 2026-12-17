@@ -5,13 +5,14 @@ import { ProfileAura } from "./ProfileAura";
 import { PublicBeatGrid } from "./PublicBeatGrid";
 import { VisitorBeatObject, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
+import { useVisitorMedia } from "./useVisitorMedia";
 import "./publicProfile.css";
 
 const publicApi = createPublicProfileApi();
 type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
   folder?: PublicFolder; folders?: PublicFolder[]; tags?: string[]; beat?: PublicBeat;
 };
-const anonymous: VisitorActions = { signedIn: false };
+
 
 export function PublicProfileUnavailable() {
   return <main className="bg-root bg-public-note" data-public-page-ready="true">
@@ -82,7 +83,7 @@ function BeatPages({ api, route, tag, grid, onUnavailable }: {
   </>;
 }
 
-export default function PublicProfilePage({ route, api = publicApi, actions, onNavigate, coverOf, avatar }: {
+export default function PublicProfilePage({ route, api = publicApi, actions, onNavigate, coverOf: suppliedCover, avatar }: {
   route: PublicProfileRoute; api?: PublicProfileApi; actions?: VisitorActions;
   onNavigate: (path: string) => void; coverOf?: (beatId: string) => string | undefined; avatar?: string;
 }) {
@@ -126,6 +127,12 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   }, [profile, folderId, beatId]);
 
   const { data, error } = state;
+  const openBeat = details ?? data?.beat;
+  const media = useVisitorMedia(api, data && !error && !data.viewer.isOwner && !actions ? profile?.handle : undefined, setNotice);
+  const coverOf = suppliedCover ?? media?.coverOf;
+  useEffect(() => {
+    if (openBeat?.artwork) media?.loadCover(openBeat.beatId);
+  }, [openBeat, media]);
   if (error instanceof PublicProfileError && (error.status === 404 || error.status === 400)) return <PublicProfileUnavailable />;
   if (error) return <main className="bg-root bg-public-note"><RequestFailed onRetry={() => { setState({}); setAttempt(attempt + 1); }} /></main>;
   if (!data) return <main aria-busy="true" aria-label="Loading profile" />;
@@ -133,8 +140,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const { profile: owner, folder, beat } = data;
   const canonicalRoute = { ...route, handle: owner.handle };
   const home = publicProfilePath({ handle: owner.handle });
-  const openBeat = details ?? beat;
-  const visitor = actions ?? { ...anonymous, signedIn: signedIn || data.viewer.isOwner };
+  const visitor: VisitorActions = actions ?? { ...media, signedIn: signedIn || data.viewer.isOwner };
   const face = avatar ? <img className="o45-face" src={avatar} alt="" /> :
     <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
   function copyLink(path: string) {
@@ -164,11 +170,14 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </nav>}
       {!beat && <BeatPages key={tag ?? ""} api={api} route={canonicalRoute} tag={tag}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
       {openBeat && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
+        onDownload={visitor.canDownload?.(openBeat) && visitor.onDownload ? () => {
+          void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
+        } : undefined}
         onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
         onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
       {notice && <p role="status">{notice}</p>}

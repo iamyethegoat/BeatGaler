@@ -32,7 +32,7 @@ export interface ShareTransport {
 }
 
 export interface ShareTransportOptions {
-  api: ShareApi;
+  api: Pick<ShareApi, "session" | "stop" | "report">;
   runtime: ShareTransportRuntime;
   /** La pestaña está visible o sonando: solo entonces se renueva la clave. */
   active?: () => boolean;

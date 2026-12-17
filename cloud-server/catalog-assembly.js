@@ -47,10 +47,11 @@ function assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers
   const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
   const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
   const handles = { resolveHandle };
+  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer });
   return Object.freeze({
     profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
     folders: createFolders({ libraryTx: tx('folders') }),
-    gallery: createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer }),
+    gallery, sessions: doors.sharePublic?.sessionsFor(gallery.visitorDoor),
     moderation: createModeration({ pool, libraryTx: reader, profiles: handles, doorStore: doors.doorStore }),
     images: createProfileImages({ pool, authority, gateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, profiles: handles }),
   });

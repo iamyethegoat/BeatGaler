@@ -282,9 +282,9 @@ test('Ola 4: perfiles, carpetas, galería pública, denuncias y foto solo existe
   assert.equal((await run({})).publicSide, null, 'bandera apagada: null y sus rutas responden 404');
   const { publicSide, doors: mounted } = await run({ BEATGALER_DOORS_ENABLED: 'true' });
   assert.equal(mounted, doors);
-  assert.deepEqual(Object.keys(publicSide).sort(), ['folders', 'gallery', 'images', 'moderation', 'profiles']);
+  assert.deepEqual(Object.keys(publicSide).sort(), ['folders', 'gallery', 'images', 'moderation', 'profiles', 'sessions']);
   assert.deepEqual(Object.keys(publicSide.profiles).sort(), ['checkHandle', 'getMine', 'putMine']);
-  assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags']);
+  assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags', 'visitorDoor']);
   for (const name of ['list', 'create', 'update', 'remove', 'addItems', 'removeItems']) assert.equal(typeof publicSide.folders[name], 'function', name);
   for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
   for (const name of ['begin', 'publish', 'cancel', 'access', 'publicAccess']) assert.equal(typeof publicSide.images[name], 'function', name);
