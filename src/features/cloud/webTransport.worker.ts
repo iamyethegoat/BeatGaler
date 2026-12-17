@@ -1,4 +1,4 @@
-import { InputMedia, Long, MemoryStorage, MtPeerNotFoundError, SessionConnection, TelegramClient, WebCryptoProvider, type FileDownloadLocation } from "@mtcute/web";
+import { InputMedia, Long, MemoryStorage, MtPeerNotFoundError, SessionConnection, TelegramClient, WebCryptoProvider, networkMiddlewares, type FileDownloadLocation } from "@mtcute/web";
 import mtcuteWasmUrl from "@mtcute/wasm/mtcute.wasm?url";
 import { installMtcutePingSocketRecovery } from "./mtcutePingSocketRecovery";
 import { playTrace, playTraceSpan } from "../playback/playTrace";
@@ -76,8 +76,11 @@ type ClientSlot = { client: TelegramClient; primaryDcId: number; pingRecovery: (
  * plano); un fallo la deja en null y la siguiente lectura lo reintenta.
  */
 type DrawerEntry = { chat: number; writable: boolean; peer: WebVaultPeerRef | null; ready: Promise<void> | null };
-/** Arriendo de un bot: `transportId` es su `transport_bots.id` (el de los tickets), `botId` su id de Telegram; cajones por chatId en texto. */
-type SessionLease = { sessionId: string; transportId: string; botId: string; drawers: Map<string, DrawerEntry> };
+/**
+ * Arriendo de un bot: `transportId` es su `transport_bots.id` (el de los tickets), `botId` su id de Telegram; cajones por chatId en texto.
+ * `readOnly` (Ola 3, visitante de un enlace): ningún cajón admite envíos y cada peer se resuelve en la primera lectura de su cajón.
+ */
+type SessionLease = { sessionId: string; transportId: string; botId: string; drawers: Map<string, DrawerEntry>; readOnly: boolean };
 /**
  * La sesión abierta, o null sin sesión: un arriendo y el cliente vigente (`active`). Lecturas y envíos solo con `verified` (cajones escribibles
  * resueltos con ese cliente). Una renovación sin cortes o un relevo a otro bot sustituyen la sesión sin cerrarla (ver `renewal`).
@@ -467,18 +470,18 @@ function mediaFor(active: TelegramClient, botId: string, chat: number, messageId
 const DRAWER_CHAT_RE = /^-100[0-9]{1,15}$/;
 
 /** El arriendo que manda la página, o null si falta algo: id, bot y al menos un cajón con chat de canal válido. */
-function leaseOf(session: Partial<InitializeCommand["session"]>): SessionLease | null {
+function leaseOf(session: Partial<InitializeCommand["session"]>, readOnly: boolean): SessionLease | null {
   const drawers = new Map<string, DrawerEntry>();
   for (const drawer of Array.isArray(session.drawers) ? session.drawers : []) {
     const chat = Number(drawer?.chatId);
     if (typeof drawer?.chatId !== "string" || !DRAWER_CHAT_RE.test(drawer.chatId) || !Number.isSafeInteger(chat) || typeof drawer.writable !== "boolean") return null;
     const peer = drawer.peer?.channelId === channelIdOf(chat) ? drawer.peer : null;
-    drawers.set(drawer.chatId, { chat, writable: drawer.writable, peer, ready: null });
+    drawers.set(drawer.chatId, { chat, writable: drawer.writable && !readOnly, peer, ready: null });
   }
   const sessionId = typeof session.session_id === "string" ? session.session_id : "";
   const transportId = typeof session.transport_id === "string" ? session.transport_id : "";
   const botId = session.expected_bot_id ? String(session.expected_bot_id) : "";
-  return drawers.size > 0 && sessionId && transportId && botId ? { sessionId, transportId, botId, drawers } : null;
+  return drawers.size > 0 && sessionId && transportId && botId ? { sessionId, transportId, botId, drawers, readOnly } : null;
 }
 
 /** Renovación del mismo arriendo: conserva los peers ya resueltos como pistas (la verificación del cliente nuevo los vuelve a comprobar). */
@@ -493,7 +496,7 @@ async function initialize(command: InitializeCommand): Promise<void> {
   const session: Partial<InitializeCommand["session"]> = command.session ?? {};
   try {
     const primaryDcId = Number((session.temp_primary_dcs as any)?.main?.id || 0);
-    const lease = leaseOf(session);
+    const lease = leaseOf(session, command.readOnly === true);
     const valid = lease !== null &&
       Number.isInteger(session.temp_api_id) && Number(session.temp_api_id) > 0 && session.temp_auth_key instanceof Uint8Array &&
       session.temp_auth_key.byteLength === 256 && isTempAuthLongJson(session.temp_session_id) &&
@@ -504,16 +507,16 @@ async function initialize(command: InitializeCommand): Promise<void> {
     // sesión como siempre.
     const sameLease = lease !== null && current !== null && !command.handover && lease.sessionId === current.sessionId &&
       lease.botId === current.botId && lease.transportId === current.transportId && current.active.primaryDcId === primaryDcId;
-    if (valid && lease && command.renewal === true && current?.verified && (sameLease || command.handover === true)) {
+    if (valid && lease && command.renewal === true && current?.verified && lease.readOnly === current.readOnly && (sameLease || command.handover === true)) {
       const storage = sameLease ? storageFor(lease.botId) : new MemoryStorage();
       const staged = sameLease ? renewedLease(lease, current) : lease;
-      await renewal.stage(staged, storage, install => connectClient(command.session, primaryDcId, storage, install));
+      await renewal.stage(staged, storage, install => connectClient(command.session, lease, primaryDcId, storage, install));
     } else {
       await closeSession();
       if (!valid || !lease) {
         throw new WorkerTransportError("SESSION_INVALID", "Galer Cloud returned incomplete temporary transport authorization.");
       }
-      await connectClient(command.session, primaryDcId, storageFor(lease.botId), active => { current = { ...lease, active, verified: false }; });
+      await connectClient(command.session, lease, primaryDcId, storageFor(lease.botId), active => { current = { ...lease, active, verified: false }; });
     }
   } finally {
     if (session.temp_auth_key instanceof Uint8Array) session.temp_auth_key.fill(0);
@@ -531,9 +534,30 @@ function storageFor(botId: string): MemoryStorage {
   return transportStorage;
 }
 
-/** Conecta un cliente MTProto con la clave temporal vinculada de `session` (ya validada) y lo entrega a `install`. */
+/** Un FLOOD_WAIT por encima de esto se avisa a la página (la del visitante lo informa y pide relevo); mtcute espera los menores. */
+const FLOOD_REPORT_MIN_MS = 5_000;
+const FLOOD_WAIT_RE = /^FLOOD(?:_PREMIUM)?_WAIT_([0-9]+)$/;
+type RpcMiddleware = (ctx: unknown, next: (ctx: unknown) => Promise<unknown>) => Promise<unknown>;
+
+/**
+ * Ola 3: middleware de red de una sesión de solo lectura, el más interno (ve cada respuesta de Telegram antes de que mtcute decida esperar):
+ * avisa con el evento `flood` de cada FLOOD_WAIT de más de 5 s. Las descargas lo esperan en silencio dentro de mtcute; así la página se entera.
+ */
+function floodWatch(lease: SessionLease): RpcMiddleware {
+  return async (ctx, next) => {
+    const result = await next(ctx);
+    const rpc = result as { _?: string; errorMessage?: string } | null;
+    const match = rpc?._ === "mt_rpc_error" ? FLOOD_WAIT_RE.exec(String(rpc.errorMessage)) : null;
+    const retryAfterMs = match ? Number(match[1]) * 1000 : 0;
+    if (retryAfterMs > FLOOD_REPORT_MIN_MS) scope.postMessage({ event: "flood", sessionId: lease.sessionId, botId: lease.botId, retryAfterMs });
+    return result;
+  };
+}
+
+/** Conecta un cliente MTProto con la clave temporal vinculada de `session` (ya validada) para `lease` y lo entrega a `install`. */
 async function connectClient(
   session: InitializeCommand["session"],
+  lease: SessionLease,
   primaryDcId: number,
   storage: MemoryStorage,
   install: (slot: ClientSlot) => void,
@@ -551,6 +575,7 @@ async function connectClient(
     disableUpdates: false,
     // La consola del navegador no lleva avisos del transporte: nombran al proveedor y sus servidores.
     logLevel: 0,
+    ...(lease.readOnly ? { network: { middlewares: [...networkMiddlewares.basic(), floodWatch(lease)] as never } } : {}),
   });
   let pingRecovery: (() => void) | null = null;
   try {
@@ -759,7 +784,8 @@ async function verifyReady(): Promise<WebTransportVerifiedPeers> {
     if (staged) renewal.confirm(staged, "readyOk");
     else requireConnected().verified = true;
     playTrace("DIRECT_BACKGROUND_GET_CHAT_OK");
-    resolveSealedDrawers(active, lease.botId, drawers.filter(([, entry]) => !entry.writable));
+    // Solo lectura (visitante): cada cajón se resuelve en su primera lectura; resolverlos todos gastaría el cupo del bot VISITOR compartido.
+    if (!lease.readOnly) resolveSealedDrawers(active, lease.botId, drawers.filter(([, entry]) => !entry.writable));
     return peersOf(writable);
   } catch (error) {
     renewal.abandon(staged);
@@ -798,6 +824,8 @@ async function saveBigFilePart(client: TelegramClient, args: { fileId: unknown; 
 }
 
 async function catalogSend(requestId: string, input: Extract<WebTransportWorkerCommand, { op: "catalog_send" }>["input"]): Promise<WebTransportCatalogSendResult> {
+  // Sesión de solo lectura (visitante): ningún envío, sin tocar Telegram.
+  if (current?.readOnly) throw new DirectSendError({ kind: "PERMANENT", code: "ROUTE_MISSING", retryAfterMs: 0 });
   const session = requireReady();
   // Ticket de otro bot (el arriendo cambió con un relevo): sin efecto; quien envía pide un ticket nuevo, que el servidor ata al bot vigente.
   if (String(input.transportId) !== session.transportId) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "SESSION_BOT_MISMATCH", retryAfterMs: 1_000 });
