@@ -329,7 +329,7 @@ test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tra
   const { shares } = buildDoors({ enabled: true, pool: src, authority: m.a, fileKeys: testFileKeys(), keyring: testKeyring(), resolveAccess: async () => ({}) });
   await src.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, 'PRIVATE', true)", [A.userId, beat.beatId]);
   // Ola 3: el enlace lo crea share-store; el token sale de su ruta /l/<token>.
-  const link = { doorToken: (await shares.linkForBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beat.beatId, allowDownload: true })).link.path.split('/').pop() };
+  const link = { doorToken: (await shares.linkForBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beat.beatId })).link.path.split('/').pop() };
   const copies = createSavedCopies({ pool: src, authority: m.a, fileKeys: testFileKeys(), resolveAccess: async () => ({ maxBeats: null }), inbox: createInbox({ pool: src }) });
   const saved = await copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat.beatId, doorToken: link.doorToken });
   const copyFile = (await src.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [V.userId, saved.beatId])).rows[0].file_id;

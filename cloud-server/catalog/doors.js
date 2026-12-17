@@ -23,8 +23,8 @@ const DOOR_KINDS = Object.freeze({
   PURCHASE: kindRow(10, true, 'ITEMS', true, false),
   COWORK: kindRow(20, true, 'ITEMS', true, false),
   INBOX: kindRow(30, false, 'ITEMS', true, false, true),
-  PACK: kindRow(40, true, 'ITEMS', false, true), // D1/D3 (0060): «Allow downloads» of a pack or link is enough
-  LINK: kindRow(50, true, 'ITEMS', false, true),
+  PACK: kindRow(40, true, 'ITEMS', false, true), // 0060: only the pack has its own download switch
+  LINK: kindRow(50, false, 'ITEMS', false, true),
   PROFILE: kindRow(60, false, 'PROFILE_PUBLIC', false, false),
 });
 

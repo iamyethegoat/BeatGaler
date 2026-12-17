@@ -94,7 +94,7 @@ const openDoor = (m, lib, beatId, over) => m.doorStore.createDoor({ ...hdrOf(lib
 // Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
 // Un beat tiene un solo enlace: pedirlo otra vez con allowDownload cambia su descarga sin cambiar el token.
 const tokenOf = (share) => share.path.split('/').pop();
-const linkFor = async (m, lib, beatId, allowDownload) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId, allowDownload }); return { ...link, doorToken: tokenOf(link) }; };
+const linkFor = async (m, lib, beatId) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId }); return { ...link, doorToken: tokenOf(link) }; };
 const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, allowDownloads: true, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };
 const currentFile = async (pool, uid, beatId, slot) => (await pool.query('SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = $3', [uid, beatId, slot])).rows[0].file_id;
 

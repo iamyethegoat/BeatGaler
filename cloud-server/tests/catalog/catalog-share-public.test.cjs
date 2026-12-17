@@ -75,7 +75,7 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
       }
       if (sql.includes('p.title')) { // share-public: la puerta viva
         const d = doors[params[1]];
-        return { rows: d && live(d) ? [{ kind: d.kind, rights: d.rights, expires_at: d.expiresAt && new Date(d.expiresAt), overrides: true, title: d.title }] : [] };
+        return { rows: d && live(d) ? [{ kind: d.kind, rights: d.rights, expires_at: d.expiresAt && new Date(d.expiresAt), overrides: d.kind === 'PACK', title: d.title }] : [] };
       }
       if (sql.includes('LEFT JOIN LATERAL')) { // beats ACTIVE de la puerta, en orden
         return { rows: doors[params[1]].beats.filter((id) => beats[id].state === 'ACTIVE').map((id) => ({
@@ -198,13 +198,19 @@ test('(1) open: the page of a PACK without user or door ids, only ACTIVE beats i
   assert.notEqual(reserve.originHash, sha('203.0.113.9'));
   assert.deepEqual(w.state.resolved, [sha(TOKEN)], 'only the hash reaches the door store');
 
-  // LINK: the title is the beat name; downloads only with LISTEN_DOWNLOAD (D3 activable) and then only MASTER (D2)
+  // LINK: the title is the beat name; downloads only with LISTEN_DOWNLOAD and then only MASTER (D2)
   w.doors[LINK_DOOR].rights = 'LISTEN_DOWNLOAD';
-  const link = await w.share.open({ token: LINK_TOKEN, visitor: VISITOR, ip: '203.0.113.9' });
+  const openLink = () => w.share.open({ token: LINK_TOKEN, visitor: VISITOR, ip: '203.0.113.9' });
+  assert.equal((await openLink()).page.downloads, false);
+  w.beats.b1.downloadable = true;
+  const link = await openLink();
   assert.deepEqual([link.page.kind, link.page.title, link.page.downloads], ['LINK', 'First', true]);
   assert.match(link.page.ownerId, /^share:[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(link.page).includes(OWNER), false);
   assert.deepEqual(link.page.beats[0].files, [{ slot: 'MASTER', filename: 'b1.mp3', mime: 'audio/mpeg', plainSize: VECTOR.length }]);
+
+  w.beats.b1.downloadable = false;
+  assert.deepEqual((await openLink()).page.beats[0].files, []);
 
   // no lease free: the page still opens, with session null and a retry time
   const busy = world({ busy: new CatalogQueryError('SHARE_BUSY', 503, 'busy', { reason: 'DOOR_CAP', retryAfterMs: 2500 }) });

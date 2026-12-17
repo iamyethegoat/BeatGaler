@@ -135,10 +135,15 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     assert.equal(ok(await c.call('GET', '/public/profiles/@PURP4821')).body.profile.handle, 'purp4821', 'the @ as a person types it');
     const loose = ok(await c.call('GET', `${P}/beats`));
     assert.deepEqual([loose.body.items.map((b) => b.beatId), loose.body.nextCursor], [[b0], null], 'only the loose public beat; the folder shows its own');
-    await pool.query('UPDATE catalog_beat_sharing SET downloadable = true WHERE owner_user_id = $1 AND beat_id = $2', [O.userId, b0]);
-    assert.equal(ok(await c.call('GET', P + '/beats/' + b0)).body.beat.downloadable, true);
-    await pool.query('UPDATE catalog_beat_sharing SET downloadable = false WHERE owner_user_id = $1 AND beat_id = $2', [O.userId, b0]);
-    assert.equal(ok(await c.call('GET', P + '/beats')).body.items[0].downloadable, false);
+    for (const downloadable of [true, false]) {
+      const current = ok(await c.call('GET', `/beats/${b0}`, { as: O.userId }));
+      const changed = ok(await c.call('PATCH', `/beats/${b0}`, { ...owner, headers: { 'if-match': current.headers.get('etag') },
+        body: { expectedVersion: current.body.version, sharing: { downloadable } } }));
+      assert.equal(changed.body.beat.sharing.downloadable, downloadable);
+      assert.equal(changed.body.beat.sharing.publishedAt, shared.body.beat.sharing.publishedAt);
+      assert.equal(ok(await c.call('GET', P + '/beats/' + b0)).body.beat.downloadable, downloadable);
+      assert.equal(ok(await c.call('GET', P + '/beats')).body.items[0].downloadable, downloadable);
+    }
     assert.deepEqual(loose.body.items[0].owner, { handle: 'purp4821' });
     const folders = ok(await c.call('GET', `${P}/folders`));
     assert.deepEqual(folders.body.items.map((f) => [f.folderId, f.name, f.beatCount]), [[folderId, 'Night', 2]]);

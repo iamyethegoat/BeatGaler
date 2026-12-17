@@ -108,7 +108,7 @@ try {
     await menu(idA, 'Copy link');
     const link = await waitFor(async () => ((await shares()).links || []).find((l) => l.beatId === idA) || null, { timeout: 30000, interval: 500, msg: 'enlace del beat' });
     const notice = await ex(() => document.querySelector('.bg-catalog-notice')?.textContent || null);
-    rec('LINK-CREATE', link && link.state === 'ON' && link.allowDownload === false ? 'PASS' : 'FAIL', { ms: Date.now() - t0, state: link.state, allowDownload: link.allowDownload, notice });
+    rec('LINK-CREATE', link && link.state === 'ON' && !('allowDownload' in link) ? 'PASS' : 'FAIL', { ms: Date.now() - t0, state: link.state, notice });
 
     const s = await shares();
     const packs = s.packs || []; const byTitle = (t) => packs.find((p) => p.title === t);

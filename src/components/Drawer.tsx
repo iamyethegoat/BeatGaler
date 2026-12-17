@@ -68,8 +68,7 @@ interface Props {
   onPublish?: (beat: Beat) => void;
   /** Present where the server shares: Copy link makes (or turns on) the beat's link and copies it. Absent, "Coming soon". */
   onCopyLink?: (beat: Beat) => void;
-  /** The beat's link, when it exists: whoever opens it may download the MP3 only if the owner allows it. */
-  link?: { allowDownload: boolean; onAllowDownload: (allow: boolean) => void } | null;
+  onSaveDownload?: (beat: Beat, downloadable: boolean) => Promise<boolean>;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -115,7 +114,7 @@ function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullab
   </div>;
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, onSaveDownload }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -526,9 +525,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                   })}
                 </List>
                 {isEdit && !copy && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
-                {!isEdit && !copy && link && (
+                {!isEdit && !copy && onSaveDownload && (
                   <List style={{ marginTop: 12 }}>
-                    <Row hover={false} title="Allow download" note="For whoever opens this beat's link" end={<Switch label="Allow download" checked={link.allowDownload} onChange={link.onAllowDownload} />} />
+                    <Row hover={false} title="Allow download" note="For this beat’s link, public profile and friend shares" end={<Switch label="Allow download" checked={!!beat.downloadable} onChange={allow => void onSaveDownload(beat, allow)} />} />
                   </List>
                 )}
               </>}

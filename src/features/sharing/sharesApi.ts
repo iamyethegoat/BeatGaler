@@ -8,8 +8,8 @@ export type PackExpiry = "7d" | "30d" | "never";
 export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
 interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean }
 export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; allowDownloads: boolean; createdAt: string; beats: PackBeat[] }
-/** A beat's own link: listen only unless the owner allows the download (D3). */
-export interface ShareLink { linkId: string; beatId: string; state: "ON" | "OFF"; allowDownload: boolean; path: string; version: string }
+/** Download permission belongs to the beat. */
+export interface ShareLink { linkId: string; beatId: string; state: "ON" | "OFF"; path: string; version: string }
 export interface Shares { packs: PackSummary[]; links: ShareLink[]; sharedBeatIds: string[]; limits: { maxPacks: number; maxPackBeats: number; livePacks: number } }
 /** Where the beats of a new pack come from: the ids themselves, or the server selection (Select All) as it is right now. */
 export type PackSource = { beatIds: string[] } | { selection: { selectionId: string; selectionVersion: string } };
@@ -49,10 +49,9 @@ export function createSharesApi(options: CatalogHttpOptions & { headers: () => C
     addPackBeats: (packId: string, add: string[], change: Change) => request<{ pack: Pack }>("POST", `${pack(packId)}/beats`, { body: { add }, ...change }),
     removePackBeats: (packId: string, remove: string[], change: Change) => request<{ pack: Pack }>("POST", `${pack(packId)}/beats/remove`, { body: { remove }, ...change }),
     deletePack: (packId: string, change: Change) => request<{ packId: string; deleted: true }>("POST", `${pack(packId)}/delete`, { body: {}, ...change }),
-    /** Creates the beat's only link, or turns it on if it was off. Without `allowDownload` the link keeps its setting. */
-    linkForBeat: (beatId: string, { idempotencyKey, allowDownload }: Command & { allowDownload?: boolean }) =>
-      request<{ link: ShareLink; created: boolean }>("POST", `/beats/${encodeURIComponent(beatId)}/link`, { body: allowDownload === undefined ? {} : { allowDownload }, idempotencyKey }),
-    updateLink: (linkId: string, patch: { linkOn?: boolean; allowDownload?: boolean }, change: Change) => request<{ link: ShareLink }>("PATCH", `/links/${encodeURIComponent(linkId)}`, { body: patch, ...change }),
+    /** Creates the beat's only link, or turns it on if it was off. */
+    linkForBeat: (beatId: string, { idempotencyKey }: Command) =>
+      request<{ link: ShareLink; created: boolean }>("POST", `/beats/${encodeURIComponent(beatId)}/link`, { body: {}, idempotencyKey }),
   });
 }
 export type SharesApi = ReturnType<typeof createSharesApi>;

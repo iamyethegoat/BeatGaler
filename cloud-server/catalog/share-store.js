@@ -39,7 +39,7 @@ const PACK_BEATS_SQL = `SELECT db.beat_id, db.position, b.name_display AS name, 
   FROM access_door_beats db JOIN catalog_libraries l ON l.user_id = db.owner_user_id
   JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
   WHERE db.owner_user_id = $1 AND db.door_id = $2 ORDER BY db.position NULLS LAST, db.beat_id`;
-const LINK_SQL = `SELECT d.door_id, k.beat_id, d.state, d.rights, d.version::text AS version, d.token_kek_version
+const LINK_SQL = `SELECT d.door_id, k.beat_id, d.state, d.version::text AS version, d.token_kek_version
   FROM access_door_links k JOIN access_doors d ON d.owner_user_id = k.owner_user_id AND d.door_id = k.door_id`;
 
 function titleOf(value) {
@@ -97,7 +97,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
       state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', allowDownloads: r.rights === 'LISTEN_DOWNLOAD', createdAt: iso(r.created_at), beats,
     };
   }
-  const linkDto = (r) => ({ linkId: r.door_id, beatId: r.beat_id, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', allowDownload: r.rights === 'LISTEN_DOWNLOAD', version: r.version, kek: r.token_kek_version });
+  const linkDto = (r) => ({ linkId: r.door_id, beatId: r.beat_id, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', version: r.version, kek: r.token_kek_version });
   const linkIn = async (client, uid, linkId) => linkDto((await client.query(`${LINK_SQL} WHERE k.owner_user_id = $1 AND k.door_id = $2`, [uid, linkId])).rows[0]);
   const livePacks = async (client, uid) => (await client.query(`SELECT count(*)::int AS n FROM access_doors d WHERE d.owner_user_id = $1 AND ${LIVE_PACK}`, [uid])).rows[0].n;
 
@@ -259,44 +259,38 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     return { packId: out.packId, deleted: true, replay: out.replay };
   }
 
-  // ---------- POST /beats/:beatId/link {allowDownload?} ----------
-  // Crea el único enlace del beat (solo escucha salvo allowDownload, D3) o, si ya existe, lo enciende; con allowDownload cambia también la
-  // descarga. Nunca crea un segundo. Sin If-Match: el cliente no sabe si existe.
+  // LINK siempre consulta el permiso del beat.
   async function linkForBeat({ userId, era, epoch, idempotencyKey, beatId, allowDownload } = {}) {
     if (!isBeatId(beatId)) throw inputInvalid('BEAT_ID');
-    flagOf(allowDownload, 'ALLOW_DOWNLOAD');
-    return linkCommand('linkForBeat', { userId, era, epoch, idempotencyKey }, { beatId, allowDownload: allowDownload ?? null }, async (client, uid) => {
-      const rights = allowDownload ? 'LISTEN_DOWNLOAD' : 'LISTEN';
-      const door = (await client.query(`SELECT d.door_id, d.state, d.rights FROM access_door_links k JOIN access_doors d ON d.owner_user_id = k.owner_user_id AND d.door_id = k.door_id
+    if (allowDownload !== undefined) throw inputInvalid('ALLOW_DOWNLOAD');
+    return linkCommand('linkForBeat', { userId, era, epoch, idempotencyKey }, { beatId }, async (client, uid) => {
+      const door = (await client.query(`SELECT d.door_id, d.state FROM access_door_links k JOIN access_doors d ON d.owner_user_id = k.owner_user_id AND d.door_id = k.door_id
         WHERE k.owner_user_id = $1 AND k.beat_id = $2 FOR UPDATE OF d`, [uid, beatId])).rows[0];
       if (!door) {
         const linkId = `door-${randomUUID()}`;
-        await insertDoor(client, uid, { doorId: linkId, kind: 'LINK', mode: 'OPEN', rights, token: tokens.tokenFor({ ownerId: uid, doorId: linkId }), beatIds: [beatId] });
+        await insertDoor(client, uid, { doorId: linkId, kind: 'LINK', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', token: tokens.tokenFor({ ownerId: uid, doorId: linkId }), beatIds: [beatId] });
         await client.query('INSERT INTO access_door_links(owner_user_id, beat_id, door_id) VALUES ($1, $2, $3)', [uid, beatId, linkId]);
         return { linkId, created: true };
       }
       if (door.state === 'REVOKED') throw notFound('beat');
       await assertActiveBeats(client, uid, [beatId]);
-      const set = `${door.state === 'PAUSED' ? "state = 'ACTIVE', " : ''}${allowDownload !== undefined && door.rights !== rights ? `rights = '${rights}', ` : ''}`;
-      if (set) await bumpDoor(client, uid, door.door_id, set);
+      if (door.state === 'PAUSED') await bumpDoor(client, uid, door.door_id, "state = 'ACTIVE', ");
       return { linkId: door.door_id, created: false };
     });
   }
 
-  // ---------- PATCH /links/:linkId {linkOn?, allowDownload?} ----------
+  // ---------- PATCH /links/:linkId {linkOn} ----------
   async function updateLink({ userId, era, epoch, idempotencyKey, linkId, expectedVersion, linkOn, allowDownload } = {}) {
     const id = doorIdOf(linkId, 'link');
     const expected = versionOf(expectedVersion);
-    if (linkOn === undefined && allowDownload === undefined) throw inputInvalid('PATCH_EMPTY');
+    if (allowDownload !== undefined) throw inputInvalid('ALLOW_DOWNLOAD');
+    if (linkOn === undefined) throw inputInvalid('PATCH_EMPTY');
     flagOf(linkOn, 'LINK_ON');
-    flagOf(allowDownload, 'ALLOW_DOWNLOAD');
-    const request = { linkId: id, expectedVersion: expected, linkOn: linkOn ?? null, allowDownload: allowDownload ?? null };
+    const request = { linkId: id, expectedVersion: expected, linkOn };
     return linkCommand('updateLink', { userId, era, epoch, idempotencyKey }, request, async (client, uid) => {
       const door = await lockDoor(client, uid, id, expected, 'LINK');
-      const rights = allowDownload ? 'LISTEN_DOWNLOAD' : 'LISTEN';
-      const state = linkOn === undefined ? door.state : linkOn ? 'ACTIVE' : 'PAUSED';
-      const set = `${state !== door.state ? `state = '${state}', ` : ''}${allowDownload !== undefined && door.rights !== rights ? `rights = '${rights}', ` : ''}`;
-      if (set) await bumpDoor(client, uid, id, set);
+      const state = linkOn ? 'ACTIVE' : 'PAUSED';
+      if (state !== door.state) await bumpDoor(client, uid, id, `state = '${state}', `);
       return { linkId: id };
     });
   }

@@ -26,6 +26,10 @@ function sharesServer(inner: typeof fetch = async () => json(404, {}), { sharedB
   const state = { sharedBeatIds: [...sharedBeatIds], packs: [] as PackSummary[], links: [] as ShareLink[] };
   const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(input)).pathname.replace(/^\/api/, "");
+    if (init.method === "PATCH") {
+      calls.push({ method: init.method, path, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+      return inner(input, init);
+    }
     if (!/^\/catalog\/v1\/(shares|packs|beats\/[^/]+\/link|links\/[^/]+)$/.test(path)) return inner(input, init);
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     calls.push({ method: init.method ?? "GET", path, headers: { ...(init.headers as Record<string, string>) }, body });
@@ -33,19 +37,13 @@ function sharesServer(inner: typeof fetch = async () => json(404, {}), { sharedB
     if (path === "/catalog/v1/packs") {
       if (createError) return json(createError.status, createError.body);
       const ids = (body!.beatIds as string[] | undefined) ?? ["g0", "g1", "g2"];
-      const summary: PackSummary = { packId: "door-00000000-0000-4000-8000-000000000001", title: String(body!.title), state: "ON", expiresAt: null, plays: 0, beatCount: ids.length, coverBeatIds: ids.slice(0, 3), path: "/p/PACKTOKEN0000000000000", version: "1" };
+      const summary: PackSummary = { packId: `door-00000000-0000-4000-8000-${String(state.packs.length + 1).padStart(12, "0")}`, title: String(body!.title), state: "ON", expiresAt: null, plays: 0, beatCount: ids.length, coverBeatIds: ids.slice(0, 3), path: "/p/PACKTOKEN0000000000000", version: "1" };
       state.packs.unshift(summary); state.sharedBeatIds.push(...ids);
       return json(201, { pack: { ...summary, allowDownloads: body!.allowDownloads, createdAt: "2026-12-16T00:00:00Z", beats: [] }, replay: false });
     }
-    if (path.startsWith("/catalog/v1/links/")) {
-      const link = state.links.find((item) => item.linkId === decodeURIComponent(path.split("/")[4]))!;
-      if (init.method !== "PATCH" || (init.headers as Record<string, string>)["If-Match"] !== `"${link.version}"`) return json(409, { code: "VERSION_CONFLICT" });
-      Object.assign(link, body, { version: String(Number(link.version) + 1) });
-      return json(200, { link });
-    }
     const beatId = decodeURIComponent(path.split("/")[4]);
     state.sharedBeatIds.push(beatId);
-    const link: ShareLink = { linkId: `door-link-${beatId}`, beatId, state: "ON", allowDownload: false, path: `/l/LINK-${beatId}`, version: "1" };
+    const link: ShareLink = { linkId: `door-link-${beatId}`, beatId, state: "ON", path: `/l/LINK-${beatId}`, version: "1" };
     state.links.push(link);
     return json(200, { link, created: true });
   }) as typeof fetch;
@@ -77,7 +75,7 @@ async function mountGallery({ sharing, sharedBeatIds = [] as string[] }: { shari
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
   const shares = sharesServer(catalog.fetchImpl, { sharedBeatIds });
   const services = createCatalogServices({ api: createCatalogFakeApi({ n: 6 }) as never, accountId: "u1", fetchImpl: shares.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
-    context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true } : {} } });
+    context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true, beatDownload: true } : {} } });
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
   const select = async (id: string) => {
@@ -234,18 +232,24 @@ describe("Copy link and the yellow dot", () => {
     await g.teardown();
   });
 
-  it("D3: once the beat has a link, its object offers Allow download (off by default) and the switch changes the link with If-Match", async () => {
+  it("Allow download edits the beat with If-Match before and after Copy link", async () => {
     const g = await mountGallery({ sharing: true });
     press(g.el.querySelector('[data-beat-card-id="g4"] .bg-card-title')!);
-    expect(document.querySelector('[role="switch"][aria-label="Allow download"]')).toBeNull();
-    press(document.querySelector('[data-beat-object="g4"] button[aria-label="Copy link"]')!);
-    await flush();
     const allow = document.querySelector<HTMLElement>('[data-beat-object="g4"] [role="switch"][aria-label="Allow download"]')!;
     expect(allow.getAttribute("aria-checked")).toBe("false");
     press(allow);
     await flush();
-    expect(g.shares.of("/links/door-link-g4")).toMatchObject([{ method: "PATCH", body: { allowDownload: true }, headers: { "If-Match": '"1"' } }]);
-    expect(document.querySelector('[data-beat-object="g4"] [role="switch"][aria-label="Allow download"]')!.getAttribute("aria-checked")).toBe("true");
+    expect(allow.getAttribute("aria-checked")).toBe("true");
+    press(document.querySelector('[data-beat-object="g4"] button[aria-label="Copy link"]')!);
+    await flush();
+    expect(g.shares.of("/beats/g4/link")[0].body).toEqual({});
+    press(allow);
+    await flush();
+    expect(allow.getAttribute("aria-checked")).toBe("false");
+    expect(g.shares.of("/beats/g4")).toMatchObject([true, false].map(downloadable => ({
+      method: "PATCH", body: { sharing: { downloadable } }, headers: { "If-Match": expect.any(String) },
+    })));
+    expect(g.shares.of("/links/door-link-g4")).toEqual([]);
     await g.teardown();
   });
 

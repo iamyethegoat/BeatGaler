@@ -11,8 +11,8 @@ ALTER TABLE access_doors DROP CONSTRAINT access_doors_state_check,
   ADD COLUMN token_kek_version integer CHECK (token_kek_version > 0),
   ADD CONSTRAINT access_doors_token_kek_check CHECK (token_hash IS NULL OR token_kek_version IS NOT NULL) NOT VALID;
 CREATE INDEX access_doors_owner_kind_idx ON access_doors(owner_user_id, kind, state);
--- Owner decisions D1 and D3 (16-dic): a pack or link that allows downloads is enough, as with Cowork; every beat is born non-downloadable.
-UPDATE access_door_kinds SET download_overrides_beat = true WHERE kind IN ('PACK', 'LINK');
+-- LINK keeps the beat check from 0054. Only packs have their own download switch.
+UPDATE access_door_kinds SET download_overrides_beat = true WHERE kind = 'PACK';
 
 -- 0054 plus: a token is fixed once set, a revoked door stays revoked and only a token door can be paused.
 CREATE OR REPLACE FUNCTION access_door_guard() RETURNS trigger LANGUAGE plpgsql AS $$

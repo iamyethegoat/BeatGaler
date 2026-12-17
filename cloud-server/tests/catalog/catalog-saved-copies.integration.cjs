@@ -56,11 +56,11 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
 
   // 1) Negativas indistinguibles: sin puerta, enlace de solo escucha, token ajeno, lo propio
   await hidden({}, 'no door');
-  const listen = await linkFor(m, A, beat, false);
-  await hidden({ doorToken: listen.doorToken }, 'a LISTEN link does not save');
-  const link = await linkFor(m, A, beat, true);
-  assert.deepEqual([link.linkId, link.doorToken, link.allowDownload], [listen.linkId, listen.doorToken, true], 'the same link, now with downloads');
+  const listen = await linkFor(m, A, beat);
+  await hidden({ doorToken: listen.doorToken }, 'a link cannot save a beat with downloads off');
   await sharing(pool, A, beat, 'PRIVATE', true);
+  const link = await linkFor(m, A, beat);
+  assert.deepEqual(link, listen, 'changing downloads leaves the link unchanged');
   await hidden({ doorToken: crypto.randomBytes(32).toString('base64url') }, 'wrong token');
   await hidden({ beatId: 'b-missing', doorToken: link.doorToken }, 'unknown beat');
   await rejects(m.copies.saveCopy({ ...hdrOf(A), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'NOT_FOUND');
@@ -131,7 +131,7 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   const b = Buffer.alloc(300, 1);
   await rejects(m.ops.createOperation({ ...hdrOf(V), idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: saved.beatId, expectedVersion: vCopy,
     parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: b.length, sha256: sha(b), filename: 'x.mp3', mime: 'audio/mpeg' }] } }), 'COPY_READ_ONLY');
-  await assert.rejects(linkFor(m, V, saved.beatId, true), (e) => e.status === 409 || /saved copy/.test(e.message));
+  await assert.rejects(linkFor(m, V, saved.beatId), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(packFor(m, V, [saved.beatId]), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(openDoor(m, V, saved.beatId, { kind: 'INBOX', mode: 'RESTRICTED' }), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(sharing(pool, V, saved.beatId, 'PUBLIC', false), /saved copy/);
@@ -151,7 +151,7 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
   const profile = (await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0];
   const profileOwner = '@' + profile.handle;
-  const link2 = await linkFor(m, A, beat2, true);
+  const link2 = await linkFor(m, A, beat2);
   const limited = modules(pool, { maxCopies: 1 }).copies;
   await rejects(limited.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat2, doorToken: link2.doorToken }), 'COPY_LIMIT', (e) => e.detail.used === 1 && e.detail.max === 1);
   await seedBeat(pool, m, V, 'Haze 2'); // V ya tiene un beat con ese nombre
@@ -185,7 +185,7 @@ test('S6b fuente cambiada entre la lectura y la escritura → 409 SOURCE_CHANGED
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Moving');
   await sharing(pool, A, beat, 'PRIVATE', true);
-  const link = await linkFor(m, A, beat, true);
+  const link = await linkFor(m, A, beat);
   // Entre tx1 (lectura del dueño) y tx2 (escritura del receptor) el dueño destruye la clave del MASTER: la revalidación con candado lo ve.
   let armed = false;
   const fileKeys = { ...m.fileKeys, rewrapForHolder: (args) => { armed = true; return m.fileKeys.rewrapForHolder(args); } };

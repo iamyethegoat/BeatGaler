@@ -155,9 +155,17 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
     for (const id of [A.userId, pack.doorId, pack.token]) assert.equal(json.includes(id), false, 'no owner, door or token in the answer');
 
     // 2) el enlace con descarga activada: título = nombre del beat y solo el MASTER en files, con su tamaño en claro
+    const toggle = async (downloadable) => m.cmd.patchBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: b1,
+      expectedVersion: await beatVersion(pool, A, b1), sharing: { downloadable } });
+    assert.equal((await share.open(as(link.token))).page.downloads, false);
+    await toggle(true);
     const linked = await share.open(as(link.token));
     assert.deepEqual([linked.page.kind, linked.page.title, linked.page.downloads], ['LINK', 'Alpha', true]);
     assert.deepEqual(linked.page.beats[0].files, [{ slot: 'MASTER', filename: 'beat.mp3', mime: 'audio/mpeg', plainSize: owner.plainSize }]);
+
+    await toggle(false);
+    assert.deepEqual((await share.open(as(link.token))).page.beats[0].files, []);
+    await toggle(true);
 
     // 3) acceso por ítem: la misma clave y referencias que el dueño; fuera de la puerta, en la papelera, PROJECT o FILES:n → null
     const items = [[b1, 'MASTER'], [b1, 'FILES:0'], [b1, 'PROJECT'], [b2, 'MASTER'], [foreign, 'MASTER'], ['b-missing', 'MASTER']].map(([beatId, slot]) => ({ beatId, slot }));

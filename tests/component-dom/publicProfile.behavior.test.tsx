@@ -156,6 +156,25 @@ describe("public profile", () => {
   });
 });
 
+it("a signed-in visitor sees Download and Save a copy only for downloadable beats", async () => {
+  const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
+  const session = await import("../../src/features/auth/webSession");
+  vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
+  vi.spyOn(session, "restoreBeatGalerSession").mockResolvedValue({} as NonNullable<Awaited<ReturnType<typeof session.restoreBeatGalerSession>>>);
+  const fallback = server();
+  const api = createPublicProfileApi(async input => String(input).includes("/beats?")
+    ? Response.json({ items: [{ ...inside, downloadable: false }, { ...loose, downloadable: true }], nextCursor: null })
+    : fallback(input));
+  await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  await click("More options for City lights");
+  expect(named("Download")).toBeDefined();
+  expect(named("Save a copy")).toBeDefined();
+  await click("More options for City lights");
+  await click("More options for Moonlight");
+  expect(named("Download")).toBeUndefined();
+  expect(named("Save a copy")).toBeUndefined();
+});
+
 it("plays through a visitor transport, renders artwork and offers only permitted downloads", async () => {
   vi.stubGlobal("crypto", webcrypto);
   const close = vi.fn(async () => {});

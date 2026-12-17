@@ -45,7 +45,10 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   assert.deepEqual([ev.kind, JSON.parse(ev.payload_json)], ['BEAT_PATCHED', { fields: [], sharing: true }]);
 
   // otro beat público: el perfil ya existe (no se crea otro ni se devuelve)
-  const pub1 = await patch(b1, { sharing: { privacy: 'PUBLIC' } });
+  const pub1 = await patch(b1, { sharing: { privacy: 'PUBLIC', downloadable: true } });
+  assert.equal(pub1.beat.sharing.downloadable, true);
+  assert.equal((await patch(b1, { sharing: { downloadable: true } })).noop, true);
+  assert.equal((await patch(b1, { sharing: { privacy: 'PRIVATE' } })).beat.sharing.downloadable, true);
   assert.equal('profile' in pub1, false);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1', [lib.userId])).rows[0].n, 1);
 
@@ -58,7 +61,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   // con patch y sharing: una sola versión más; replay idempotente
   const body = { patch: { rating: 3 }, sharing: { privacy: 'PRIVATE' }, idempotencyKey: 'k-both' };
   const both = await patch(b0, body);
-  assert.deepEqual([both.beat.version, both.beat.rating, both.beat.sharing], ['3', 3, { privacy: 'PRIVATE', publishedAt: null }]);
+  assert.deepEqual([both.beat.version, both.beat.rating, both.beat.sharing], ['3', 3, { privacy: 'PRIVATE', downloadable: false, publishedAt: null }]);
   assert.equal(JSON.parse((await lastEvent(pool, lib)).payload_json).sharing, true);
   const again = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '2', ...body });
   assert.deepEqual([again.replay, again.beat.version], [true, '3']);
@@ -68,7 +71,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   const re = await patch(b0, { sharing: { privacy: 'PUBLIC' } });
   assert.ok(Date.parse(re.beat.sharing.publishedAt) >= Date.parse(pub.beat.sharing.publishedAt));
   // entradas inválidas antes de abrir la transacción
-  for (const bad of [{ privacy: 'FRIENDS' }, { privacy: 'PUBLIC', downloadable: true }, 'PUBLIC', []]) {
+  for (const bad of [{ privacy: 'FRIENDS' }, { privacy: 'PUBLIC', downloadable: 1 }, { downloadable: null }, {}, { extra: true }, 'PUBLIC', []]) {
     await rejects(cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '1', sharing: bad }), 'INPUT_INVALID', 400);
   }
   await rejects(cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '1' }), 'INPUT_INVALID', 400); // ni patch ni sharing
@@ -83,6 +86,12 @@ test('S3 la carpeta manda: cambiar la privacidad de un beat en carpeta → 409 F
   assert.equal((await sharingOf(pool, lib, b0)).privacy, 'PUBLIC', 'nothing written');
   const same = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: await beatVersion(pool, lib, b0), sharing: { privacy: 'PUBLIC' } });
   assert.equal(same.noop, true, 'asking for the folder visibility is a no-op');
+
+  for (const downloadable of [true, false]) {
+    const changed = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: await beatVersion(pool, lib, b0), sharing: { downloadable } });
+    assert.equal(changed.beat.sharing.privacy, 'PUBLIC');
+    assert.equal((await pool.query('SELECT downloadable FROM catalog_beat_sharing WHERE owner_user_id=$1 AND beat_id=$2', [lib.userId, b0])).rows[0].downloadable, downloadable);
+  }
 
   // papelera (uno y en lote): sale de la carpeta y pasa a PRIVATE; restaurar no lo vuelve a publicar
   await cmd.trashBeats({ ...hdr(lib), items: [{ beatId: b0, expectedVersion: await beatVersion(pool, lib, b0) }] });
