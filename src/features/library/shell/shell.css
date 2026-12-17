@@ -74,3 +74,7 @@
 /* The library cannot be verified without a connection: a quiet floating note under the header. */
 .bgs-offline { position: fixed; z-index: 20200; left: 50%; top: 76px; transform: translateX(-50%); max-width: min(620px, calc(100vw - 36px)); min-height: var(--bg-h-44); padding: 10px 18px; border-radius: var(--bg-r-24); display: flex; align-items: center; text-align: center; font-size: 13px; font-weight: 600; color: var(--bg-yellow); background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); }
 .bgs-offline a { color: inherit; }
+
+/* The account button carries the blue dot while the Inbox has unread notices (Studio: .vx-me > i). */
+.bgs-account { position: relative; display: inline-flex; }
+.bgs-account-dot { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--bg-blue); border: 2px solid var(--bg-page); box-shadow: 0 0 14px 2px rgba(109, 180, 255, .8); pointer-events: none; }
