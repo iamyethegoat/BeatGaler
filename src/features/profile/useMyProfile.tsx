@@ -3,7 +3,6 @@
 // it and nothing is asked.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
 import { successNotice, type Notice } from "../../lib/notice";
 import { EditProfileObject } from "./EditProfileObject";
 import type { MyProfileApi, MyProfileRead } from "./myProfileApi";
@@ -30,30 +29,21 @@ export function useMyProfile({ api, photos, notify, readXConnected, onConnectX }
 
   const close = useCallback(() => setEditing(null), []);
   const edit = () => { void readXConnected().catch(() => false).then((xConnected) => setEditing({ xConnected })); };
-  /** The @ under which something is about to be public: the profile's own, made now (with the suggested @) if there was none. */
-  const ensureHandle = async (): Promise<string> => {
-    const now = read?.profile ? read : await refresh();
-    if (!api || !now) throw new Error("profile unavailable");
-    if (now.profile) return now.profile.handle;
-    const { profile } = await api.putMine({ handle: now.suggestion }, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: null });
-    setRead({ profile, suggestion: now.suggestion });
-    return profile.handle;
-  };
-
   const layer = api && read && editing && (
     <ObjectLayer kind="share" onClose={close}>
       <EditProfileObject api={api} read={read} xConnected={editing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
         photos={photos} onPhotoSaved={() => { void refresh(); }}
         onConnectX={() => { close(); onConnectX(); }}
-        onSaved={(profile) => { setRead({ profile, suggestion: read.suggestion }); close(); notify(successNotice("Saved")); }} />
+        onSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); close(); notify(successNotice("Saved")); }} />
     </ObjectLayer>
   );
   return {
     /** The @ as it is today (the suggested one while there is no profile); null while unknown or without the capability. */
-    handle: read ? read.profile?.handle ?? read.suggestion : null,
+    handle: api && read ? read.profile?.handle ?? read.suggestion : null,
     /** Present with the capability and once the profile is read. */
     edit: api && read ? edit : undefined,
-    ensureHandle: api ? ensureHandle : undefined,
+    current: api ? read?.profile ?? null : null,
+    refresh,
     layer,
   };
 }

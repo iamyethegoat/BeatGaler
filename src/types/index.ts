@@ -40,6 +40,7 @@ export interface Beat {
   assets?: BeatAssets;
   /** Local-only durable pin. Stored outside the temporary playback cache. */
   offline_available?: boolean;
+  visibility?: "PUBLIC" | "PRIVATE";
   /** A saved copy of someone else's beat: its files stay as the author made them and it cannot be shared. */
   downloadable?: boolean;
   copy?: BeatCopy | null;

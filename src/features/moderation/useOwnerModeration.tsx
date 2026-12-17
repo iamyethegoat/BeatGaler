@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { Row } from "../../design-system/components";
+import { Button, Row } from "../../design-system/components";
 import { socialView, useSocialView } from "../social/socialView";
 import type { Beat } from "../../types";
 import { AppealObject, ModerationNotice } from "./ModerationNotice";
@@ -13,7 +13,15 @@ const subjectFor = (hold: ModerationHold): ReportSubject => ({
   title: hold.targetKind === "BEAT" ? "A beat" : hold.targetKind === "FOLDER" ? "A folder" : "Your profile",
 });
 
-export function useOwnerModeration({ api, beat, getBeat }: {
+function readSeen(key: string | null): Set<string> {
+  try {
+    const saved: unknown = key ? JSON.parse(sessionStorage.getItem(key) ?? "[]") : [];
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+  } catch { return new Set(); }
+}
+
+export function useOwnerModeration({ accountId, api, beat, getBeat }: {
+  accountId?: string;
   api?: ReportApi;
   beat?: Beat;
   getBeat: (id: string) => Promise<ReportSubject>;
@@ -24,11 +32,14 @@ export function useOwnerModeration({ api, beat, getBeat }: {
   const [failed, setFailed] = useState(false);
   const [subjects, setSubjects] = useState<Record<string, ReportSubject>>({});
   const [sent, setSent] = useState<Record<string, AppealResult>>({});
-  const open = inbox || Boolean(beat);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const seenKey = accountId ? `bg:moderation-seen:${accountId}` : null;
+  const [seen, setSeen] = useState(() => readSeen(seenKey));
   const beatId = beat?.id;
 
   useEffect(() => {
-    if (!api || !open) return;
+    if (!api) return;
     const abort = new AbortController();
     setFailed(false);
     void api.mine(abort.signal).then(({ holds }) => {
@@ -37,7 +48,24 @@ export function useOwnerModeration({ api, beat, getBeat }: {
       if (!abort.signal.aborted) setFailed(true);
     });
     return () => abort.abort();
-  }, [api, open, inbox, beatId]);
+  }, [api, inbox, beatId, attempt]);
+
+  useEffect(() => {
+    if (!api) return;
+    const timer = window.setInterval(() => { if (!document.hidden) retry(); }, 60_000);
+    window.addEventListener("focus", retry);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", retry); };
+  }, [api, retry]);
+
+  const unread = api && holds ? holds.filter(({ holdId }) => !seen.has(holdId)).length : 0;
+  useEffect(() => {
+    if (!inbox || failed || !holds || !unread) return;
+    const next = new Set(holds.map(({ holdId }) => holdId));
+    setSeen(next);
+    if (seenKey) {
+      try { sessionStorage.setItem(seenKey, JSON.stringify([...next])); } catch { /* The tab still remembers. */ }
+    }
+  }, [inbox, failed, holds, unread, seenKey]);
 
   useEffect(() => {
     if (!inbox || !holds?.length) return;
@@ -55,7 +83,10 @@ export function useOwnerModeration({ api, beat, getBeat }: {
   }, [inbox, holds, getBeat]);
 
   // An appeal opened from the Inbox takes its place and gives it back when it closes.
-  const closeAppeal = useCallback(() => setAppealing((current) => { if (current?.fromInbox) socialView.openInbox(); return null; }), []);
+  const closeAppeal = useCallback(() => {
+    setAppealing(null);
+    if (appealing?.fromInbox) socialView.openInbox();
+  }, [appealing?.fromInbox]);
   const notice = useCallback((hold: ModerationHold, subject: ReportSubject, inInbox = false) => {
     const updated = hold.reportId && sent[hold.reportId] && !hold.appeal ? { ...hold, appeal: sent[hold.reportId] } : hold;
     return <ModerationNotice key={hold.holdId} hold={updated} inbox={inInbox ? subject : undefined}
@@ -63,11 +94,12 @@ export function useOwnerModeration({ api, beat, getBeat }: {
   }, [sent]);
   // The active holds as rows of the Inbox; undefined where Galer Cloud has no reports. Memoized: the Gallery header takes them in its scope.
   const inboxNotices = useMemo<ReactNode[] | undefined>(() => !api ? undefined
-    : failed ? [<Row key="moderation-failed" hover={false} title="Notices unavailable" note="Could not reach Galer Cloud" />]
-    : (holds ?? []).map((hold) => notice(hold, subjects[hold.targetId] ?? subjectFor(hold), true)), [api, failed, holds, subjects, notice]);
+    : failed ? [<Row key="moderation-failed" hover={false} title="Notices unavailable" note="Could not reach Galer Cloud" end={<Button size={36} onClick={retry}>Try again</Button>} />]
+    : (holds ?? []).map((hold) => notice(hold, subjects[hold.targetId] ?? subjectFor(hold), true)), [api, failed, holds, subjects, notice, retry]);
 
   return {
     inboxNotices,
+    unread: inbox ? 0 : unread,
     layerOpen: Boolean(appealing),
     beatNotice: api && beat ? holds?.filter((hold) => hold.targetKind === "BEAT" && hold.targetId === beat.id)
       .map((hold) => notice(hold, { title: beat.name, image: beat.image_preview_base64 || beat.image_base64 })) : null,

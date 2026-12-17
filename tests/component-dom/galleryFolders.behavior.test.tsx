@@ -50,13 +50,40 @@ function type(input: HTMLInputElement, value: string) {
   act(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 
-async function mountGallery({ folders = true, profile = true as boolean, server = {} as Parameters<typeof ola4Server>[1] } = {}) {
+async function mountGallery({ folders = true, profile = true as boolean, visibility = true, server = {} as Parameters<typeof ola4Server>[1] } = {}) {
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
-  const ola4 = ola4Server(catalog.fetchImpl, { folders: twoFolders(), profile: profileOf(), ...server });
+  const changes: Array<{ path: string; body: Record<string, unknown>; ifMatch: string | null }> = [];
+  const published = new Set(["g3"]);
+  const fetchVisibility: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const match = path.match(/\/beats\/(g\d+)$/);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (match && init?.method === "PATCH" && body?.sharing) {
+      const id = match[1];
+      changes.push({ path, body, ifMatch: new Headers(init?.headers).get("If-Match") });
+      if (twoFolders().some((folder) => folder.beatIds.includes(id))) return json(409, { code: "FOLDER_CONTROLS_VISIBILITY" });
+      if (body.sharing.privacy === "PUBLIC") published.add(id); else published.delete(id);
+      return json(200, { beat: null, revision: "11", noop: false, operationId: "op-visibility", replay: false });
+    }
+    if (path.endsWith("/operations") && body?.kind === "BULK_PATCH" && body.sharing) {
+      changes.push({ path, body, ifMatch: null });
+      return json(202, { operationId: "op-visibility", kind: "BULK_PATCH", status: "QUEUED", progress: { total: 2, confirmed: 0, notExecuted: 0 } });
+    }
+    if (path.endsWith("/operations/op-visibility")) {
+      return json(200, { operationId: "op-visibility", kind: "BULK_PATCH", status: "PARTIAL", progress: { total: 2, confirmed: 1, notExecuted: 1 } });
+    }
+    return catalog.fetchImpl(input, init);
+  };
+  const ola4 = ola4Server(fetchVisibility, { folders: twoFolders(), profile: profileOf(), ...server });
   const { api, lists } = ola4.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
+  const list = api.listBeats;
+  api.listBeats = async (...args) => {
+    const page = await list(...args);
+    return { ...page, items: page.items.map((item) => ({ ...item, visibility: published.has(item.id) ? "PUBLIC" : "PRIVATE", shared: item.id === "g5" })) };
+  };
   const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
-    context: { authority_era: "e1", authority_epoch: "1", capabilities: { ...(folders ? { folders: true } : {}), ...(profile ? { profile: true } : {}) } } });
+    context: { authority_era: "e1", authority_epoch: "1", capabilities: { ...(folders ? { folders: true } : {}), ...(profile ? { profile: true } : {}), ...(visibility ? { visibility: true } : {}) } } });
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
   const select = async (id: string) => {
@@ -68,7 +95,7 @@ async function mountGallery({ folders = true, profile = true as boolean, server 
   const piles = () => [...el.querySelectorAll<HTMLElement>("[data-folder-card]")];
   const openCardMenu = (id: string) => press(el.querySelector(`[data-beat-card-id="${id}"] .bg-card-more`));
   const openFolder = async (name: string) => { press(el.querySelector(`button[aria-label="Open ${name}"]`)); await flush(8); };
-  return { el, services, ola4, lists, catalog, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
+  return { el, services, ola4, lists, catalog, changes, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
 describe("the query of a Gallery with folders", () => {
@@ -112,18 +139,16 @@ describe("the query of a Gallery with folders", () => {
 });
 
 describe("folders follow the server's capability", () => {
-  it("off: Add to folder stays Coming soon, no pile is drawn, nothing is asked and the Gallery lists every beat", async () => {
+  it("off: neither Add to folder nor piles are drawn, nothing is asked and the Gallery lists every beat", async () => {
     const g = await mountGallery({ folders: false, profile: false });
     expect(g.piles()).toEqual([]);
     expect(g.cards().length).toBe(6);
     expect(g.lists.every((req) => !req.folder && !req.loose)).toBe(true);
     await g.select("g0");
     const dock = g.el.querySelector('[role="toolbar"][aria-label="Selection"]')!;
-    expect(byText("Add to folder", dock)!.disabled).toBe(true);
-    expect(byText("Add to folder", dock)!.closest(".bgs-soon")).not.toBeNull();
+    expect(byText("Add to folder", dock)).toBeUndefined();
     g.openCardMenu("g1");
-    expect(menuItem("Add to folder")!.disabled).toBe(true);
-    expect(menuItem("Add to folder")!.textContent).toContain("Coming soon");
+    expect(menuItem("Add to folder")).toBeUndefined();
     expect(g.ola4.calls).toEqual([]);
     await g.teardown();
   });
@@ -354,7 +379,7 @@ describe("making a folder public", () => {
     await g.teardown();
   });
 
-  it("the first public thing makes the profile first, under the @ the confirmation showed", async () => {
+  it("the first public folder creates its profile in the same server command", async () => {
     const g = await mountGallery({ server: { profile: null, suggestion: "mika0042" } });
     await g.openFolder("Late nights");
     press(byText("Public", g.el.querySelector('[role="group"][aria-label="Folder visibility"]')!));
@@ -363,9 +388,10 @@ describe("making a folder public", () => {
     press(byText("Save", confirm));
     await flush(10);
     const writes = g.ola4.calls.filter((call) => call.method !== "GET");
-    expect(writes.map((call) => `${call.method} ${call.path}`)).toEqual(["PUT /catalog/v1/me/profile", `PATCH /catalog/v1/folders/${F1}`]);
-    expect(writes[0].headers["If-None-Match"]).toBe("*");
-    expect(writes[0].body).toEqual({ handle: "mika0042" });
+    expect(writes.map((call) => `${call.method} ${call.path}`)).toEqual([`PATCH /catalog/v1/folders/${F1}`]);
+    expect(writes[0].headers["If-Match"]).toBe('W/"f-1"');
+    expect(g.ola4.state.profile?.handle).toBe("mika0042");
+    expect(g.el.querySelector('.bgf-head button[aria-label="Copy link"]')).not.toBeNull();
     await g.teardown();
   });
 
@@ -375,6 +401,87 @@ describe("making a folder public", () => {
     expect(g.el.querySelector(".bgf-head")).not.toBeNull();
     expect(g.el.querySelector('[role="group"][aria-label="Folder visibility"]')).toBeNull();
     expect(g.ola4.calls.some((call) => call.path.startsWith("/catalog/v1/me/profile"))).toBe(false);
+    await g.teardown();
+  });
+});
+
+describe("beat visibility", () => {
+  const dot = (id: string, tone: string) => document.querySelector(`[data-beat-card-id="${id}"] [data-tone="${tone}"].bg-dot`);
+
+  it("offers only the current menu direction, confirms public, and refreshes the approved dot", async () => {
+    const g = await mountGallery();
+    expect(dot("g5", "shared")).not.toBeNull();
+    expect(dot("g0", "public")).toBeNull();
+    g.openCardMenu("g0");
+    press(menuItem("Make public"));
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("beatgaler.com/purp4821");
+    expect(g.changes).toEqual([]);
+    press(byText("Cancel"));
+    expect(g.changes).toEqual([]);
+    g.openCardMenu("g0");
+    press(menuItem("Make public"));
+    press(byText("Save"));
+    await flush(12);
+    expect(g.changes[0]).toMatchObject({ body: { expectedVersion: "1", sharing: { privacy: "PUBLIC" } }, ifMatch: 'W/"2-1"' });
+    expect(dot("g0", "public")).not.toBeNull();
+    g.openCardMenu("g0");
+    expect(menuItem("Make public")).toBeUndefined();
+    press(menuItem("Make private"));
+    await flush(12);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(g.changes[1].body.sharing).toEqual({ privacy: "PRIVATE" });
+    expect(dot("g0", "public")).toBeNull();
+    await g.teardown();
+  });
+
+  it("the beat object stages changes and translates a folder refusal on Save", async () => {
+    const g = await mountGallery();
+    await g.openFolder("Late nights");
+    g.openCardMenu("g1");
+    press(menuItem("View detail"));
+    const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
+    expect(byText("Save")).toBeUndefined();
+    press(byText("Public", group));
+    expect(g.changes).toEqual([]);
+    press(byText("Private", group));
+    expect(byText("Save")).toBeUndefined();
+    press(byText("Public", group));
+    press(byText("Save"));
+    await flush();
+    expect(g.changes).toHaveLength(1);
+    expect(notice()).toContain("This beat takes its visibility from its folder.");
+    expect(dot("g1", "public")).toBeNull();
+    await g.teardown();
+  });
+
+  it("bulk Save submits visibility through the selection operation and explains skipped beats", async () => {
+    const g = await mountGallery();
+    await g.select("g0");
+    await g.select("g4");
+    const dock = document.querySelector('[role="toolbar"][aria-label="Selection"]')!;
+    press(byText("Edit metadata", dock));
+    const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
+    expect(byText("Save")?.disabled).toBe(true);
+    press(byText("Public", group));
+    expect(g.changes).toEqual([]);
+    press(byText("Save"));
+    await flush(12);
+    expect(g.changes[0].body).toMatchObject({ kind: "BULK_PATCH", sharing: { privacy: "PUBLIC" } });
+    expect(g.changes[0].body.patch).toBeUndefined();
+    expect(notice()).toContain("1/2 confirmed");
+    expect(notice()).toContain("Visibility is set by the folder");
+    await g.teardown();
+  });
+
+  it("visibility capability off hides beat actions, filename dots and folder visibility", async () => {
+    const g = await mountGallery({ visibility: false });
+    expect(dot("g5", "shared")).toBeNull();
+    expect(g.piles()[1].textContent).toContain("1 beat");
+    expect(g.piles()[1].textContent).not.toContain("Public");
+    g.openCardMenu("g0");
+    expect(menuItem("Make public")).toBeUndefined();
+    press(menuItem("View detail"));
+    expect(document.querySelector('[role="group"][aria-label="Visibility"]')).toBeNull();
     await g.teardown();
   });
 });

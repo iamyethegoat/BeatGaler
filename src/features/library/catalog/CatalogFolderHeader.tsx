@@ -19,7 +19,8 @@ function FolderName({ name, onRename }: { name: string; onRename: (name: string)
     onKeyDown={(event) => { if (event.key === "Enter") save(); else if (event.key === "Escape") { event.stopPropagation(); setDraft(null); } }} /></h1>;
 }
 
-export function CatalogFolderHeader({ folder, pending, onRename, onVisibility, onCopyLink, onDelete }: {
+export function CatalogFolderHeader({ folder, showVisibility, pending, onRename, onVisibility, onCopyLink, onDelete }: {
+  showVisibility: boolean;
   folder: CatalogFolder; /** The visibility being confirmed: the pill already shows it. */ pending?: FolderVisibility | null; onRename: (name: string) => void;
   /** Absent where the owner has no profile to show a public folder on: the pill is not drawn. */ onVisibility?: (visibility: FolderVisibility) => void;
   /** Absent while the folder is private. */ onCopyLink?: () => void; onDelete: () => void;
@@ -30,7 +31,7 @@ export function CatalogFolderHeader({ folder, pending, onRename, onVisibility, o
       <div className="bgf-head" data-folder={folder.folderId}>
         <div>
           <FolderName key={folder.name} name={folder.name} onRename={onRename} />
-          <p>{isPublic && <Dot tone="public" />}{folderNote(folder)}</p>
+          <p>{showVisibility && isPublic && <Dot tone="public" />}{showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)}</p>
         </div>
         {onVisibility && <Segmented float label="Folder visibility" options={[{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", label: "Public" }]}
           value={pending ?? folder.visibility} onChange={(value) => { if (value !== folder.visibility) onVisibility(value); }} />}

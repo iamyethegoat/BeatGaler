@@ -15,8 +15,9 @@ import "./folders.css";
 const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const NAME_MAX = 60;
 
-export function FolderPickerObject({ beats, count, folders, insideId, busy, coverOf, onAdd, onCreate, onClose }: {
+export function FolderPickerObject({ showVisibility, beats, count, folders, insideId, busy, coverOf, onAdd, onCreate, onClose }: {
   /** The beats this page holds of the ones being added; `count` is how many are being added. */ beats: readonly Beat[]; count: number;
+  showVisibility: boolean;
   folders: readonly CatalogFolder[]; /** The folder the beat is in already, when it is one beat and it is known. */ insideId: string | null; busy: boolean;
   coverOf: (folder: CatalogFolder) => string | null; onAdd: (folder: CatalogFolder) => void; onCreate: (name: string) => void; onClose: () => void;
 }) {
@@ -44,7 +45,7 @@ export function FolderPickerObject({ beats, count, folders, insideId, busy, cove
           {folders.map((folder) => {
             const inside = folder.folderId === insideId;
             return <Row key={folder.folderId} large image={coverOf(folder) ?? NO_COVER} title={folder.name}
-              note={<span className="bgf-inline">{folder.visibility === "PUBLIC" && <Dot tone="public" />}{folderNote(folder)}{inside && one ? ` · ${one.name} is here` : ""}</span>}
+              note={<span className="bgf-inline">{showVisibility && folder.visibility === "PUBLIC" && <Dot tone="public" />}{showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)}{inside && one ? ` · ${one.name} is here` : ""}</span>}
               end={inside ? <Icon name="check" /> : undefined} onClick={inside || busy ? undefined : () => onAdd(folder)} />;
           })}
         </List>

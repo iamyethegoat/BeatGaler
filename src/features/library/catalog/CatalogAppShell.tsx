@@ -4,7 +4,7 @@
 // añadir beats se hace desde el «+» de la playbar (que flota solo cuando no suena nada) o arrastrando archivos.
 // Hojas: las del diseño aprobado llegan con GalleryChrome; aquí la geometría de filas virtuales (selectores bajo data-catalog-mode="postgres").
 import "./catalog-gallery.css";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import GalleryChrome, { type GalleryChromeScope } from "../../design/GALLERY/GalleryChrome";
 import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";
 import { BeatTagPeekLayer, useBeatTagPeek } from "../../design/shared/BeatTagPeek";
@@ -36,8 +36,11 @@ import { canUpgrade } from "../../billing/billingPresentation";
 import { publisherEnabled } from "../../publishing/publisherSwitch";
 import { useGallerySharing } from "../../sharing/useGallerySharing";
 import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
+import { InboxLayer } from "../../social/inbox/InboxObject";
 import { AccountMenu } from "../shell/HeaderMenus";
+import { useCatalogBeatVisibility } from "./catalogBeatVisibility";
 import { useGalleryFolders } from "./useGalleryFolders";
+import { publicProfilePath } from "../../profile/publicProfileApi";
 import { useMyProfile } from "../../profile/useMyProfile";
 import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
@@ -100,7 +103,19 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   // Ola 4: las carpetas (pilas delante de la rejilla, carpeta abierta, «Add to folder») y el perfil del dueño, solo si el servidor los anuncia.
   const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0;
   const profile = useMyProfile({ api: services.profile ?? null, photos: services.profileImages, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
+  const openProfile = useMemo(() => {
+    const owner = profile.current;
+    return owner && !owner.held && (owner.publicBeats > 0 || owner.publicFolders > 0)
+      ? () => window.location.assign(publicProfilePath({ handle: owner.handle }))
+      : profile.edit;
+  }, [profile.current, profile.edit]);
+  const onVisibilitySaved = useCallback((id: string, privacy: NonNullable<Beat["visibility"]>) => {
+    setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, visibility: privacy } } : open);
+  }, [setDrawer]);
+  const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, mutations: services.mutations, profile,
+    rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation, onSaved: onVisibilitySaved });
   const moderation = useOwnerModeration({
+    accountId,
     api: services.moderation,
     beat: drawer?.mode === "detail" ? drawer.beat : undefined,
     getBeat: useMemo(() => async (id: string) => {
@@ -108,7 +123,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
     }, [services]),
   });
-  const folders = useGalleryFolders({ api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering, profile, revision: snapshot.revision,
+  const folders = useGalleryFolders({ api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering, profile, visibility: services.visibility, revision: snapshot.revision,
     selection: { count: selectedCount, beats: scope.selection.selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null) });
@@ -119,7 +134,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
-    account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+    account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
@@ -131,15 +146,16 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
-    openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, onBack: folders.inFolder ? leaveFolder : undefined,
-  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, folders.inFolder, leaveFolder]);
+    openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, onBack: folders.inFolder ? leaveFolder : undefined,
+  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder]);
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
     return (
       <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
-        onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} shared={sharing.sharedBeatIds.has(beat.id)} beat={beat} playbackInteractive={Boolean(item.playback)}
+        onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} onVisibility={visibility.fromMenu} showPublic={services.visibility === true && !beat.copy && item.visibility === "PUBLIC"}
+        shared={services.visibility === true && !beat.copy && (item.shared || sharing.sharedBeatIds.has(beat.id))} beat={beat} playbackInteractive={Boolean(item.playback)}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
     );
   };
@@ -149,6 +165,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}
+      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} pauseGallery={chromeScope.pauseGallery} notices={moderation.inboxNotices} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
@@ -204,6 +221,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
+          onSaveVisibility={scope.connectionState === "online" ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
           onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} link={sharing.linkFor(drawer.beat.id)} />

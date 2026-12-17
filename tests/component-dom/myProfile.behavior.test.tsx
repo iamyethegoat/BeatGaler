@@ -95,7 +95,20 @@ describe("Edit profile", () => {
     expect(put.headers["If-None-Match"]).toBeUndefined();
     expect(put.headers).toMatchObject({ "X-Catalog-Era": "e1", "X-Catalog-Epoch": "1", "X-BeatGaler-CSRF": "c" });
     expect(put.headers["Idempotency-Key"]).toBeTruthy();
-    expect(o.ports.onSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "purp7788", version: "4" }));
+    expect(o.ports.onSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "purp7788", version: "4" }), undefined);
+  });
+
+  it("uses the exact ETag supplied by the profile read", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ profile: profileOf(), suggestion: "purp4821" }), { headers: { ETag: 'W/"p-17"' } }))
+      .mockResolvedValueOnce(json(200, { profile: profileOf({ version: "18" }) }));
+    const api = createMyProfileApi({ fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
+    const read = await api.getMine();
+    const el = mount(<EditProfileObject api={api} read={read} xConnected={false} onSaved={vi.fn()} onStale={vi.fn()} onClose={vi.fn()} />);
+    type(el.querySelector<HTMLInputElement>('input[aria-label="Line"]')!, "Tokyo");
+    press(byText("Save", el)!);
+    await flush(6);
+    expect(new Headers(fetchImpl.mock.calls[1][1]?.headers).get("If-Match")).toBe('W/"p-17"');
   });
 
   it("a taken @ is said and cannot be saved", async () => {
@@ -127,13 +140,15 @@ describe("Edit profile", () => {
     expect(put.headers["If-None-Match"]).toBe("*");
     expect(put.headers["If-Match"]).toBeUndefined();
     expect(put.body).toEqual({ handle: "mika0042" });
-    expect(o.ports.onSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "mika0042" }));
+    expect(o.ports.onSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "mika0042" }), undefined);
   });
 
   it.each([
     ["429 HANDLE_CHANGE_COOLDOWN with retryAt", json(429, { code: "HANDLE_CHANGE_COOLDOWN", detail: { retryAt: "2027-01-13T12:00:00.000Z" } }), "You can change your @ again on Jan 13."],
     ["409 PROFILE_HELD", json(409, { code: "PROFILE_HELD", detail: {} }), "Your profile is hidden after a report, so its link can't change now."],
     ["400 INPUT_INVALID LINE", json(400, { code: "INPUT_INVALID", detail: { reason: "LINE", max: 80 } }), "That line can't be used."],
+    ["412", json(412, { code: "PRECONDITION_FAILED" }), "Your profile changed. Try again."],
+    ["428", json(428, { code: "PRECONDITION_REQUIRED" }), "Your profile changed. Try again."],
     ["503", json(503, {}), "Couldn't save. Try again."],
   ])("a refusal on save is said and the object stays open: %s", async (_name, refusal, text) => {
     const o = mountObject({ server: { putRefusal: refusal } });

@@ -19,7 +19,7 @@ type Check = { handle: string; result: "free" | "taken" | "shape" };
 
 export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onConnectX, onClose, photos, onPhotoSaved }: {
   api: MyProfileApi; read: MyProfileRead; /** The account signs in with X: its @ may be its X username. */ xConnected: boolean;
-  onSaved: (profile: MyProfile) => void; /** The profile changed somewhere else: it has to be read again. */ onStale: () => void;
+  onSaved: (profile: MyProfile, etag?: string) => void; /** The profile changed somewhere else: it has to be read again. */ onStale: () => void;
   photos?: ProfileImageUpload | null; onPhotoSaved?: () => void;
   /** Absent, the invitation to connect X is not shown. */ onConnectX?: () => void; onClose: () => void;
 }) {
@@ -110,11 +110,12 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
 
   const save = async () => {
     const patch = { ...(changed || !profile ? { handle: clean } : {}), ...(lineChanged ? { line: nextLine } : {}) };
-    const body = JSON.stringify([patch, profile?.version ?? null]);
+    const body = JSON.stringify([patch, read.etag ?? profile?.version ?? null]);
     if (attempt.current?.body !== body) attempt.current = { body, key: defaultIdempotencyKey() };
     setBusy(true); setProblem(null);
     try {
-      onSaved((await api.putMine(patch, { idempotencyKey: attempt.current.key, expectedVersion: profile?.version ?? null })).profile);
+      const saved = await api.putMine(patch, { idempotencyKey: attempt.current.key, expectedVersion: profile?.version ?? null, etag: read.etag });
+      onSaved(saved.profile, "etag" in saved ? saved.etag : undefined);
     } catch (error) {
       const refusal = profileRefusalOf(error);
       if (refusal.kind === "taken") setCheck({ handle: clean, result: "taken" });

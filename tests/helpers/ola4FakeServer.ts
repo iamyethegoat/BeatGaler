@@ -75,6 +75,7 @@ export function ola4Server(inner: typeof fetch = async () => json(404, {}), { fo
       if (!versioned()) return refuse(409, "VERSION_CONFLICT");
       if (typeof body!.name === "string" && state.folders.some((f) => f !== target && f.name.toLowerCase() === String(body!.name).toLowerCase())) return refuse(409, "FOLDER_NAME_TAKEN");
       Object.assign(target, body, { version: target.version + 1 });
+      if (body!.visibility === "PUBLIC") state.profile ??= profileOf({ handle: suggestion, publicFolders: 1 });
       return json(200, { folder: dto(target) });
     }
     if (method === "POST" && action === "delete") {

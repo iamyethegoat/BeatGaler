@@ -12,7 +12,7 @@ import type { BeatAssets, GalerCloudObjectRef } from "../../../domain/beat";
 import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
-import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogCopyTarget, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
+import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogCopyTarget, type CatalogBeatSharing, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
 import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
 import { fileKeyToText } from "./catalogFileCipher";
 
@@ -21,7 +21,7 @@ export interface MutationProgress { stage: MutationStage; uploadedBytes: number;
 export interface TransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null }
 export interface PreparedTransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null; projectFlags?: { openable: boolean; hasFlp: boolean; hasAls: boolean; hasSamples: boolean } | null }
 export type PatchOutcome =
-  | { status: "ok"; beat: CatalogBeatDto | null; revision: string; noop: boolean; operationId: string; replay: boolean }
+  | { status: "ok"; beat: CatalogBeatDto | null; profile?: { handle: string; created: true }; revision: string; noop: boolean; operationId: string; replay: boolean }
   | { status: "conflict"; currentVersion: string | null; expectedVersion: string; error: CatalogApiError }
   | { status: "error"; error: CatalogApiError | Error };
 export interface BatchReport {
@@ -89,6 +89,7 @@ export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDet
     image_base64: artworkDataUrl, image_preview_base64: artworkDataUrl, artwork_pending: Boolean(d.artwork) && !artworkDataUrl && !artworkFailed, image_crop: null, has_wav: d.hasWav, has_stems: d.hasStems, has_samples: false, samples_path: null, has_flp: d.hasProject, has_als: false,
     stems_path: null, flp_path: null, als_path: null, other_files: [], color: d.color ?? "#666666", color2: d.color2 ?? "#999999", has_loop: false, loop_path: null,
     cloud_status: "SYNCED", telegram_file_id: assets.master?.object_id ?? null, telegram_message_id: null, offline_available: false, assets,
+    ...(d.visibility && { visibility: d.visibility }),
     ...(d.downloadable && { downloadable: true }),
     ...(d.copy ? { copy: "source" in d.copy ? { source: d.copy.source } : {} } : {}),
   };
@@ -143,11 +144,11 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   }
 
   // ---- metadata-only → PATCH; 409 → conflicto tipado (sin PATCH automático) ----
-  async function patchBeat({ beatId, expectedVersion, patch, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch: CatalogMetadataPatch; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
-    if (Object.keys(patch).length === 0) return { status: "ok", beat: null, revision: "", noop: true, operationId: "", replay: false, idempotencyKey };
+  async function patchBeat({ beatId, expectedVersion, patch, sharing, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
+    if (!sharing && Object.keys(patch ?? {}).length === 0) return { status: "ok", beat: null, revision: "", noop: true, operationId: "", replay: false, idempotencyKey };
     try {
-      const r = await commands.patchBeat(beatId, { expectedVersion, patch, idempotencyKey, ifMatch: etag }, options.signal);
-      return { status: "ok", beat: r.beat, revision: r.revision, noop: r.noop, operationId: r.operationId, replay: r.replay, idempotencyKey };
+      const r = await commands.patchBeat(beatId, { expectedVersion, patch, sharing, idempotencyKey, ifMatch: etag }, options.signal);
+      return { status: "ok", beat: r.beat, ...(r.profile && { profile: r.profile }), revision: r.revision, noop: r.noop, operationId: r.operationId, replay: r.replay, idempotencyKey };
     } catch (error) {
       if (error instanceof CatalogApiError && error.code === "VERSION_CONFLICT") return { status: "conflict", currentVersion: typeof error.detail.current_version === "string" ? error.detail.current_version : null, expectedVersion, error, idempotencyKey };
       return { status: "error", error: error instanceof Error ? error : new Error(String(error)), idempotencyKey };

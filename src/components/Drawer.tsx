@@ -22,11 +22,14 @@ import { cleanTags, normalizeTag, validateBpm, validateMusicKey, validateTag } f
 import { useTagColors } from "../lib/tagColors";
 import { getReviewFooterState, reviewHeaderLabel } from "../features/components/componentLogic";
 
+type BeatPrivacy = NonNullable<Beat["visibility"]>;
+const PRIVACY = [{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", label: "Public" }] as const;
+
 type TagsMode = "add" | "replace" | "remove";
 type SaveProgress = (progress: PlatformCloudCommitProgress) => void;
 export type WebDrawerSave = (request:
   | { kind: "edit"; original: Beat; updated: Beat; files: PlatformBeatEditFiles; artworkRemoved: boolean; onProgress: SaveProgress }
-  | { kind: "bulk"; updates: Partial<Beat>; options?: { tagsMode: TagsMode } }
+  | { kind: "bulk"; updates: Partial<Beat>; options?: { tagsMode?: TagsMode; privacy?: BeatPrivacy } }
   | { kind: "review"; updated: Beat; onProgress: SaveProgress }
 ) => Promise<void> | void;
 
@@ -56,6 +59,8 @@ interface Props {
     options: { syncMetadata: boolean; reason: string },
   ) => Promise<void>;
   onWebSave?: WebDrawerSave;
+  onSaveVisibility?: (beat: Beat, privacy: BeatPrivacy) => Promise<boolean>;
+  bulkVisibility?: boolean;
   /** Detail mode: the object's own actions. Each one is switched off while its handler is not given. */
   playing?: boolean;
   onPlay?: (beat: Beat) => void;
@@ -93,7 +98,24 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
+function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullable<Props["onSaveVisibility"]> }) {
+  const current = beat.visibility ?? "PRIVATE";
+  const [pending, setPending] = useState<BeatPrivacy | null>(null);
+  const [saving, setSaving] = useState(false);
+  const changed = pending !== null && pending !== current;
+  const save = async () => {
+    if (!changed || saving) return;
+    setSaving(true);
+    try { if (await onSave(beat, pending)) setPending(null); }
+    finally { setSaving(false); }
+  };
+  return <div className="bgo-visibility" data-privacy={pending}>
+    <Segmented label="Visibility" options={PRIVACY} value={pending ?? current} onChange={(value) => { if (!saving) setPending(value === current ? null : value); }} />
+    {changed && <Button className="bgo-visibility-save" variant="confirm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button>}
+  </div>;
+}
+
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, link }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -105,12 +127,15 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const [error, setError] = useState<string | null>(null);
   const [duplicateNameError, setDuplicateNameError] = useState(false);
   const [bulkTagsMode, setBulkTagsMode] = useState<TagsMode>("add");
+  const [bulkPrivacy, setBulkPrivacy] = useState<BeatPrivacy | "KEEP">("KEEP");
   const [bulkRating, setBulkRating] = useState<number | null>(null); // null: keep each beat's own rating
   const [artworkDrop, setArtworkDrop] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
   const isEdit = mode === "edit";
   const copy = beat.copy ?? null;
   const bulkCount = selectedCount ?? selectedBeats?.length ?? 0;
+  const canBulkPublish = selectedBeats?.length === bulkCount && !selectedBeats.some((item) => item.copy);
+  const bulkPrivacyChange = bulkVisibility && bulkPrivacy !== "KEEP" && (bulkPrivacy !== "PUBLIC" || canBulkPublish) ? bulkPrivacy : undefined;
   const isBulk = bulkCount > 1;
   const imgRef = useRef<HTMLInputElement>(null);
   const displayedBeatIdRef = useRef(beat.id);
@@ -205,9 +230,11 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       const updates: Partial<Beat> = {};
       if (tagsInput.length || clearsTags) updates.tags = tagsInput;
       if (bulkRating !== null) updates.rating = bulkRating;
-      if (updates.tags === undefined && updates.rating === undefined) return;
+      if (updates.tags === undefined && updates.rating === undefined && !bulkPrivacyChange) return;
       if (clearsTags && !(await appConfirm({ title: `Remove all tags from ${bulkCount} beats?`, message: "Replace with no tags written removes every tag of the selected beats.", confirmLabel: "Remove tags", danger: true }))) return;
-      const options = updates.tags ? { tagsMode: bulkTagsMode } : undefined;
+      const options = updates.tags || bulkPrivacyChange
+        ? { ...(updates.tags && { tagsMode: bulkTagsMode }), ...(bulkPrivacyChange && { privacy: bulkPrivacyChange }) }
+        : undefined;
       setData(d => ({ ...d, tags: cleanedTags.tags }));
       setTagText("");
       setSaving(true);
@@ -306,7 +333,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       setSaving(false);
       setSaveProgress(null);
     }
-  }, [beat, data, tagText, pendingWebEdit, isBulk, bulkCount, bulkTagsMode, bulkRating, onBulkSaved, onSaved, onClose, closeAfterSave, reviewInfo, onSaveAll, isReviewNameTaken, mutationAllowed, maxNameChars, onCloudMutationCommit, onWebSave]);
+  }, [beat, data, tagText, pendingWebEdit, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onBulkSaved, onSaved, onClose, closeAfterSave, reviewInfo, onSaveAll, isReviewNameTaken, mutationAllowed, maxNameChars, onCloudMutationCommit, onWebSave]);
 
   useEffect(() => {
     if (!isEdit && !isBulk) return;
@@ -353,7 +380,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const typedTagCounts = tagText.trim() !== "" && validateTag(tagText).valid;
   const tagsCount = data.tags.length + (typedTagCounts ? 1 : 0);
   const footer = getReviewFooterState({
-    mutationAllowed, saving, isBulk, bulkFieldCount: (tagsCount > 0 || bulkTagsMode === "replace" ? 1 : 0) + (bulkRating !== null ? 1 : 0),
+    mutationAllowed, saving, isBulk, bulkFieldCount: (tagsCount > 0 || bulkTagsMode === "replace" ? 1 : 0) + (bulkRating !== null ? 1 : 0) + (bulkPrivacyChange ? 1 : 0),
     bpmValid: bpmValidation.valid, keyValid: keyValidation.valid,
     reviewCurrent: reviewInfo?.current, reviewTotal: reviewInfo?.total, hasOnSaveAll: !!onSaveAll,
     pendingFileCount: Object.keys(pendingWebEdit).length,
@@ -368,8 +395,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
           <div className="bgo-meta">
             <h2 id="bgo-meta-title">{reviewHeaderLabel({ isBulk, selectedBeatsCount: bulkCount, isEdit })}</h2>
             <List>
-              {/* Coming soon: visibility */}
-              <Row hover={false} title="Visibility" end={soon("visibility", <Segmented size={36} label="Visibility" options={["Keep", "Private", "Public"]} value="Keep" onChange={nothing} />)} />
+              {bulkVisibility && <Row hover={false} title="Visibility" end={<Segmented size={36} label="Visibility"
+                options={[{ value: "KEEP", label: "Keep" }, ...(canBulkPublish ? PRIVACY : PRIVACY.slice(0, 1))]}
+                value={bulkPrivacyChange ?? "KEEP"} onChange={setBulkPrivacy} />} />}
               <Row hover={false} title="Rating" end={<>
                 {bulkRating === null ? <span className="bg-row-meta">Keep</span> : <Button variant="ghost" onClick={() => setBulkRating(null)}>Keep</Button>}
                 <StarsInput value={bulkRating ?? 0} onChange={setBulkRating} />
@@ -473,8 +501,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
 
               {!reviewInfo && !copy && (
                 <div className="bgo-line">
-                  {/* Coming soon: visibility, prices */}
-                  {soon("visibility", <Segmented label="Visibility" options={[{ value: "private", label: "Private" }, { value: "public", label: "Public" }]} value="private" onChange={nothing} />)}
+                  {!isEdit && onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
                   {soon("prices", <PriceField value={0} onChange={nothing} />)}
                 </div>
               )}

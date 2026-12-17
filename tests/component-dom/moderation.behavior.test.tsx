@@ -7,6 +7,7 @@ import ReportPage, { readReportTarget } from "../../src/features/moderation/Repo
 import { ReportObject } from "../../src/features/moderation/ReportObject";
 import { createReportApi, type ModerationHold } from "../../src/features/moderation/reportApi";
 import { useOwnerModeration } from "../../src/features/moderation/useOwnerModeration";
+import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
 import { socialView, useSocialView } from "../../src/features/social/socialView";
 import type { Beat } from "../../src/types";
@@ -105,6 +106,38 @@ describe("report page (/report)", () => {
 });
 
 describe("owner moderation", () => {
+  it("counts a hold in Account until opening the Inbox and retries a failed notices read", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(reply(200, { holds: [hold] }))
+      .mockResolvedValueOnce(reply(503, {}))
+      .mockResolvedValueOnce(reply(200, { holds: [hold] }))
+      .mockResolvedValueOnce(reply(200, { holds: [hold, { ...hold, holdId: "mh-2", targetKind: "PROFILE" }] }));
+    const api = apiWith(fetch);
+    const getBeat = vi.fn(async () => subject);
+    function Page() {
+      const moderation = useOwnerModeration({ api, getBeat });
+      const { inbox } = useSocialView();
+      return <>
+        <AccountMenu canUpgrade={false} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onAction={vi.fn()} />
+        {inbox && <InboxObject social={false} notices={moderation.inboxNotices} onClose={socialView.closeInbox} />}
+      </>;
+    }
+    await act(async () => root.render(<Page />));
+    const dot = () => host.querySelector('[aria-label="Unread notices"]');
+    expect(dot()).not.toBeNull();
+    await click(host.querySelector('[aria-label="Account"]')!);
+    const inboxItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.startsWith("Inbox"))!;
+    expect(inboxItem.textContent).toContain("1");
+    await click(inboxItem);
+    expect(host.textContent).toContain("Notices unavailable");
+    await click(button("Try again"));
+    expect(host.textContent).toContain("Haze is hidden from others");
+    expect(host.textContent).not.toContain("Notices unavailable");
+    expect(dot()).toBeNull();
+    await act(async () => socialView.closeInbox());
+    expect(dot()).not.toBeNull();
+  });
+
   it("shows the owner's dated notice, opens an appeal from Inbox and records the response", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) =>
       init?.method === "GET" ? reply(200, { holds: [hold] }) : reply(201, appeal));
