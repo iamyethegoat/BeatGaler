@@ -203,16 +203,25 @@ test('failures that are not about access pass through; the key is in no error an
   for (const secret of [RAW_B64, RAW.toString('hex'), WRAPPED.wrappedKey, TOKEN]) assert.equal(text.includes(secret), false, 'no key, wrapped key or token in errors or logs');
 });
 
-test('buildDoors: off unless the flag is exactly true; off builds nothing and touches no pool', () => {
+test('buildDoors: off unless the flag is exactly true; off builds nothing and touches no pool; on, one set of door services', () => {
   const pool = { connect: () => assert.fail('no connection with the flag off'), query: () => assert.fail('no query with the flag off') };
   const authority = { availability: () => assert.fail('no authority call with the flag off'), requireLibraryForMutation: () => assert.fail() };
-  for (const enabled of [undefined, false, 'true', 1, 'on', null]) assert.equal(buildDoors({ enabled, pool, authority, fileKeys }), null, String(enabled));
+  const keyring = testKeyring();
+  const resolveAccess = async () => ({ maxPacks: 3, maxPackBeats: 20 });
+  for (const enabled of [undefined, false, 'true', 1, 'on', null]) assert.equal(buildDoors({ enabled, pool, authority, fileKeys, keyring, resolveAccess }), null, String(enabled));
   assert.equal(buildDoors(), null);
-  const on = buildDoors({ enabled: true, pool, authority, fileKeys });
+  const on = buildDoors({ enabled: true, pool, authority, fileKeys, keyring, resolveAccess });
   assert.ok(Object.isFrozen(on));
   assert.deepEqual(Object.keys(on.doorStore).sort(), ['addMember', 'createDoor', 'loadFacts', 'revokeDoor', 'revokeMember']);
   assert.equal(typeof on.sharedMedia.issueSharedAccess, 'function');
+  assert.deepEqual(Object.keys(on.shares).sort(), ['addPackBeats', 'createPack', 'deletePack', 'getPack', 'linkForBeat', 'removePackBeats', 'summary', 'updateLink', 'updatePack']);
+  assert.equal(on.sharePublic, null, 'without the visitor Direct B there is no public share API');
+  const visitorDirect = { reserve() {}, session() {}, stop() {}, reportFlood() {} };
+  const withVisitors = buildDoors({ enabled: true, pool, authority, fileKeys, keyring, resolveAccess, visitorDirect });
+  assert.deepEqual(Object.keys(withVisitors.sharePublic).sort(), ['access', 'downloaded', 'open', 'played', 'report', 'session', 'stop']);
   assert.throws(() => buildDoors({ enabled: true }), /requires pool and authority/);
+  assert.throws(() => buildDoors({ enabled: true, pool, authority, fileKeys, resolveAccess }), /requires the server keyring/);
+  assert.throws(() => buildDoors({ enabled: true, pool, authority, fileKeys, keyring }), /resolveAccess/);
 });
 
 test('media.loadAccessRow: una parte cifrada sin el documento que fijó la verificación no se sirve (PART_DOCUMENT_UNKNOWN)', async () => {

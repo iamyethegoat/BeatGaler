@@ -122,7 +122,7 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   const pack = await tokenDoor(pool, A, { kind: 'PACK', beatIds: [b3, b2, b1], title: 'Night Pack' });
   const link = await tokenDoor(pool, A, { kind: 'LINK', rights: 'LISTEN_DOWNLOAD', beatIds: [b1] });
 
-  const { sharedMedia } = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys });
+  const { sharedMedia } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   const leases = [];
   const visitorDirect = {
     async reserve(a) { leases.push(a); return { session_id: 'ds-v', lease_state: 'RESERVED', drawers: [] }; },
@@ -171,6 +171,12 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
     await rejects404(share.played(as(pack.token, { beatId: foreign })), 'played a beat of another door');
     const stats = (await pool.query('SELECT plays::int AS plays, last_played_at FROM access_door_stats WHERE owner_user_id = $1 AND door_id = $2', [A.userId, pack.doorId])).rows[0];
     assert.equal(stats.plays, 2); assert.ok(stats.last_played_at);
+    // 4b) downloaded: solo donde la puerta deja descargar (el enlace con descarga; el pack de solo escucha no cuenta), aparte de played
+    assert.deepEqual(await share.downloaded(as(pack.token, { beatId: b1 })), { counted: false });
+    assert.deepEqual(await share.downloaded(as(link.token, { beatId: b1 })), { counted: true });
+    assert.deepEqual(await share.downloaded(as(link.token, { beatId: b1 })), { counted: false });
+    const counters = async (doorId) => (await pool.query('SELECT plays::int AS plays, downloads::int AS downloads, saves::int AS saves FROM access_door_stats WHERE owner_user_id = $1 AND door_id = $2', [A.userId, doorId])).rows[0];
+    assert.deepEqual([await counters(link.doorId), await counters(pack.doorId)], [{ plays: 0, downloads: 1, saves: 0 }, { plays: 2, downloads: 0, saves: 0 }]);
 
     // 5) apagada (PAUSED), caducada y de nuevo encendida
     await pool.query("UPDATE access_doors SET state = 'PAUSED' WHERE door_id = $1", [pack.doorId]);

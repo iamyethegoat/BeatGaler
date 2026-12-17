@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 15,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2",
+  "version": 16,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3",
   "date": "2026-11-09",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
@@ -88,7 +88,11 @@
       "BEAT_NOT_IN_TRASH",
       "PURGE_IN_FLIGHT",
       "RESTORE_HOLD_PENDING",
-      "CLEANUP_DISABLED"
+      "CLEANUP_DISABLED",
+      "PACK_LIMIT",
+      "PACK_BEATS_LIMIT",
+      "PACK_EMPTY",
+      "PACK_EXPIRED"
     ],
     "410": [
       "LEGACY_CLIENT_UNSUPPORTED",
@@ -963,6 +967,143 @@
         "404 NOT_FOUND",
         "409 VERSION_CONFLICT",
         "428 PRECONDITION_REQUIRED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/shares",
+      "headers": "Bearer",
+      "response": "200 {packs: PackSummary[] (ON y OFF, más nuevos primero), links: Link[], sharedBeatIds (en algún PACK o LINK encendido y vigente), limits{maxPacks, maxPackBeats, livePacks}}",
+      "errors": [],
+      "notes": "PackSummary = {packId, title, state ON|OFF, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, allowDownload, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/packs",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{title (1..80), beatIds[1..500] | selection{selectionId, selectionVersion} (solo uno), allowDownloads, expires: 7d|30d|never}",
+      "response": "201 {pack: Pack, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason TITLE|SOURCE|BEAT_IDS|EXPIRES|ALLOW_DOWNLOADS)",
+        "404 NOT_FOUND (un beat ausente o fuera de ACTIVE)",
+        "409 PACK_LIMIT (detail max, live)",
+        "409 PACK_BEATS_LIMIT (detail max, count)",
+        "409 SELECTION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Límites del plan contados con la biblioteca bloqueada; techo SQL de 500 beats por puerta. Desde una selección entran los seleccionados en ese momento, en su orden. Pack = PackSummary + {state ON|OFF|EXPIRED, allowDownloads, createdAt, beats[{beatId, position, name, bpm, key, color, color2, hasArtwork}] (solo ACTIVE)}."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/packs/:packId",
+      "headers": "Bearer",
+      "response": "200 Pack + ETag \"<version>\"",
+      "errors": [
+        "404 NOT_FOUND (ajeno, borrado o inexistente)"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/packs/:packId",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
+      "body": "{title?, linkOn?} (al menos uno)",
+      "response": "200 {pack, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason PATCH_EMPTY|TITLE|LINK_ON)",
+        "409 PACK_EXPIRED (encender uno caducado)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail current_version)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/packs/:packId/beats",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
+      "body": "{add: string[1..500]}",
+      "response": "200 {pack, replay}",
+      "errors": [
+        "409 PACK_BEATS_LIMIT",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail current_version)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
+      ],
+      "notes": "Al final, en el orden dado; un beat que ya está se ignora."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/packs/:packId/beats/remove",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
+      "body": "{remove: string[1..500]}",
+      "response": "200 {pack, replay}",
+      "errors": [
+        "409 PACK_EMPTY (quitar el último)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail current_version)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/packs/:packId/delete",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
+      "body": "{}",
+      "response": "200 {packId, deleted: true, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail current_version)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
+      ],
+      "notes": "Definitivo (REVOKED): sale de todas las listas y su enlace da 404 para siempre."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/beats/:beatId/link",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{allowDownload?}",
+      "response": "200 {link: Link, created, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Sin If-Match: crea el único enlace del beat (solo escucha salvo allowDownload, D3) o, si está apagado, lo enciende. Nunca crea un segundo."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 (Quick Packs y enlaces, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/links/:linkId",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
+      "body": "{linkOn?, allowDownload?} (al menos uno)",
+      "response": "200 {link, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason PATCH_EMPTY|LINK_ON|ALLOW_DOWNLOAD)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail current_version)",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
       ]
     }
   ],

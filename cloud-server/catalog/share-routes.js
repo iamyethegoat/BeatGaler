@@ -2,7 +2,7 @@
 // Ola 3 · HTTP público /share/v1 (DISENO-OLA3 §3.3; S3). Solo glue HTTP sobre share-public.js; sin sesión ni cookie. S5 lo monta ANTES del
 // resolutor de sesión (security.requestMiddleware) y de los parsers globales: trae su propio parser JSON de 16 KiB y no lee cookies.
 //  - Siempre POST con Content-Type: application/json y X-BeatGaler-Share: 1 (fuerzan el preflight de CORS) → si no, 400.
-//  - Origin, si viene, igual al de la Web (allowedOrigins o el mismo host) → si no, 403 ORIGIN_FORBIDDEN.
+//  - Origin, si viene, igual al de la Web (isAllowedOrigin o el mismo host) → si no, 403 ORIGIN_FORBIDDEN.
 //  - Cache-Control: no-store y Referrer-Policy: no-referrer en toda respuesta; nunca Set-Cookie.
 //  - sharePublic null (bandera apagada), ruta desconocida o cualquier 404 del servicio → el mismo cuerpo, byte a byte.
 //  - Peticiones en vuelo acotadas (SHARE_LIMITS.inFlight) → 503 SHARE_BUSY.
@@ -16,7 +16,7 @@ const SHARE_PREFIX = '/share/v1';
 const BODY_LIMIT_BYTES = 16 * 1024;
 const NOT_FOUND_BODY = '{"error":"Not found","code":"NOT_FOUND","detail":{}}';
 const BUSY_RETRY_MS = 1000;
-const ROUTES = Object.freeze(['open', 'session', 'session/stop', 'session/report', 'access', 'played']);
+const ROUTES = Object.freeze(['open', 'session', 'session/stop', 'session/report', 'access', 'played', 'downloaded']);
 
 function send(res, status, body, retryAfterMs = null) {
   res.removeHeader('Set-Cookie');
@@ -30,10 +30,9 @@ function sameHost(origin, host) {
   try { return Boolean(host) && new URL(origin).host === host; } catch { return false; }
 }
 
-// sharePublic: createSharePublic(...) o null (bandera apagada → 404 en todo /share/v1). allowedOrigins: los de la Web
-// (BEATGALER_ALLOWED_ORIGINS, que lee el compositor).
-function createShareRouter({ sharePublic = null, allowedOrigins = [], log = () => {} } = {}) {
-  const origins = new Set([...allowedOrigins].map((o) => String(o).trim()).filter(Boolean));
+// sharePublic: createSharePublic(...) o null (bandera apagada → 404 en todo /share/v1). isAllowedOrigin(origin): la misma regla que el CORS
+// del Cloud (BEATGALER_ALLOWED_ORIGINS y, fuera de producción, localhost); el compositor la comparte.
+function createShareRouter({ sharePublic = null, isAllowedOrigin = () => false, log = () => {} } = {}) {
   const router = express.Router();
   let inFlight = 0;
 
@@ -52,7 +51,7 @@ function createShareRouter({ sharePublic = null, allowedOrigins = [], log = () =
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (!sharePublic || req.method !== 'POST') return notFound(res);
     const origin = req.get('origin');
-    if (origin !== undefined && !origins.has(origin) && !sameHost(origin, req.get('host'))) {
+    if (origin !== undefined && !isAllowedOrigin(origin) && !sameHost(origin, req.get('host'))) {
       return send(res, 403, failure('ORIGIN_FORBIDDEN', 'origin is not allowed'));
     }
     if (req.get('x-beatgaler-share') !== '1' || !/^application\/json\s*(;|$)/i.test(req.get('content-type') || '')) {
@@ -82,6 +81,7 @@ function createShareRouter({ sharePublic = null, allowedOrigins = [], log = () =
     'session/report': (b, ip) => sharePublic.report({ token: b.token, visitor: b.visitor, sessionId: b.sessionId, code: b.code, retryAfterMs: b.retryAfterMs, ip }),
     access: (b, ip) => sharePublic.access({ token: b.token, visitor: b.visitor, items: b.items, ip }),
     played: (b, ip) => sharePublic.played({ token: b.token, visitor: b.visitor, beatId: b.beatId, ip }),
+    downloaded: (b, ip) => sharePublic.downloaded({ token: b.token, visitor: b.visitor, beatId: b.beatId, ip }),
   };
   for (const route of ROUTES) router.post(`${SHARE_PREFIX}/${route}`, handle(ops[route]));
   router.use(SHARE_PREFIX, (_req, res) => notFound(res));

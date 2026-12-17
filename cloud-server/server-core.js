@@ -58,22 +58,22 @@ app.use((req, res, next) => {
   next();
 });
 
-const ALLOWED_ORIGINS = new Set(
-  String(process.env.BEATGALER_ALLOWED_ORIGINS || "")
-    .split(",").map(value => value.trim()).filter(Boolean)
-);
+const ALLOWED_ORIGINS = new Set(String(process.env.BEATGALER_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean));
+// The Web origins (outside production, also localhost): CORS and the share API below use the same rule.
+const isAllowedOrigin = origin => ALLOWED_ORIGINS.has(origin) || (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin));
 app.use((req, res, next) => {
   const origin = String(req.headers.origin || "");
-  const devOrigin = process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  if (origin && (ALLOWED_ORIGINS.has(origin) || devOrigin)) {
+  if (origin && isAllowedOrigin(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, If-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, OPTIONS");
   if (req.method === "OPTIONS") return res.status(204).end();
   next();
 });
+// Ola 3: the public share API (no session, no cookie, no CSRF) goes before the account modules and the session resolver.
+require('./catalog-boot').mountShare(app, cloudBoot.catalog, { isAllowedOrigin });
 
 installPolarWebhookRoute(app, express, { currentInbox: webhookRuntime.current });
 // E5 · P10 (unión 2): the account modules of A and B, mounted ONCE, before the app-wide session resolver and parser:

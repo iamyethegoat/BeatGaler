@@ -9,7 +9,8 @@ const catalogPurge = require('./catalog/purge');
 const { createFileDeletionJournal } = require('./catalog-deletion-journal');
 const catalogGateway = require('./catalog-gateway-runtime');
 const { getCatalogTelegramTransport } = require('./catalog-telegram-transport');
-const { writeDrawerFor, recordStored } = require('./catalog/drawers');
+const { writeDrawerFor, recordStored, createDrawers } = require('./catalog/drawers');
+const { createVisitorDirect } = require('./catalog/visitor-direct');
 
 // Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
 const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
@@ -93,34 +94,42 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     throw new Error('STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.');
   }
   // Ola 2: los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
-  const drawers = directFlag && authority ? require('./catalog/drawers').createDrawers({ pool, log: console.warn }) : null;
+  const drawers = directFlag && authority ? createDrawers({ pool, log: console.warn }) : null;
   // E75: el gateway solo comprueba el mensaje publicado por el navegador.
   const prefixPacks = catalogPrefixPacks.buildPrefixPacks(catalogConfig.prefixPacksEnabled && authority ? {
     pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
   } : null);
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
   const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null);
+  // La sesión del bot y el vínculo con la clave temporal del navegador: los mismos para dueños (TRANSPORT) y visitantes (VISITOR).
+  const sessionSource = ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId });
+  const bindBuilder = (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata);
   const direct = catalogDirect.buildCatalogDirect(drawers && operations ? {
-    pool, authority, operations, drawers,
-    resolveProjectAccess: accessRuntime.projectAccess,
-    sessionSource: ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId }),
-    bindBuilder: (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata),
-    log: console.warn,
+    pool, authority, operations, drawers, resolveProjectAccess: accessRuntime.projectAccess, sessionSource, bindBuilder, log: console.warn,
   } : null);
-  // Puertas de acceso compartido: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
-  const doors = require('./catalog/shared-media').buildDoors({ enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys });
+  // Ola 3: los visitantes sin cuenta de un pack o enlace arriendan bots VISITOR (solo leen los cajones); solo con puertas y Direct B.
+  const visitorDirect = catalogConfig.doorsEnabled && drawers
+    ? createVisitorDirect({ drawers: createDrawers({ pool, principal: 'VISITOR', log: console.warn }), sessionSource, bindBuilder, log: console.warn })
+    : null;
+  // Puertas de acceso compartido (Ola 2) y packs y enlaces (Ola 3): solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
+  const doors = require('./catalog/shared-media').buildDoors({
+    enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, log: console.warn,
+  });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
     ? require('./drawer-operator').startMembershipMonitor({ operator: membershipMonitorOperator({ pool, log: monitorLog }), log: monitorLog })
     : null;
 
-  // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz.
+  // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz. Ola 3: después, los bots VISITOR (con la misma bandera; 0
+  // apaga los dos), para que ningún visitante pague el login del bot.
   if (direct && maxBots > 0) {
-    const timer = setTimeout(() => { direct.prewarm({ maxBots }).catch(() => {}); }, 3000);
+    const timer = setTimeout(() => {
+      direct.prewarm({ maxBots }).catch(() => {}).then(() => visitorDirect?.prewarm()).catch(() => {});
+    }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'}`);
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'}`);
   return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, stopMembershipMonitor };
 }
 

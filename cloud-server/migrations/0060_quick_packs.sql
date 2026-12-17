@@ -62,10 +62,13 @@ CREATE TABLE access_door_links (
   FOREIGN KEY (owner_user_id, door_id) REFERENCES access_doors(owner_user_id, door_id) ON DELETE CASCADE
 );
 
+-- Anonymous counters of a door (owner decision 16-dic): plays, downloads and saved copies. No visitor is recorded.
 CREATE TABLE access_door_stats (
   owner_user_id text NOT NULL,
   door_id text NOT NULL,
   plays bigint NOT NULL DEFAULT 0 CHECK (plays >= 0),
+  downloads bigint NOT NULL DEFAULT 0 CHECK (downloads >= 0),
+  saves bigint NOT NULL DEFAULT 0 CHECK (saves >= 0),
   last_played_at timestamptz,
   PRIMARY KEY (owner_user_id, door_id),
   FOREIGN KEY (owner_user_id, door_id) REFERENCES access_doors(owner_user_id, door_id) ON DELETE CASCADE

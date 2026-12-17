@@ -51,12 +51,19 @@ const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bp
     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'MASTER' AND fv.status = 'VERIFIED') m ON true
   WHERE db.owner_user_id = $1 AND db.door_id = $2
   ORDER BY db.position, db.beat_id LIMIT ${BEATS_MAX}`;
-const MEMBER_SQL = `SELECT 1 FROM access_door_beats db
+// El beat está en la puerta y ACTIVE; `downloadable` dice si su MASTER se descarga por ella (como `files` de la página).
+const MEMBER_SQL = `SELECT coalesce(s.downloadable, false) AS downloadable FROM access_door_beats db
   JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $4 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
+  LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
   WHERE db.owner_user_id = $1 AND db.door_id = $2 AND db.beat_id = $3`;
-const PLAYED_SQL = `INSERT INTO access_door_stats(owner_user_id, door_id, plays, last_played_at) VALUES ($1, $2, 1, $3::timestamptz)
+// Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas. Los guardados llegan con la Ola 5.
+const COUNT_SQL = Object.freeze({
+  plays: `INSERT INTO access_door_stats(owner_user_id, door_id, plays, last_played_at) VALUES ($1, $2, 1, $3::timestamptz)
   ON CONFLICT (owner_user_id, door_id) DO UPDATE SET plays = access_door_stats.plays + 1,
-    last_played_at = greatest(access_door_stats.last_played_at, EXCLUDED.last_played_at)`;
+    last_played_at = greatest(access_door_stats.last_played_at, EXCLUDED.last_played_at)`,
+  downloads: `INSERT INTO access_door_stats(owner_user_id, door_id, downloads) VALUES ($1, $2, 1)
+  ON CONFLICT (owner_user_id, door_id) DO UPDATE SET downloads = access_door_stats.downloads + 1`,
+});
 
 // doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store, S2), consultado sobre `pool`.
 // sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct (S4).
@@ -209,20 +216,23 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     return { items: items.map((i) => ({ beatId: i.beatId, slot: i.slot, access: PUBLIC_SLOTS.has(i.slot) ? got[n++].access : null })) };
   });
 
-  // ---------- POST /share/v1/played {token, visitor, beatId} ----------
-  // Cuenta una reproducción del beat en la puerta: una por visitante, beat y playedMs. La precarga de open no pasa por aquí.
-  const played = op(async ({ token, visitor, beatId }) => {
+  // ---------- POST /share/v1/played y /share/v1/downloaded {token, visitor, beatId} ----------
+  // Cuenta una reproducción (o una descarga) del beat en la puerta: una por visitante, beat y playedMs. La precarga de open no cuenta; una
+  // descarga solo cuenta si la puerta deja descargar ese beat.
+  const counter = (column) => op(async ({ token, visitor, beatId }) => {
     const visitorHash = visitorHashOf(visitor);
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     const ref = await resolve(token);
-    const seenKey = `${visitorHash}|${ref.doorId}|${beatId}`;
+    const seenKey = `${column}|${visitorHash}|${ref.doorId}|${beatId}`;
     let first = false;
     try {
       return await asOwner('deriveWrite', ref.ownerId, async ({ client, uid, ctx }) => {
-        await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
-        if (!(await client.query(MEMBER_SQL, [uid, ref.doorId, beatId, ctx.active_generation_id])).rows.length) throw hidden();
+        const door = await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
+        const member = (await client.query(MEMBER_SQL, [uid, ref.doorId, beatId, ctx.active_generation_id])).rows[0];
+        if (!member) throw hidden();
+        if (column === 'downloads' && !(door.rights === 'LISTEN_DOWNLOAD' && (door.overrides === true || member.downloadable === true))) return { counted: false };
         first = lim.once(seenKey);
-        if (first) await client.query(PLAYED_SQL, [uid, ref.doorId, new Date(now())]);
+        if (first) await client.query(COUNT_SQL[column], column === 'plays' ? [uid, ref.doorId, new Date(now())] : [uid, ref.doorId]);
         return { counted: first };
       });
     } catch (error) {
@@ -230,8 +240,10 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
       throw error;
     }
   });
+  const played = counter('plays');
+  const downloaded = counter('downloads');
 
-  return Object.freeze({ open, session, stop, report, access, played });
+  return Object.freeze({ open, session, stop, report, access, played, downloaded });
 }
 
 module.exports = { VISITOR_RE, ITEMS_MAX, SHARE_LIMITS, createSharePublic };
