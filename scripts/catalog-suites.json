@@ -230,6 +230,26 @@
           "kind": "node-test"
         },
         {
+          "id": "ola3-catalog-door-tokens",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-door-tokens.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola3-catalog-share-store",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-share-store.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "ola2-catalog-shared-media",
           "cmd": [
             "node",
@@ -1273,6 +1293,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-share-public.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola3-catalog-share-store-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-share-store.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 600000

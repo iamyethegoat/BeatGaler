@@ -31,6 +31,44 @@ const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BULK_KINDS = Object.freeze(['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE']);
 
+// ---------- selección (C12-r4 §4): SQL compartido ----------
+const SELECTION_SQL = `SELECT s.selection_id, s.set_id, s.generation_id, s.sort, s.default_selected, s.selection_version::text AS selection_version, s.status, s.owner_consumer_id,
+  s.selected_count::text AS selected_count, s.base_revision::text AS base_revision FROM catalog_selections s WHERE s.user_id = $1 AND s.selection_id = $2`;
+const selectionDto = (s, extra = {}) => ({ selectionId: s.selection_id, setId: s.set_id, sort: s.sort, defaultSelected: s.default_selected, selectionVersion: s.selection_version, status: s.status,
+  count: Number(s.selected_count), baseRevision: s.base_revision, ...extra });
+// Predicado SQL "miembro m seleccionado" según el log de operaciones (última op que lo cubre, si no default). Alias m = catalog_query_members.
+function selectedPredicateSql(sort, params, selParam) {
+  const tuple = TUPLES[sort].join(', ');
+  const tupleOf = (alias) => TUPLES[sort].map((c) => c.replace(/\bb\./g, `${alias}.`)).join(', ');
+  return `coalesce((SELECT o.kind IN ('INCLUDE_IDS', 'INCLUDE_RANGE') FROM catalog_selection_ops o
+      WHERE o.user_id = m.user_id AND o.selection_id = ${selParam} AND (
+        o.kind = 'CLEAR'
+        OR (o.kind IN ('INCLUDE_IDS', 'EXCLUDE_IDS') AND EXISTS (SELECT 1 FROM catalog_selection_op_ids i WHERE i.user_id = o.user_id AND i.selection_id = o.selection_id AND i.op_seq = o.op_seq AND i.beat_id = m.beat_id))
+        OR (o.kind IN ('INCLUDE_RANGE', 'EXCLUDE_RANGE')
+            AND ROW(${tuple}) >= (SELECT ${tupleOf('f')} FROM catalog_beats f WHERE f.user_id = b.user_id AND f.generation_id = b.generation_id AND f.beat_id = o.from_beat_id)
+            AND ROW(${tuple}) <= (SELECT ${tupleOf('t')} FROM catalog_beats t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = o.to_beat_id)))
+      ORDER BY o.op_seq DESC LIMIT 1), s.default_selected)`;
+}
+const MEMBERS_FROM = `FROM catalog_query_members m JOIN catalog_beats b ON b.user_id = m.user_id AND b.generation_id = m.generation_id AND b.beat_id = m.beat_id
+  JOIN catalog_selections s ON s.user_id = m.user_id AND s.selection_id = $2 WHERE m.user_id = $1 AND m.set_id = s.set_id`;
+// Ola 3 · S2: los beats seleccionados AHORA (solo ACTIVE), en el orden del conjunto (slot), dentro de la transacción del llamador (que ya
+// tiene la biblioteca bloqueada). No congela ni cambia la selección. Selección ajena, inexistente, fuera de ACTIVE, en otra versión o de
+// otra revisión de la biblioteca → 409 SELECTION_CONFLICT (o 404), como al congelarla para una operación. Devuelve como mucho max + 1 ids,
+// así el llamador sabe que la selección pasa de `max` sin leerla entera.
+async function selectedBeatIdsInTx(client, uid, { selectionId, selectionVersion, max } = {}) {
+  if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+  if (!/^[0-9]{1,18}$/.test(String(selectionVersion ?? ''))) throw inputInvalid('SELECTION_VERSION');
+  if (!Number.isSafeInteger(max) || max < 1) throw new TypeError('selectedBeatIdsInTx requires a positive max');
+  const s = (await client.query(SELECTION_SQL, [uid, selectionId])).rows[0];
+  if (!s) throw notFound('selection');
+  const revision = (await client.query('SELECT revision::text AS revision FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0]?.revision;
+  if (s.status !== 'ACTIVE' || s.selection_version !== String(selectionVersion) || s.base_revision !== revision) {
+    throw new CatalogQueryError('SELECTION_CONFLICT', 409, 'selection is not ACTIVE at that version and revision', { status: s.status, current_version: s.selection_version });
+  }
+  const params = [uid, selectionId, max + 1];
+  return (await client.query(`SELECT m.beat_id ${MEMBERS_FROM} AND b.state = 'ACTIVE' AND ${selectedPredicateSql(s.sort, params, '$2')} ORDER BY m.slot LIMIT $3`, params)).rows.map((r) => r.beat_id);
+}
+
 // ---------- documento canónico v2 y proyecciones (codec T04) ----------
 function docChanged(before, after) { return deepDiff(before, after).length > 0; }
 // T16/V09 — bulk add/remove de tags sobre BULK_PATCH (payload.tagsOp); nunca reemplaza el conjunto (eso sigue siendo TAG_RENAME
@@ -224,25 +262,6 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
   const restoreBeats = (a) => transitionBatch(a, 'RESTORE');
 
   // ---------- selección (C12-r4 §4) ----------
-  const SELECTION_SQL = `SELECT s.selection_id, s.set_id, s.generation_id, s.sort, s.default_selected, s.selection_version::text AS selection_version, s.status, s.owner_consumer_id,
-    s.selected_count::text AS selected_count, s.base_revision::text AS base_revision FROM catalog_selections s WHERE s.user_id = $1 AND s.selection_id = $2`;
-  const selectionDto = (s, extra = {}) => ({ selectionId: s.selection_id, setId: s.set_id, sort: s.sort, defaultSelected: s.default_selected, selectionVersion: s.selection_version, status: s.status,
-    count: Number(s.selected_count), baseRevision: s.base_revision, ...extra });
-  // Predicado SQL "miembro m seleccionado" según el log de operaciones (última op que lo cubre, si no default). Alias m = catalog_query_members.
-  function selectedPredicateSql(sort, params, selParam) {
-    const tuple = TUPLES[sort].join(', ');
-    const tupleOf = (alias) => TUPLES[sort].map((c) => c.replace(/\bb\./g, `${alias}.`)).join(', ');
-    return `coalesce((SELECT o.kind IN ('INCLUDE_IDS', 'INCLUDE_RANGE') FROM catalog_selection_ops o
-        WHERE o.user_id = m.user_id AND o.selection_id = ${selParam} AND (
-          o.kind = 'CLEAR'
-          OR (o.kind IN ('INCLUDE_IDS', 'EXCLUDE_IDS') AND EXISTS (SELECT 1 FROM catalog_selection_op_ids i WHERE i.user_id = o.user_id AND i.selection_id = o.selection_id AND i.op_seq = o.op_seq AND i.beat_id = m.beat_id))
-          OR (o.kind IN ('INCLUDE_RANGE', 'EXCLUDE_RANGE')
-              AND ROW(${tuple}) >= (SELECT ${tupleOf('f')} FROM catalog_beats f WHERE f.user_id = b.user_id AND f.generation_id = b.generation_id AND f.beat_id = o.from_beat_id)
-              AND ROW(${tuple}) <= (SELECT ${tupleOf('t')} FROM catalog_beats t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = o.to_beat_id)))
-        ORDER BY o.op_seq DESC LIMIT 1), s.default_selected)`;
-  }
-  const MEMBERS_FROM = `FROM catalog_query_members m JOIN catalog_beats b ON b.user_id = m.user_id AND b.generation_id = m.generation_id AND b.beat_id = m.beat_id
-    JOIN catalog_selections s ON s.user_id = m.user_id AND s.selection_id = $2 WHERE m.user_id = $1 AND m.set_id = s.set_id`;
   async function countSelected(client, uid, selectionId, sort) {
     const params = [uid, selectionId];
     return (await client.query(`SELECT count(*)::text AS n ${MEMBERS_FROM} AND ${selectedPredicateSql(sort, params, '$2')}`, params)).rows[0].n;
@@ -626,4 +645,4 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
 
 function buildCatalogCommands(options = null) { return options && options.pool && options.authority ? createCatalogCommands(options) : null; }
 
-module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, createCatalogCommands, buildCatalogCommands };
+module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, selectedBeatIdsInTx, createCatalogCommands, buildCatalogCommands };
