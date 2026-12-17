@@ -200,4 +200,4 @@ function createInbox({ pool } = {}) {
   return Object.freeze({ notify, retract, forgetActor, summary, list, markRead, dismiss, sweep });
 }
 
-module.exports = { createInbox, notify, retract, forgetActor, LIST_MAX, MAX_PER_USER };
+module.exports = { createInbox, MAX_PER_USER };

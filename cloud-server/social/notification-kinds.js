@@ -35,4 +35,4 @@ function mergeSubject(prev, next, actorUserId) {
   return out;
 }
 
-module.exports = { NOTIFICATION_KINDS, notificationKind, mergeSubject, MAX_ACTORS };
+module.exports = { NOTIFICATION_KINDS, notificationKind, mergeSubject };
