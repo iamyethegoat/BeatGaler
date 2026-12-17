@@ -660,6 +660,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-sharing-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-sharing.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
         }
       ]
     },

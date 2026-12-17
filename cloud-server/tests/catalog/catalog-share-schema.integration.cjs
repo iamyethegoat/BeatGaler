@@ -159,7 +159,8 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
     VALUES ('ds-00000000-0000-4000-8000-000000000001', 'u1', $1, 'Bot20', 'A', 'ACTIVE', now() + interval '10 minutes')`, ['a'.repeat(64)]);
   const all = mig.listMigrations();
   const up = await mig.applyMigrations(pool);
-  assert.deepEqual(up.applied, OLA3);
+  assert.deepEqual(up.applied, all.map((m) => m.version).filter((v) => v > '0055'), 'sube todo lo de después de la Ola 2, sin saltos');
+  assert.deepEqual(up.applied.slice(0, OLA3.length), OLA3);
   assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }], 'NOT VALID: la puerta de antes se queda');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 1'), 'OK', 'una puerta de antes puede recibir su primera versión de clave');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 2'), 'BGN04');

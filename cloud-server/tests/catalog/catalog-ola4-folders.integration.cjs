@@ -76,7 +76,7 @@ test('S1: nombre de carpeta único sin mayúsculas; un beat no entra en la carpe
 
 test('S1: perfil con su puerta PROFILE (OPEN, LISTEN), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const R = await nativeLibrary(pool);
-  const door = async (lib, kind, mode = 'OPEN', token = null) => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ($1, $2, $3, $4, $5, $6)', [lib.userId, id, kind, mode, 'LISTEN', token]); return id; };
+  const door = async (lib, kind, mode = 'OPEN', token = null) => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6, $7)', [lib.userId, id, kind, mode, 'LISTEN', token, token && 1]); return id; };
   const profileDoor = await door(A, 'PROFILE'); const linkDoor = await door(A, 'LINK', 'OPEN', sha('t'));
   const profile = (lib, doorId, handle) => pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [lib.userId, `pf-${uuid()}`, handle, doorId]);
   await rejects(profile(A, linkDoor, 'purp1234'), 'BGN04');
@@ -221,13 +221,14 @@ test('S4: límites (200 carpetas, lotes de 500), añadir idempotente, quitar, mo
   await rejects(m.folders.create({ ...hdr(lib), name: 'one more' }), 'FOLDER_LIMIT', 409);
 }));
 
-test('S4: la carpeta manda la visibilidad de todos sus beats, en SQL y en la misma sentencia; borrarla o sacar beats conserva la privacidad', () => withDb(async (pool) => {
+test('S4: la carpeta manda la visibilidad de todos sus beats, en SQL y en la misma sentencia; salir de ella (sacarlo o borrarla) deja el beat PRIVATE; moverlo toma la de la otra', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = mods(pool);
   const beats = await seedBeats(pool, lib, 4);
   await rawSharing(pool, lib, beats[3], 'PUBLIC'); // suelto y público
   const f = (await m.folders.create({ ...hdr(lib), name: 'Live', beatIds: [beats[0], beats[1]] })).folder;
   const pub = await m.folders.update({ ...hdr(lib), folderId: f.folderId, expectedVersion: f.version, visibility: 'PUBLIC' });
   for (const b of [beats[0], beats[1]]) { const s = await sharingOf(pool, lib, b); assert.equal(s.privacy, 'PUBLIC'); assert.ok(s.published_at); }
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).rows[0].n, 1, 'hacerla pública crea el perfil (D11)');
   const joined = await m.folders.addItems({ ...hdr(lib), folderId: f.folderId, beatIds: [beats[2], beats[3]] });
   assert.equal(joined.added, 2);
   assert.equal((await sharingOf(pool, lib, beats[2])).privacy, 'PUBLIC', 'entra en una carpeta pública: público');
@@ -241,12 +242,22 @@ test('S4: la carpeta manda la visibilidad de todos sus beats, en SQL y en la mis
   assert.equal(all.length, 4);
   assert.ok(all.every((s) => s.privacy === 'PRIVATE' && s.published_at === null), 'privada: todos privados, también el que era público suelto');
   await m.folders.update({ ...hdr(lib), folderId: f.folderId, expectedVersion: priv.folder.version, visibility: 'PUBLIC' });
+  const before0 = await sharingOf(pool, lib, beats[0]);
   await m.folders.removeItems({ ...hdr(lib), folderId: f.folderId, beatIds: [beats[0]] });
-  assert.deepEqual(await sharingOf(pool, lib, beats[0]).then((s) => [s.privacy, s.folder_id]), ['PUBLIC', null], 'sale de la carpeta y conserva su privacidad');
-  const cur = (await m.folders.list({ userId: lib.userId })).items[0];
+  const out0 = await sharingOf(pool, lib, beats[0]);
+  assert.deepEqual([out0.privacy, out0.folder_id, out0.published_at], ['PRIVATE', null, null], 'sale de una carpeta pública: privado (seguridad primero)');
+  assert.ok(Number(out0.version) > Number(before0.version));
+  // Moverlo a otra carpeta toma la visibilidad de la nueva
+  const other = (await m.folders.create({ ...hdr(lib), name: 'Drafts' })).folder;
+  await m.folders.addItems({ ...hdr(lib), folderId: other.folderId, beatIds: [beats[1]] });
+  assert.deepEqual(await sharingOf(pool, lib, beats[1]).then((s) => [s.privacy, s.folder_id]), ['PRIVATE', other.folderId], 'movido a una privada: privado');
+  await m.folders.addItems({ ...hdr(lib), folderId: f.folderId, beatIds: [beats[1]] });
+  assert.deepEqual(await sharingOf(pool, lib, beats[1]).then((s) => [s.privacy, s.folder_id]), ['PUBLIC', f.folderId], 'movido a una pública: público');
+  const cur = (await m.folders.list({ userId: lib.userId })).items.find((x) => x.folderId === f.folderId);
   await m.folders.remove({ ...hdr(lib), folderId: f.folderId, expectedVersion: cur.version });
-  const rest = (await pool.query('SELECT privacy, folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])', [lib.userId, [beats[1], beats[2], beats[3]]])).rows;
-  assert.ok(rest.every((s) => s.privacy === 'PUBLIC' && s.folder_id === null), 'borrar la carpeta no cambia la privacidad');
+  const rest = (await pool.query('SELECT privacy, folder_id, published_at FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])', [lib.userId, [beats[1], beats[2], beats[3]]])).rows;
+  assert.equal(rest.length, 3);
+  assert.ok(rest.every((s) => s.privacy === 'PRIVATE' && s.folder_id === null && s.published_at === null), 'borrar una carpeta pública deja sus beats privados');
 }));
 
 test('S4: listBeats folder= con cursores en los dos sentidos, loose=true, visibility=, carpeta ajena 404; itemDto visibility/shared y getBeat.folder', () => withDb(async (pool) => {
@@ -282,7 +293,7 @@ test('S4: listBeats folder= con cursores en los dos sentidos, loose=true, visibi
   // Punto amarillo: una puerta ACTIVE y vigente; una revocada o caducada no cuenta.
   const door = async (beatId, expiresAt = null) => {
     const d = `door-${uuid()}`;
-    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, expires_at) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, $4)", [lib.userId, d, sha(d), expiresAt]);
+    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version, expires_at) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1, $4)", [lib.userId, d, sha(d), expiresAt]);
     await pool.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, d, beatId]);
   };
   await door(beats[3]); await door(beats[6], new Date(Date.now() - 60_000));

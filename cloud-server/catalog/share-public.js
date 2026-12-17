@@ -15,6 +15,7 @@ const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { SHARE_LIMITS, createShareLimits } = require('./share-limits');
 const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
+const { heldSql } = require('./public-visibility');
 
 const VISITOR_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
@@ -36,7 +37,7 @@ const DOOR_SQL = `SELECT d.kind, d.rights, d.expires_at, k.download_overrides_be
   LEFT JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   WHERE d.owner_user_id = $1 AND d.door_id = $2 AND d.state = 'ACTIVE'
     AND (d.starts_at IS NULL OR d.starts_at <= $3::timestamptz) AND (d.expires_at IS NULL OR d.expires_at > $3::timestamptz)`;
-// Beats ACTIVE de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo saben).
+// Beats ACTIVE y sin retirada (Ola 4) de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo saben).
 const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2,
     (b.has_artwork OR EXISTS (SELECT 1 FROM catalog_current_files a WHERE a.user_id = b.user_id AND a.generation_id = b.generation_id
       AND a.beat_id = b.beat_id AND a.slot_key = 'ARTWORK')) AS has_artwork,
@@ -49,13 +50,13 @@ const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bp
         WHERE p.user_id = fv.user_id AND p.generation_id = fv.generation_id AND p.file_id = fv.file_id)::text AS plain_size
     FROM catalog_current_files cf JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'MASTER' AND fv.status = 'VERIFIED') m ON true
-  WHERE db.owner_user_id = $1 AND db.door_id = $2
+  WHERE db.owner_user_id = $1 AND db.door_id = $2 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}
   ORDER BY db.position, db.beat_id LIMIT ${BEATS_MAX}`;
-// El beat está en la puerta y ACTIVE; `downloadable` dice si su MASTER se descarga por ella (como `files` de la página).
+// El beat está en la puerta, ACTIVE y sin retirada; `downloadable` dice si su MASTER se descarga por ella (como `files` de la página).
 const MEMBER_SQL = `SELECT coalesce(s.downloadable, false) AS downloadable FROM access_door_beats db
   JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $4 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
   LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
-  WHERE db.owner_user_id = $1 AND db.door_id = $2 AND db.beat_id = $3`;
+  WHERE db.owner_user_id = $1 AND db.door_id = $2 AND db.beat_id = $3 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}`;
 // Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas. Los guardados llegan con la Ola 5.
 const COUNT_SQL = Object.freeze({
   plays: `INSERT INTO access_door_stats(owner_user_id, door_id, plays, last_played_at) VALUES ($1, $2, 1, $3::timestamptz)

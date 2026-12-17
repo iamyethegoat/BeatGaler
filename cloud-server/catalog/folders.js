@@ -4,7 +4,8 @@
 //  - La carpeta manda la visibilidad de todos sus beats (Q7). La regla vive en SQL (0071): la FK compuesta (dueño, carpeta, privacidad) →
 //    (dueño, carpeta, visibilidad) con ON UPDATE CASCADE cambia todos los beats en la misma sentencia que la carpeta, y el trigger de
 //    escritura pone o quita published_at. Aquí solo se escribe la fila de la carpeta o la de cada beat con la visibilidad de su carpeta.
-//  - Borrar una carpeta o sacar beats de ella no cambia su privacidad, sus archivos ni sus datos.
+//  - Un beat que sale de una carpeta (sacarlo o borrar la carpeta) pasa a PRIVATE (trigger de 0071; seguridad primero); moverlo a otra toma la
+//    visibilidad de la nueva. Sus archivos y datos no cambian. Hacer pública una carpeta crea el perfil si aún no hay (profiles.ensureProfileInTx).
 //  - Cada orden va en `mutate` (era/época, lock de la biblioteca, cuarentena), es idempotente con catalog_requests y, si cambia algo, sube
 //    la revisión y emite FOLDERS_CHANGED {folderIds}. If-Match (versión de la carpeta) solo en update y remove: añadir y quitar son
 //    operaciones de conjunto y conmutan. Sin orden manual: dentro de una carpeta se usan los sorts de la galería (listBeats?folder=).
@@ -15,6 +16,8 @@ const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { FOLDER_ID_RE } = require('./queries');
 const { FORBIDDEN_TEXT } = require('./metadata-rules');
 const { mutateOnce } = require('./requests');
+const { insertDoorInTx } = require('./door-store');
+const { ensureProfileInTx } = require('./profiles');
 
 const LIMITS = Object.freeze({ FOLDERS_MAX: 200, FOLDER_BATCH_MAX: 500, NAME_MAX: 60 });
 const VERSION_RE = /^[1-9][0-9]{0,17}$/;
@@ -137,6 +140,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
           if (nextName !== f.name) await assertNameFree(client, uid, nextName, id);
           await client.query('UPDATE catalog_folders SET name = $3, visibility = $4, version = version + 1, updated_at = now() WHERE user_id = $1 AND folder_id = $2',
             [uid, id, nextName, nextVisibility]);
+          if (nextVisibility === 'PUBLIC' && f.visibility !== 'PUBLIC') await ensureProfileInTx(client, { uid, insertDoorInTx });
           await changed(publish, [id]);
         }
         return { folder: folderDto(await readFolder(client, uid, ctx.generation_id, id)) };
@@ -144,7 +148,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
   }
 
   // ---------- POST /folders/:id/delete (If-Match) ----------
-  // Los beats salen de la carpeta (SET NULL de 0071) y conservan su privacidad.
+  // Los beats salen de la carpeta (SET NULL de 0071) y pasan a PRIVATE.
   async function remove({ userId, era, epoch, idempotencyKey, folderId, expectedVersion } = {}) {
     const id = folderIdOf(folderId);
     const expected = versionOf(expectedVersion);

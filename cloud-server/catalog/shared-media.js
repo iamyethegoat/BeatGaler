@@ -14,6 +14,9 @@
 // Ola 3 (DISENO-OLA3 §2.3, S3): issueSharedAccessMany sirve a la API pública /share/v1 varios archivos de una puerta con token en una sola
 // lectura del dueño. Si la puerta del token no está viva (sin token, apagada, caducada o revocada) → 404 entero; cada ítem denegado → null.
 // Para el público cacheKey = `${keyId}:${revision}`: sin el dueño.
+// Ola 4 (DISENO-OLA4 §2.3, S3): sin token (doorToken null) es el acceso por el perfil público (public-gallery): no hay puerta que comprobar
+// antes y cada ítem pasa por decideAccess con la puerta PROFILE (perfil vivo, beat PUBLIC y sin retirada). Hasta 48 ítems; los hechos de
+// todos los beats salen de una sola llamada (door-store.loadFactsMany). El tope de MASTER por petición lo pone el llamador.
 
 const crypto = require('crypto');
 const { CatalogAuthorityError, sha256Hex } = require('./authority');
@@ -30,7 +33,7 @@ const { noKeyring, keyMissing } = require('./file-keys');
 
 const DOOR_TOKEN_MIN = 16;
 const DOOR_TOKEN_MAX = 512;
-const MANY_MAX = 24;
+const MANY_MAX = 48;
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const isToken = (v) => typeof v === 'string' && v.length >= DOOR_TOKEN_MIN && v.length <= DOOR_TOKEN_MAX;
 const hidden = () => notFound('shared file');
@@ -45,7 +48,7 @@ function slotPurpose(slotKey) {
 
 function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = mediaModule, now = () => new Date() } = {}) {
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createSharedMedia requires the library transaction');
-  if (!doorStore || typeof doorStore.loadFacts !== 'function') throw new Error('createSharedMedia requires the door store');
+  if (!doorStore || typeof doorStore.loadFacts !== 'function' || typeof doorStore.loadFactsMany !== 'function') throw new Error('createSharedMedia requires the door store');
   if (!media || typeof media.loadAccessRow !== 'function' || typeof media.toAccessDto !== 'function') throw new Error('createSharedMedia requires media.loadAccessRow and media.toAccessDto');
   const metrics = { accesses: 0, denied: 0, deniedBy: {} };
   const deny = (reason) => { metrics.denied++; metrics.deniedBy[reason] = (metrics.deniedBy[reason] || 0) + 1; return hidden(); };
@@ -75,23 +78,23 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     return grant(row, `${row.ownerId}:${row.key.keyId}:${row.revision}`);
   }
 
-  // ---------- /share/v1 (Ola 3): varios archivos de una puerta con token, una sola lectura ----------
-  // items: [{ beatId, slotKey }] (0..24) → [{ beatId, slotKey, access: Dto | null }] en el mismo orden. Un archivo sin clave usable también es
-  // null aquí: un lote no falla entero por un archivo roto (lo cuenta deniedBy.FILE_KEY_MISSING).
-  async function issueSharedAccessMany({ viewerId = null, ownerId, doorToken, items } = {}) {
+  // ---------- /share/v1 (Ola 3) y perfil público (Ola 4): varios archivos, una sola lectura ----------
+  // items: [{ beatId, slotKey }] (0..48) → [{ beatId, slotKey, access: Dto | null }] en el mismo orden. Un archivo sin clave usable también es
+  // null aquí: un lote no falla entero por un archivo roto (lo cuenta deniedBy.FILE_KEY_MISSING). Con doorToken, la puerta del token tiene que
+  // estar viva (si no, 404 entero); sin él (null) es el perfil público.
+  async function issueSharedAccessMany({ viewerId = null, ownerId, doorToken = null, items } = {}) {
     if (viewerId !== null && !isText(viewerId)) throw inputInvalid('VIEWER_ID');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
-    if (!isToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
+    if (doorToken !== null && !isToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
     if (!Array.isArray(items) || items.length > MANY_MAX || !items.every((i) => i && isText(i.beatId) && slotPurpose(i.slotKey))) throw inputInvalid('ITEMS', { max: MANY_MAX });
     if (viewerId === ownerId) throw deny('OWNER_PATH');
     if (!fileKeys) throw noKeyring();
-    const doorTokenHash = sha256Hex(doorToken);
+    const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
     const at = now();
 
     const read = await ownerRead(ownerId, async (client, uid) => {
-      if (!(await client.query(TOKEN_DOOR_SQL, [uid, doorTokenHash, new Date(at)])).rows.length) return null;
-      const facts = new Map();
-      for (const { beatId } of items) if (!facts.has(beatId)) facts.set(beatId, await doorStore.loadFacts(client, { ownerId: uid, beatId, viewerId, doorTokenHash }));
+      if (doorTokenHash !== null && !(await client.query(TOKEN_DOOR_SQL, [uid, doorTokenHash, new Date(at)])).rows.length) return null;
+      const facts = items.length ? await doorStore.loadFactsMany(client, { ownerId: uid, beatIds: items.map((i) => i.beatId), viewerId, doorTokenHash }) : new Map();
       const rows = [];
       for (const { beatId, slotKey } of items) rows.push(facts.get(beatId).beat ? await media.loadAccessRow(client, { ownerId: uid, beatId, slotKey }) : null);
       return { facts, rows };

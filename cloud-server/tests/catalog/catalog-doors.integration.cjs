@@ -23,7 +23,8 @@ const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
 const { buildDoors } = require('../../catalog/shared-media.js');
-const { loadDoorKinds, doorCommands } = require('../../catalog/door-store.js');
+const { loadDoorKinds, doorCommands, insertDoorInTx } = require('../../catalog/door-store.js');
+const { ensureProfileInTx } = require('../../catalog/profiles.js');
 const { DOOR_KINDS } = require('../../catalog/doors.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createShareStore } = require('../../catalog/share-store.js');
@@ -168,12 +169,15 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await rejects(linkFor(B, beatA), 'NOT_FOUND', () => true); // beatA is not B's
     await create(B, { kind: 'PROFILE', beatIds: [] });
 
-    // 4) PROFILE: beat público sí; privado no; revocada no
+    // 4) PROFILE: solo la puerta del perfil (Ola 4: catalog_public_profiles.profile_door_id); beat público sí; privado no; revocada no
     await sharing('PUBLIC', false);
     await hidden({ viewerId: null }, "public beat, only B's PROFILE door");
-    const profile = await create(A, { kind: 'PROFILE', beatIds: [] });
-    assert.equal(profile.beatCount, 0);
-    assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind a PROFILE door');
+    const stray = await create(A, { kind: 'PROFILE', beatIds: [] });
+    assert.equal(stray.beatCount, 0);
+    await hidden({ viewerId: null }, 'a PROFILE door that is not the door of a profile');
+    await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
+    const profile = { door: { doorId: (await pool.query('SELECT profile_door_id FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0].profile_door_id } };
+    assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind the PROFILE door');
     assert.equal((await ask()).fileId, got.fileId);
     await sharing('PRIVATE', false);
     await hidden({ viewerId: null }, 'private beat behind a PROFILE door');

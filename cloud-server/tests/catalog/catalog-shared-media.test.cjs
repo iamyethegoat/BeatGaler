@@ -58,6 +58,12 @@ function world({ facts = { beat: beat(), doors: [] }, rows = { MASTER: accessRow
     },
   };
   const doorStore = {
+    // loadFactsMany: el mismo doble beat a beat (door-store garantiza la igualdad; se prueba allí y contra PostgreSQL).
+    async loadFactsMany(client, { beatIds, ...args }) {
+      const out = new Map();
+      for (const beatId of beatIds) if (!out.has(beatId)) out.set(beatId, await this.loadFacts(client, { ...args, beatId }));
+      return out;
+    },
     async loadFacts(client, args) {
       assert.equal(client.tag, 'owner-snapshot', 'los hechos salen de la lectura del dueño');
       log.push({ facts: args });
@@ -191,7 +197,7 @@ test('failures that are not about access pass through; the key is in no error an
     const elsewhere = world({ ...open, keys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
     await assert.rejects(elsewhere.ask({ doorToken: TOKEN }), (e) => keep(e) && e.code === 'FILE_KEY_UNAVAILABLE' && e.status === 500);
     // no keyring at all
-    const noKeys = createSharedMedia({ libraryTx: { read: assert.fail }, doorStore: { loadFacts: assert.fail }, fileKeys: null });
+    const noKeys = createSharedMedia({ libraryTx: { read: assert.fail }, doorStore: { loadFacts: assert.fail, loadFactsMany: assert.fail }, fileKeys: null });
     await assert.rejects(noKeys.issueSharedAccess({ viewerId: VIEWER, ownerId: OWNER, beatId: BEAT, slotKey: 'MASTER' }), (e) => keep(e) && e.code === 'FILE_KEY_UNAVAILABLE' && e.status === 503);
     // malformed facts are a server bug: they surface (500 in the router), never as a quiet 404
     await assert.rejects(world({ facts: { beat: beat(), doors: [door({ ownerId: 'u-someone-else' })] } }).ask({ doorToken: TOKEN }), (e) => keep(e) && e instanceof DoorInputError);
@@ -212,7 +218,7 @@ test('buildDoors: off unless the flag is exactly true; off builds nothing and to
   assert.equal(buildDoors(), null);
   const on = buildDoors({ enabled: true, pool, authority, fileKeys, keyring, resolveAccess });
   assert.ok(Object.isFrozen(on));
-  assert.deepEqual(Object.keys(on.doorStore).sort(), ['addMember', 'createDoor', 'loadFacts', 'revokeDoor', 'revokeMember']);
+  assert.deepEqual(Object.keys(on.doorStore).sort(), ['addMember', 'createDoor', 'insertDoorInTx', 'loadFacts', 'loadFactsMany', 'revokeDoor', 'revokeMember']);
   assert.equal(typeof on.sharedMedia.issueSharedAccess, 'function');
   assert.deepEqual(Object.keys(on.shares).sort(), ['addPackBeats', 'createPack', 'deletePack', 'getPack', 'linkForBeat', 'removePackBeats', 'summary', 'updateLink', 'updatePack']);
   assert.equal(on.sharePublic, null, 'without the visitor Direct B there is no public share API');
@@ -276,12 +282,33 @@ test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a w
     (e) => e.code === 'NOT_FOUND' && e.status === 404);
 });
 
+test('issueSharedAccessMany without a token (Ola 4, public profile): no token door to check; each item through the PROFILE door', async () => {
+  const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }) };
+  const profile = door({ doorId: 'door-p', kind: 'PROFILE', coversBeat: undefined, tokenHash: null });
+  const items = [{ beatId: BEAT, slotKey: 'MASTER' }, { beatId: BEAT, slotKey: 'ARTWORK' }];
+  const pub = world({ facts: { beat: beat({ profileVisible: true }), doors: [profile] }, rows });
+  const out = await pub.shared.issueSharedAccessMany({ viewerId: null, ownerId: OWNER, items, doorToken: null });
+  assert.deepEqual(out.map((i) => [i.beatId, i.slotKey, Boolean(i.access)]), [[BEAT, 'MASTER', true], [BEAT, 'ARTWORK', true]]);
+  assert.equal(out[0].access.cacheKey, `${KEY_ID}:3`, 'public cacheKey without the owner');
+  assert.equal(pub.log.some((l) => l.tokenDoor), false, 'no token: no token door query');
+  assert.deepEqual(pub.log.find((l) => l.facts).facts.doorTokenHash, null);
+  // not public (private, held beat, held folder or profile: profileVisible false from SQL) or a link that needs its token: null each
+  const priv = await world({ facts: { beat: beat({ profileVisible: false }), doors: [profile] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, items });
+  assert.deepEqual(priv.map((i) => i.access), [null, null]);
+  const linkOnly = await world({ facts: { beat: beat({ profileVisible: true }), doors: [door()] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, items });
+  assert.deepEqual(linkOnly.map((i) => i.access), [null, null]);
+  const gone = await world({ facts: { beat: null, doors: [] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, items });
+  assert.deepEqual(gone.map((i) => i.access), [null, null]);
+  // the owner never comes through here (D4)
+  await assert.rejects(pub.shared.issueSharedAccessMany({ viewerId: OWNER, ownerId: OWNER, items }), (e) => e.code === 'NOT_FOUND');
+});
+
 test('issueSharedAccessMany: input checked before any read (400)', async () => {
   const w = world();
   const ok = { ownerId: OWNER, doorToken: TOKEN, items: [{ beatId: BEAT, slotKey: 'MASTER' }] };
   const bad = [
-    [{ doorToken: null }, 'DOOR_TOKEN'], [{ doorToken: 'short' }, 'DOOR_TOKEN'], [{ ownerId: '' }, 'OWNER_ID'], [{ viewerId: '' }, 'VIEWER_ID'],
-    [{ items: null }, 'ITEMS'], [{ items: Array.from({ length: 25 }, () => ok.items[0]) }, 'ITEMS'], [{ items: [{ beatId: BEAT, slotKey: 'WAV' }] }, 'ITEMS'], [{ items: [{ beatId: '', slotKey: 'MASTER' }] }, 'ITEMS'],
+    [{ doorToken: 42 }, 'DOOR_TOKEN'], [{ doorToken: 'short' }, 'DOOR_TOKEN'], [{ ownerId: '' }, 'OWNER_ID'], [{ viewerId: '' }, 'VIEWER_ID'],
+    [{ items: null }, 'ITEMS'], [{ items: Array.from({ length: 49 }, () => ok.items[0]) }, 'ITEMS'], [{ items: [{ beatId: BEAT, slotKey: 'WAV' }] }, 'ITEMS'], [{ items: [{ beatId: '', slotKey: 'MASTER' }] }, 'ITEMS'],
   ];
   for (const [over, reason] of bad) {
     await assert.rejects(w.shared.issueSharedAccessMany({ ...ok, ...over }), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, reason);
