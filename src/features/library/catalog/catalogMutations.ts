@@ -12,7 +12,7 @@ import type { BeatAssets, GalerCloudObjectRef } from "../../../domain/beat";
 import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
-import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
+import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogCopyTarget, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
 import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
 import { fileKeyToText } from "./catalogFileCipher";
 
@@ -89,6 +89,7 @@ export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDet
     image_base64: artworkDataUrl, image_preview_base64: artworkDataUrl, artwork_pending: Boolean(d.artwork) && !artworkDataUrl && !artworkFailed, image_crop: null, has_wav: d.hasWav, has_stems: d.hasStems, has_samples: false, samples_path: null, has_flp: d.hasProject, has_als: false,
     stems_path: null, flp_path: null, als_path: null, other_files: [], color: d.color ?? "#666666", color2: d.color2 ?? "#999999", has_loop: false, loop_path: null,
     cloud_status: "SYNCED", telegram_file_id: assets.master?.object_id ?? null, telegram_message_id: null, offline_available: false, assets,
+    ...(d.copy ? { copy: "source" in d.copy ? { source: d.copy.source } : {} } : {}),
   };
 }
 
@@ -345,7 +346,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return runTransfer({ kind: "REPLACE", beatId, expectedVersion, ...wire, metadata: Object.keys(patch).length ? patch : null }, sealed, { onProgress, kind: "REPLACE", beatId, label: updated.name || original.name, keys });
   }
 
-  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
+  return Object.freeze({ patchBeat, trashBeats, restoreBeats, purgeTrash, purgeState, importBeat, replaceBeat, pendingOperations, resolvePendingTransfers, rememberOperation, forgetOperation, getBeat: (beatId: string) => commands.getBeat(beatId, options.signal), saveCopy: (target: CatalogCopyTarget, idempotencyKey: string) => commands.saveCopy(target, idempotencyKey, options.signal), listBeatFiles: (beatId: string) => commands.listBeatFiles(beatId, options.signal),
     getPublisherPresets: () => commands.getPublisherPresets(options.signal),
     getPublishPermits: () => commands.getPublishPermits(options.signal),
     grantPublishPermits: (beatIds: string[]) => commands.grantPublishPermits(beatIds, options.signal),

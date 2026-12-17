@@ -217,10 +217,11 @@ function BeatCard({
     { id: "remove", label: "Remove all", icon: "trash", danger: true, run: onBulkDelete },
   ] : [
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
-    { id: "pack", label: "Quick Pack", icon: "pack", soon: "quickPacks" },
+    // A saved copy of someone else's beat is never shared: no pack, no public, no YouTube.
+    ...(beat.copy ? [] : [{ id: "pack", label: "Quick Pack", icon: "pack", soon: "quickPacks" } as const]),
     { id: "folder", label: "Add to folder", icon: "folder", soon: "folders" },
-    { id: "public", label: "Make public", icon: "globe", soon: "visibility" },
-    ...(onUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
+    ...(beat.copy ? [] : [{ id: "public", label: "Make public", icon: "globe", soon: "visibility" } as const]),
+    ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     { id: "edit", label: "Edit metadata", icon: "edit", run: () => onEdit(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },

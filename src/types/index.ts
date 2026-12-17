@@ -40,7 +40,12 @@ export interface Beat {
   assets?: BeatAssets;
   /** Local-only durable pin. Stored outside the temporary playback cache. */
   offline_available?: boolean;
+  /** A saved copy of someone else's beat: its files stay as the author made them and it cannot be shared. */
+  copy?: BeatCopy | null;
 }
+
+/** Where a saved copy came from. `source`: null once the author's account is gone; absent while only the list knows the beat. */
+export interface BeatCopy { source?: { userId: string; handle: string } | null }
 
 export interface AppSettings {
   beats_folder: string | null;

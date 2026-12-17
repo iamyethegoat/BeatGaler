@@ -31,6 +31,9 @@ export type CatalogMetadataPatch = Partial<{ name: string; bpm: string; key: str
 export type CatalogBulkTagsOp = { op: "add" | "remove"; tags: string[] };
 export interface CatalogPatchResult { noop: boolean; beat: CatalogBeatDto | null; revision: string; eventSeq?: string; operationId: string; replay: boolean }
 export interface CatalogVersionedItem { beatId: string; expectedVersion: string }
+/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token. */
+export interface CatalogCopyTarget { ownerId: string; beatId: string; doorToken?: string | null }
+export interface CatalogSavedCopy { beatId: string; copy: { sourceOwnerId: string; sourceBeatId: string; savedAt: string }; slots: string[]; replay: boolean }
 /** Presets de metadatos del Publisher: un documento por biblioteca; `version` es la condición para guardar. */
 export interface CatalogPublisherPresets { presets: Record<string, { title: string; description: string; tags: string }>; version: string }
 /** Permisos de publicación del Publisher: cuándo se mandó a publicar cada beat, y el uso frente a los límites del plan (24 horas y 30 días). */
@@ -92,6 +95,9 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     getPublishPermits: async (signal?: AbortSignal) => (await request<CatalogPublishPermits>("GET", "/catalog/v1/publisher/permits", { signal })).body,
     /** Un permiso por beat, todos o ninguno; si el plan no da más, 409 PUBLISH_LIMIT. */
     grantPublishPermits: async (beatIds: string[], signal?: AbortSignal) => (await request<CatalogPublishPermits>("POST", "/catalog/v1/publisher/permits", { body: { beatIds }, signal })).body,
+    /** Ola 5: saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from. */
+    saveCopy: async ({ ownerId, beatId, doorToken }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
+      (await request<CatalogSavedCopy>("POST", "/catalog/v1/copies", { body: doorToken ? { ownerId, beatId, doorToken } : { ownerId, beatId }, idempotencyKey, signal })).body,
     getBeat: async (beatId: string, signal?: AbortSignal) => (await request<CatalogBeatDetail>("GET", `/catalog/v1/beats/${enc(beatId)}`, { signal })).body,
     patchBeat: async (beatId: string, { expectedVersion, patch, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch: CatalogMetadataPatch; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
       assertBeatNameWithinLimit(patch?.name);

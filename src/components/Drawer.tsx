@@ -1,7 +1,8 @@
 // The beat object of the approved design (Studio: Visual.tsx → BeatObject and Metadata), on the real beat:
 //  - one beat, `detail`: cover with its tint, title, stars, BPM and key, tags, files;
 //  - one beat, `edit` (also the review of an import): the same object with its fields open;
-//  - several selected beats: "Edit N beats" (tags and rating; no BPM or key in bulk — owner's decision).
+//  - several selected beats: "Edit N beats" (tags and rating; no BPM or key in bulk — owner's decision);
+//  - a saved copy of someone else's beat (`beat.copy`): where it came from under the name, and nothing that shares it or changes its files.
 // The name stays `Drawer` because the Gallery shells mount it under that name.
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ import { ObjectLayer } from "./ObjectLayer";
 import { TagField } from "./TagField";
 import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } from "../design-system/components";
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
+import { userAvatar } from "../features/social/userAvatar";
 import { appConfirm } from "../lib/dialog";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { platform } from "../platform";
@@ -102,6 +104,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
   const [artworkDrop, setArtworkDrop] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
   const isEdit = mode === "edit";
+  const copy = beat.copy ?? null;
   const bulkCount = selectedCount ?? selectedBeats?.length ?? 0;
   const isBulk = bulkCount > 1;
   const imgRef = useRef<HTMLInputElement>(null);
@@ -315,6 +318,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
   }, [isEdit, isBulk, handleSave]);
 
   const handleImageFile = (file: File) => {
+    if (copy) return; // a copy keeps the author's cover
     if (file.type && !file.type.startsWith("image/")) {
       setError("Artwork must be an image file.");
       return;
@@ -382,7 +386,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
   const cover = data.image_preview_base64 || data.image_base64 || null;
   const fileRow = (title: string, note: ReactNode, has: boolean, pick: () => void) => (
     <Row key={title} hover={false} title={title} note={note}
-      end={!isEdit ? undefined : has ? <Button variant="ghost" disabled={saving} onClick={pick}>Replace</Button> : <Button size={36} icon="plus" disabled={saving} onClick={pick}>Add file</Button>} />
+      end={!isEdit || copy ? undefined : has ? <Button variant="ghost" disabled={saving} onClick={pick}>Replace</Button> : <Button size={36} icon="plus" disabled={saving} onClick={pick}>Add file</Button>} />
   );
 
   return (
@@ -404,7 +408,7 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                 }}>
                 <Artwork beat={data} size={300} />
               </div>
-              {isEdit ? (
+              {isEdit ? !copy && (
                 <div className="bgo-acts">
                   <Button size={36} onClick={() => imgRef.current?.click()}>{data.image_base64 ? "Change cover" : "Add cover"}</Button>
                   {data.image_base64 && <>
@@ -416,11 +420,13 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                 <div className="bgo-acts">
                   <Button variant="primary" icon={playing ? "pause" : "play"} disabled={!onPlay} onClick={() => onPlay?.(beat)}>{playing ? "Pause" : "Play"}</Button>
                   <Button float icon="download" label="Download" disabled={!onDownload} onClick={() => onDownload?.(beat)} />
-                  {/* Coming soon: beatLink */}
-                  {soon("beatLink", <Button float icon="link" label="Copy link" />)}
-                  {/* Publishing to YouTube exists only where the Publisher is mounted; elsewhere it is "Coming soon". */}
-                  {onPublish ? <Button float icon="youtube" tone="youtube" label="Publish to YouTube" onClick={() => onPublish(beat)} />
-                    : <Off><Button float icon="youtube" tone="youtube" label="Publish to YouTube" /></Off>}
+                  {!copy && <>
+                    {/* Coming soon: beatLink */}
+                    {soon("beatLink", <Button float icon="link" label="Copy link" />)}
+                    {/* Publishing to YouTube exists only where the Publisher is mounted; elsewhere it is "Coming soon". */}
+                    {onPublish ? <Button float icon="youtube" tone="youtube" label="Publish to YouTube" onClick={() => onPublish(beat)} />
+                      : <Off><Button float icon="youtube" tone="youtube" label="Publish to YouTube" /></Off>}
+                  </>}
                 </div>
               )}
               <input ref={imgRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif" onChange={e => { const file = e.target.files?.[0]; if (file) handleImageFile(file); e.currentTarget.value = ""; }} />
@@ -453,11 +459,14 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
               </> : <>
                 <h2 id="bgo-beat-title">{data.name}</h2>
                 <Stars value={data.rating} />
+                {/* Until the detail says where it came from, the line keeps its place. */}
+                {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle, avatar: null })} alt="" />}
+                  {copy.source ? `Saved from @${copy.source.handle}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
               </>}
 
-              {!reviewInfo && (
+              {!reviewInfo && !copy && (
                 <div className="bgo-line">
                   {/* Coming soon: visibility, prices */}
                   {soon("visibility", <Segmented label="Visibility" options={[{ value: "private", label: "Private" }, { value: "public", label: "Public" }]} value="private" onChange={nothing} />)}
@@ -480,10 +489,11 @@ export default function Drawer({ beat, mode, tagSuggestions = [], onClose, onSav
                   {FILE_SLOTS.map(({ kind, title }) => {
                     const queued = pendingWebEdit[kind];
                     const current = kind === "MASTER" ? data.assets?.master : kind === "WAV" ? data.assets?.wav : data.assets?.project;
+                    if (copy && !current) return null; // a copy lists the files it came with
                     return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (kind === "MASTER" ? "Cloud MASTER" : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
                   })}
                 </List>
-                {isEdit && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
+                {isEdit && !copy && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
               </>}
 
               {errorLine}
