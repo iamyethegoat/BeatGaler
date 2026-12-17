@@ -41,7 +41,8 @@ async function verifyIdentityAndVault(identity: Promise<void>, vault: Promise<vo
  */
 type OpenState = { name: "open"; session: WebTransportSession; vault: Promise<void> | "ready" | "peer-missing" };
 type RenewingState = { name: "renewing"; session: WebTransportSession | null; renewed: Promise<void> };
-type OpeningState = { name: "opening"; opened: Promise<WebTransportSession> };
+/** `reserved`: el arriendo que la apertura ya reservó (el servidor puede haberlo vinculado aunque la respuesta no haya llegado). */
+type OpeningState = { name: "opening"; opened: Promise<WebTransportSession>; reserved: string | null };
 type ControllerState = { name: "idle" } | OpeningState | OpenState | RenewingState | { name: "closed"; abandoned: boolean };
 const IDLE: ControllerState = { name: "idle" };
 
@@ -78,7 +79,7 @@ export class WebTransportController {
           return state.opened;
         case "idle": {
           playTrace("CONTROLLER_CONNECT_NEW");
-          const opening = { name: "opening" } as OpeningState;
+          const opening = { name: "opening", reserved: null } as OpeningState;
           this.state = opening;
           opening.opened = this.openSession(opening).finally(() => { if (this.state === opening) this.state = IDLE; });
           return opening.opened;
@@ -96,6 +97,7 @@ export class WebTransportController {
     try {
       bootstrap = await this.api.reserve();
       ensureOpening();
+      opening.reserved = bootstrap.session_id;
 
       let session: WebTransportSession;
       try {
@@ -104,10 +106,11 @@ export class WebTransportController {
         // Otra pestaña de esta sesión web vinculó antes la misma reserva (o caducó): se pide otra reserva, una vez, y se vincula esa. La
         // primera ya no es de esta pestaña: nunca se suelta desde aquí.
         if (!isSessionLeaseInvalid(error)) throw error;
-        bootstrap = null;
+        bootstrap = null; opening.reserved = null;
         ensureOpening();
         bootstrap = await this.api.reserve();
         ensureOpening();
+        opening.reserved = bootstrap.session_id;
         session = await observePlayStep("DIRECT_PREPARE", () => this.api.bind(bootstrap!));
       }
       ensureOpening();
@@ -264,11 +267,23 @@ export class WebTransportController {
     return renewing.renewed;
   }
 
-  /** La página se congela: corta el Worker en el acto y no avisa al servidor. Este controlador no se reutiliza. */
+  /** Corta el Worker en el acto y no avisa al servidor (su arriendo ya no vale, o lo suelta quien llama). Este controlador no se reutiliza. */
   abandon(): void {
     this.state = { name: "closed", abandoned: true };
     this.stopRenewalCheck();
     this.runtime.abortImmediately?.();
+  }
+
+  /**
+   * La página se va (recarga, cierre, navegación o caché atrás/adelante): corta el Worker en el acto y suelta en el servidor el arriendo de
+   * este controlador, también el de una apertura a medias. Sin esto cada recarga dejaba un arriendo vivo hasta caducar y unas pocas seguidas
+   * agotaban el tope por usuario. `api.stop` tiene que poder llegar con la página ya cerrada (`keepalive`). Este controlador no se reutiliza.
+   */
+  leave(): void {
+    const state = this.state;
+    const sessionId = state.name === "opening" ? state.reserved : this.currentSession?.session_id ?? null;
+    this.abandon();
+    if (sessionId) void this.api.stop(sessionId).catch(() => {});
   }
 
   async disconnect(): Promise<void> {

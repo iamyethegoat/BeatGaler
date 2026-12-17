@@ -256,6 +256,29 @@ describe("share transport (Ola 3 W2)", () => {
     await transport.close();
   });
 
+  it("leaving the page releases the visitor's lease with keepalive, also while the first bind is still in flight", async () => {
+    const leavePage = () => window.dispatchEvent(new Event("pagehide"));
+    const open = setup();
+    open.transport.adopt({ session: open.server.offer(lease("ds-a")) });
+    await open.transport.ready();
+    leavePage();
+    expect(open.server.bodies("/session/stop")).toEqual([{ sessionId: "ds-a", visitor: VISITOR }]);
+    expect(open.server.calls.at(-1)!.init.keepalive).toBe(true);
+    expect(open.runtime.abortImmediately).toHaveBeenCalledTimes(1);
+    await open.transport.close();
+
+    // Reload before the bind answered: the server may already hold the lease as ACTIVE, and a visitor only gets two.
+    const early = setup();
+    early.runtime.prepareTempAuth.mockImplementationOnce(() => new Promise(() => {}));
+    early.transport.adopt({ session: early.server.offer(lease("ds-b")) });
+    await flushAsync();
+    expect(early.server.calls).toEqual([]);
+    leavePage();
+    expect(early.server.bodies("/session/stop")).toEqual([{ sessionId: "ds-b", visitor: VISITOR }]);
+    expect(early.server.calls.at(-1)!.init.keepalive).toBe(true);
+    await early.transport.close();
+  });
+
   it("repeats a read on a new session when the Worker lost it, and never repeats a permanent failure", async () => {
     const { server, runtime, transport } = setup();
     server.reserve.push(lease("ds-c", "503"));
