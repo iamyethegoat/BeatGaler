@@ -41,8 +41,8 @@ test('LIST conserva la forma y el orden del beat en la respuesta', async (t) => 
     { name: 'referencias y roles', row: ROW(1, { files: [
       { slot: 'ARTWORK', fileId: 'art', role: 'ARTWORK', revision: '3' },
       ...ROW(1).files, { slot: 'FILES:0', role: 'WAV' }, { slot: 'FILES:1', role: 'STEMS' }, { slot: 'PROJECT', role: 'PROJECT' },
-    ] }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":["Trap"],"rating":5,"color":null,"color2":null,"artwork":{"fileId":"art","revision":"3"},"playback":{"fileId":"f1","revision":"1"},"hasArtwork":true,"hasWav":true,"hasStems":true,"hasProject":true,"fileCount":5}' },
-    { name: 'tags y archivos ausentes; portada marcada', row: ROW(1, { tags: null, files: null, has_artwork: true }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":[],"rating":5,"color":null,"color2":null,"artwork":null,"playback":null,"hasArtwork":true,"hasWav":false,"hasStems":false,"hasProject":false,"fileCount":0}' },
+    ] }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":["Trap"],"rating":5,"color":null,"color2":null,"artwork":{"fileId":"art","revision":"3"},"playback":{"fileId":"f1","revision":"1"},"hasArtwork":true,"hasWav":true,"hasStems":true,"hasProject":true,"fileCount":5,"visibility":"PRIVATE","shared":false,"price":null}' },
+    { name: 'tags y archivos ausentes; portada marcada', row: ROW(1, { tags: null, files: null, has_artwork: true, visibility: 'PUBLIC', shared: true }), wire: '{"id":"b1","version":"1","state":"ACTIVE","name":"Beat 1","bpm":"120","key":"Cm","tags":[],"rating":5,"color":null,"color2":null,"artwork":null,"playback":null,"hasArtwork":true,"hasWav":false,"hasStems":false,"hasProject":false,"fileCount":0,"visibility":"PUBLIC","shared":true,"price":null}' },
   ];
   for (const { name, row, wire } of cases) {
     await t.test(name, async () => {
@@ -78,6 +78,22 @@ test('parseListRequest: defaults C12 §4.1, enums/limit estrictos, escalares rep
   assert.equal(queries.likePattern('50%_\\x'), '%50\\%\\_\\\\x%');
 });
 
+test('parseListRequest Ola 4: folder, loose y visibility entran en el hash solo si se piden (los cursores de hoy siguen valiendo)', () => {
+  const { canonicalJson, sha256Hex } = authority;
+  const plain = queries.parseListRequest({ q: 'a' });
+  assert.equal(plain.filterHash, sha256Hex(canonicalJson({ state: 'ACTIVE', q: 'a', includeMode: 'any', include: [], exclude: [] })), 'sin filtros nuevos: el mismo hash que antes');
+  assert.equal(queries.parseListRequest({ q: 'a', loose: 'false' }).filterHash, plain.filterHash);
+  const folder = 'fo-00000000-0000-4000-8000-000000000000';
+  const hashes = [plain, queries.parseListRequest({ q: 'a', folder }), queries.parseListRequest({ q: 'a', loose: 'true' }),
+    queries.parseListRequest({ q: 'a', visibility: 'PUBLIC' }), queries.parseListRequest({ q: 'a', visibility: 'PRIVATE' })].map((r) => r.filterHash);
+  assert.equal(new Set(hashes).size, hashes.length);
+  const r = queries.parseListRequest({ folder, visibility: 'PUBLIC' });
+  assert.deepEqual([r.folder, r.loose, r.visibility], [folder, false, 'PUBLIC']);
+  const bad = (q, reason) => assert.throws(() => queries.parseListRequest(q), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, JSON.stringify(q));
+  bad({ folder: 'fo-1' }, 'FOLDER'); bad({ folder: [folder, folder] }, 'REPEATED_SCALAR'); bad({ folder, loose: 'true' }, 'FOLDER_AND_LOOSE');
+  bad({ loose: 'yes' }, 'ENUM'); bad({ visibility: 'public' }, 'ENUM');
+});
+
 test('listBeats: transacción REPEATABLE READ READ ONLY con statement_timeout, sin legacy_json, LIMIT+1, orden por tupla y cursores next/resume', async () => {
   const pool = fakePool({ rows: [ROW(1), ROW(2), ROW(3)] });
   const q = make(pool);
@@ -91,7 +107,7 @@ test('listBeats: transacción REPEATABLE READ READ ONLY con statement_timeout, s
   assert.deepEqual(main.params, ['u1', 'native-g', 'ACTIVE']);
   assert.equal(pool.client.released, 1);
   assert.equal(page.items.length, 2); assert.deepEqual(page.items.map((i) => i.id), ['b1', 'b2']);
-  assert.deepEqual(Object.keys(page.items[0]).sort(), ['artwork', 'bpm', 'color', 'color2', 'fileCount', 'hasArtwork', 'hasProject', 'hasStems', 'hasWav', 'id', 'key', 'name', 'playback', 'rating', 'state', 'tags', 'version']);
+  assert.deepEqual(Object.keys(page.items[0]).sort(), ['artwork', 'bpm', 'color', 'color2', 'fileCount', 'hasArtwork', 'hasProject', 'hasStems', 'hasWav', 'id', 'key', 'name', 'playback', 'price', 'rating', 'shared', 'state', 'tags', 'version', 'visibility']);
   assert.deepEqual(page.items[0].playback, { fileId: 'f1', revision: '1' });
   assert.deepEqual([page.startOrdinal, page.totalLibrary, page.totalMatched, page.previousCursor, page.revision, page.epoch, page.sortProfile], [0, 3, 3, null, '5', '1', 'catalog-order-v1']);
   assert.ok(page.nextCursor && page.resumeCursor);

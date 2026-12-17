@@ -123,6 +123,8 @@ const CATALOG_REQUIRED_TABLES = Object.freeze([
   'catalog_publish_permits',
   // Ola 2 (0052, 0054): BGE1 file keys and a beat's sharing facts.
   'catalog_operation_keys', 'catalog_file_keys', 'catalog_key_holds', 'catalog_beat_sharing',
+  // Ola 4 (0070, 0071, 0073): public profiles, idempotent requests, folders and the profile photo.
+  'catalog_public_profiles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
 ]);
 // Guardas 0027 que el contrato exige presentes (NATIVO r2.1 §3.2, §5.1, §6, §7). No relajan nada de 0026.
 const CATALOG_NATIVE_REQUIRED = Object.freeze([

@@ -12,7 +12,7 @@
 
 const crypto = require('crypto');
 const { canonicalJson, sha256Hex } = require('./authority');
-const { CatalogQueryError, inputInvalid, createCursorSigner, keysFromEnv, keysFromConfig } = require('./cursor');
+const { CatalogQueryError, inputInvalid, notFound, createCursorSigner, keysFromEnv, keysFromConfig } = require('./cursor');
 const { createLibraryTx, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS } = require('./library-tx');
 const { SEARCH_TEXT_SEP, QUERY_BEAT_COLUMNS, itemDto } = require('./beat-projection');
 
@@ -34,6 +34,8 @@ const STATES = Object.freeze(['ACTIVE', 'TRASH']);
 const SORTS = Object.freeze(['manual', 'rating', 'name', 'bpm']);
 const ORDERS = Object.freeze(['asc', 'desc']);
 const INCLUDE_MODES = Object.freeze(['any', 'all']);
+const VISIBILITIES = Object.freeze(['PUBLIC', 'PRIVATE']);
+const FOLDER_ID_RE = /^fo-[0-9a-f-]{36}$/;
 const LIMITS = Object.freeze({ LIMIT_DEFAULT, LIMIT_MAX, FILES_LIMIT_MAX, FACETS_LIMIT_MAX, QUERY_SET_BATCH_MAX, Q_MAX_BYTES, PAGE_MAX_BYTES, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS, LEGACY_OFFSET_MAX, LEGACY_BLOCK });
 
 // ---------- tuplas de orden (C12 §4.3): todas ASC para comparar filas; rating como 255 - rating_display ----------
@@ -92,8 +94,16 @@ function parseBool(raw, param) {
   if (raw !== 'true' && raw !== 'false') throw inputInvalid('ENUM', { param, allowed: ['true', 'false'] });
   return raw === 'true';
 }
+// Ola 4: carpeta, sueltos y visibilidad entran solo si se piden, así el hash (y los cursores) de una petición sin ellos no cambia.
+function scopeOf(f) {
+  const s = {};
+  if (f.folder) s.folder = f.folder;
+  if (f.loose) s.loose = true;
+  if (f.visibility) s.visibility = f.visibility;
+  return s;
+}
 function filterHashOf(f) {
-  return sha256Hex(canonicalJson({ state: f.state, q: f.q, includeMode: f.includeMode, include: f.includeTags, exclude: f.excludeTags }));
+  return sha256Hex(canonicalJson({ state: f.state, q: f.q, includeMode: f.includeMode, include: f.includeTags, exclude: f.excludeTags, ...scopeOf(f) }));
 }
 // q lógico = search.trim().toLowerCase() (librarySelectors.ts:17); vacío no filtra.
 function canonicalQ(raw) {
@@ -117,7 +127,13 @@ function parseListRequest(query = {}) {
   if (edge !== undefined && edge !== 'last') throw inputInvalid('ENUM', { param: 'edge', allowed: ['last'] });
   if (cursor !== undefined && edge !== undefined) throw inputInvalid('CURSOR_AND_EDGE');
   if (query.bgPage !== undefined || query.offset !== undefined) throw inputInvalid('LEGACY_PARAM_ON_CATALOG_LIST');
-  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags });
+  // Ola 4: folder=<fo-…> (los beats de una carpeta del dueño), loose=true (los que no están en ninguna) y visibility=PUBLIC|PRIVATE.
+  const folder = scalar(query, 'folder') ?? null;
+  if (folder !== null && !FOLDER_ID_RE.test(folder)) throw inputInvalid('FOLDER');
+  const loose = parseBool(scalar(query, 'loose'), 'loose');
+  if (folder && loose) throw inputInvalid('FOLDER_AND_LOOSE');
+  const visibility = parseEnum(scalar(query, 'visibility'), VISIBILITIES, null, 'visibility');
+  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags, folder, loose, visibility });
   return Object.freeze({ ...filters, sort, order, limit, includeTotal, cursor: cursor || null, edge: edge || null, filterHash: filterHashOf(filters) });
 }
 
@@ -185,6 +201,11 @@ function filterSql(f, params, mode = f.q ? (searchMode(f.q) === 'GRAMS' ? 'FIELD
     params.push(f.excludeTags); const p = `$${params.length}`;
     parts.push(`NOT EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.label = ANY(${p}::text[]))`);
   }
+  // Ola 4: la fila de compartir del beat (sin fila: suelto y PRIVATE). La carpeta usa su índice parcial (dueño, carpeta).
+  const sharing = (cond) => `EXISTS (SELECT 1 FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id AND ${cond})`;
+  if (f.folder) { params.push(f.folder); parts.push(`b.beat_id IN (SELECT s.beat_id FROM catalog_beat_sharing s WHERE s.owner_user_id = $1 AND s.folder_id = $${params.length})`); }
+  if (f.loose) parts.push(`NOT ${sharing('s.folder_id IS NOT NULL')}`);
+  if (f.visibility) parts.push(`${f.visibility === 'PRIVATE' ? 'NOT ' : ''}${sharing("s.privacy = 'PUBLIC'")}`);
   return parts.length ? ' AND ' + parts.join(' AND ') : '';
 }
 function tupleRow(sort) { return `ROW(${TUPLES[sort].join(', ')})`; }
@@ -244,7 +265,9 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   async function listBeats({ userId, query = {}, request = null } = {}) {
     const req = request || parseListRequest(query);
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
-      const hasFilters = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0;
+      const hasFilters = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0 || Boolean(req.folder || req.loose || req.visibility);
+      // Una carpeta ajena o inexistente es 404, no una lista vacía.
+      if (req.folder && !(await client.query('SELECT 1 FROM catalog_folders WHERE user_id = $1 AND folder_id = $2', [uid, req.folder])).rows.length) throw notFound('folder');
       let cur = null;
       if (req.cursor) cur = verifyCursor(req.cursor, lib, uid, req);
       const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
@@ -318,12 +341,16 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const r = await client.query(`SELECT ${QUERY_BEAT_COLUMNS}, b.sort_order, b.telegram_topic_id::text AS telegram_topic_id, b.created_at, b.updated_at,
           (SELECT json_build_object('trashId', te.trash_id, 'trashedAt', te.trashed_at, 'purgeAfter', te.purge_after) FROM catalog_trash_entries te
-             WHERE te.user_id = b.user_id AND te.generation_id = b.generation_id AND te.beat_id = b.beat_id) AS trash
+             WHERE te.user_id = b.user_id AND te.generation_id = b.generation_id AND te.beat_id = b.beat_id) AS trash,
+          (SELECT json_build_object('folderId', f.folder_id, 'name', f.name) FROM catalog_beat_sharing s
+             JOIN catalog_folders f ON f.user_id = s.owner_user_id AND f.folder_id = s.folder_id
+             WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS folder
         FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3 AND b.state IN ('ACTIVE', 'TRASH', 'PURGING')`, [uid, lib.active_generation_id, beatId]);
       const row = r.rows[0];
       if (!row) throw new CatalogQueryError('NOT_FOUND', 404, 'beat is not accessible', {});
       const dto = itemDto(row);
-      return { ...dto, manualRank: row.manual_rank, trash: row.trash || null, updatedAt: row.updated_at, etag: `W/"${row.id.length}-${row.version}"`,
+      // Ola 4: su carpeta (como mucho una) o null.
+      return { ...dto, folder: row.folder || null, manualRank: row.manual_rank, trash: row.trash || null, updatedAt: row.updated_at, etag: `W/"${row.id.length}-${row.version}"`,
         authorityEra: lib.authority_era, epoch: lib.authority_epoch, revision: lib.revision, generationId: lib.active_generation_id };
     });
   }
@@ -457,7 +484,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   const setDto = (s) => ({ setId: s.set_id, status: s.status, scope: s.scope, generationId: s.generation_id, authorityEra: s.authority_era, epoch: s.authority_epoch,
     baseRevision: s.base_revision, memberCount: Number(s.member_count), checkpointSeq: Number(s.checkpoint_seq), predicateHash: s.predicate_hash, errorCode: s.error_code });
   function predicateOf(filters) {
-    const p = { version: 1, searchProfile: SEARCH_PROFILE, state: filters.state, q: filters.q, includeMode: filters.includeMode, include: filters.includeTags, exclude: filters.excludeTags };
+    const p = { version: 1, searchProfile: SEARCH_PROFILE, state: filters.state, q: filters.q, includeMode: filters.includeMode, include: filters.includeTags, exclude: filters.excludeTags, ...scopeOf(filters) };
     const json = canonicalJson(p);
     if (Buffer.byteLength(json, 'utf8') > PREDICATE_MAX_BYTES) throw new CatalogQueryError('QUERY_SET_PREDICATE_TOO_LARGE', 413, 'query-set predicate exceeds 8 KiB', { max_bytes: PREDICATE_MAX_BYTES });
     return { json, hash: filterHashOf(filters), filters: p };
@@ -510,7 +537,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         return { ...setDto(s), status: 'STALE', advanced: 0 };
       }
       const pred = JSON.parse(s.predicate_json);
-      const filters = { state: pred.state, q: pred.q, includeMode: pred.includeMode, includeTags: pred.include, excludeTags: pred.exclude };
+      const filters = { state: pred.state, q: pred.q, includeMode: pred.includeMode, includeTags: pred.include, excludeTags: pred.exclude, folder: pred.folder || null, loose: pred.loose === true, visibility: pred.visibility || null };
       const params = [uid, s.generation_id, filters.state];
       const splan = filters.q ? await planSearch(client, uid, s.generation_id, filters.state, filters.q) : { mode: null };
       if (splan.mode === 'GRAMS') splan.mode = 'GRAMS_SAFE'; // READ COMMITTED: no asumir que planSearch y la consulta ven las mismas filas NULL
@@ -582,5 +609,5 @@ function buildCatalogQueries(options = null) {
 }
 
 module.exports = {
-  LIMITS, NAME_COLLATION, SORTS, ORDERS, TUPLES, parseListRequest, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, createCatalogQueries, buildCatalogQueries,
+  LIMITS, NAME_COLLATION, SORTS, ORDERS, TUPLES, FOLDER_ID_RE, parseListRequest, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, createCatalogQueries, buildCatalogQueries,
 };
