@@ -1277,3 +1277,47 @@ Sonda nueva: `scripts/catalog-lab/probe-e2e-ui.mjs --phase auth|edit|filter|tras
 **Pruebas:** `catalog-check unit` PASS; `run-cloud-tests` 147/147 PASS. Integración con PostgreSQL: solo CI.
 
 **Reservas:** la primera subida del LAB quedó CANCELED sin causa clara (no reproducida en 7 subidas más); la portada no se pinta en la tarjeta al momento (sí tras recargar); la línea `catalog_jobs_pkey` del log es ruido (`enqueueOnce` del worker descarta ese 23505 a propósito); los arriendos quedan ACTIVE al cerrar el navegador hasta caducar; la renovación de clave durante una descarga no se dio (la descarga de 16 MiB duró 7 s).
+
+## B1 (Ola 3). Puerta G-SHARE en el LAB: Quick Packs y enlaces de punta a punta contra Telegram de prueba real (2026-12-17, rama `local/limpieza-ola3-b1-20261217` desde `0ec2c12`)
+
+**Alcance real:** Bot20, MASTER de prueba, y el canal «BG LAB cajón 1» (-1005892846351) ya creado en M1; `testborrar` solo en el preflight. Sin canales nuevos y sin borrar mensajes. PostgreSQL efímero del LAB (54411), Cloud 4250, Vite 1550 y un build de producción servido con `vite preview` (1552), Chrome 152 aislado, perfil nuevo por visita. El descriptor de M1 se perdió con su worktree; se generó otro (12 h, `production:false`, los dos chats). Máquina compartida y cargada: tiempos absolutos inflados.
+
+**Un solo bot, dos papeles:** un visitante exige un bot VISITOR (trigger BGN04) y el LAB real solo tiene Bot20. La prueba va en dos tiempos: el dueño sube con Bot20 TRANSPORT; cerrado su navegador, `real-bot-role.cjs VISITOR` cambia el papel en la base del LAB y `real-drawers.cjs monitor --apply` ve la deriva y MASTER vuelve a nombrar al bot **solo con `other`** en el canal (EditAdmin real, 1,8 s). Al acabar, lo mismo de vuelta a TRANSPORT: el canal queda como lo dejó M1. Con ese bot de solo lectura real leyeron todos los visitantes.
+
+**Resultados** (14 visitas sin cuenta; 12 con audio):
+
+| Punto | Resultado | Números |
+|---|---|---|
+| Preflight solo lectura | PASS | Bot20 sin webhook; MASTER creador; canal CHANNEL |
+| Subida de 3 MP3 y una portada (dueño, Web) | PASS | 2,2–8,7 s de guardar a importado |
+| Crear pack (Select → Select All → Quick Pack → Create link) | PASS | 1,9 s; 3 beats, descargas permitidas |
+| Crear pack sin descargas (menú de la tarjeta) | PASS | 2,9 s |
+| Crear enlace de un beat (menú → Copy link) | PASS con reserva | enlace ON, solo escucha; en Chrome sin ventana el portapapeles se niega y sale «Couldn't copy the link.» |
+| Abrir como visitante, móvil emulado (390×844, dpr 3, táctil, UA Android) y escritorio | PASS | sin cookies; dueño visible («v09u374c649f · 3 beats»); `/open` 56–205 ms (9,7 s el primero tras reiniciar el Cloud, con el bot aún precalentando); página lista 4,2–5,7 s con build y 4,2–24 s con Vite dev (incluye el arranque del perfil nuevo) |
+| Play en frío (toque en cuanto hay página) | PASS | build: 2,7 s móvil y 2,4 s escritorio; Vite dev 3,0–6,0 s. Del enlace al primer sonido: 7,1 s y 8,1 s con build |
+| Play tibio (toque 5 s después) | PASS | 430 ms (pack) y 596 ms (enlace); otro beat del pack 125–177 ms |
+| Seek 0,6 → 0,8 → 0,1 y pausa/reanudar | PASS | 20–63 ms por salto (el archivo ya está leído) |
+| Descarga MP3 (pack con descargas) | PASS | 1,0–1,3 s; 724 112 B; audio idéntico al original |
+| Autor del MP3 | PASS | ID3 2.3: TPE1 = `v09u374c649f` (nombre público del dueño), TIT2, APIC |
+| «Download all» | PASS | `B1 Pack.zip` 1 407 610 B en 1,2–2,1 s; 3 MP3 en orden, sin compresión, TPE1 en los tres |
+| Descarga apagada (pack «solo escucha» y enlace) | PASS | sin botones, `files` vacío, `/downloaded` → `counted:false` |
+| Contadores en la página del dueño | PASS | «12 plays · 18 downloads · 0 saves» = API (6 visitas × 2 beats oídos y × 3 beats bajados; una descarga por visitante y beat); pack solo escucha «2 plays · 0 downloads» |
+| Apagar el enlace (··· → Turn off link) | PASS | 1,1 s; visitante móvil y escritorio: «This link isn't available.» (`/open` 404); el otro pack sigue abriendo |
+| FLOOD | PASS | 0 FLOOD_WAIT, 0 respuestas 429/503 en ~360 lecturas; por visita p50 97–255 ms, p90 521–1397 ms, máx 2168 ms; `flood_until` vacío |
+| Telegram (MASTER, lectura) | PASS | 4 documentos `.bin`, `application/octet-stream`, id = SQL, sin cabecera ID3/MPEG ni trozos del MP3 original; ningún mensaje nuevo tras los visitantes |
+| Texto visible | PASS | ninguna página del visitante dice Telegram |
+
+**Fallos del producto:** ninguno. Cambios solo de LAB: `probe-share-real.mjs`, `real-bot-role.cjs`, `real-tgcheck.cjs`, y `lab.cjs` pasa `BEATGALER_DOORS_ENABLED` en modo real.
+
+**Reservas y hallazgos:**
+1. Los objetivos de G-SHARE (enlace → primera nota p50 ≤ 3 s; tibio p50 ≤ 300 ms) **no se cumplen aquí** (7–8 s y 0,43–0,6 s), con Chrome emulado, perfil nuevo y máquina saturada. No es veredicto: lo da un teléfono real.
+2. **Sin medir:** capacidad de un bot VISITOR (10/25/50/100 sesiones hasta FLOOD), el tope por bot y el relevo bajo flood. Con un solo bot y el tope de 8 arriendos por origen no se puede desde esta máquina; `scripts/bench/share-visitor-lab.mjs` no se escribió.
+3. `drawers-cli` no tiene cómo cambiar el papel de un bot que ya está en la familia (`add-bots` responde `BOT_ROLE_MISMATCH`); el diseño (§2.2 «Ampliar») lo da por hecho. En el LAB se hizo por SQL más el monitor.
+4. Página del pack del dueño: un beat sin BPM ni tonalidad muestra «BPM ·», y sin portada queda un recuadro vacío (en la del visitante sale su fondo propio).
+5. El primer visitante tras reiniciar el Cloud pagó el login del bot (9,7 s en `/open`): el precalentado del bot VISITOR tardó 5,7 s y llegó a la vez.
+6. `real-tgcheck.cjs` no puede usar la sesión MASTER acotada del operador: los documentos están en otro centro de datos y esa sesión de una conexión se queda esperando. Usa un cliente normal bajo el mismo cerrojo.
+7. Dos pasadas del monitor del Cloud no corrieron mientras la comprobación tenía MASTER (1 `MASTER_BUSY` registrado, esperado).
+
+**Solo lo confirma un teléfono real:** Safari de iPhone (ManagedMediaSource; aquí `mms:false`), navegadores dentro de apps (arranque por tramos sin MSE), el toque real y el desbloqueo de audio, la pantalla de bloqueo (Media Session), la descarga y el ZIP en el móvil (dónde se guardan, memoria), la red 4G y los tiempos de G-SHARE.
+
+**Pruebas:** no cambia código del producto. El CI Web venía en rojo desde M1 (`13f04dc`): `tests/vite-watch.test.mjs` armaba su espacio en `tmp/`, que Vite ignora desde entonces; ahora lo arma en `.vite-watch-*` y comprueba además que `tmp/` se ignora. CI de la rama en verde (run 49987515310, `bced45f`).
