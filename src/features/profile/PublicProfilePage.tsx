@@ -1,13 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { publicCopy } from "./publicCopy";
-import { Button } from "../../design-system/components";
+import { Button, MenuButton } from "../../design-system/components";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { PublicBeatGrid } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
 import { useVisitorMedia } from "./useVisitorMedia";
+import { findDiscoverablePerson, socialApi, type PersonItem } from "../social/socialApi";
+import { FriendRequestButton } from "../social/FriendRequestButton";
+import type { ReportTarget } from "../moderation/reportApi";
+import type { ReportSubject } from "../moderation/ReportObject";
+import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import "./publicProfile.css";
+
+const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
 
 const publicApi = createPublicProfileApi();
 type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
@@ -96,6 +103,9 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [save] = useState(publicCopy);
   const [saving, setSaving] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
+  const [person, setPerson] = useState<PersonItem>();
+  const [sending, setSending] = useState(false);
+  const [report, setReport] = useState<{ target: ReportTarget; subject: ReportSubject }>();
   useEffect(() => {
     if (actions || !hasPossibleWebSession()) return;
     let active = true;
@@ -126,10 +136,21 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     if (!profile) return;
     const canonical = publicProfilePath({ handle: profile.handle, folderId, beatId });
     if (window.location.pathname !== canonical) window.history.replaceState(window.history.state, "", canonical + window.location.search);
-    document.title = `@${profile.handle} — BeatGaler`;
+    document.title = `${profile.handle} — BeatGaler`;
   }, [profile, folderId, beatId]);
 
   const { data, error } = state;
+  const socialHandle = signedIn && data && !data.viewer.isOwner && !folderId && !beatId ? profile?.handle : undefined;
+  useEffect(() => {
+    if (!socialHandle) return;
+    const request = new AbortController();
+    void findDiscoverablePerson(socialApi(), socialHandle, request.signal).then(match => {
+      if (!request.signal.aborted) setPerson(match);
+    }).catch(() => {});
+    return () => request.abort();
+  }, [socialHandle]);
+  const visitorPerson = person?.user.handle === socialHandle ? person : undefined;
+  const sendContext = useProfileSend(visitorPerson?.relationship === "FRIEND");
   const openBeat = details ?? data?.beat;
   const media = useVisitorMedia(api, data && !error && !data.viewer.isOwner && !actions ? profile?.handle : undefined, setNotice);
   const coverOf = suppliedCover ?? media?.coverOf;
@@ -143,15 +164,27 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const { profile: owner, folder, beat } = data;
   const canonicalRoute = { ...route, handle: owner.handle };
   const home = publicProfilePath({ handle: owner.handle });
-  const visitor: VisitorActions = actions ?? {
-    ...media, signedIn: signedIn || data.viewer.isOwner,
-    canSaveCopy: item => item.downloadable === true,
-    onSaveCopy: async item => {
-      setNotice("Saving…");
-      setSaving(true);
-      try { await save({ ownerId: "@" + owner.handle, beatId: item.beatId }, setNotice); }
-      finally { setSaving(false); }
-    },
+  function reportBeat(item: PublicBeat) {
+    setReport({ target: { kind: "BEAT", handle: owner.handle, beatId: item.beatId },
+      subject: { title: item.name, note: owner.handle, image: coverOf?.(item.beatId) } });
+  }
+  function reportPage() {
+    setReport(folder ? { target: { kind: "FOLDER", handle: owner.handle, folderId: folder.folderId },
+      subject: { title: folder.name, note: owner.handle, image: folder.coverBeatIds.map(id => coverOf?.(id)).find(Boolean) } } :
+      { target: { kind: "PROFILE", handle: owner.handle }, subject: { title: owner.handle, image: avatar } });
+  }
+  const visitor: VisitorActions = {
+    onReport: reportBeat,
+    ...(actions ?? {
+      ...media, signedIn: signedIn || data.viewer.isOwner,
+      canSaveCopy: item => item.downloadable === true,
+      onSaveCopy: async item => {
+        setNotice("Saving…");
+        setSaving(true);
+        try { await save({ ownerId: "@" + owner.handle, beatId: item.beatId }, setNotice); }
+        finally { setSaving(false); }
+      },
+    }),
   };
   const face = avatar ? <img className="o45-face" src={avatar} alt="" /> :
     <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
@@ -166,15 +199,29 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   return <div className="bg-root o45-m" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
     <ProfileAura colors={owner.colors} />
     <div className="o45-m-bar">
-      {folder || beat ? <Button float icon="back" label={`Back to @${owner.handle}`} onClick={() => onNavigate(home)} /> : <span />}
-      <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
+      {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
+        visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} /> : <span />}
+      <div>
+        <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
+        {!beat && !data.viewer.isOwner && <MenuButton items={[{ id: "report", label: "Report" }]} label="Page actions" align="right" onPick={reportPage}>
+          {(open, toggle) => <Button float icon="more" label={folder ? "Folder actions" : "Profile actions"}
+            aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
+        </MenuButton>}
+      </div>
     </div>
     <main>
-      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face}@{owner.handle} · {folder.beatCount} beats</p></div></div> :
+      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face}{owner.handle} · {folder.beatCount} beats</p></div></div> :
         <div className="vx-hero">
           {face}
-          <h1>@{owner.handle}</h1>
-          <p>{[owner.line, `${owner.publicBeats} public beats`].filter(Boolean).join(" · ")}</p>
+          <h1>{owner.handle}</h1>
+          <p>{[owner.line, `${owner.publicBeats} public beats`, visitorPerson && `${visitorPerson.counts.friends} friends`].filter(Boolean).join(" · ")}</p>
+          {visitorPerson && <div>
+            <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary
+              onRelationship={relationship => setPerson(current => current && { ...current, relationship,
+                counts: { ...current.counts, friends: current.counts.friends + Number(relationship === "FRIEND" && current.relationship !== "FRIEND") },
+              })} onNotice={value => setNotice(value.text)} />
+            {sendContext && <Button onClick={() => setSending(true)}>Send a beat</Button>}
+          </div>}
         </div>}
       {!!data.tags?.length && <nav className="vx-tags" aria-label="Tags">
         <button type="button" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
@@ -186,14 +233,20 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
-      {openBeat && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
+      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
         notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
         onDownload={visitor.canDownload?.(openBeat) && visitor.onDownload ? () => {
           void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
         } : undefined}
         onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
+        onReport={!data.viewer.isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
         onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
       {!openBeat && notice && <p role="status">{notice}</p>}
     </main>
+    <Suspense fallback={null}>
+      {report && <VisitorReportObject {...report} onClose={() => setReport(undefined)} />}
+      {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
+        onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice("Sent to Inbox"); }} />}
+    </Suspense>
   </div>;
 }

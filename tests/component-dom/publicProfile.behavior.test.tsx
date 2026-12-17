@@ -5,6 +5,8 @@ import * as transport from "../../src/share/shareTransport";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as webSession from "../../src/features/auth/webSession";
+import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
 import WebExperience from "../../src/app/WebExperience";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
@@ -16,7 +18,7 @@ const beat = (beatId: string, name: string): PublicBeat => ({
   beatId, name, bpm: 120, key: "A minor", tags: ["Dark"], color: null, color2: null, artwork: null,
   publishedOn: "2026-12-16", price: null, owner: { handle: "mika" },
 });
-const loose = beat("loose", "City lights");
+const loose = { ...beat("loose", "City lights"), rating: 4 };
 const inside = beat("inside", "Moonlight");
 const second = beat("next", "Drift");
 
@@ -53,6 +55,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  localStorage.removeItem(WEB_SESSION_MARKER_KEY);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -81,7 +84,8 @@ describe("public profile", () => {
     expect([...host.querySelectorAll(".bg-card-name")].map(el => el.textContent)).toEqual(["Late nights", "City lights···"]);
     await click("Open Late nights");
     expect(location.pathname).toBe("/mika/f/" + folderId);
-    expect(host.textContent).toContain("@mika · 1 beats");
+    expect(host.querySelector(".vx-head p")?.textContent).toContain("mika · 1 beats");
+    expect(host.querySelector(".vx-head p")?.textContent).not.toContain("@");
     expect(named("Play Moonlight")).toBeDefined();
     expect(named("Play City lights")).toBeUndefined();
     await act(async () => {
@@ -90,7 +94,126 @@ describe("public profile", () => {
         history.back();
       });
     });
-    await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("@mika"));
+    await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("mika"));
+  });
+
+  it("renders ratings from the catalog without treating missing ratings as zero", async () => {
+    vi.stubGlobal("fetch", server());
+    await open("/mika");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('[aria-label="4 of 5 stars"]')).not.toBeNull();
+    });
+    await click("Load more");
+    expect(host.querySelectorAll(".bg-stars")).toHaveLength(1);
+  });
+
+  function signedIn() {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    vi.spyOn(webSession, "restoreBeatGalerSession").mockResolvedValue({ id: "u-visitor" } as never);
+  }
+
+  it("lets a signed-in visitor return to Gallery and request friendship once", async () => {
+    signedIn();
+    const fallback = server();
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.includes("/social/v1/people?")) return Response.json({ items: [{
+        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "NONE",
+        counts: { friends: 31 }, status: null,
+      }], next: null });
+      if (path.endsWith("/friends/requests")) return Response.json({ state: "PENDING", requestId: "r-1" }, { status: 201 });
+      return fallback(input);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const onNavigate = vi.fn();
+    await act(async () => root.render(<PublicProfilePage route={{ handle: "mika" }} onNavigate={onNavigate} />));
+    expect(host.textContent).toContain("31 friends");
+    await click("Back to Gallery");
+    expect(onNavigate).toHaveBeenCalledWith("/gallery");
+    expect(named("Send a beat")).toBeUndefined();
+    await click("Add friend");
+    expect(named("Requested")).toBeDefined();
+    const requests = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/friends/requests"));
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0][1]?.body))).toEqual({ userId: "u-mika" });
+  });
+
+  it("opens the login gate when an anonymous visitor chooses Report", async () => {
+    const fetcher = server();
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => { await import("../../src/features/moderation/VisitorReportObject"); });
+    await open("/mika");
+    await click("More options for City lights");
+    expect(named("Log in")?.getAttribute("href")).toBe("/login");
+    await click("Report");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Log in to report");
+    });
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/public/reports"))).toBe(false);
+  });
+
+  it.each([
+    ["/mika", "More options for City lights", { kind: "BEAT", handle: "mika", beatId: "loose" }, "City lights"],
+    ["/mika", "Profile actions", { kind: "PROFILE", handle: "mika" }, "mika"],
+    ["/mika/f/" + folderId, "Folder actions", { kind: "FOLDER", handle: "mika", folderId }, "Late nights"],
+  ] as const)("reports %s via %s against the selected target", async (path, menu, target, title) => {
+    signedIn();
+    const fallback = server();
+    const submit = vi.fn();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/public/reports")) return fallback(input);
+      submit(JSON.parse(String(init?.body)));
+      return Response.json({ reportId: "report-id", state: "OPEN" });
+    });
+    await open(path);
+    await click(menu);
+    await click("Report");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('[role="dialog"] .bg-row-text b')?.textContent).toBe(title);
+    });
+    await click("Spam");
+    await click("Submit");
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, reason: "SPAM" }));
+  });
+
+  it("sends only a selected library beat to the friend whose profile is open", async () => {
+    signedIn();
+    const fallback = server();
+    const send = vi.fn();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/social/v1/people?")) return Response.json({ items: [{
+        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "FRIEND",
+        counts: { friends: 2 }, status: null,
+      }], next: null });
+      if (url.endsWith("/catalog/v1/context")) return Response.json({ authority_era: "1", authority_epoch: "2", capabilities: { inboxSend: true } });
+      if (url.includes("/catalog/v1/beats?")) return Response.json({ items: [
+        { id: "my-beat", name: "My beat", bpm: "120", key: "A minor", playback: { fileId: "file" } },
+        { id: "my-copy", name: "My saved copy", copy: {}, playback: { fileId: "copied-file" } },
+      ], nextCursor: null });
+      if (url.endsWith("/catalog/v1/inbox/send")) {
+        send(JSON.parse(String(init?.body)), init?.headers);
+        return Response.json({ recipients: 1, replay: false });
+      }
+      return fallback(input);
+    });
+    await open("/mika");
+    await vi.waitFor(() => expect(named("Send a beat")).toBeDefined());
+    await click("Send a beat");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector(".bg-row-text b")?.textContent).toBe("My beat");
+    });
+    expect(host.textContent).not.toContain("My saved copy");
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => (host.querySelector(".bg-row-text b") as HTMLElement).click());
+    await click("Send to 1 friend");
+    expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"], allowDownload: false },
+      expect.objectContaining({ "X-Catalog-Era": "1", "X-Catalog-Epoch": "2", "Idempotency-Key": expect.any(String) }));
+    expect(host.textContent).toContain("Sent to Inbox");
   });
 
   it("uses cursor pages without duplicate cards and finds folder beats by tag", async () => {

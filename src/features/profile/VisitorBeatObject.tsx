@@ -17,8 +17,8 @@ export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isO
   return () => onSaveCopy(beat);
 }
 
-export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, onSaveCopy, notice, saving }: {
-  beat: PublicBeat; cover?: string; notice?: string; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>;
+export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, onSaveCopy, onReport, notice, saving }: {
+  beat: PublicBeat; cover?: string; notice?: string; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
 }) {
   return <Overlay onClose={onClose}>
     <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose} style={{ width: 860 }}>
@@ -29,6 +29,7 @@ export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, on
             <Button variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
             {onDownload && <Button icon="download" label="Download" onClick={onDownload} />}
             {onSaveCopy && <Button disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}
+            {onReport && <Button onClick={onReport}>Report</Button>}
           </div>
         </div>
         <div>

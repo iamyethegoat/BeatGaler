@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
+import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
@@ -33,7 +33,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
       if (save) {
         items.push({ id: "save", label: "Save a copy", icon: "plus" });
       }
-      if (actions.signedIn && actions.onReport && !isOwner) items.push({ id: "s", kind: "separator" }, { id: "report", label: "Report" });
+      if (actions.onReport && !isOwner) items.push({ id: "s", kind: "separator" }, { id: "report", label: "Report" });
       if (!actions.signedIn) items.push({ id: "login", label: "Log in", href: "/login" });
 
       function pick(id: string) {
@@ -57,7 +57,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
           </MenuButton>
         </div>
         <div className="bg-card-line">
-          <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>
+          {typeof beat.rating === "number" && Number.isFinite(beat.rating) ? <Stars value={beat.rating} /> :
+            <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>}
         </div>
         <div className="bg-card-tags" aria-label={beat.tags.join(", ")}>
           {names.map(tag => <Chip small key={tag}>{tag.toLowerCase()}</Chip>)}

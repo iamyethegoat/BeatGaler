@@ -1,11 +1,11 @@
 // Ola 5 · W3 — a person's card (Studio, Gallery2 Visual: the People card; «Requested», variant A). Friends only, no followers:
 // Add friend → Requested (pressing it again cancels) → Friends; a request from them is accepted here or in the Inbox.
-import { useId, useRef, useState } from "react";
-import { Button, GlassObject } from "../../../design-system/components";
-import { successNotice, errorNotice } from "../../../lib/notice";
+import { useEffect, useId, useState } from "react";
+import { GlassObject } from "../../../design-system/components";
 import type { Notice } from "../../../lib/notice";
-import { CatalogApiError } from "../../library/catalog/catalogHttp";
-import { actionKeys, socialErrorText } from "../socialApi";
+import { findDiscoverablePerson } from "../socialApi";
+import { FriendRequestButton } from "../FriendRequestButton";
+import { parsePublicProfileRoute, publicProfilePath } from "../../profile/publicProfileApi";
 import type { PersonItem, Relationship, SocialApi } from "../socialApi";
 import { userAvatar } from "../userAvatar";
 
@@ -13,46 +13,17 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
   item: PersonItem; api: SocialApi; onClose: () => void; onRelationship: (relationship: Relationship) => void; onNotice: (notice: Notice) => void;
 }) {
   const heading = useId();
-  const [busy, setBusy] = useState(false);
-  const requestId = useRef<string | null>(null);
-  const keys = useRef(actionKeys()).current;
   const { user, relationship, status, counts } = item;
-
-  // The request a cancel or an accept answers: the one this card sent, or the one Galer Cloud knows (with where things stand now).
-  const pending = async (): Promise<{ relationship?: Relationship; requestId?: string }> => (requestId.current ? { requestId: requestId.current } : api.relationship(user.userId));
-  const act = async (name: string, work: (key: string) => Promise<{ next: Relationship; said?: string }>) => {
-    if (busy) return;
-    setBusy(true);
-    const id = `${name}:${user.userId}`;
-    try {
-      const { next, said } = await work(keys.key(id));
-      keys.done(id);
-      onRelationship(next);
-      if (said) onNotice(successNotice(said));
-    } catch (error) {
-      if (error instanceof CatalogApiError && error.code === "ALREADY_FRIENDS") { keys.done(id); onRelationship("FRIEND"); }
-      else onNotice(errorNotice(socialErrorText(error)));
-    } finally { setBusy(false); }
-  };
-  const add = () => act("add", async (key) => {
-    const result = await api.requestFriend(user.userId, key);
-    if (result.state === "ACCEPTED") return { next: "FRIEND", said: `You and ${user.handle} are friends` };
-    requestId.current = result.requestId;
-    return { next: "OUTGOING", said: "Request sent" };
-  });
-  const cancel = () => act("cancel", async (key) => {
-    const now = await pending();
-    requestId.current = null;
-    if (!now.requestId) return { next: now.relationship ?? "NONE" };
-    await api.cancel(now.requestId, key);
-    return { next: "NONE", said: "Request canceled" };
-  });
-  const accept = () => act("accept", async (key) => {
-    const now = await pending();
-    if (!now.requestId) return { next: now.relationship ?? "NONE" };
-    await api.accept(now.requestId, key);
-    return { next: "FRIEND", said: `You and ${user.handle} are friends` };
-  });
+  const [verifiedHandle, setVerifiedHandle] = useState<string>();
+  useEffect(() => {
+    if (!parsePublicProfileRoute(publicProfilePath(user))) return;
+    const controller = new AbortController();
+    void findDiscoverablePerson(api, user.handle, controller.signal).then(person => {
+      if (!controller.signal.aborted && person?.user.userId === user.userId) setVerifiedHandle(user.handle);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [api, user.handle, user.userId]);
+  const gallery = verifiedHandle === user.handle && parsePublicProfileRoute(publicProfilePath(user));
 
   return (
     <GlassObject size="small" labelledBy={heading} onClose={onClose}>
@@ -61,9 +32,8 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
         {user.line && <p>{user.line}</p>}
         {status && <p>{status.text}</p>}
         <div className="bgs-counts"><div><b>{counts.friends}</b><span>Friends</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>Beats</span></div>}</div>
-        {relationship === "NONE" && <Button size={48} disabled={busy} onClick={() => void add()}>Add friend</Button>}
-        {relationship === "OUTGOING" && <Button size={48} icon="check" disabled={busy} onClick={() => void cancel()}>Requested</Button>}
-        {relationship === "INCOMING" && <Button size={48} disabled={busy} onClick={() => void accept()}>Accept request</Button>}
+        {gallery && <a className="bg-btn" data-variant="primary" data-size="48" href={publicProfilePath(gallery)}>View gallery</a>}
+        <FriendRequestButton user={user} relationship={relationship} api={api} onRelationship={onRelationship} onNotice={onNotice} size={48} />
       </div>
     </GlassObject>
   );
