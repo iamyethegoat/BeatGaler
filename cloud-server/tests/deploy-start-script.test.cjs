@@ -63,5 +63,8 @@ test('R3: close-sessions se niega si el Cloud no está parado', t => {
   fs.writeFileSync(calls, '');
   const cloud = run('active', 'cloud');
   assert.match(cloud.stderr, /STOP: no active release/, 'el arranque normal no consulta systemd');
+  for (const role of ['drawers', 'native']) {
+    assert.match(run('active', role).stderr, /STOP: no active release/, `${role}: con el Cloud en marcha y sin consultar systemd`);
+  }
   assert.equal(fs.readFileSync(calls, 'utf8'), '');
 });

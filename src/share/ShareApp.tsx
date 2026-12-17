@@ -52,6 +52,7 @@ export async function connectShare({ token, runtime, audio, fetchImpl }: {
     media: createShareMedia({ api, transport, prefetch: open.prefetch }),
     audio,
     played: beatId => { void api.played(beatId).catch(() => {}); },
+    downloaded: beatId => { void api.downloaded(beatId).catch(() => {}); },
     onBusy: listener => {
       busy.add(listener);
       if (busyUntil > Date.now()) listener(busyUntil - Date.now());

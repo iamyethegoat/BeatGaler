@@ -105,7 +105,7 @@ it("bloquea la apertura de descargas offline y aplica ID3 con la portada actual 
   const save = vi.fn();
   const setNotice = vi.fn();
   const rejectOfflineMutation = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-  const download = createGalleryDownloadsStore(() => ({ mutations: { listBeatFiles }, media: { downloadFile }, setNotice, rejectOfflineMutation, save }));
+  const download = createGalleryDownloadsStore(() => ({ mutations: { listBeatFiles }, media: { downloadFile }, setNotice, rejectOfflineMutation, save, ownerName: async () => "purp" }));
   const busy: Array<string | null> = [];
   download.subscribe(() => { const b = download.getSnapshot().downloadBusy; if (busy.at(-1) !== b) busy.push(b); });
   download.openDownloads(beat);

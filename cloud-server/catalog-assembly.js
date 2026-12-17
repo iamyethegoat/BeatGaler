@@ -74,7 +74,8 @@ function membershipMonitorOperator({ pool, log }) {
 }
 
 // keyring: el anillo de claves del servidor (server.js lo resuelve una vez con resolveSecretEnvelopeKeyring). Obligatorio con la autoridad.
-async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null }) {
+// ownerNameOf: userId → nombre público | null (identity-authority.publicName); la página pública de packs y enlaces lo muestra.
+async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null, ownerNameOf }) {
   const { pool, config: catalogConfig } = ctx;
   const { directEnabled: directFlag, journalDir, reusedBotRiskAccepted, directPrewarmBots: maxBots } = catalogConfig;
   const catalogPlayback = require('./catalog/playback');
@@ -136,7 +137,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     : null;
   // Puertas de acceso compartido (Ola 2) y packs y enlaces (Ola 3): solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
   const doors = require('./catalog/shared-media').buildDoors({
-    enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, log: console.warn,
+    enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, ownerNameOf, log: console.warn,
   });
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway: mediaGateway });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.

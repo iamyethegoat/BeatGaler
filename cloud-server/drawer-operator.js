@@ -3,14 +3,20 @@
 // lo crea y nombra admins a los bots. Cada cambio sigue el mismo orden: primero SQL (un miembro PENDING, MISSING o REPAIRING ya no es
 // elegible) y después Telegram, siempre fuera de una transacción. Como mucho un EditAdmin cada 2 s por proceso.
 // Lo usan la CLI de operador (operator/drawers-cli.js, simulación por defecto) y el monitor de membresía del Cloud (startMembershipMonitor).
-// Ningún token pasa por este módulo: MASTER encuentra al bot por su nombre público (createMasterPort/poolBotIdentity).
+// Ningún token sale de este módulo: MASTER encuentra al bot por su nombre público (createMasterPort/poolBotIdentity), y el alta de bots
+// (syncBots) solo guarda el id del pool y la identidad pública que devuelve getMe.
 const crypto = require('crypto');
 const { Api } = require('telegram');
 const bigInt = require('big-integer');
 const { CatalogQueryError } = require('./catalog/cursor');
 const { classifyError } = require('./catalog/transport-gateway');
+const { ELIGIBLE_BOT_SQL } = require('./catalog/drawers');
+const { withMasterDeadline } = require('./master-storage-transport');
 
 const EDIT_ADMIN_SPACING_MS = 2_000;
+// Plazos: getMe de un bot del pool y cada llamada de MASTER (un EditAdmin sin respuesta deja el miembro PENDING; repetir es idempotente).
+const BOT_IDENTITY_TIMEOUT_MS = 10_000;
+const MASTER_RPC_TIMEOUT_MS = 30_000;
 const FAMILY_RE = /^[A-Z][A-Z0-9_-]{0,15}$/;
 const DRAWER_RE = /^dr-[A-Za-z0-9_-]{1,40}$/;
 const BOT_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -44,9 +50,15 @@ async function promoteInDrawer(master, channel, bot, role) {
   return master.invoke(new Api.channels.EditAdmin({ channel, userId: bot, adminRights: drawerAdminRights(role), rank: 'BeatGaler' }));
 }
 
+// Derechos que Telegram pone por su cuenta a todo admin de un canal aunque EditAdmin los pida en falso (M1, Telegram real 2026-12-16: un
+// TRANSPORT pedido «solo publicar» vuelve con postMessages + banUsers + other). No se pueden quitar, así que no cuentan como deriva; en un
+// cajón privado sin suscriptores banUsers no toca mensajes.
+const TELEGRAM_IMPOSED_RIGHTS = Object.freeze(['banUsers']);
+
+/** ¿Los derechos que Telegram devuelve son los del papel? Ignora los que Telegram impone (TELEGRAM_IMPOSED_RIGHTS). */
 function rightsMatch(actual, role) {
   const want = drawerAdminRights(role);
-  return ACTION_RIGHTS.every((right) => Boolean(actual && actual[right]) === Boolean(want[right]));
+  return ACTION_RIGHTS.every((right) => TELEGRAM_IMPOSED_RIGHTS.includes(right) || Boolean(actual && actual[right]) === Boolean(want[right]));
 }
 
 // Turnos de EditAdmin: entre dos llamadas pasan al menos `spacingMs`, también si llegan a la vez.
@@ -64,17 +76,21 @@ function createPacer({ now, sleep, spacingMs = EDIT_ADMIN_SPACING_MS }) {
   };
 }
 
-// Identidad pública de un bot del pool: su credencial vigente solo sirve para preguntar a la Bot API su nombre. El token no sale de aquí
-// ni entra en errores ni registros.
-async function poolBotIdentity(botId, { fetchImpl = (...args) => fetch(...args) } = {}) {
-  const cred = await require('./catalog-telegram-transport').getCatalogTelegramTransport().catalogBotCredential(botId);
+// Identidad pública de un bot del pool: su credencial vigente (la misma vía que usa el Cloud: archivo del pool y token gestionado por
+// MANAGER) solo sirve para preguntar a la Bot API su nombre, con plazo. El token no sale de aquí ni entra en errores ni registros.
+const processCredential = (botId) => require('./catalog-telegram-transport').getCatalogTelegramTransport().catalogBotCredential(botId);
+async function poolBotIdentity(botId, { fetchImpl = (...args) => fetch(...args), credential = processCredential, timeoutMs = BOT_IDENTITY_TIMEOUT_MS } = {}) {
+  let cred;
+  try { cred = await credential(botId); } catch (error) {
+    throw refuse('BOT_CREDENTIAL_UNAVAILABLE', 'the server pool has no usable credential for this bot', { botId: String(botId), cause: error && typeof error.code === 'string' ? error.code : null });
+  }
   let body = null;
   try {
-    const response = await fetchImpl(`https://api.telegram.org/bot${cred.token}/getMe`, { method: 'POST' });
+    const response = await fetchImpl(`https://api.telegram.org/bot${cred.token}/getMe`, { method: 'POST', signal: AbortSignal.timeout(timeoutMs) });
     body = await response.json();
   } catch (_) { body = null; }
   const me = body && body.ok ? body.result : null;
-  if (!me || !me.username || !me.id) throw refuse('BOT_IDENTITY_UNAVAILABLE', 'the bot identity could not be read', { botId: String(botId) });
+  if (!me || !me.username || !me.id || me.is_bot !== true) throw refuse('BOT_IDENTITY_UNAVAILABLE', 'the bot identity could not be read', { botId: String(botId) });
   if (cred.telegramUserId && String(cred.telegramUserId) !== String(me.id)) throw refuse('BOT_IDENTITY_MISMATCH', 'the pool and Telegram disagree on the bot identity', { botId: String(botId) });
   return { username: String(me.username), telegramUserId: String(me.id) };
 }
@@ -97,12 +113,18 @@ function createMasterPort({ client, masterId = 'Master01', botIdentity = poolBot
     if (!channels.has(key)) throw refuse('DRAWER_CHANNEL_NOT_FOUND', 'MASTER cannot see this drawer channel', { chatId: key });
     return channels.get(key);
   }
+  // Una vez por sesión y bot: resolver un nombre de usuario tiene un límite estricto en Telegram y un alta recorre varios cajones.
+  const bots = new Map();
   async function resolveBot(botId) {
+    const key = String(botId);
+    if (bots.has(key)) return bots.get(key);
     const who = await botIdentity(botId);
     const entity = await client.getEntity(`@${who.username}`);
     const seen = String(entity && entity.id);
-    if (who.telegramUserId && seen !== String(who.telegramUserId)) throw refuse('BOT_IDENTITY_MISMATCH', 'the bot username resolves to another account', { botId: String(botId) });
-    return { entity, telegramUserId: seen };
+    if (who.telegramUserId && seen !== String(who.telegramUserId)) throw refuse('BOT_IDENTITY_MISMATCH', 'the bot username resolves to another account', { botId: key });
+    const found = { entity, telegramUserId: seen };
+    bots.set(key, found);
+    return found;
   }
   return Object.freeze({ client, masterId, resolveChannel, resolveBot, rememberChannel: (chatId, entity) => { channels.set(String(chatId), entity); } });
 }
@@ -133,14 +155,21 @@ function failure(error) {
   const c = classifyError(error);
   return { code: (error && error.code && typeof error.code === 'string' ? error.code : null) || c.code, floodMs: /^FLOOD_WAIT_/.test(c.code) ? c.retryAfterMs : 0 };
 }
+// Un FLOOD_WAIT de MASTER o una llamada sin respuesta en plazo paran la tanda: seguir solo empeoraría la espera o la conexión.
+const stopFor = (f) => (f.floodMs ? { code: 'FLOOD_WAIT', retryAfterMs: f.floodMs } : f.code === 'MASTER_DEADLINE_EXCEEDED' ? { code: f.code } : null);
 
-function createDrawerOperator({ pool, master = null, log = () => {}, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+// Ids del pool del servidor (archivo TRANSPORT_BOTS_FILE, el mismo que lee el Cloud); nunca sus tokens.
+const processPoolBotIds = () => require('./direct-transport-control').poolStatus().bots.map((b) => b.id);
+
+function createDrawerOperator({ pool, master = null, log = () => {}, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  botIdentity = poolBotIdentity, poolBotIds = processPoolBotIds, rpcTimeoutMs = MASTER_RPC_TIMEOUT_MS } = {}) {
   if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function') throw new Error('the drawer operator needs a PostgreSQL pool');
   const paced = createPacer({ now, sleep });
   const needMaster = () => {
     if (!master || !master.client) throw refuse('MASTER_UNAVAILABLE', 'this step needs a MASTER Telegram session');
     return master;
   };
+  const bounded = (fn) => withMasterDeadline('rpc', { rpc: rpcTimeoutMs }, fn);
 
   // Transacción corta; la simulación lee en una transacción READ ONLY que nunca confirma.
   async function tx(fn, { readOnly = false } = {}) {
@@ -168,8 +197,8 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
 
   // El bot ya es admin si Telegram lo dice con los derechos de su papel.
   async function promoteAndVerify(m, channel, entity, role) {
-    await paced(() => promoteInDrawer(m.client, channel, entity, role));
-    const got = await m.client.invoke(new Api.channels.GetParticipant({ channel, participant: entity }));
+    await paced(() => bounded(() => promoteInDrawer(m.client, channel, entity, role)));
+    const got = await bounded(() => m.client.invoke(new Api.channels.GetParticipant({ channel, participant: entity })));
     const p = got && got.participant;
     if (!p || p.className !== 'ChannelParticipantAdmin' || !rightsMatch(p.adminRights, role)) throw refuse('DRAWER_RIGHTS_UNVERIFIED', 'the bot is not an admin with the rights of its role');
   }
@@ -234,7 +263,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
     // Lecturas de Telegram antes de escribir nada: quién es cada bot.
     const who = new Map();
     for (const id of plan.add) {
-      const found = await m.resolveBot(id);
+      const found = await bounded(() => m.resolveBot(id));
       const known = plan.bots.get(id).telegram_user_id;
       if (known && String(known) !== found.telegramUserId) throw refuse('BOT_IDENTITY_MISMATCH', 'SQL and Telegram disagree on the bot identity', { botId: id });
       who.set(id, found);
@@ -252,7 +281,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
       }
       return rows;
     });
-    const channel = await m.resolveChannel(plan.drawer.chat_id);
+    const channel = await bounded(() => m.resolveChannel(plan.drawer.chat_id));
     for (const id of pending) {
       if (out.stoppedBy) { out.skipped.push(id); continue; }
       try {
@@ -262,7 +291,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
       } catch (error) {
         const f = failure(error);
         out.failed.push({ botId: id, code: f.code });
-        if (f.floodMs) out.stoppedBy = { code: 'FLOOD_WAIT', retryAfterMs: f.floodMs };
+        out.stoppedBy = stopFor(f);
         log('drawer-add-bot-failed', { drawerId, botId: id, code: f.code });
       }
     }
@@ -326,13 +355,14 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
       const drawerId = d.drawer_id;
       let channel; let admins;
       try {
-        channel = await m.resolveChannel(d.chat_id);
-        admins = await listAdmins(m.client, channel);
+        channel = await bounded(() => m.resolveChannel(d.chat_id));
+        admins = await bounded(() => listAdmins(m.client, channel));
       } catch (error) {
         const f = failure(error);
         report.failed.push({ drawerId, code: f.code });
         log('drawer-monitor-read-failed', { drawerId, code: f.code });
-        if (f.floodMs) { report.stoppedBy = { code: 'FLOOD_WAIT', retryAfterMs: f.floodMs }; break; }
+        report.stoppedBy = stopFor(f);
+        if (report.stoppedBy) break;
         continue;
       }
       const members = (await pool.query(`SELECT m.bot_id, m.state, m.rights, b.telegram_user_id FROM transport_drawer_members m JOIN transport_bots b ON b.id = m.bot_id
@@ -370,7 +400,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
       for (const v of verdicts.filter((y) => y.verdict !== 'OK')) {
         if (report.stoppedBy) break;
         try {
-          const { entity } = await m.resolveBot(v.botId);
+          const { entity } = await bounded(() => m.resolveBot(v.botId));
           await promoteAndVerify(m, channel, entity, v.role);
           await tx(async (c) => {
             const back = await c.query(`UPDATE transport_drawer_members SET state = 'ACTIVE', verified_at = now(), missing_since = NULL, repair_attempts = repair_attempts + 1
@@ -382,7 +412,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
           const f = failure(error);
           await pool.query("UPDATE transport_drawer_members SET repair_attempts = repair_attempts + 1 WHERE drawer_id = $1 AND bot_id = $2 AND state IN ('MISSING', 'REPAIRING')", [drawerId, v.botId]);
           report.failed.push({ drawerId, botId: v.botId, code: f.code });
-          if (f.floodMs) report.stoppedBy = { code: 'FLOOD_WAIT', retryAfterMs: f.floodMs };
+          report.stoppedBy = stopFor(f);
           log('drawer-repair-failed', { drawerId, botId: v.botId, code: f.code });
         }
       }
@@ -435,7 +465,131 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
     return { dryRun, drawerId, events, recorded, ignored };
   }
 
-  return Object.freeze({ createDrawer, addBots, openDrawer, sealDrawer, monitorOnce, readAdminLog });
+  // ---------- M2: alta de bots, alta por familia, retirada e informe ----------
+
+  // Identidad pública (getMe con plazo) de los bots del pool, una vez por operador: la simulación y la aplicación ven lo mismo.
+  let poolSeen = null;
+  async function poolIdentities() {
+    if (poolSeen) return poolSeen;
+    const ids = (await poolBotIds()).map(String);
+    if (!ids.length) throw refuse('BOT_POOL_EMPTY', 'the server bot pool lists no bots (TRANSPORT_BOTS_FILE)');
+    if (ids.some((id) => !BOT_RE.test(id)) || new Set(ids).size !== ids.length) throw refuse('BOT_POOL_INVALID', 'the server bot pool has an invalid or repeated bot id');
+    const found = []; const failed = [];
+    for (const botId of ids) {
+      try { found.push({ botId, telegramUserId: String((await botIdentity(botId)).telegramUserId) }); } catch (error) {
+        failed.push({ botId, code: (error && typeof error.code === 'string' && error.code) || 'BOT_IDENTITY_UNAVAILABLE' });
+      }
+    }
+    poolSeen = { ids, found, failed };
+    return poolSeen;
+  }
+
+  async function planSync(c, seen, lock) {
+    const rows = (await c.query(`SELECT id, telegram_user_id, quarantined FROM transport_bots ORDER BY id${lock ? ' FOR UPDATE' : ''}`)).rows;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const byTg = new Map(rows.filter((r) => r.telegram_user_id).map((r) => [String(r.telegram_user_id), r.id]));
+    const activation = (await c.query('SELECT transport_bot_ids FROM catalog_native_activation')).rows[0] || null;
+    let allowed = null;
+    if (activation) { try { allowed = new Set(JSON.parse(activation.transport_bot_ids)); } catch (_) { allowed = new Set(); } }
+    const plan = { insert: [], identify: [], unchanged: [], conflicts: [] };
+    for (const { botId, telegramUserId } of seen.found) {
+      const row = byId.get(botId); const owner = byTg.get(telegramUserId);
+      if (owner && owner !== botId) plan.conflicts.push({ botId, code: 'BOT_IDENTITY_TAKEN', heldBy: owner });
+      else if (!row) plan.insert.push({ botId, telegramUserId });
+      else if (!row.telegram_user_id) plan.identify.push({ botId, telegramUserId });
+      else if (String(row.telegram_user_id) === telegramUserId) plan.unchanged.push(botId);
+      else plan.conflicts.push({ botId, code: 'BOT_IDENTITY_MISMATCH' });
+    }
+    const inPool = new Set(seen.ids);
+    return {
+      ...plan,
+      retired: seen.ids.filter((id) => byId.get(id) && byId.get(id).quarantined),
+      notInPool: rows.filter((r) => !inPool.has(r.id) && !r.quarantined).map((r) => r.id),
+      // Sin estar en la lista de la activación nativa un bot nunca es elegible: se añade con `native-cli allow-bots`.
+      notAllowed: allowed ? seen.ids.filter((id) => !allowed.has(id)) : [],
+    };
+  }
+
+  // Pool del servidor → transport_bots: alta de los que faltan e identidad de los que no la tienen; idempotente. Un bot cuya identidad no
+  // coincide con SQL o que ya usa otra fila no se toca (conflicto). Nunca cambia papel, familia ni cuarentena, y no da de baja a nadie.
+  async function syncBots({ dryRun = false } = {}) {
+    const seen = await poolIdentities();
+    const plan = await tx((c) => planSync(c, seen, false), { readOnly: true });
+    const head = { pool: seen.ids.length, failed: seen.failed };
+    if (dryRun) return { dryRun: true, ...head, ...plan };
+    const done = await tx(async (c) => {
+      const again = await planSync(c, seen, true);
+      for (const b of again.insert) await c.query('INSERT INTO transport_bots(id, telegram_user_id) VALUES ($1, $2)', [b.botId, b.telegramUserId]);
+      for (const b of again.identify) await c.query('UPDATE transport_bots SET telegram_user_id = $2, updated_at = now() WHERE id = $1 AND telegram_user_id IS NULL', [b.botId, b.telegramUserId]);
+      return again;
+    });
+    log('drawer-bots-synced', { inserted: done.insert.length, identified: done.identify.length, conflicts: done.conflicts.length, failed: seen.failed.length });
+    return { ...head, ...done };
+  }
+
+  // Los bots en todos los cajones vivos (PROVISIONING, OPEN, SEALED) de una familia, cajón a cajón con addBots (el mismo camino que usa el
+  // monitor para reparar). Sin lista: los bots de la familia con ese papel, sin cuarentena. Se para al primer FLOOD_WAIT o plazo vencido.
+  async function addBotsToFamily({ familyId, botIds = null, role, dryRun = false } = {}) {
+    if (!FAMILY_RE.test(String(familyId || ''))) throw refuse('DRAWER_FAMILY_INVALID', 'invalid family id');
+    if (!Object.hasOwn(MEMBER_RIGHTS, role)) throw refuse('DRAWER_ROLE_INVALID', 'a drawer member is TRANSPORT or VISITOR', { role: String(role) });
+    const drawers = (await pool.query("SELECT drawer_id FROM transport_drawers WHERE family_id = $1 AND state <> 'RETIRED' ORDER BY drawer_id", [familyId])).rows.map((r) => r.drawer_id);
+    if (!drawers.length) throw refuse('DRAWER_FAMILY_EMPTY', 'the family has no live drawer; create one first', { familyId });
+    const ids = botIds || (await pool.query('SELECT id FROM transport_bots WHERE family_id = $1 AND role = $2 AND NOT quarantined ORDER BY id', [familyId, role])).rows.map((r) => r.id);
+    if (!ids.length) throw refuse('DRAWER_BOTS_INVALID', 'no bots to add: pass --bots or give the family bots of this role first', { familyId, role });
+    const out = { familyId, role, bots: ids, drawers: [], stoppedBy: null };
+    for (const drawerId of drawers) {
+      if (out.stoppedBy) { out.drawers.push({ drawerId, skipped: true }); continue; }
+      const r = await addBots({ drawerId, botIds: ids, role, dryRun });
+      out.drawers.push(r);
+      out.stoppedBy = r.stoppedBy || null;
+    }
+    if (dryRun) out.dryRun = true;
+    return out;
+  }
+
+  // Retira un bot: deja de ser elegible (cuarentena) y sus miembros pasan a REMOVED, así el monitor no lo vuelve a nombrar. No borra filas
+  // ni eventos, y deja constancia en audit_events. Sus arriendos vivos reciben relevo en la siguiente renovación. Solo SQL: en Telegram sigue
+  // como admin hasta que MASTER lo quite (el monitor lo enseña en unknownAdmins).
+  async function retireBot({ botId, reason, dryRun = false } = {}) {
+    if (!BOT_RE.test(String(botId || ''))) throw refuse('BOT_ID_INVALID', 'invalid bot id');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw refuse('BOT_RETIRE_REASON_REQUIRED', 'a reason (1–500 characters) is required to retire a bot');
+    return tx(async (c) => {
+      const bot = (await c.query(`SELECT id, quarantined FROM transport_bots WHERE id = $1${dryRun ? '' : ' FOR UPDATE'}`, [botId])).rows[0];
+      if (!bot) throw refuse('BOT_UNKNOWN', 'the bot is not registered in transport_bots', { botId });
+      const members = (await c.query("SELECT drawer_id FROM transport_drawer_members WHERE bot_id = $1 AND state <> 'REMOVED' ORDER BY drawer_id", [botId])).rows.map((r) => r.drawer_id);
+      const liveLeases = (await c.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE bot_id = $1 AND status IN ('RESERVED', 'ACTIVE') AND expires_at > now()", [botId])).rows[0].n;
+      const plan = { botId, quarantine: !bot.quarantined, removeFrom: members, liveLeases };
+      if (!plan.quarantine && !members.length) return { ...plan, changed: false };
+      if (dryRun) return { dryRun: true, ...plan };
+      await c.query('UPDATE transport_bots SET quarantined = true, updated_at = now() WHERE id = $1', [botId]);
+      await c.query("UPDATE transport_drawer_members SET state = 'REMOVED' WHERE bot_id = $1 AND state <> 'REMOVED'", [botId]);
+      await c.query(`INSERT INTO audit_events(id, actor_user_id, event_type, subject_type, subject_id, details) VALUES ($1, NULL, 'drawers.retire_bot', 'transport_bot', $2, $3::jsonb)`,
+        [`drawers-retire-bot-${crypto.randomUUID()}`, botId, JSON.stringify({ reason: reason.trim(), removedFrom: members, liveLeases })]);
+      log('drawer-bot-retired', { botId, removedFrom: members.length, liveLeases });
+      return { ...plan, changed: true };
+    }, { readOnly: dryRun });
+  }
+
+  // Informe de solo lectura: bots (papel, familia, identidad, permitido por la activación, elegible, arriendos vivos), familias y cajones con
+  // sus miembros por estado y los bots de su familia que faltan (sin miembro ACTIVE).
+  async function status() {
+    return tx(async (c) => {
+      const families = (await c.query('SELECT family_id, state, max_admins FROM transport_drawer_families ORDER BY family_id')).rows;
+      const bots = (await c.query(`SELECT b.id, b.role, b.family_id, b.telegram_user_id, b.quarantined, b.rotation_pending, b.flood_until,
+          (NOT EXISTS (SELECT 1 FROM catalog_native_activation) OR EXISTS (SELECT 1 FROM catalog_native_activation a WHERE a.transport_bot_ids::jsonb ? b.id)) AS allowed,
+          ${ELIGIBLE_BOT_SQL} AS eligible,
+          (SELECT count(*) FROM direct_session_leases l WHERE l.bot_id = b.id AND l.status IN ('RESERVED', 'ACTIVE') AND l.expires_at > now())::int AS live_leases
+        FROM transport_bots b ORDER BY b.id`)).rows;
+      const drawers = (await c.query(`SELECT d.drawer_id, d.family_id, d.chat_id, d.state, d.objects_count::text AS objects, d.bytes_count::text AS bytes,
+          coalesce((SELECT jsonb_object_agg(s.state, s.n) FROM (SELECT state, count(*)::int AS n FROM transport_drawer_members WHERE drawer_id = d.drawer_id GROUP BY state) s), '{}'::jsonb) AS members,
+          coalesce((SELECT jsonb_agg(b.id ORDER BY b.id) FROM transport_bots b WHERE b.family_id = d.family_id AND NOT b.quarantined AND d.state <> 'RETIRED'
+            AND NOT EXISTS (SELECT 1 FROM transport_drawer_members m WHERE m.drawer_id = d.drawer_id AND m.bot_id = b.id AND m.state = 'ACTIVE')), '[]'::jsonb) AS missing
+        FROM transport_drawers d ORDER BY d.family_id, d.drawer_id`)).rows;
+      return { families, bots, drawers };
+    }, { readOnly: true });
+  }
+
+  return Object.freeze({ createDrawer, addBots, addBotsToFamily, openDrawer, sealDrawer, monitorOnce, readAdminLog, syncBots, retireBot, status });
 }
 
 // Monitor de membresía del Cloud: una pasada cada `intervalMs`, nunca dos a la vez. Cada pasada tiene un plazo (`passMs`; al vencer, su
@@ -471,4 +625,4 @@ function startMembershipMonitor({ operator, intervalMs = 600_000, passMs = 300_0
   };
 }
 
-module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, drawerAdminRights, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };
+module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, poolBotIdentity, drawerAdminRights, rightsMatch, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };

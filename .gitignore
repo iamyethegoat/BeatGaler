@@ -80,3 +80,4 @@ cloud-server/diagnostics/
 /*.log
 cloud-server/restart-*.json
 PHASE-*.txt
+.vite-watch-*/

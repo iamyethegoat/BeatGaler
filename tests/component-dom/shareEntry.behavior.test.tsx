@@ -79,7 +79,7 @@ describe("share page start", () => {
 });
 
 describe("an open link (connectShare)", () => {
-  it("opens once through /share/v1, reports a busy server to the page even before it listens, and counts plays", async () => {
+  it("opens once through /share/v1, reports a busy server to the page even before it listens, and counts plays and downloads", async () => {
     const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
     const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = String(url).replace("/beatgaler-api/share/v1", "");
@@ -100,6 +100,10 @@ describe("an open link (connectShare)", () => {
     session.played("b1");
     await vi.waitFor(() => expect(calls.map(call => call.path)).toEqual(["/open", "/played"]));
     expect(calls[1].body).toMatchObject({ token: TOKEN, beatId: "b1" });
+    // A download is counted by /downloaded; a failed count (here a 404) changes nothing and throws nothing.
+    expect(() => session.downloaded("b2")).not.toThrow();
+    await vi.waitFor(() => expect(calls.map(call => call.path)).toEqual(["/open", "/played", "/downloaded"]));
+    expect(calls[2].body).toMatchObject({ token: TOKEN, beatId: "b2" });
   });
 });
 

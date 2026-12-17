@@ -4,6 +4,7 @@ import { createGalleryDownloadsStore } from "../../src/features/library/catalog/
 import { beatFromCatalogDetail } from "../../src/features/library/catalog/catalogMutations";
 import type { CatalogBeatDto } from "../../src/features/library/catalog/catalogApi";
 import { errorNotice, successNotice, type Notice } from "../../src/lib/notice";
+import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 
 // Caracterizacion del estado de descargas tal como lo ve la UI (cloudFiles, downloadBusy, downloaded, avisos).
 const dto = (id: string): CatalogBeatDto => ({
@@ -16,17 +17,18 @@ const file = (fileId: string, role: string, filename: string | null = null): Cat
 const deferred = <T,>() => { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
 // Adaptador: unico lugar que sabe como se monta el estado de descargas y como se lee lo que ve la UI.
-function mount(opts: { offline?: boolean; listBeatFiles?: (id: string) => Promise<CatalogBeatFile[]>; downloadFile?: (id: string) => Promise<{ blob: Blob }> } = {}) {
+function mount(opts: { offline?: boolean; listBeatFiles?: (id: string) => Promise<CatalogBeatFile[]>; downloadFile?: (id: string) => Promise<{ blob: Blob }>; ownerName?: () => Promise<string | null> } = {}) {
   const notices: Array<Notice | null> = [];
   const save = vi.fn();
   const listBeatFiles = vi.fn(opts.listBeatFiles ?? (async () => []));
   const downloadFile = vi.fn(opts.downloadFile ?? (async (id: string) => ({ blob: new Blob([id]) })));
+  const ownerName = vi.fn(opts.ownerName ?? (async () => "purp"));
   const store = createGalleryDownloadsStore(() => ({
-    mutations: { listBeatFiles }, media: { downloadFile }, rejectOfflineMutation: () => !!opts.offline, setNotice: (n) => { notices.push(n); }, save,
+    mutations: { listBeatFiles }, media: { downloadFile }, rejectOfflineMutation: () => !!opts.offline, setNotice: (n) => { notices.push(n); }, save, ownerName,
   }));
   const read = () => { const s = store.getSnapshot(); return { cloudFiles: s.cloudFiles, downloadBusy: s.downloadBusy, downloaded: [...s.downloaded] }; };
   return {
-    notices, save, listBeatFiles, downloadFile, read,
+    notices, save, listBeatFiles, downloadFile, ownerName, read,
     open: (b: ReturnType<typeof beatFromCatalogDetail>) => store.openDownloads(b),
     download: (k: "MP3" | "WAV" | "PROJECT" | "ALL") => store.downloadKind(k),
     close: () => store.closeDownloads(),
@@ -127,6 +129,29 @@ describe("estado de descargas de la Gallery", () => {
     ga.reject(new Error("tarde")); await new Promise((r) => setTimeout(r, 20));
     expect(m.notices).toEqual([]);
     expect(m.read().cloudFiles?.beat.id).toBe("b");
+  });
+
+  it("MP3: el nombre público actual del dueño va como autor (TPE1); sin él, el MP3 se baja igual sin autor; WAV no lo pide", async () => {
+    const savedBytes = async (call: number) => new Uint8Array(await readBlobAsArrayBuffer(m.save.mock.calls[call][0] as Blob));
+    const has = (hay: Uint8Array, text: string) => { const needle = [...text].flatMap((c) => [c.charCodeAt(0), 0]); return hay.some((_, i) => needle.every((b, j) => hay[i + j] === b)); };
+    let fail = false;
+    const m = mount({ listBeatFiles: async () => [file("m", "MASTER", "a.mp3"), file("w", "WAV", "a.wav")],
+      ownerName: async () => { if (fail) throw new Error("offline"); return "purp"; } });
+    m.open(beatA); await vi.waitFor(() => expect(m.read().cloudFiles).not.toBeNull());
+    m.download("MP3"); await vi.waitFor(() => expect(m.save).toHaveBeenCalledTimes(1));
+    const tagged = await savedBytes(0);
+    expect(String.fromCharCode(...tagged.slice(0, 3))).toBe("ID3");
+    expect(has(tagged, "purp")).toBe(true);
+    await vi.waitFor(() => expect(m.read().downloadBusy).toBeNull());
+    fail = true;
+    m.download("MP3"); await vi.waitFor(() => expect(m.save).toHaveBeenCalledTimes(2));
+    const anonymous = await savedBytes(1);
+    expect(String.fromCharCode(...anonymous.slice(0, 3))).toBe("ID3");
+    expect(has(anonymous, "purp")).toBe(false);
+    await vi.waitFor(() => expect(m.read().downloadBusy).toBeNull());
+    expect(m.ownerName).toHaveBeenCalledTimes(2);
+    m.download("WAV"); await vi.waitFor(() => expect(m.save).toHaveBeenCalledTimes(3));
+    expect(m.ownerName).toHaveBeenCalledTimes(2);
   });
 
   it("cerrar con una apertura pendiente invalida su respuesta", async () => {

@@ -85,7 +85,7 @@ try {
       if (performance.now() - t0 > t) return { timeout: true, target, at: a.currentTime, paused: a.paused, seeking: a.seeking, ready: a.readyState, err: a.error ? a.error.code : null }; await new Promise((r) => setTimeout(r, 50)); }
   }, frac, to);
   if (phase === 'all' || phase === 'seek') {
-    await clearSearch(); await typeSearch('E72 Beat A'); const id = await cardOf('E72 Beat A');
+    const SEEK_NAME = process.env.SEEK_NAME || 'E72 Beat A'; await clearSearch(); await typeSearch(SEEK_NAME); const id = await waitFor(() => cardOf(SEEK_NAME), { timeout: 60000, interval: 500, msg: 'card' });
     const p = await play(id); rec('PLAY-A', p.d ? 'PASS' : 'FAIL', p);
     for (const f of [0.6, 0.9, 0.1]) { const r = await seekTo(f); rec('SEEK-' + f, r.ok ? 'PASS' : 'FAIL', r); }
     const pause = await ex(async () => { const a = window.__v09Audio; a.pause(); const t = a.currentTime; await new Promise((r) => setTimeout(r, 800)); const p0 = a.paused; a.play(); await new Promise((r) => setTimeout(r, 1200)); return { pausedStays: p0, resumed: !a.paused && a.currentTime > t }; });
@@ -126,15 +126,17 @@ try {
     rec('MAIN2-PUBLISHED', m.main ? 'PASS' : 'FAIL', m);
   }
   if (phase === 'download') {
-    const DL = process.env.DL_NAME || 'E72 Beat A'; const DL_BYTES = Number(process.env.DL_BYTES || 0); await clearSearch(); await typeSearch(DL); const id = await cardOf(DL);
-    await ex(() => { window.__saved = []; const orig = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { const name = this.download; const href = this.href; (async () => { const b = await (await fetch(href)).arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); const u8 = new Uint8Array(b); const hx = (x) => [...x].map((v) => v.toString(16).padStart(2, '0')).join(''); window.__saved.push({ head: hx(u8.subarray(0, 48)), tail: hx(u8.subarray(u8.length - 140)), name, size: b.byteLength, sha: [...new Uint8Array(h)].map((v) => v.toString(16).padStart(2, '0')).join('') }); })(); return; } return orig.call(this); }; });
+    const DL = process.env.DL_NAME || 'E72 Beat A'; const DL_BYTES = Number(process.env.DL_BYTES || 0); await clearSearch(); await typeSearch(DL); const id = await waitFor(() => cardOf(DL), { timeout: 60000, interval: 500, msg: 'card' }).catch(() => null);
+    await ex(() => { window.__saved = []; const orig = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { const name = this.download; const href = this.href; (async () => { const b = await (await fetch(href)).arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); const u8 = new Uint8Array(b); const hx = (x) => [...x].map((v) => v.toString(16).padStart(2, '0')).join(''); const id3 = u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33 ? 10 + ((u8[6] & 127) << 21 | (u8[7] & 127) << 14 | (u8[8] & 127) << 7 | (u8[9] & 127)) + (u8[5] & 0x10 ? 10 : 0) : 0; const audioSha = hx(new Uint8Array(await crypto.subtle.digest('SHA-256', u8.subarray(id3)))); window.__saved.push({ id3Bytes: id3, audioSha, head: hx(u8.subarray(0, 48)), tail: hx(u8.subarray(u8.length - 140)), name, size: b.byteLength, sha: [...new Uint8Array(h)].map((v) => v.toString(16).padStart(2, '0')).join('') }); })(); return; } return orig.call(this); }; });
     await menu(id, 'Download'); await sleep(1200); rec('DOWNLOAD-DIALOG', 'INFO', await dump());
     const clicked = await ex(() => { const b = [...document.querySelectorAll('button')].find((x) => /MP3|Master|Audio|WAV/i.test(x.textContent) && !x.disabled); if (b) b.click(); return b ? b.textContent.trim() : null; });
     const saved = await waitFor(async () => { const v = await ex(() => window.__saved); return v && v.length ? v[0] : null; }, { timeout: 90000, interval: 500, msg: 'saved' }).catch((e) => ({ error: String(e.message) }));
     const fs = await import('node:fs'); const crypto = await import('node:crypto'); const path = await import('node:path');
     const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'tmp', 'gallery-test', 'Galer E2E Beat.mp3'));
     const srcB = DL_BYTES ? src.subarray(0, DL_BYTES) : src; const sha = crypto.createHash('sha256').update(srcB).digest('hex'); const head = Buffer.from(String(saved && saved.size));
-    rec('DOWNLOAD-MASTER-SHA', saved && saved.sha === sha ? 'PASS' : 'FAIL', { clicked, saved, expectedBytes: srcB.length, expectedSha: sha.slice(0, 12) });
+    const id3o = src[0] === 0x49 && src[1] === 0x44 && src[2] === 0x33 ? 10 + ((src[6] & 127) << 21 | (src[7] & 127) << 14 | (src[8] & 127) << 7 | (src[9] & 127)) + (src[5] & 0x10 ? 10 : 0) : 0; const audioSha = crypto.createHash('sha256').update(srcB.subarray(id3o)).digest('hex'); // audio sin la etiqueta ID3 (se reescribe al descargar, con portada)
+    const stored = process.env.DL_PLAIN_SHA || null; // plain_sha256 de catalog_file_keys: lo que se subió (la importación reescribe el ID3)
+    rec('DOWNLOAD-MASTER-SHA', saved && (saved.sha === sha || (stored && saved.sha === stored) || saved.audioSha === audioSha) ? 'PASS' : 'FAIL', { audioEqualsOriginal: Boolean(saved && saved.audioSha === audioSha), originalId3Bytes: id3o, clicked, saved, expectedBytes: srcB.length, expectedSha: sha.slice(0, 12), storedPlainSha: stored && stored.slice(0, 12), equalsOriginal: Boolean(saved && saved.sha === sha), equalsStored: Boolean(saved && stored && saved.sha === stored) });
   }
   if (phase === 'restore') {
     await ex(() => { [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === 'Settings' || x.textContent.trim() === 'Settings')?.click(); }); await sleep(900);

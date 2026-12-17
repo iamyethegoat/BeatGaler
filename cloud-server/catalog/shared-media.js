@@ -140,9 +140,9 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
 // dueño y /share/v1) responden 404 NOT_FOUND. Todo comparte una transacción de biblioteca y unos tokens de puerta (door-tokens, derivados
 // del anillo del servidor): el almacén de puertas, el acceso compartido, los packs y enlaces del dueño (share-store) y, con los arriendos
 // de visitante (visitorDirect; sin Direct B, null), la API pública (share-public). `fileKeys` es el del servidor (createFileKeys) y
-// `resolveAccess` la cuota del plan (access-runtime.catalogAccess: maxPacks, maxPackBeats).
+// `resolveAccess` la cuota del plan (access-runtime.catalogAccess: maxPacks, maxPackBeats). `ownerNameOf`: el nombre público del dueño (share-public).
 function buildDoors({ enabled = false, pool = null, authority = null, fileKeys = null, keyring = null, resolveAccess = null, visitorDirect = null,
-  now, randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
+  ownerNameOf, now, randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (enabled !== true) return null;
   if (!pool || !authority) throw new Error('buildDoors requires pool and authority when doors are enabled');
   if (!keyring) throw new Error('buildDoors requires the server keyring when doors are enabled');
@@ -152,7 +152,7 @@ function buildDoors({ enabled = false, pool = null, authority = null, fileKeys =
   const sharedMedia = createSharedMedia({ libraryTx, doorStore, fileKeys, now });
   const shares = createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens, resolveAccess, selections: selectedBeatIdsInTx, randomUUID });
   const sharePublic = visitorDirect
-    ? createSharePublic({ doorStore: { resolveToken }, pool, sharedMedia, libraryTx, visitorDirect, keyring, now, log })
+    ? createSharePublic({ doorStore: { resolveToken }, pool, sharedMedia, libraryTx, visitorDirect, ownerNameOf, keyring, now, log })
     : null;
   return Object.freeze({ doorStore, sharedMedia, shares, sharePublic });
 }

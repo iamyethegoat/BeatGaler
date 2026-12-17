@@ -1243,3 +1243,81 @@ Sonda nueva: `scripts/catalog-lab/probe-e2e-ui.mjs --phase auth|edit|filter|tras
 **Pruebas:** contrato T25; Cloud unit 423/423; Web vitest 656/656 y `tsc`; CI `catalog-checks` 44845218018 verde (incluye integración PostgreSQL efímera); LAB real Bot20/testborrar: subida, reproducción tras reinicio, seek, descarga, auth, filtros, papelera, restauración PASS.
 
 **Git:** `main` consolidada por merge (sin force-push). Tags de archivo: `archive/main-pre-consolidation-20261121`, `archive/landing-gallery-unificada-final`, `archive/design-system-lab-v1-20261121`, `archive/galer-local-v0.9`.
+
+## M1 (Ola 2). Prueba completa en el LAB contra Telegram de prueba real (2026-12-16, B-3, rama `local/limpieza-ola2-m1-20261216` desde `65c76fa`)
+
+**Alcance real:** Bot20, MASTER de prueba, supergrupo `testborrar` (-1004441735255) y un canal nuevo autorizado, «BG LAB cajón 1» (**-1005892846351**, creado por MASTER con `drawers-cli create-drawer`, Bot20 administrador solo con publicar). PostgreSQL efímero del LAB (54339), Cloud 4170, Vite 1470, Chrome 152 aislado. Sin borrar mensajes. Máquina compartida con otras tareas al 100 % de CPU durante toda la sesión (los tiempos absolutos están inflados).
+
+**Resultados:**
+
+| Punto | Resultado | Números |
+|---|---|---|
+| Preflight solo lectura | PASS | Bot20 sin webhook; MASTER creador; testborrar SUPERGROUP |
+| Cajón (create/add-bots/open) | PASS tras arreglo | create 750 ms; add-bots ACTIVE 1,46 s; OPEN |
+| Alta de biblioteca desde la Web | PASS | provisión con cajón OPEN |
+| Subida MP3 | PASS (1.ª subida del LAB FAIL, no reproducida) | 721 KB de guardar a importado 6,7–12,1 s (CPU saturada) |
+| Play en frío | PASS | repetición final 806 ms (A) y 578 ms (B) frente a 0,6–0,8 s de E73 (dentro de +100 ms); antes 571–998 ms con un atípico de 16,8 s; dos pestañas 715–979 ms; primer play de un perfil nuevo 18–21 s por la CPU saturada |
+| Seek | PASS | 0,6 → 0,9 → 0,1 seguidos, ~1,27 s cada uno incluida la espera de la sonda; pausa y reanudación PASS |
+| Descarga MP3 | PASS | audio idéntico: SHA del audio sin ID3 = `plain_sha256` = original sin ID3; el ID3 se reescribe con portada (por diseño) |
+| PROJECT 16 MiB reanudable | PASS | subida 13,4 s (≈1,25 MB/s) con 1 renovación de clave en mitad; descarga 7,0 s (≈2,4 MB/s, 32 sub-lecturas, 8 en paralelo) con SHA idéntico |
+| Portada | PASS con reserva | se guarda y se lee tras recargar (2404 B por Direct B); no se pinta en la tarjeta al momento |
+| MAIN | PASS | publicado v1 (7 entradas, BGE1, 919 620 B) en el canal; perfil nuevo restaura (921 784 B en 2 lecturas) y reproduce desde `blob:` |
+| Dos pestañas | PASS | un arriendo ACTIVE propio por pestaña, las dos suenan |
+| FLOOD | PASS | 16 lecturas en frío en 2 pestañas: p50 192 ms, p90 958 ms, máx 1434 ms, 0 FLOOD_WAIT; PROJECT 16 MiB sin FLOOD |
+| Telegram (MASTER, lectura) | PASS tras arreglo | 9 documentos nuevos: SHA en Telegram = `declared_sha256`, `document_id` = SQL, sin cabecera ID3/MPEG ni trozos del original |
+| Monitor de miembros | PASS | pasada real cada 10 min `{drawers:1, missing:0, drift:0}`; con el cerrojo ocupado drawers-cli sale MASTER_BUSY (4/25) y el monitor registra `skipped MASTER_BUSY` |
+| T1 move-to-drawers | PASS | biblioteca antigua sembrada (3 archivos en claro en testborrar); simulacro 69 s; traslado real 56,5 s (3 archivos cifrados al canal, biblioteca CLOSED, chat RETIRED); repetición: `alreadyMoved 3`, `ALREADY`; mensajes antiguos intactos; como la cuenta antigua: descarga con SHA idéntico al original (721 675 B) y reproducción + 3 seeks PASS |
+
+**Fallos reales arreglados (con prueba de comportamiento):**
+1. `drawer-operator.js`: Telegram impone `banUsers` (y `other`) a todo administrador de canal; `rightsMatch` exigía igualdad exacta y `add-bots` daba siempre `DRAWER_RIGHTS_UNVERIFIED` (y el monitor habría marcado DRIFT en cada pasada). Ahora se ignoran los derechos impuestos. Prueba `drawer-operator.test.cjs`; doble de integración igual que Telegram.
+2. Nombre y tipo del documento en Telegram: la subida Direct y el traslado enviaban el nombre real del beat y su mime (p. ej. «E72 Beat A.mp3», `audio/mpeg`), contra ADR-0005. Ahora `storedDocumentFor` da `<operación>.<parte>.bin` y `application/octet-stream`. Comprobado en Telegram real tras el arreglo. Pruebas `catalog-transport-gateway.test.cjs` y `catalog-direct.integration.cjs`.
+
+**LAB (sin efecto en producción):** credenciales leídas por ruta (`LAB_REAL_CRED_DIR`) sin copiarlas; `BEATGALER_SIGNUP_PEPPER` efímero; cajón real por `drawers-cli`; en modo real la cuenta A recibe la bienvenida de pago (el plan gratuito no permite PROJECT); envoltorios `real-drawers.cjs`, `real-move.cjs`, `real-seed-legacy.cjs`; sondas adaptadas al diseño nuevo (login en dos pasos, filas `.bg-row`, menú `role=menuitem`, búsqueda, avisos en inglés); Vite ignora `**/tmp/**` (los perfiles de Chrome del LAB saturaban el watcher y el proxy).
+
+**Pruebas:** `catalog-check unit` PASS; `run-cloud-tests` 147/147 PASS. Integración con PostgreSQL: solo CI.
+
+**Reservas:** la primera subida del LAB quedó CANCELED sin causa clara (no reproducida en 7 subidas más); la portada no se pinta en la tarjeta al momento (sí tras recargar); la línea `catalog_jobs_pkey` del log es ruido (`enqueueOnce` del worker descarta ese 23505 a propósito); los arriendos quedan ACTIVE al cerrar el navegador hasta caducar; la renovación de clave durante una descarga no se dio (la descarga de 16 MiB duró 7 s).
+
+## B1 (Ola 3). Puerta G-SHARE en el LAB: Quick Packs y enlaces de punta a punta contra Telegram de prueba real (2026-12-17, rama `local/limpieza-ola3-b1-20261217` desde `0ec2c12`)
+
+**Alcance real:** Bot20, MASTER de prueba, y el canal «BG LAB cajón 1» (-1005892846351) ya creado en M1; `testborrar` solo en el preflight. Sin canales nuevos y sin borrar mensajes. PostgreSQL efímero del LAB (54411), Cloud 4250, Vite 1550 y un build de producción servido con `vite preview` (1552), Chrome 152 aislado, perfil nuevo por visita. El descriptor de M1 se perdió con su worktree; se generó otro (12 h, `production:false`, los dos chats). Máquina compartida y cargada: tiempos absolutos inflados.
+
+**Un solo bot, dos papeles:** un visitante exige un bot VISITOR (trigger BGN04) y el LAB real solo tiene Bot20. La prueba va en dos tiempos: el dueño sube con Bot20 TRANSPORT; cerrado su navegador, `real-bot-role.cjs VISITOR` cambia el papel en la base del LAB y `real-drawers.cjs monitor --apply` ve la deriva y MASTER vuelve a nombrar al bot **solo con `other`** en el canal (EditAdmin real, 1,8 s). Al acabar, lo mismo de vuelta a TRANSPORT: el canal queda como lo dejó M1. Con ese bot de solo lectura real leyeron todos los visitantes.
+
+**Resultados** (14 visitas sin cuenta; 12 con audio):
+
+| Punto | Resultado | Números |
+|---|---|---|
+| Preflight solo lectura | PASS | Bot20 sin webhook; MASTER creador; canal CHANNEL |
+| Subida de 3 MP3 y una portada (dueño, Web) | PASS | 2,2–8,7 s de guardar a importado |
+| Crear pack (Select → Select All → Quick Pack → Create link) | PASS | 1,9 s; 3 beats, descargas permitidas |
+| Crear pack sin descargas (menú de la tarjeta) | PASS | 2,9 s |
+| Crear enlace de un beat (menú → Copy link) | PASS con reserva | enlace ON, solo escucha; en Chrome sin ventana el portapapeles se niega y sale «Couldn't copy the link.» |
+| Abrir como visitante, móvil emulado (390×844, dpr 3, táctil, UA Android) y escritorio | PASS | sin cookies; dueño visible («v09u374c649f · 3 beats»); `/open` 56–205 ms (9,7 s el primero tras reiniciar el Cloud, con el bot aún precalentando); página lista 4,2–5,7 s con build y 4,2–24 s con Vite dev (incluye el arranque del perfil nuevo) |
+| Play en frío (toque en cuanto hay página) | PASS | build: 2,7 s móvil y 2,4 s escritorio; Vite dev 3,0–6,0 s. Del enlace al primer sonido: 7,1 s y 8,1 s con build |
+| Play tibio (toque 5 s después) | PASS | 430 ms (pack) y 596 ms (enlace); otro beat del pack 125–177 ms |
+| Seek 0,6 → 0,8 → 0,1 y pausa/reanudar | PASS | 20–63 ms por salto (el archivo ya está leído) |
+| Descarga MP3 (pack con descargas) | PASS | 1,0–1,3 s; 724 112 B; audio idéntico al original |
+| Autor del MP3 | PASS | ID3 2.3: TPE1 = `v09u374c649f` (nombre público del dueño), TIT2, APIC |
+| «Download all» | PASS | `B1 Pack.zip` 1 407 610 B en 1,2–2,1 s; 3 MP3 en orden, sin compresión, TPE1 en los tres |
+| Descarga apagada (pack «solo escucha» y enlace) | PASS | sin botones, `files` vacío, `/downloaded` → `counted:false` |
+| Contadores en la página del dueño | PASS | «12 plays · 18 downloads · 0 saves» = API (6 visitas × 2 beats oídos y × 3 beats bajados; una descarga por visitante y beat); pack solo escucha «2 plays · 0 downloads» |
+| Apagar el enlace (··· → Turn off link) | PASS | 1,1 s; visitante móvil y escritorio: «This link isn't available.» (`/open` 404); el otro pack sigue abriendo |
+| FLOOD | PASS | 0 FLOOD_WAIT, 0 respuestas 429/503 en ~360 lecturas; por visita p50 97–255 ms, p90 521–1397 ms, máx 2168 ms; `flood_until` vacío |
+| Telegram (MASTER, lectura) | PASS | 4 documentos `.bin`, `application/octet-stream`, id = SQL, sin cabecera ID3/MPEG ni trozos del MP3 original; ningún mensaje nuevo tras los visitantes |
+| Texto visible | PASS | ninguna página del visitante dice Telegram |
+
+**Fallos del producto:** ninguno. Cambios solo de LAB: `probe-share-real.mjs`, `real-bot-role.cjs`, `real-tgcheck.cjs`, y `lab.cjs` pasa `BEATGALER_DOORS_ENABLED` en modo real.
+
+**Reservas y hallazgos:**
+1. Los objetivos de G-SHARE (enlace → primera nota p50 ≤ 3 s; tibio p50 ≤ 300 ms) **no se cumplen aquí** (7–8 s y 0,43–0,6 s), con Chrome emulado, perfil nuevo y máquina saturada. No es veredicto: lo da un teléfono real.
+2. **Sin medir:** capacidad de un bot VISITOR (10/25/50/100 sesiones hasta FLOOD), el tope por bot y el relevo bajo flood. Con un solo bot y el tope de 8 arriendos por origen no se puede desde esta máquina; `scripts/bench/share-visitor-lab.mjs` no se escribió.
+3. `drawers-cli` no tiene cómo cambiar el papel de un bot que ya está en la familia (`add-bots` responde `BOT_ROLE_MISMATCH`); el diseño (§2.2 «Ampliar») lo da por hecho. En el LAB se hizo por SQL más el monitor.
+4. Página del pack del dueño: un beat sin BPM ni tonalidad muestra «BPM ·», y sin portada queda un recuadro vacío (en la del visitante sale su fondo propio).
+5. El primer visitante tras reiniciar el Cloud pagó el login del bot (9,7 s en `/open`): el precalentado del bot VISITOR tardó 5,7 s y llegó a la vez.
+6. `real-tgcheck.cjs` no puede usar la sesión MASTER acotada del operador: los documentos están en otro centro de datos y esa sesión de una conexión se queda esperando. Usa un cliente normal bajo el mismo cerrojo.
+7. Dos pasadas del monitor del Cloud no corrieron mientras la comprobación tenía MASTER (1 `MASTER_BUSY` registrado, esperado).
+
+**Solo lo confirma un teléfono real:** Safari de iPhone (ManagedMediaSource; aquí `mms:false`), navegadores dentro de apps (arranque por tramos sin MSE), el toque real y el desbloqueo de audio, la pantalla de bloqueo (Media Session), la descarga y el ZIP en el móvil (dónde se guardan, memoria), la red 4G y los tiempos de G-SHARE.
+
+**Pruebas:** no cambia código del producto. El CI Web venía en rojo desde M1 (`13f04dc`): `tests/vite-watch.test.mjs` armaba su espacio en `tmp/`, que Vite ignora desde entonces; ahora lo arma en `.vite-watch-*` y comprueba además que `tmp/` se ignora. CI de la rama en verde (run 49987515310, `bced45f`).
