@@ -39,7 +39,7 @@ async function prepareLab(pool) {
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
-function modules(pool, { maxCopies = null, savedOptions = {}, poolForCopies = pool } = {}) {
+function modules(pool, { maxCopies = null } = {}) {
   const a = auth(pool);
   const server = createFakeTelegramServer();
   const client = server.session({ selfId: '20' });
@@ -53,7 +53,7 @@ function modules(pool, { maxCopies = null, savedOptions = {}, poolForCopies = po
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, purge, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
   const { doorStore, shares } = buildDoors({ enabled: true, pool, authority: a, fileKeys, keyring: testKeyring(), resolveAccess: async () => catalogLimits(null) });
-  const copies = createSavedCopies({ pool: poolForCopies, authority: auth(poolForCopies), fileKeys, resolveAccess: async () => ({ maxBeats: maxCopies }), inbox: createInbox({ pool: poolForCopies }), ...savedOptions });
+  const copies = createSavedCopies({ pool, authority: auth(pool), fileKeys, resolveAccess: async () => ({ maxBeats: maxCopies }), inbox: createInbox({ pool }) });
   return { a, fileKeys, ops, q, cmd, transport, worker, purge, media, doorStore, shares, copies, server };
 }
 async function nativeLibrary(pool) {

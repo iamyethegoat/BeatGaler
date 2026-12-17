@@ -315,3 +315,41 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
   const requests = (await pool.query('SELECT owner_user_id, count(*)::int AS n FROM access_door_requests GROUP BY owner_user_id')).rows;
   assert.deepEqual(requests, [{ owner_user_id: A.userId, n: 9 }], 'one stored result per applied command; none for rejected ones');
 }));
+
+test('INBOX: atomic notice and door, replay, lost friendship and renewed friendship', () => withDb(async pool => {
+  const A = await nativeLibrary(pool), B = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beatId = await seedBeat(pool, m, A, 'Haze');
+  const { doorStore } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
+  const { createInboxSend } = require('../../catalog/inbox-send');
+  const { lockUsers, areFriends } = require('../../social/graph');
+  const inbox = require('../../social/inbox').createInbox({ pool });
+  const make = box => createInboxSend({ doorStore, inbox: box, limits: { consume: async () => {} }, recipientsPerSend: 10, lockUsers, areFriends });
+  const send = make(inbox);
+  const args = { ...hdrOf(A), beatIds: [beatId], toUserIds: [B.userId], idempotencyKey: key(), allowDownload: false };
+  const counts = async () => (await pool.query(`SELECT (SELECT count(*)::int FROM access_doors WHERE kind='INBOX') AS doors,
+    (SELECT count(*)::int FROM social_notifications WHERE kind='BEAT_RECEIVED') AS notices`)).rows[0];
+  await assert.rejects(send(args), e => e.code === 'NOT_FRIENDS' && e.status === 409);
+  assert.deepEqual(await counts(), { doors: 0, notices: 0 });
+  const pair = [A.userId, B.userId].sort();
+  const connect = () => pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES ($1,$2)', pair);
+  await connect();
+  await assert.rejects(make({ ...inbox, notify: async (...params) => { await inbox.notify(...params); throw Error('broken'); } })(args), e => e.code === 'CATALOG_UNAVAILABLE'); // library-tx oculta el error interno; lo que importa es deshacer
+  assert.deepEqual(await counts(), { doors: 0, notices: 0 });
+  assert.equal((await send(args)).replay, false);
+  assert.equal((await send(args)).replay, true);
+  await assert.rejects(send({ ...args, allowDownload: true }), e => e.code === 'IDEMPOTENCY_MISMATCH');
+  assert.deepEqual(await counts(), { doors: 1, notices: 1 });
+  const canListen = async () => require('../../catalog/doors').decideAccess({
+    ...await doorStore.loadFacts(pool, { ownerId: A.userId, viewerId: B.userId, beatId }), viewerId: B.userId, purpose: 'LISTEN', now: Date.now(),
+  }).allowed;
+  assert.equal(await canListen(), true);
+  await pool.query('DELETE FROM social_friendships WHERE user_a=$1 AND user_b=$2', pair);
+  assert.equal(await canListen(), false);
+  await connect();
+  assert.equal(await canListen(), true);
+  const graph = require('../../social/graph').createSocialGraph({ pool, inbox, limits: { consume: async () => {} } });
+  await graph.block({ userId: B.userId, otherId: A.userId });
+  assert.equal(await canListen(), false);
+  assert.deepEqual(await counts(), { doors: 1, notices: 0 });
+}));

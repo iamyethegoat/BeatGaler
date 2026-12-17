@@ -41,6 +41,8 @@ interface Props {
   shared?: boolean;
   /** Present where the server shares: Quick Pack opens its object and Copy link (after Download) copies the beat's link.
    *  Absent, Quick Pack is "Coming soon" and Copy link is not in the menu. */
+  onSend?: (beat: Beat) => void;
+  onBulkSend?: () => void;
   onQuickPack?: (beat: Beat) => void;
   onBulkQuickPack?: () => void;
   onCopyLink?: (beat: Beat) => void;
@@ -117,7 +119,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
-  shared = false, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
+  shared = false, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -222,6 +224,7 @@ function BeatCard({
   const menuEntries: MenuEntry[] = !menu ? [] : bulkMenu ? [
     { id: "folder", label: "Add to folder", icon: "folder", ...(onBulkAddToFolder ? { run: onBulkAddToFolder } : { soon: "folders" as const }) },
     { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
+    ...(onBulkSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: onBulkSend } as const] : []),
     { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
     ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
     { id: "download", label: "Download", icon: "download", soon: "bulkDownload" },
@@ -230,6 +233,7 @@ function BeatCard({
   ] : [
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
     // A saved copy of someone else's beat is never shared: no pack, no public, no YouTube.
+    ...(onSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: () => onSend(beat) } as const] : []),
     ...(beat.copy ? [] : [{ id: "pack", label: "Quick Pack", icon: "pack", ...(onQuickPack ? { run: () => onQuickPack(beat) } : { soon: "quickPacks" as const }) } as const]),
     { id: "folder", label: "Add to folder", icon: "folder", ...(onAddToFolder ? { run: () => onAddToFolder(beat) } : { soon: "folders" as const }) },
     ...(onRemoveFromFolder ? [{ id: "unfolder", label: "Remove from folder", icon: "folder", run: () => onRemoveFromFolder(beat) } as const] : []),

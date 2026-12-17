@@ -38,6 +38,8 @@ export function createSharesApi(options: CatalogHttpOptions & { headers: () => C
   }
   const pack = (id: string) => `/packs/${encodeURIComponent(id)}`;
   return Object.freeze({
+    sendToFriend: (body: import("../social/send/sendToFriend").SendBody, idempotencyKey: string) =>
+      request<{ recipients: number; replay: boolean }>("POST", "/inbox/send", { body, idempotencyKey }),
     getShares: (signal?: AbortSignal) => request<Shares>("GET", "/shares", { signal }),
     createPack: ({ title, source, allowDownloads, expires, idempotencyKey }: NewPack & Command) =>
       request<{ pack: Pack; replay: boolean }>("POST", "/packs", { body: { title, ...source, allowDownloads, expires }, idempotencyKey }),

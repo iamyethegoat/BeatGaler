@@ -91,8 +91,8 @@ export function Segmented<T extends string>({ options, value, onChange, size = 4
   );
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
-  return <button type="button" className="bg-switch" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} />;
+export function Switch({ checked, onChange, label, disabled }: { disabled?: boolean; checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+  return <button type="button" className="bg-switch" disabled={disabled} role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} />;
 }
 
 /* Menu. Items always carry a symbol. `current` marks the chosen one; `trail` is a count or a direction arrow at the end.

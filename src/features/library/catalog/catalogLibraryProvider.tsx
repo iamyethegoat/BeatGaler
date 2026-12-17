@@ -43,6 +43,7 @@ export interface CatalogServices {
   /** E80: uso y limpieza de las copias locales de este dispositivo (Settings). */
   localCaches?: CatalogLocalCaches;
   /** Ola 3: packs y enlaces del dueño; null si el servidor no anuncia `capabilities.sharing` (los controles siguen «Coming soon»). */
+  inboxSend?: SharesApi["sendToFriend"];
   shares?: SharesApi | null;
   /** Ola 4: the owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
   folders?: CatalogFoldersApi | null;
@@ -141,6 +142,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   ];
   return Object.freeze({
     api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
+    inboxSend: context.capabilities?.inboxSend ? createSharesApi(common).sendToFriend : undefined,
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,

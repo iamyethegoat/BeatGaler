@@ -115,9 +115,9 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const doors = require('./catalog/shared-media').buildDoors({
     enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, log: console.warn,
   });
-  // Ola 5: amigos, Inbox y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
+  // Ola 5: amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
   // El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
-  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool }) : null;
+  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool, ...(doors?.doorStore && { doorStore: doors.doorStore }) }) : null;
   const copies = social ? require('./catalog/saved-copies').createSavedCopies({ pool, authority, fileKeys, resolveAccess: accessRuntime.catalogAccess, inbox: social.inbox }) : null;
   const stopInboxSweep = social
     ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })

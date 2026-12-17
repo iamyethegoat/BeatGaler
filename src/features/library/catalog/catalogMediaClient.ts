@@ -207,14 +207,17 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
    * entre bloques) la integridad la da BGE1: cada trozo está autenticado con su posición y el tamaño de la parte.
    */
   async function downloadFile(fileId: string, { signal, priority }: { signal?: AbortSignal; priority?: DirectReadPriority } = {}): Promise<{ blob: Blob; access: MediaAccess }> {
-    const a = await access(fileId, { signal });
+    return readFile(await access(fileId, { signal }), fileId, signal, priority);
+  }
+
+  async function readFile(a: MediaAccess, fileId: string | null, signal?: AbortSignal, priority?: DirectReadPriority) {
     const blobs: Blob[] = [];
     for (const p of a.encryption.parts) {
       const d = await readDirect(a, p, 0, p.plainSize, true, signal, priority);
       if (d.blob.size !== p.plainSize) throw new CatalogApiError(502, "MEDIA_SIZE_MISMATCH", `part ${p.partIndex} returned ${d.blob.size} bytes, expected ${p.plainSize}`, { partIndex: p.partIndex, expected: p.plainSize, received: d.blob.size });
       if (d.sha256 && p.cipherSha256) {
         if (d.sha256 !== p.cipherSha256) { metrics.hashMismatches++; throw new CatalogApiError(502, "MEDIA_HASH_MISMATCH", `part ${p.partIndex} hash differs`, { partIndex: p.partIndex }); }
-        confirmBytes(fileId, p);
+        if (fileId) confirmBytes(fileId, p);
       }
       blobs.push(d.blob);
     }
@@ -270,11 +273,31 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     const note = notePlay(); // latencia de la reproducción para el informe de rendimiento
     const hinted = knownSha.get(fileId); if (hinted) warmPrefix(hinted); // el prefijo local se lee mientras llega la concesión
     const a = await access(fileId, { signal }).catch((error) => { note.set({ error: String((error as { code?: string })?.code ?? "ACCESS_FAILED") }); throw error; });
+    return streamGrant(a, note, signal, () => acquire(fileId, consumer, { signal }));
+  }
+
+  // A new grant on every Play, even if this browser still has the audio in memory.
+  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal) {
+    assertAccount();
+    const note = notePlay();
+    const path = `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/MASTER/access`;
+    const wire = (await request<MediaAccessWire>("POST", path, { signal, body: {} })).json!;
+    const a = { ...wire, encryption: await importMediaEncryption(wire.encryption) };
+    if (a.plainSize !== a.encryption.parts.reduce((n, p) => n + p.plainSize, 0)) throw keyMissing("PLAIN_SIZE");
+    return streamGrant(a, note, signal, async () => {
+      const { blob } = await readFile(a, null, signal, "audio");
+      const url = createURL(blob);
+      return { url, cacheKey: a.cacheKey, bytes: blob.size, release: () => revokeURL(url) };
+    });
+  }
+
+  async function streamGrant(a: MediaAccess, note: ReturnType<typeof notePlay>, signal: AbortSignal | undefined,
+    fallback: () => Promise<MediaLease>): Promise<MediaLease & { stream?: Promise<FeedResult> }> {
     note.set({ beat: a.beatId, accessMs: note.elapsed() });
     const isMp3 = /^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "");
     const kept = recent.get(a.cacheKey);
     if (kept) { note.set({ mode: "recent" }); recent.delete(a.cacheKey); recent.set(a.cacheKey, kept); metrics.recentHits++; const url = createURL(kept.blob); let done = false; return { url, cacheKey: a.cacheKey, bytes: kept.blob.size, release() { if (done) return; done = true; revokeURL(url); } }; }
-    if (!isMp3 || !(options.mseSupported ?? mseSupportsMp3)()) { note.set({ mode: "full" }); return acquire(fileId, consumer, { signal }); }
+    if (!isMp3 || !(options.mseSupported ?? mseSupportsMp3)()) { note.set({ mode: "full" }); return fallback(); }
     const sha = a.plainSha256; const size = a.plainSize;
     const prefix = sha ? await takePrefix(sha, size) : null; // solo el del hash y tamaño que confirma la concesión
     note.set({ mode: "stream", prefix: prefix ? "hit" : sha ? "miss" : "none" });
@@ -422,6 +445,6 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     account = options.accountId();
   }
 
-  return Object.freeze({ access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
+  return Object.freeze({ acquireInbox, access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
 }
 export type CatalogMediaClient = ReturnType<typeof createCatalogMediaClient>;

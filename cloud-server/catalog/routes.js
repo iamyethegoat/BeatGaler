@@ -100,7 +100,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
-    social: Boolean(social), sharing: Boolean(doors && doors.shares && doors.sharePublic) }, limits: API_LIMITS });
+    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
@@ -256,6 +256,11 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   });
   router.post(`${CATALOG_PREFIX}/shared/:ownerId/beats/:beatId/files/:slotKey/access`, withDoors(async (req, _res, userId) => ({ status: 201,
     body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey, doorToken: body(req).doorToken ?? null }) })));
+  router.post(`${CATALOG_PREFIX}/inbox/send`, withDoors(async (req, _res, userId) => {
+    if (!social?.send) throw notFound('route');
+    const { beatIds, toUserIds, allowDownload } = body(req);
+    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds, allowDownload }) };
+  }));
   router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
     const b = body(req);
     return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],

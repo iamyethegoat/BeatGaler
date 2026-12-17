@@ -46,8 +46,8 @@ async function blockedEitherWay(queryable, a, b) {
 
 // ---------- helpers ----------
 
-async function lockUsers(client, a, b) {
-  for (const id of [...new Set(pair(a, b))]) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('social-user:' || $1, 0))`, [id]);
+async function lockUsers(client, ...ids) {
+  for (const id of [...new Set(ids.sort())]) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('social-user:' || $1, 0))`, [id]);
 }
 const friendCount = async (client, userId) => (await client.query(`SELECT count(*)::int AS n FROM social_friendships WHERE user_a = $1 OR user_b = $1`, [userId])).rows[0].n;
 // The ids among `ids` that viewerId may see: existing, final accounts with no block either way.
@@ -381,4 +381,4 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
   });
 }
 
-module.exports = { createSocialGraph, areFriends, blockedEitherWay };
+module.exports = { lockUsers, createSocialGraph, areFriends, blockedEitherWay };
