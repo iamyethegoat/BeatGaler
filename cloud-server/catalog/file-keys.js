@@ -69,7 +69,8 @@ async function keyQuery(client, sql, params) {
 async function assertKeyIdsFree(client, keyIds) {
   const r = await keyQuery(client, `SELECT 1 FROM catalog_operation_keys WHERE key_id = ANY($1::uuid[])
     UNION ALL SELECT 1 FROM catalog_file_keys WHERE key_id = ANY($1::uuid[])
-    UNION ALL SELECT 1 FROM catalog_prefix_packs WHERE key_id = ANY($1::uuid[]) LIMIT 1`, [keyIds]);
+    UNION ALL SELECT 1 FROM catalog_prefix_packs WHERE key_id = ANY($1::uuid[])
+    UNION ALL SELECT 1 FROM catalog_profile_images WHERE key_id = ANY($1::uuid[]) LIMIT 1`, [keyIds]);
   if (r.rows.length) throw keyIdTaken();
 }
 // El índice único resuelve la carrera entre dos peticiones con el mismo key_id.

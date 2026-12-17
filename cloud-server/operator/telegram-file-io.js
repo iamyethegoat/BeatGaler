@@ -13,7 +13,7 @@ function buildSendMedia(sdk, { peer, inputFile, mimeType, fileName, caption, ran
   const { Api, bigInt } = sdk;
   if (!peer || !inputFile) throw new GatewayError('SEND_INPUT_INVALID', 'peer and inputFile are required', { transient: false });
   if (typeof fileName !== 'string' || !fileName) throw new GatewayError('SEND_INPUT_INVALID', 'fileName is required', { transient: false });
-  if (!g.parseCaption(caption) && !g.PACK_CAPTION_RE.test(String(caption))) throw new GatewayError('CAPTION_INVALID', 'caption must be a catalog:v1 marker', { transient: false });
+  if (!g.parseCaption(caption) && !g.PACK_CAPTION_RE.test(String(caption)) && !g.IMAGE_CAPTION_RE.test(String(caption))) throw new GatewayError('CAPTION_INVALID', 'caption must be a catalog:v1 marker', { transient: false });
   return new Api.messages.SendMedia({
     peer,
     media: new Api.InputMediaUploadedDocument({ file: inputFile, mimeType: typeof mimeType === 'string' && mimeType ? mimeType : 'application/octet-stream', attributes: [new Api.DocumentAttributeFilename({ fileName })], forceFile: true }),
