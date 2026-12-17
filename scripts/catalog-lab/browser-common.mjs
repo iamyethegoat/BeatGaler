@@ -90,7 +90,7 @@ export async function createRun({ kind, args }) {
     if (!exe) { rec('BROWSER', 'NO EJECUTADO', { reason: 'Microsoft Edge no instalado' }); fs.writeFileSync(path.join(OUT, `${kind}-results.json`), JSON.stringify({ kind, browser: 'edge', results }, null, 2)); return null; }
     browserName = 'MicrosoftEdge';
   }
-  const chromeArgs = [...(args.headed ? [] : ['--headless=new']), '--window-size=1440,900', `--user-data-dir=${path.join(L.STATE_DIR, `${kind}-${args.browser}-profile`)}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--force-device-scale-factor=1', '--enable-precise-memory-info', '--no-first-run'];
+  const chromeArgs = [...(args.headed ? [] : ['--headless=new']), '--window-size=1440,900', `--user-data-dir=${path.join(L.STATE_DIR, `${kind}-${args.browser}-profile`)}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--force-device-scale-factor=1', '--enable-precise-memory-info', '--no-first-run', ...(args.chromeExtraArgs || [])];
   const caps = { browserName, 'goog:loggingPrefs': { browser: 'ALL', performance: 'ALL' } };
   if (browserName === 'chrome') caps['goog:chromeOptions'] = { args: chromeArgs, ...(args.chromeBinary ? { binary: args.chromeBinary } : {}) }; else caps['ms:edgeOptions'] = { args: chromeArgs };
   // Opcional (humo V1): driver local explícito => WebdriverIO no resuelve ni descarga ChromeDriver.

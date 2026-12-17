@@ -43,7 +43,9 @@ async function main() {
   if (fs.existsSync(L.CFG_FILE)) throw new Error('lab.env.json ya existe: ejecuta `node scripts/catalog-lab/lab.cjs down` antes de volver a arrancar.');
   const dbConfig = await createDb();
   const envelopeKey = crypto.randomBytes(32).toString('base64');
-  const env = { NODE_ENV: 'development', BEATGALER_DEPLOYMENT_ENV: 'test', BEATGALER_SECRET_ENVELOPE_KEY_B64: envelopeKey, BEATGALER_SECRET_ENVELOPE_KEY_VERSION: '1' };
+  const env = { NODE_ENV: 'development', BEATGALER_DEPLOYMENT_ENV: 'test', BEATGALER_SECRET_ENVELOPE_KEY_B64: envelopeKey, BEATGALER_SECRET_ENVELOPE_KEY_VERSION: '1',
+    // La autoridad de cuentas no arranca sin pimienta de altas (como scripts/prueba-manual.cjs): una aleatoria por LAB.
+    BEATGALER_SIGNUP_PEPPER: crypto.randomBytes(32).toString('hex') };
   const pool = new Pool({ ...dbConfig, max: 4 });
   try {
     await applyMigrations(pool);

@@ -55,6 +55,7 @@ Notas: el estado del gateway fake es en memoria → no reinicies el Cloud con la
 
 | Estado | Archivos | Alcance |
 | --- | --- | --- |
+| Vigente, diagnóstico | `probe-play-latency.mjs`, `vite.lab-prod.config.ts` | Latencia de Play con desglose sobre un build de producción (ver su sección). |
 | Vigente, infraestructura | `lab.cjs`, `lab-env.cjs`, `lab-bootstrap.cjs`, `lab-preload.cjs`, `pg-start.sh`, `pg-stop.sh` | LAB, siembra, gateway FAKE y PostgreSQL efímero propio. |
 | Obsoleta, conservada | `bump-revision.mjs`, `probe-name-uniqueness.mjs` | Usan capacidad y PUT de bytes por Cloud retirados en E77. |
 | Obsoleta, conservada | `probe-playbar-next.mjs`, `probe-purge-hold.mjs` | Dependen de `bump-revision.mjs` para preparar parte del escenario. |
@@ -106,6 +107,18 @@ node scripts/catalog-lab/run-smoke-v1.mjs first-play; echo $?                 # 
 FP_PLAY_SELECTOR='[data-no-existe]' FP_COLD=1 FP_HOT=1 node scripts/catalog-lab/run-smoke-v1.mjs first-play; echo $?   # mutación: FAIL, código 1
 node scripts/catalog-lab/lab.cjs down
 ```
+
+## Latencia de Play con desglose (`probe-play-latency.mjs`) — LAB con dobles, diagnóstico
+
+Del clic al primer sonido en cinco casos por repetición (perfil de Chrome nuevo cada vez, también sin caché de shaders): `cold` (primer Play tras el login), `mounted-new` y `mounted-hit` (con la playbar ya montada, beat nuevo y beat ya oído), `reload-hit` y `reload-new` (primer Play tras recargar). Mide el sonido real (instante observado − `currentTime`, válido aunque el hilo principal esté bloqueado), el evento `playing`, el tiempo de WebGL en el hilo principal antes del sonido, la compilación de pared de los shaders, cuándo queda listo el vidrio de la playbar, las tareas largas y las trazas `[play-trace]`. Usa `--headed` (sin ventana no hay GPU). Variables en la cabecera de la sonda (`PL_RUNS`, `PL_RUN_FROM`, `PL_CPU`, `PL_PROFILE`, `PL_CHROME_ARGS`, `PL_CASES`, `PL_WEB_URL`).
+
+Vite dev es demasiado lento para medir en una máquina cargada: mejor un build de producción que conserva el puerto Direct B falso del LAB (`vite.lab-prod.config.ts`, solo LAB) servido con `vite preview` sobre el mismo Cloud:
+```
+VITE_CATALOG_LAB_DIRECT=http://127.0.0.1:<LAB_CLOUD_PORT+5> node node_modules/vite/bin/vite.js build --mode web --config scripts/catalog-lab/vite.lab-prod.config.ts --outDir tmp/lab-prod
+STAGE1_CLOUD_URL=http://127.0.0.1:<LAB_CLOUD_PORT> node node_modules/vite/bin/vite.js preview --mode web --config scripts/catalog-lab/vite.lab-prod.config.ts --outDir tmp/lab-prod --host 127.0.0.1 --port <puerto> --strictPort
+PL_WEB_URL=http://127.0.0.1:<puerto> PL_RUNS=3 node scripts/catalog-lab/probe-play-latency.mjs --headed
+```
+Hace su propio login (el formulario actual tiene dos pasos). Salida en `<LAB_OUT_DIR>/play-latency/`.
 
 ## Repetir casos: estado limpio
 
