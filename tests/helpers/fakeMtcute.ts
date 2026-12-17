@@ -102,7 +102,12 @@ export const mtcuteModule = {
   WebCryptoProvider: class { constructor(public readonly options: unknown) {} },
   MemoryStorage: class {},
   InputMedia: { document: (file: unknown, options: object) => ({ type: "document", file, ...options }) },
+  /** Middlewares de red por defecto de mtcute (las sesiones de solo lectura añaden la suya detrás). */
+  networkMiddlewares: { basic: () => [fakeBasicMiddleware] },
 };
+
+/** El middleware por defecto del doble: deja pasar la petición. */
+export const fakeBasicMiddleware = (ctx: unknown, next: (ctx: unknown) => Promise<unknown>) => next(ctx);
 
 export const long = (low: number, high = 0) => ({ low, high, unsigned: false });
 

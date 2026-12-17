@@ -76,7 +76,7 @@ export interface ShareApi {
 export function createShareApi({ token, visitor = shareVisitor(), fetchImpl = (...args) => fetch(...args) }: {
   token: string; visitor?: string; fetchImpl?: typeof fetch;
 }): ShareApi {
-  async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  async function post<T>(path: string, body: Record<string, unknown>, keepalive = false): Promise<T> {
     const response = await fetchImpl(`${API_BASE}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-BeatGaler-Share": "1" },
@@ -84,6 +84,7 @@ export function createShareApi({ token, visitor = shareVisitor(), fetchImpl = (.
       credentials: "omit",
       cache: "no-store",
       referrerPolicy: "no-referrer",
+      ...(keepalive ? { keepalive } : {}),
     });
     const payload = await response.json().catch(() => null);
     if (response.ok && payload) return payload as T;
@@ -95,7 +96,8 @@ export function createShareApi({ token, visitor = shareVisitor(), fetchImpl = (.
   return {
     open: () => post("/open", { token }),
     session: (input = {}) => post("/session", { token, ...input }),
-    stop: sessionId => post("/session/stop", { sessionId }),
+    // Se manda también al cerrar la página: `keepalive` deja que llegue.
+    stop: sessionId => post("/session/stop", { sessionId }, true),
     report: (sessionId, retryAfterMs) => post("/session/report", { token, sessionId, code: "FLOOD_WAIT", retryAfterMs }),
     access: items => post("/access", { token, items }),
     played: beatId => post("/played", { token, beatId }),
