@@ -94,7 +94,8 @@ export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.r
       const due = Math.floor(Date.now() / 1000) >= session.temp_auth.expires_at - renewMarginS && busy?.() !== true;
       return due ? renewWebTransportSession(session, sessionOptions) : null;
     },
-    stop: async (sessionId: string) => { await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId }).catch(() => {}); },
+    // `keepalive`: también se manda al salir de la página y tiene que llegar con ella ya cerrada.
+    stop: async (sessionId: string) => { await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId }, { keepalive: true }).catch(() => {}); },
   };
 }
 
@@ -111,13 +112,15 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
   let smallSends = 0; // envíos no reanudables en curso (los únicos que aplazan la renovación de la clave)
   let sends = 0;
 
-  // Chrome corta los sockets de una página que guarda para «atrás» y lo escribe en la consola con la dirección del proveedor.
-  // Se cierran antes; la siguiente lectura abre una sesión nueva. Con una subida en curso no se toca nada: debe poder continuar.
+  // La página se va: se suelta el arriendo en el servidor (si no, cada recarga deja uno vivo hasta caducar y ocho seguidas agotan el tope por
+  // usuario: 429 SESSION_LEASE_LIMIT) y se corta el Worker. Chrome corta además los sockets de una página que guarda para «atrás» y lo
+  // escribe en la consola con la dirección del proveedor: se cierran antes. Si la página vuelve, la siguiente lectura abre una sesión nueva.
+  // Guardada para «atrás» con una subida en curso no se toca nada: debe poder continuar.
   function suspend(event: PageTransitionEvent): void {
-    if (!event.persisted || sends > 0 || !controller) return;
+    if (!controller || (event.persisted && sends > 0)) return;
     const c = controller;
     controller = null; runtime = null; opening = null;
-    c.abandon();
+    c.leave();
   }
   if (typeof window !== "undefined") window.addEventListener("pagehide", suspend);
 

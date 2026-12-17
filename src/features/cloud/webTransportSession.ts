@@ -75,7 +75,7 @@ export function isTransientWebTempAuthError(error: unknown): boolean {
   return /invalid nonce hash from server/i.test(message);
 }
 
-async function transportRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+async function transportRequest<T>(path: string, body: Record<string, unknown>, keepalive = false): Promise<T> {
   const token = getBeatGalerAuthToken();
   if (!token) throw new Error("Session expired. Sign in again.");
   const headers: Record<string, string> = {
@@ -93,6 +93,7 @@ async function transportRequest<T>(path: string, body: Record<string, unknown>):
       credentials: "include",
       body: JSON.stringify(webTransportRequestBody(body)),
       signal: controller.signal,
+      ...(keepalive ? { keepalive } : {}),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw Object.assign(new Error(payload?.error || `Galer Cloud HTTP ${response.status}`), { status: response.status, code: typeof payload?.code === "string" ? payload.code : null });
@@ -107,8 +108,11 @@ async function transportRequest<T>(path: string, body: Record<string, unknown>):
   }
 }
 
-/** E70: solicitud de control del plano directo del catálogo (mismo bearer, CSRF y tiempo de espera que las rutas de sesión). */
-export function catalogDirectControlRequest<T>(path: string, body: Record<string, unknown>): Promise<T> { return transportRequest<T>(path, body); }
+/**
+ * E70: solicitud de control del plano directo del catálogo (mismo bearer, CSRF y tiempo de espera que las rutas de sesión). `keepalive`: la
+ * petición llega aunque la página se cierre (soltar el arriendo al salir).
+ */
+export function catalogDirectControlRequest<T>(path: string, body: Record<string, unknown>, { keepalive = false }: { keepalive?: boolean } = {}): Promise<T> { return transportRequest<T>(path, body, keepalive); }
 
 export function webTransportRequestBody(body: Record<string, unknown>): Record<string, unknown> {
   return { ...body, beatgalerUserId: getWebClientId() };
