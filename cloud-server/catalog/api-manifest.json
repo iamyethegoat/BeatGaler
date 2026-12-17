@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 16,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3",
+  "version": 17,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola5",
   "date": "2026-11-09",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
@@ -167,6 +167,7 @@
       "status": "delivered",
       "task": "T05/T06",
       "response": "{authority, user_id, vault_id, authority_era, authority_epoch, revision, generation_id, generation_origin, migration_state, counts, restore_hold, cleanup_enabled, capabilities, limits}",
+      "capabilities": "{read, provision, mutate, operations, direct, prefixPacks, social}: social = amigos, Inbox y copias guardadas montados (BEATGALER_SOCIAL_ENABLED y BEATGALER_DOORS_ENABLED); con él responden /social/v1 y POST /copies.",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_RESET_REQUIRED",
@@ -209,7 +210,8 @@
         "edge": "last"
       },
       "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor}",
-      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount}",
+      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null}",
+      "copy": "Ola 5: null en un beat propio; en una copia guardada, {savedAt}. La copia es de solo lectura: sin REPLACE, sin puertas y sin compartir.",
       "errors": [
         "400 INPUT_INVALID",
         "400 CURSOR_INVALID",
@@ -225,6 +227,7 @@
       "status": "delivered",
       "task": "T06",
       "response": "item + {manualRank, trash{trashId,trashedAt,purgeAfter}|null, updatedAt, etag, authorityEra, epoch, revision, generationId}; cabecera ETag débil",
+      "copy": "Ola 5: en una copia guardada, {savedAt, sourceBeatId, source:{userId, handle}|null}; source es null cuando la cuenta del autor ya no existe.",
       "errors": [
         "404 NOT_FOUND (también tenant ajeno)"
       ]
@@ -1105,6 +1108,27 @@
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
       ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 5 (copias guardadas, BEATGALER_SOCIAL_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/copies",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (los de la biblioteca de quien guarda)",
+      "body": "{ownerId, beatId, doorToken?}",
+      "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[], replay:false} | 200 lo mismo con replay:true",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND (cualquier ausencia o denegación: beat, puerta, descarga no permitida, biblioteca del dueño o lo propio; sin enumeración)",
+        "409 ALREADY_SAVED (detail.beatId = la copia existente)",
+        "409 COPY_LIMIT (detail.used, detail.max; el límite de beats del plan)",
+        "409 SOURCE_CHANGED (el beat cambió mientras se guardaba; reintentar)",
+        "409 NAME_TAKEN",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED",
+        "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
+      ],
+      "notes": "Guardar = puerta usable que permite descargar y visitante con sesión; no hace falta ser amigos. La copia es un beat nuevo de quien guarda que apunta a los mismos mensajes: ningún byte se mueve. Avisa al autor (COPY_SAVED) en la misma transacción."
     }
   ],
   "v02a_decisions": {

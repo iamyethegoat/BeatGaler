@@ -29,8 +29,10 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const drawers = { leaseForTicket() {} };
   const prewarmed = [];
   const visitorDirect = { prewarm: async () => { prewarmed.push('VISITOR'); } };
-  const social = { fake: 'social' };
+  const social = { inbox: { fake: 'inbox' } };
+  const copies = { fake: 'copies' };
   const stopMonitor = () => {};
+  const stopSweep = () => {};
   // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
   const master = { opened: [], closes: 0, pending: null };
   const openMasterSession = async (args) => {
@@ -67,6 +69,8 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/shared-media': { buildDoors: record('doors', null) },
     './catalog/visitor-direct': { createVisitorDirect: record('visitorDirect', visitorDirect) },
     './social/routes': { buildSocial: record('social', social) },
+    './catalog/saved-copies': { createSavedCopies: record('copies', copies) },
+    './social/inbox-sweep': { startInboxSweep: record('sweep', stopSweep) },
     './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
@@ -83,7 +87,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
   });
   return {
-    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social,
+    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social, copies, stopSweep,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -114,7 +118,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
   assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
@@ -143,7 +147,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off');
 });
 
 test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
@@ -174,12 +178,19 @@ test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISIT
   assert.deepEqual(order, ['TRANSPORT:2'], 'con 0 no hay precalentado; sin puertas solo los TRANSPORT');
 });
 
-test('Ola 5: amigos e Inbox solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
+test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
   for (const [env, on] of [[{ BEATGALER_SOCIAL_ENABLED: 'true' }, false], [{ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, true]]) {
     const f = fixture(t);
     const services = await f.runServer(env);
     assert.equal(services.social, on ? f.social : null);
     assert.deepEqual(f.input('social'), on ? { pool: f.pool } : undefined);
+    assert.deepEqual([services.copies, services.stopInboxSweep], on ? [f.copies, f.stopSweep] : [null, null]);
+    if (!on) { assert.deepEqual([f.input('copies'), f.input('sweep')], [undefined, undefined]); continue; }
+    const { resolveAccess, ...wired } = f.input('copies');
+    assert.deepEqual(wired, { pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, inbox: f.social.inbox }, 'guardar una copia recibe el Inbox social por inyección');
+    assert.deepEqual(await resolveAccess('user-2'), f.limits, 'el límite de copias sale de la misma cuota de Access');
+    assert.equal(f.input('sweep').inbox, f.social.inbox);
+    assert.match(f.input('log'), / doors=off share=off social=on$/);
   }
   const off = fixture(t, { cutoverAuthority: 'json' });
   assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');

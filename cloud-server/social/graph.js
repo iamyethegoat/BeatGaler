@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · social graph (ADR-0006 draft, §2.3; owner, 16-dec: friends only, mutual, no followers; the same limits for every plan).
+// Ola 5 · social graph (ADR-0008, §2.3; owner, 16-dec: friends only, mutual, no followers; the same limits for every plan).
 // Each command is one short transaction (sharedTx: deadlines, BGN04 → 409) that first takes the advisory lock of both users in id order,
 // so every check (friend cap, pending request, block) and its write happen alone for that pair and for each user's count.
 // Writes are idempotent through social_requests where a retry could repeat a visible effect (requests and their answers); unfriend,

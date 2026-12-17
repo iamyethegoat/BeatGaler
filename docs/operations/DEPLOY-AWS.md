@@ -94,6 +94,7 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_CATALOG_JOURNAL_DIR` (eliminación física) | — | **no configurado** (deshabilitada a propósito) |
 | Pool de bots | Bot20 `managed:false` | Bot01–03 gestionados por MANAGER (`getManagedBotToken`) |
 | `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
+| `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
 
 ## Cajones compartidos (Ola 2)
 

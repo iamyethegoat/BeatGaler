@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Ola 5 · social graph (ADR-0006 draft, §1 M5-1). Additive and inert while BEATGALER_SOCIAL_ENABLED is off. Friends only, mutual: there are
+-- Ola 5 · social graph (ADR-0007, §1 M5-1). Additive and inert while BEATGALER_SOCIAL_ENABLED is off. Friends only, mutual: there are
 -- no followers (owner, 16-dec). cloud-server/social/graph.js is the only writer; each command is one short transaction that takes the
 -- advisory lock of both users in id order.
 

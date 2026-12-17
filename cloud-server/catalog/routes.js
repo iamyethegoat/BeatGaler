@@ -19,6 +19,8 @@
 //  - Quick Packs y enlaces (Ola 3, misma bandera): GET /shares, POST /packs, GET|PATCH /packs/:packId, POST /packs/:packId/beats,
 //    POST /packs/:packId/beats/remove, POST /packs/:packId/delete, POST /beats/:beatId/link, PATCH /links/:linkId. /context anuncia
 //    capabilities.sharing solo si además existe la API pública /share/v1 (share-routes.js, montada aparte y sin sesión).
+//  - Copias guardadas (Ola 5, BEATGALER_SOCIAL_ENABLED; apagada → 404 NOT_FOUND): POST /copies {ownerId, beatId, doorToken?} guarda en la
+//    biblioteca de la sesión un beat compartido que permite descarga → 201 | 200 (repetición) | 404 | 409 ALREADY_SAVED, COPY_LIMIT, SOURCE_CHANGED.
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
 // Cualquier entrada con cerco legacy (410 LEGACY_CLIENT_UNSUPPORTED) no pasa por aquí: estas rutas son solo nativas.
 
@@ -64,7 +66,7 @@ function ifMatchVersion(req) {
   return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, authenticate, getActor, log = () => {} } = {}) {
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -98,7 +100,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
-    sharing: Boolean(doors && doors.shares && doors.sharePublic) }, limits: API_LIMITS });
+    social: Boolean(social), sharing: Boolean(doors && doors.shares && doors.sharePublic) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
@@ -285,6 +287,13 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId, allowDownload: body(req).allowDownload })) })));
   router.patch(`${CATALOG_PREFIX}/links/:linkId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updateLink(order({
     linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn, allowDownload: body(req).allowDownload })) })));
+  // Copias guardadas (Ola 5): registrada siempre; sin amigos ni Inbox (copies = null) responde 404 como un recurso que no existe.
+  router.post(`${CATALOG_PREFIX}/copies`, handle(async (req, _res, userId) => {
+    if (!copies) throw notFound('route');
+    const b = body(req);
+    const r = await copies.saveCopy({ userId, ...writeHeaders(req), ownerId: b.ownerId, beatId: b.beatId, doorToken: b.doorToken ?? null });
+    return { status: r.replay ? 200 : 201, body: r };
+  }));
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Ola 5 · Inbox (ADR-0006 draft, §1 M5-2). Additive and inert while BEATGALER_SOCIAL_ENABLED is off. cloud-server/social/inbox.js writes
+-- Ola 5 · Inbox (ADR-0007, §1 M5-2). Additive and inert while BEATGALER_SOCIAL_ENABLED is off. cloud-server/social/inbox.js writes
 -- every notice, inside the caller's transaction.
 
 -- One row per notice kind; cloud-server/social/notification-kinds.js keeps the same rows and a test compares both: a new kind is an INSERT

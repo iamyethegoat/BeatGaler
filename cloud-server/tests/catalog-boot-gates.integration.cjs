@@ -81,12 +81,12 @@ test('G-a/G-c/G-d/G-e: con fila REUSED_UNROTATED la compuerta pasa, avisa, y el 
   const r = await boot({ ...NATIVE, ...RISK });
   assert.doesNotMatch(r.output, /STOP-GATE/, r.output.slice(-1500));
   assert.match(r.output, /\[catalog\] OWNER_RISK_ACCEPTED: unrotated Telegram tokens reused; G2 NOT_PROVEN; E8 residual risk/);
-  assert.match(r.catalogLine || '', /^\[catalog\] native=enabled cursor-keys=\S+ gateway=none journal=none drawers=off doors=off share=off$/, r.output.slice(-1500));
+  assert.match(r.catalogLine || '', /^\[catalog\] native=enabled cursor-keys=\S+ gateway=none journal=none drawers=off doors=off share=off social=off$/, r.output.slice(-1500));
 });
 
 test('G-e: nativo habilitado sin riesgo aceptado no exige fila REUSED y no monta gateway ni journal', async () => {
   await setActivation('FRESH_BOTS');
   const r = await boot({ ...NATIVE });
   assert.doesNotMatch(r.output, /STOP-GATE|OWNER_RISK_ACCEPTED/, r.output.slice(-1500));
-  assert.match(r.catalogLine || '', /^\[catalog\] native=enabled cursor-keys=\S+ gateway=none journal=none drawers=off doors=off share=off$/, r.output.slice(-1500));
+  assert.match(r.catalogLine || '', /^\[catalog\] native=enabled cursor-keys=\S+ gateway=none journal=none drawers=off doors=off share=off social=off$/, r.output.slice(-1500));
 });
