@@ -5,6 +5,8 @@ export { readBlobAsArrayBuffer };
 
 export interface BeatGalerMp3Metadata {
   name: string;
+  /** Autor (TPE1): el nombre público del dueño del beat. */
+  artist?: string | null;
   bpm?: string | null;
   key?: string | null;
   tags?: string[] | null;
@@ -165,6 +167,7 @@ export function buildBeatGalerId3Tag(metadata: BeatGalerMp3Metadata, artwork?: M
   const frames: Uint8Array[] = [];
   const add = (value: Uint8Array | null) => { if (value) frames.push(value); };
   add(textFrame("TIT2", metadata.name || ""));
+  add(textFrame("TPE1", metadata.artist || ""));
   add(textFrame("TBPM", metadata.bpm || ""));
   add(textFrame("TKEY", metadata.key || ""));
   add(textFrame("TCON", (metadata.tags || []).map(tag => String(tag).trim()).filter(Boolean).join("; ")));
@@ -177,4 +180,17 @@ export function buildBeatGalerId3Tag(metadata: BeatGalerMp3Metadata, artwork?: M
     synchsafe(body.byteLength),
     body,
   ]);
+}
+
+/** Metadatos ID3 de un MP3 descargado (E82) y, si la hay, su portada. */
+export interface Mp3TagSource { metadata: BeatGalerMp3Metadata; artwork?: () => Promise<Mp3Artwork | null> }
+
+/** El MP3 de la nube se guarda sin ID3 (stripId3MetadataForCloud); al descargar se antepone un ID3v2.3 nuevo. Un MP3 que ya trae ID3 no se toca. */
+export async function withBeatGalerId3(blob: Blob, source: Mp3TagSource): Promise<Blob> {
+  const head = new Uint8Array(await readBlobAsArrayBuffer(blob.slice(0, 3)));
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) return blob;
+  let artwork: Mp3Artwork | null = null;
+  try { artwork = (await source.artwork?.()) ?? null; } catch { artwork = null; } // sin portada legible el MP3 se descarga igualmente con el resto de tags
+  const tag = buildBeatGalerId3Tag(source.metadata, artwork);
+  return new Blob([tag as unknown as BlobPart, blob], { type: blob.type || "audio/mpeg" });
 }

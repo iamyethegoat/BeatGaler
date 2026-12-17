@@ -16,8 +16,11 @@
 import { Sha256 } from "./catalogSha256";
 import { NATIVE_DIGEST_MAX_BYTES, sha256Digest } from "./catalogDigest";
 import { PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
-import { PREFIX_BYTES } from "./catalogPrefixCache";
 import { abortError, sleep } from "../../../lib/async";
+
+/** Bytes en claro de un prefijo: 2 trozos BGE1 (131.040). Igual que `PREFIX_BYTES` del servidor (prefix-packs.js). Vive aquí, y no en la
+ *  caché de prefijos, para que la página del visitante (sin IndexedDB) lo use sin cargar esa caché. */
+export const PREFIX_BYTES = 2 * PLAIN_CHUNK_BYTES;
 
 export interface StreamSink {
   append(bytes: Uint8Array): Promise<void>;

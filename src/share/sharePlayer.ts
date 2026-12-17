@@ -7,9 +7,8 @@
 //    `audio.play()` antes de cualquier espera; sin ella, `audio.play()` igualmente (desbloquea el audio en iOS) y la fuente llega después.
 //  - Media Session: título, propietario y portada; play/pausa, anterior/siguiente y saltos desde la pantalla de bloqueo.
 //  - La concesión (`access`) y el lector de bytes en claro (`read`, rangos en límites de trozo) los inyecta el transporte del visitante.
-import { createMseSink, feedStream, mp3MediaSource, type MediaSourceCtor, type StreamSink } from "../features/library/catalog/catalogStreamSource";
+import { PREFIX_BYTES, createMseSink, feedStream, mp3MediaSource, type MediaSourceCtor, type StreamSink } from "../features/library/catalog/catalogStreamSource";
 import { PLAIN_CHUNK_BYTES } from "../features/library/catalog/catalogFileCipher";
-import { PREFIX_BYTES } from "../features/library/catalog/catalogPrefixCache";
 import { createMp3DurationProbe } from "../features/audio/mp3PlayablePrefix";
 
 /** Tramo inicial sin MSE: 8 trozos en claro (≈512 KiB), en límite de trozo para no pedir dos veces ningún byte cifrado. */

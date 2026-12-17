@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
 // Ola 3 · W1: the light entry of a shared link, as the real Vite dev server sees it (same config as the build).
@@ -23,7 +26,7 @@ test('the dev server opens /p/* and /l/* with share.html, painted skeleton inclu
   for (const path of ['/p/AbCdEfGhIjKlMnOpQrStUv', '/l/AbCdEfGhIjKlMnOpQrStUv']) {
     const html = await (await fetch(origin + path)).text();
     assert.match(html, /src="\/src\/share\/main\.tsx"/, path);
-    assert.match(html, /<div id="root"><main class="bg-root share" aria-busy="true">/, `${path} paints the skeleton before any script`);
+    assert.match(html, /<div id="root"><main class="sm bg-root" data-kind="pack" aria-busy="true"/, `${path} paints the skeleton before any script`);
     assert.match(html, /<meta name="robots" content="noindex, nofollow"/);
     assert.match(html, /<meta name="referrer" content="no-referrer"/);
   }
@@ -31,6 +34,16 @@ test('the dev server opens /p/* and /l/* with share.html, painted skeleton inclu
     const html = await (await fetch(origin + path)).text();
     assert.match(html, /src="\/src\/main\.tsx"/, path);
   }
+}));
+
+test('share.html paints the skeleton the page renders (no jump when React takes over), and a beat\'s link turns it before any module', () => withDevServer(async (server, origin) => {
+  const { ShareSkeleton } = await server.ssrLoadModule('/src/share/SharePackPage.tsx');
+  const served = await (await fetch(`${origin}/p/AbCdEfGhIjKlMnOpQrStUv`)).text();
+  const rootOf = (html) => new JSDOM(html).window.document.querySelector('#root').innerHTML;
+  assert.equal(rootOf(served), rootOf(`<div id="root">${renderToStaticMarkup(createElement(ShareSkeleton, { kind: 'pack' }))}</div>`));
+  const kindAt = (path) => new JSDOM(served, { url: `http://share.test${path}`, runScripts: 'dangerously' }).window.document.querySelector('#root > main').getAttribute('data-kind');
+  assert.equal(kindAt('/l/AbCdEfGhIjKlMnOpQrStUv'), 'link');
+  assert.equal(kindAt('/p/AbCdEfGhIjKlMnOpQrStUv'), 'pack');
 }));
 
 // Runtime import graph of the entry (type-only imports vanish when Vite transforms): what the page would load.
@@ -52,11 +65,23 @@ async function runtimeGraph(server, entry) {
   return [...seen];
 }
 
+// From the owner's library the page takes only the pure pieces of the audio pipeline: the BGE1 layout and decryption, MP3 streaming into
+// MediaSource and SHA-256. None of them has a DOM, a session, IndexedDB or the gallery; anything else of the library stays out.
+const SHARED_FROM_LIBRARY = new Set([
+  '/src/features/library/catalog/catalogFileCipher.ts',
+  '/src/features/library/catalog/catalogStreamSource.ts',
+  '/src/features/library/catalog/catalogSha256.ts',
+  '/src/features/library/catalog/catalogDigest.ts',
+]);
+
 test('the share entry does not load the gallery, the session or the fetch boundary', () => withDevServer(async (server) => {
   const modules = await runtimeGraph(server, '/src/share/main.tsx');
   assert.ok(modules.includes('/src/share/ShareApp.tsx'));
   assert.ok(modules.includes('/src/features/cloud/webTransportWorkerClient.ts'), 'it starts the data Worker');
-  const forbidden = [/\/src\/features\/library\//, /\/src\/app\//, /webSession/, /webFetchBoundary/, /catalogMediaClient/, /@mtcute/];
-  const offenders = modules.filter((id) => forbidden.some((re) => re.test(id)));
+  for (const piece of ['/src/share/SharePackPage.tsx', '/src/share/sharePlayer.ts', '/src/share/shareMedia.ts', '/src/share/shareTransport.ts']) {
+    assert.ok(modules.includes(piece), `the page is wired to ${piece}`);
+  }
+  const forbidden = [/\/src\/features\/library\//, /\/src\/app\//, /webSession/, /webFetchBoundary/, /catalogMediaClient/, /catalogIdb/, /indexedDb/i, /@mtcute/];
+  const offenders = modules.filter((id) => !SHARED_FROM_LIBRARY.has(id) && forbidden.some((re) => re.test(id)));
   assert.deepEqual(offenders, []);
 }));

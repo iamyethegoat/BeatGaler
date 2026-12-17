@@ -9,11 +9,9 @@
 // PREFIX_BYTES (el tamaño de casi todas) y como las menos usadas (más antiguas que cualquiera usada en esta visita).
 // Fallos de IndexedDB (privado, cuota, bloqueo) = caché vacía: nunca bloquean la reproducción.
 import { CATALOG_IDB_TIMEOUTS, IdbTimeoutError, createIdbConnection, evictLeastRecentlyUsed, resolveIdbFactory, safe } from "./catalogIdb";
-import { PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
 import { Sha256 } from "./catalogSha256";
+import { PREFIX_BYTES } from "./catalogStreamSource";
 
-/** Bytes en claro de un prefijo: 2 trozos BGE1 (131.040). Igual que `PREFIX_BYTES` del servidor (prefix-packs.js). */
-export const PREFIX_BYTES = 2 * PLAIN_CHUNK_BYTES;
 export const PREFIX_CACHE_DEFAULTS = Object.freeze({ maxBytes: 256 * 1024 * 1024, timeouts: CATALOG_IDB_TIMEOUTS.prefix, dbName: "beatgaler-catalog-prefix", store: "prefixes" });
 
 export interface PrefixEntry { account: string; fileSha256: string; fileSize: number; prefixSha256: string; bytes: Uint8Array; storedAt: number; lastUsed: number; source: "upload" | "pack" | "stream" }
