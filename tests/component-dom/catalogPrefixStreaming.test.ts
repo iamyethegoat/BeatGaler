@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 vi.setConfig({ testTimeout: 30_000 });
-import { PREFIX_BYTES, createPrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
-import { feedStream, type StreamSink } from "../../src/features/library/catalog/catalogStreamSource";
+import { createPrefixCache } from "../../src/features/library/catalog/catalogPrefixCache";
+import { PREFIX_BYTES, feedStream, type StreamSink } from "../../src/features/library/catalog/catalogStreamSource";
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import type { DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
 import { CIPHER_CHUNK_BYTES, cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";

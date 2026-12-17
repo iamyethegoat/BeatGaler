@@ -12,22 +12,15 @@
     <meta property="og:title" content="Listen on BeatGaler" />
     <meta property="og:description" content="Beats shared with you on BeatGaler." />
     <style>
-      /* Painted before any script: the skeleton of the page (src/share/ShareApp.tsx renders the same markup). */
+      /* The page's colours before its styles arrive: the design system's tokens (tokens.css). The skeleton below is drawn by share.css. */
       :root { color-scheme: dark; background: #0b0b0c; color: rgba(255, 255, 255, .96); }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      body { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
-      .share { min-height: 100dvh; max-width: 560px; margin: 0 auto; padding: max(32px, env(safe-area-inset-top)) 20px 120px; display: flex; flex-direction: column; gap: 14px; }
-      .share-cover { width: 220px; aspect-ratio: 1; border-radius: 24px; background: rgba(255, 255, 255, .08); align-self: center; }
-      .share-line { height: 20px; width: 60%; border-radius: 10px; background: rgba(255, 255, 255, .08); align-self: center; }
-      .share-line-short { width: 36%; }
-      .share-note { justify-content: center; align-items: center; text-align: center; }
-      .share h1 { font-size: 26px; font-weight: 600; }
-      .share-owner { color: rgba(255, 255, 255, .5); }
-      .share-beats { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+      body { margin: 0; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
     </style>
   </head>
   <body>
-    <div id="root"><main class="bg-root share" aria-busy="true"><div class="share-cover"></div><div class="share-line"></div><div class="share-line share-line-short"></div></main></div>
+    <!-- The skeleton, painted before any script: the same markup as ShareSkeleton (src/share/SharePackPage.tsx), for a pack; a beat's link turns it below. -->
+    <div id="root"><main class="sm bg-root" data-kind="pack" aria-busy="true" aria-label="Loading"><nav class="sm-brand" data-where="top" aria-label="BeatGaler"><a class="sm-brand-home" href="/" aria-label="BeatGaler home"><img src="/beatgaler-icons/box.png" alt="">BeatGaler</a><span class="sm-brand-entry"><a class="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a class="bg-btn" data-size="36" href="/signup">Sign up</a></span></nav><div class="sm-body"><header class="sm-head"><div class="bg-pile"><i class="sm-skel"></i><i class="sm-skel"></i><i class="sm-skel"></i></div><i class="sm-skel sm-cover"></i><i class="sm-skel sm-skel-title"></i><i class="sm-skel sm-skel-line"></i><div class="sm-acts"><i class="sm-skel sm-skel-play"></i><i class="sm-skel sm-skel-round"></i></div></header><div class="bg-list"><div class="bg-row" data-size="large"><i class="sm-skel sm-skel-art"></i><div class="bg-row-text"><i class="sm-skel sm-skel-name"></i><i class="sm-skel sm-skel-note"></i></div></div><div class="bg-row" data-size="large"><i class="sm-skel sm-skel-art"></i><div class="bg-row-text"><i class="sm-skel sm-skel-name"></i><i class="sm-skel sm-skel-note"></i></div></div><div class="bg-row" data-size="large"><i class="sm-skel sm-skel-art"></i><div class="bg-row-text"><i class="sm-skel sm-skel-name"></i><i class="sm-skel sm-skel-note"></i></div></div><div class="bg-row" data-size="large"><i class="sm-skel sm-skel-art"></i><div class="bg-row-text"><i class="sm-skel sm-skel-name"></i><i class="sm-skel sm-skel-note"></i></div></div><div class="bg-row" data-size="large"><i class="sm-skel sm-skel-art"></i><div class="bg-row-text"><i class="sm-skel sm-skel-name"></i><i class="sm-skel sm-skel-note"></i></div></div></div></div></main></div>
+    <script>if (location.pathname.charAt(1) === "l") document.querySelector("#root > main").dataset.kind = "link";</script>
     <script type="module" src="/src/share/main.tsx"></script>
   </body>
 </html>
