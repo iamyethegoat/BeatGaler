@@ -293,6 +293,16 @@
           ],
           "kind": "node-test",
           "network": "deny"
+        },
+        {
+          "id": "ola4-catalog-moderation",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola4-moderation.test.cjs"
+          ],
+          "kind": "node-test"
         }
       ]
     },
@@ -1066,6 +1076,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 900000
+        },
+        {
+          "id": "ola4-catalog-profile-images-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-profile-images.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
         }
       ]
     },
@@ -1221,6 +1243,18 @@
           ],
           "kind": "node-test",
           "timeout_ms": 600000
+        },
+        {
+          "id": "ola4-catalog-moderation-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola4-moderation.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 900000
         }
       ]
     },
