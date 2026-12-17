@@ -55,7 +55,7 @@ export function QuickPackObject({ api, beats, selection, planName, onCreated, on
     <GlassObject size="small" title={pack.title} onClose={onClose}>
       <div className="bgo-url"><span>{window.location.host}{pack.path}</span><Button size={36} onClick={() => onCopy(pack.path)}>Copy</Button></div>
       <Button className="bgo-wide" size={48} onClick={() => onOpen(pack)}>Open page</Button>
-      <p className="bgo-note">Link ready · expires in {expires === "Never" ? "never" : expires}. Find it later in Quick Packs.</p>
+      <p className="bgo-note">Link ready · {expires === "Never" ? "never expires" : `expires in ${expires}`}. Find it later in Quick Packs.</p>
     </GlassObject>
   );
   const rows = beats.filter((beat) => selection || ids.includes(beat.id));

@@ -7,15 +7,16 @@ import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey"
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
 import { QuickPackObject } from "./QuickPackObject";
-import { shareUrl, type Pack, type SharesApi } from "./sharesApi";
+import { shareUrl, type SharesApi } from "./sharesApi";
 import { useShares } from "./useShares";
 
 /** The Gallery's selection as the Quick Pack needs it: the server's token, and the selected beats this page holds. */
 export interface SharingSelection { selectionId: string | null; selectionVersion: string | null; defaultSelected: boolean; count: number; beats: readonly Beat[] }
 type Opened = { beats: readonly Beat[]; selection: { selectionId: string; selectionVersion: string } | null };
 
-export function useGallerySharing({ api, selection, planName, notify, onSeePlans }: {
+export function useGallerySharing({ api, selection, planName, notify, onSeePlans, onOpenPack }: {
   api: SharesApi | null; selection: SharingSelection; planName: string | null; notify: (notice: Notice) => void; onSeePlans: () => void;
+  /** The owner's page of a pack (`?pack=`). */ onOpenPack: (packId: string) => void;
 }) {
   const { shares, sharedBeatIds, refresh } = useShares(api);
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -57,9 +58,8 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
     <ObjectLayer kind="share" onClose={close}>
       <QuickPackObject api={api} beats={opened.beats} selection={opened.selection} planName={planName}
         onCreated={refresh} onCopy={copy} onSeePlans={() => { close(); onSeePlans(); }} onClose={close}
-        // The owner's page of the pack comes with the packs row; until then the page the link opens.
-        onOpen={(pack: Pack) => window.open(shareUrl(pack.path), "_blank", "noopener")} />
+        onOpen={(pack) => { close(); onOpenPack(pack.packId); }} />
     </ObjectLayer>
   );
-  return { sharedBeatIds, handlers, linkFor, layer };
+  return { shares, refresh, copy, sharedBeatIds, handlers, linkFor, layer };
 }

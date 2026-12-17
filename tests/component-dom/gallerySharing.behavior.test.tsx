@@ -151,11 +151,14 @@ describe("Quick Pack object", () => {
     await flush(2);
     expect(clipboard).toHaveBeenCalledWith(`${window.location.origin}/p/PACKTOKEN0000000000000`);
     expect(document.querySelector(".bg-floating-notice")!.textContent).toContain("Link copied");
-    press(byText("Open page", done));
-    expect(open).toHaveBeenCalledWith(`${window.location.origin}/p/PACKTOKEN0000000000000`, "_blank", "noopener");
     // The new pack's beats carry the yellow dot: /shares is read again after the command.
     expect(g.shares.of("/shares").length).toBe(2);
     expect(g.el.querySelector('[data-beat-card-id="g2"] .bg-dot[data-tone="shared"]')).not.toBeNull();
+    // Open page is the owner's page of the pack (W4b), not the visitor's.
+    press(byText("Open page", done));
+    expect(open).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("pack")).toBe("door-00000000-0000-4000-8000-000000000001");
+    window.history.replaceState(null, "", "/");
     await g.teardown();
   });
 
