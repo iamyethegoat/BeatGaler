@@ -15,6 +15,7 @@ const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { SHARE_LIMITS, createShareLimits } = require('./share-limits');
 const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
+const { shareOwnerRef } = require('./door-store');
 const { heldSql } = require('./public-visibility');
 
 const VISITOR_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes
@@ -152,7 +153,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
       Promise.resolve().then(() => handle || ownerNameOf(ref.ownerId)).catch(() => null),
       sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: wanted }),
     ]);
-    const out = { page: { ...page, ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
+    const out = { page: { ...page, ...(page.downloads && { ownerId: shareOwnerRef(tokenHashOf(token), ref.ownerId) }), ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
       prefetch: prefetch.filter((i) => i.access).map((i) => ({ beatId: i.beatId, slot: i.slotKey, access: i.access })) };
     if (session.error) {
       // Sin arriendo la página se ve igual; el cliente vuelve a pedir la sesión pasado sessionRetryAfterMs.

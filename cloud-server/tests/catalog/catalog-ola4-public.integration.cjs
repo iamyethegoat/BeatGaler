@@ -43,7 +43,7 @@ async function allPages(fn, args) {
 
 // ---------------------------------------------------------------- S2 ----------------------------------------------------------------
 
-test('S2: el perfil nace con una puerta PROFILE (OPEN, LISTEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
+test('S2: el perfil nace con una puerta PROFILE (OPEN, LISTEN_DOWNLOAD); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'PurpX', 'x');
   const G = await nativeLibrary(pool); await setUsername(pool, G, 'purp#4821', 'beatgaler');
@@ -61,7 +61,7 @@ test('S2: el perfil nace con una puerta PROFILE (OPEN, LISTEN); @ de X tal cual,
   assert.deepEqual({ held: made.profile.held, publicBeats: made.profile.publicBeats, publicFolders: made.profile.publicFolders, image: made.profile.image, next: made.profile.handleChangeAvailableAt },
     { held: false, publicBeats: 0, publicFolders: 0, image: null, next: null });
   const doors = (await pool.query('SELECT d.kind, d.mode, d.rights FROM access_doors d JOIN catalog_public_profiles p ON p.user_id = d.owner_user_id AND p.profile_door_id = d.door_id WHERE d.owner_user_id = $1', [X.userId])).rows;
-  assert.deepEqual(doors, [{ kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN' }]);
+  assert.deepEqual(doors, [{ kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }]);
   // Repetición idempotente; misma clave con otro cuerpo → 409; crear otra vez → VERSION_CONFLICT; If-Match viejo → VERSION_CONFLICT.
   const again = await m.profiles.putMine({ ...h, ifNoneMatch: '*', line: '  Producer · Mexico City ', colors: ['#AABBCC'] });
   assert.equal(again.replay, true); assert.equal(again.profile.profileId, made.profile.profileId);
@@ -248,6 +248,12 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     const hiddenIds = [...beats.keys()].filter((id) => !out(id));
     const visibleFolders = folders.filter((f) => !f.held && !profileHeld && visible.some((id) => beats.get(id).folder === f));
     const profileVisible = visible.length > 0;
+    const people = require('../../catalog/social-profiles');
+    const query = { q: handle, after: null, limit: 60, excludeIds: [] };
+    const discovered = (await people.searchDiscoverable(pool, query)).cards.find(c => c.userId === lib.userId);
+    assert.equal(!!discovered, profileVisible);
+    if (discovered) assert.deepEqual((await people.loadUserCards(pool, [lib.userId])).get(lib.userId), discovered);
+    assert.ok(!(await people.searchDiscoverable(pool, { ...query, excludeIds: [lib.userId] })).cards.some(c => c.userId === lib.userId));
     const ordered = async (list) => (list.length ? (await pool.query(`SELECT beat_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])
       ORDER BY published_at DESC, beat_id COLLATE "C" DESC`, [lib.userId, list])).rows.map((r) => r.beat_id) : []);
 

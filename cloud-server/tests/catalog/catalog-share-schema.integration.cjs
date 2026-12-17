@@ -56,7 +56,7 @@ test('0060: PAUSED va y vuelve en PACK y LINK; no existe en un tipo sin token; R
   assert.equal(await setDoor(pool, 1, "state = 'NOPE'"), '23514');
   assert.equal(await door(pool, 3, 'INBOX'), 'OK');
   assert.equal(await setDoor(pool, 3, "state = 'PAUSED'"), 'BGN04', 'una puerta sin token no se apaga');
-  assert.equal(await one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, state) VALUES ('u1', $1, 'PROFILE', 'OPEN', 'LISTEN', 'PAUSED')", [doorId(4)]), 'BGN04');
+  assert.equal(await one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, state) VALUES ('u1', $1, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD', 'PAUSED')", [doorId(4)]), 'BGN04');
   // REVOKED no vuelve: ni a ACTIVE ni a PAUSED
   assert.equal(await setDoor(pool, 2, "state = 'REVOKED', revoked_at = now()"), 'OK');
   assert.equal(await setDoor(pool, 2, "state = 'ACTIVE', revoked_at = NULL"), 'BGN04');

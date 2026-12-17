@@ -1168,7 +1168,7 @@
         "429 HANDLE_CHANGE_COOLDOWN (detail retryAt; Retry-After)",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN, LISTEN) y solo se ve desde fuera si tiene algo público."
+      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD) y solo se ve desde fuera si tiene algo público."
     },
     {
       "status": "delivered",

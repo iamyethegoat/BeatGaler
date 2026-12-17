@@ -196,3 +196,14 @@ describe("visitor's page", () => {
     }
   });
 });
+
+it.each(["PACK", "LINK"] as const)("opens a separate save prompt only for downloadable beats in %s", async kind => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const { session } = sessionDouble({ ...PACK, kind, ownerId: "share:opaque", beats: kind === "PACK" ? PACK.beats : [PACK.beats[0]] });
+  act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "a_b-c" } }} />); });
+  await settle();
+  const saves = [...host.querySelectorAll("button")].filter(b => b.textContent === "Save a copy");
+  expect(saves).toHaveLength(kind === "PACK" ? 2 : 1);
+  act(() => saves[0].click());
+  expect(open).toHaveBeenCalledWith("/save#door=a_b-c&owner=share%3Aopaque&beat=b1", "_blank", "noopener,noreferrer");
+});

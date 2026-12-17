@@ -270,6 +270,15 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
   };
   const canDownload = (beat: ShareBeat) => page.downloads && mp3Of(beat) !== null;
+  function saveButton(beat: ShareBeat) {
+    const door = session.report?.doorToken, owner = page.ownerId;
+    if (!door || !owner || !canDownload(beat)) return null;
+    return <Button size={36} onClick={event => {
+      event.stopPropagation();
+      const hash = new URLSearchParams({ door, owner, beat: beat.beatId });
+      window.open(`/save#${hash}`, "_blank", "noopener,noreferrer");
+    }}>Save a copy</Button>;
+  }
   const anyDownload = beats.some(canDownload);
 
   const owner = page.ownerName;
@@ -295,6 +304,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               current={started && state.index === index} onClick={() => playAt(index)}
               end={<>
                 {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
+                {saveButton(beat)}
                 {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat.beatId); }}>Report</Button>}
               </>} />)}
           </List>
@@ -306,6 +316,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
+              {saveButton(link)}
               {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link.beatId)}>Report</Button>}
             </div>
           </header>

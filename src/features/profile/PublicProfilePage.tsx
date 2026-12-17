@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { publicCopy } from "./publicCopy";
 import { Button } from "../../design-system/components";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { PublicBeatGrid } from "./PublicBeatGrid";
-import { VisitorBeatObject, type VisitorActions } from "./VisitorBeatObject";
+import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
 import { useVisitorMedia } from "./useVisitorMedia";
 import "./publicProfile.css";
@@ -92,6 +93,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [tag, setTag] = useState<string>();
   const [details, setDetails] = useState<PublicBeat | null>(null);
   const [notice, setNotice] = useState("");
+  const [save] = useState(publicCopy);
+  const [saving, setSaving] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   useEffect(() => {
     if (actions || !hasPossibleWebSession()) return;
@@ -140,7 +143,16 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const { profile: owner, folder, beat } = data;
   const canonicalRoute = { ...route, handle: owner.handle };
   const home = publicProfilePath({ handle: owner.handle });
-  const visitor: VisitorActions = actions ?? { ...media, signedIn: signedIn || data.viewer.isOwner };
+  const visitor: VisitorActions = actions ?? {
+    ...media, signedIn: signedIn || data.viewer.isOwner,
+    canSaveCopy: item => item.downloadable === true,
+    onSaveCopy: async item => {
+      setNotice("Saving…");
+      setSaving(true);
+      try { await save({ ownerId: "@" + owner.handle, beatId: item.beatId }, setNotice); }
+      finally { setSaving(false); }
+    },
+  };
   const face = avatar ? <img className="o45-face" src={avatar} alt="" /> :
     <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
   function copyLink(path: string) {
@@ -175,12 +187,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
       {openBeat && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
+        notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
         onDownload={visitor.canDownload?.(openBeat) && visitor.onDownload ? () => {
           void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
         } : undefined}
         onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
         onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-      {notice && <p role="status">{notice}</p>}
+      {!openBeat && notice && <p role="status">{notice}</p>}
     </main>
   </div>;
 }

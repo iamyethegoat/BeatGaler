@@ -11,20 +11,28 @@ export interface VisitorActions {
   onReport?: (beat: PublicBeat) => void;
 }
 
-export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload }: {
-  beat: PublicBeat; cover?: string; onClose: () => void; onPlay?: () => void; onDownload?: () => void;
+export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isOwner: boolean) {
+  const { signedIn, onSaveCopy, canSaveCopy } = actions;
+  if (isOwner || !signedIn || !onSaveCopy || !canSaveCopy?.(beat)) return undefined;
+  return () => onSaveCopy(beat);
+}
+
+export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, onSaveCopy, notice, saving }: {
+  beat: PublicBeat; cover?: string; notice?: string; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>;
 }) {
   return <Overlay onClose={onClose}>
     <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose} style={{ width: 860 }}>
       <div className="vx-beat">
         <div>
           {cover && <img className="vx-beat-cover" src={cover} alt="" />}
-          <div className="vx-acts">
+          <div className="vx-acts" style={{ flexWrap: "wrap" }}>
             <Button variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
-            {onDownload && <Button icon="download" onClick={onDownload}>Download</Button>}
+            {onDownload && <Button icon="download" label="Download" onClick={onDownload} />}
+            {onSaveCopy && <Button disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}
           </div>
         </div>
         <div>
+          {notice && <p role="status">{notice}</p>}
           <h2 id="public-beat-heading">{beat.name}</h2>
           <div className="vx-by">@{beat.owner.handle}</div>
           <div className="vx-facts">

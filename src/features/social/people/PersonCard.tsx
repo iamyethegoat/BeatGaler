@@ -59,6 +59,7 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
     <GlassObject size="small" labelledBy={heading} onClose={onClose}>
       <div className="bgs-person">
         <img src={userAvatar(user)} alt="" /><h2 id={heading}>{user.handle}</h2>
+        {user.line && <p>{user.line}</p>}
         {status && <p>{status.text}</p>}
         <div className="bgs-counts"><div><b>{counts.friends}</b><span>Friends</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>Beats</span></div>}</div>
         {/* profile (COMING_SOON): View gallery opens the person's public gallery, which comes with the Ola 4. */}

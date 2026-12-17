@@ -16,7 +16,7 @@
 .sm-head > .bg-pile { width: 220px; cursor: default; }
 .sm-head > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; line-height: 1.15; margin: 24px 8px 4px; overflow-wrap: anywhere; }
 .sm-head > p { color: var(--bg-text-3); margin: 0; display: flex; align-items: center; gap: 8px; }
-.sm-acts { display: flex; gap: 8px; margin-top: 20px; }
+.sm-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 20px; }
 /* Play and Pause take the same room, so the button beside it never moves. */
 .sm-acts > .bg-btn:first-child { min-width: 116px; }
 .sm-head + .bg-list { margin-top: 32px; }

@@ -290,3 +290,19 @@ test('INBOX requires live friendship for listening and downloading, even for a m
   }
   assert.throws(() => decide({ doors: [{ ...inbox, friendMatch: undefined }] }), isDoorError('doors[0].friendMatch'));
 });
+
+test('PROFILE follows public visibility and the beat download switch', () => {
+  assert.equal(DOOR_KINDS.PROFILE.downloadOverridesBeat, false);
+  const profile = door({ kind: 'PROFILE', rights: 'LISTEN_DOWNLOAD' });
+  for (const [profileVisible, downloadable, listen, download] of [
+    [true, true, true, true], [true, false, true, false], [false, true, false, false], [false, false, false, false],
+  ]) {
+    const target = { viewerId: 'guest', beat: beat({ profileVisible, downloadable }), doors: [profile] };
+    assert.equal(decide(target).allowed, listen);
+    assert.equal(decide({ ...target, purpose: 'DOWNLOAD' }).allowed, download);
+  }
+  for (const patch of [{ state: 'PAUSED' }, { rights: 'LISTEN' }]) {
+    assert.equal(decide({ purpose: 'DOWNLOAD', beat: beat({ profileVisible: true, downloadable: true }),
+      doors: [{ ...profile, ...patch }] }).allowed, false);
+  }
+});

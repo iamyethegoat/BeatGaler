@@ -25,7 +25,8 @@ const { CatalogAuthorityError, canonicalJson, sha256Hex } = require('./authority
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const doors = require('./doors');
-const { createDoorStore } = require('./door-store');
+const { resolveHandle } = require('./profiles');
+const { createDoorStore, resolveToken, shareOwnerRef } = require('./door-store');
 const media = require('./media');
 const fileKeysMod = require('./file-keys');
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, refreshBeatTagFacets } = require('./beat-projection');
@@ -82,7 +83,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
   };
 
   // tx1: la instantánea del dueño. → null si se niega o falta algo (404 para el llamador).
-  async function readSource({ viewerId, ownerId, beatId, doorTokenHash }) {
+  async function readSource({ viewerId, ownerId, beatId, doorTokenHash, sourceKind }) {
     let read;
     try {
       read = await libraryTx.read(ownerId, async ({ client, ctx, uid }) => {
@@ -103,7 +104,9 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     }
     if (!read) return null;
     // La regla es pura: corre fuera de la transacción, sobre los hechos de la instantánea ya cerrada.
-    const verdict = decideAccess({ viewerId, beat: read.facts.beat, doors: read.facts.doors, kinds: read.facts.kinds, purpose: 'DOWNLOAD', now: now() });
+    const candidates = sourceKind ? read.facts.doors.filter(d => d.kind === sourceKind) : read.facts.doors;
+    const verdict = decideAccess({ viewerId, beat: read.facts.beat, doors: candidates, kinds: read.facts.kinds,
+      purpose: 'DOWNLOAD', now: now() });
     if (!verdict.allowed || verdict.via === 'OWNER') return null;
     if (!read.rows.some((r) => r && r.slotKey === 'MASTER') || read.rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
     const broken = read.rows.find((r) => r.problem);
@@ -128,11 +131,25 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
 
     const replay = await libraryTx.read(userId, ({ client, uid }) => priorResult(client, uid, idempotencyKey, hash));
     if (replay) return replay;
+    // Resolve public references only after checking replay. Recheck the specific
+    // door below so an unrelated grant cannot rescue a revoked public source.
+    let sourceKind = null;
+    if (ownerId.startsWith('@')) {
+      const profile = !doorToken && await resolveHandle(pool, ownerId);
+      if (!profile) throw hidden();
+      ownerId = profile.ownerId;
+      sourceKind = 'PROFILE';
+    } else if (ownerId.startsWith('share:')) {
+      const ref = doorTokenHash && await resolveToken(pool, doorTokenHash);
+      if (!ref || ownerId !== shareOwnerRef(doorTokenHash, ref.ownerId)) throw hidden();
+      ownerId = ref.ownerId;
+      sourceKind = ref.kind;
+    }
     if (ownerId === userId) throw hidden(); // lo propio no se guarda como copia
     const access = await resolveAccess(userId);
     const max = access && Number.isSafeInteger(access.maxBeats) ? access.maxBeats : null;
 
-    const source = await readSource({ viewerId: userId, ownerId, beatId, doorTokenHash });
+    const source = await readSource({ viewerId: userId, ownerId, beatId, doorTokenHash, sourceKind });
     if (!source) throw hidden();
     const wrapped = source.files.map(({ row }) => ({ keyId: row.key.keyId, ...fileKeys.rewrapForHolder({ key: row.key, ownerId, holderUserId: userId, reason: 'SAVED' }) }));
 

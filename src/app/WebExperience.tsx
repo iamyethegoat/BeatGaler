@@ -9,6 +9,7 @@ const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePa
 const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
+const SavePage = lazy(() => import("../features/profile/SavePage"));
 const ReportPage = lazy(() => import("../features/moderation/ReportPage"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
 
@@ -21,6 +22,7 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
   "/terms": () => <LegalPage kind="terms"/>,
   "/gallery": () => <AuthenticatedPage initialPhase="login" />,
   "/login": () => <AuthenticatedPage initialPhase="login" />,
+  "/save": () => <SavePage />,
   "/report": () => <ReportPage />,
   "/signup": () => <AuthenticatedPage initialPhase="register" />,
 };

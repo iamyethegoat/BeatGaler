@@ -78,7 +78,7 @@ async function owner(pool, { beats = 3, privateBeats = ['b001'], handle = null }
   }
   await pool.query("UPDATE catalog_libraries SET active_count = $2 WHERE user_id = $1", [userId, beats]);
   const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN')", [userId, doorId]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD')", [userId, doorId]);
   const h = handle || `user${seq}.1234`;
   const profileId = `pf-${crypto.randomUUID()}`;
   await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, line, profile_door_id) VALUES ($1, $2, $3, $4, $5)', [userId, profileId, h, 'Producer · Somewhere', doorId]);

@@ -149,6 +149,10 @@ describe("public profile", () => {
     await click("More options for City lights");
     await click("Download");
     expect(onDownload).toHaveBeenCalledExactlyOnceWith(loose);
+    await click("More options for City lights");
+    await click("Details");
+    await click("Save a copy");
+    expect(onSaveCopy).toHaveBeenCalledTimes(2);
   });
 });
 

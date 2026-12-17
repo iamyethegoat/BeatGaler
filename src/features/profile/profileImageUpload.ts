@@ -133,8 +133,10 @@ export function createProfileImageUpload({ direct, resize = profileWebp, ...opti
     }
   }
 
-  async function load(signal?: AbortSignal): Promise<Blob> {
-    const access = await request<ImageAccess>("/me/profile/image/access", undefined, signal);
+  async function load(signal?: AbortSignal, profile?: { handle: string; imageId: string }): Promise<Blob> {
+    const path = profile ? `/public/profiles/${encodeURIComponent(profile.handle)}` : "/me/profile";
+    const access = await request<ImageAccess>(path + "/image/access", undefined, signal);
+    if (profile && profile.imageId !== access.imageId) throw new Error("Profile photo changed");
     const part = access.encryption?.parts?.[0];
     if (access.encryption?.scheme !== BGE1_SCHEME || !part?.documentId || !part.messageId || !part.chatId) throw new Error("Invalid profile image access");
     const key = await importFileKeyText(access.encryption.key);

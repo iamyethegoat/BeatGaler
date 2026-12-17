@@ -14,7 +14,7 @@ const BASE_MAX = 20 - DIGITS;
 const RESERVED_HANDLES = Object.freeze(new Set([
   'about', 'account', 'admin', 'api', 'app', 'assets', 'auth', 'b', 'beat', 'beats', 'beatgaler', 'billing', 'blog', 'catalog', 'cloud', 'create',
   'docs', 'download', 'explore', 'f', 'folder', 'folders', 'galer', 'gallery', 'help', 'home', 'inbox', 'l', 'legal', 'link', 'links', 'login',
-  'logout', 'me', 'moderation', 'p', 'pack', 'packs', 'people', 'plan', 'plans', 'privacy', 'profile', 'public', 'readyz', 'report', 'root',
+  'logout', 'me', 'moderation', 'p', 'pack', 'packs', 'people', 'plan', 'plans', 'privacy', 'profile', 'public', 'readyz', 'report', 'root', 'save',
   'security', 'settings', 'share', 'signup', 'static', 'store', 'studio', 'support', 'system', 'terms', 'u', 'user', 'www', 'x', 'youtube',
 ]));
 

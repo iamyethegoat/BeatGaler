@@ -1,7 +1,7 @@
 'use strict';
 // Ola 4 · S2 perfiles (DISENO-OLA4 §2.2 con las decisiones del propietario del 16-dic, §8 D8 y D11).
 //  - Toda cuenta tiene perfil (D11): nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC, S3 → ensureProfileInTx),
-//    con su puerta PROFILE (OPEN, LISTEN). Desde fuera solo se ve si tiene algo público (public-visibility.publicProfileSql).
+//    con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD). Desde fuera solo se ve si tiene algo público (public-visibility.publicProfileSql).
 //  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en 4 cifras. Nunca reservado ni igual al
 //    `username` de otra cuenta, ni al @ de otro perfil. Se toma con el cerrojo de nombres de la identidad (identity-keys.lockIdentityKeys
 //    sobre nameKey), el mismo que usa el alta, así un alta y un perfil no se cruzan.
@@ -10,7 +10,7 @@
 //  - PUT /me/profile: If-Match `W/"p-<versión>"` o `If-None-Match: *` (crear), idempotente con catalog_requests (requests.js). No toca la
 //    revisión del catálogo: el perfil no es parte de la galería del dueño.
 // La puerta la crea door-store.insertDoorInTx (S3). Contrato que se usa aquí (dobles en las pruebas hasta que S3 llegue):
-//   insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN' }) → { doorId, ... }
+//   insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }) → { doorId, ... }
 //   dentro de la transacción del llamador; sin idempotencia ni revisión propias; la fila de access_doors queda escrita antes de volver.
 // Sin red ni Telegram.
 
@@ -87,7 +87,7 @@ async function claimHandle(client, uid, account, h) {
   return h;
 }
 
-// Crea el perfil de uid si no existe, con su puerta PROFILE (OPEN, LISTEN), en la transacción del llamador (su `mutate`, que ya tiene el lock
+// Crea el perfil de uid si no existe, con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD), en la transacción del llamador (su `mutate`, que ya tiene el lock
 // de la biblioteca). Para S3 (primer paso a PUBLIC) y para putMine. `handle`: el @ pedido (normalizado); sin él, el primero libre.
 // → { profile: OwnerProfile, created }
 async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, randomInt = crypto.randomInt, randomUUID = crypto.randomUUID }) {
@@ -96,7 +96,7 @@ async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, r
   if (!exists) {
     const account = await accountOf(client, uid);
     const h = handle ? await claimHandle(client, uid, account, handle) : await pickHandle(client, uid, account, { randomInt, lock: true });
-    const door = await insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN' });
+    const door = await insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' });
     await client.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [uid, `pf-${randomUUID()}`, h, door.doorId]);
   }
   return { profile: ownerDto(await readOwner(client, uid)), created: !exists };
