@@ -37,8 +37,9 @@ Comandos:
   retire-bot --bot B1 --reason "…"               El bot deja de ser elegible (cuarentena) y sus miembros pasan a REMOVED; no borra
                                                  historia y queda en audit_events. Solo SQL. Destino: el bot.
   set-role --bot B1 --role TRANSPORT|VISITOR --reason "…"
-                                                 Cambia el papel de un bot de la familia. Solo SQL; se niega si el bot sigue en algún
-                                                 cajón (retire-bot antes) o tiene arriendos vivos; queda en audit_events. Destino: el bot.
+                                                 Cambia el papel de un bot de la familia: sus miembros de cajón pasan a REMOVED (sin
+                                                 cuarentena) y el papel cambia; después add-bots con el papel nuevo. Solo SQL; se niega
+                                                 con cuarentena o arriendos vivos; queda en audit_events. Destino: el bot.
   open-drawer --drawer dr-…                      PROVISIONING → OPEN si todos sus miembros están ACTIVE (solo SQL).
   seal-drawer --drawer dr-… --reason "…"         OPEN → SEALED; las lecturas siguen (solo SQL).
   monitor                                        Una pasada del monitor: ausentes → MISSING en SQL, después MASTER los repara.
