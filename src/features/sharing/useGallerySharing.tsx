@@ -41,18 +41,6 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
     },
   }, [api, copy, refresh]);
 
-  /** The beat's link, once it exists: the beat object shows its "Allow download" switch (D3: listen only by default). */
-  const linkFor = (beatId: string) => {
-    const link = shares?.links.find((item) => item.beatId === beatId);
-    return api && link ? {
-      allowDownload: link.allowDownload,
-      onAllowDownload: (allowDownload: boolean) => {
-        api.updateLink(link.linkId, { allowDownload }, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: link.version }).then(refresh,
-          () => { current.current.notify(errorNotice("Couldn't change the link. Try again.")); refresh(); });
-      },
-    } : null;
-  };
-
   const close = useCallback(() => setOpened(null), []);
   const layer = api && opened && (
     <ObjectLayer kind="share" onClose={close}>
@@ -61,5 +49,5 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
         onOpen={(pack) => { close(); onOpenPack(pack.packId); }} />
     </ObjectLayer>
   );
-  return { shares, refresh, copy, sharedBeatIds, handlers, linkFor, layer };
+  return { shares, refresh, copy, sharedBeatIds, handlers, layer };
 }

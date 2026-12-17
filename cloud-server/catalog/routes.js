@@ -105,7 +105,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
-    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide),
+    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide), beatDownload: Boolean(publicSide),
     reports: Boolean(publicSide) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {

@@ -76,7 +76,7 @@ test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo
 
     // A comparte por un enlace con descarga; V lo escucha y lo guarda
     // Desde la Ola 3 los enlaces nacen en share-store (no por POST /doors).
-    const door = { body: await linkFor(m, A, beat, true) };
+    const door = { body: await linkFor(m, A, beat) };
     const shared = { ownerId: A.userId, beatId: beat, doorToken: door.body.doorToken };
     assert.equal((await on.call(V, 'POST', `/catalog/v1/shared/${A.userId}/beats/${beat}/files/MASTER/access`, { body: { doorToken: door.body.doorToken } })).status, 201);
     assert.equal((await on.call(V, 'POST', '/catalog/v1/copies', { headers: write(V), body: { ownerId: A.userId, beatId: beat } })).status, 404, 'sin una puerta no hay nada que guardar, aunque sean amigos');

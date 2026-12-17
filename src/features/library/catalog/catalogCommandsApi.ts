@@ -102,7 +102,7 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     saveCopy: async ({ ownerId, beatId, doorToken }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
       (await request<CatalogSavedCopy>("POST", "/catalog/v1/copies", { body: doorToken ? { ownerId, beatId, doorToken } : { ownerId, beatId }, idempotencyKey, signal })).body,
     getBeat: async (beatId: string, signal?: AbortSignal) => (await request<CatalogBeatDetail>("GET", `/catalog/v1/beats/${enc(beatId)}`, { signal })).body,
-    patchBeat: async (beatId: string, { expectedVersion, patch, sharing, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
+    patchBeat: async (beatId: string, { expectedVersion, patch, sharing, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing | { downloadable: boolean }; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
       assertBeatNameWithinLimit(patch?.name);
       return (await request<CatalogPatchResult>("PATCH", `/catalog/v1/beats/${enc(beatId)}`, { body: { expectedVersion, patch, sharing }, idempotencyKey, ifMatch, signal })).body;
     },

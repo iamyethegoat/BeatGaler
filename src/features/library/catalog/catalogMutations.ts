@@ -144,7 +144,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   }
 
   // ---- metadata-only → PATCH; 409 → conflicto tipado (sin PATCH automático) ----
-  async function patchBeat({ beatId, expectedVersion, patch, sharing, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
+  async function patchBeat({ beatId, expectedVersion, patch, sharing, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing | { downloadable: boolean }; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
     if (!sharing && Object.keys(patch ?? {}).length === 0) return { status: "ok", beat: null, revision: "", noop: true, operationId: "", replay: false, idempotencyKey };
     try {
       const r = await commands.patchBeat(beatId, { expectedVersion, patch, sharing, idempotencyKey, ifMatch: etag }, options.signal);

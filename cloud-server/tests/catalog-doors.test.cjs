@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { decideAccess, DOOR_KINDS, REASONS, DoorInputError } = require('../catalog/doors');
 
 const KINDS = ['PROFILE', 'LINK', 'PACK', 'INBOX', 'COWORK', 'PURCHASE'];
-const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE', 'PACK', 'LINK']); // the doors whose download does not need the beat's flag (PACK, LINK: D1/D3)
+const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE', 'PACK']); // the doors whose download does not need the beat's flag
 const RESTRICTED_ONLY = new Set(['PURCHASE', 'COWORK', 'INBOX']); // given to listed people only
 const NEEDS_TOKEN = new Set(['PACK', 'LINK']); // shared by link: closed unless the viewer came with the link's token
 const PROFILE_SCOPED = new Set(['PROFILE']); // covers the owner's profile-visible beats; every other kind covers its own items
@@ -96,11 +96,11 @@ test('a trashed, purging or purged beat is never reachable, not through any door
   }
 });
 
-test('Cowork, purchase, pack and link download without the beat flag; inbox and profile need it; none downloads without door rights', () => {
+test('Cowork, purchase and pack download without the beat flag; link, inbox and profile need it; none downloads without door rights', () => {
   const ROWS = [ // kind, door rights, beat downloadable → download
     ['COWORK', 'LISTEN_DOWNLOAD', false, true], ['PURCHASE', 'LISTEN_DOWNLOAD', false, true],
     ['INBOX', 'LISTEN_DOWNLOAD', false, false], ['PACK', 'LISTEN_DOWNLOAD', false, true],
-    ['LINK', 'LISTEN_DOWNLOAD', false, true], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
+    ['LINK', 'LISTEN_DOWNLOAD', false, false], ['LINK', 'LISTEN_DOWNLOAD', true, true], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
     ['INBOX', 'LISTEN_DOWNLOAD', true, true], ['COWORK', 'LISTEN', true, false], ['PURCHASE', 'LISTEN', false, false],
     ['PACK', 'LISTEN', true, false], ['LINK', 'LISTEN', true, false],
   ];

@@ -145,7 +145,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     // 2) LINK abierto de escucha: con su token sí (con o sin sesión); con otro token o sin token, no; no abre la descarga
     const link = await linkFor(A, beatA);
     tLink = tokenOf(link.link.path);
-    assert.deepEqual([link.link.state, link.link.allowDownload, link.link.version, link.created, link.replay], ['ON', false, '1', true, false]);
+    assert.deepEqual([link.link.state, 'allowDownload' in link.link, link.link.version, link.created, link.replay], ['ON', false, '1', true, false]);
     const got = await ask({ doorToken: tLink });
     grantedKey = got.encryption.key;
     const owner = await m.media.issueAccess({ userId: A.userId, fileId: got.fileId });
@@ -156,7 +156,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await ask({ viewerId: null, doorToken: tLink })).fileId, got.fileId, 'an OPEN link opens to an anonymous visitor too');
     await hidden({ doorToken: newToken() }, 'wrong token');
     await hidden({}, 'link without its token');
-    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'a LISTEN link does not download');
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'beat downloads disabled');
 
     // 3) Otro dueño: su token no abre los beats de A; no ve ni toca las puertas de A; su PROFILE no abre los beats públicos de A
     const tB = tokenOf((await linkFor(B, beatB)).link.path);
@@ -180,8 +180,12 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind the PROFILE door');
     assert.equal((await ask()).fileId, got.fileId);
     await hidden({ slotKey: 'FILES:0' }, 'public beat without downloads');
-    await sharing('PUBLIC', true);
+    const toggle = async (downloadable) => m.cmd.patchBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beatA,
+      expectedVersion: await beatVersion(pool, A, beatA), sharing: { downloadable } });
+    await toggle(true);
     assert.equal((await ask({ slotKey: 'FILES:0' })).beatId, beatA);
+    await toggle(false);
+    await hidden({ slotKey: 'FILES:0' }, 'public beat after disabling downloads');
     await sharing('PRIVATE', true);
     await hidden({ viewerId: null }, 'private beat behind a PROFILE door');
     await hidden({ slotKey: 'FILES:0' }, 'private beat even with downloads enabled');
@@ -211,14 +215,17 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await linkFor(A, beatA)).link.state, 'ON', 'asking for the link turns it on again');
     assert.equal((await ask({ doorToken: tLink })).beatId, beatA);
 
-    // 7) Descarga: solo si el beat es descargable o la puerta lo salta (COWORK, PACK, LINK: D1/D3); una puerta de escucha nunca
+    // 7) Descarga: solo si el beat es descargable o la puerta lo salta (COWORK, PACK); una puerta de escucha nunca
     tDownload = tokenOf((await pack({ allowDownloads: true })).pack.path);
     const wav = await ask({ doorToken: tDownload, slotKey: 'FILES:0' });
     assert.deepEqual([wav.slotKey, wav.role, wav.encryption.scheme], ['FILES:0', 'WAV', 'BGE1']);
     assert.notEqual(wav.encryption.keyId, got.encryption.keyId, 'each file has its own key');
-    await sharing('PRIVATE', true);
-    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'downloadable beat, LISTEN link');
-    await sharing('PRIVATE', false);
+    await toggle(true);
+    assert.equal((await ask({ doorToken: tLink, slotKey: 'FILES:0' })).fileId, wav.fileId);
+    await hidden({ doorToken: tPack, slotKey: 'FILES:0' }, 'listen-only pack');
+    await toggle(false);
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'same link after disabling downloads');
+    assert.equal((await ask({ doorToken: tDownload, slotKey: 'FILES:0' })).fileId, wav.fileId);
     const cowork = await create(A, { kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD' });
     await hidden({ slotKey: 'FILES:0' }, 'cowork before membership');
     const added = await ds.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '1' });
@@ -344,16 +351,24 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
   assert.equal((await send(args)).replay, true);
   await assert.rejects(send({ ...args, allowDownload: true }), e => e.code === 'IDEMPOTENCY_MISMATCH');
   assert.deepEqual(await counts(), { doors: 1, notices: 1 });
-  const canListen = async () => require('../../catalog/doors').decideAccess({
-    ...await doorStore.loadFacts(pool, { ownerId: A.userId, viewerId: B.userId, beatId }), viewerId: B.userId, purpose: 'LISTEN', now: Date.now(),
+  const canAccess = async (purpose = 'LISTEN') => require('../../catalog/doors').decideAccess({
+    ...await doorStore.loadFacts(pool, { ownerId: A.userId, viewerId: B.userId, beatId }), viewerId: B.userId, purpose, now: Date.now(),
   }).allowed;
-  assert.equal(await canListen(), true);
+  const toggle = async (downloadable) => m.cmd.patchBeat({ ...hdrOf(A), idempotencyKey: key(), beatId,
+    expectedVersion: await beatVersion(pool, A, beatId), sharing: { downloadable } });
+  await toggle(true);
+  assert.equal(await canAccess('DOWNLOAD'), false, 'a listen-only send stays listen-only');
+  await send({ ...args, idempotencyKey: key(), allowDownload: true });
+  assert.equal(await canAccess('DOWNLOAD'), true);
+  await toggle(false);
+  assert.equal(await canAccess('DOWNLOAD'), false);
+  assert.equal(await canAccess(), true);
   await pool.query('DELETE FROM social_friendships WHERE user_a=$1 AND user_b=$2', pair);
-  assert.equal(await canListen(), false);
+  assert.equal(await canAccess(), false);
   await connect();
-  assert.equal(await canListen(), true);
+  assert.equal(await canAccess(), true);
   const graph = require('../../social/graph').createSocialGraph({ pool, inbox, limits: { consume: async () => {} } });
   await graph.block({ userId: B.userId, otherId: A.userId });
-  assert.equal(await canListen(), false);
-  assert.deepEqual(await counts(), { doors: 1, notices: 0 });
+  assert.equal(await canAccess(), false);
+  assert.deepEqual(await counts(), { doors: 2, notices: 0 });
 }));

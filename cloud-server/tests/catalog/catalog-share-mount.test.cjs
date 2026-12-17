@@ -107,7 +107,8 @@ test('(1) owner routes: 428 without write headers or If-Match, 409 on a stale ve
     assert.deepEqual([stale.status, stale.body.code, stale.body.detail], [409, 'VERSION_CONFLICT', { current_version: '3', expected_version: '2' }]);
     const update = calls.filter(([n]) => n === 'updatePack').at(-1)[1];
     assert.deepEqual(update, { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', packId: PACK_ID, expectedVersion: '2', title: 'New', linkOn: true });
-    assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, { allowDownload: true })).status, 409);
+    assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, { allowDownload: true })).status, 400);
+    assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, { linkOn: false })).status, 409);
     assert.equal(calls.filter(([n]) => n === 'updateLink').at(-1)[1].expectedVersion, '2');
     // 404: a pack that is not the owner's, or an id that is not a door.
     assert.equal((await s.call('GET', '/catalog/v1/packs/door-00000000-0000-4000-8000-00000000000f')).status, 404);
@@ -119,8 +120,8 @@ test('(1) owner routes: 428 without write headers or If-Match, 409 on a stale ve
     assert.equal(created.status, 201);
     assert.deepEqual(calls.find(([n]) => n === 'createPack')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', title: 'Night', beatIds: ['b1', 'b2'],
       selection: undefined, allowDownloads: true, expires: '7d' }, 'the session names the owner, never the body');
-    assert.equal((await s.call('POST', '/catalog/v1/beats/b1/link', W, { allowDownload: true })).status, 200);
-    assert.deepEqual(calls.find(([n]) => n === 'linkForBeat')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', beatId: 'b1', allowDownload: true });
+    assert.equal((await s.call('POST', '/catalog/v1/beats/b1/link', W, {})).status, 200);
+    assert.deepEqual(calls.find(([n]) => n === 'linkForBeat')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', beatId: 'b1', allowDownload: undefined });
     assert.equal((await s.call('GET', '/catalog/v1/context')).body.capabilities.sharing, false, 'no public share API (no visitor Direct B): the gallery keeps «Coming soon»');
   } finally { await s.close(); }
 });

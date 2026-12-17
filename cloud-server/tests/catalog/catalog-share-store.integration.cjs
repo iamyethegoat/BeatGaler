@@ -203,7 +203,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.deepEqual((await s.summary({ userId: A.userId })).packs, []);
 }));
 
-test('S2 enlace de un beat: uno para siempre, solo escucha salvo allowDownload (D3); pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
+test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 2);
   const s = sharesOf(pool);
@@ -211,19 +211,17 @@ test('S2 enlace de un beat: uno para siempre, solo escucha salvo allowDownload (
 
   // (7)
   const first = await ask();
-  assert.deepEqual([first.created, first.replay, first.link.state, first.link.allowDownload, first.link.version, first.link.beatId], [true, false, 'ON', false, '1', beats[0]]);
-  assert.deepEqual([(await doorRow(pool, first.link.linkId)).rights, (await doorRow(pool, first.link.linkId)).expires_at], ['LISTEN', null]);
+  assert.deepEqual([first.created, first.replay, first.link.state, 'allowDownload' in first.link, first.link.version, first.link.beatId], [true, false, 'ON', false, '1', beats[0]]);
+  assert.deepEqual([(await doorRow(pool, first.link.linkId)).rights, (await doorRow(pool, first.link.linkId)).expires_at], ['LISTEN_DOWNLOAD', null]);
   const second = await ask();
   assert.deepEqual([second.created, second.link], [false, first.link], 'the same link, unchanged');
   const off = await s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '1', linkOn: false });
   assert.deepEqual([off.link.state, off.link.version, off.link.path], ['OFF', '2', first.link.path]);
   const on = await ask();
   assert.deepEqual([on.created, on.link.linkId, on.link.state, on.link.version, on.link.path], [false, first.link.linkId, 'ON', '3', first.link.path]);
-  const dl = await ask({ allowDownload: true });
-  assert.deepEqual([dl.link.allowDownload, dl.link.version, (await doorRow(pool, first.link.linkId)).rights], [true, '4', 'LISTEN_DOWNLOAD']);
-  assert.deepEqual([(await ask()).link.allowDownload], [true], 'without allowDownload the link keeps its setting');
-  const listen = await s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '4', allowDownload: false });
-  assert.deepEqual([listen.link.allowDownload, listen.link.state, listen.link.version], [false, 'ON', '5']);
+  await rejects(ask({ allowDownload: true }), 'INPUT_INVALID');
+  await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '3', allowDownload: false }), 'INPUT_INVALID');
+  assert.deepEqual((await ask()).link, on.link);
   await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, linkOn: false }), 'PRECONDITION_REQUIRED');
   await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '4', linkOn: false }), 'VERSION_CONFLICT');
   assert.deepEqual((await pool.query('SELECT count(*)::int AS n FROM access_door_links WHERE owner_user_id = $1', [A.userId])).rows[0].n, 1, 'never a second link');
@@ -286,8 +284,8 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   assert.deepEqual(sum.sharedBeatIds, [beats[0], beats[4]]);
   assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 1, [beats[2]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
   assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
-  assert.deepEqual(sum.links.map((l) => [l.beatId, l.state, l.allowDownload]), [[beats[4], 'ON', false], [beats[5], 'OFF', false]]);
-  assert.deepEqual(Object.keys(sum.links[0]).sort(), ['allowDownload', 'beatId', 'linkId', 'path', 'state', 'version']);
+  assert.deepEqual(sum.links.map((l) => [l.beatId, l.state, 'allowDownload' in l]), [[beats[4], 'ON', false], [beats[5], 'OFF', false]]);
+  assert.deepEqual(Object.keys(sum.links[0]).sort(), ['beatId', 'linkId', 'path', 'state', 'version']);
   assert.deepEqual(sum.limits, { maxPacks: 3, maxPackBeats: 20, livePacks: 2 });
   assert.deepEqual((await s.getPack({ userId: A.userId, packId: on.packId })).beats.map((b) => b.beatId), [beats[0]], 'only ACTIVE beats');
   // la papelera esconde el beat del enlace también; al restaurarlo vuelve

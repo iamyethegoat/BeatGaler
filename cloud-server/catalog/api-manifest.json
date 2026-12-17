@@ -193,7 +193,7 @@
         "503 CATALOG_UNAVAILABLE"
       ],
       "writes": false,
-      "notes": "capabilities: {read, provision, mutate, operations, direct, prefixPacks, sharing, profile, folders, visibility, reports}. profile, folders, visibility y reports son true solo con BEATGALER_DOORS_ENABLED."
+      "notes": "capabilities: {read, provision, mutate, operations, direct, prefixPacks, sharing, profile, folders, visibility, beatDownload, reports}. profile, folders, visibility, beatDownload y reports son true solo con BEATGALER_DOORS_ENABLED."
     },
     {
       "method": "POST",
@@ -366,8 +366,8 @@
         "X-Catalog-Epoch",
         "If-Match (opcional, debe coincidir con expectedVersion)"
       ],
-      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir). Ola 4 (con las puertas): sharing{privacy PRIVATE|PUBLIC}, solo o junto a patch; sin las puertas, pedirlo → 404 NOT_FOUND",
-      "response": "{noop, beat (con sharing{privacy, publishedAt} si se pidió), profile{handle, created: true}? (si nació el perfil), revision, eventSeq?, operationId, replay}",
+      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir). Ola 4 (con las puertas): sharing{privacy? PRIVATE|PUBLIC, downloadable? boolean} (al menos uno, downloadable requiere beatDownload), solo o junto a patch; sin las puertas, pedirlo → 404 NOT_FOUND",
+      "response": "{noop, beat (con sharing{privacy, downloadable, publishedAt} si se pidió), profile{handle, created: true}? (si nació el perfil), revision, eventSeq?, operationId, replay}",
       "errors": [
         "400 INPUT_INVALID (errors[] por campo)",
         "404 NOT_FOUND",
@@ -1011,7 +1011,7 @@
       "headers": "Bearer",
       "response": "200 {packs: PackSummary[] (ON y OFF, más nuevos primero), links: Link[], sharedBeatIds (en algún PACK o LINK encendido y vigente), limits{maxPacks, maxPackBeats, livePacks}}",
       "errors": [],
-      "notes": "PackSummary = {packId, title, state ON|OFF, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, allowDownload, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
+      "notes": "PackSummary = {packId, title, state ON|OFF, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
     },
     {
       "status": "delivered",
@@ -1115,14 +1115,14 @@
       "method": "POST",
       "path": "/beats/:beatId/link",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{allowDownload?}",
+      "body": "{}",
       "response": "200 {link: Link, created, replay}",
       "errors": [
         "404 NOT_FOUND",
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "Sin If-Match: crea el único enlace del beat (solo escucha salvo allowDownload, D3) o, si está apagado, lo enciende. Nunca crea un segundo."
+      "notes": "Sin If-Match: crea el único enlace del beat (la descarga depende de beat.downloadable) o, si está apagado, lo enciende. Nunca crea un segundo."
     },
     {
       "status": "delivered",
@@ -1130,7 +1130,7 @@
       "method": "PATCH",
       "path": "/links/:linkId",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión del pack o enlace)",
-      "body": "{linkOn?, allowDownload?} (al menos uno)",
+      "body": "{linkOn}",
       "response": "200 {link, replay}",
       "errors": [
         "400 INPUT_INVALID (reason PATCH_EMPTY|LINK_ON|ALLOW_DOWNLOAD)",
