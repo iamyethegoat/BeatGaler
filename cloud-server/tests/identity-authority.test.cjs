@@ -200,3 +200,27 @@ test('sessionAdmissionOf: admisión cerrada de la sesión viva, o ninguna', () =
   assert.deepEqual(admission, { kind: 'account', proof: { sessionHash: HASH } });
   assert.ok(Object.isFrozen(admission) && Object.isFrozen(admission.proof));
 });
+
+test('publicName: solo el nombre público de un usuario vivo, sin sesión; null si no hay; cerrada no pregunta a PostgreSQL', async () => {
+  const pool = countingPool();
+  const asked = [];
+  pool.query = async (sql, values) => {
+    pool.queries += 1;
+    asked.push({ sql: String(sql), values });
+    return { rows: values[0] === 'usr_a' ? [{ username: 'purp' }] : values[0] === 'usr_n' ? [{ username: null }] : [] };
+  };
+  readsThroughClient(pool);
+  const { authority } = compose({ pool });
+  assert.equal(await authority.publicName('usr_a'), 'purp');
+  assert.equal(await authority.publicName('usr_n'), null, 'sin nombre: null');
+  assert.equal(await authority.publicName('usr_none'), null, 'desconocido o borrado: null');
+  assert.equal(await authority.publicName(''), null);
+  assert.equal(asked.length, 3, 'un id vacío no pregunta');
+  const [{ sql, values }] = asked;
+  assert.match(sql, /^SELECT u\.username FROM users u WHERE u\.id = \$1 AND u\.provisional_id IS NULL/, 'solo la columna del nombre');
+  assert.match(sql, /account_tombstones/, 'una cuenta borrada no tiene nombre público');
+  assert.deepEqual(values, ['usr_a']);
+  authority.close('CLOUD_AUTHORITY_LOCK_LOST');
+  await assert.rejects(authority.publicName('usr_a'), { code: 'SESSION_AUTHORITY_UNAVAILABLE' });
+  assert.equal(asked.length, 3, 'cerrada, no pregunta a PostgreSQL');
+});

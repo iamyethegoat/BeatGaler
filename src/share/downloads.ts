@@ -42,7 +42,7 @@ export async function beatMp3(beat: ShareBeat, { media, ownerName, artworkUrl }:
   return { blob, filename: `${cleanName(beat.name, "beat")}.mp3` };
 }
 
-export type ZipResult = { status: "done"; blob: Blob; filename: string } | { status: "too-large"; bytes: number } | { status: "empty" };
+export type ZipResult = { status: "done"; blob: Blob; filename: string; /** Los beats que van dentro, en orden. */ beatIds: string[] } | { status: "too-large"; bytes: number } | { status: "empty" };
 
 /** Todos los MP3 descargables del pack, en orden, en `<título>.zip`. `onProgress` recibe la fracción hecha (0–1). */
 export async function packZip(title: string, beats: readonly ShareBeat[], ports: ShareDownloadPorts, { limitBytes, onProgress, signal }: {
@@ -54,16 +54,18 @@ export async function packZip(title: string, beats: readonly ShareBeat[], ports:
   if (total > limitBytes) return { status: "too-large", bytes: total };
   const zip = createZipStore();
   const used = new Set<string>();
+  const beatIds: string[] = [];
   let done = 0;
   onProgress?.(0);
   for (const beat of wanted) {
     const got = await beatMp3(beat, ports, signal);
     if (!got) continue;
     await zip.add(uniqueName(got.filename, used), got.blob);
+    beatIds.push(beat.beatId);
     done += mp3Of(beat)?.plainSize ?? 0;
     onProgress?.(Math.min(1, done / total));
   }
-  return { status: "done", blob: zip.finish(), filename: `${cleanName(title, "Quick Pack")}.zip` };
+  return { status: "done", blob: zip.finish(), filename: `${cleanName(title, "Quick Pack")}.zip`, beatIds };
 }
 
 /** Dos beats con el mismo nombre no se pisan dentro del ZIP: «Name (2).mp3». */

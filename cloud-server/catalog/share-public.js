@@ -67,7 +67,7 @@ const COUNT_SQL = Object.freeze({
 
 // doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store, S2), consultado sobre `pool`.
 // sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct (S4).
-// ownerNameOf(userId) → username | null. keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
+// ownerNameOf(userId) → nombre público | null (identity-authority.publicName; hoy users.username). keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
 function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDirect, ownerNameOf = () => null, limits = null, keyring, now = () => new Date(), log = () => {} } = {}) {
   if (!doorStore || typeof doorStore.resolveToken !== 'function') throw new Error('createSharePublic requires doorStore.resolveToken');
   if (!pool || typeof pool.query !== 'function') throw new Error('createSharePublic requires the pool');

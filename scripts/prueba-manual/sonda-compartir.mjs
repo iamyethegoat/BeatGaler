@@ -67,7 +67,7 @@ const media = {
   async artworkUrl(beatId) { return page.beats.find((b) => b.beatId === beatId)?.hasArtwork ? "/__sonda/portada/" + beatId : null; },
   close() {},
 };
-const session = { page, media, audio: new Audio(), played() {}, onBusy(listener) { if (state === "busy") listener(600000); return () => {}; } };
+const session = { page, media, audio: new Audio(), played() {}, downloaded() {}, onBusy(listener) { if (state === "busy") listener(600000); return () => {}; } };
 createRoot(document.getElementById("root")).render(createElement(SharePackPage, { session }));
 </script></body></html>`;
 }

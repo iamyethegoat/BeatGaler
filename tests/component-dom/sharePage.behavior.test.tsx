@@ -84,12 +84,13 @@ describe.each([390, 1440])("visitor's pack page at %ipx", (width) => {
 });
 
 describe("visitor's page", () => {
-  it("offers a download only for the beats whose MP3 the owner allows, and writes the owner as the MP3's author", async () => {
-    await show(PACK);
+  it("offers a download only for the beats whose MP3 the owner allows, writes the owner as the MP3's author and counts it", async () => {
+    const { downloaded } = await show(PACK);
     expect(rows().map((row) => !!row.querySelector('[aria-label^="Download"]'))).toEqual([true, true, false]);
     act(() => button("Download Vanta")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Vanta.mp3"]);
+    expect(downloaded).toHaveBeenCalledExactlyOnceWith("b1");
     const tagged = await bytes(saved[0].blob);
     expect(String.fromCharCode(...tagged.slice(0, 3))).toBe("ID3");
     expect(contains(tagged, [..."TPE1"].map((c) => c.charCodeAt(0)))).toBe(true);
@@ -102,11 +103,12 @@ describe("visitor's page", () => {
     expect(host.querySelector('[aria-label^="Download"]')).toBeNull();
   });
 
-  it("Download all saves <title>.zip with every allowed MP3 in order, each tagged", async () => {
-    await show(PACK);
+  it("Download all saves <title>.zip with every allowed MP3 in order, each tagged and counted once", async () => {
+    const { downloaded } = await show(PACK);
     act(() => button("Download all")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Dark pack.zip"]);
+    expect(downloaded.mock.calls).toEqual([["b1"], ["b2"]]);
     const entries = zipEntries(await bytes(saved[0].blob));
     expect(entries.map((entry) => entry.name)).toEqual(["Vanta.mp3", "Kairo.mp3"]);
     for (const entry of entries) expect(String.fromCharCode(...entry.data.slice(0, 3))).toBe("ID3");
@@ -116,11 +118,12 @@ describe("visitor's page", () => {
   it("over the phone's limit it does not try: it says to download each beat", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
     const big = { ...PACK, beats: PACK.beats.map((b) => ({ ...b, files: mp3File(200 * 1024 * 1024) })) };
-    const { media } = await show(big);
+    const { media, downloaded } = await show(big);
     act(() => button("Download all")!.click());
     await settle();
     expect(media.download).not.toHaveBeenCalled();
     expect(saved).toEqual([]);
+    expect(downloaded).not.toHaveBeenCalled();
     expect(host.querySelector('[role="status"]')?.textContent).toBe("This pack is too big to download at once. Download each beat.");
   });
 
