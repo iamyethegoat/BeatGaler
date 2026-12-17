@@ -2,9 +2,9 @@ import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
 import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
 import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
+import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
-import "./public-pages.css";
 const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
 const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
@@ -57,6 +57,6 @@ export default function WebExperience() {
   };
   return <Suspense fallback={<main aria-busy="true" aria-label="Loading BeatGaler" />}>
     {WEB_ROUTES[path]?.() ?? (profileRoute ? <PublicProfilePage key={path} route={profileRoute} onNavigate={navigatePublic} />
-      : <main className="bg-root bg-public-note" data-public-page-ready="true"><h1>This page isn't available</h1><a className="bg-btn" href="/">Back to BeatGaler</a></main>)}
+      : <PublicProfileUnavailable />)}
   </Suspense>;
 }

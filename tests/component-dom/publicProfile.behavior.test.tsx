@@ -214,7 +214,9 @@ describe("public profile", () => {
     await click("Send to 1 friend");
     expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"], allowDownload: false },
       expect.objectContaining({ "X-Catalog-Era": "1", "X-Catalog-Epoch": "2", "Idempotency-Key": expect.any(String) }));
-    expect(host.textContent).toContain("Sent to Inbox");
+    expect(host.querySelector('[data-notice-tone="success"][role="status"]')?.textContent).toBe("Sent to Inbox");
+    await click("Dismiss notice");
+    expect(host.textContent).not.toContain("Sent to Inbox");
   });
 
   it("uses cursor pages without duplicate cards and finds folder beats by tag", async () => {

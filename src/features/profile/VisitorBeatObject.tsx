@@ -25,11 +25,11 @@ export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, on
       <div className="vx-beat">
         <div>
           {cover && <img className="vx-beat-cover" src={cover} alt="" />}
-          <div className="vx-acts" style={{ flexWrap: "wrap" }}>
-            <Button variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
-            {onDownload && <Button icon="download" label="Download" onClick={onDownload} />}
-            {onSaveCopy && <Button disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}
-            {onReport && <Button onClick={onReport}>Report</Button>}
+          <div className="vx-acts">
+            <Button size={36} variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
+            {onDownload && <Button size={36} icon="download" label="Download" onClick={onDownload} />}
+            {onSaveCopy && <Button size={36} disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}
+            {onReport && <Button size={36} onClick={onReport}>Report</Button>}
           </div>
         </div>
         <div>

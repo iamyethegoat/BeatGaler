@@ -1,6 +1,6 @@
 {
   "schema": "beatgaler.social-api-manifest",
-  "version": 1,
+  "version": 2,
   "task": "Ola5/S4",
   "date": "2026-12-17",
   "note": "Manifiesto de /social/v1 (amigos e Inbox; ADR-0008 §2.5 y decisiones del propietario del 16-dic: solo amigos mutuos, sin seguidores, los mismos límites para todos los planes). La lista de endpoints es exactamente la de social/routes.js (lo comprueba social-routes.test.cjs).",
@@ -29,11 +29,11 @@
     "statusMaxChars": 16
   },
   "notification": {
-    "shape": "{seq, kind, actor:UserCard|null, count, unread, createdAt, updatedAt, subject, actions[]}",
+    "shape": "{seq, kind, actor:UserCard|null, count, unread, createdAt, updatedAt, subject, actions[], saved?}",
     "kinds": {
       "FRIEND_REQUEST": { "subject": "{requestId}", "actions": ["ACCEPT", "DECLINE"] },
       "FRIEND_ACCEPTED": { "subject": "{}", "actions": [] },
-      "BEAT_RECEIVED": { "subject": "{ownerId, doorId, beats, beatCount, rights} (S5)", "actions": ["PLAY", "SAVE si rights = LISTEN_DOWNLOAD"] },
+      "BEAT_RECEIVED": { "subject": "{ownerId, doorId, beats, beatCount, rights} (S5)", "saved": "boolean en la notificación: el destinatario tiene una copia activa del beat, desde cualquier vía", "actions": ["PLAY", "SAVE si rights = LISTEN_DOWNLOAD"] },
       "COPY_SAVED": { "subject": "{beatId, name, actors:[UserCard]≤3} agrupado", "actions": [] },
       "PACK_ACTIVITY": { "subject": "{doorId, packName, opens, downloads, actors:[UserCard]≤3} agrupado [interfaz Ola 3]", "actions": [] }
     },

@@ -97,7 +97,7 @@ export function ShareSkeleton({ kind }: { kind: "pack" | "link" }) {
 /** The link is not there (wrong, off, expired or deleted: the same page), or it could not be opened. */
 export function ShareGone({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
-    <main className="sm sm-gone bg-root">
+    <main className="sm sm-gone bg-root bg-status-center">
       <span className="sm-gone-mark"><Icon name="link" /></span>
       <p role="alert">{text}</p>
       {onRetry && <Button onClick={onRetry}>Try again</Button>}

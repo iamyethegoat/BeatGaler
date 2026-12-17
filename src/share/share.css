@@ -66,7 +66,6 @@
 .sm-acts > .bg-btn[data-progress] { background: conic-gradient(var(--bg-text-2) calc(var(--sm-progress) * 1turn), var(--bg-fill-1) 0); }
 
 /* The link is not there (wrong, off, expired or deleted: the same page). */
-.sm-gone { display: grid; align-content: center; justify-items: center; gap: 16px; text-align: center; }
 .sm-gone-mark { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-1); color: var(--bg-text-3); }
 .sm-gone-mark > .bg-icon { width: 22px; height: 22px; }
 .sm-gone > p { margin: 0; font-size: 17px; font-weight: 600; }
