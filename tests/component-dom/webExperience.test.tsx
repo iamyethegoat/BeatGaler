@@ -74,7 +74,19 @@ describe("public and authenticated entry routes", () => {
     expect(renders.auth).not.toHaveBeenCalled();
   });
   it("shows a usable missing-page result", async () => {
-    await open("/missing"); expect(host.querySelector('[data-public-page-ready="true"]')).not.toBeNull(); expect(host.querySelector('a[href="/"]')).not.toBeNull();
+    // A handle-shaped path now asks the public catalog whether it exists.
+    const fetch = vi.fn(async () => Response.json({ code: "NOT_FOUND" }, { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await import("../../src/features/profile/PublicProfilePage");
+      await open("/missing");
+      expect(host.querySelector('[data-public-page-ready="true"]')).not.toBeNull();
+      expect(fetch).toHaveBeenCalledWith("/beatgaler-api/catalog/v1/public/profiles/missing", expect.any(Object));
+      expect(host.querySelector("h1")?.textContent).toBe("This page isn't available");
+      expect(host.querySelector('a[href="/"]')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   // Ola 4: a public profile lives at /<handle>. No profile may take the first word of a route of the Web as its @: the Cloud keeps them reserved.
   it("keeps every route of the Web out of reach of a profile handle", async () => {
