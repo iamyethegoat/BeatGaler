@@ -20,7 +20,11 @@ const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { decideAccess } = require('./doors');
-const { createDoorStore } = require('./door-store');
+const { createDoorStore, doorCommands, resolveToken } = require('./door-store');
+const { createDoorTokens } = require('./door-tokens');
+const { createShareStore } = require('./share-store');
+const { createSharePublic } = require('./share-public');
+const { selectedBeatIdsInTx } = require('./commands');
 const mediaModule = require('./media');
 const { noKeyring, keyMissing } = require('./file-keys');
 
@@ -129,14 +133,25 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   return Object.freeze({ issueSharedAccess, issueSharedAccessMany, metrics });
 }
 
-// Ensamblado (S8): solo con BEATGALER_DOORS_ENABLED (exactamente `true`) existen el almacén de puertas y el acceso compartido; si no, null y
-// las rutas de puertas responden 404 NOT_FOUND. Comparten una transacción de biblioteca. `fileKeys` es el del servidor (createFileKeys).
-function buildDoors({ enabled = false, pool = null, authority = null, fileKeys = null, now, randomUUID = () => crypto.randomUUID() } = {}) {
+// Ensamblado (S8; Ola 3 S5): solo con BEATGALER_DOORS_ENABLED (exactamente `true`) existen las puertas; si no, null y sus rutas (las del
+// dueño y /share/v1) responden 404 NOT_FOUND. Todo comparte una transacción de biblioteca y unos tokens de puerta (door-tokens, derivados
+// del anillo del servidor): el almacén de puertas, el acceso compartido, los packs y enlaces del dueño (share-store) y, con los arriendos
+// de visitante (visitorDirect; sin Direct B, null), la API pública (share-public). `fileKeys` es el del servidor (createFileKeys) y
+// `resolveAccess` la cuota del plan (access-runtime.catalogAccess: maxPacks, maxPackBeats).
+function buildDoors({ enabled = false, pool = null, authority = null, fileKeys = null, keyring = null, resolveAccess = null, visitorDirect = null,
+  now, randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (enabled !== true) return null;
   if (!pool || !authority) throw new Error('buildDoors requires pool and authority when doors are enabled');
+  if (!keyring) throw new Error('buildDoors requires the server keyring when doors are enabled');
   const libraryTx = createLibraryTx({ pool, authority, variant: 'doors' });
-  const doorStore = createDoorStore({ libraryTx, now, randomUUID });
-  return Object.freeze({ doorStore, sharedMedia: createSharedMedia({ libraryTx, doorStore, fileKeys, now }) });
+  const tokens = createDoorTokens({ keyring });
+  const doorStore = createDoorStore({ libraryTx, tokens, now, randomUUID });
+  const sharedMedia = createSharedMedia({ libraryTx, doorStore, fileKeys, now });
+  const shares = createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens, resolveAccess, selections: selectedBeatIdsInTx, randomUUID });
+  const sharePublic = visitorDirect
+    ? createSharePublic({ doorStore: { resolveToken }, pool, sharedMedia, libraryTx, visitorDirect, keyring, now, log })
+    : null;
+  return Object.freeze({ doorStore, sharedMedia, shares, sharePublic });
 }
 
 module.exports = { createSharedMedia, buildDoors };

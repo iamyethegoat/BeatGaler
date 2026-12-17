@@ -99,7 +99,7 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 
 - Ninguna cuenta crea grupo propio: las bibliotecas guardan sus archivos cifrados en cajones compartidos. `BEATGALER_VAULT_CREATION` y la línea `vault-creation=` del arranque ya no existen.
 - Los cajones y la pertenencia de sus bots los prepara el operador con `cloud-server/operator/drawers-cli.js` (MASTER, fuera del Cloud). Sin un cajón OPEN y al menos un bot elegible, el alta de biblioteca, la sesión Direct, los tickets y el MAIN responden `503 DRAWERS_NOT_READY`; `/readyz` no lo muestra.
-- El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off`.
+- El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off share=on|off` (`share`: la API pública `/share/v1`, que pide puertas y Direct B).
 
 ## Restauración de PostgreSQL
 

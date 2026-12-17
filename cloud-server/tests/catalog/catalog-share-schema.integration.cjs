@@ -86,7 +86,9 @@ test('0060: el nombre del pack va solo en una puerta PACK y el enlace solo en un
   assert.equal(await link(3, 'b-1'), '23505', 'segundo enlace del mismo beat');
   assert.equal(await link(2, 'b-2'), '23505', 'una puerta LINK es de un solo beat');
   assert.equal(await one(pool, "UPDATE access_door_links SET door_id = $1 WHERE door_id = $2", [doorId(1), doorId(2)]), 'BGN04', 'tampoco al cambiar de puerta');
-  assert.equal(await one(pool, "INSERT INTO access_door_stats(owner_user_id, door_id, plays) VALUES ('u1', $1, -1)", [doorId(1)]), '23514');
+  for (const counter of ['plays', 'downloads', 'saves']) {
+    assert.equal(await one(pool, `INSERT INTO access_door_stats(owner_user_id, door_id, ${counter}) VALUES ('u1', $1, -1)`, [doorId(1)]), '23514', counter);
+  }
   assert.equal(await one(pool, "INSERT INTO access_door_stats(owner_user_id, door_id) VALUES ('u1', $1), ('u1', $2)", [doorId(1), doorId(2)]), 'OK');
   await pool.query('DELETE FROM access_doors WHERE door_id = ANY($1::text[])', [[doorId(1), doorId(2)]]);
   const left = await pool.query('SELECT (SELECT count(*) FROM access_door_packs)::int AS p, (SELECT count(*) FROM access_door_links)::int AS l, (SELECT count(*) FROM access_door_stats)::int AS s');

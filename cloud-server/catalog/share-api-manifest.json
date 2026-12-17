@@ -1,0 +1,154 @@
+{
+  "schema": "beatgaler.share-api-manifest",
+  "version": 1,
+  "task": "Ola 3 S3/S5",
+  "date": "2026-12-17",
+  "note": "API pública de packs y enlaces para visitantes sin cuenta (DISENO-OLA3 §2–§3.3). Sin sesión, cookie ni CSRF: montada antes del resolutor de sesión (una cookie de sesión caducada no la rompe). El token solo viaja en el cuerpo de un POST y nunca va a logs. Nunca bot_token, ids de usuario ni de puerta, ni el dueño en cacheKey. La Web visible dice «Galer Cloud».",
+  "prefix": "/share/v1",
+  "auth": "Ninguna. El visitante es un secreto de 32 bytes (base64url, 43 caracteres) que la página guarda en sessionStorage y manda en el cuerpo; el servidor solo usa su sha256. Los límites van por origen (HMAC diario de la IP, que no se guarda), visitante y puerta.",
+  "common": {
+    "method": "POST",
+    "requestHeaders": "Content-Type: application/json y X-BeatGaler-Share: 1 (fuerzan el preflight de CORS) → si no, 400 INPUT_INVALID (reason SHARE_HEADERS)",
+    "origin": "Origin, si viene, uno de la Web (BEATGALER_ALLOWED_ORIGINS; fuera de producción, localhost) o el mismo host → si no, 403 ORIGIN_FORBIDDEN",
+    "responseHeaders": "Cache-Control: no-store, Referrer-Policy: no-referrer; nunca Set-Cookie",
+    "bodyMaxBytes": 16384,
+    "token": "^[A-Za-z0-9_-]{22}$ (128 bits); si no encaja, 404",
+    "visitor": "^[A-Za-z0-9_-]{43}$; si no encaja, 404",
+    "flag": "BEATGALER_DOORS_ENABLED apagada (o sin Direct B) → 404 en todo /share/v1"
+  },
+  "limits": {
+    "openPerOriginPerMin": 30,
+    "sessionPerOriginPerMin": 30,
+    "notFoundPerOriginPer10Min": 20,
+    "accessItemsPerVisitorPerMin": 240,
+    "accessItemsPerDoorPerMin": 2000,
+    "reportsPerVisitorPerHour": 6,
+    "countWindowMin": 30,
+    "inFlight": 64
+  },
+  "errors": {
+    "400": [
+      "INPUT_INVALID"
+    ],
+    "403": [
+      "ORIGIN_FORBIDDEN"
+    ],
+    "404": [
+      "NOT_FOUND"
+    ],
+    "409": [
+      "SESSION_LEASE_INVALID"
+    ],
+    "413": [
+      "PAYLOAD_TOO_LARGE"
+    ],
+    "429": [
+      "RATE_LIMITED",
+      "SESSION_LEASE_LIMIT"
+    ],
+    "503": [
+      "SHARE_BUSY",
+      "DRAWERS_NOT_READY"
+    ]
+  },
+  "endpoints": [
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/open",
+      "body": "{token, visitor}",
+      "response": "200 {page: SharePage, session: Bootstrap|null, sessionRetryAfterMs?, prefetch: [{beatId, slot, access: MediaAccess}]}",
+      "errors": [
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "SharePage = {kind PACK|LINK, title (LINK: nombre del beat), ownerName|null, expiresAt|null, downloads, beats[{beatId, name, bpm, key, color, color2, hasArtwork, files[{slot MASTER, filename, mime, plainSize}] (solo lo descargable)}]}. session: arriendo VISITOR en RESERVED (null si SHARE_BUSY o DRAWERS_NOT_READY, con sessionRetryAfterMs). prefetch: MASTER del primer beat y ARTWORK de los 12 primeros con portada."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/session",
+      "body": "{token, visitor, sessionId?, tempAuthMetadata?, rebind?}",
+      "response": "200 Bootstrap (cajones writable:false, sin catalog ni bot_token)",
+      "errors": [
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "409 SESSION_LEASE_INVALID",
+        "429 SESSION_LEASE_LIMIT (reason VISITOR_CAP|ORIGIN_CAP)",
+        "503 SHARE_BUSY (reason DOOR_CAP|BOT_CAP, Retry-After)",
+        "503 DRAWERS_NOT_READY",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "Sin sessionId reserva; {sessionId} renueva (el mismo arriendo o relevo a otro bot VISITOR); {sessionId, tempAuthMetadata, rebind?} vincula la clave temporal."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/session/stop",
+      "body": "{visitor, sessionId}",
+      "response": "200 {released}",
+      "errors": [
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)"
+      ],
+      "notes": "Sin token: cerrar siempre se puede."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/session/report",
+      "body": "{token, visitor, sessionId, code: FLOOD_WAIT, retryAfterMs}",
+      "response": "200 {accepted}",
+      "errors": [
+        "400 INPUT_INVALID (reason CODE|RETRY_AFTER)",
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "Un bot pasa a flood solo con informes de dos orígenes distintos en 60 s; sus arriendos reciben relevo al renovar."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/access",
+      "body": "{token, visitor, items: [{beatId, slot: MASTER|ARTWORK|FILES:n|PROJECT}] (1..24)}",
+      "response": "200 {items: [{beatId, slot, access: MediaAccess|null}]}",
+      "errors": [
+        "400 INPUT_INVALID (reason ITEMS)",
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "MediaAccess = media.toAccessDto sin epoch ni revisionLibrary, cacheKey keyId:revision. Solo MASTER y ARTWORK; PROJECT y FILES:n son null siempre. null = no disponible; 404 entero solo si el token no vale."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/played",
+      "body": "{token, visitor, beatId}",
+      "response": "200 {counted}",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID)",
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "El cliente lo manda tras 1 s de audio. Una reproducción por visitante, beat y 30 min (access_door_stats.plays); la precarga de open no cuenta."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 3 S3/S5",
+      "method": "POST",
+      "path": "/downloaded",
+      "body": "{token, visitor, beatId}",
+      "response": "200 {counted}",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID)",
+        "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
+        "429 RATE_LIMITED (Retry-After)"
+      ],
+      "notes": "El cliente lo manda al terminar una descarga. Cuenta solo si la puerta deja descargar ese beat; una por visitante, beat y 30 min (access_door_stats.downloads)."
+    }
+  ]
+}

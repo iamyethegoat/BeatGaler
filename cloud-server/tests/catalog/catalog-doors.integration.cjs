@@ -113,7 +113,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const m = modules(pool);
   const beatA = await seedBeat(pool, m, A, 'Shared');
   const beatB = await seedBeat(pool, m, B, 'Other');
-  const { doorStore: ds, sharedMedia: sm } = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys });
+  const { doorStore: ds, sharedMedia: sm } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   assert.deepEqual(Object.fromEntries(await loadDoorKinds(pool)), DOOR_KINDS, 'the store reads the kinds of DOOR_KINDS from SQL');
 
   const ask = (over = {}) => sm.issueSharedAccess({ viewerId: V.userId, ownerId: A.userId, beatId: beatA, slotKey: 'MASTER', ...over });
@@ -241,7 +241,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await ask({ doorToken: tLink })).beatId, beatA);
 
     // 11) Otro anillo de claves: la clave existe pero no se desenvuelve; el error no lleva material de la clave
-    const elsewhere = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
+    const elsewhere = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
     await rejects(elsewhere.sharedMedia.issueSharedAccess({ viewerId: V.userId, ownerId: A.userId, beatId: beatA, slotKey: 'MASTER', doorToken: tLink }), 'FILE_KEY_UNAVAILABLE',
       (e) => e.status === 500 && !`${e.message} ${JSON.stringify(e)}`.includes(grantedKey));
     assert.ok(sm.metrics.accesses >= 10 && sm.metrics.denied >= 20);
@@ -257,7 +257,7 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const m = modules(pool);
   const beatA = await seedBeat(pool, m, A, 'Owner');
-  const { doorStore: ds } = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys });
+  const { doorStore: ds } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   const base = { ...hdrOf(A), mode: 'RESTRICTED', rights: 'LISTEN', beatIds: [beatA] };
   const doorsOf = async (lib) => (await pool.query('SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1', [lib.userId])).rows[0].n;
 

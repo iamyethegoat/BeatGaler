@@ -82,11 +82,17 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
           beat_id: id, name: beats[id].name, bpm: '140', key: 'Am', color: '#123456', color2: '', has_artwork: beats[id].hasArtwork,
           downloadable: beats[id].downloadable, filename: `${id}.mp3`, mime: 'audio/mpeg', plain_size: String(VECTOR.length) })) };
       }
-      if (sql.startsWith('SELECT 1 FROM access_door_beats')) {
+      if (sql.includes('AND db.beat_id = $3')) { // played/downloaded: el beat en la puerta y si se descarga
         const d = doors[params[1]]; const id = params[2];
-        return { rows: d && d.beats.includes(id) && beats[id] && beats[id].state === 'ACTIVE' ? [{}] : [] };
+        return { rows: d && d.beats.includes(id) && beats[id] && beats[id].state === 'ACTIVE' ? [{ downloadable: beats[id].downloadable }] : [] };
       }
-      if (sql.startsWith('INSERT INTO access_door_stats')) { state.writes++; stats[params[1]] = (stats[params[1]] || 0) + 1; return { rows: [] }; }
+      if (sql.startsWith('INSERT INTO access_door_stats')) {
+        const column = /^INSERT INTO access_door_stats\(owner_user_id, door_id, (\w+)/.exec(sql)[1];
+        state.writes++;
+        const key = column === 'plays' ? params[1] : `${params[1]}|${column}`;
+        stats[key] = (stats[key] || 0) + 1;
+        return { rows: [] };
+      }
       throw new Error(`unexpected query ${sql.slice(0, 60)}`);
     },
   };
@@ -142,7 +148,7 @@ async function serve(share, { allowedOrigins = ['https://beatgaler.com'], before
   const logs = [];
   const app = express();
   if (before) app.use(before);
-  app.use(createShareRouter({ sharePublic: share, allowedOrigins, log: (...a) => logs.push(a.join(' ')) }));
+  app.use(createShareRouter({ sharePublic: share, isAllowedOrigin: (origin) => allowedOrigins.includes(origin), log: (...a) => logs.push(a.join(' ')) }));
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
@@ -349,6 +355,23 @@ test('(7) played: one per visitor, beat and 30 min; another visitor counts; the 
     clock.t += MIN;
     assert.deepEqual((await play()).body, { counted: true }, 'after 30 minutes');
     assert.equal(w.stats[DOOR], 4);
+  } finally { await s.close(); }
+});
+
+test('(7b) downloaded: counted only where the door lets the beat download; one per visitor, beat and 30 min; apart from plays', async () => {
+  const clock = { t: T0 };
+  const w = world({ clock });
+  const s = await serve(w.share);
+  try {
+    const download = (beatId = 'b1', visitor = VISITOR) => s.post('/share/v1/downloaded', { token: TOKEN, visitor, beatId });
+    assert.deepEqual((await download()).body, { counted: false }, 'a LISTEN door does not download');
+    w.doors[DOOR].rights = 'LISTEN_DOWNLOAD';
+    assert.deepEqual((await download()).body, { counted: true });
+    assert.deepEqual((await download()).body, { counted: false }, 'the same visitor and beat within 30 min');
+    assert.deepEqual((await download('b1', VISITOR2)).body, { counted: true }, 'another visitor');
+    assert.deepEqual((await s.post('/share/v1/played', { token: TOKEN, visitor: VISITOR, beatId: 'b1' })).body, { counted: true }, 'a download is not a play');
+    assert.equal((await download('b9')).status, 404, 'a beat outside the door');
+    assert.deepEqual([w.stats[`${DOOR}|downloads`], w.stats[DOOR]], [2, 1]);
   } finally { await s.close(); }
 });
 

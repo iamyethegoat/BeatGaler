@@ -29,8 +29,10 @@ const inGallery = (alias) => `EXISTS (SELECT 1 FROM catalog_libraries l JOIN cat
   AND b.beat_id = ${alias}.beat_id WHERE l.user_id = ${alias}.owner_user_id AND b.state = 'ACTIVE')`;
 const NOT_EXPIRED = '(d.expires_at IS NULL OR d.expires_at > now())';
 const LIVE_PACK = `d.kind = 'PACK' AND d.state IN ('ACTIVE', 'PAUSED') AND ${NOT_EXPIRED}`;
+// Contadores anónimos de la puerta (access_door_stats): reproducciones, descargas y copias guardadas.
+const STATS_COLUMNS = 'coalesce(st.plays, 0)::text AS plays, coalesce(st.downloads, 0)::text AS downloads, coalesce(st.saves, 0)::text AS saves';
 const PACK_SQL = `SELECT d.door_id, d.state, d.rights, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title,
-    coalesce(st.plays, 0)::text AS plays, (d.expires_at IS NOT NULL AND d.expires_at <= now()) AS expired
+    ${STATS_COLUMNS}, (d.expires_at IS NOT NULL AND d.expires_at <= now()) AS expired
   FROM access_doors d JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   LEFT JOIN access_door_stats st ON st.owner_user_id = d.owner_user_id AND st.door_id = d.door_id`;
 const PACK_BEATS_SQL = `SELECT db.beat_id, db.position, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, b.has_artwork
@@ -80,6 +82,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   // ---------- lecturas (dentro de la transacción del llamador) ----------
   const summaryDto = (r) => ({
     packId: r.door_id, title: r.title, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', expiresAt: iso(r.expires_at), plays: Number(r.plays),
+    downloads: Number(r.downloads), saves: Number(r.saves),
     beatCount: r.beat_count, coverBeatIds: r.cover_beat_ids, version: r.version, kek: r.token_kek_version,
   });
   // Pack sin borrar del dueño (también caducado), con sus beats ACTIVE en orden; null si no lo hay.
@@ -115,7 +118,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   async function summary({ userId } = {}) {
     const { maxPacks, maxPackBeats } = await limitsOf(userId);
     const read = await libraryTx.read(userId, async ({ client, uid }) => {
-      const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, p.title, coalesce(st.plays, 0)::text AS plays,
+      const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, p.title, ${STATS_COLUMNS},
           (SELECT count(*)::int FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}) AS beat_count,
           ARRAY(SELECT db.beat_id FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}
             ORDER BY db.position NULLS LAST, db.beat_id LIMIT 3) AS cover_beat_ids

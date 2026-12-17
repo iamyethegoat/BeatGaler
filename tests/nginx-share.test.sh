@@ -84,7 +84,16 @@ start_nginx "$repo_root/deploy/web/beatgaler.com.conf"
 check_share_page https "$https_port"
 # A location with its own add_header inherits none from the server: the server's frame guard must be repeated.
 has "$(get "https://beatgaler.com:$https_port/p/$token")" 'x-frame-options: SAMEORIGIN' '/p/'
+# The app pages end in location = /index.html and the static files in /assets/: both have their own add_header, so they repeat
+# the server's security headers (nginx does not merge them).
+for path in /gallery /index.html /assets/app.js /share.html; do
+  response="$(get "https://beatgaler.com:$https_port$path")"
+  has "$response" 'x-content-type-options: nosniff' "$path"
+  has "$response" 'x-frame-options: SAMEORIGIN' "$path"
+  has "$response" 'referrer-policy: ' "$path"
+done
 grep -q 'app page' <<<"$(get "https://beatgaler.com:$https_port/gallery")" || fail '/gallery does not serve the app'
+has "$(get "https://beatgaler.com:$https_port/gallery")" 'referrer-policy: strict-origin-when-cross-origin' '/gallery'
 for file in app.js app.css data.json mod.wasm; do
   has "$(get -o /dev/null -H 'Accept-Encoding: gzip' "https://beatgaler.com:$https_port/assets/$file")" 'content-encoding: gzip' "/assets/$file"
 done

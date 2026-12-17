@@ -70,6 +70,8 @@ export interface ShareApi {
   report(sessionId: string, retryAfterMs: number): Promise<{ accepted: boolean }>;
   access(items: { beatId: string; slot: ShareSlot }[]): Promise<{ items: ShareAccessItem[] }>;
   played(beatId: string): Promise<{ counted: boolean }>;
+  /** Tras terminar una descarga: cuenta solo si la puerta deja descargar ese beat. */
+  downloaded(beatId: string): Promise<{ counted: boolean }>;
 }
 
 /** Cliente de un enlace: el token y el visitante van en cada cuerpo; sin credenciales del navegador. */
@@ -101,5 +103,6 @@ export function createShareApi({ token, visitor = shareVisitor(), fetchImpl = (.
     report: (sessionId, retryAfterMs) => post("/session/report", { token, sessionId, code: "FLOOD_WAIT", retryAfterMs }),
     access: items => post("/access", { token, items }),
     played: beatId => post("/played", { token, beatId }),
+    downloaded: beatId => post("/downloaded", { token, beatId }),
   };
 }

@@ -16,6 +16,9 @@
 //  - Puertas (Ola 2, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND): POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?},
 //    POST /doors, POST /doors/:doorId/members, POST /doors/:doorId/members/:memberUserId/revoke, POST /doors/:doorId/revoke. Las órdenes del
 //    dueño llevan Idempotency-Key y era/época; las que cambian una puerta existente, su versión en If-Match (sin ella → 428).
+//  - Quick Packs y enlaces (Ola 3, misma bandera): GET /shares, POST /packs, GET|PATCH /packs/:packId, POST /packs/:packId/beats,
+//    POST /packs/:packId/beats/remove, POST /packs/:packId/delete, POST /beats/:beatId/link, PATCH /links/:linkId. /context anuncia
+//    capabilities.sharing solo si además existe la API pública /share/v1 (share-routes.js, montada aparte y sin sesión).
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
 // Cualquier entrada con cerco legacy (410 LEGACY_CLIENT_UNSUPPORTED) no pasa por aquí: estas rutas son solo nativas.
 
@@ -94,7 +97,8 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   };
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
-  const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks) }, limits: API_LIMITS });
+  const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
+    sharing: Boolean(doors && doors.shares && doors.sharePublic) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
@@ -261,6 +265,26 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     doorId: req.params.doorId, memberUserId: req.params.memberUserId, expectedVersion: ifMatchVersion(req) }) })));
   router.post(`${CATALOG_PREFIX}/doors/:doorId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeDoor({ userId, ...writeHeaders(req),
     doorId: req.params.doorId, expectedVersion: ifMatchVersion(req) }) })));
+  // Quick Packs y enlaces de un beat (Ola 3, §3.2): las mismas reglas de órdenes; el token nunca viaja, solo su ruta (/p/…, /l/…).
+  const withShares = (fn) => withDoors((req, res, userId) => fn(req, res, userId, (cmd) => ({ userId, ...writeHeaders(req), ...cmd })));
+  router.get(`${CATALOG_PREFIX}/shares`, withShares(async (_req, _res, userId) => ({ body: await doors.shares.summary({ userId }) })));
+  router.post(`${CATALOG_PREFIX}/packs`, withShares(async (req, _res, _userId, order) => {
+    const b = body(req);
+    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, allowDownloads: b.allowDownloads, expires: b.expires })) };
+  }));
+  router.get(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, res, userId) => {
+    const pack = await doors.shares.getPack({ userId, packId: req.params.packId });
+    res.setHeader('ETag', `"${pack.version}"`);
+    return { body: pack };
+  }));
+  const packChange = (req) => ({ packId: req.params.packId, expectedVersion: ifMatchVersion(req) });
+  router.patch(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updatePack(order({ ...packChange(req), title: body(req).title, linkOn: body(req).linkOn })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/beats`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.addPackBeats(order({ ...packChange(req), beatIds: body(req).add })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/beats/remove`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.removePackBeats(order({ ...packChange(req), beatIds: body(req).remove })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/delete`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.deletePack(order(packChange(req))) })));
+  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId, allowDownload: body(req).allowDownload })) })));
+  router.patch(`${CATALOG_PREFIX}/links/:linkId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updateLink(order({
+    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn, allowDownload: body(req).allowDownload })) })));
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

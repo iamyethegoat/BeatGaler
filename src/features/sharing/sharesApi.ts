@@ -5,7 +5,7 @@ import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpO
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
 
 export type PackExpiry = "7d" | "30d" | "never";
-export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
+export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
 interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean }
 export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; allowDownloads: boolean; createdAt: string; beats: PackBeat[] }
 /** A beat's own link: listen only unless the owner allows the download (D3). */

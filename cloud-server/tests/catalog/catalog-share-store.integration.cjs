@@ -279,13 +279,13 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   await s.linkForBeat({ ...hdr, idempotencyKey: key(), beatId: beats[4] });
   const l5 = (await s.linkForBeat({ ...hdr, idempotencyKey: key(), beatId: beats[5] })).link;
   await s.updateLink({ ...hdr, idempotencyKey: key(), linkId: l5.linkId, expectedVersion: l5.version, linkOn: false });
-  await pool.query("INSERT INTO access_door_stats(owner_user_id, door_id, plays) VALUES ($1, $2, 12)", [A.userId, on.packId]);
+  await pool.query("INSERT INTO access_door_stats(owner_user_id, door_id, plays, downloads, saves) VALUES ($1, $2, 12, 3, 1)", [A.userId, on.packId]);
   await cmd.trashBeats({ ...hdr, idempotencyKey: key(), items: [{ beatId: beats[1], expectedVersion: '1' }] });
 
   const sum = await s.summary({ userId: A.userId });
   assert.deepEqual(sum.sharedBeatIds, [beats[0], beats[4]]);
-  assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays]), [[off.packId, 'OFF', 1, [beats[2]], 0], [on.packId, 'ON', 1, [beats[0]], 12]]);
-  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'expiresAt', 'packId', 'path', 'plays', 'state', 'title', 'version']);
+  assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 1, [beats[2]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
+  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
   assert.deepEqual(sum.links.map((l) => [l.beatId, l.state, l.allowDownload]), [[beats[4], 'ON', false], [beats[5], 'OFF', false]]);
   assert.deepEqual(Object.keys(sum.links[0]).sort(), ['allowDownload', 'beatId', 'linkId', 'path', 'state', 'version']);
   assert.deepEqual(sum.limits, { maxPacks: 3, maxPackBeats: 20, livePacks: 2 });

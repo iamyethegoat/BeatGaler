@@ -271,6 +271,17 @@
           "network": "loopback"
         },
         {
+          "id": "ola3-catalog-share-mount",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-share-mount.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
+        },
+        {
           "id": "t10-catalog-worker",
           "cmd": [
             "node",
