@@ -33,14 +33,13 @@ export async function mountEditHarness(options: EditHarnessOptions = {}, renderG
   const context = { authority_era: "era-fake", authority_epoch: "1", revision: server.revision() };
   for (let rev = 1; rev < Number(context.revision); rev++) api.fake.bumpRevision();
   const reqs: EditReq[] = [];
-  let before: ((r: EditReq) => void) | null = null;
+  let before: ((r: EditReq) => Response | void) | null = null;
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body ?? null;
     const req: EditReq = { method: init?.method ?? "GET", path: url.pathname.replace(/^.*?\/catalog\/v1/, "/catalog/v1"), headers: { ...((init?.headers as Record<string, string>) ?? {}) }, body };
     reqs.push(req);
-    before?.(req);
-    return server.fetchImpl(input, init);
+    return before?.(req) ?? server.fetchImpl(input, init);
   }) as typeof fetch;
   const accountId = "fake-user";
   const services = createCatalogServices({ api, accountId, context, fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "fake", csrf: () => "fake", direct: server.directPort, prefixCache: null, artworkCache: null });
@@ -68,8 +67,8 @@ export async function mountEditHarness(options: EditHarnessOptions = {}, renderG
     server, api, services, reqs, busy, host, scope: () => scope, dto, drive, flush,
     /** Vuelve a renderizar el hook con las mismas opciones (sin cambio de estado): mide la estabilidad referencial de los grupos. */
     rerender: () => act(async () => { root.render(<Probe options={{ services, accountId, context: { ...context } }} onScope={(s) => { scope = s; }} />); }),
-    /** Atrapa/ejecuta algo justo ANTES de que la petición llegue al Cloud falso (p. ej. una edición ajena). */
-    onRequest(fn: ((r: EditReq) => void) | null) { before = fn; },
+    /** Atrapa/ejecuta algo justo ANTES de que la petición llegue al Cloud falso (p. ej. una edición ajena); si devuelve una respuesta, es la que recibe la Web. */
+    onRequest(fn: ((r: EditReq) => Response | void) | null) { before = fn; },
     mark: () => reqs.length,
     since: (m: number) => reqs.slice(m),
     /** Peticiones de escritura del catálogo (sin lecturas ni sondeos GET). */
