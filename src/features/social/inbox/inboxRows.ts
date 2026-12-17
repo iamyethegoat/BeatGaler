@@ -1,0 +1,87 @@
+// Ola 5 · W2 — what each Inbox notice shows, by kind (pure). A kind the Web does not know gives null and is left out, so later
+// waves add kinds without breaking the Web. Words follow the approved Inbox (Studio, Gallery2 Visual).
+import type { Notification, UserCard } from "../socialApi";
+
+/** A part of the row's title: names go in bold. */
+export type TitlePart = string | { bold: string };
+export type InboxAction = "ACCEPT" | "DECLINE";
+export interface InboxRowModel {
+  seq: number;
+  /** The picture: the person who did it (round). */
+  actor: UserCard | null;
+  title: TitlePart[];
+  note?: string;
+  meta?: string;
+  unread: boolean;
+  actions: InboxAction[];
+  /** FRIEND_REQUEST: the request that Accept and Decline answer. */
+  requestId?: string;
+}
+
+const nameOf = (user: UserCard) => user.displayName || user.handle;
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** "now", "5m", "3h", "2d"; a week or more, the date. */
+export function age(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return "";
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** Who did a grouped thing: "mika", "mika and sol.wav", "mika and 4 others"; without names (people without an account), "3 people". */
+function who(actors: UserCard[], count: number): TitlePart[] {
+  const total = Math.max(count, actors.length);
+  if (!actors.length) return [plural(total, "person", "people")];
+  if (total === 1) return [{ bold: nameOf(actors[0]) }];
+  if (total === 2 && actors.length >= 2) return [{ bold: nameOf(actors[0]) }, " and ", { bold: nameOf(actors[1]) }];
+  return [{ bold: nameOf(actors[0]) }, ` and ${plural(total - 1, "other", "others")}`];
+}
+const actorsOf = (notice: Notification): UserCard[] => (Array.isArray(notice.subject.actors) ? notice.subject.actors as UserCard[] : []);
+
+export function inboxRow(notice: Notification, now: number): InboxRowModel | null {
+  const base = { seq: notice.seq, unread: notice.unread, meta: age(notice.updatedAt || notice.createdAt, now), actions: [] as InboxAction[] };
+  const actor = notice.actor;
+  switch (notice.kind) {
+    case "FRIEND_REQUEST": {
+      const requestId = text(notice.subject.requestId);
+      if (!actor || !requestId) return null;
+      const actions = notice.actions.filter((action): action is InboxAction => action === "ACCEPT" || action === "DECLINE");
+      return { ...base, actor, title: [{ bold: nameOf(actor) }, " sent you a friend request"], actions, requestId };
+    }
+    case "FRIEND_ACCEPTED":
+      if (!actor) return null;
+      return { ...base, actor, title: [{ bold: nameOf(actor) }, " accepted your friend request"] };
+    case "BEAT_RECEIVED": {
+      // Play and Save come with "Send to friend" (W4/W5): until then the notice says what arrived.
+      if (!actor) return null;
+      const beats = Array.isArray(notice.subject.beats) ? notice.subject.beats as Record<string, unknown>[] : [];
+      const count = Math.max(number(notice.subject.beatCount), beats.length, 1);
+      const first = beats[0];
+      const bpm = first && (text(first.bpm) || (number(first.bpm) ? String(number(first.bpm)) : ""));
+      const note = count === 1 && first ? [text(first.name), bpm ? `${bpm} BPM` : "", text(first.key)].filter(Boolean).join(" · ") : beats.map((beat) => text(beat.name)).filter(Boolean).join(", ");
+      return { ...base, actor, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
+    }
+    case "COPY_SAVED": {
+      const actors = actorsOf(notice);
+      return { ...base, actor: actors[0] ?? null, title: [...who(actors, notice.count), " saved a copy of ", { bold: text(notice.subject.name) || "your beat" }] };
+    }
+    case "PACK_ACTIVITY": {
+      const actors = actorsOf(notice);
+      const counts = [number(notice.subject.opens) ? plural(number(notice.subject.opens), "open", "opens") : "", number(notice.subject.downloads) ? plural(number(notice.subject.downloads), "download", "downloads") : ""];
+      // Its count adds up opens and downloads, not people: only the named actors are said (people without an account are "Someone").
+      return { ...base, actor: actors[0] ?? null, title: [...(actors.length ? who(actors, actors.length) : ["Someone"]), " opened your Quick Pack"], note: [text(notice.subject.packName), ...counts].filter(Boolean).join(" · ") || undefined };
+    }
+    default:
+      return null;
+  }
+}
+
+export const inboxRows = (notices: readonly Notification[], now: number): InboxRowModel[] =>
+  notices.map((notice) => inboxRow(notice, now)).filter((row): row is InboxRowModel => row !== null);

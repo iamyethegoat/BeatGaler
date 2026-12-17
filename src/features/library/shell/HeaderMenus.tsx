@@ -1,14 +1,19 @@
-// The two menus at the ends of the Gallery header: Places (left) and the account (right).
+// The two menus at the ends of the Gallery header: Places (left) and the account (right). People and the Inbox work where Galer
+// Cloud has friends on (its Inbox summary answers); elsewhere they stay "Coming soon".
 import { Button, MenuButton } from "../../../design-system/components";
 import type { MenuItem } from "../../../design-system/components";
-import { soonItem } from "../../comingSoon";
+import { soonItem, soonUnless } from "../../comingSoon";
+import { useInboxSummary } from "../../social/inboxSummary";
+import { socialView, useSocialView } from "../../social/socialView";
 
-/** Places: where the product can take you. Only the Gallery exists today. */
+/** Places: where the product can take you. */
 export function PlacesMenu() {
+  const social = useInboxSummary().status === "on";
+  const { place } = useSocialView();
   return (
-    <MenuButton label="Places" items={[
-      { id: "gallery", label: "Gallery", icon: "grid", current: true },
-      soonItem("people", { id: "people", label: "People", icon: "people" }),
+    <MenuButton label="Places" onPick={(id) => { if (id === "gallery" || id === "people") socialView.go(id); }} items={[
+      { id: "gallery", label: "Gallery", icon: "grid", current: place === "gallery" },
+      soonUnless(social, { id: "people", label: "People", icon: "people", current: place === "people" }),
       soonItem("profile", { id: "profile", label: "Profile", icon: "user" }),
     ]}>{(open, toggle) => <Button float icon="menu" label="Places" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}</MenuButton>
   );
@@ -16,9 +21,11 @@ export function PlacesMenu() {
 
 export type AccountAction = "upgrade" | "settings" | "logout";
 export function AccountMenu({ canUpgrade, onAction }: { /** There is a plan above the current one. */ canUpgrade: boolean; onAction: (action: AccountAction) => void }) {
+  const summary = useInboxSummary();
+  const social = summary.status === "on";
   const items: MenuItem[] = [
     soonItem("profile", { id: "profile", label: "My profile", icon: "user" }),
-    soonItem("inbox", { id: "inbox", label: "Inbox", icon: "inbox" }),
+    soonUnless(social, { id: "inbox", label: "Inbox", icon: "inbox", trail: summary.unread || undefined, trailTone: "new" }),
     { id: "s1", kind: "separator" },
     ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),
     { id: "settings", label: "Settings", icon: "gear" },
@@ -26,13 +33,17 @@ export function AccountMenu({ canUpgrade, onAction }: { /** There is a plan abov
     { id: "logout", label: "Log out", icon: "out" },
   ];
   const pick = (id: string) => {
-    // "profile" and "inbox" are not wired yet (COMING_SOON).
-    if (id === "profile" || id === "inbox") return;
+    if (id === "inbox") { socialView.openInbox(); return; }
+    // "profile" is not wired yet (COMING_SOON).
+    if (id === "profile") return;
     onAction(id as AccountAction);
   };
   return (
     <MenuButton label="Account" align="right" onPick={pick} items={items}>
-      {(open, toggle) => <Button float icon="user" label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
+      {(open, toggle) => <span className="bgs-account">
+        <Button float icon="user" label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />
+        {social && summary.unread > 0 && <i className="bgs-account-dot" aria-label="Unread notices" />}
+      </span>}
     </MenuButton>
   );
 }

@@ -5,6 +5,9 @@ import type { ReactNode } from "react";
 import TagNavigation from "./TagNavigation";
 import { GalleryTools } from "../../library/shell/GalleryTools";
 import { AccountMenu, PlacesMenu } from "../../library/shell/HeaderMenus";
+import { InboxLayer } from "../../social/inbox/InboxObject";
+import { PeoplePlace } from "../../social/people/PeoplePlace";
+import { useSocialView } from "../../social/socialView";
 import type { SortKey } from "../../library/librarySelectors";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
@@ -77,16 +80,23 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(includedTags as Set<string>, name => [name, "include"]),
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
-  return <GalleryHeader>
-    <PlacesMenu />
-    <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
-      onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
-    <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
-      onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
-    <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onAction={action => {
-      if (action === "upgrade") scope.openUpgrade?.();
-      else if (action === "settings") scope.setShowSettings(true);
-      else void scope.handleDisconnectTelegramAccount();
-    }} />
-  </GalleryHeader>;
+  const { place } = useSocialView();
+  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onAction={action => {
+    if (action === "upgrade") scope.openUpgrade?.();
+    else if (action === "settings") scope.setShowSettings(true);
+    else void scope.handleDisconnectTelegramAccount();
+  }} />;
+  return <>
+    <GalleryHeader>
+      <PlacesMenu />
+      <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
+        onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
+      <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
+        onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
+      {account}
+    </GalleryHeader>
+    {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
+    {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu />{account}</GalleryHeader>} />}
+    <InboxLayer />
+  </>;
 }

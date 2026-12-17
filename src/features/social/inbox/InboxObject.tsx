@@ -1,0 +1,118 @@
+// Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), of a fixed size, its list scrolling inside.
+// Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
+// Closing marks everything shown as read.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, GlassObject, List, Row } from "../../../design-system/components";
+import { FloatingNotice } from "../../../components/FloatingNotice";
+import { ObjectLayer } from "../../../components/ObjectLayer";
+import { errorNotice, successNotice } from "../../../lib/notice";
+import type { Notice } from "../../../lib/notice";
+import { CatalogApiError } from "../../library/catalog/catalogHttp";
+import { actionKeys, socialApi, socialErrorText } from "../socialApi";
+import type { Notification, SocialApi } from "../socialApi";
+import { inboxSummary } from "../inboxSummary";
+import { socialView, useSocialView } from "../socialView";
+import { userAvatar } from "../userAvatar";
+import { inboxRows } from "./inboxRows";
+import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
+
+/** Six rows: the object keeps this size with one notice or with fifty. */
+const LIST_HEIGHT = 352;
+const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline" };
+const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
+const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
+
+export function InboxObject({ api = socialApi(), onClose, onChanged, now = Date.now }: {
+  api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
+}) {
+  const [items, setItems] = useState<Notification[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const keys = useRef(actionKeys()).current;
+  // What closing marks as read: up to the newest notice shown, if any shown was unread.
+  const read = useRef({ through: 0, unread: false });
+  const changed = useRef(onChanged); changed.current = onChanged;
+
+  const load = useCallback(async (before: string | null) => {
+    try {
+      const page = await api.inbox(before);
+      for (const item of page.items) { read.current.through = Math.max(read.current.through, item.seq); read.current.unread ||= item.unread; }
+      setItems((list) => (before ? [...(list ?? []), ...page.items] : page.items));
+      setNext(page.next);
+      setFailed(false);
+    } catch (error) {
+      if (!before) setFailed(true);
+      setNotice(errorNotice(socialErrorText(error)));
+    }
+  }, [api]);
+  useEffect(() => { void load(null); }, [load]);
+  useEffect(() => () => {
+    const { through, unread } = read.current;
+    if (!unread) return;
+    read.current.unread = false;
+    void api.markRead(through).catch(() => undefined).finally(() => changed.current?.());
+  }, [api]);
+
+  const take = (seq: number) => {
+    const removed = items?.find((item) => item.seq === seq);
+    setItems((list) => list?.filter((item) => item.seq !== seq) ?? list);
+    return () => { if (removed) setItems((list) => (list ? [...list.filter((item) => item.seq !== seq), removed].sort(bySeq) : list)); };
+  };
+  const remove = async (seq: number) => {
+    const undo = take(seq);
+    try { await api.dismiss(seq); changed.current?.(); }
+    catch (error) { undo(); setNotice(errorNotice(socialErrorText(error))); }
+  };
+  const answer = async (row: InboxRowModel, action: InboxAction) => {
+    if (!row.requestId || busy !== null) return;
+    const id = `${action}:${row.requestId}`;
+    setBusy(row.seq);
+    // Answering retracts the request's notice in Galer Cloud: it leaves the list now and comes back only if the answer fails.
+    const undo = take(row.seq);
+    try {
+      if (action === "ACCEPT") await api.accept(row.requestId, keys.key(id));
+      else await api.decline(row.requestId, keys.key(id));
+      keys.done(id);
+      if (action === "ACCEPT" && row.actor) setNotice(successNotice(`You and ${row.actor.handle} are friends`));
+      changed.current?.();
+    } catch (error) {
+      if (error instanceof CatalogApiError && error.status === 404) { keys.done(id); changed.current?.(); }
+      else undo();
+      setNotice(errorNotice(socialErrorText(error)));
+    } finally { setBusy(null); }
+  };
+
+  const rows = useMemo(() => inboxRows(items ?? [], now()), [items, now]);
+  return (
+    <>
+      <GlassObject size="medium" title="Inbox" onClose={onClose}>
+        <List style={{ height: LIST_HEIGHT, overflowY: "auto" }}>
+          {rows.map((row) => (
+            <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+              end={row.actions.length ? <>{row.actions.map((action, index) => (
+                <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>
+              ))}</> : undefined}
+              onRemove={() => void remove(row.seq)} />
+          ))}
+          {items !== null && rows.length === 0 && <Row hover={false} title="Nothing new" note="You're all caught up" />}
+          {failed && <Row hover={false} title="Inbox unavailable" note="Could not reach Galer Cloud" end={<Button size={36} onClick={() => void load(null)}>Try again</Button>} />}
+          {next && <Row title="Show older" onClick={() => void load(next)} />}
+        </List>
+      </GlassObject>
+      <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
+    </>
+  );
+}
+
+/** The Inbox over whatever page is open, while the social view says it is open. */
+export function InboxLayer() {
+  const { inbox } = useSocialView();
+  if (!inbox) return null;
+  return (
+    <ObjectLayer kind="social" onClose={socialView.closeInbox}>
+      <InboxObject onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
+    </ObjectLayer>
+  );
+}

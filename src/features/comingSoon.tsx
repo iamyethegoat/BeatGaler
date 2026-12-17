@@ -6,9 +6,7 @@ import type { MenuItem } from "../design-system/components";
 import "./comingSoon.css";
 
 export const COMING_SOON = {
-  people: true,         // Places menu
-  profile: true,        // Places menu, account menu and Settings → Account: Edit profile
-  inbox: true,          // account menu
+  profile: true,        // Places menu, account menu, Settings → Account: Edit profile and the People card: View gallery
   folders: true,        // selection dock and card menus: Add to folder
   quickPacks: true,     // selection dock and card menus: Quick Pack
   bulkDownload: true,   // selection dock and the menu of several selected cards: Download
@@ -20,9 +18,12 @@ export const COMING_SOON = {
 export type SoonFeature = keyof typeof COMING_SOON;
 const SOON_NOTE = "Coming soon";
 
+type Item = Extract<MenuItem, { kind?: "item" }>;
+/** A menu entry of a built feature that Galer Cloud may still have off (People and the Inbox: friends): it shows like one coming soon
+ *  until `on`. */
+export const soonUnless = (on: boolean, item: Item): MenuItem => (on ? item : { ...item, disabled: true, trail: SOON_NOTE });
 /** A menu entry of a feature: while the feature is off it carries the note and cannot be chosen. */
-export const soonItem = (feature: SoonFeature, item: Extract<MenuItem, { kind?: "item" }>): MenuItem =>
-  COMING_SOON[feature] ? { ...item, disabled: true, trail: SOON_NOTE } : item;
+export const soonItem = (feature: SoonFeature, item: Item): MenuItem => soonUnless(!COMING_SOON[feature], item);
 
 /** A control of a feature that is still off: the note shows under the pointer. */
 export function Soon({ children }: { children: ReactNode }) {

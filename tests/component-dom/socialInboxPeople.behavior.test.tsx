@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+// Ola 5 · W2/W3 — the Inbox, the header's entry and People, on the /social/v1 manifest's double.
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const holder = vi.hoisted(() => ({ api: null as unknown }));
+vi.mock("../../src/features/social/socialApi", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/features/social/socialApi")>();
+  return { ...real, socialApi: () => holder.api };
+});
+
+import { inboxRow, inboxRows } from "../../src/features/social/inbox/inboxRows";
+import { InboxObject } from "../../src/features/social/inbox/InboxObject";
+import { AccountMenu, PlacesMenu } from "../../src/features/library/shell/HeaderMenus";
+import { PeoplePlace } from "../../src/features/social/people/PeoplePlace";
+import { inboxSummary } from "../../src/features/social/inboxSummary";
+import { socialView } from "../../src/features/social/socialView";
+import { card, createSocialFake, notice, person } from "../helpers/socialFakeApi";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const NOW = Date.parse("2026-12-18T10:00:00.000Z");
+
+let fake: ReturnType<typeof createSocialFake>;
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  fake = createSocialFake();
+  holder.api = fake.api;
+  host = document.createElement("div"); document.body.appendChild(host);
+  root = createRoot(host);
+  // ResizeObserver (the sphere) is not in jsdom.
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} };
+  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); socialView.closeInbox(); socialView.go("gallery"); });
+
+const flush = async () => { await act(async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+const render = async (node: React.ReactNode) => { await act(async () => { root.render(node); }); await flush(); };
+const buttons = (label: string) => Array.from(document.querySelectorAll("button")).filter((button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label);
+const click = async (element: Element | undefined) => { if (!element) throw new Error("nothing to click"); await act(async () => { (element as HTMLElement).click(); }); await flush(); };
+const rowTitles = () => Array.from(host.querySelectorAll(".bg-row-text > b")).map((title) => title.textContent);
+
+describe("inboxRows", () => {
+  it("one row per known kind; a kind the Web does not know is left out", () => {
+    const rows = inboxRows([
+      notice(9, "FRIEND_REQUEST", { subject: { requestId: "r1" }, actions: ["ACCEPT", "DECLINE"], updatedAt: "2026-12-16T10:00:00.000Z" }),
+      notice(8, "FRIEND_ACCEPTED", { actor: card("okto"), unread: false, updatedAt: "2026-12-18T07:00:00.000Z" }),
+      notice(7, "COWORK_INVITE"),
+      notice(6, "COPY_SAVED", { actor: null, count: 3, subject: { beatId: "b1", name: "Haze", actors: [card("sol.wav")] } }),
+      notice(5, "COPY_SAVED", { actor: null, count: 2, subject: { beatId: "b2", name: "Kairo", actors: [] } }),
+      notice(4, "PACK_ACTIVITY", { actor: null, count: 10, subject: { doorId: "d", packName: "Dark pack", opens: 6, downloads: 4, actors: [card("nine")] } }),
+      notice(3, "PACK_ACTIVITY", { actor: null, count: 2, subject: { doorId: "d", packName: "Dark pack", opens: 2, downloads: 0 } }),
+      notice(2, "BEAT_RECEIVED", { subject: { ownerId: "u-mika", doorId: "d2", beats: [{ beatId: "b", name: "Haze", bpm: 104, key: "Gm" }], beatCount: 1, rights: "LISTEN" }, actions: ["PLAY"] }),
+    ], NOW);
+    expect(rows.map((row) => row.seq)).toEqual([9, 8, 6, 5, 4, 3, 2]);
+    expect(rows[0]).toMatchObject({ title: [{ bold: "mika" }, " sent you a friend request"], actions: ["ACCEPT", "DECLINE"], requestId: "r1", meta: "2d", unread: true });
+    expect(rows[1]).toMatchObject({ title: [{ bold: "okto" }, " accepted your friend request"], actions: [], meta: "3h", unread: false });
+    expect(rows[2].title).toEqual([{ bold: "sol.wav" }, " and 2 others", " saved a copy of ", { bold: "Haze" }]);
+    expect(rows[3]).toMatchObject({ actor: null, title: ["2 people", " saved a copy of ", { bold: "Kairo" }] });
+    expect(rows[4]).toMatchObject({ title: [{ bold: "nine" }, " opened your Quick Pack"], note: "Dark pack · 6 opens · 4 downloads" });
+    expect(rows[5]).toMatchObject({ title: ["Someone", " opened your Quick Pack"], note: "Dark pack · 2 opens" });
+    // Play and Save come with W4/W5: until then the received beat is told, without actions.
+    expect(rows[6]).toMatchObject({ title: [{ bold: "mika" }, " sent you a beat"], note: "Haze · 104 BPM · Gm", actions: [] });
+  });
+
+  it("a friend request without its actor or its request is not shown", () => {
+    expect(inboxRow(notice(1, "FRIEND_REQUEST", { subject: {} }), NOW)).toBeNull();
+    expect(inboxRow(notice(2, "FRIEND_ACCEPTED", { actor: null }), NOW)).toBeNull();
+  });
+});
+
+describe("Inbox", () => {
+  const mount = async (onClose = vi.fn(), onChanged = vi.fn()) => { await render(<InboxObject api={fake.api} onClose={onClose} onChanged={onChanged} now={() => NOW} />); return { onClose, onChanged }; };
+
+  it("keeps its size with few notices; empty, it says so", async () => {
+    await mount();
+    const list = host.querySelector<HTMLElement>(".bg-list")!;
+    expect(list.style.height).toBe("352px");
+    expect(list.style.overflowY).toBe("auto");
+    expect(rowTitles()).toEqual(["Nothing new"]);
+  });
+
+  it("the X removes a notice at once and puts it back if Galer Cloud refuses", async () => {
+    fake.state.inbox = [notice(3, "FRIEND_ACCEPTED", { actor: card("okto") }), notice(2, "FRIEND_ACCEPTED", { actor: card("lune") })];
+    await mount();
+    fake.state.fail.set("DELETE /inbox/:seq", { status: 503, code: "UNAVAILABLE" });
+    await click(buttons("Remove")[0]);
+    expect(rowTitles()).toEqual(["okto accepted your friend request", "lune accepted your friend request"]);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("Something went wrong");
+    await click(buttons("Remove")[0]);
+    expect(rowTitles()).toEqual(["lune accepted your friend request"]);
+    expect(fake.callsTo("DELETE", "/inbox/3")).toHaveLength(2);
+  });
+
+  it("Accept answers the request with an idempotency key; the notice leaves; closing marks read up to the newest shown", async () => {
+    fake.state.inbox = [notice(5, "FRIEND_REQUEST", { subject: { requestId: "r-5" }, actions: ["ACCEPT", "DECLINE"] }), notice(4, "FRIEND_ACCEPTED", { actor: card("okto"), unread: false })];
+    const { onChanged } = await mount();
+    expect(host.querySelectorAll(".bg-row-dot")).toHaveLength(1);
+    await click(buttons("Accept")[0]);
+    const [accept] = fake.callsTo("POST", "/friends/requests/r-5/accept");
+    expect(accept.headers["idempotency-key"]).toBeTruthy();
+    expect(rowTitles()).toEqual(["okto accepted your friend request"]);
+    expect(onChanged).toHaveBeenCalled();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await flush();
+    expect(fake.callsTo("POST", "/inbox/read").map((call) => call.body)).toEqual([{ throughSeq: 5 }]);
+  });
+
+  it("Decline that fails brings the request back", async () => {
+    fake.state.inbox = [notice(5, "FRIEND_REQUEST", { subject: { requestId: "r-5" }, actions: ["ACCEPT", "DECLINE"] })];
+    await mount();
+    fake.state.fail.set("POST /friends/requests/:id/decline", { status: 503, code: "UNAVAILABLE" });
+    await click(buttons("Decline")[0]);
+    expect(rowTitles()).toEqual(["mika sent you a friend request"]);
+  });
+
+  it("nothing unread shown: closing does not mark anything", async () => {
+    fake.state.inbox = [notice(4, "FRIEND_ACCEPTED", { unread: false })];
+    await mount();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await flush();
+    expect(fake.callsTo("POST", "/inbox/read")).toHaveLength(0);
+  });
+});
+
+describe("header and People", () => {
+  const menuItems = () => Array.from(document.querySelectorAll('[role="menuitem"]')).map((item) => `${item.textContent}${(item as HTMLButtonElement).disabled ? " (off)" : ""}`);
+
+  it("friends off in Galer Cloud: People and Inbox stay Coming soon and there is no dot", async () => {
+    fake.state.off = true;
+    await render(<><PlacesMenu /><AccountMenu canUpgrade={false} onAction={() => {}} /></>);
+    await click(buttons("Account")[0]);
+    expect(menuItems()).toContain("InboxComing soon (off)");
+    expect(host.querySelector(".bgs-account-dot")).toBeNull();
+    await click(buttons("Places")[0]);
+    expect(menuItems()).toContain("PeopleComing soon (off)");
+  });
+
+  it("the dot comes with unread notices and goes when they are read; the Inbox entry opens the Inbox", async () => {
+    fake.state.summary = { unread: 2, pendingRequests: 1, version: 7 };
+    await render(<AccountMenu canUpgrade={false} onAction={() => {}} />);
+    expect(host.querySelector(".bgs-account-dot")).not.toBeNull();
+    await click(buttons("Account")[0]);
+    expect(menuItems()).toContain("Inbox2");
+    await click(buttons("Inbox2")[0]);
+    expect(socialView.get().inbox).toBe(true);
+    fake.state.summary = { unread: 0, pendingRequests: 1, version: 8 };
+    await act(async () => { inboxSummary().refresh(); });
+    await flush();
+    expect(host.querySelector(".bgs-account-dot")).toBeNull();
+  });
+
+  it("People: Everyone / Friends, search from two letters, Requests opens the Inbox", async () => {
+    fake.state.summary = { unread: 0, pendingRequests: 2, version: 9 };
+    fake.state.people = [person("mika", "FRIEND"), person("sol.wav"), person("nine")];
+    await render(<PeoplePlace header={null} />);
+    expect(Array.from(host.querySelectorAll(".lab-people-orb")).map((orb) => orb.getAttribute("data-person"))).toEqual(["mika", "sol.wav", "nine"]);
+    await click(buttons("Friends")[0]);
+    expect(fake.callsTo("GET", "/people").at(-1)?.query.get("filter")).toBe("friends");
+    expect(Array.from(host.querySelectorAll(".lab-people-orb")).map((orb) => orb.getAttribute("data-person"))).toEqual(["mika"]);
+    await click(buttons("Everyone")[0]);
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Search people"]')!;
+    const type = async (text: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text); field.dispatchEvent(new Event("input", { bubbles: true })); });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+      await flush();
+    };
+    await type("s");
+    expect(fake.callsTo("GET", "/people").every((call) => !call.query.has("q"))).toBe(true);
+    expect(Array.from(host.querySelectorAll(".lab-people-orb")).map((orb) => orb.getAttribute("data-person"))).toEqual(["sol.wav"]);
+    await type("so");
+    expect(fake.callsTo("GET", "/people").at(-1)?.query.get("q")).toBe("so");
+    const requests = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.startsWith("Requests"));
+    expect(requests?.textContent).toBe("Requests2");
+    await click(requests);
+    expect(socialView.get().inbox).toBe(true);
+  });
+
+  it("the card: Add friend → Requested (and back), the sphere stops while it is open; no Follow anywhere", async () => {
+    fake.state.people = [person("sol.wav")];
+    await render(<PeoplePlace header={null} />);
+    const sphere = () => host.querySelector(".lab-people-sphere")!;
+    expect(sphere().getAttribute("data-paused")).toBe("false");
+    await click(host.querySelector('[data-person="sol.wav"]')!);
+    expect(sphere().getAttribute("data-paused")).toBe("true");
+    expect(document.querySelector(".bgs-person h2")?.textContent).toBe("sol.wav");
+    expect(buttons("View gallery")[0].hasAttribute("disabled")).toBe(true);
+    expect(document.body.textContent).not.toMatch(/Follow/);
+    await click(buttons("Add friend")[0]);
+    expect(fake.callsTo("POST", "/friends/requests")[0].body).toEqual({ userId: "u-sol.wav" });
+    expect(buttons("Requested")).toHaveLength(1);
+    await click(buttons("Requested")[0]);
+    expect(fake.callsTo("POST", "/friends/requests/r-u-sol.wav/cancel")).toHaveLength(1);
+    expect(buttons("Add friend")).toHaveLength(1);
+    await click(buttons("Close").at(-1));
+    expect(sphere().getAttribute("data-paused")).toBe("false");
+  });
+
+  it("a request from them is accepted on the card", async () => {
+    fake.state.people = [person("lune", "INCOMING")];
+    fake.state.relationships.set("u-lune", { relationship: "INCOMING", requestId: "r-9" });
+    await render(<PeoplePlace header={null} />);
+    await click(host.querySelector('[data-person="lune"]')!);
+    await click(buttons("Accept request")[0]);
+    expect(fake.callsTo("POST", "/friends/requests/r-9/accept")).toHaveLength(1);
+    expect(buttons("Add friend")).toHaveLength(0);
+    expect(buttons("Accept request")).toHaveLength(0);
+  });
+});
