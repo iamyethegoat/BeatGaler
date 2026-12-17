@@ -112,7 +112,7 @@ function cliHarness({ confirmed = false } = {}) {
   const createOperator = ({ master }) => {
     const rec = (name) => async (args) => { calls.push({ name, args, master: Boolean(master) }); return { name, dryRun: args.dryRun }; };
     return { createDrawer: rec('createDrawer'), addBots: rec('addBots'), addBotsToFamily: rec('addBotsToFamily'), openDrawer: rec('openDrawer'), sealDrawer: rec('sealDrawer'),
-      monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog'), syncBots: rec('syncBots'), retireBot: rec('retireBot') };
+      monitorOnce: rec('monitorOnce'), readAdminLog: rec('readAdminLog'), syncBots: rec('syncBots'), retireBot: rec('retireBot'), setBotRole: rec('setBotRole') };
   };
   const pool = { query: async () => ({ rows: [] }) };
   const openMaster = async ({ pool: lockPool, masterId }) => { assert.equal(lockPool, pool, 'el cerrojo MASTER usa el pool de la CLI'); const s = { masterId, closed: false }; masters.push(s); return { port: { client: {} }, close: async () => { s.closed = true; } }; };
@@ -211,12 +211,15 @@ test('CLI M2: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm ex
   await h.cli.run(['retire-bot', '--bot', 'Bot21', '--reason', 'token expuesto']);
   await h.cli.run(['add-bots', '--family', 'A', '--role', 'TRANSPORT']);
   await h.cli.run(['add-bots', '--family', 'A', '--role', 'VISITOR', '--bots', 'Bot30']);
+  await h.cli.run(['set-role', '--bot', 'Bot21', '--role', 'VISITOR', '--reason', 'pasa a lector']);
   assert.deepEqual(h.calls.map((c) => [c.name, c.args, c.master]), [
     ['syncBots', { dryRun: true }, false],
     ['retireBot', { botId: 'Bot21', reason: 'token expuesto', dryRun: true }, false],
     ['addBotsToFamily', { familyId: 'A', botIds: null, role: 'TRANSPORT', dryRun: true }, false],
     ['addBotsToFamily', { familyId: 'A', botIds: ['Bot30'], role: 'VISITOR', dryRun: true }, false],
+    ['setBotRole', { botId: 'Bot21', role: 'VISITOR', reason: 'pasa a lector', dryRun: true }, false],
   ]);
+  await assert.rejects(h.cli.run(['set-role', '--bot', 'Bot21', '--role', 'VISITOR']), (e) => h.cli.describeError(e).exit_code === 2);
   await assert.rejects(h.cli.run(['add-bots', '--family', 'A', '--drawer', 'dr-A-1', '--role', 'TRANSPORT']), (e) => h.cli.describeError(e).exit_code === 2);
   await assert.rejects(h.cli.run(['retire-bot', '--bot', 'Bot21']), (e) => h.cli.describeError(e).exit_code === 2);
 

@@ -123,6 +123,8 @@ aws ssm send-command --region us-east-2 --instance-ids i-0053e156e4646e799 --doc
 
 Retirar un bot: `drawers retire-bot --bot BotNN --reason "…"`, después `--apply --confirm BotNN`. Deja de ser elegible, sale de los cajones en SQL (REMOVED) y queda en `audit_events`; no borra historia. Sus arriendos vivos pasan a otro bot en la siguiente renovación. En Telegram sigue como admin hasta que MASTER lo quite (el monitor lo enseña en `unknownAdmins`).
 
+Cambiar el papel de un bot de la familia: `drawers set-role --bot BotNN --role TRANSPORT|VISITOR --reason "…"`, después `--apply --confirm BotNN`; luego `add-bots` con el papel nuevo. Solo SQL y `audit_events`: sus miembros de cajón pasan a REMOVED (sin cuarentena); se niega si el bot está en cuarentena o tiene arriendos vivos. El admin viejo sigue en Telegram hasta que MASTER lo quite (el monitor lo enseña en `unknownAdmins`).
+
 ## Restauración de PostgreSQL
 
 Procedimiento, alcance y pasos pendientes de verificar: [POSTGRES-RESTORE.md](POSTGRES-RESTORE.md).
