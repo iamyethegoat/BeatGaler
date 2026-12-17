@@ -182,17 +182,27 @@ describe("visitor's page", () => {
 
   it("Report opens the main Web in another tab with the door and the beat in the fragment, and loads no moderation code", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const cover = `blob:${location.origin}/public-cover`;
     for (const [page, expected] of [[PACK, ["b1", "b2", "b3"]], [LINK, ["b2"]]] as const) {
       act(() => root?.unmount()); root = null; open.mockClear();
       const double = await show(page);
       double.session.report = { doorToken: "door token/1" };
+      double.media.artworkUrl.mockResolvedValue(cover);
       act(() => root?.unmount()); root = createRoot(host);
       act(() => root!.render(<SharePackPage session={double.session} />));
       await settle();
       const reports = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Report");
       expect(reports).toHaveLength(expected.length);
       act(() => reports[0].click());
-      expect(open).toHaveBeenCalledWith(`/report#door=door%20token%2F1&beat=${expected[0]}`, "_blank", "noopener");
+      expect(open).toHaveBeenCalledTimes(1);
+      const [target, tab, options] = open.mock.calls[0];
+      const url = new URL(target!, location.origin);
+      expect(url.origin + url.pathname + url.search).toBe(`${location.origin}/report`);
+      expect(Object.fromEntries(new URLSearchParams(url.hash.slice(1)))).toEqual({
+        door: "door token/1", beat: expected[0], title: page.beats[0].name, by: page.ownerName,
+        ...(page.beats[0].hasArtwork && { cover }),
+      });
+      expect([tab, options]).toEqual(["_blank", "noopener,noreferrer"]);
     }
   });
 });

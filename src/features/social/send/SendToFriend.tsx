@@ -48,7 +48,7 @@ export function SendToFriend({ beats, send, onClose, onSent }: {
         note={beats.length === 1 ? [first.bpm && `${first.bpm} BPM`, shortKey(first.key), !downloadable && "listen only"].filter(Boolean).join(" · ") : beats.map(b => b.name).join(", ")} /></List>
       <Field label="Search friends" icon="search" clearable placeholder="Search friends" value={query} onChange={setQuery} style={{ width: "100%", marginBottom: 12 }} />
       <List style={{ height: 268, overflow: "auto" }}>
-        {matches?.map(user => <Row key={user.userId} image={userAvatar(user)} round title={user.handle} note={user.displayName}
+        {matches?.map(user => <Row key={user.userId} image={userAvatar(user)} round title={user.displayName || user.handle} note={user.line?.trim() || undefined}
           current={picked.includes(user.userId)} end={picked.includes(user.userId) ? <Icon name="check" /> : undefined} onClick={() => pick(user.userId)} />)}
         {!matches?.length && !error && <Row hover={false} title={friends ? "No friends found" : "Loading friends…"} />}
       </List>

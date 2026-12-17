@@ -1,4 +1,4 @@
-// Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), of a fixed size, its list scrolling inside.
+// Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), with an internally scrolling list when it fills.
 // Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
 // Closing marks everything shown as read. The one Inbox of the product: moderation notices (Ola 4) come first as rows built by their
 // owner (`notices`); where friends are off (`social` false) it shows only those.
@@ -19,8 +19,8 @@ import { useInboxPlayer, type AcquireInbox } from "./useInboxPlayer";
 import { inboxRows } from "./inboxRows";
 import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
 
-/** Six rows: the object keeps this size with one notice or with fifty. */
-const LIST_HEIGHT = 352;
+/** Limit the list so older notices can scroll inside the object. */
+const LIST_MAX_HEIGHT = 352;
 const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline" };
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
@@ -95,7 +95,7 @@ export function InboxObject({ acquire, pauseGallery, notices, social = true, api
   return (
     <>
       <GlassObject size="medium" title="Inbox" onClose={onClose}>
-        <List style={{ height: LIST_HEIGHT, overflowY: "auto" }}>
+        <List style={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
           {notices}
           {rows.map((row) => (
             <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}

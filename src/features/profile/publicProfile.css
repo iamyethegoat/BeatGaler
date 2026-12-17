@@ -39,7 +39,6 @@
 .o45-m > main { max-width: 1180px; margin-inline: auto; }
 .o45-m .o45-m-grid { grid-template-columns: repeat(2, minmax(0, 150px)); column-gap: 12px; }
 .o45-m .bg-card { width: 100%; min-width: 0; }
-.o45-m .bg-card-name > span { margin-left: auto; overflow: visible; }
 .o45-m .public-beat-title { color: inherit; font: inherit; border: 0; padding: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .o45-m .bg-card-cover:disabled { cursor: default; }
 .o45-m .bg-card-cover:disabled > .bg-icon { opacity: 1; }

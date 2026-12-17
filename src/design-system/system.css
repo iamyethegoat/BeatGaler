@@ -168,6 +168,7 @@ a.bg-btn { text-decoration: none; }
 .bg-pile > img:nth-child(2) { transform: rotate(7deg) translate(5%, -3.5%); opacity: .75; }
 .bg-pile:hover > img:nth-child(1), .bg-card:hover .bg-pile > img:nth-child(1) { transform: rotate(-14deg) translate(-9%, -4%); }
 .bg-pile:hover > img:nth-child(2), .bg-card:hover .bg-pile > img:nth-child(2) { transform: rotate(11deg) translate(9%, -5%); }
+.bg-card .bg-pile > img:last-child, .bg-card:hover .bg-pile > img:last-child { transform: none; opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   .bg-root *, .bg-root *::before, .bg-root *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }

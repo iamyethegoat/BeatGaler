@@ -27,7 +27,9 @@ export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pi
   const { inbox } = useSocialView();
   const [filter, setFilter] = useState<PeopleFilter>("everyone");
   const [query, setQuery] = useState("");
+  const [loaded, setLoaded] = useState<{ filter: PeopleFilter; query: string } | null>(null);
   const [results, setResults] = useState<PersonItem[]>([]);
+  const [items, setItems] = useState<PersonItem[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [now] = useState(Date.now);
@@ -37,14 +39,16 @@ export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pi
   useEffect(() => {
     const stop = new AbortController();
     const timer = window.setTimeout(() => {
-      api.people(filter, asked, stop.signal).then((page) => { if (!stop.signal.aborted) setResults(page.items); }, (error) => { if (!stop.signal.aborted) setNotice(errorNotice(socialErrorText(error))); });
+      api.people(filter, asked, stop.signal).then((page) => { if (!stop.signal.aborted) {
+        setResults(page.items);
+        setItems(page.items);
+        setLoaded({ filter, query: asked });
+      } }, (error) => { if (!stop.signal.aborted) setNotice(errorNotice(socialErrorText(error))); });
     }, asked ? TYPING_MS : 0);
     return () => { window.clearTimeout(timer); stop.abort(); };
   }, [api, filter, asked]);
 
-  const [items, setItems] = useState<PersonItem[]>([]);
   useEffect(() => {
-    setItems(results);
     if (!photos) return;
     const stop = new AbortController();
     const urls: string[] = [];
@@ -67,6 +71,7 @@ export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pi
   }, [photos, results]);
 
   const shown = useMemo(() => items.filter((item) => item.user.handle.toLowerCase().includes(q)), [items, q]);
+  const empty = loaded?.filter === filter && loaded.query === asked && !shown.length;
   const people = useMemo(() => shown.map(toPerson), [shown]);
   const opened = items.find((item) => item.user.userId === open);
   return (
@@ -77,8 +82,8 @@ export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pi
         <div className="bgs-people-row"><Field label="Search people" icon="search" pill float clearable placeholder="Search people" value={query} onChange={setQuery} style={{ width: 280 }} />
           <Button float onClick={socialView.openInbox}>Requests{summary.pendingRequests > 0 && <b className="bgs-count">{summary.pendingRequests}</b>}</Button></div>
         <div className="bgs-pills" role="group" aria-label="People filter">{FILTERS.map(([value, label]) => <Button key={value} size={36} float={filter === value} variant={filter === value ? "normal" : "bare"} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>)}</div>
-        <div className="bgs-sphere"><ProfileSphere now={now} paused={opened !== undefined || inbox} people={people}
-          onOpen={(person) => setOpen(shown.find((item) => item.user.handle === person.username)?.user.userId ?? null)} /></div>
+        <div className="bgs-sphere">{empty ? <p className="lab-people-empty" role="status">No people found</p> : <ProfileSphere now={now} paused={opened !== undefined || inbox} people={people}
+          onOpen={(person) => setOpen(shown.find((item) => item.user.handle === person.username)?.user.userId ?? null)} />}</div>
       </div>
       {opened && (
         <ObjectLayer kind="social" onClose={() => setOpen(null)}>

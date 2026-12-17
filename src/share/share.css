@@ -53,6 +53,12 @@
   top: calc(16px + env(safe-area-inset-top)); height: auto; min-height: 44px; width: max-content; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 22px; line-height: 1.35; text-wrap: balance; }
 @keyframes sm-drop { from { opacity: 0; transform: translateX(-50%) translateY(-10px); } }
 .sm-toast > .bg-icon { width: 16px; height: 16px; flex: none; }
+@media (max-width: 600px) {
+  .sm[data-kind="link"] > .sm-busy { position: relative; top: auto; left: auto; transform: none; justify-self: center;
+    margin: 24px 0 16px; animation: none; }
+  .sm[data-kind="link"] .sm-acts { gap: 12px; }
+  .sm[data-kind="link"] .sm-acts > .bg-btn:first-child { min-width: 100px; }
+}
 .sm-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: sm-spin 800ms linear infinite; }
 @keyframes sm-spin { to { transform: rotate(360deg); } }
 

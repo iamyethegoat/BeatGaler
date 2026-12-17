@@ -1,6 +1,7 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Beat } from "../../../types";
-import { appConfirm } from "../../../lib/dialog";
+import { ObjectLayer } from "../../../components/ObjectLayer";
+import { MakePublicObject } from "./folderPicker";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import { profileAddress } from "../../profile/myProfileApi";
 import type { MyProfileScope } from "../../profile/useMyProfile";
@@ -18,6 +19,8 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
   refresh: () => void;
   onSaved: (id: string, privacy: Privacy) => void;
 }) {
+  const [confirming, setConfirming] = useState<Beat | null>(null);
+  const [busy, setBusy] = useState(false);
   const pending = useRef(new Set<string>());
   const save = useCallback(async (beat: Beat, privacy: Privacy) => {
     if (!enabled || beat.copy || pending.current.has(beat.id) || rejectOffline("Changing visibility")) return false;
@@ -48,14 +51,20 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
     }
   }, [enabled, mutations, profile.handle, profile.refresh, rejectOffline, notify, refresh, onSaved]);
 
-  const fromMenu = useCallback(async (beat: Beat, privacy: Privacy) => {
-    if (privacy === "PUBLIC") {
-      const where = profile.handle ? ` on ${profileAddress(profile.handle)}` : " on your public profile";
-      const first = profile.handle && !profile.current ? " This is your first public beat, so it also opens your public profile." : "";
-      if (!await appConfirm({ title: `Make ${beat.name} public?`, message: `It will show${where}.${first}`, confirmLabel: "Save", danger: true })) return;
-    }
-    await save(beat, privacy);
-  }, [profile.handle, profile.current, save]);
+  const fromMenu = useCallback((beat: Beat, privacy: Privacy) => {
+    if (privacy === "PUBLIC") setConfirming(beat);
+    else void save(beat, privacy);
+  }, [save]);
+  const close = () => { if (!busy) setConfirming(null); };
+  const layer = enabled && confirming && <ObjectLayer kind="share" onClose={close} dismissable={!busy}>
+    <MakePublicObject name={confirming.name} handle={profile.handle} intro="It will show" busy={busy}
+      firstBeat={Boolean(profile.handle && !profile.current?.publicBeats && !profile.current?.publicFolders)} onClose={close}
+      onSave={async () => {
+        setBusy(true);
+        try { if (await save(confirming, "PUBLIC")) setConfirming(null); }
+        finally { setBusy(false); }
+      }} />
+  </ObjectLayer>;
 
-  return { save: enabled ? save : undefined, fromMenu: enabled ? fromMenu : undefined };
+  return { save: enabled ? save : undefined, fromMenu: enabled ? fromMenu : undefined, layer };
 }

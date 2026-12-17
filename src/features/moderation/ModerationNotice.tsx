@@ -27,19 +27,20 @@ function appealStatus(hold: ModerationHold) {
   return hold.reportId ? "The appeal window has closed" : null;
 }
 
-export function ModerationNotice({ hold, onAppeal, inbox }: {
+export function ModerationNotice({ hold, onAppeal, inbox, unread }: {
   hold: ModerationHold;
   onAppeal: () => void;
   inbox?: ReportSubject;
+  unread?: boolean;
 }) {
   const note = [hiddenAfter(hold), !inbox && day(hold.since), !inbox && "Only you can see and play it"].filter(Boolean).join(" · ");
   const status = appealStatus(hold);
   const end = canAppeal(hold) ? <Button size={36} onClick={onAppeal}>Appeal</Button> : undefined;
-  if (inbox) return <Row image={inbox.image} title={<span style={{ fontWeight: 500 }}><b>{inbox.title}</b> is hidden from others</span>}
+  if (inbox) return <Row image={inbox.image} unread={unread} title={<span style={{ fontWeight: 500 }}><b>{inbox.title}</b> is hidden from others</span>}
     note={[note, status].filter(Boolean).join(" · ")} end={end} />;
   return <List style={{ marginBottom: 16 }}>
     <Row hover={false} title={<span className="o45-hint" data-tone="bad">Hidden from others</span>}
-      note={<>{note}{status && <><br />{status}</>}</>} end={end} />
+      note={<span className="moderation-detail-note">{note}{status && <><br />{status}</>}</span>} end={end} />
   </List>;
 }
 

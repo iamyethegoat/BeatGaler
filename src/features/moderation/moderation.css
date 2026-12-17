@@ -7,6 +7,7 @@
 .o45-hint { margin: -2px 8px 0; font-size: 12px; color: var(--bg-text-3); display: inline-flex; align-items: center; }
 .o45-hint[data-tone="bad"] { color: var(--bg-red); }
 .bg-row-text .o45-hint { margin: 0; font-size: inherit; font-weight: 600; }
+.bg-row-text > small:has(.moderation-detail-note) { white-space: normal; overflow-wrap: anywhere; }
 .o45-area { width: 100%; height: auto; align-items: flex-start; padding: 12px 14px; }
 .o45-area > textarea { flex: 1; min-width: 0; min-height: 84px; resize: none; padding: 0; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; }
 .o45-area > textarea::placeholder { color: var(--bg-text-3); }

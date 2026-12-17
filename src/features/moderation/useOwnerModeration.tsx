@@ -1,5 +1,5 @@
 // Ola 4 · W6 — the owner's side of moderation: the notice inside a hidden beat, the rows of the one Inbox (social/inbox) and the appeal.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Button, Row } from "../../design-system/components";
@@ -36,6 +36,7 @@ export function useOwnerModeration({ accountId, api, beat, getBeat }: {
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const seenKey = accountId ? `bg:moderation-seen:${accountId}` : null;
   const [seen, setSeen] = useState(() => readSeen(seenKey));
+  const shown = useRef(new Set<string>());
   const beatId = beat?.id;
 
   useEffect(() => {
@@ -59,13 +60,18 @@ export function useOwnerModeration({ accountId, api, beat, getBeat }: {
 
   const unread = api && holds ? holds.filter(({ holdId }) => !seen.has(holdId)).length : 0;
   useEffect(() => {
-    if (!inbox || failed || !holds || !unread) return;
-    const next = new Set(holds.map(({ holdId }) => holdId));
+    if (inbox) {
+      if (!failed) holds?.forEach(({ holdId }) => { if (!seen.has(holdId)) shown.current.add(holdId); });
+      return;
+    }
+    if (!shown.current.size) return;
+    const next = new Set([...seen, ...shown.current]);
+    shown.current.clear();
     setSeen(next);
     if (seenKey) {
       try { sessionStorage.setItem(seenKey, JSON.stringify([...next])); } catch { /* The tab still remembers. */ }
     }
-  }, [inbox, failed, holds, unread, seenKey]);
+  }, [inbox, failed, holds, seen, seenKey]);
 
   useEffect(() => {
     if (!inbox || !holds?.length) return;
@@ -89,9 +95,9 @@ export function useOwnerModeration({ accountId, api, beat, getBeat }: {
   }, [appealing?.fromInbox]);
   const notice = useCallback((hold: ModerationHold, subject: ReportSubject, inInbox = false) => {
     const updated = hold.reportId && sent[hold.reportId] && !hold.appeal ? { ...hold, appeal: sent[hold.reportId] } : hold;
-    return <ModerationNotice key={hold.holdId} hold={updated} inbox={inInbox ? subject : undefined}
+    return <ModerationNotice key={hold.holdId} hold={updated} inbox={inInbox ? subject : undefined} unread={inInbox && !seen.has(hold.holdId)}
       onAppeal={() => { if (inInbox) socialView.closeInbox(); setAppealing({ hold: updated, subject, fromInbox: inInbox }); }} />;
-  }, [sent]);
+  }, [sent, seen]);
   // The active holds as rows of the Inbox; undefined where Galer Cloud has no reports. Memoized: the Gallery header takes them in its scope.
   const inboxNotices = useMemo<ReactNode[] | undefined>(() => !api ? undefined
     : failed ? [<Row key="moderation-failed" hover={false} title="Notices unavailable" note="Could not reach Galer Cloud" end={<Button size={36} onClick={retry}>Try again</Button>} />]
@@ -99,6 +105,7 @@ export function useOwnerModeration({ accountId, api, beat, getBeat }: {
 
   return {
     inboxNotices,
+    hiddenBeatIds: useMemo(() => new Set((holds ?? []).filter(hold => hold.targetKind === "BEAT").map(hold => hold.targetId)), [holds]),
     unread: inbox ? 0 : unread,
     layerOpen: Boolean(appealing),
     beatNotice: api && beat ? holds?.filter((hold) => hold.targetKind === "BEAT" && hold.targetId === beat.id)

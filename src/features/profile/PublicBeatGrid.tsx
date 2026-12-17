@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
@@ -19,7 +20,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
   }, [beats, folders, loadCover]);
   return <div className="o45-m-grid">
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
-      covers={folder.coverBeatIds.map(id => coverOf?.(id) ?? null)} onOpen={() => onFolder(folder)} />)}
+      covers={[...folder.coverBeatIds].reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
       const cover = coverOf?.(beat.beatId);
       const { names, dots } = packTags(beat.tags, {});
