@@ -334,7 +334,7 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
     if (updates.tags && tagsMode === "replace") patch.tags = [...updates.tags];
     const tagsOp = updates.tags && (tagsMode === "add" || tagsMode === "remove") ? { op: tagsMode, tags: [...updates.tags] } : undefined;
     const sharing = options?.privacy ? { privacy: options.privacy } : undefined;
-    void interactionStore.startBulk("BULK_PATCH", Object.keys(patch).length ? patch : undefined, tagsOp, sharing).then((r) => {
+    void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing).then((r) => {
       const report = bulkNotice("Bulk edit", r);
       setNotice(sharing && r.report.notExecuted > 0 && report
         ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")

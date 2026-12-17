@@ -467,7 +467,7 @@ describe("beat visibility", () => {
     press(byText("Save"));
     await flush(12);
     expect(g.changes[0].body).toMatchObject({ kind: "BULK_PATCH", sharing: { privacy: "PUBLIC" } });
-    expect(g.changes[0].body.patch).toBeUndefined();
+    expect(g.changes[0].body.patch).toEqual({});
     expect(notice()).toContain("1/2 confirmed");
     expect(notice()).toContain("Visibility is set by the folder");
     await g.teardown();
