@@ -158,7 +158,7 @@ describe("a saved copy in the Gallery", () => {
   it("the card menu of a copy has no Quick Pack, Make public or YouTube", async () => {
     const card = (beat: Beat) => act(async () => root.render(
       <CatalogBeatCard beat={beat} playbackInteractive playing={false} selected={false} selectedCount={0} selectMode={false}
-        onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onUpload={noop} onToggleSelect={noop} />));
+        onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onUpload={noop} onToggleSelect={noop} onAddToFolder={noop} onVisibility={noop} />));
     const menu = async () => {
       await act(async () => { document.body.querySelector<HTMLButtonElement>(".bg-card-more")!.click(); });
       return [...document.body.querySelectorAll('.bg-card-menu [role="menuitem"]')].map((node) => node.textContent!.replace("Coming soon", ""));

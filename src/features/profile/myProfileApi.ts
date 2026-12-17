@@ -12,11 +12,11 @@ export interface MyProfile {
   publicBeats: number; publicFolders: number; /** Hidden from others after a report. */ held: boolean;
 }
 /** `profile` null: nothing was made public or edited yet. `suggestion`: the @ the account would get now. */
-export interface MyProfileRead { profile: MyProfile | null; suggestion: string }
+export interface MyProfileRead { profile: MyProfile | null; suggestion: string; etag?: string }
 
 export function createMyProfileApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "PUT", path: string, { body, headers = {}, signal }: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<T> {
+  async function request<T>(method: "GET" | "PUT", path: string, { body, headers = {}, signal }: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<{ body: T; etag: string | null }> {
     const all: Record<string, string> = { ...headers };
     if (method !== "GET") {
       const csrf = http.csrf();
@@ -28,16 +28,19 @@ export function createMyProfileApi(options: CatalogHttpOptions & { headers: () =
     const response = await http.send(method, `/catalog/v1/me/profile${path}`, { headers: all, body, signal });
     const payload = await readCatalogJson(response);
     if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
+    return { body: payload as T, etag: response.headers.get("ETag") };
   }
   return Object.freeze({
-    getMine: (signal?: AbortSignal) => request<MyProfileRead>("GET", "", { signal }),
+    getMine: async (signal?: AbortSignal) => {
+      const { body, etag } = await request<MyProfileRead>("GET", "", { signal });
+      return etag ? { ...body, etag } : body;
+    },
     /** `expectedVersion` null: the profile does not exist yet and this creates it. A retry repeats the same key. */
-    putMine: (patch: { handle?: string; line?: string; colors?: string[] }, { idempotencyKey, expectedVersion }: { idempotencyKey: string; expectedVersion: string | null }) =>
+    putMine: (patch: { handle?: string; line?: string; colors?: string[] }, { idempotencyKey, expectedVersion, etag }: { idempotencyKey: string; expectedVersion: string | null; etag?: string }) =>
       request<{ profile: MyProfile; created: boolean; replay: boolean }>("PUT", "", { body: patch,
-        headers: { "Idempotency-Key": idempotencyKey, ...(expectedVersion === null ? { "If-None-Match": "*" } : { "If-Match": `W/"p-${expectedVersion}"` }) } }),
+        headers: { "Idempotency-Key": idempotencyKey, ...(expectedVersion === null ? { "If-None-Match": "*" } : { "If-Match": etag ?? `W/"p-${expectedVersion}"` }) } }).then(({ body, etag }) => etag ? { ...body, etag } : body),
     /** A hint for the form while the @ is being written; saving checks again. */
-    checkHandle: (handle: string, signal?: AbortSignal) => request<{ handle: string; available: boolean }>("GET", `/handle-check?handle=${encodeURIComponent(handle)}`, { signal }),
+    checkHandle: (handle: string, signal?: AbortSignal) => request<{ handle: string; available: boolean }>("GET", `/handle-check?handle=${encodeURIComponent(handle)}`, { signal }).then(({ body }) => body),
   });
 }
 export type MyProfileApi = ReturnType<typeof createMyProfileApi>;
@@ -54,11 +57,11 @@ export type ProfileRefusal =
   | { kind: "other" };
 export function profileRefusalOf(error: unknown): ProfileRefusal {
   if (!(error instanceof CatalogApiError)) return { kind: "other" };
-  const { code, detail } = error;
+  const { code, detail, status } = error;
   if (code === "HANDLE_CHANGE_COOLDOWN") return { kind: "cooldown", retryAt: typeof detail.retryAt === "string" ? detail.retryAt : null };
   if (code === "HANDLE_UNAVAILABLE") return { kind: "taken" };
   if (code === "PROFILE_HELD") return { kind: "held" };
-  if (code === "VERSION_CONFLICT") return { kind: "changed" };
+  if (status === 412 || status === 428 || code === "VERSION_CONFLICT") return { kind: "changed" };
   if (code === "INPUT_INVALID") return detail.reason === "HANDLE_DIGITS" ? { kind: "digits" } : detail.reason === "HANDLE_FORMAT" ? { kind: "format" } : detail.reason === "LINE" ? { kind: "line" } : { kind: "other" };
   return { kind: "other" };
 }

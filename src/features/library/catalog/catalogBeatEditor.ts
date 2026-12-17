@@ -454,7 +454,7 @@ export function dispatchWebDrawerSave(
   handlers: {
     review(updated: Beat, onProgress: Extract<WebDrawerRequest, { kind: "review" }>["onProgress"]): Promise<void> | void;
     edit(request: Extract<WebDrawerRequest, { kind: "edit" }>): Promise<void> | void;
-    bulk(updates: Partial<Beat>, options?: { tagsMode: "add" | "replace" | "remove" }): Promise<void> | void;
+    bulk(updates: Partial<Beat>, options?: Extract<WebDrawerRequest, { kind: "bulk" }>["options"]): Promise<void> | void;
   },
 ): Promise<void> | void {
   switch (request.kind) {

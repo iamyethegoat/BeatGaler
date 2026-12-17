@@ -227,7 +227,7 @@ describe("header and People", () => {
     await click(host.querySelector('[data-person="sol.wav"]')!);
     expect(sphere().getAttribute("data-paused")).toBe("true");
     expect(document.querySelector(".bgs-person h2")?.textContent).toBe("sol.wav");
-    expect(buttons("View gallery")[0].hasAttribute("disabled")).toBe(true);
+    expect(buttons("View gallery")).toHaveLength(0);
     expect(document.body.textContent).not.toMatch(/Follow/);
     await click(buttons("Add friend")[0]);
     expect(fake.callsTo("POST", "/friends/requests")[0].body).toEqual({ userId: "u-sol.wav" });

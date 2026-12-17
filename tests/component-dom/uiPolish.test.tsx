@@ -40,21 +40,27 @@ describe("Cabecera: menú de cuenta", () => {
   const entries = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Account"] [role="menuitem"]'));
   const items = () => entries().map((item) => item.textContent);
   const pick = (label: string) => { openMenu(); act(() => { entries().find((item) => item.textContent === label)!.click(); }); };
-  it("ofrece Upgrade solo cuando hay un plan superior; sin Add beat, Reload Library ni Help & feedback; Profile e Inbox aparecen como «Coming soon» y no hacen nada", () => {
+  it("ofrece Upgrade solo cuando hay un plan superior; sin Add beat, Reload Library ni Help & feedback; oculta My profile sin capacidad y conserva la entrada del Inbox apagada", () => {
     const onAction = vi.fn();
     act(() => { root.render(<AccountMenu canUpgrade onAction={onAction} />); });
     expect(host.querySelector('[role="menu"]')).toBeNull(); openMenu();
-    expect(items()).toEqual(["My profileComing soon", "InboxComing soon", "Upgrade", "Settings", "Log out"]);
+    expect(items()).toEqual(["InboxComing soon", "Upgrade", "Settings", "Log out"]);
     openMenu(); expect(host.querySelector('[role="menu"]')).toBeNull();
     for (const label of ["Upgrade", "Settings"]) { pick(label); expect(host.querySelector('[role="menu"]')).toBeNull(); }
     // Una entrada «Coming soon» está apagada: no se puede elegir y no cierra el menú.
-    for (const label of ["My profileComing soon", "InboxComing soon"]) {
-      pick(label); const entry = entries().find((item) => item.textContent === label)!;
-      expect(entry.disabled).toBe(true); expect(entry.getAttribute("aria-disabled")).toBe("true"); expect(host.querySelector('[role="menu"]')).not.toBeNull(); openMenu();
-    }
+    pick("InboxComing soon");
+    const inbox = entries().find((item) => item.textContent === "InboxComing soon")!;
+    expect(inbox.disabled).toBe(true);
+    expect(inbox.getAttribute("aria-disabled")).toBe("true");
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+    openMenu();
     expect(onAction.mock.calls).toEqual([["upgrade"], ["settings"]]);
-    act(() => { root.render(<AccountMenu canUpgrade={false} onAction={onAction} />); }); openMenu();
-    expect(items()).toEqual(["My profileComing soon", "InboxComing soon", "Settings", "Log out"]);
+    const onProfile = vi.fn();
+    act(() => { root.render(<AccountMenu canUpgrade={false} onProfile={onProfile} onAction={onAction} />); }); openMenu();
+    expect(items()).toEqual(["My profile", "InboxComing soon", "Settings", "Log out"]);
+    openMenu();
+    pick("My profile");
+    expect(onProfile).toHaveBeenCalledOnce();
   });
 });
 

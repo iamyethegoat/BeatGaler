@@ -7,7 +7,7 @@ import type { SoonFeature } from "../../comingSoon";
 export function SelectionDock({ count, status, onSelectAll, onAddToFolder, onQuickPack, onSend, onEdit, onUpload, onTrash }: {
   onSend?: () => void;
   count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
-  /** Present where the server has folders; absent, the action is "Coming soon". */ onAddToFolder?: () => void;
+  /** Present where the server has folders. */ onAddToFolder?: () => void;
   /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void; onEdit: () => void;
   /** Absent where this build has no Publisher. */ onUpload?: () => void; onTrash: () => void;
 }) {
@@ -21,7 +21,7 @@ export function SelectionDock({ count, status, onSelectAll, onAddToFolder, onQui
     <div className="bgs-dock" role="toolbar" aria-label="Selection">
       <b data-selection-count={count} data-selection-status={status}>{count} selected</b>
       <Button className="bgs-dock-all" variant="ghost" onClick={onSelectAll}>Select All</Button>
-      {action("folder", "Add to folder", onAddToFolder, onAddToFolder ? undefined : "folders")}
+      {onAddToFolder && action("folder", "Add to folder", onAddToFolder)}
       {action("pack", "Quick Pack", onQuickPack, onQuickPack ? undefined : "quickPacks")}
       {onSend && action("people", "Send to friend", onSend)}
       {action("edit", "Edit metadata", onEdit)}

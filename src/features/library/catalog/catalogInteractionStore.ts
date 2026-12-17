@@ -13,7 +13,7 @@ import { errorNotice, infoNotice, successNotice, type Notice } from "../../../li
 import { sleep as wait, trimOldest } from "../../../lib/async";
 import { querySetQueryOf } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogApi, type CatalogFacetsPage, type CatalogQueryFilters, type CatalogSort, type CatalogState } from "./catalogApi";
-import { type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
+import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
 
 export interface InteractionQuery { filters: CatalogQueryFilters; sort: CatalogSort; revision: string }
 export type SelectionStatus = "none" | "preparing" | "active" | "pending" | "conflict" | "frozen";
@@ -220,11 +220,11 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
       await sleep(pollIntervalMs); assertAccount(gen);
     }
   }
-  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp): Promise<BulkState> {
+  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing): Promise<BulkState> {
     const gen = generation;
     const { selectionId, selectionVersion } = requireCommandsEnabled();
-    if (kind === "BULK_PATCH" && !tagsOp && (!patch || Object.keys(patch).length === 0)) throw new CatalogApiError(400, "INPUT_INVALID", "There are no changes to apply.", { reason: "EMPTY_PATCH" });
-    const op = await commands.createBulkOperation({ kind, selectionId, selectionVersion, patch, tagsOp, idempotencyKey: newKey() }); assertAccount(gen);
+    if (kind === "BULK_PATCH" && !sharing && !tagsOp && (!patch || Object.keys(patch).length === 0)) throw new CatalogApiError(400, "INPUT_INVALID", "There are no changes to apply.", { reason: "EMPTY_PATCH" });
+    const op = await commands.createBulkOperation({ kind, selectionId, selectionVersion, patch, tagsOp, sharing, idempotencyKey: newKey() }); assertAccount(gen);
     setSelection({ status: "frozen" });
     set({ bulk: bulkOf(op) });
     const final = await pollBulk(op.operationId, gen);
@@ -321,7 +321,7 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
   }
   function clearSelection() { void interactionStore.clearSelection(); }
   function finishSelection() { setSelectMode(false); void interactionStore.clearSelection(); }
-  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove" }) {
+  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }) {
     // r4 T16/V09: "añadir"/"quitar" tags en lote es BULK_PATCH con tagsOp (add/remove), nunca un reemplazo del set; "reemplazar"
     // sigue siendo un patch.tags normal (ya validado por el servidor, un solo lote con reporte).
     const tagsMode = updates.tags && options?.tagsMode ? options.tagsMode : null;
@@ -333,8 +333,12 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
     if (updates.color2 !== undefined) patch.color2 = updates.color2;
     if (updates.tags && tagsMode === "replace") patch.tags = [...updates.tags];
     const tagsOp = updates.tags && (tagsMode === "add" || tagsMode === "remove") ? { op: tagsMode, tags: [...updates.tags] } : undefined;
-    void interactionStore.startBulk("BULK_PATCH", patch, tagsOp).then((r) => {
-      setNotice(bulkNotice("Bulk edit", r));
+    const sharing = options?.privacy ? { privacy: options.privacy } : undefined;
+    void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing).then((r) => {
+      const report = bulkNotice("Bulk edit", r);
+      setNotice(sharing && r.report.notExecuted > 0 && report
+        ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
+        : report);
       setSelectMode(false);
       refreshAfterMutation();
     }).catch((e) => setNotice(errorNotice(String(e?.message ?? e))));

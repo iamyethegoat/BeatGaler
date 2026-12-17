@@ -44,6 +44,8 @@ export interface GalleryChromeScope {
   openUpgrade?: () => void;
   /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
+  moderationUnread?: number;
+  onProfile?: () => void;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
 }
@@ -88,14 +90,14 @@ function GalleryChrome({scope, photos}: {scope: GalleryChromeScope; photos?: imp
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   const { place } = useSocialView();
-  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} onAction={action => {
+  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} onAction={action => {
     if (action === "upgrade") scope.openUpgrade?.();
     else if (action === "settings") scope.setShowSettings(true);
     else void scope.handleDisconnectTelegramAccount();
   }} />;
   return <>
     <GalleryHeader>
-      {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu />}
+      {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu onProfile={scope.onProfile} />}
       <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
         onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
       <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
@@ -103,7 +105,7 @@ function GalleryChrome({scope, photos}: {scope: GalleryChromeScope; photos?: imp
       {account}
     </GalleryHeader>
     {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
-    {place === "people" && <PeoplePlace photos={photos} header={<GalleryHeader><PlacesMenu />{account}</GalleryHeader>} />}
+    {place === "people" && <PeoplePlace photos={photos} header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
     <InboxLayer acquire={scope.acquireInbox} pauseGallery={scope.pauseGallery} notices={scope.inboxNotices} />
   </>;
 }

@@ -41,9 +41,9 @@ const { api } = ola4.withFolders(createCatalogFakeApi({ n: N, generate: (i) => (
 const listBeats = api.listBeats.bind(api);
 const withArt = { ...api, listBeats: async (...args: Parameters<typeof listBeats>) => {
   const page = await listBeats(...args);
-  return { ...page, items: page.items.map((beat) => ({ ...beat, artwork: ref(beat.id), hasArtwork: true })) };
+  return { ...page, items: page.items.map((beat) => ({ ...beat, visibility: beat.id === "g0" ? "PUBLIC" : undefined, artwork: ref(beat.id), hasArtwork: true })) };
 } };
-const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true } };
+const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true } };
 const made = createCatalogServices({ api: withArt as never, accountId: "u1", fetchImpl, baseUrl: () => `${window.location.origin}/api`, token: () => "tok", csrf: () => "c", context });
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 

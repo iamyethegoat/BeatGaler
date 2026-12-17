@@ -5,7 +5,6 @@ import { Button, GlassObject } from "../../../design-system/components";
 import { successNotice, errorNotice } from "../../../lib/notice";
 import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
-import { Soon } from "../../comingSoon";
 import { actionKeys, socialErrorText } from "../socialApi";
 import type { PersonItem, Relationship, SocialApi } from "../socialApi";
 import { userAvatar } from "../userAvatar";
@@ -62,8 +61,6 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
         {user.line && <p>{user.line}</p>}
         {status && <p>{status.text}</p>}
         <div className="bgs-counts"><div><b>{counts.friends}</b><span>Friends</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>Beats</span></div>}</div>
-        {/* profile (COMING_SOON): View gallery opens the person's public gallery, which comes with the Ola 4. */}
-        <Soon><Button variant="primary" size={48} disabled>View gallery</Button></Soon>
         {relationship === "NONE" && <Button size={48} disabled={busy} onClick={() => void add()}>Add friend</Button>}
         {relationship === "OUTGOING" && <Button size={48} icon="check" disabled={busy} onClick={() => void cancel()}>Requested</Button>}
         {relationship === "INCOMING" && <Button size={48} disabled={busy} onClick={() => void accept()}>Accept request</Button>}
