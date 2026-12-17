@@ -118,6 +118,12 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
     toAccessDto: media.toAccessDto,
   };
   const factsStore = {
+    // loadFactsMany: el mismo doble beat a beat (door-store garantiza la igualdad; se prueba allí y contra PostgreSQL).
+    async loadFactsMany(client, { beatIds, ...args }) {
+      const out = new Map();
+      for (const beatId of beatIds) if (!out.has(beatId)) out.set(beatId, await this.loadFacts(client, { ...args, beatId }));
+      return out;
+    },
     async loadFacts(_c, { ownerId, beatId, doorTokenHash }) {
       const b = beats[beatId];
       if (!b) return { beat: null, doors: [], kinds: DOOR_KINDS };

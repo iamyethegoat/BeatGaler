@@ -5,7 +5,8 @@ SET LOCAL lock_timeout = '5s';
 -- A beat is in at most one folder (D1), so its folder is a column of its sharing row: no membership table. The folder decides the
 -- visibility of all its beats (Q7): a composite foreign key ties (owner, folder, privacy) to (owner, folder, visibility), so a beat in a
 -- folder can never differ from it, and ON UPDATE CASCADE makes PUBLIC/PRIVATE on the folder reach every beat in the same statement.
--- Deleting a folder only takes its beats out of it (SET NULL on folder_id): their privacy, files and metadata stay as they are.
+-- Deleting a folder takes its beats out of it (SET NULL on folder_id); leaving a folder makes a beat PRIVATE (security first: nothing stays
+-- public that the owner did not publish on its own). Files and metadata stay as they are.
 -- No sharing row still means PRIVATE and not downloadable. Rows of purged beats are ignored by readers (they join ACTIVE beats).
 
 ALTER TABLE catalog_beat_sharing ADD COLUMN published_at timestamptz, ADD COLUMN folder_id text;
@@ -33,6 +34,7 @@ CREATE INDEX catalog_beat_sharing_folder_idx ON catalog_beat_sharing(owner_user_
 
 -- Every write of a sharing row, also the folder's cascade:
 --  - a beat in a folder takes the folder's visibility; otherwise SQLSTATE BGN04 (409), not a foreign-key error;
+--  - a beat that leaves a folder (taken out, or the folder deleted) becomes PRIVATE; moving it to another folder takes that folder's;
 --  - published_at: now() when the beat becomes PUBLIC (again PUBLIC after PRIVATE moves it to the top), kept while it stays PUBLIC,
 --    NULL when PRIVATE;
 --  - a privacy change that the writer did not version (the cascade) still bumps version and updated_at.
@@ -41,6 +43,9 @@ BEGIN
   IF NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_folders f
       WHERE f.user_id = NEW.owner_user_id AND f.folder_id = NEW.folder_id AND f.visibility = NEW.privacy) THEN
     RAISE EXCEPTION 'CATALOG_NATIVE_RULE: a beat in a folder takes the folder visibility' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || NEW.owner_user_id;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.folder_id IS NOT NULL AND NEW.folder_id IS NULL THEN
+    NEW.privacy := 'PRIVATE';
   END IF;
   NEW.published_at := CASE WHEN NEW.privacy = 'PRIVATE' THEN NULL
     WHEN TG_OP = 'UPDATE' AND OLD.privacy = 'PUBLIC' THEN OLD.published_at ELSE now() END;

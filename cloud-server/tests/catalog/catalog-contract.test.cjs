@@ -54,8 +54,9 @@ test('catalog/ no importa transporte ni red', () => {
     // M4.3: ./library-tx es módulo interno (política de transacción + SQL); sin transporte ni red.
     // Ola 2: ./file-keys es módulo interno (SQL + envolver claves con ../secret-envelope, que solo usa crypto); sin transporte ni red.
     const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys',
-      // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL) y los perfiles: SQL y reglas, sin red.
-      './requests', './handle-rules', './public-visibility', './profiles'];
+      // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL), los perfiles y su puerta PROFILE
+      // (door-store.insertDoorInTx, solo SQL): SQL y reglas, sin red.
+      './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
     if (f === 'config.js') allowed.push('../runtime-env');
     if (f === 'file-keys.js') allowed.push('../secret-envelope');
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');

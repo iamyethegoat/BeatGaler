@@ -86,7 +86,7 @@ async function owner(pool, { beats = 3, privateBeats = ['b001'], handle = null }
 }
 async function linkDoor(pool, o, beatIds) {
   const token = crypto.randomBytes(32).toString('base64url'); const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3)", [o.userId, doorId, sha(token)]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1)", [o.userId, doorId, sha(token)]);
   for (const b of beatIds) await pool.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [o.userId, doorId, b]);
   return token;
 }
