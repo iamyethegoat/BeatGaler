@@ -283,7 +283,8 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   const sum = await s.summary({ userId: A.userId });
   assert.deepEqual(sum.sharedBeatIds, [beats[0], beats[4]]);
   assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 1, [beats[2]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
-  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
+  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'createdAt', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
+  assert.ok(!Number.isNaN(Date.parse(sum.packs[0].createdAt)), 'the summary carries the creation date the pack days are counted from');
   assert.deepEqual(sum.links.map((l) => [l.beatId, l.state, 'allowDownload' in l]), [[beats[4], 'ON', false], [beats[5], 'OFF', false]]);
   assert.deepEqual(Object.keys(sum.links[0]).sort(), ['beatId', 'linkId', 'path', 'state', 'version']);
   assert.deepEqual(sum.limits, { maxPacks: 3, maxPackBeats: 20, livePacks: 2 });
