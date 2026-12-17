@@ -334,7 +334,7 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
   const pair = [A.userId, B.userId].sort();
   const connect = () => pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES ($1,$2)', pair);
   await connect();
-  await assert.rejects(make({ ...inbox, notify: async (...params) => { await inbox.notify(...params); throw Error('broken'); } })(args), /broken/);
+  await assert.rejects(make({ ...inbox, notify: async (...params) => { await inbox.notify(...params); throw Error('broken'); } })(args), e => e.code === 'CATALOG_UNAVAILABLE'); // library-tx oculta el error interno; lo que importa es deshacer
   assert.deepEqual(await counts(), { doors: 0, notices: 0 });
   assert.equal((await send(args)).replay, false);
   assert.equal((await send(args)).replay, true);
