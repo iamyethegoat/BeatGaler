@@ -48,6 +48,18 @@ Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). Salvo `ca
 - **Puerta** — Vía por la que alguien que no es el dueño puede escuchar o descargar un beat (PROFILE, LINK, PACK, INBOX, COWORK o PURCHASE). Cada tipo fija su alcance, si es solo restringido y si pide el token del enlace (LINK y PACK). Una sola regla pura decide (`decideAccess` en `cloud-server/catalog/doors.js`; hechos SQL en `cloud-server/catalog/door-store.js`; acceso compartido en `cloud-server/catalog/shared-media.js`) «(Ola 2, en construcción)».
 - **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
 
+## Amigos, Inbox y copias guardadas
+
+Decisión técnica en [ADR-0007](adr/0007-amigos-inbox-copias-guardadas.md). Todo tras `BEATGALER_SOCIAL_ENABLED` (apagada por defecto).
+
+- **Amistad** — Relación mutua entre dos cuentas, guardada como par ordenado; nace al aceptar una solicitud. No hay seguidores (`social_friendships`, `social_friend_requests`; `cloud-server/social/graph.js`).
+- **Bloqueo** — Una cuenta deja de existir para otra en los dos sentidos: borra la amistad, cancela las solicitudes y limpia los avisos; el bloqueado recibe 404 `USER_NOT_FOUND` (`social_blocks`).
+- **Inbox** — Lista de avisos de un usuario, con leído/no leído y un resumen con versión que la Web sondea con ETag (`social_notifications`, `social_inbox_state`; `cloud-server/social/inbox.js`, `/social/v1`).
+- **Aviso** — Entrada tipada del Inbox (`FRIEND_REQUEST`, `FRIEND_ACCEPTED`, `BEAT_RECEIVED`, `COPY_SAVED`, `PACK_ACTIVITY`); los agrupados suman eventos en una sola fila. Se escribe en la transacción de su causa (`cloud-server/social/notification-kinds.js`).
+- **Copia guardada** — Beat del receptor creado al guardar un beat ajeno que permite descarga. Apunta a los mismos mensajes del autor (ningún byte se mueve), es de solo lectura y sobrevive al autor (`catalog_beat_copies`; `cloud-server/catalog/saved-copies.js`, `POST /catalog/v1/copies`).
+- **Retención de clave** — Copia de la clave de archivo del autor envuelta para quien guardó la copia; una por archivo del receptor. Mientras esté ACTIVE la copia se puede leer aunque el autor destruya su clave (`catalog_key_holds`; `cloud-server/catalog/file-keys.js`).
+- **Barrido del Inbox** — Pasada horaria del proceso Cloud que borra avisos caducados, recorta cada Inbox a 500 y vence las solicitudes viejas (`cloud-server/social/inbox-sweep.js`).
+
 ## Plano de control y arranque del Cloud
 
 - **Plano de control** — Identidad, sesiones, cuentas, derechos y facturación del Cloud, distinto del catálogo. Desde E6 lo sirve el puerto de cuentas P9-B (`cloud-server/identity-authority.js`, `identity-accounts.js`) con un comando SQL por mutación; `postgres-control-plane-runtime.js` solo conserva utilidades históricas de staging/restauración.

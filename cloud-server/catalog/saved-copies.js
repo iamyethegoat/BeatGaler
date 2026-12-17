@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S6b — guardar una copia (ADR-0006 borrador §2.7; propietario 16-dic). La copia es un beat NUEVO del receptor que apunta a los mismos
+// Ola 5 · S6b — guardar una copia (ADR-0007 §2.7; propietario 16-dic). La copia es un beat NUEVO del receptor que apunta a los mismos
 // mensajes de Telegram del autor: ningún byte pasa por el Cloud ni se vuelve a subir. Su clave es la del autor envuelta de nuevo para el
 // receptor (catalog_key_holds, file-keys.rewrapForHolder): la AAD de cada trozo BGE1 lleva la key_id, así que la copia no puede tener otra.
 // Reglas del propietario:

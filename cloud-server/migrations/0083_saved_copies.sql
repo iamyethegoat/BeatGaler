@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Ola 5 · saved copies (ADR-0006 draft, §1 M5-4; owner, 16-dec). Additive and inert while nothing saves a copy (S8 mounts the route).
+-- Ola 5 · saved copies (ADR-0007, §1 M5-4; owner, 16-dec). Additive and inert while nothing saves a copy (S8 mounts the route).
 -- A copy is a new beat of the receiver that points at the author's Telegram messages: no byte is copied. BGE1 binds each chunk to its
 -- key_id, so the copy keeps the author's key_id and key, wrapped again for the receiver (AAD bg-file-key-hold:v1|key|holder|reason|BGE1)
 -- in catalog_key_holds: one hold per file of the receiver. Destroying the author's key (crypto-shredding) still works: each hold has its

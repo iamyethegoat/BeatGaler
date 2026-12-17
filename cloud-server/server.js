@@ -48,7 +48,7 @@ async function start(boot) {
   let pool = null;
   let externalWaitPool = null;
   let catalogGatewayRuntime = null;
-  let stopCatalogMonitor = null;
+  let stopCatalogTimers = null;
   // The server keyring, resolved once: the account authority and the catalog file keys share it.
   let keyring = null;
   let account = null;
@@ -108,7 +108,7 @@ async function start(boot) {
       stopping = true;
       identity?.close('SHUTDOWN');
       await account?.stopWorker();
-      await stopCatalogMonitor?.();
+      await stopCatalogTimers?.();
       await catalogGatewayRuntime?.close?.();
       await Promise.all([lifecycleRuntime.stop(), reconciliationRuntime.stop()]);
     } });
@@ -134,11 +134,12 @@ async function start(boot) {
   prepareCloudBoot({ guards: guardContext, identity, account });
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
-  const { stopMembershipMonitor, ...catalogServices } = await assembleServerCatalog({
+  const { stopMembershipMonitor, stopInboxSweep, ...catalogServices } = await assembleServerCatalog({
     ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
-  stopCatalogMonitor = stopMembershipMonitor;
+  // The drawer membership monitor and the hourly Inbox sweep stop before PostgreSQL closes (beforeClose).
+  stopCatalogTimers = () => Promise.all([stopMembershipMonitor?.(), stopInboxSweep?.()]);
   prepareCloudCatalog(catalogServices);
   // T25: INDEX retirado del runtime. PostgreSQL es la única autoridad del catálogo.
   if (pool) {

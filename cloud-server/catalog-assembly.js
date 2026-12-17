@@ -109,8 +109,13 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   } : null);
   // Puertas de acceso compartido: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
   const doors = require('./catalog/shared-media').buildDoors({ enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys });
-  // Ola 5: amigos e Inbox (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null y /social/v1 responde 404.
+  // Ola 5: amigos, Inbox y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
+  // El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
   const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool }) : null;
+  const copies = social ? require('./catalog/saved-copies').createSavedCopies({ pool, authority, fileKeys, resolveAccess: accessRuntime.catalogAccess, inbox: social.inbox }) : null;
+  const stopInboxSweep = social
+    ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
+    : null;
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
@@ -122,8 +127,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     const timer = setTimeout(() => { direct.prewarm({ maxBots }).catch(() => {}); }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, social, stopMembershipMonitor };
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} social=${social ? 'on' : 'off'}`);
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, social, copies, stopMembershipMonitor, stopInboxSweep };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact

@@ -9,6 +9,7 @@ const { Api } = require('telegram');
 const bigInt = require('big-integer');
 const { CatalogQueryError } = require('./catalog/cursor');
 const { classifyError } = require('./catalog/transport-gateway');
+const { startPeriodicPass } = require('./periodic-pass');
 
 const EDIT_ADMIN_SPACING_MS = 2_000;
 const FAMILY_RE = /^[A-Z][A-Z0-9_-]{0,15}$/;
@@ -444,31 +445,10 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
 function startMembershipMonitor({ operator, intervalMs = 600_000, passMs = 300_000, stopMs = 5_000, log = () => {} } = {}) {
   if (!operator || typeof operator.monitorOnce !== 'function') throw new Error('the membership monitor needs a drawer operator');
   const { withMasterDeadline } = require('./master-storage-transport');
-  let timer = null; let running = null; let stopped = false;
-  const schedule = () => {
-    if (stopped) return;
-    timer = setTimeout(tick, intervalMs);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  };
-  function tick() {
-    timer = null;
-    running = withMasterDeadline('pass', { pass: passMs }, (signal) => operator.monitorOnce({ signal })).then(
-      (r) => log('drawer-monitor', { drawers: r.drawers, missing: r.missing.length, drift: r.drift.length, repaired: r.repaired.length, failed: r.failed.length, stoppedBy: r.stoppedBy && r.stoppedBy.code }),
-      (error) => (error && error.code === 'MASTER_BUSY' ? log('drawer-monitor-skipped', { code: 'MASTER_BUSY' }) : log('drawer-monitor-failed', { code: (error && error.code) || 'UNEXPECTED' })),
-    ).finally(() => { running = null; schedule(); });
-  }
-  schedule();
-  return function stop() {
-    stopped = true;
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (!running) return Promise.resolve();
-    return new Promise((resolve) => {
-      const cap = setTimeout(resolve, stopMs);
-      if (typeof cap.unref === 'function') cap.unref();
-      running.finally(() => { clearTimeout(cap); resolve(); });
-    });
-  };
+  return startPeriodicPass({ intervalMs, stopMs, run: () => withMasterDeadline('pass', { pass: passMs }, (signal) => operator.monitorOnce({ signal })).then(
+    (r) => log('drawer-monitor', { drawers: r.drawers, missing: r.missing.length, drift: r.drift.length, repaired: r.repaired.length, failed: r.failed.length, stoppedBy: r.stoppedBy && r.stoppedBy.code }),
+    (error) => (error && error.code === 'MASTER_BUSY' ? log('drawer-monitor-skipped', { code: 'MASTER_BUSY' }) : log('drawer-monitor-failed', { code: (error && error.code) || 'UNEXPECTED' })),
+  ) });
 }
 
 module.exports = { createDrawerOperator, startMembershipMonitor, createMasterPort, openMasterSession, drawerAdminRights, promoteInDrawer, createPacer, EDIT_ADMIN_SPACING_MS };

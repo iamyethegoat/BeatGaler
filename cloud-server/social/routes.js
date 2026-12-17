@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S4 — HTTP of friends and the Inbox: /social/v1 (ADR-0006 draft, §2.5; contract in social/api-manifest.json).
+// Ola 5 · S4 — HTTP of friends and the Inbox: /social/v1 (ADR-0007, §2.5; contract in social/api-manifest.json).
 // Glue only: the session the resolver accepted (cookie + CSRF, like every catalog route), delegation to graph/inbox and stable errors.
 //  - BEATGALER_SOCIAL_ENABLED off (it also needs the doors and PostgreSQL) → every route answers 404 NOT_FOUND.
 //  - Cache-Control: no-store; every error is {error, code, detail}; 429 RATE_LIMITED carries Retry-After (seconds).

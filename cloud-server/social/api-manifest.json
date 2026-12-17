@@ -3,7 +3,7 @@
   "version": 1,
   "task": "Ola5/S4",
   "date": "2026-12-17",
-  "note": "Manifiesto de /social/v1 (amigos e Inbox; ADR-0006 borrador §2.5 y decisiones del propietario del 16-dic: solo amigos mutuos, sin seguidores, los mismos límites para todos los planes). La lista de endpoints es exactamente la de social/routes.js (lo comprueba social-routes.test.cjs).",
+  "note": "Manifiesto de /social/v1 (amigos e Inbox; ADR-0007 §2.5 y decisiones del propietario del 16-dic: solo amigos mutuos, sin seguidores, los mismos límites para todos los planes). La lista de endpoints es exactamente la de social/routes.js (lo comprueba social-routes.test.cjs).",
   "prefix": "/social/v1",
   "flag": "BEATGALER_SOCIAL_ENABLED=true y BEATGALER_DOORS_ENABLED=true; si no, toda ruta responde 404 NOT_FOUND (también sin sesión).",
   "auth": "La sesión que acepta el resolvedor del Cloud (cookie + X-BeatGaler-CSRF en escrituras, o Bearer), como /catalog/v1. Sin sesión → 401; CSRF inválido → 403 CSRF_REQUIRED. Cada ruta actúa solo para el usuario de la sesión.",

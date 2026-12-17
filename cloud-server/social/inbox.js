@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · Inbox (ADR-0006 draft, §2.4, §2.9). Typed notices per user in social_notifications; the summary version is the ETag the Web
+// Ola 5 · Inbox (ADR-0007, §2.4, §2.9). Typed notices per user in social_notifications; the summary version is the ETag the Web
 // polls (§2.8). Every write that changes what a user sees bumps their version.
 //  - notify / retract / forgetActor run in the CALLER's transaction (graph, catalog): the notice commits or rolls back with its cause.
 //  - Lock order, the same for every write: an Inbox's social_inbox_state row before any of its notices, and several Inboxes in id order

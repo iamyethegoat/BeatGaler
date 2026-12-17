@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · Inbox notice kinds (ADR-0006 draft, §2.4). Mirrors social_notification_kinds (migration 0081, checked by a test): a new kind
+// Ola 5 · Inbox notice kinds (ADR-0007, §2.4). Mirrors social_notification_kinds (migration 0081, checked by a test): a new kind
 // is an INSERT there and a row here.
 //   retentionDays: how long an unread notice lives (a read one, at most 30 days more). grouped: one notice per (kind, group key) that
 //   counts each event and goes back to the top; its actors live in subject.actorIds.
