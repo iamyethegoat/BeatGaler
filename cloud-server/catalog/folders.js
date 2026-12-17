@@ -11,16 +11,14 @@
 // Sin red ni Telegram.
 
 const crypto = require('crypto');
-const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { FOLDER_ID_RE } = require('./queries');
+const { FORBIDDEN_TEXT } = require('./metadata-rules');
+const { mutateOnce } = require('./requests');
 
 const LIMITS = Object.freeze({ FOLDERS_MAX: 200, FOLDER_BATCH_MAX: 500, NAME_MAX: 60 });
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const VISIBILITIES = Object.freeze(['PRIVATE', 'PUBLIC']);
-// Controles, marcas bidi y caracteres de ancho cero (§4 Texto).
-const FORBIDDEN_TEXT = /[\p{Cc}​-‏‪-‮⁠-⁩﻿]/u;
 
 const COVER_COUNT = 3;
 const ACTIVE_ITEMS = `FROM catalog_beat_sharing s
@@ -71,22 +69,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
   const readFolder = async (client, uid, gen, folderId) => (await client.query(`${FOLDER_SQL} AND f.folder_id = $3`, [uid, gen, folderId])).rows[0] || null;
   const changed = (publish, folderIds) => publish({ counters: {}, events: [{ kind: 'FOLDERS_CHANGED', payload: { folderIds: [...new Set(folderIds)].sort() } }] });
 
-  // Una orden: validada antes de abrir la transacción; dentro, la repetición idempotente y después el cambio con su resultado persistido.
-  function command(op, { userId, era, epoch, idempotencyKey }, request, apply) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    const hash = sha256Hex(canonicalJson({ op: `folders.${op}`, ...request }));
-    return libraryTx.mutate(userId, { era, epoch }, async (tx) => {
-      const { client, uid } = tx;
-      const prior = (await client.query('SELECT request_hash, result_json FROM catalog_requests WHERE user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
-      if (prior) {
-        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
-        return { ...JSON.parse(prior.result_json), replay: true };
-      }
-      const result = await apply(tx);
-      await client.query('INSERT INTO catalog_requests(user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
-      return { ...result, replay: false };
-    });
-  }
+  const command = (op, headers, request, apply) => mutateOnce(libraryTx, `folders.${op}`, headers, request, apply);
 
   async function lockFolder(client, uid, folderId, expected = null) {
     const f = (await client.query('SELECT folder_id, name, visibility, version::text AS version FROM catalog_folders WHERE user_id = $1 AND folder_id = $2 FOR UPDATE', [uid, folderId])).rows[0];
