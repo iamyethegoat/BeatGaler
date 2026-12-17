@@ -61,7 +61,7 @@ export function createSocialApi(options: CatalogHttpOptions = {}) {
     markRead: (throughSeq: number) => call<{ unread: number; version: number }>("POST", "/inbox/read", { body: { throughSeq } }),
     async dismiss(seq: number): Promise<void> { await call("DELETE", `/inbox/${encodeURIComponent(String(seq))}`); },
     friends: (after?: string, signal?: AbortSignal) => call<{ items: { user: UserCard | null }[]; next: string | null }>("GET", `/friends${query({ after })}`, { signal }),
-    people: (filter: PeopleFilter, q: string, signal?: AbortSignal) => call<{ items: PersonItem[]; next: string | null }>("GET", `/people${query({ filter, q })}`, { signal }),
+    people: (filter: PeopleFilter, q: string, signal?: AbortSignal, after?: string) => call<{ items: PersonItem[]; next: string | null }>("GET", `/people${query({ filter, q, after })}`, { signal }),
     relationship: (userId: string) => call<{ relationship: Relationship; requestId?: string }>("GET", `/relationship/${encodeURIComponent(userId)}`),
     requestFriend: (userId: string, idempotencyKey: string) => call<RequestResult>("POST", "/friends/requests", { body: { userId }, idempotencyKey }),
     accept: (requestId: string, idempotencyKey: string) => call<{ friend: { user: UserCard; since: string } }>("POST", `/friends/requests/${encodeURIComponent(requestId)}/accept`, { idempotencyKey }),
@@ -70,6 +70,18 @@ export function createSocialApi(options: CatalogHttpOptions = {}) {
   });
 }
 export type SocialApi = ReturnType<typeof createSocialApi>;
+
+/** Discoverable handles are canonical. Friends can also have an account username in place of a public handle. */
+export async function findDiscoverablePerson(api: SocialApi, handle: string, signal: AbortSignal) {
+  let after: string | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await api.people("everyone", handle, signal, after);
+    const exact = page.items.find(person => person.user.handle === handle);
+    if (exact) return exact;
+    after = page.next ?? undefined;
+  } while (after && after < handle);
+}
 
 let shared: SocialApi | null = null;
 /** The client of the signed-in page (the default fetch, base and session). */

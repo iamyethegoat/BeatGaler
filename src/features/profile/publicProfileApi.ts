@@ -11,6 +11,7 @@ export interface PublicProfile {
 }
 export interface PublicBeat {
   downloadable?: boolean;
+  rating?: number;
   beatId: string;
   name: string;
   bpm: number | null;

@@ -227,7 +227,7 @@ describe("header and People", () => {
     await click(host.querySelector('[data-person="sol.wav"]')!);
     expect(sphere().getAttribute("data-paused")).toBe("true");
     expect(document.querySelector(".bgs-person h2")?.textContent).toBe("sol.wav");
-    expect(buttons("View gallery")).toHaveLength(0);
+    expect(document.querySelector(".bgs-person a")?.getAttribute("href")).toBe("/sol.wav");
     expect(document.body.textContent).not.toMatch(/Follow/);
     await click(buttons("Add friend")[0]);
     expect(fake.callsTo("POST", "/friends/requests")[0].body).toEqual({ userId: "u-sol.wav" });
@@ -237,6 +237,21 @@ describe("header and People", () => {
     expect(buttons("Add friend")).toHaveLength(1);
     await click(buttons("Close").at(-1));
     expect(sphere().getAttribute("data-paused")).toBe("false");
+  });
+
+  it("links a friend in Friends only when the public handle belongs to that friend", async () => {
+    const friend = person("mika", "FRIEND");
+    fake.state.people = [friend];
+    const api = { ...fake.api, people: vi.fn(fake.api.people) };
+    api.people.mockImplementationOnce(async () => ({ items: [], next: null }));
+    await render(<PeoplePlace header={null} api={api} />);
+    await click(buttons("Friends")[0]);
+    api.people.mockResolvedValueOnce({ items: [{ ...friend, user: card("mika", "other-user") }], next: null });
+    await click(host.querySelector('[data-person="mika"]')!);
+    expect(document.querySelector(".bgs-person a")).toBeNull();
+    await click(buttons("Close").at(-1));
+    await click(host.querySelector('[data-person="mika"]')!);
+    expect(document.querySelector(".bgs-person a")?.getAttribute("href")).toBe("/mika");
   });
 
   it("a request from them is accepted on the card", async () => {
