@@ -15,6 +15,8 @@ const { createSavedCopies } = require('../catalog/saved-copies');
 const { createCatalogRouter } = require('../catalog/routes');
 const { buildSocial, createSocialRouter } = require('../social/routes');
 const { prepareLab, modules, nativeLibrary, seedBeat, sharing, currentFile, key } = require('./helpers/catalog-copies-lab.cjs');
+const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
+const { catalogLimits } = require('../access-runtime.js');
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-cloud-tests --integration) is required');
@@ -51,7 +53,7 @@ test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo
   const beat = await seedBeat(pool, m, A, 'Haze');
   await sharing(pool, A, beat, 'PRIVATE', true);
   const social = buildSocial({ pool });
-  const base = { authority: m.a, queries: m.q, commands: m.cmd, media: m.media, doors: buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys }) };
+  const base = { authority: m.a, queries: m.q, commands: m.cmd, media: m.media, doors: buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys, keyring: testKeyring(), resolveAccess: async () => catalogLimits(null) }) };
   const copies = createSavedCopies({ pool, authority: m.a, fileKeys: m.fileKeys, resolveAccess: async () => ({ maxBeats: 20 }), inbox: social.inbox });
   const write = (lib) => ({ 'idempotency-key': key(), 'x-catalog-era': lib.era, 'x-catalog-epoch': lib.epoch });
   const cardOf = (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, avatar: null });
