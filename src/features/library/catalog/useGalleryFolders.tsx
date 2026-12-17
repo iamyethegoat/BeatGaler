@@ -77,17 +77,18 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const covers = useFolderCovers(loadArtwork);
 
   const latest = useRef(0);
+  const known = useRef(false);
   const refresh = useCallback(() => {
     if (!api) return;
     const ticket = ++latest.current;
     // A failed read keeps what was known; the next refresh tries again.
-    api.list().then(({ items }) => { if (ticket === latest.current) setFolders(items); }, () => {});
+    api.list().then(({ items }) => { if (ticket === latest.current) { known.current = true; setFolders(items); } }, () => {});
   }, [api]);
   useEffect(() => {
     if (!api) return;
-    const timer = window.setTimeout(refresh, folders === null ? 0 : REFRESH_DELAY_MS);
+    const timer = window.setTimeout(refresh, known.current ? REFRESH_DELAY_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [api, refresh, revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, refresh, revision]);
   useEffect(() => {
     if (!api) return;
     window.addEventListener("focus", refresh);
