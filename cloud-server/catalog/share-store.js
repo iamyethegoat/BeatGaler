@@ -118,7 +118,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   async function summary({ userId } = {}) {
     const { maxPacks, maxPackBeats } = await limitsOf(userId);
     const read = await libraryTx.read(userId, async ({ client, uid }) => {
-      const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, p.title, ${STATS_COLUMNS},
+      const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title, ${STATS_COLUMNS},
           (SELECT count(*)::int FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}) AS beat_count,
           ARRAY(SELECT db.beat_id FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}
             ORDER BY db.position NULLS LAST, db.beat_id LIMIT 3) AS cover_beat_ids
