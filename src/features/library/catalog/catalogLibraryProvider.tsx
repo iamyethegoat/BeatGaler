@@ -7,6 +7,8 @@ import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type Ca
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
+import { createProfileImageUpload, type ProfileImageUpload } from "../../profile/profileImageUpload";
+import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
 import { chooseLibraryComposition, type LibraryComposition } from "./catalogComposition";
@@ -48,6 +50,8 @@ export interface CatalogServices {
   folders?: CatalogFoldersApi | null;
   /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
   profile?: MyProfileApi | null;
+  profileImages?: ProfileImageUpload | null;
+  moderation?: ReportApi;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -144,6 +148,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
+    profileImages: context.capabilities?.profile === true && directPort ? createProfileImageUpload({ ...common, direct: directPort }) : null,
+    moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();

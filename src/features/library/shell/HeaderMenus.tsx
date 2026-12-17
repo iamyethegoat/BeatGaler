@@ -15,10 +15,15 @@ export function PlacesMenu() {
 }
 
 export type AccountAction = "upgrade" | "settings" | "logout";
-export function AccountMenu({ canUpgrade, onAction }: { /** There is a plan above the current one. */ canUpgrade: boolean; onAction: (action: AccountAction) => void }) {
+export function AccountMenu({ canUpgrade, onAction, onInbox }: {
+  /** There is a plan above the current one. */ canUpgrade: boolean;
+  onAction: (action: AccountAction) => void;
+  onInbox?: () => void;
+}) {
+  const inbox: MenuItem = { id: "inbox", label: "Inbox", icon: "inbox" };
   const items: MenuItem[] = [
     soonItem("profile", { id: "profile", label: "My profile", icon: "user" }),
-    soonItem("inbox", { id: "inbox", label: "Inbox", icon: "inbox" }),
+    onInbox ? inbox : soonItem("inbox", inbox),
     { id: "s1", kind: "separator" },
     ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),
     { id: "settings", label: "Settings", icon: "gear" },
@@ -26,8 +31,8 @@ export function AccountMenu({ canUpgrade, onAction }: { /** There is a plan abov
     { id: "logout", label: "Log out", icon: "out" },
   ];
   const pick = (id: string) => {
-    // "profile" and "inbox" are not wired yet (COMING_SOON).
-    if (id === "profile" || id === "inbox") return;
+    if (id === "inbox") { onInbox?.(); return; }
+    if (id === "profile") return;
     onAction(id as AccountAction);
   };
   return (

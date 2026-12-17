@@ -98,7 +98,10 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const authRunRef = useRef(0);
   const [checking, setChecking] = useState(true);
   const [phase, setPhase] = useState<Phase>(initialPhase);
-  const [emailStep, setEmailStep] = useState<EmailStep>("start");
+  const [emailStep, setEmailStep] = useState<EmailStep>(() => (
+    initialPhase === "login" && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("method") === "email"
+      ? "typing" : "start"
+  ));
   const [entered, setEntered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
