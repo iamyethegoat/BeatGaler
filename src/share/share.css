@@ -94,6 +94,7 @@
   .sm[data-kind="pack"] .sm-head { position: sticky; top: 120px; padding-top: 24px; }
   .sm[data-kind="pack"] .sm-head > .bg-pile { width: 340px; }
   .sm[data-kind="pack"] .sm-head > h1 { margin: 28px 0 4px; }
-  .sm[data-kind="pack"] .sm-head + .bg-list { margin-top: 0; }
+  /* The beats sit on the page itself: no well behind them (owner, 2026-12-16). */
+  .sm[data-kind="pack"] .sm-head + .bg-list { margin-top: 0; background: none; border-radius: 0; padding: 0; }
   .sm-cover { width: 340px; height: 340px; }
 }
