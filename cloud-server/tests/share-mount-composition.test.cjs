@@ -20,7 +20,9 @@ test('(3) /share/v1 goes before the session resolver: an expired session cookie 
   };
   const assembly = require('../catalog-assembly');
   const original = assembly.assembleServerCatalog;
+  const assembled = [];
   assembly.assembleServerCatalog = async (...args) => {
+    assembled.push(args[0]);
     const services = await original(...args);
     return { ...services, doors: { sharePublic } };
   };
@@ -49,6 +51,7 @@ test('(3) /share/v1 goes before the session resolver: an expired session cookie 
       const refused = await send('POST', '/share/v1/open', { rawWeb: true, headers: { ...headers, origin: 'https://evil.example' }, body: { token: TOKEN, visitor: VISITOR } });
       assert.deepEqual([refused.status, JSON.parse(refused.data).code], [403, 'ORIGIN_FORBIDDEN']);
       assert.equal(seen.length, 1);
+      assert.equal(typeof assembled[0].ownerNameOf, 'function', 'server.js hands the account authority\'s publicName to the catalog');
     }, { warmup: false, prepare: () => { process.env.BEATGALER_TRUST_PROXY_HOPS = '1'; } });
   } finally {
     assembly.assembleServerCatalog = original;
