@@ -7,6 +7,7 @@
 const kindRow = (retentionDays, grouped) => Object.freeze({ retentionDays, grouped });
 
 const NOTIFICATION_KINDS = Object.freeze({
+  COWORK_INVITE: kindRow(7, false),
   FRIEND_REQUEST: kindRow(90, false),
   FRIEND_ACCEPTED: kindRow(30, false),
   BEAT_RECEIVED: kindRow(90, false),

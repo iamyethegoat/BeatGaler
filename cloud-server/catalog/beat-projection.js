@@ -145,9 +145,10 @@ async function writeBeatTags(client, identity, tags, { replace = false } = {}) {
   }
 }
 
-async function writeBeatDoc(client, uid, gen, beatId, doc, { tagsChanged = true } = {}) {
+async function writeBeatDoc(client, uid, gen, beatId, doc, { tagsChanged = true, hasArtwork } = {}) {
   const rows = beatRowsFromDoc(doc);
   const identity = [uid, gen, beatId];
+  if (hasArtwork !== undefined) rows.hasArtwork = hasArtwork;
   const result = await writeBeatRow(client, identity, 'PATCH', rows);
   if (tagsChanged) await writeBeatTags(client, identity, rows.tags, { replace: true });
   return { version: result.rows[0].version };

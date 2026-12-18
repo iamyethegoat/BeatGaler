@@ -21,7 +21,7 @@ const kindRow = (priority, downloadOverridesBeat, scope, restrictedOnly, needsTo
 //   requiresFriend: membership also requires a current friendship between owner and viewer.
 const DOOR_KINDS = Object.freeze({
   PURCHASE: kindRow(10, true, 'ITEMS', true, false),
-  COWORK: kindRow(20, true, 'ITEMS', true, false),
+  COWORK: kindRow(20, true, 'ITEMS', true, false, true),
   INBOX: kindRow(30, false, 'ITEMS', true, false, true),
   PACK: kindRow(40, true, 'ITEMS', false, true), // 0060: only the pack has its own download switch
   LINK: kindRow(50, false, 'ITEMS', false, true),

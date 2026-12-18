@@ -25,9 +25,9 @@ const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
 // fileKeys: claves de archivo envueltas con el anillo del servidor; null en el worker (sin anillo: crear operaciones → 503).
 function configureCatalogServices(config, catalogConfig, fileKeys) {
   const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig } : null);
-  const commands = catalogCommands.buildCatalogCommands(config);
+  const commands = catalogCommands.buildCatalogCommands(config ? { ...config, catalogConfig } : null);
   // T09: la cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
-  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys } : null);
+  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys } : null);
   return { queries, commands, operations };
 }
 

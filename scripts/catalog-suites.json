@@ -27,6 +27,16 @@
       "requires": [],
       "cases": [
         {
+          "id": "ola6-history-unit",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-history.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "fixtures-reproducible",
           "cmd": [
             "node",
@@ -436,6 +446,16 @@
         "catalog-test-db"
       ],
       "cases": [
+        {
+          "id": "ola6-history-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-history.integration.cjs"
+          ],
+          "kind": "node-test"
+        },
         {
           "id": "test-db-lifecycle",
           "cmd": [

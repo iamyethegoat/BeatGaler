@@ -78,3 +78,13 @@ Decisión técnica en [ADR-0008](adr/0008-amigos-inbox-copias-guardadas.md). Tod
 
 - **Free / Producer / Studio** — Nombres comerciales que ve el usuario (`label` en `cloud-server/plan-definitions.js`). Sus identificadores internos son `free`, `paid_entry` y `highest_paid`. La política de facturación y sus pruebas llaman a los dos de pago «Paid Entry» y «Highest Paid»: es el nombre interno del nivel, no texto de pantalla.
 - **Tope de uso razonable** — Límite contra abusos que se aplica cuando la cuota comercial de un plan es `null` («Unlimited» en pantalla). Hoy: 5.000 beats (`FAIR_USE_MAX_BEATS`, aplicado en `cloud-server/catalog-assembly.js`).
+
+## Historial y Cowork
+
+- **Instantánea** — Estado anterior completo del contenido de un beat, identificado por `historyId`. Su versión puede tener saltos respecto de la siguiente.
+- **Posición (slot)** — Lugar del archivo en el beat. Por ejemplo, `MASTER`, `ARTWORK`, `PROJECT` o `FILES:0`. WAV es un rol de archivo.
+- **Referencia histórica** — Vínculo entre una instantánea y un archivo del mismo beat que impide destruirlo mientras siga vigente.
+- **Restauración de versión** — Edición del dueño que recupera todo el contenido de una instantánea con un contador nuevo. Es distinta de recuperar de la papelera.
+- **Cowork** — Colaboración directa sobre el original de un amigo, por beat o por el contenido actual de una carpeta.
+- **Permiso de colaboración (grant)** — Invitación pendiente, activa tras aceptación o cerrada definitivamente. La puerta asociada permite escuchar y descargar.
+- **Actor** — Cuenta autenticada que realiza el cambio. En una operación delegada, el dueño conserva la biblioteca y el actor usa su propia sesión.

@@ -20,6 +20,7 @@ const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { deepDiff, applyPatchToDoc, tagsEqual, writeBeatDoc, refreshBeatTagFacets, PATCH_BEAT_COLUMNS, patchBeatDto } = require('./beat-projection');
+const history = require('./history');
 const rules = require('./metadata-rules');
 const { TUPLES, SORTS } = require('./queries');
 const facets = require('./facets');
@@ -130,10 +131,11 @@ async function normKeysOf(client, uid, gen, beatIds) {
 }
 
 // ---------- transacción de mutación ----------
-function createCatalogCommands({ pool = null, authority = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
+function createCatalogCommands({ pool = null, authority = null, catalogConfig = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogCommands requires the catalog authority');
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'commands' });
+  const archive = catalogConfig?.historyEnabled === true;
   // Idempotencia C5: misma clave y mismo hash → resultado persistido; distinto → 409 sin efectos.
   async function idempotency(client, uid, key, hash) {
     if (typeof key !== 'string' || !IDEMPOTENCY_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY');
@@ -161,7 +163,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
     const sh = r.sharing || { privacy: 'PRIVATE', publishedAt: null };
     return { ...dto, sharing: { privacy: sh.privacy, downloadable: sh.downloadable === true, publishedAt: sh.publishedAt ? new Date(sh.publishedAt).toISOString() : null } };
   };
-  const lockBeats = async (client, uid, gen, beatIds) => (await client.query(`SELECT beat_id, state, version::text AS version, legacy_json, manual_rank::text AS manual_rank FROM catalog_beats
+  const lockBeats = async (client, uid, gen, beatIds) => (await client.query(`SELECT beat_id, state, version::text AS version, legacy_json, manual_rank::text AS manual_rank${archive ? ', has_artwork' : ''} FROM catalog_beats
       WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) ORDER BY beat_id COLLATE "C" FOR UPDATE`, [uid, gen, beatIds])).rows;
 
   // ---------- PATCH /catalog/v1/beats/:id ----------
@@ -205,7 +207,9 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         const tagsChanged = changedDoc && !tagsEqual(before.tags, after.tags);
         const facetsBefore = tagsChanged ? await facets.snapshotGroups(client, uid, gen, [beatId]) : [];
         let version;
-        if (changedDoc) ({ version } = await writeBeatDoc(client, uid, gen, beatId, after, { tagsChanged }));
+        if (archive && (changedDoc || artworkSlot)) await history.archiveCurrentInTx(client, { uid, gen, action: 'PATCH',
+          changes: [history.change(row, after, artworkSlot ? ['ARTWORK'] : [])] });
+        if (changedDoc) ({ version } = await writeBeatDoc(client, uid, gen, beatId, after, { tagsChanged, hasArtwork: row.has_artwork }));
         if (artworkSlot) {
           await client.query("UPDATE catalog_file_versions SET status = 'RETIRED', retained_until = now() + interval '35 days' WHERE user_id = $1 AND generation_id = $2 AND file_id = $3", [uid, gen, artworkSlot.file_id]);
           await client.query("DELETE FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId]);
@@ -568,6 +572,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
       // Aplicar
       let applied = 0; let notExecuted = 0; const touched = []; const rewriteIds = []; let delta = { active: 0, trash: 0 }; const events = []; let madePublic = false;
       const facetsBefore = await facets.snapshotGroups(client, uid, gen, ids);
+      const edits = [];
       const stateOnly = new Set(); // trash/restore: los grupos NO se reescriben (FK ON UPDATE CASCADE propaga state/manual_rank)
       for (const it of items) {
         if (!it.row) { notExecuted++; continue; }
@@ -581,11 +586,8 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
           const sharingChanged = shared.status === 'CHANGED';
           const changedDoc = docChanged(doc, after);
           if (!changedDoc && !sharingChanged) { it.result = 'NOOP'; it.toVersion = row.version; applied++; continue; }
-          let version;
-          if (changedDoc) {
-            const tagsChanged = !tagsEqual(doc.tags, after.tags);
-            ({ version } = await writeBeatDoc(client, uid, gen, row.beat_id, after, { tagsChanged })); if (tagsChanged) rewriteIds.push(row.beat_id);
-          } else version = await bumpBeat(client, uid, gen, row.beat_id);
+          if (changedDoc) { edits.push({ it, row, after, sharingChanged }); continue; }
+          const version = await bumpBeat(client, uid, gen, row.beat_id);
           if (sharingChanged && payload.sharing.privacy === 'PUBLIC') madePublic = true;
           it.result = 'APPLIED'; it.toVersion = version; applied++; touched.push(row.beat_id); events.push(['BEAT_PATCHED', row.beat_id, version, sharingChanged ? { sharing: true } : null]);
         } else if (o.kind === 'BULK_TRASH' || o.kind === 'BULK_RESTORE') {
@@ -599,9 +601,18 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         } else { // TAG_RENAME: metadata de tags, sin tocar estado, fechas ni referencias
           const after = renameTagsInDoc(doc, payload.rename.from, payload.rename.to);
           if (!after) { it.result = 'NOOP'; it.toVersion = row.version; applied++; continue; }
-          const w = await writeBeatDoc(client, uid, gen, row.beat_id, after); rewriteIds.push(row.beat_id);
-          it.result = 'APPLIED'; it.toVersion = w.version; applied++; touched.push(row.beat_id); events.push(['TAGS_RENAMED', row.beat_id, w.version]);
+          edits.push({ it, row, after, sharingChanged: false });
         }
+      }
+      if (archive && edits.length) await history.archiveCurrentInTx(client, { uid, gen, action: o.kind, operationId,
+        changes: edits.map(({ row, after }) => history.change(row, after)) });
+      for (const { it, row, after, sharingChanged } of edits) {
+        const tagsChanged = !tagsEqual(JSON.parse(row.legacy_json).tags, after.tags);
+        const { version } = await writeBeatDoc(client, uid, gen, row.beat_id, after, { tagsChanged, hasArtwork: row.has_artwork });
+        if (tagsChanged) rewriteIds.push(row.beat_id);
+        if (sharingChanged && payload.sharing.privacy === 'PUBLIC') madePublic = true;
+        it.result = 'APPLIED'; it.toVersion = version; applied++; touched.push(row.beat_id);
+        events.push([o.kind === 'TAG_RENAME' ? 'TAGS_RENAMED' : 'BEAT_PATCHED', row.beat_id, version, sharingChanged ? { sharing: true } : null]);
       }
       if (madePublic) await profileCreated(client, uid);
       const { revision } = await publish({ counters: touched.length ? delta : undefined });

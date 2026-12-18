@@ -36,9 +36,9 @@ async function withDb(fn, { max = 8 } = {}) {
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 // `raw`: el servicio sin el doble de pruebas (las pruebas de claves mandan sus propias claves y atan el bot a mano).
-function mk(pool, maxBeats = null, { fileKeys = testFileKeys() } = {}) {
+function mk(pool, maxBeats = null, { catalogConfig, fileKeys = testFileKeys() } = {}) {
   const access = { maxBeats };
-  const raw = operations.createCatalogOperations({ pool, authority: auth(pool), resolveAccess: async () => ({ maxBeats: access.maxBeats }), drawers: testDrawers(), fileKeys });
+  const raw = operations.createCatalogOperations({ pool, catalogConfig, authority: auth(pool), resolveAccess: async () => ({ maxBeats: access.maxBeats }), drawers: testDrawers(), fileKeys });
   const q = queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   return { ops: withTestKeys(raw), raw, q, access };
 }
@@ -405,4 +405,91 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   await transfer(ops, hdr, op2, { messageBase: 8000 });
   await pool.query('UPDATE catalog_libraries SET authority_epoch = authority_epoch + 1 WHERE user_id = $1', [lib.userId]);
   await assert.rejects(ops.commitOperation({ ...hdr, operationId: op2.operationId }), (e) => e.code === 'CATALOG_EPOCH_STALE');
+}));
+
+test('Ola 6: archive once per commit, protect references, restore all slots and facets atomically', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool);
+  const { userId, generationId, era, epoch } = lib;
+  const catalogConfig = { historyEnabled: true };
+  const { ops, access, q } = mk(pool, null, { catalogConfig });
+  const services = { pool, authority: auth(pool), catalogConfig };
+  const cmd = require('../../catalog/commands').createCatalogCommands(services);
+  const libraryTx = require('../../catalog/library-tx').createLibraryTx({ ...services, variant: 'commands' });
+  const history = require('../../catalog/history').createHistory({ libraryTx, catalogConfig });
+  const hdr = { userId, era, epoch };
+  const count = async () => (await pool.query('SELECT * FROM catalog_beat_history')).rowCount;
+  const slots = async () => (await pool.query('SELECT slot_key,file_id FROM catalog_current_files ORDER BY slot_key')).rows;
+  const imp = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('First') });
+  await transfer(ops, hdr, imp);
+  await ops.commitOperation({ ...hdr, operationId: imp.operationId });
+  const beatId = imp.beatId;
+  const original = await slots();
+  const art = { ...master(512), slotKey: 'ARTWORK', role: 'ARTWORK', partKey: 'art', filename: 'a.jpg', mime: 'image/jpeg' };
+  const rep = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId, expectedVersion: '1',
+    metadata: { name: 'Second', tags: ['pop'] }, parts: [master(2000), art] } });
+  await transfer(ops, hdr, rep, { messageBase: 6000 });
+  assert.equal(await count(), 0);
+  for (let n = 0; n < 2; n++) await ops.commitOperation({ ...hdr, operationId: rep.operationId });
+  assert.equal(await count(), 1);
+  const current = await slots();
+  assert.equal(current.length, 2);
+  const initial = (await pool.query('SELECT * FROM catalog_beat_history')).rows[0];
+  assert.equal(initial.actor_id, null);
+  assert.deepEqual(JSON.parse(initial.changed_json).slots, ['ARTWORK','MASTER']);
+  const file = original[0].file_id;
+  await assert.rejects(pool.query(`INSERT INTO catalog_beat_history(user_id,generation_id,beat_id,beat_version,metadata_json,action,changed_json)
+    SELECT user_id,generation_id,beat_id,beat_version,metadata_json,action,changed_json FROM catalog_beat_history`), { code: '23505' });
+  await assert.rejects(pool.query(`INSERT INTO catalog_history_files(user_id,generation_id,beat_id,history_id,slot_key,file_id)
+    SELECT user_id,generation_id,'other',history_id,slot_key,file_id FROM catalog_history_files`), { code: 'BGN04' });
+  for (const sql of [
+    "UPDATE catalog_file_keys SET state='DESTROYED',wrapped_key=NULL,kek_version=NULL,destroyed_at=now() WHERE file_id=$1",
+    "UPDATE catalog_file_versions SET status='DELETING' WHERE file_id=$1",
+    'DELETE FROM catalog_part_locations WHERE file_id=$1',
+    'DELETE FROM catalog_history_files WHERE file_id=$1',
+  ]) await assert.rejects(pool.query(sql, [file]), { code: 'BGN04' });
+
+  access.maxBeats = 0;
+  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '2', patch: { bpm: '130' } });
+  assert.equal((await pool.query('SELECT has_artwork FROM catalog_beats')).rows[0].has_artwork, true);
+  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '3', patch: { bpm: '130' } });
+  assert.equal(await count(), 2);
+  const request = { ...hdr, beatId, idempotencyKey: key(), historyId: initial.history_id, ifMatch: '"3"' };
+  // An error after slot installation must roll back the snapshot, audit, current map, version and request.
+  await pool.query("CREATE TRIGGER reject_restore BEFORE UPDATE ON catalog_beats FOR EACH ROW EXECUTE FUNCTION catalog_reject_change('test rollback')");
+  await assert.rejects(history.restore(request), { code: 'CATALOG_NATIVE_RULE' });
+  await pool.query('DROP TRIGGER reject_restore ON catalog_beats');
+  assert.deepEqual(await slots(), current);
+  assert.equal(await count(), 2);
+  assert.equal((await history.restore(request)).version, '4');
+  assert.equal((await history.restore(request)).replay, true);
+  assert.deepEqual(await slots(), original);
+  assert.equal(await count(), 3);
+  assert.equal((await history.restore({ ...request, idempotencyKey: key(), ifMatch: '"4"' })).version, '4');
+  assert.equal(await count(), 3);
+  const beat = (await pool.query('SELECT name,has_artwork,version::text FROM catalog_beats')).rows[0];
+  assert.deepEqual(beat, { name: 'First', has_artwork: false, version: '4' });
+  assert.equal((await require('../../catalog/facets').facetsOracleDiff(pool, userId, generationId)).differences, 0);
+  assert.equal((await pool.query('SELECT * FROM catalog_edit_audit')).rowCount, 3);
+  const previous = (await pool.query('SELECT history_id FROM catalog_beat_history WHERE beat_version=3')).rows[0];
+  assert.equal((await history.restore({ ...request, idempotencyKey: key(), historyId: previous.history_id, ifMatch: '"4"' })).version, '5');
+  assert.deepEqual(await slots(), current);
+  assert.equal((await pool.query('SELECT has_artwork FROM catalog_beats')).rows[0].has_artwork, true);
+  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '5', sharing: { downloadable: true } });
+  assert.equal(await count(), 4);
+  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '6', patch: { artwork: null } });
+  assert.deepEqual((await slots()).map((r) => r.slot_key), ['MASTER']);
+  const set = await q.createQuerySet({ userId, query: {}, consumer: { id: 'tab', kind: 'SELECTION' } });
+  while ((await q.stepQuerySet({ userId, setId: set.setId, batch: 240 })).status === 'BUILDING');
+  const sel = await cmd.createSelection({ ...hdr, setId: set.setId, sort: 'manual', defaultSelected: true, consumerId: 'tab' });
+  for (const body of [
+    { kind: 'BULK_PATCH', selectionId: sel.selectionId, selectionVersion: '0', patch: { color: '#123456' } },
+    { kind: 'TAG_RENAME', rename: { from: 'pop', to: 'disco' } },
+  ]) {
+    let op = await cmd.createOperation({ ...hdr, idempotencyKey: key(), ...body });
+    while (['QUEUED', 'RUNNING'].includes(op.status)) op = await cmd.stepOperation({ ...hdr, operationId: op.operationId });
+  }
+  const versions = (await pool.query('SELECT beat_version::text,action FROM catalog_beat_history ORDER BY beat_version::bigint')).rows;
+  assert.deepEqual(versions.map((r) => r.beat_version), ['1','2','3','4','6','7','8']);
+  assert.deepEqual(versions.slice(-2).map((r) => r.action), ['BULK_PATCH','TAG_RENAME']);
+  assert.equal((await require('../../catalog/facets').facetsOracleDiff(pool, userId, generationId)).differences, 0);
 }));

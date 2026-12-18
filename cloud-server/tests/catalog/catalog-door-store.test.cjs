@@ -83,6 +83,8 @@ test('loadFacts: beat and sharing defaults, door rows with the owner, kinds cach
   ]);
   const doorQuery = c1.queries.find((q) => q.sql.startsWith('WITH ids'));
   assert.deepEqual(doorQuery.params, [OWNER, ['b-1'], 'u-v', HASH]);
+  assert.equal(decideAccess({ viewerId: 'u-v', beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: 'DOWNLOAD', now: at.getTime() - 1 }).allowed, false);
+  facts.doors[1].friendMatch = true;
   const verdict = decideAccess({ viewerId: 'u-v', beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: 'DOWNLOAD', now: at.getTime() - 1 });
   assert.deepEqual([verdict.allowed, verdict.via && verdict.via.kind], [true, 'COWORK']);
   // visible in the profile (public-visibility.publicBeatSql in SQL) and downloadable; the kinds table is read once per store

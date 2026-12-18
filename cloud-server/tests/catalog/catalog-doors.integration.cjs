@@ -230,6 +230,8 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await hidden({ slotKey: 'FILES:0' }, 'cowork before membership');
     const added = await ds.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '1' });
     assert.deepEqual([added.door.version, added.changed, added.member], ['2', true, { memberUserId: V.userId, state: 'ACTIVE' }]);
+    await hidden({ slotKey: 'FILES:0' }, 'cowork without friendship');
+    await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId,V.userId]);
     assert.equal((await ask({ slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK skips the beat flag');
     assert.equal((await ask()).slotKey, 'MASTER');
     await hidden({ viewerId: B.userId, slotKey: 'FILES:0' }, 'cowork, not a member');

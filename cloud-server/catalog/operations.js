@@ -22,7 +22,8 @@ const { requireUserId, partJobId } = require('./contract');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx, STATEMENT_TIMEOUT_MS } = require('./library-tx');
-const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
+const { applyPatchToDoc, nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
+const history = require('./history');
 const rules = require('./metadata-rules');
 const { assertNameFree } = require('./name-uniqueness');
 const fileKeysMod = require('./file-keys');
@@ -159,7 +160,7 @@ function validateIntent(input) {
 
 // drawers: { writeDrawerFor, recordStored } (cajones, drawers.js). fileKeys: createFileKeys (null en el worker: crear operaciones → 503).
 // Sin cajones no se crea ni se confirma ninguna operación (503 DRAWERS_NOT_READY).
-function createCatalogOperations({ pool = null, authority = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes, drawers = null, fileKeys = null } = {}) {
+function createCatalogOperations({ pool = null, authority = null, catalogConfig = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes, drawers = null, fileKeys = null } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogOperations requires the catalog authority');
   if (typeof resolveAccess !== 'function') throw new Error('createCatalogOperations requires resolveAccess(userId) → { maxBeats: number|null }');
   if (drawers && (typeof drawers.writeDrawerFor !== 'function' || typeof drawers.recordStored !== 'function')) throw new Error('createCatalogOperations drawers require writeDrawerFor and recordStored');
@@ -456,9 +457,16 @@ function createCatalogOperations({ pool = null, authority = null, resolveAccess 
           await client.query("UPDATE catalog_transfer_operations SET status = 'CONFLICT', last_error = 'VERSION_CONFLICT' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
           throw Object.assign(new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version changed since the operation was created', { current_version: b.version, expected_version: o.expected_version }), { commit: true });
         }
+        if (typeof intent.metadata?.name === 'string') await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id);
+        const row = intent.metadata || catalogConfig?.historyEnabled
+          ? (await client.query('SELECT legacy_json FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, o.beat_id])).rows[0] : null;
+        const before = row && JSON.parse(row.legacy_json);
+        if (catalogConfig?.historyEnabled === true) {
+          const after = applyPatchToDoc(before, intent.metadata || {}, { replace: true });
+          const entry = history.change({ ...row, beat_id: o.beat_id, version: b.version }, after, parts.map((p) => p.slot_key));
+          await history.archiveCurrentInTx(client, { uid, gen, changes: [entry], action: 'REPLACE', operationId });
+        }
         if (intent.metadata) {
-          if (typeof intent.metadata.name === 'string') await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id);
-          const before = JSON.parse((await client.query('SELECT legacy_json FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, o.beat_id])).rows[0].legacy_json);
           facetsBefore = await replaceBeatMetadata(client, uid, gen, o.beat_id, before, intent.metadata);
           tagsChanged = true;
         }
