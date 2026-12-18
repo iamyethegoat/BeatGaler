@@ -9,8 +9,8 @@ function rpcError(errorMessage, code, extra = {}) { const e = new Error(errorMes
 function netError(message, code) { return Object.assign(new Error(message), { code }); }
 const peerKey = (peer) => peer?.className === 'InputPeerChannel' ? `channel:${String(peer.channelId)}` : peer?.className === 'InputPeerUser' ? `user:${String(peer.userId)}` : 'self';
 
-function createFakeTelegramServer({ dedupWindowMs = null, legacyCanDelete = true, clock = () => Date.now() } = {}) {
-  const state = { messages: [], nextId: 1000, nextDocId: 5000, uploads: new Map(), documents: new Map(), revokedBots: new Set(), counters: { sends: 0, searches: 0, gets: 0, deletes: 0, uploads: 0, effects: 0, downloads: 0, downloadBytes: 0 } };
+function createFakeTelegramServer({ dedupWindowMs = null, legacyCanDelete = true, clock = () => Date.now(), firstMessageId = 1000 } = {}) {
+  const state = { messages: [], nextId: firstMessageId, nextDocId: 5000, uploads: new Map(), documents: new Map(), revokedBots: new Set(), counters: { sends: 0, searches: 0, gets: 0, deletes: 0, uploads: 0, effects: 0, downloads: 0, downloadBytes: 0 } };
 
   function mkMessage({ peer, request, upload, selfId }) {
     const id = state.nextId++;

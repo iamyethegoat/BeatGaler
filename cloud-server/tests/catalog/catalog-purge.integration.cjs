@@ -54,7 +54,9 @@ async function withDb(fn, { max = 10 } = {}) {
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
-function modules(pool, { server = createFakeTelegramServer(), journal = journalMod.createMemoryDeletionJournal(), gatewayWrap = (x) => x } = {}) {
+// Todas las bibliotecas suben al mismo cajón y un chat nunca reutiliza ids de mensaje: cada servidor fake numera en su propio tramo.
+let serverSeq = 0;
+function modules(pool, { server = createFakeTelegramServer({ firstMessageId: 1000 + 100_000 * serverSeq++ }), journal = journalMod.createMemoryDeletionJournal(), gatewayWrap = (x) => x } = {}) {
   const a = auth(pool);
   const client = server.session({ selfId: '20' });
   const gateway = gatewayWrap({ ...telegramOp.createOperatorTelegram({ client, sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) }), client });
