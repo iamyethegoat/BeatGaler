@@ -36,7 +36,7 @@ async function withDb(fn, { max = 8 } = {}) {
   } finally { await pool.end(); await h.cleanup(); }
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
-const mk = (pool) => ({ cmd: commands.createCatalogCommands({ pool, authority: auth(pool) }), q: queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS }) });
+const mk = (pool, catalogConfig) => ({ cmd: commands.createCatalogCommands({ pool, authority: auth(pool), catalogConfig }), q: queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS }) });
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -330,7 +330,7 @@ test('selección CAS: Select All por conjunto READY, exclusiones, rangos inclusi
 }));
 
 test('bulk: operación congelada sobre selección, lotes de 50 con journal/checkpoint, conflicto externo tras el lote 2 conserva lo confirmado, resume con revisión explícita, workers duplicados, cancel, respuesta perdida precommit', () => withDb(async (pool, h) => {
-  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool);
+  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool, { historyEnabled: true });
   await seedBeats(pool, lib, gen(130));
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const set = await q.createQuerySet({ userId: lib.userId, query: {}, consumer: { id: 'tab', kind: 'SELECTION' } });
@@ -350,6 +350,11 @@ test('bulk: operación congelada sobre selección, lotes de 50 con journal/check
   await cmd.patchBeat({ ...hdr, beatId: 'b0128', idempotencyKey: key(), expectedVersion: '1', patch: { rating: 1 } });
   const s3 = await cmd.stepOperation({ ...hdr, operationId: op.operationId });
   assert.deepEqual([s3.status, s3.progress.confirmed, s3.progress.conflictBatchSeq, s3.conflict.reason], ['CONFLICT', 100, 3, 'REVISION_CHANGED']);
+  const { rows: [archived] } = await pool.query(`SELECT count(*)::int AS n, count(DISTINCT a.operation_id)::int AS ops
+    FROM catalog_beat_history h JOIN catalog_edit_audit a
+      ON (a.user_id,a.generation_id,a.beat_id,a.from_version)=(h.user_id,h.generation_id,h.beat_id,h.beat_version)
+    WHERE h.user_id=$1 AND h.action='BULK_PATCH' AND a.operation_id=$2 AND a.actor_id=$1`, [lib.userId, op.operationId]);
+  assert.deepEqual(archived, { n: 100, ops: 1 });
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_beats WHERE user_id = $1 AND color = '#123456'", [lib.userId])).rows[0].n, 100, 'ni más ni menos que los 2 lotes confirmados');
   const detail = await cmd.getOperation({ userId: lib.userId, operationId: op.operationId });
   assert.deepEqual(detail.batches.map((b) => [b.batchSeq, b.status, b.itemCount]), [[1, 'COMMITTED', 50], [2, 'COMMITTED', 50], [3, 'CONFLICT', 0]]);
@@ -404,7 +409,7 @@ test('bulk: operación congelada sobre selección, lotes de 50 con journal/check
 }));
 
 test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre ambos scopes, fusión con tag existente, dedupe exacto, status/fechas/refs intactos, bulk trash/restore con NOT_EXECUTED → PARTIAL, feed /changes', () => withDb(async (pool) => {
-  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool);
+  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool, { historyEnabled: true });
   await seedBeats(pool, lib, gen(120, (i) => ({ tags: i % 3 === 0 ? ['Dark', 'dark', 'moody'] : i % 3 === 1 ? ['moody'] : [' dark '], artwork: { telegram_message_id: 1000 + i } })));
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   await cmd.trashBeats({ ...hdr, idempotencyKey: key(), items: Array.from({ length: 10 }, (_, i) => ({ beatId: `b${String(i).padStart(4, '0')}`, expectedVersion: '1' })) });
@@ -417,6 +422,13 @@ test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre amb
   let st = op; let steps = 0;
   while (['QUEUED', 'RUNNING'].includes(st.status)) { st = await cmd.stepOperation({ ...hdr, operationId: op.operationId }); steps++; }
   assert.deepEqual([st.status, st.progress.confirmed, steps], ['COMPLETED', 80, 2], '80 miembros = 50 + 30: el segundo lote cierra sin paso extra');
+  const { rows: archived } = await pool.query(`SELECT beat_id,beat_version::text,metadata_json,changed_json
+    FROM catalog_beat_history WHERE user_id=$1 AND action='TAG_RENAME' ORDER BY beat_id`, [lib.userId]);
+  assert.equal(archived.length, 80);
+  assert.ok(archived.every(row => JSON.parse(row.changed_json).fields.join() === 'tags'));
+  assert.deepEqual([archived[0].beat_id, archived[0].beat_version, JSON.parse(archived[0].metadata_json).tags],
+    ['b0000', '2', ['Dark', 'dark', 'moody']]);
+  assert.ok(!archived.some(row => row.beat_id === 'b0001'));
   const docs = (await pool.query("SELECT beat_id, legacy_json, state FROM catalog_beats WHERE user_id = $1 ORDER BY beat_id", [lib.userId])).rows.map((r) => ({ id: r.beat_id, state: r.state, ...JSON.parse(r.legacy_json) }));
   assert.deepEqual(docs[0].tags, ['moody'], 'Dark + dark + moody → moody (dedupe exacto preservando orden)');
   assert.deepEqual(docs[2].tags, ['moody'], "' dark ' → moody");

@@ -24,6 +24,8 @@ const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cj
 const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
 const graph = require('../../social/graph');
 const { createCowork } = require('../../catalog/cowork');
+const { createCoworkEdits } = require('../../catalog/cowork-edits');
+const { createHistory } = require('../../catalog/history');
 const { requireCoworkEditInTx, requirePlan } = require('../../catalog/cowork-access');
 const { createInbox } = require('../../social/inbox');
 const { createFolders } = require('../../catalog/folders');
@@ -92,13 +94,19 @@ async function nativeLibrary(pool) {
 }
 const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
 // Un beat con MASTER (escuchar) y FILES:0 (descargar), subido como el navegador y confirmado.
-async function seedBeat(pool, m, lib, name) {
+async function seedBeat(pool, m, lib, name, { artwork = false } = {}) {
   const hdr = hdrOf(lib);
   const master = crypto.randomBytes(5000); const wav = crypto.randomBytes(7000);
   const part = (partKey, slotKey, role, bytes, filename, mime) => ({ partKey, slotKey, role, partIndex: 0, size: bytes.length, sha256: sha(bytes), filename, mime });
-  const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT',
-    parts: [part('m0', 'MASTER', 'MASTER', master, 'beat.mp3', 'audio/mpeg'), part('w0', 'FILES:0', 'WAV', wav, 'beat.wav', 'audio/wav')], metadata: { name } } });
-  for (const [k, bytes] of [['m0', master], ['w0', wav]]) {
+  const parts = [part('m0', 'MASTER', 'MASTER', master, 'beat.mp3', 'audio/mpeg'), part('w0', 'FILES:0', 'WAV', wav, 'beat.wav', 'audio/wav')];
+  const files = [['m0', master], ['w0', wav]];
+  if (artwork) {
+    const art = crypto.randomBytes(2000);
+    parts.push(part('a0', 'ARTWORK', 'ARTWORK', art, 'cover.png', 'image/png'));
+    files.push(['a0', art]);
+  }
+  const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts, metadata: { name } } });
+  for (const [k, bytes] of files) {
     const cap = await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: k });
     assert.equal((await m.transport.uploadPart({ ...hdr, token: cap.token, stream: Readable.from([bytes]) })).status, 200);
   }
@@ -114,6 +122,109 @@ function spyConsole() {
   for (const k of Object.keys(saved)) console[k] = (...a) => lines.push(a.map(text).join(' '));
   return { lines, restore: () => Object.assign(console, saved) };
 }
+
+test('S7: PATCH del invitado comparte CAS, protege la portada anterior y deduplica después de autorizar', () => withDb(async (pool) => {
+  const owner = await nativeLibrary(pool);
+  const guest = await nativeLibrary(pool);
+  const otherGuest = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beatId = await seedBeat(pool, m, owner, 'Edit', { artwork: true });
+  const hdr = hdrOf(owner);
+  const resolveAccess = async () => catalogLimits(null);
+  const libraryTx = createLibraryTx({ pool, authority: m.a, variant: 'cowork-edits' });
+  const ports = { pool, libraryTx, catalogConfig, resolveAccess };
+  const { doorStore } = buildDoors({ ...ports, enabled: true, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys });
+  const cowork = createCowork({ ...ports, graph, inbox: createInbox({ pool }) });
+  const acceptFor = async (friendId) => {
+    await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [owner.userId, friendId]);
+    const { grantId } = await cowork.invite({ ...hdr, friendId, beatId, idempotencyKey: key() });
+    const { version: grantVersion } = await cowork.accept({ ...hdr, userId: friendId, grantId, ifMatch: '"1"', idempotencyKey: key() });
+    return { grantId, grantVersion };
+  };
+  const { grantId, grantVersion } = await acceptFor(guest.userId);
+  const otherGrant = await acceptFor(otherGuest.userId);
+  await pool.query('UPDATE catalog_beats SET version=12 WHERE user_id=$1 AND beat_id=$2', [owner.userId, beatId]);
+  const [cover] = (await pool.query("SELECT file_id FROM catalog_current_files WHERE user_id=$1 AND beat_id=$2 AND slot_key='ARTWORK'", [owner.userId, beatId])).rows;
+  const { rows: [{ revision }] } = await pool.query('SELECT revision::text FROM catalog_libraries WHERE user_id=$1', [owner.userId]);
+  const input = { ...hdr, userId: guest.userId, beatId, grantId, grantVersion, ifMatch: '"12"', idempotencyKey: key(),
+    patch: { tags: ['night'], artwork: null } };
+  const edits = createCoworkEdits({ ...ports, doorStore, lockUsers: graph.lockUsers });
+  for (const override of [
+    { sharing: { privacy: 'PUBLIC' } }, { items: [{ beatId }] }, { kind: 'BULK_PATCH' },
+    { patch: { sharing: null } }, { patch: { rating: 5 } }, { patch: { folderId: 'elsewhere' } },
+  ]) await rejects(edits.patchBeat({ ...input, ...override }), 'INPUT_INVALID');
+  await rejects(edits.patchBeat({ ...input, ifMatch: undefined }), 'PRECONDITION_REQUIRED');
+  await rejects(edits.patchBeat({ ...input, ifMatch: 'W/"12"' }), 'INPUT_INVALID');
+  await rejects(edits.patchBeat({ ...input, grantVersion: '1' }), 'VERSION_CONFLICT');
+  for (const flag of ['historyEnabled', 'coworkEnabled']) {
+    const off = createCoworkEdits({ ...ports, catalogConfig: { ...catalogConfig, [flag]: false } });
+    await rejects(off.patchBeat(input), 'NOT_FOUND');
+  }
+
+  // The guest holds the library lock while the owner starts a mutation on another connection.
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const contender = Promise.withResolvers();
+  const racing = createCoworkEdits({ ...ports, doorStore, async lockUsers(client, ...ids) {
+    await graph.lockUsers(client, ...ids);
+    entered.resolve(client);
+    await resume.promise;
+  } });
+  const cmd = commands.createCatalogCommands({ pool, catalogConfig, authority: { ...m.a, requireLibraryForMutation(client, headers) {
+    contender.resolve(client);
+    return m.a.requireLibraryForMutation(client, headers);
+  } } });
+  const ownerPatch = { ...hdr, beatId, idempotencyKey: input.idempotencyKey, expectedVersion: '12', patch: { name: 'Owner retry' } };
+  const first = racing.patchBeat(input);
+  const guestConnection = await Promise.race([entered.promise, first]);
+  const second = cmd.patchBeat(ownerPatch);
+  const ownerConflict = rejects(second, 'VERSION_CONFLICT', e => e.detail.current_version === '13');
+  try {
+    assert.notEqual(await Promise.race([contender.promise, second]), guestConnection);
+  } finally { resume.resolve(); }
+  const [effect] = await Promise.all([first, ownerConflict]);
+  assert.deepEqual(effect, { beatId, version: '13', revision: String(BigInt(revision) + 1n), noop: false, replay: false });
+  assert.equal(await beatVersion(pool, owner, beatId), '13');
+  assert.deepEqual(await edits.patchBeat(input), { ...effect, replay: true });
+  await rejects(edits.patchBeat({ ...input, patch: { name: 'Changed request' } }), 'IDEMPOTENCY_MISMATCH');
+  const noOp = { ...input, ifMatch: '"13"', idempotencyKey: key() };
+  const unchanged = { ...effect, noop: true };
+  assert.deepEqual(await edits.patchBeat(noOp), unchanged);
+  assert.deepEqual(await edits.patchBeat(noOp), { ...unchanged, replay: true });
+  const otherNoOp = { ...noOp, ...otherGrant, userId: otherGuest.userId };
+  assert.deepEqual(await edits.patchBeat(otherNoOp), unchanged);
+  assert.deepEqual(await edits.patchBeat(otherNoOp), { ...unchanged, replay: true });
+
+  const history = await pool.query(`SELECT h.history_id, h.beat_version::text AS version, h.changed_json, f.file_id, v.status
+    FROM catalog_beat_history h JOIN catalog_history_files f USING(user_id,generation_id,beat_id,history_id)
+    JOIN catalog_file_versions v USING(user_id,generation_id,beat_id,file_id)
+    WHERE h.user_id=$1 AND h.beat_id=$2 AND f.slot_key='ARTWORK'`, [owner.userId, beatId]);
+  assert.equal(history.rowCount, 1);
+  const [snapshot] = history.rows;
+  assert.deepEqual([snapshot.version, snapshot.file_id, snapshot.status], ['12', cover.file_id, 'RETIRED']);
+  assert.deepEqual(JSON.parse(snapshot.changed_json), { fields: ['tags'], slots: ['ARTWORK'] });
+  const audit = () => pool.query('SELECT actor_id, from_version::text, to_version::text FROM catalog_edit_audit WHERE user_id=$1 AND beat_id=$2 ORDER BY to_version', [owner.userId, beatId]);
+  assert.deepEqual((await audit()).rows, [{ actor_id: guest.userId, from_version: '12', to_version: '13' }]);
+  const events = await pool.query("SELECT version::text FROM catalog_events WHERE user_id=$1 AND beat_id=$2 AND kind='BEAT_PATCHED' AND version>=12", [owner.userId, beatId]);
+  assert.deepEqual(events.rows, [{ version: '13' }]);
+  const current = await pool.query("SELECT slot_key FROM catalog_current_files WHERE user_id=$1 AND beat_id=$2 ORDER BY slot_key", [owner.userId, beatId]);
+  assert.deepEqual(current.rows.map(r => r.slot_key), ['FILES:0', 'MASTER']);
+  const facets = await pool.query("SELECT beat_count::text FROM catalog_facets WHERE user_id=$1 AND scope='ACTIVE' AND norm_key='night'", [owner.userId]);
+  assert.deepEqual(facets.rows, [{ beat_count: '1' }]);
+
+  const updated = await cmd.patchBeat({ ...ownerPatch, expectedVersion: '13' });
+  assert.equal(updated.beat.version, '14', 'el dueño puede reutilizar la misma clave');
+  const other = { ...hdrOf(guest), idempotencyKey: key() };
+  const trash = { items: [{ beatId, expectedVersion: '14' }] };
+  await rejects(cmd.trashBeats({ ...other, ...trash }), 'VERSION_CONFLICT');
+  await rejects(createHistory({ libraryTx, catalogConfig }).restore({ ...other, beatId, historyId: snapshot.history_id, ifMatch: '"14"' }), 'NOT_FOUND');
+  await cmd.trashBeats({ ...hdr, ...trash, idempotencyKey: key() });
+  await rejects(cmd.restoreBeats({ ...other, items: [{ beatId, expectedVersion: '15' }] }), 'VERSION_CONFLICT');
+  await rejects(edits.patchBeat(input), 'NOT_FOUND');
+  await cowork.revoke({ ...hdr, grantId, ifMatch: '"2"', idempotencyKey: key() });
+  await cmd.restoreBeats({ ...hdr, items: [{ beatId, expectedVersion: '15' }], idempotencyKey: key() });
+  await rejects(edits.patchBeat(input), 'NOT_FOUND');
+}));
 
 test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, otro dueño, papelera, cuarentena; la clave fuera de logs', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const B = await nativeLibrary(pool);

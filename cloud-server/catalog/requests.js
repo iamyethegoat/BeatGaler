@@ -10,9 +10,13 @@ const { CatalogQueryError, inputInvalid } = require('./cursor');
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
+function requireIdempotencyKey(key) {
+  if (typeof key !== 'string' || !IDEMPOTENCY_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY');
+}
+
 // Validación previa a abrir la transacción → hash de la petición.
 function requestHash(op, idempotencyKey, request) {
-  if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+  requireIdempotencyKey(idempotencyKey);
   return sha256Hex(canonicalJson({ op, ...request }));
 }
 
@@ -34,4 +38,4 @@ function mutateOnce(libraryTx, op, { userId, era, epoch, idempotencyKey }, reque
   return libraryTx.mutate(userId, { era, epoch }, (tx) => onceInTx(tx.client, { userId: tx.uid, idempotencyKey, hash }, () => apply(tx)));
 }
 
-module.exports = { requestHash, onceInTx, mutateOnce };
+module.exports = { requireIdempotencyKey, requestHash, onceInTx, mutateOnce };

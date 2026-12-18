@@ -2,10 +2,11 @@
 // T07 — Comandos: transformación del documento canónico, precondiciones y contratos con pool falso. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const commands = require('../../catalog/commands.js');
 const authority = require('../../catalog/authority.js');
 const { beatRowsFromDoc, patchBeatDto } = require('../../catalog/beat-projection');
+const { createCoworkEdits } = require('../../catalog/cowork-edits');
 
 function fakePool({ lib = null, onQuery = null } = {}) {
   const statements = [];
@@ -27,6 +28,48 @@ const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_st
   active_count: '3', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true, generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
 const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }), ...options });
 const H = { era: 'era-1', epoch: '1', idempotencyKey: 'k-1' };
+
+test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acceso antes de repetir', async () => {
+  const grantId = randomUUID();
+  const request = { ...H, userId: 'guest', grantId, grantVersion: '2', beatId: 'beat', ifMatch: '"12"', patch: { tags: ['trap'] } };
+  let saved;
+  const pool = fakePool({ lib: LIB, onQuery(sql, params) {
+    if (sql.includes('SELECT user_id FROM catalog_cowork')) {
+      assert.deepEqual(params, [grantId, 'guest']);
+      return { rows: [{ user_id: LIB.user_id }] };
+    }
+    if (sql.includes('SELECT beat_id, state')) return { rows: [{ version: '12', state: 'ACTIVE', legacy_json: '{"tags":["trap"]}' }] };
+    if (sql.includes('FROM catalog_cowork_requests')) return { rows: saved ? [saved] : [] };
+    if (sql.startsWith('INSERT INTO catalog_cowork_requests')) {
+      assert.deepEqual(params.slice(0, 3), [LIB.user_id, 'guest', H.idempotencyKey]);
+      saved = { request_hash: params[3], result_json: params[4] };
+      return { rows: [] };
+    }
+    if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('el no-op solo guarda su resultado');
+  } });
+  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const { createLibraryTx } = require('../../catalog/library-tx');
+  let active = true;
+  const edits = createCoworkEdits({
+    pool, libraryTx: createLibraryTx({ pool, authority: a, variant: 'cowork-edits' }),
+    catalogConfig: { historyEnabled: true, coworkEnabled: true },
+    resolveAccess: async (ownerId) => { assert.equal(ownerId, LIB.user_id); return {}; },
+    lockUsers: async () => {},
+    doorStore: { async loadFacts() {
+      return { beat: { ownerId: LIB.user_id, state: 'ACTIVE', profileVisible: false }, doors: active ? [{
+        grantId, grantVersion: '2', generationId: LIB.active_generation_id, doorId: 'door', ownerId: LIB.user_id,
+        kind: 'COWORK', mode: 'RESTRICTED', state: 'ACTIVE', memberMatch: true, friendMatch: true, coversBeat: true,
+      }] : [] };
+    } },
+  });
+  const result = { beatId: 'beat', version: '12', revision: '5', noop: true, replay: false };
+  assert.deepEqual(await edits.patchBeat(request), result);
+  assert.deepEqual(await edits.patchBeat(request), { ...result, replay: true });
+  assert.equal(pool.statements.filter(({ sql }) => sql.includes('SELECT beat_id, state')).length, 1);
+  active = false;
+  await assert.rejects(edits.patchBeat(request), { status: 404, code: 'NOT_FOUND' });
+  assert.equal(pool.statements.filter(({ sql }) => sql.includes('FROM catalog_cowork_requests')).length, 2);
+});
 
 test('rechaza un job de reanudación de 65 caracteres antes de consultar SQL', async () => {
   const pool = fakePool();
