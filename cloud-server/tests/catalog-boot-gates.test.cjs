@@ -14,7 +14,7 @@ const PROD = { BEATGALER_DEPLOYMENT_ENV: 'production' };
 const GATE_B = 'STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.';
 const GATE_A_NO_PG = 'STOP-GATE: reused bot risk acceptance requires an enabled native PostgreSQL authority';
 const GATE_GW_PROD = 'STOP-GATE: BEATGALER_CATALOG_GATEWAY_ENABLED=true in production requires proven G2 or explicitly accepted reused-bot risk; refusing to start.';
-const OFF_LINE = '[catalog] native=not-mounted cursor-keys=n/a gateway=none journal=none drawers=off doors=off share=off social=off';
+const OFF_LINE = '[catalog] native=not-mounted cursor-keys=n/a gateway=none journal=none drawers=off doors=off share=off social=off history=off cowork=off';
 
 function assertRefused(result, message) {
   assert.equal(result.listening, false, `El Cloud no debe llegar a listen.\n${result.output.slice(-1500)}`);
@@ -80,6 +80,6 @@ test('G-d/G-e: el journal en disco solo se refleja cuando se configura el direct
   try {
     const r = await bootCloud({ BEATGALER_CATALOG_JOURNAL_DIR: dir });
     assert.equal(r.failureMessage, null, r.output.slice(-1500));
-    assert.equal(r.catalogLine, '[catalog] native=not-mounted cursor-keys=n/a gateway=none journal=file drawers=off doors=off share=off social=off');
+    assert.equal(r.catalogLine, '[catalog] native=not-mounted cursor-keys=n/a gateway=none journal=file drawers=off doors=off share=off social=off history=off cowork=off');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
