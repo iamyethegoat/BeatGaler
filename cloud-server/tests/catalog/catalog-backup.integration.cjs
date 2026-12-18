@@ -290,7 +290,8 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   const store = backupMod.createMemoryBackupStore();
   await bkOf(src).createBackup({ store, backupId: 'bkO2' });
   const names = JSON.parse(store.files.get('bkO2/manifest.json').toString()).tables.map((t) => t.name);
-  for (const t of [...OLA2_TABLES, 'transport_bots']) assert.ok(names.includes(t), `${t} entra en el backup`);
+  // 0084: su archivo de elecciones de descarga entra por el prefijo catalog_ (vacío en una base nacida después de 0084).
+  for (const t of [...OLA2_TABLES, 'transport_bots', 'catalog_access_0084_archive']) assert.ok(names.includes(t), `${t} entra en el backup`);
   assert.deepEqual(backupMod.SEEDED_TABLES, ['access_door_kinds']);
   const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA2_TABLES.map(async (t) => [t, await tableCount(pool, t)])));
   const want = await countsOf(src);

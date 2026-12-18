@@ -29,9 +29,38 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- Archive of what the drops below would lose, so this migration can be undone (rollback note at the end). One row per source row:
+-- its primary key, the dropped column and its value as text. Nothing in the app reads it; the catalog backup carries it (catalog_*),
+-- and it goes with the library (ON DELETE CASCADE), like the rows it copies.
+CREATE TABLE catalog_access_0084_archive (
+  source_table text NOT NULL,
+  owner_user_id text NOT NULL REFERENCES catalog_libraries(user_id) ON DELETE CASCADE,
+  item_id text NOT NULL, -- access_doors.door_id or catalog_beat_sharing.beat_id
+  column_name text NOT NULL,
+  value text NOT NULL CHECK (value IN ('LISTEN', 'LISTEN_DOWNLOAD', 'true', 'false')),
+  archived_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (source_table, owner_user_id, item_id),
+  CHECK ((source_table, column_name) IN (('access_doors', 'rights'), ('catalog_beat_sharing', 'downloadable')))
+);
+REVOKE ALL ON catalog_access_0084_archive FROM PUBLIC;
+INSERT INTO catalog_access_0084_archive(source_table, owner_user_id, item_id, column_name, value)
+  SELECT 'access_doors', owner_user_id, door_id, 'rights', rights FROM access_doors;
+INSERT INTO catalog_access_0084_archive(source_table, owner_user_id, item_id, column_name, value)
+  SELECT 'catalog_beat_sharing', owner_user_id, beat_id, 'downloadable', downloadable::text FROM catalog_beat_sharing;
+-- download_overrides_beat is seed data (0054, 0060: true for PURCHASE, COWORK and PACK), not an owner's choice. It is not archived (a
+-- seeded table compares equal on restore); instead the migration stops if any row differs, so the rollback can rebuild it from the seed.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM access_door_kinds WHERE download_overrides_beat IS DISTINCT FROM (kind IN ('PURCHASE', 'COWORK', 'PACK'))) THEN
+    RAISE EXCEPTION '0084: access_door_kinds.download_overrides_beat differs from its seed; archive it before dropping the column';
+  END IF;
+END $$;
+
 -- Dropping rights also removes its single-column CHECK.
 ALTER TABLE access_doors DROP COLUMN rights;
 ALTER TABLE access_door_kinds DROP COLUMN download_overrides_beat;
 ALTER TABLE catalog_beat_sharing DROP COLUMN downloadable;
+
+-- Rollback by hand from the archive: docs/adr/0005-cajones-cifrado-puertas.md (never run by the runner).
 
 COMMIT;

@@ -1,10 +1,12 @@
 'use strict';
 // Ola 3 · S1 — migraciones 0060 (Quick Packs y enlaces) y 0061 (arriendos de visitante) contra PostgreSQL aislado (solo CI:
 // `node scripts/catalog-check.cjs T03`). Estado PAUSED, token fijo, REVOKED definitivo, tablas laterales con su tipo de puerta, techo de
-// 500 beats por puerta, papel del bot de cada arriendo, semilla de tipos y checksums del runner.
+// 500 beats por puerta, papel del bot de cada arriendo, semilla de tipos y checksums del runner. 0084: archivo de las elecciones de descarga
+// retiradas y su vuelta atrás (ADR 0005).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
@@ -40,6 +42,9 @@ const door = (pool, n, kind, { mode = kind === 'INBOX' ? 'RESTRICTED' : 'OPEN', 
   'INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6)',
   ['u1', doorId(n), kind, mode, token ? sha(`token-${n}`) : null, kek]);
 const setDoor = (pool, n, set) => one(pool, `UPDATE access_doors SET ${set} WHERE door_id = $1`, [doorId(n)]);
+// 0084: what its archive holds, in a fixed order.
+const archived = async (pool) => (await pool.query(`SELECT source_table, owner_user_id, item_id, column_name, value FROM catalog_access_0084_archive
+  ORDER BY source_table, item_id COLLATE "C"`)).rows;
 // n beats (b-<from>…) en una sola sentencia.
 const addBeats = (q, n, count, from = 0) => q.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
   SELECT 'u1', $1, 'b-' || g, g FROM generate_series($2::int, $2::int + $3::int - 1) g`, [doorId(n), from, count]);
@@ -163,6 +168,11 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
   assert.deepEqual(up.applied, all.map((m) => m.version).filter((v) => v > '0055'), 'sube todo lo de después de la Ola 2, sin saltos');
   assert.deepEqual((await pool.query("SELECT beat_id, privacy FROM catalog_beat_sharing WHERE owner_user_id = 'u1' ORDER BY beat_id")).rows,
     [{ beat_id: 'a', privacy: 'PUBLIC' }, { beat_id: 'b', privacy: 'PRIVATE' }]);
+  assert.deepEqual(await archived(pool), [
+    { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(1), column_name: 'rights', value: 'LISTEN' },
+    { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'a', column_name: 'downloadable', value: 'false' },
+    { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'b', column_name: 'downloadable', value: 'true' },
+  ], '0084 keeps the old download choices in its archive');
   assert.deepEqual(up.applied.slice(0, OLA3.length), OLA3);
   assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }], 'NOT VALID: la puerta de antes se queda');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 1'), 'OK', 'una puerta de antes puede recibir su primera versión de clave');
@@ -174,3 +184,45 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
   await pool.query("UPDATE schema_migrations SET checksum_sha256 = $1 WHERE version = '0061'", [sha('edited')]);
   await assert.rejects(mig.applyMigrations(pool), /0061 checksum mismatch/);
 }, { upTo: '0055' }));
+
+test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vuelta atrás del ADR 0005 las devuelve y 0084 se repite igual', () => withDb(async (pool) => {
+  await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ('u1', 'a', 'PUBLIC', true), ('u1', 'b', 'PRIVATE', false)");
+  await pool.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES
+    ('u1', $1, 'LINK', 'OPEN', 'LISTEN', $3, 1), ('u1', $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD', NULL, NULL)`, [doorId(1), doorId(2), sha('t')]);
+  const want = [
+    { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(1), column_name: 'rights', value: 'LISTEN' },
+    { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(2), column_name: 'rights', value: 'LISTEN_DOWNLOAD' },
+    { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'a', column_name: 'downloadable', value: 'true' },
+    { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'b', column_name: 'downloadable', value: 'false' },
+  ];
+  const dropped = async () => (await pool.query(`SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'public'
+    AND (table_name, column_name) IN (('access_doors', 'rights'), ('access_door_kinds', 'download_overrides_beat'), ('catalog_beat_sharing', 'downloadable'))`))
+    .rows.map((r) => r.c).sort();
+  assert.deepEqual((await mig.applyMigrations(pool)).applied, ['0084']);
+  assert.deepEqual(await archived(pool), want, 'every door and sharing row keeps its choice, by its primary key');
+  assert.deepEqual(await dropped(), []);
+
+  // A door and a sharing row made after 0084 have no archived choice.
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ('u1', $1, 'LINK', 'OPEN', $2, 1)", [doorId(3), sha('t3')]);
+  await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ('u1', 'c', 'PRIVATE')");
+  const adr = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'adr', '0005-cajones-cifrado-puertas.md'), 'utf8');
+  const rollback = /```sql\n([\s\S]*?)```/.exec(adr.slice(adr.indexOf('0084 tiene vuelta atrás')))[1];
+  const c = await pool.connect();
+  try { await c.query(rollback); } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE version = '0084'")).rows[0].n, 0);
+  assert.equal((await pool.query("SELECT to_regclass('catalog_access_0084_archive') AS t")).rows[0].t, null);
+  assert.deepEqual(await dropped(), ['access_door_kinds.download_overrides_beat', 'access_doors.rights', 'catalog_beat_sharing.downloadable']);
+  assert.deepEqual((await pool.query('SELECT door_id, rights FROM access_doors ORDER BY door_id')).rows,
+    [{ door_id: doorId(1), rights: 'LISTEN' }, { door_id: doorId(2), rights: 'LISTEN_DOWNLOAD' }, { door_id: doorId(3), rights: 'LISTEN_DOWNLOAD' }]);
+  assert.deepEqual((await pool.query('SELECT beat_id, downloadable FROM catalog_beat_sharing ORDER BY beat_id')).rows,
+    [{ beat_id: 'a', downloadable: true }, { beat_id: 'b', downloadable: false }, { beat_id: 'c', downloadable: false }]);
+  assert.deepEqual(Object.fromEntries((await pool.query('SELECT kind, download_overrides_beat AS o FROM access_door_kinds')).rows.map((r) => [r.kind, r.o])),
+    { PURCHASE: true, COWORK: true, INBOX: false, PACK: true, LINK: false, PROFILE: false }, 'the seed of 0054 and 0060');
+
+  // 0084 runs again on the rolled-back base and archives the same choices (plus the rows made in between).
+  assert.deepEqual((await mig.applyMigrations(pool)).applied, ['0084']);
+  assert.deepEqual(await archived(pool), [...want.slice(0, 2),
+    { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(3), column_name: 'rights', value: 'LISTEN_DOWNLOAD' },
+    ...want.slice(2),
+    { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'c', column_name: 'downloadable', value: 'false' }]);
+}, { upTo: '0083' }));

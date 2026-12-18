@@ -127,6 +127,8 @@ const CATALOG_REQUIRED_TABLES = Object.freeze([
   'catalog_public_profiles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
   // Ola 5 (0083): saved copies and their idempotency.
   'catalog_beat_copies', 'catalog_copy_requests',
+  // 0084: archive of the dropped download choices, only for the rollback (the app never reads it).
+  'catalog_access_0084_archive',
 ]);
 // Guardas 0027 que el contrato exige presentes (NATIVO r2.1 §3.2, §5.1, §6, §7). No relajan nada de 0026.
 const CATALOG_NATIVE_REQUIRED = Object.freeze([
