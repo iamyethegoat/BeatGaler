@@ -60,7 +60,8 @@ test('catalog/ no importa transporte ni red', () => {
       // (door-store.insertDoorInTx, solo SQL): SQL y reglas, sin red.
       './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
     // S6: only the SQL scope and the pure decision. Social locks and Inbox stay injected.
-    if (f === 'cowork.js' || f === 'door-store.js') allowed.push('./cowork-access');
+    if (['cowork.js', 'cowork-edits.js', 'door-store.js'].includes(f)) allowed.push('./cowork-access');
+    if (f === 'cowork-edits.js') allowed.push('./cowork'); // deduplicación SQL por actor
     if (f === 'cowork-access.js') allowed.push('./doors');
     if (f === 'config.js') allowed.push('../runtime-env');
     if (f === 'file-keys.js') allowed.push('../secret-envelope');
