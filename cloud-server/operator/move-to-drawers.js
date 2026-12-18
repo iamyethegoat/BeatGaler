@@ -27,7 +27,7 @@ const { writeDrawerFor, recordStored } = require('../catalog/drawers');
 const { sharedTx } = require('../catalog/library-tx');
 const { loadAccessRow } = require('../catalog/media');
 const { storedDocumentFor } = require('../catalog/transport-gateway');
-const { databaseUrlArg } = require('./database-url-arg');
+const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 
 const HELP = `move-to-drawers — traslado de una sola vez de los archivos en claro a los cajones cifrados (Ola 2, T1)
 
@@ -499,7 +499,7 @@ async function main(argv) {
   const { Pool } = require('pg');
   const { resolveSecretEnvelopeKeyring } = require('../secret-envelope-provider');
   // Una conexión la ocupa el cerrojo MASTER mientras dura la sesión; las otras dos, el traslado.
-  const pool = new Pool({ connectionString: db.url, max: 3, application_name: 'beatgaler-move-to-drawers' });
+  const pool = new Pool({ connectionString: db.url, ssl: operatorSsl(), max: 3, application_name: 'beatgaler-move-to-drawers' });
   pool.on('error', () => {});
   const encodedUrl = JSON.stringify(db.url).slice(1, -1);
   const serialize = (value, indent) => JSON.stringify(value, null, indent).replaceAll(encodedUrl, '<redacted>');

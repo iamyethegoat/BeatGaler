@@ -18,4 +18,10 @@ function databaseUrlArg(argv, env = getRuntimeEnv()) {
   return null;
 }
 
-module.exports = { databaseUrlArg };
+/** TLS como el Cloud (postgres-runtime-config.js): solo con BEATGALER_POSTGRES_SSL_MODE=require, que fija beatgaler-start en producción
+ *  (RDS rechaza conexiones sin cifrar). Sin la variable, sin TLS: el LAB y la CI usan PostgreSQL local. */
+function operatorSsl(env = getRuntimeEnv()) {
+  return String(env.BEATGALER_POSTGRES_SSL_MODE || '').toLowerCase() === 'require' ? { rejectUnauthorized: true } : false;
+}
+
+module.exports = { databaseUrlArg, operatorSsl };
