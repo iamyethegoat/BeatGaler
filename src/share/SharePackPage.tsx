@@ -18,6 +18,7 @@ import type { Beat } from "../types";
 import { beatMp3, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { ShareBeat, SharePage } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
+import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { createSharePlayer, type SharePlayer, type SharePlayerState } from "./sharePlayer";
 import "./share.css";
 
@@ -57,8 +58,9 @@ function reportBeat(doorToken: string, beat: ShareBeat, owner: string | null | u
 }
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
-/** A cover on its way: an empty picture over the dark square of share.css. */
-const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAA==";
+/** A cover on its way: an empty picture over the dark square of share.css. A valid 1×1 transparent GIF: Safari draws a broken-image
+ *  icon for an invalid one (Chrome draws nothing). */
+const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 const CLOCK_EVENTS = ["timeupdate", "durationchange", "loadedmetadata", "seeked", "emptied"] as const;
 
@@ -329,11 +331,11 @@ export function SharePackPage({ session }: { session: ShareSession }) {
           </header>
         )}
       </div>
-      {current && player && <Suspense fallback={null}><Player beat={playerBeat(current, covers[current.beatId])} playing={pausable} clock={clock} volume={1}
+      {current && player && <ShareErrorBoundary><Suspense fallback={null}><Player beat={playerBeat(current, covers[current.beatId])} playing={pausable} clock={clock} volume={1}
         queue={[]} currentIndex={-1} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
         onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())} onPrev={() => player.prev()} onNext={() => player.next()}
         onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop}
-        onAddBeat={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} /></Suspense>}
+        onAddBeat={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} /></Suspense></ShareErrorBoundary>}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
     </main>
   );
