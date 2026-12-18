@@ -15,7 +15,7 @@ test('0083 populated upgrade keeps data, isolates grants and permanently closes 
   const h = await db.createCatalogTestDb();
   const pool = new Pool(h.config);
   try {
-    await applyMigrations(pool, listMigrations().filter((m) => m.version <= '0083'));
+    await applyMigrations(pool, listMigrations().filter((m) => m.version <= '0084'));
     await pool.query(`INSERT INTO users(id,email) VALUES ('a','a@fake.invalid'),('b','b@fake.invalid');
       INSERT INTO vaults(id,user_id,telegram_chat_id) VALUES ('v','a','-1001');
       INSERT INTO catalog_libraries(user_id,vault_id) VALUES ('a','v');
