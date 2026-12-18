@@ -93,7 +93,7 @@ async function nativeLibrary(pool) {
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id };
 }
 const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
-// Un beat con MASTER (escuchar) y FILES:0 (descargar), subido como el navegador y confirmado.
+// Un beat con MASTER (el MP3, que abre cualquier puerta) y FILES:0 (stems: solo compra o colaboración), subido como el navegador y confirmado.
 async function seedBeat(pool, m, lib, name, { artwork = false } = {}) {
   const hdr = hdrOf(lib);
   const master = crypto.randomBytes(5000); const wav = crypto.randomBytes(7000);
@@ -273,7 +273,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await ask({ viewerId: null, doorToken: tLink })).fileId, got.fileId, 'an OPEN link opens to an anonymous visitor too');
     await hidden({ doorToken: newToken() }, 'wrong token');
     await hidden({}, 'link without its token');
-    assert.equal((await ask({ doorToken: tLink, slotKey: 'FILES:0' })).beatId, beatA);
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'a link opens the MP3, never the stems');
 
     // 3) Otro dueño: su token no abre los beats de A; no ve ni toca las puertas de A; su PROFILE no abre los beats públicos de A
     const tB = tokenOf((await linkFor(B, beatB)).link.path);
@@ -296,7 +296,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     const profile = { door: { doorId: (await pool.query('SELECT profile_door_id FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0].profile_door_id } };
     assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind the PROFILE door');
     assert.equal((await ask()).fileId, got.fileId);
-    assert.equal((await ask({ slotKey: 'FILES:0' })).beatId, beatA);
+    await hidden({ slotKey: 'FILES:0' }, 'the public profile opens the MP3, never the stems');
     await sharing('PRIVATE');
     await hidden({ viewerId: null }, 'private beat behind a PROFILE door');
     await hidden({ slotKey: 'FILES:0' }, 'private beat');
@@ -327,12 +327,8 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await ask({ doorToken: tLink })).beatId, beatA);
 
     tDownload = tokenOf((await pack()).pack.path);
-    const wav = await ask({ doorToken: tDownload, slotKey: 'FILES:0' });
-    assert.deepEqual([wav.slotKey, wav.role, wav.encryption.scheme], ['FILES:0', 'WAV', 'BGE1']);
-    assert.notEqual(wav.encryption.keyId, got.encryption.keyId, 'each file has its own key');
-    assert.equal((await ask({ doorToken: tLink, slotKey: 'FILES:0' })).fileId, wav.fileId);
-    assert.equal((await ask({ doorToken: tPack, slotKey: 'FILES:0' })).fileId, wav.fileId);
-    assert.equal((await ask({ doorToken: tDownload, slotKey: 'FILES:0' })).fileId, wav.fileId);
+    await hidden({ doorToken: tDownload, slotKey: 'FILES:0' }, 'a pack opens the MP3, never the stems');
+    await hidden({ doorToken: tPack, slotKey: 'FILES:0' }, 'nor an older pack');
     await rejects(create(A, { kind: 'COWORK', mode: 'RESTRICTED' }), 'INPUT_INVALID',
       e => e.detail.reason === 'KIND_MANAGED');
     const libraryTx = createLibraryTx({ pool, authority: m.a, variant: 'doors' });
@@ -363,8 +359,12 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
       await rejects(ds[method]({ ...hdrOf(A), idempotencyKey: key(), doorId, memberUserId: V.userId, expectedVersion: '1' }), 'NOT_FOUND');
     }
     await hidden({}, 'no implicit grant');
-    assert.equal((await ask({ grantId, slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'cowork member');
+    const wav = await ask({ grantId, slotKey: 'FILES:0' });
+    assert.deepEqual([wav.slotKey, wav.role, wav.encryption.scheme], ['FILES:0', 'WAV', 'BGE1'], 'a collaborator gets the stems');
+    assert.notEqual(wav.encryption.keyId, got.encryption.keyId, 'each file has its own key');
     assert.equal((await ask({ grantId })).slotKey, 'MASTER');
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'without its grant, the link still opens only the MP3');
+    await hidden({ viewerId: null, doorToken: tLink, slotKey: 'FILES:0' }, 'anonymous with the link: still only the MP3');
     await hidden({ grantId, viewerId: B.userId, slotKey: 'FILES:0' }, 'cowork, not a member');
     await hidden({ grantId, viewerId: null }, 'cowork, anonymous');
 
@@ -412,6 +412,14 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await folders.remove({ ...header(), folderId, expectedVersion: folder.version });
     await hidden(via, 'folder deleted');
     assert.equal((await pool.query('SELECT state FROM catalog_cowork WHERE grant_id=$1', [via.grantId])).rows[0].state, 'CLOSED');
+
+    // A purchase (the sale flow is a later wave): the buyer gets the stems; anyone else, not even the MP3.
+    await create(A, { kind: 'PURCHASE', mode: 'RESTRICTED', memberUserIds: [V.userId] });
+    assert.equal((await ask({ slotKey: 'FILES:0' })).fileId, wav.fileId, 'a buyer gets the stems');
+    assert.equal((await ask()).slotKey, 'MASTER');
+    await hidden({ viewerId: B.userId, slotKey: 'FILES:0' }, 'purchase, not the buyer');
+    await hidden({ viewerId: B.userId }, 'purchase, not the buyer, listen');
+    await pool.query("UPDATE access_doors SET state = 'REVOKED', revoked_at = now() WHERE owner_user_id = $1 AND kind = 'PURCHASE'", [A.userId]);
 
     await cw.revoke({ ...header(), grantId, ifMatch: '"2"' });
     await hidden({ grantId, slotKey: 'FILES:0' }, 'member removed, download');

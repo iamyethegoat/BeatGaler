@@ -152,9 +152,11 @@ test('0061: un arriendo de visitante usa un bot VISITOR y uno de cuenta un TRANS
 }));
 
 test('semilla de access_door_kinds = DOOR_KINDS tras todas las migraciones', () => withDb(async (pool) => {
-  const rows = (await pool.query('SELECT kind, priority, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds')).rows;
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend }])),
-    JSON.parse(JSON.stringify(DOOR_KINDS)));
+  const rows = (await pool.query('SELECT kind, priority, scope, restricted_only, needs_token, requires_friend, grants_all_files FROM access_door_kinds')).rows;
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token,
+    requiresFriend: r.requires_friend, grantsAllFiles: r.grants_all_files }])), JSON.parse(JSON.stringify(DOOR_KINDS)));
+  // A new kind states what it opens: grants_all_files has no default.
+  assert.equal(await one(pool, "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 5, 'ITEMS', true, false, '0099')"), '23502');
 }));
 
 test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums registrados, repetición sin cambios y checksum alterado → error', () => withDb(async (pool) => {
@@ -200,9 +202,11 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
   const dropped = async () => (await pool.query(`SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'public'
     AND (table_name, column_name) IN (('access_doors', 'rights'), ('access_door_kinds', 'download_overrides_beat'), ('catalog_beat_sharing', 'downloadable'))`))
     .rows.map((r) => r.c).sort();
+  const allFiles = async () => (await pool.query("SELECT kind FROM access_door_kinds WHERE grants_all_files ORDER BY kind")).rows.map((r) => r.kind);
   assert.deepEqual((await mig.applyMigrations(pool, through0084())).applied, ['0084']);
   assert.deepEqual(await archived(pool), want, 'every door and sharing row keeps its choice, by its primary key');
   assert.deepEqual(await dropped(), []);
+  assert.deepEqual(await allFiles(), ['COWORK', 'PURCHASE'], 'only a purchase or a collaboration opens stems and project');
 
   // A door and a sharing row made after 0084 have no archived choice.
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ('u1', $1, 'LINK', 'OPEN', $2, 1)", [doorId(3), sha('t3')]);
@@ -219,6 +223,7 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
     [{ beat_id: 'a', downloadable: true }, { beat_id: 'b', downloadable: false }, { beat_id: 'c', downloadable: false }]);
   assert.deepEqual(Object.fromEntries((await pool.query('SELECT kind, download_overrides_beat AS o FROM access_door_kinds')).rows.map((r) => [r.kind, r.o])),
     { PURCHASE: true, COWORK: true, INBOX: false, PACK: true, LINK: false, PROFILE: false }, 'the seed of 0054 and 0060');
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'access_door_kinds' AND column_name = 'grants_all_files'")).rows[0].n, 0);
 
   // 0084 runs again on the rolled-back base and archives the same choices (plus the rows made in between).
   assert.deepEqual((await mig.applyMigrations(pool, through0084())).applied, ['0084']);
@@ -226,4 +231,5 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
     { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(3), column_name: 'rights', value: 'LISTEN_DOWNLOAD' },
     ...want.slice(2),
     { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'c', column_name: 'downloadable', value: 'false' }]);
+  assert.deepEqual(await allFiles(), ['COWORK', 'PURCHASE']);
 }, { upTo: '0083' }));

@@ -9,7 +9,8 @@ import { readWebCsrfToken } from "../lib/webCsrfToken";
 import type { ReportInput, SubmitReport } from "../features/moderation/reportForm";
 
 export type ShareKind = "PACK" | "LINK";
-export type ShareSlot = "MASTER" | "ARTWORK" | `FILES:${number}`;
+/** Un visitante solo pide el MP3 y su portada (stems y proyecto, solo con una compra). */
+export type ShareSlot = "MASTER" | "ARTWORK";
 
 export interface ShareFile { slot: ShareSlot; filename: string; mime: string; plainSize: number }
 export interface ShareBeat {

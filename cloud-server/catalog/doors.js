@@ -9,22 +9,28 @@
 //  - A door is usable when it is ACTIVE (never PAUSED or REVOKED), inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
 //    beat.profileVisible; scope ITEMS: coversBeat), was reached with its token when its kind needs one (tokenMatch), and the viewer
 //    passes it (OPEN, or RESTRICTED with a member match; an anonymous viewer is never a member).
+//  - What a door opens (owner, 2026-12-18): any usable door opens MASTER and ARTWORK (listen and download the MP3 with its tags and cover).
+//    PROJECT and FILES:n (stems, project) only through a door whose kind grants all files (grantsAllFiles: PURCHASE and COWORK). The verdict
+//    says it in `allFiles` (any usable door of such a kind; the owner always); slotGranted(verdict, slotKey) applies it to one file.
 
-const kindRow = (priority, scope, restrictedOnly, needsToken, requiresFriend = false) =>
-  Object.freeze({ priority, scope, restrictedOnly, needsToken, requiresFriend });
+const kindRow = (priority, scope, restrictedOnly, needsToken, requiresFriend, grantsAllFiles) =>
+  Object.freeze({ priority, scope, restrictedOnly, needsToken, requiresFriend, grantsAllFiles });
 
 // One row per door kind; mirrors access_door_kinds (migrations through 0084, checked by a test).
 //   priority: the door `via` names when several qualify (lower first).
 //   scope: what the door covers. restrictedOnly: the door can only be RESTRICTED. needsToken: usable only when reached by its token.
 //   requiresFriend: membership also requires a current friendship between owner and viewer.
+//   grantsAllFiles: the door also opens PROJECT and FILES:n; every other door opens only LISTEN_SLOTS.
 const DOOR_KINDS = Object.freeze({
-  PURCHASE: kindRow(10, 'ITEMS', true, false),
-  COWORK: kindRow(20, 'ITEMS', true, false, true),
-  INBOX: kindRow(30, 'ITEMS', true, false, true),
-  PACK: kindRow(40, 'ITEMS', false, true),
-  LINK: kindRow(50, 'ITEMS', false, true),
-  PROFILE: kindRow(60, 'PROFILE_PUBLIC', false, false),
+  PURCHASE: kindRow(10, 'ITEMS', true, false, false, true),
+  COWORK: kindRow(20, 'ITEMS', true, false, true, true),
+  INBOX: kindRow(30, 'ITEMS', true, false, true, false),
+  PACK: kindRow(40, 'ITEMS', false, true, false, false),
+  LINK: kindRow(50, 'ITEMS', false, true, false, false),
+  PROFILE: kindRow(60, 'PROFILE_PUBLIC', false, false, false, false),
 });
+// The files any usable door opens: the MP3 and its cover.
+const LISTEN_SLOTS = Object.freeze(['MASTER', 'ARTWORK']);
 
 const BEAT_STATES = new Set(['ACTIVE', 'TRASH', 'PURGING', 'PURGED']);
 const DOOR_MODES = new Set(['OPEN', 'RESTRICTED']);
@@ -80,8 +86,8 @@ function kindOf(lookup, kind, field) {
   const row = typeof kind === 'string' ? lookup(kind) : undefined;
   if (row === undefined) fail(field, `unknown kind ${describe(kind)}`);
   if (!row || !Number.isSafeInteger(row.priority) || !DOOR_SCOPES.has(row.scope)
-    || ![row.restrictedOnly, row.needsToken, row.requiresFriend].every((v) => typeof v === 'boolean')) {
-    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean restrictedOnly, needsToken, requiresFriend');
+    || ![row.restrictedOnly, row.needsToken, row.requiresFriend, row.grantsAllFiles].every((v) => typeof v === 'boolean')) {
+    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean restrictedOnly, needsToken, requiresFriend, grantsAllFiles');
   }
   return row;
 }
@@ -119,11 +125,12 @@ function preferred(current, candidate) {
   return d < 0 || (d === 0 && candidate.door.doorId < current.door.doorId) ? candidate : current;
 }
 
-function verdict(allowed, via, reason) {
-  return Object.freeze({ allowed, via, reason });
+function verdict(allowed, via, reason, allFiles) {
+  return Object.freeze({ allowed, via, reason, allFiles });
 }
 
-// One usable door grants both playback and download. Privacy only controls profile visibility.
+// One usable door grants playback and download of LISTEN_SLOTS; all files only the owner or a usable door whose kind grants them.
+// Privacy only controls profile visibility.
 function decideAccess({ viewerId, beat, doors, kinds, now } = {}) {
   // Every fact is checked before deciding, so a malformed row throws whatever the outcome would have been.
   if (viewerId !== null && !isId(viewerId)) fail('viewerId', 'must be null (anonymous) or a non-empty string');
@@ -143,15 +150,25 @@ function decideAccess({ viewerId, beat, doors, kinds, now } = {}) {
     facts.push(fact);
   }
 
-  if (beat.state !== 'ACTIVE') return verdict(false, null, REASONS.BEAT_NOT_ACTIVE);
-  if (viewerId === beat.ownerId) return verdict(true, 'OWNER', REASONS.OWNER);
+  if (beat.state !== 'ACTIVE') return verdict(false, null, REASONS.BEAT_NOT_ACTIVE, false);
+  if (viewerId === beat.ownerId) return verdict(true, 'OWNER', REASONS.OWNER, true);
 
   let chosen = null;
+  let allFiles = false;
   for (const fact of facts) {
-    if (usable(fact, viewerId, beat, at)) chosen = preferred(chosen, fact);
+    if (!usable(fact, viewerId, beat, at)) continue;
+    chosen = preferred(chosen, fact);
+    allFiles ||= fact.kind.grantsAllFiles;
   }
-  if (!chosen) return verdict(false, null, REASONS.NO_DOOR);
-  return verdict(true, Object.freeze({ doorId: chosen.door.doorId, kind: chosen.door.kind }), REASONS.DOOR);
+  if (!chosen) return verdict(false, null, REASONS.NO_DOOR, false);
+  return verdict(true, Object.freeze({ doorId: chosen.door.doorId, kind: chosen.door.kind }), REASONS.DOOR, allFiles);
 }
 
-module.exports = { DOOR_KINDS, REASONS, DoorInputError, decideAccess };
+// Whether a verdict of decideAccess opens the file in `slotKey`: LISTEN_SLOTS with any grant, every other slot only with allFiles.
+function slotGranted(v, slotKey) {
+  if (!v || typeof v.allowed !== 'boolean' || typeof v.allFiles !== 'boolean') fail('verdict', 'must come from decideAccess');
+  if (typeof slotKey !== 'string' || slotKey.length === 0) fail('slotKey', `must be a non-empty string, got ${describe(slotKey)}`);
+  return v.allowed && (v.allFiles || LISTEN_SLOTS.includes(slotKey));
+}
+
+module.exports = { DOOR_KINDS, LISTEN_SLOTS, REASONS, DoorInputError, decideAccess, slotGranted };

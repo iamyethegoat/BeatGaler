@@ -38,7 +38,7 @@ const FACTS_MANY_MAX = 48;
 const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK']);
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
-const KINDS_SQL = 'SELECT kind, priority, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds';
+const KINDS_SQL = 'SELECT kind, priority, scope, restricted_only, needs_token, requires_friend, grants_all_files FROM access_door_kinds';
 // Estado de los beats ($2) en la generación activa, su fila de compartir (sin fila: PRIVATE) y si sale en público.
 // Un beat retirado no sale: para las puertas no existe.
 const BEATS_SQL = `SELECT b.beat_id, b.state,
@@ -77,6 +77,7 @@ async function loadDoorKinds(queryable) {
   const rows = (await queryable.query(KINDS_SQL)).rows;
   return new Map(rows.map((r) => [r.kind, Object.freeze({
     priority: r.priority, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend,
+    grantsAllFiles: r.grants_all_files,
   })]));
 }
 

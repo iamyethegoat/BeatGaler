@@ -3,12 +3,16 @@
 // Expected values come from the owner's rule written out here, not from the module's table.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decideAccess, DOOR_KINDS, REASONS, DoorInputError } = require('../catalog/doors');
+const { decideAccess, slotGranted, DOOR_KINDS, LISTEN_SLOTS, REASONS, DoorInputError } = require('../catalog/doors');
 
 const KINDS = ['PROFILE', 'LINK', 'PACK', 'INBOX', 'COWORK', 'PURCHASE'];
 const RESTRICTED_ONLY = new Set(['PURCHASE', 'COWORK', 'INBOX']); // given to listed people only
 const NEEDS_TOKEN = new Set(['PACK', 'LINK']); // shared by link: closed unless the viewer came with the link's token
 const PROFILE_SCOPED = new Set(['PROFILE']); // covers the owner's profile-visible beats; every other kind covers its own items
+// Owner, 2026-12-18: anyone who can listen downloads the MP3 with its tags and cover; stems and project only with a purchase (and a
+// collaborator, who edits the original).
+const ALL_FILES = new Set(['PURCHASE', 'COWORK']);
+const SLOTS = ['MASTER', 'ARTWORK', 'PROJECT', 'FILES:0', 'FILES:12'];
 const OWNER = 'u-owner';
 const NOW = Date.UTC(2026, 11, 15, 12);
 const VIEWERS = {
@@ -31,6 +35,9 @@ test('kinds table: six kinds, their scope, restriction, token rows, via order PU
   assert.deepEqual(Object.keys(DOOR_KINDS).sort(), [...KINDS].sort());
   assert.deepEqual(pick('restrictedOnly'), [...RESTRICTED_ONLY].sort());
   assert.deepEqual(pick('needsToken'), [...NEEDS_TOKEN].sort());
+  assert.deepEqual(pick('grantsAllFiles'), [...ALL_FILES].sort());
+  assert.deepEqual([...LISTEN_SLOTS].sort(), ['ARTWORK', 'MASTER']);
+  assert.ok(Object.isFrozen(LISTEN_SLOTS));
   for (const k of KINDS) assert.equal(DOOR_KINDS[k].scope, PROFILE_SCOPED.has(k) ? 'PROFILE_PUBLIC' : 'ITEMS', k);
   assert.deepEqual([...KINDS].sort((a, b) => DOOR_KINDS[a].priority - DOOR_KINDS[b].priority), ['PURCHASE', 'COWORK', 'INBOX', 'PACK', 'LINK', 'PROFILE']);
   assert.ok(Object.isFrozen(DOOR_KINDS) && KINDS.every((k) => Object.isFrozen(DOOR_KINDS[k])));
@@ -58,6 +65,7 @@ test('matrix: kind × mode × coverage × token × privacy × viewer', () => {
           allowed,
           via: !allowed ? null : isOwner ? 'OWNER' : { doorId: d.doorId, kind },
           reason: isOwner ? REASONS.OWNER : allowed ? REASONS.DOOR : REASONS.NO_DOOR,
+          allFiles: isOwner || (allowed && ALL_FILES.has(kind)),
         }, label);
         checked++;
       }
@@ -85,7 +93,8 @@ test('a trashed, purging or purged beat is never reachable, not through any door
   ];
   for (const state of ['TRASH', 'PURGING', 'PURGED']) for (const viewer of Object.values(VIEWERS)) {
     const r = decideAccess({ viewerId: viewer.viewerId, beat: beat({ state, profileVisible: true }), doors: wide, now: NOW });
-    assert.deepEqual(plain(r), { allowed: false, via: null, reason: REASONS.BEAT_NOT_ACTIVE }, `${state} ${viewer.viewerId}`);
+    assert.deepEqual(plain(r), { allowed: false, via: null, reason: REASONS.BEAT_NOT_ACTIVE, allFiles: false }, `${state} ${viewer.viewerId}`);
+    for (const slot of SLOTS) assert.equal(slotGranted(r, slot), false, `${state} ${slot}`);
   }
 });
 
@@ -94,17 +103,17 @@ test('a private beat inside an open Quick Pack plays for anyone with the link, w
   const pack = door({ doorId: 'door-pack', kind: 'PACK' });
   const profile = door({ doorId: 'door-profile', kind: 'PROFILE' });
   assert.deepEqual(plain(decide({ beat: b, doors: [profile, pack] })),
-    { allowed: true, via: { doorId: 'door-pack', kind: 'PACK' }, reason: REASONS.DOOR });
+    { allowed: true, via: { doorId: 'door-pack', kind: 'PACK' }, reason: REASONS.DOOR, allFiles: false });
   assert.deepEqual(plain(decide({ beat: b, doors: [profile] })),
-    { allowed: false, via: null, reason: REASONS.NO_DOOR });
+    { allowed: false, via: null, reason: REASONS.NO_DOOR, allFiles: false });
 });
 
 test('no doors: only the owner gets in', () => {
   for (const [who, viewer] of Object.entries(VIEWERS)) {
     const r = plain(decide({ viewerId: viewer.viewerId, beat: beat({ profileVisible: true }) }));
     assert.deepEqual(r, who === 'owner'
-      ? { allowed: true, via: 'OWNER', reason: REASONS.OWNER }
-      : { allowed: false, via: null, reason: REASONS.NO_DOOR }, `${who}`);
+      ? { allowed: true, via: 'OWNER', reason: REASONS.OWNER, allFiles: true }
+      : { allowed: false, via: null, reason: REASONS.NO_DOOR, allFiles: false }, `${who}`);
   }
 });
 
@@ -128,7 +137,7 @@ test('a PAUSED pack or link never serves, to anyone who came with its token; tur
     const paused = plain(decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, state: 'PAUSED', memberMatch: viewer.memberMatch })] }));
     const label = JSON.stringify({ kind, who });
     if (who === 'owner') { assert.equal(paused.allowed, true, label); continue; }
-    assert.deepEqual(paused, { allowed: false, via: null, reason: REASONS.NO_DOOR }, label);
+    assert.deepEqual(paused, { allowed: false, via: null, reason: REASONS.NO_DOOR, allFiles: false }, label);
     const on = decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, memberMatch: viewer.memberMatch })] });
     assert.equal(on.allowed, true, label);
   }
@@ -155,13 +164,40 @@ test('several doors: fixed priority by kind, then lowest doorId; order-free', ()
 });
 
 test('a new kind is a table row, not code', () => {
-  const gift = { requiresFriend: false, priority: 5, scope: 'ITEMS', restrictedOnly: true, needsToken: false };
+  const gift = { requiresFriend: false, priority: 5, scope: 'ITEMS', restrictedOnly: true, needsToken: false, grantsAllFiles: false };
   const kinds = new Map([...Object.entries(DOOR_KINDS), ['GIFT', gift]]);
   const doors = [member({ doorId: 'door-gift', kind: 'GIFT' }),
     member({ doorId: 'door-purchase', kind: 'PURCHASE' })];
   assert.deepEqual(plain(decide({ viewerId: 'u-member', doors, kinds })),
-    { allowed: true, via: { doorId: 'door-gift', kind: 'GIFT' }, reason: REASONS.DOOR });
+    { allowed: true, via: { doorId: 'door-gift', kind: 'GIFT' }, reason: REASONS.DOOR, allFiles: true }, 'the purchase still opens every file');
+  assert.equal(decide({ viewerId: 'u-member', doors: doors.slice(0, 1), kinds }).allFiles, false);
+  const stems = new Map([...kinds, ['GIFT', { ...gift, grantsAllFiles: true }]]);
+  assert.equal(decide({ viewerId: 'u-member', doors: doors.slice(0, 1), kinds: stems }).allFiles, true, 'what a kind opens is its row');
   assert.throws(() => decide({ viewerId: 'u-member', doors }), isDoorError('doors[0].kind'));
+});
+
+test('what a door opens: every usable door the MP3 and its cover; stems and project only a purchase or a collaboration; the owner all', () => {
+  const b = beat({ profileVisible: true });
+  const cases = [ // label, viewer, doors, slots opened
+    ['owner, no door', OWNER, [], SLOTS],
+    ['profile', null, [door({ doorId: 'door-pr', kind: 'PROFILE' })], ['MASTER', 'ARTWORK']],
+    ['link', null, [door({ doorId: 'door-l', kind: 'LINK' })], ['MASTER', 'ARTWORK']],
+    ['pack', 'u-member', [door({ doorId: 'door-pk', kind: 'PACK' })], ['MASTER', 'ARTWORK']],
+    ['inbox', 'u-member', [member({ doorId: 'door-i', kind: 'INBOX' })], ['MASTER', 'ARTWORK']],
+    ['purchase', 'u-member', [member({ doorId: 'door-p', kind: 'PURCHASE' })], SLOTS],
+    ['cowork', 'u-member', [member({ doorId: 'door-c', kind: 'COWORK' })], SLOTS],
+    ['inbox and a purchase', 'u-member', [member({ doorId: 'door-i', kind: 'INBOX' }), member({ doorId: 'door-p', kind: 'PURCHASE' })], SLOTS],
+    ['link and a revoked purchase', 'u-member', [door({ doorId: 'door-l', kind: 'LINK' }), member({ doorId: 'door-p', kind: 'PURCHASE', state: 'REVOKED' })], ['MASTER', 'ARTWORK']],
+    ['link and an expired cowork', 'u-member', [door({ doorId: 'door-l', kind: 'LINK' }), member({ doorId: 'door-c', kind: 'COWORK', expiresAt: NOW })], ['MASTER', 'ARTWORK']],
+    ['profile and a purchase for someone else', 'u-other', [door({ doorId: 'door-pr', kind: 'PROFILE' }), member({ doorId: 'door-p', kind: 'PURCHASE', memberMatch: false })], ['MASTER', 'ARTWORK']],
+    ['a purchase for someone else only', 'u-other', [member({ doorId: 'door-p', kind: 'PURCHASE', memberMatch: false })], []],
+  ];
+  for (const [label, viewerId, doors, opened] of cases) {
+    const v = decide({ viewerId, beat: b, doors });
+    assert.deepEqual(SLOTS.filter((slot) => slotGranted(v, slot)), opened, label);
+  }
+  assert.throws(() => slotGranted({ allowed: true }, 'MASTER'), isDoorError('verdict'));
+  assert.throws(() => slotGranted(decide({ viewerId: OWNER }), ''), isDoorError('slotKey'));
 });
 
 test('the verdict is frozen', () => {
@@ -207,6 +243,7 @@ test('invalid facts throw DoorInputError (never a verdict), even when the beat i
     ['now NaN', { now: Number.NaN }, 'now'],
     ['kinds row malformed', { kinds: { PACK: { ...DOOR_KINDS.PACK, requiresFriend: 'yes' } }, doors: [door()] }, 'kinds.PACK'],
     ['kinds row without scope', { kinds: { PACK: { ...DOOR_KINDS.PACK, scope: undefined } }, doors: [door()] }, 'kinds.PACK'],
+    ['kinds row without grantsAllFiles', { kinds: { PACK: { ...DOOR_KINDS.PACK, grantsAllFiles: undefined } }, doors: [door()] }, 'kinds.PACK'],
     ['kinds an array', { kinds: [], doors: [door()] }, 'kinds'],
   ];
   for (const [label, over, field] of INVALID) assert.throws(() => decide(over), isDoorError(field), label);

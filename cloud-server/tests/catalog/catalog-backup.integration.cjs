@@ -307,7 +307,7 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   });
   const changes = {
     'fila cambiada': "UPDATE access_door_kinds SET priority = 99 WHERE kind = 'PROFILE'",
-    'fila de más': "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 70, 'ITEMS', true, false, '0099')",
+    'fila de más': "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, grants_all_files, introduced_in) VALUES ('GIFT', 70, 'ITEMS', true, false, false, '0099')",
   };
   for (const [label, change] of Object.entries(changes)) {
     await withTarget(async (dst) => {

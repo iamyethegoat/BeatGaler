@@ -1,6 +1,7 @@
 -- Vuelta atrás de 0084, a mano: con el servidor nuevo parado y antes de arrancar el viejo. No es una migración.
 -- Explicación en docs/adr/0005-cajones-cifrado-puertas.md; la prueba catalog-share-schema.integration.cjs la ejecuta.
 BEGIN;
+ALTER TABLE access_door_kinds DROP COLUMN grants_all_files; -- semilla de 0084: el servidor viejo no la conoce
 ALTER TABLE access_door_kinds ADD COLUMN download_overrides_beat boolean NOT NULL DEFAULT false;
 UPDATE access_door_kinds SET download_overrides_beat = (kind IN ('PURCHASE', 'COWORK', 'PACK'));
 ALTER TABLE access_door_kinds ALTER COLUMN download_overrides_beat DROP DEFAULT;

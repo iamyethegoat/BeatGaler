@@ -2,7 +2,8 @@
 // Ola 2 · acceso compartido (DISENO-OLA2 §5; contrato §2.4, S6b): un visitante lee un archivo del beat de OTRO usuario a través de una puerta.
 //  - Una sola lectura en la instantánea del DUEÑO (libraryTx.read(ownerId)), con su cuarentena: los hechos de puertas (door-store) y la fila de
 //    acceso del archivo (media.loadAccessRow, la misma del dueño) salen de esa misma lectura. Sobre esos hechos decide la regla única
-//    doors.decideAccess para todos los archivos del beat.
+//    doors.decideAccess para todos los archivos del beat. Qué archivo abre lo dice doors.slotGranted: cualquier puerta, MASTER y ARTWORK (el
+//    MP3 con su portada); PROJECT y FILES:n solo una puerta cuyo tipo abre todos los archivos (PURCHASE, COWORK; propietario, 2026-12-18).
 //  - Sin enumeración: cualquier ausencia o denegación (beat, archivo, puerta, biblioteca o cuarentena del dueño) responde 404 NOT_FOUND.
 //  - La clave del archivo se desenvuelve después del COMMIT y solo si se concede; nunca va a logs ni a errores. El token de la puerta se
 //    reduce a su sha256 antes de tocar SQL y no se registra.
@@ -21,7 +22,7 @@ const crypto = require('crypto');
 const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { decideAccess } = require('./doors');
+const { decideAccess, slotGranted } = require('./doors');
 const { createDoorStore, doorCommands, resolveToken } = require('./door-store');
 const { createDoorTokens } = require('./door-tokens');
 const { createShareStore } = require('./share-store');
@@ -122,6 +123,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   function refusal(viewerId, facts, row, at = now()) {
     const verdict = decideAccess({ viewerId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, now: at });
     if (!verdict.allowed) return verdict.reason;
+    if (!slotGranted(verdict, row.slotKey)) return 'SLOT_NOT_GRANTED';
     return row.problem && row.problem.code === 'ACCESS_DENIED' ? row.problem.reason : null;
   }
   // Desenvuelve la clave después del COMMIT; el buffer en claro se borra al salir.

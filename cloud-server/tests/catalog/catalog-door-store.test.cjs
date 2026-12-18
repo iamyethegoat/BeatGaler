@@ -12,7 +12,7 @@ const { DOOR_KINDS, decideAccess } = require('../../catalog/doors.js');
 
 const OWNER = 'u-owner';
 const HASH = 'c'.repeat(64);
-const KIND_ROWS = Object.entries(DOOR_KINDS).map(([kind, k]) => ({ kind, priority: k.priority, scope: k.scope, restricted_only: k.restrictedOnly, needs_token: k.needsToken, requires_friend: k.requiresFriend }));
+const KIND_ROWS = Object.entries(DOOR_KINDS).map(([kind, k]) => ({ kind, priority: k.priority, scope: k.scope, restricted_only: k.restrictedOnly, needs_token: k.needsToken, requires_friend: k.requiresFriend, grants_all_files: k.grantsAllFiles }));
 
 // Cliente de prueba: responde por la primera palabra significativa de la sentencia y apunta cada consulta. Un beat (beatRow) o varios
 // (beatRows por id); las puertas sin beat_id son del primer beat pedido.

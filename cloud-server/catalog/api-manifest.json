@@ -937,7 +937,7 @@
         "404 NOT_FOUND (cualquier ausencia o denegación: beat, archivo, puerta, biblioteca o el propio dueño; sin enumeración)",
         "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
       ],
-      "notes": "Lectura: sin Idempotency-Key ni If-Match. La regla de acceso decide sobre las puertas vigentes del dueño; nunca devuelve credenciales."
+      "notes": "Lectura: sin Idempotency-Key ni If-Match. La regla de acceso decide sobre las puertas vigentes del dueño; nunca devuelve credenciales. Cualquier puerta abre MASTER y ARTWORK; PROJECT y FILES:n solo una puerta PURCHASE o COWORK (access_door_kinds.grants_all_files); si no, el mismo 404."
     },
     {
       "status": "delivered",
@@ -1487,7 +1487,7 @@
       "path": "/copies",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (los de la biblioteca de quien guarda)",
       "body": "{ownerId, beatId, doorToken?} | Ola 6 (Cowork): {ownerId, beatId, grantId} (sin token; con Cowork apagado → 404 NOT_FOUND)",
-      "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[], replay:false} | 200 lo mismo con replay:true",
+      "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[] (los que abre la puerta: MASTER y ARTWORK; con PURCHASE o COWORK también PROJECT y FILES:n), replay:false} | 200 lo mismo con replay:true",
       "errors": [
         "400 INPUT_INVALID",
         "404 NOT_FOUND (cualquier ausencia o denegación: beat, puerta, biblioteca del dueño o lo propio; sin enumeración)",
