@@ -276,20 +276,30 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return streamGrant(a, note, signal, () => acquire(fileId, consumer, { signal }));
   }
 
-  // A new grant on every play or download, even if this browser still has the audio in memory.
-  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal, complete = false) {
+  // Inbox (a beat a friend sent): a new grant on every play or download, even if this browser still has the audio in memory. A visitor only
+  // reads the MP3 (MASTER) and its cover (ARTWORK); stems and project are for whoever bought them, and Galer Cloud answers 404 for them.
+  async function inboxAccess(ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal): Promise<MediaAccess> {
     assertAccount();
-    const note = complete ? null : notePlay();
-    const path = `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/MASTER/access`;
+    const path = `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/${slot}/access`;
     const wire = (await request<MediaAccessWire>("POST", path, { signal, body: {} })).json!;
     const a = { ...wire, encryption: await importMediaEncryption(wire.encryption) };
     if (a.plainSize !== a.encryption.parts.reduce((n, p) => n + p.plainSize, 0)) throw keyMissing("PLAIN_SIZE");
-    const full = async () => {
+    return a;
+  }
+  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal) {
+    const note = notePlay();
+    const a = await inboxAccess(ownerId, beatId, "MASTER", signal);
+    return streamGrant(a, note, signal, async () => {
       const { blob } = await readFile(a, null, signal, "audio");
       const url = createURL(blob);
       return { url, cacheKey: a.cacheKey, bytes: blob.size, mime: a.mime, release: () => revokeURL(url) };
-    };
-    return note ? streamGrant(a, note, signal, full) : full();
+    });
+  }
+  /** The whole file of a received beat, read and checked part by part (for a download). */
+  async function inboxFile(ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal): Promise<{ blob: Blob; mime: string | null }> {
+    const a = await inboxAccess(ownerId, beatId, slot, signal);
+    const { blob } = await readFile(a, null, signal, "audio"); // someone is waiting for it
+    return { blob, mime: a.mime ?? null };
   }
 
   async function streamGrant(a: MediaAccess, note: ReturnType<typeof notePlay>, signal: AbortSignal | undefined,
@@ -446,6 +456,6 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     account = options.accountId();
   }
 
-  return Object.freeze({ acquireInbox, access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
+  return Object.freeze({ acquireInbox, inboxFile, access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
 }
 export type CatalogMediaClient = ReturnType<typeof createCatalogMediaClient>;

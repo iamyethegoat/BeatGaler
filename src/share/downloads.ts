@@ -1,4 +1,6 @@
-// Cada MP3 se etiqueta en el navegador con nombre, BPM, tonalidad, portada y autor. «Download all» guarda los MP3 en orden en un ZIP sin compresión (`<título>.zip`); por encima de
+// Cada MP3 se etiqueta en el navegador con nombre, BPM, tonalidad, portada y autor (tagVisitorMp3: la misma etiqueta en todas las descargas de
+// un visitante: /p, /l, perfil público y carpeta, Inbox). Un visitante solo descarga el MP3 con sus tags y su portada; stems y proyecto, solo
+// quien los compró (propietario, 2026-12-18). «Download all» guarda los MP3 en orden en un ZIP sin compresión (`<título>.zip`); por encima de
 // 300 MB en un móvil o 2 GB en un ordenador no se intenta: se descarga cada beat. Un beat cuyo MASTER aún no está verificado llega sin `files`:
 // no se ofrece ni entra en el ZIP.
 import { readBlobAsArrayBuffer, withBeatGalerId3, type Mp3Artwork } from "../features/audio/mp3Metadata";
@@ -23,21 +25,36 @@ export interface ShareDownloadPorts {
   artworkUrl?: (beatId: string) => string | null;
 }
 
+/** La portada como la pide la etiqueta ID3. */
+export async function artworkOfBlob(blob: Blob | null | undefined): Promise<Mp3Artwork | null> {
+  if (!blob) return null;
+  return { mimeType: blob.type || "image/jpeg", bytes: await readBlobAsArrayBuffer(blob) };
+}
+
 async function artworkOf(url: string | null | undefined): Promise<Mp3Artwork | null> {
   if (!url) return null;
-  const blob = await (await fetch(url)).blob();
-  return { mimeType: blob.type || "image/jpeg", bytes: await readBlobAsArrayBuffer(blob) };
+  return artworkOfBlob(await (await fetch(url)).blob());
+}
+
+/** Lo que lleva la etiqueta de un MP3 descargado por un visitante. */
+export interface VisitorMp3Beat { name: string; bpm?: number | string | null; key?: string | null }
+
+/**
+ * El MP3 de un beat ajeno, listo para guardar: etiqueta ID3 con nombre, autor (el nombre público del dueño), BPM, tonalidad y portada.
+ * La portada se pide solo si hace falta; sin portada legible el MP3 se descarga igual con el resto de tags.
+ */
+export async function tagVisitorMp3(audio: Blob, beat: VisitorMp3Beat, ownerName: string | null,
+  artwork?: () => Promise<Mp3Artwork | null>): Promise<{ blob: Blob; filename: string }> {
+  const bpm = beat.bpm === null || beat.bpm === undefined || beat.bpm === "" || beat.bpm === 0 ? null : String(beat.bpm);
+  const blob = await withBeatGalerId3(audio, { metadata: { name: beat.name, artist: ownerName, bpm, key: beat.key || null }, artwork });
+  return { blob, filename: `${cleanName(beat.name, "beat")}.mp3` };
 }
 
 export async function downloadMaster(beat: Pick<ShareBeat, "beatId" | "name" | "bpm" | "key">,
   { media, ownerName, artworkUrl }: ShareDownloadPorts, signal?: AbortSignal) {
   const file = await media.access(beat.beatId, "MASTER", signal);
   const audio = await media.download(file, signal);
-  const blob = await withBeatGalerId3(audio, {
-    metadata: { name: beat.name, artist: ownerName, bpm: beat.bpm ? String(beat.bpm) : null, key: beat.key },
-    artwork: () => artworkOf(artworkUrl?.(beat.beatId)),
-  });
-  return { blob, filename: `${cleanName(beat.name, "beat")}.mp3` };
+  return tagVisitorMp3(audio, beat, ownerName, () => artworkOf(artworkUrl?.(beat.beatId)));
 }
 
 export type ZipResult = { status: "done"; blob: Blob; filename: string; /** Los beats que van dentro, en orden. */ beatIds: string[] } | { status: "too-large"; bytes: number } | { status: "empty" };

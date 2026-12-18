@@ -1,7 +1,9 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- 2026-12-18: every usable door grants playback and download. Preserve all rows and triggers.
+-- 2026-12-18: every usable door grants playback and download of the MP3 and its cover (MASTER, ARTWORK). PROJECT and FILES:n only through
+-- a door whose kind grants all files (grants_all_files: PURCHASE and COWORK); catalog/doors.js mirrors it in DOOR_KINDS. Preserve all rows
+-- and triggers.
 
 CREATE OR REPLACE FUNCTION catalog_public_profile_door_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -61,6 +63,12 @@ ALTER TABLE access_doors DROP COLUMN rights;
 ALTER TABLE access_door_kinds DROP COLUMN download_overrides_beat;
 ALTER TABLE catalog_beat_sharing DROP COLUMN downloadable;
 
--- Rollback by hand from the archive: docs/adr/0005-cajones-cifrado-puertas.md (never run by the runner).
+-- What a door opens is a property of its kind: a new kind states it in its INSERT (no default).
+ALTER TABLE access_door_kinds ADD COLUMN grants_all_files boolean NOT NULL DEFAULT false;
+UPDATE access_door_kinds SET grants_all_files = true WHERE kind IN ('PURCHASE', 'COWORK');
+ALTER TABLE access_door_kinds ALTER COLUMN grants_all_files DROP DEFAULT;
+
+-- Rollback by hand from the archive: docs/operations/rollback-0084.sql, explained in docs/adr/0005-cajones-cifrado-puertas.md (never run by
+-- the runner).
 
 COMMIT;

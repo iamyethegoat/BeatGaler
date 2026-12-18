@@ -12,6 +12,7 @@ vi.mock("../../src/features/social/socialApi", async (importOriginal) => {
 });
 
 import { inboxRow, inboxRows } from "../../src/features/social/inbox/inboxRows";
+import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
 import { SendToFriend } from "../../src/features/social/send/SendToFriend.tsx";
@@ -132,7 +133,7 @@ describe("Inbox", () => {
 
   it("downloads and saves a received beat, keeps Play, and opens an existing copy", async () => {
     const received = (seq: number, actions: string[]) => notice(seq, "BEAT_RECEIVED", {
-      subject: { beats: [{ beatId: `b${seq}`, name: `Beat ${seq}` }], beatCount: 1 }, actions,
+      subject: { beats: [{ beatId: `b${seq}`, name: `Beat ${seq}`, bpm: "140", key: "Gm" }], beatCount: 1 }, actions,
     });
     fake.state.inbox = [
       received(4, ["PLAY", "SAVE"]),
@@ -144,17 +145,40 @@ describe("Inbox", () => {
     });
     const openCopy = vi.fn(), setNotice = vi.fn(), refresh = vi.fn(), onClose = vi.fn();
     const onSaveCopy = createSaveCopyAction({ copies: createCatalogCopies({ commands: { saveCopy } }), openCopy, setNotice, refresh });
-    const acquire = vi.fn(async (_owner: string, beatId: string) => ({ url: "blob:inbox", cacheKey: beatId, bytes: 42, mime: beatId === "b1" ? "audio/wav" : "audio/mpeg", release: vi.fn() }));
+    const acquire = vi.fn();
+    const audio = [0xff, 0xfb, 0x90, 0x00, 1, 2, 3];
+    const cover = [0x89, 0x50, 0x4e, 0x47, 9];
+    const file = vi.fn(async (_owner: string, beatId: string, slot: string) => {
+      if (slot === "ARTWORK") return { blob: new Blob([new Uint8Array(cover)], { type: "image/png" }), mime: "image/png" };
+      const mime = beatId === "b1" ? "audio/wav" : "audio/mpeg";
+      return { blob: new Blob([new Uint8Array(audio)], { type: mime }), mime };
+    });
+    const saved: Blob[] = [];
+    const urls = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn((blob: Blob) => { saved.push(blob); return `blob:saved-${saved.length}`; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
     const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={acquire} />);
-    expect(buttons("Play")).toHaveLength(2);
-    expect(buttons("Save a copy")).toHaveLength(2);
-    await click(buttons("Download Beat 4")[0]);
-    expect(acquire).toHaveBeenCalledWith("u-mika", "b4", expect.any(AbortSignal), true);
-    expect(save.mock.instances[0]).toMatchObject({ href: "blob:inbox", download: "Beat 4.mp3" });
-    await click(buttons("Download Beat 1")[0]);
-    expect(save.mock.instances[1]).toMatchObject({ download: "Beat 1.wav" }); // the extension follows the file's type
-    save.mockRestore();
+    try {
+      await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={acquire} file={file} />);
+      expect(buttons("Play")).toHaveLength(2);
+      expect(buttons("Save a copy")).toHaveLength(2);
+      await click(buttons("Download Beat 4")[0]);
+      // The same download as a shared link: the MP3 and its cover, never stems or project.
+      expect(file.mock.calls.map(([owner, beat, slot]) => [owner, beat, slot])).toEqual([["u-mika", "b4", "MASTER"], ["u-mika", "b4", "ARTWORK"]]);
+      expect(acquire).not.toHaveBeenCalled();
+      expect(save.mock.instances[0]).toMatchObject({ href: "blob:saved-1", download: "Beat 4.mp3" });
+      const bytes = new Uint8Array(await readBlobAsArrayBuffer(saved[0]));
+      const text = Array.from(bytes).filter((c) => c > 0 && c < 0xfe).map((c) => String.fromCharCode(c)).join(""); // UTF-16 text frames read as plain text
+      expect(text.startsWith("ID3")).toBe(true);
+      for (const frame of ["TIT2", "TPE1", "TBPM", "TKEY", "APIC"]) expect(text).toContain(frame);
+      for (const value of ["Beat 4", "mika", "140", "Gm", "image/png"]) expect(text).toContain(value);
+      expect(text).toContain(String.fromCharCode(...cover)); // the cover itself
+      expect(Array.from(bytes.slice(-audio.length))).toEqual(audio); // the audio untouched after the tag
+      await click(buttons("Download Beat 1")[0]);
+      expect(save.mock.instances[1]).toMatchObject({ download: "Beat 1.wav" }); // the extension follows the file's type
+      expect(Array.from(new Uint8Array(await readBlobAsArrayBuffer(saved[1])))).toEqual(audio); // ID3 is for MP3 only
+      expect(file.mock.calls.every(([, , slot]) => slot === "MASTER" || slot === "ARTWORK")).toBe(true);
+    } finally { save.mockRestore(); URL.createObjectURL = urls.create; URL.revokeObjectURL = urls.revoke; }
     await click(buttons("Save a copy")[0]);
     expect(saveCopy).toHaveBeenCalledWith({ ownerId: "u-mika", beatId: "b4" }, expect.any(String));
     expect(buttons("Saved")[0].disabled).toBe(true);

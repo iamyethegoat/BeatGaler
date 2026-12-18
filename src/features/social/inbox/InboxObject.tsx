@@ -17,7 +17,7 @@ import type { Notification, SocialApi } from "../socialApi";
 import { inboxSummary, useInboxSummary } from "../inboxSummary";
 import { socialView, useSocialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
-import { useInboxPlayer, type AcquireInbox } from "./useInboxPlayer";
+import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
 import { inboxRows } from "./inboxRows";
 import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
 
@@ -29,12 +29,13 @@ const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 
 
 type InboxPorts = {
   acquire?: AcquireInbox;
+  /** Downloads a received beat: the MP3 with its tags and cover. */ file?: InboxFile;
   pauseGallery?: () => void;
   onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
   /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
 };
 
-export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
+export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
   /** Friends are on in Galer Cloud; off: only `notices`. */ social?: boolean; api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
@@ -44,7 +45,7 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
   const [busy, setBusy] = useState<number | null>(null);
   const saving = useRef(new Set<string>());
   const [copies, setCopies] = useState<Record<string, "saving" | "saved">>({});
-  const player = useInboxPlayer(acquire, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
+  const player = useInboxPlayer(acquire, file, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
   const keys = useRef(actionKeys()).current;
   // What closing marks as read: up to the newest notice shown, if any shown was unread.
   const read = useRef({ through: 0, unread: false });
@@ -110,8 +111,9 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     return <>
       {acquire && <Button size={36} variant={save ? "primary" : "normal"}
         onClick={() => void player.play(row.seq, ownerId, beatId)}>{player.active === row.seq ? "Stop" : "Play"}</Button>}
-      {acquire && <Button size={36} variant="bare" icon="download" label={'Download ' + (row.beatName || "beat")}
-        onClick={() => void player.download(row.seq, ownerId, beatId, row.beatName ?? "", () => setNotice(errorNotice("Couldn't download this beat. Try again.")))} />}
+      {player.canDownload && <Button size={36} variant="bare" icon="download" label={'Download ' + (row.beatName || "beat")}
+        onClick={() => void player.download(row.seq, ownerId, beatId, { name: row.beatName ?? "", bpm: row.beatBpm ?? null, key: row.beatKey ?? null, artist: row.actor ? row.actor.handle : null },
+          () => setNotice(errorNotice("Couldn't download this beat. Try again.")))} />}
       {save && <Button size={36} icon={state === "saved" ? "check" : undefined} disabled={Boolean(state)} onClick={async () => {
         if (saving.current.has(key)) return;
         saving.current.add(key);

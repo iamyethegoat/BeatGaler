@@ -3,7 +3,8 @@
 // mensajes de Telegram del autor: ningún byte pasa por el Cloud ni se vuelve a subir. Su clave es la del autor envuelta de nuevo para el
 // receptor (catalog_key_holds, file-keys.rewrapForHolder): la AAD de cada trozo BGE1 lleva la key_id, así que la copia no puede tener otra.
 // Reglas del propietario:
-//  - Guardar requiere sesión y acceso vigente al beat. La copia lleva todos los slots.
+//  - Guardar requiere sesión y acceso vigente al beat. La copia lleva los slots que abre la puerta (doors.slotGranted): MASTER y ARTWORK,
+//    con nombre, BPM, tonalidad y tags; PROJECT y FILES:n solo si el tipo de la puerta abre todos los archivos (PURCHASE, COWORK).
 //  - Límite de copias = límite de beats del plan (resolveAccess().maxBeats: Free 20, Producer 100, Studio 5000). Las copias no ocupan cuota de
 //    beats (operations.USAGE_SQL las descuenta).
 //  - Dejar de ser amigos o que el autor purgue su beat no toca la copia: sus mensajes quedan KEPT (purge.crossUserLiveRefs).
@@ -107,14 +108,16 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     const verdict = decideAccess({ viewerId, beat: read.facts.beat, doors: candidates, kinds: read.facts.kinds,
       now: now() });
     if (!verdict.allowed || verdict.via === 'OWNER') return null;
-    if (!read.rows.some((r) => r && r.slotKey === 'MASTER') || read.rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
-    const broken = read.rows.find((r) => r.problem);
+    // Solo los archivos que abre la puerta: uno que no abre ni se copia ni impide guardar el resto.
+    const rows = read.rows.filter((r) => !r || doors.slotGranted(verdict, r.slotKey));
+    if (!rows.some((r) => r && r.slotKey === 'MASTER') || rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
+    const broken = rows.find((r) => r.problem);
     if (broken) throw fileKeysMod.keyMissing({ reason: broken.problem.reason }); // integridad: el visitante ya tenía acceso, no revela nada nuevo
     const doc = JSON.parse(read.beat.legacy_json);
     return {
       version: read.beat.version, via: verdict.via,
       metadata: { name: typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim() : 'Untitled', bpm: doc.bpm ?? '', key: doc.key ?? '', tags: Array.isArray(doc.tags) ? doc.tags : [] },
-      files: read.rows.map((row) => ({ row, parts: read.parts.filter((p) => p.file_id === row.fileId) })),
+      files: rows.map((row) => ({ row, parts: read.parts.filter((p) => p.file_id === row.fileId) })),
     };
   }
 

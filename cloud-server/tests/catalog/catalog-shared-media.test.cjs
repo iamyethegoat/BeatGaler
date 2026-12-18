@@ -137,17 +137,28 @@ test('every deny or absence is the same 404, never unwraps, and the owner never 
   assert.deepEqual(own.log, [], 'the owner is turned away before any read');
 });
 
-test('LINK, PACK, PROFILE, INBOX and COWORK allow file downloads through a usable door', async () => {
+test('every usable door opens the MP3 and its cover; stems and project (PROJECT, FILES:n) only a purchase or a collaboration, else the same 404', async () => {
+  const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }), PROJECT: accessRow({ slotKey: 'PROJECT' }), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) };
   for (const kind of ['LINK', 'PACK', 'PROFILE', 'INBOX']) {
     const token = kind === 'LINK' || kind === 'PACK';
     const grant = door({ kind, mode: kind === 'INBOX' ? 'RESTRICTED' : 'OPEN', members: [VIEWER] });
     const facts = { beat: beat({ profileVisible: true }), doors: [grant] };
-    assert.equal((await world({ facts }).ask({ slotKey: 'FILES:0', ...(token && { doorToken: TOKEN }) })).slotKey, 'FILES:0', kind);
+    const via = token ? { doorToken: TOKEN } : {};
+    for (const slotKey of ['MASTER', 'ARTWORK']) assert.equal((await world({ facts, rows }).ask({ slotKey, ...via })).slotKey, slotKey, `${kind} ${slotKey}`);
+    for (const slotKey of ['PROJECT', 'FILES:0']) await hidden(world({ facts, rows }), { slotKey, ...via }, `${kind} ${slotKey}`);
   }
-  const cowork = { beat: beat(), doors: [door({ kind: 'COWORK', mode: 'RESTRICTED', members: [VIEWER] })] };
-  assert.equal((await world({ facts: cowork }).ask({ slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK member');
-  await hidden(world({ facts: cowork }), { slotKey: 'FILES:0', viewerId: 'u-else' }, 'COWORK, not a member');
-  assert.equal((await world({ facts: { beat: beat(), doors: [door()] } }).ask({ doorToken: TOKEN })).slotKey, 'MASTER');
+  for (const kind of ['PURCHASE', 'COWORK']) {
+    const facts = { beat: beat(), doors: [door({ kind, mode: 'RESTRICTED', members: [VIEWER] })] };
+    for (const slotKey of Object.keys(rows)) assert.equal((await world({ facts, rows }).ask({ slotKey })).slotKey, slotKey, `${kind} member ${slotKey}`);
+    await hidden(world({ facts, rows }), { slotKey: 'FILES:0', viewerId: 'u-else' }, `${kind}, not a member`);
+  }
+  // A link next to a purchase for this viewer: the purchase opens everything; a revoked purchase opens nothing more than the link.
+  const both = (state) => ({ beat: beat(), doors: [door(), door({ doorId: 'door-2', kind: 'PURCHASE', mode: 'RESTRICTED', members: [VIEWER], state })] });
+  assert.equal((await world({ facts: both('ACTIVE'), rows }).ask({ slotKey: 'PROJECT', doorToken: TOKEN })).slotKey, 'PROJECT');
+  await hidden(world({ facts: both('REVOKED'), rows }), { slotKey: 'PROJECT', doorToken: TOKEN }, 'link and a revoked purchase');
+  const refused = world({ facts: { beat: beat(), doors: [door()] }, rows });
+  await hidden(refused, { slotKey: 'FILES:0', doorToken: TOKEN }, 'link, stems');
+  assert.deepEqual(refused.shared.metrics.deniedBy, { SLOT_NOT_GRANTED: 1 });
 });
 
 test('PROFILE: a public beat opens to anyone, a private one to nobody; PACK needs its token; anonymous never passes a RESTRICTED door', async () => {
@@ -250,11 +261,12 @@ test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a w
   const w = world({ facts: { beat: beat(), doors: [pack] }, rows });
   const items = [{ beatId: BEAT, slotKey: 'MASTER' }, { beatId: BEAT, slotKey: 'FILES:0' }, { beatId: BEAT, slotKey: 'ARTWORK' }, { beatId: BEAT, slotKey: 'PROJECT' }];
   const out = await w.shared.issueSharedAccessMany({ ownerId: OWNER, doorToken: TOKEN, items });
-  assert.deepEqual(out.map((i) => [i.beatId, i.slotKey, Boolean(i.access)]), [[BEAT, 'MASTER', true], [BEAT, 'FILES:0', true], [BEAT, 'ARTWORK', true], [BEAT, 'PROJECT', false]]);
+  assert.deepEqual(out.map((i) => [i.beatId, i.slotKey, Boolean(i.access)]), [[BEAT, 'MASTER', true], [BEAT, 'FILES:0', false], [BEAT, 'ARTWORK', true], [BEAT, 'PROJECT', false]],
+    'a pack opens the MP3 and its cover, never the stems');
   assert.deepEqual(out[0].access, media.toAccessDto(accessRow(), { rawKey: RAW, cacheKey: `${KEY_ID}:3` }), 'the owner DTO, cacheKey keyId:revision');
   assert.equal(JSON.stringify(out).includes(OWNER), false, 'no owner id in the public answer');
   const steps = w.log.map((l) => (typeof l === 'string' ? l : l.tokenDoor ? 'TOKEN_DOOR' : 'FACTS'));
-  assert.deepEqual(steps, [`BEGIN ${OWNER}`, 'TOKEN_DOOR', 'FACTS', ...items.map((i) => `ROW ${OWNER}/${BEAT}/${i.slotKey}`), 'COMMIT', 'UNWRAP', 'UNWRAP', 'UNWRAP'], 'facts once per beat; keys after COMMIT');
+  assert.deepEqual(steps, [`BEGIN ${OWNER}`, 'TOKEN_DOOR', 'FACTS', ...items.map((i) => `ROW ${OWNER}/${BEAT}/${i.slotKey}`), 'COMMIT', 'UNWRAP', 'UNWRAP'], 'facts once per beat; keys after COMMIT');
   assert.deepEqual(w.log[1].tokenDoor, [OWNER, sha(TOKEN)]);
   assert.equal(JSON.stringify(w.log).includes(TOKEN), false);
 

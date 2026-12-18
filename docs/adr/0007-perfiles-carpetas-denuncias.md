@@ -1,6 +1,6 @@
 # 0007 · Perfiles, carpetas, galería pública y denuncias
 
-**Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
+**Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo: el MP3 con sus tags y su portada, y nada más. Stems y proyecto (PROJECT y FILES:n) solo para quien compró stems (PURCHASE) y para un colaborador (COWORK); el dueño, todo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
 
 **Contexto.** La Ola 4 da a cada cuenta un perfil público en `/<@>`, carpetas que organizan los beats y deciden su visibilidad, y un cauce de denuncias. Las porciones S1–S7 dejaron el modelo (0070–0073) y los servicios sin HTTP. Faltaba montarlos sin abrir tres riesgos: que un beat privado salga por el perfil, que el perfil sirva para enumerar cuentas y que la superficie nueva exista en producción antes de que el propietario la encienda. Decisiones de producto: `DISENO-OLA4` §8 (16-dic).
 

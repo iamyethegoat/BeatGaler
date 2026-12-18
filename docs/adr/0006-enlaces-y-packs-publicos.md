@@ -1,6 +1,6 @@
 # 0006 · Enlaces y Quick Packs públicos (`/share/v1`)
 
-**Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
+**Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo: el MP3 con sus tags y su portada, y nada más. Stems y proyecto (PROJECT y FILES:n) solo para quien compró stems (PURCHASE) y para un colaborador (COWORK); el dueño, todo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
 
 **Contexto.** La Ola 3 deja que un artista abra un enlace en el móvil y oiga un beat sin cuenta. Un pack es una puerta PACK y un enlace, una puerta LINK (ADR-0005). El visitante no tiene sesión y el resolutor de sesión responde 401 y borra las cookies si llega una caducada: un productor con sesión vieja vería un error al abrir un enlace.
 
