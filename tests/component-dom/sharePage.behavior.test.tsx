@@ -165,7 +165,7 @@ describe("visitor's page", () => {
   it("brand on top: BeatGaler leads to the Landing, with Log in and Sign up", async () => {
     await show(PACK);
     const links = [...host.querySelectorAll(".sm-brand a")].map((a) => [a.textContent, a.getAttribute("href")]);
-    expect(links).toEqual([["BeatGaler", "/"], ["Log in", "/login"], ["Sign up", "/signup"]]);
+    expect(links).toEqual([["beat galer", "/"], ["Log in", "/login"], ["Sign up", "/signup"]]);
   });
 
   it("no text names the storage provider", async () => {

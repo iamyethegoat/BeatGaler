@@ -69,7 +69,7 @@ const isPhone = () => typeof matchMedia === "function" && matchMedia("(pointer: 
 function ShareBrand() {
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">
-      <a className="sm-brand-home" href="/" aria-label="BeatGaler home"><img src="/beatgaler-icons/box.png" alt="" />BeatGaler</a>
+      <a className="sm-brand-home" href="/" aria-label="BeatGaler home">beat galer</a>
       <span className="sm-brand-entry"><a className="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a className="bg-btn" data-size="36" href="/signup">Sign up</a></span>
     </nav>
   );
