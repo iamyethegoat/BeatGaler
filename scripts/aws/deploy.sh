@@ -22,7 +22,7 @@ mkdir -p dist/.well-known; echo "$SHA" > dist/.well-known/source-sha.txt
 tar -czf "$OUT/web.tgz" -C dist .
 
 echo "== archive Cloud $ID"
-git archive --format=tar.gz -o "$OUT/cloud.tgz" "$SHA" cloud-server deploy/aws package.json
+git archive --format=tar.gz -o "$OUT/cloud.tgz" "$SHA" cloud-server deploy/aws package.json src/features/library/catalog/catalogFileCipher.ts
 git show "$SHA:deploy/aws/activate-release.sh" > "$OUT/activate-release.sh"
 
 CS=$(sha256sum "$OUT/cloud.tgz" | cut -c1-64); WS=$(sha256sum "$OUT/web.tgz" | cut -c1-64)
