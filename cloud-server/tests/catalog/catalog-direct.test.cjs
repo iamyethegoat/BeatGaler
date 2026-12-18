@@ -216,3 +216,62 @@ test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, 
   assert.deepEqual(await mk({ drawers: null }).prewarm(), []);
   assert.deepEqual(await createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, drawers }).prewarm(), []);
 });
+
+// ---------- Ola 6 · S8: el colaborador usa su sesión Direct sobre la parte del dueño ----------
+test('S8 colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
+  const h = { userId: 'guest', grantId: 'g', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm' };
+  const part = { delegated: true, role: 'PROJECT', op_status: 'PREPARED', dispatch_state: 'PENDING', sender_id: 'UNBOUND', chat_id: '-1001', declared_size: '100', plain_size: '84' };
+  const seen = { leases: [], project: [], jobs: [], receipts: [], sql: [] }; let cap = null;
+  const client = { async query(sql, args = []) {
+    seen.sql.push(sql);
+    if (sql.includes('FROM catalog_operation_parts')) { assert.equal(args[0], 'owner'); return { rows: [part] }; }
+    if (sql.startsWith('SELECT coalesce')) return { rows: [{ n: 1 }] };
+    if (sql.startsWith('INSERT INTO catalog_transfer_capabilities')) { assert.equal(args[1], 'owner'); cap = { status: 'REDEEMED', capability_hash: args[0] }; }
+    if (sql.startsWith('SELECT capability_hash')) return { rows: cap ? [cap] : [] };
+    if (sql.startsWith('UPDATE') && sql.includes("outcome = 'UNCERTAIN'")) cap.status = 'UNCERTAIN';
+    if (sql.startsWith('UPDATE') && sql.includes("outcome = 'SENT'")) { assert.equal(args[0], 'owner'); cap.status = 'SENT'; }
+    return { rows: [] };
+  }, release() {} };
+  const tx = { uid: 'owner', actorId: 'guest', ctx: { authority_epoch: '1' }, client, enqueue: async (job) => { seen.jobs.push(job.kind); } };
+  const operations = {
+    markDispatched: async () => assert.fail('el despacho del colaborador va en su transacción'), putReceipt: async () => assert.fail('recibo del dueño'),
+    async bindSenderInTx(_c, { uid, senderId }) { assert.equal(uid, 'owner'); part.sender_id = senderId; },
+    cowork: {
+      async asCollaborator(args, apply, before) { assert.deepEqual([args.userId, args.grantId], ['guest', 'g']); if (before) await before('owner'); return apply(tx); },
+      async dispatchInTx(t) { assert.equal(t, tx); part.dispatch_state = 'DISPATCHED'; return { randomId: '123' }; },
+      async putReceiptInTx(t, a) { assert.equal(t, tx); seen.receipts.push(a); return { operationId: a.operationId }; },
+    },
+  };
+  let maxBytes = 99;
+  const authority = { availability: async () => {}, requireLibraryForMutation: async () => ({ migration_state: 'IDLE', authority_epoch: '1' }) };
+  const drawers = { async leaseForTicket(_c, a) { seen.leases.push(a.userId); return { botId: `${a.userId}-bot`, sessionId: a.sessionId }; } };
+  const direct = createCatalogDirect({ pool: { connect: async () => client, query: client.query }, authority, operations, drawers, resolveProjectAccess: async (uid) => { seen.project.push(uid); return { maxBytes }; } });
+
+  await assert.rejects(direct.cowork.issueSendTicket(h), { code: 'PROJECT_TOO_LARGE' });
+  assert.deepEqual([seen.project, cap, seen.leases], [['owner'], null, []]);
+  maxBytes = 1000;
+  const ticket = await direct.cowork.issueSendTicket(h);
+  assert.deepEqual([ticket.botId, ticket.randomId, ticket.attempt, part.sender_id, seen.leases], ['guest-bot', '123', 1, 'guest-bot', ['guest']]);
+  assert.equal(JSON.stringify(ticket).includes('token'), false);
+  const report = await direct.cowork.reportSend({ ...h, attempt: 1, outcome: 'UNCERTAIN' });
+  assert.deepEqual([report.state, report.resend, cap.status, seen.jobs], ['UNCERTAIN', 'BLOCKED', 'UNCERTAIN', ['TRANSFER_RECONCILE']]);
+  cap.status = 'REDEEMED';
+  const done = await direct.cowork.submitReceipt({ ...h, attempt: 1, receipt: { messageId: 7, size: 100 } });
+  assert.deepEqual([done.upload.state, cap.status, seen.receipts], ['RECEIPT', 'SENT', [{ operationId: 'top-1', partKey: 'm', receipt: { messageId: 7, size: 100 } }]]);
+  assert.equal(seen.sql.some((s) => s.includes('INSERT INTO catalog_jobs')), false); // la reconciliación se encola dentro de la transacción autorizada
+  // Las rutas del dueño no ven una parte delegada, ni las del colaborador una parte propia del dueño.
+  await assert.rejects(direct.issueSendTicket({ ...h, userId: 'owner' }), { code: 'NOT_FOUND' });
+  await assert.rejects(direct.reportSend({ ...h, userId: 'owner', attempt: 1, outcome: 'REJECTED' }), { code: 'NOT_FOUND' });
+  part.delegated = false;
+  await assert.rejects(direct.cowork.issueSendTicket(h), { code: 'NOT_FOUND' });
+  await assert.rejects(direct.cowork.reportSend({ ...h, attempt: 1, outcome: 'REJECTED' }), { code: 'NOT_FOUND' });
+  assert.deepEqual(seen.leases, ['guest']);
+
+  // Cowork apagado: sin API de colaborador y el ticket del dueño no nombra Cowork en ninguna sentencia.
+  seen.sql.length = 0; part.dispatch_state = 'PENDING'; delete part.delegated; part.role = 'MASTER';
+  const off = createCatalogDirect({ pool: { connect: async () => client, query: client.query }, authority, drawers,
+    operations: { ...operations, cowork: null, markDispatched: async () => ({ randomId: '9' }) } });
+  assert.equal(off.cowork, null);
+  assert.deepEqual([(await off.issueSendTicket({ ...h, userId: 'owner' })).botId, seen.leases.at(-1)], ['owner-bot', 'owner']);
+  assert.ok(seen.sql.length > 5 && !seen.sql.some((s) => /cowork/i.test(s)));
+});

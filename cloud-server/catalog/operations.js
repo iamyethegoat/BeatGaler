@@ -23,6 +23,9 @@ const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx, STATEMENT_TIMEOUT_MS } = require('./library-tx');
 const { applyPatchToDoc, nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
+const { COWORK, expectedVersion: requireVersion } = require('./history-contract');
+const { enabled: coworkEnabled, ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
+const { coworkOnceInTx } = require('./cowork');
 const history = require('./history');
 const rules = require('./metadata-rules');
 const { assertNameFree } = require('./name-uniqueness');
@@ -129,7 +132,8 @@ function validateKeys(keys, parts) {
   }
   return out.sort((a, b) => (a.slotKey < b.slotKey ? -1 : 1));
 }
-function validateIntent(input) {
+// `artworkRemoval` (Ola 6, con historial): un REPLACE admite `metadata.artwork: null` = retirar la portada en la misma versión, como el PATCH.
+function validateIntent(input, { artworkRemoval = false } = {}) {
   const kind = input?.kind;
   if (!['IMPORT', 'REPLACE', 'PURGE'].includes(kind)) throw inputInvalid('OPERATION_KIND');
   if (kind === 'PURGE') throw new CatalogQueryError('INPUT_INVALID', 400, 'PURGE is a durable purge intent handled by catalog/purge.js (POST /operations {kind: PURGE})', { reason: 'PURGE_ROUTE' });
@@ -138,9 +142,10 @@ function validateIntent(input) {
   if (kind === 'IMPORT' && !parts.some((p) => p.slotKey === 'MASTER')) throw inputInvalid('IMPORT_REQUIRES_MASTER');
   let metadata = null;
   if (input.metadata !== undefined && input.metadata !== null) {
-    const v = rules.validatePatch(input.metadata);
+    const v = rules.validatePatch(input.metadata, { allowArtworkRemoval: artworkRemoval && kind === 'REPLACE' });
     if (!v.ok) throw inputInvalid('METADATA', { errors: v.errors });
     metadata = v.set;
+    if ('artwork' in metadata && (metadata.crop != null || parts.some((p) => p.slotKey === 'ARTWORK'))) throw inputInvalid('ARTWORK_REMOVED_AND_SET');
   }
   if (kind === 'IMPORT' && (!metadata || typeof metadata.name !== 'string')) throw inputInvalid('IMPORT_REQUIRES_NAME');
   let beatId = null; let expectedVersion = null;
@@ -160,7 +165,7 @@ function validateIntent(input) {
 
 // drawers: { writeDrawerFor, recordStored } (cajones, drawers.js). fileKeys: createFileKeys (null en el worker: crear operaciones → 503).
 // Sin cajones no se crea ni se confirma ninguna operación (503 DRAWERS_NOT_READY).
-function createCatalogOperations({ pool = null, authority = null, catalogConfig = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes, drawers = null, fileKeys = null } = {}) {
+function createCatalogOperations({ pool = null, authority = null, catalogConfig = null, cowork = null, resolveAccess = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), randomBytes = crypto.randomBytes, drawers = null, fileKeys = null } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogOperations requires the catalog authority');
   if (typeof resolveAccess !== 'function') throw new Error('createCatalogOperations requires resolveAccess(userId) → { maxBeats: number|null }');
   if (drawers && (typeof drawers.writeDrawerFor !== 'function' || typeof drawers.recordStored !== 'function')) throw new Error('createCatalogOperations drawers require writeDrawerFor and recordStored');
@@ -170,8 +175,11 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'operations' });
   const { translateError: sqlError } = libraryTx;
 
+  // Ola 6 · S8: `cowork` = { doorStore, lockUsers } (S6). Solo con las dos banderas una operación puede estar delegada a un colaborador;
+  // apagadas, ninguna consulta de este módulo nombra Cowork.
+  const coworkOn = coworkEnabled(catalogConfig) && !!cowork;
   const OP_SQL = `SELECT o.operation_id, o.kind, o.status, o.beat_id, o.expected_version::text AS expected_version, o.generation_id, o.authority_era::text AS authority_era, o.authority_epoch::text AS authority_epoch,
-    o.idempotency_key, o.request_hash, o.intent_json, o.result_json, o.chat_id, o.sender_id, o.reservation_id, o.declared_bytes::text AS declared_bytes, o.last_error, o.created_at, o.updated_at, o.completed_at
+    o.idempotency_key, o.request_hash, o.intent_json, o.result_json, o.chat_id, o.sender_id, o.reservation_id, o.declared_bytes::text AS declared_bytes, o.last_error, o.created_at, o.updated_at, o.completed_at${coworkOn ? ', EXISTS (SELECT FROM catalog_cowork_operations c WHERE c.user_id = o.user_id AND c.operation_id = o.operation_id) AS delegated' : ''}
     FROM catalog_transfer_operations o WHERE o.user_id = $1 AND o.operation_id = $2`;
   const PARTS_SQL = `SELECT p.part_key, p.slot_key, p.role, p.part_index, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state,
     p.dispatched_at, p.receipt_json, p.receipt_hash, p.provider_message_id::text AS provider_message_id, p.provider_document_id, p.verified_size::text AS verified_size, p.verified_sha256, p.verified_at, p.attempts
@@ -215,23 +223,35 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   // La única vez que la clave en crudo viaja: se envuelve (solo CPU) antes de la transacción y se pone a cero; una repetición idempotente no
   // vuelve a prepararla. Otro tamaño, otro sha, otro keyId u otra clave (su sha256 entra en el hash de la petición; la clave nunca se guarda en
   // crudo) con la misma clave de idempotencia → IDEMPOTENCY_MISMATCH.
-  async function createOperation({ userId, era, epoch, idempotencyKey, intent } = {}) {
-    const v = validateIntent(intent);
-    if (!fileKeys) throw fileKeysMod.noKeyring();
-    const { writeDrawerFor } = requireDrawers();
-    const owner = requireUserId(userId);
-    const keyDigests = [];
+  const intentOf = (intent) => validateIntent(intent, { artworkRemoval: catalogConfig?.historyEnabled === true });
+  function stageKeys(v, intent, owner) {
+    const digests = [];
     const staged = v.keys.map((k) => {
       const raw = fileKeysMod.decodeRawKey(intent.keys.find((x) => x.slotKey === k.slotKey).key);
       try {
-        keyDigests.push({ ...k, keySha256: sha256Hex(raw) });
+        digests.push({ ...k, keySha256: sha256Hex(raw) });
         return { ...k, ...fileKeys.wrapFileKey({ keyId: k.keyId, ownerId: owner, raw }) };
       } finally { raw.fill(0); }
     });
-    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, keys: keyDigests, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
-    return libraryTx.mutate(owner, { era, epoch }, async ({ client, ctx, uid }) => {
+    return { staged, digests };
+  }
+  async function createOperation({ userId, era, epoch, idempotencyKey, intent } = {}) {
+    const v = intentOf(intent);
+    if (!fileKeys) throw fileKeysMod.noKeyring();
+    requireDrawers();
+    const owner = requireUserId(userId);
+    const { staged, digests } = stageKeys(v, intent, owner);
+    const hash = sha256Hex(canonicalJson({ kind: v.kind, parts: v.parts, keys: digests, metadata: v.metadata, beatId: v.beatId, expectedVersion: v.expectedVersion, ...(v.guest ? { guest: true } : {}) }));
+    return libraryTx.mutate(owner, { era, epoch }, async (tx) => {
+      const { client, uid } = tx;
       const replay = await idempotent(client, uid, idempotencyKey, hash);
       if (replay) return opDto(client, uid, replay, { replay: true, created: false });
+      return opDto(client, uid, await prepareInTx(tx, { v, staged, hash, idempotencyKey }), { replay: false, created: true });
+    });
+  }
+  // Operación PREPARED con su identidad de envío, claves y reserva o versiones STAGED. → operationId
+  async function prepareInTx({ client, ctx, uid }, { v, staged, hash, idempotencyKey }) {
+      const { writeDrawerFor } = requireDrawers();
       const gen = ctx.generation_id;
       let beatId = v.beatId;
       if (v.kind === 'IMPORT') {
@@ -282,16 +302,101 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint,$10,'STAGED') ON CONFLICT DO NOTHING`, [uid, gen, fileId, beatId, p.role, legacyPathOf(p.slotKey), p.filename, p.mime, v.parts.filter((x) => x.slotKey === p.slotKey).reduce((n, x) => n + x.size, 0), p.sha256]);
         }
       }
-      return opDto(client, uid, operationId, { replay: false, created: true });
+      return operationId;
+  }
+
+  // ---------- Cowork (Ola 6 · S8): un colaborador reemplaza archivos de un beat ajeno ----------
+  // La operación, sus archivos, sus claves y su almacenamiento son del dueño; el colaborador solo es el actor. Cada paso vuelve a comprobar
+  // su permiso (S6) bajo el lock de la biblioteca del dueño. El trigger de 0091 rechaza cualquier avance de una operación delegada que no
+  // venga de aquí (colaborador autorizado) o del worker con lease (verificación y reconciliación internas).
+  const allowDelegated = (client, operationId) => client.query("SELECT set_config('beatgaler.cowork_operation', $1, true)", [operationId]);
+  const COWORK_INTENT = Object.freeze(['kind', 'parts', 'keys', 'metadata', 'beatId', 'expectedVersion']);
+
+  async function createCoworkOperation({ userId, grantId, grantVersion, era, epoch, idempotencyKey, ifMatch, intent } = {}) {
+    const actorId = requireUserId(userId);
+    if (typeof grantVersion !== 'string' || !/^[1-9][0-9]{0,17}$/.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
+    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    // Lo mismo que su PATCH (S7): solo REPLACE, campos editables y retirar la portada; audio, WAV, PROJECT o portada.
+    if (intent?.kind !== 'REPLACE' || Object.keys(intent).some((k) => !COWORK_INTENT.includes(k))
+      || Object.keys(intent.metadata ?? {}).some((k) => k !== 'artwork' && !COWORK.editable.includes(k))) throw inputInvalid('COWORK_REPLACE');
+    const v = intentOf({ ...intent, expectedVersion: requireVersion(ifMatch, intent.expectedVersion) });
+    if (v.parts.some((p) => p.slotKey.startsWith('FILES:') && p.role !== 'WAV')) throw inputInvalid('COWORK_SLOT');
+    if (!fileKeys) throw fileKeysMod.noKeyring();
+    requireDrawers();
+    const owner = await ownerOf(pool, catalogConfig, actorId, grantId, 'received');
+    const plan = await requirePlan(resolveAccess, owner);
+    const { staged, digests } = stageKeys(v, intent, owner); // la clave se envuelve para el dueño
+    const hash = sha256Hex(canonicalJson({ ...v, keys: digests, grantId, grantVersion, era: era ?? null, epoch: epoch ?? null }));
+    return libraryTx.mutate(owner, { era, epoch }, async (tx) => {
+      const { client, uid, ctx } = tx;
+      await requireCoworkEditInTx(tx, { ...cowork, plan, actorId, grantId, grantVersion, beatId: v.beatId });
+      // Idempotencia por actor (S6). La clave interna de la operación, única por biblioteca, no puede chocar con una del dueño ('/' no es pública).
+      const r = await coworkOnceInTx(client, { uid, actorId, idempotencyKey, hash }, async () => {
+        const operationId = await prepareInTx(tx, { v, staged, hash, idempotencyKey: `cw/${sha256Hex(canonicalJson([actorId, idempotencyKey]))}` });
+        await client.query(`INSERT INTO catalog_cowork_operations(user_id, generation_id, beat_id, operation_id, actor_id, grant_id, grant_version)
+          VALUES ($1, $2, $3, $4, $5, $6, $7::bigint)`, [uid, ctx.generation_id, v.beatId, operationId, actorId, grantId, grantVersion]);
+        return { operationId };
+      });
+      return opDto(client, uid, r.operationId, { replay: r.replay, created: !r.replay });
     });
+  }
+
+  // Todo paso del colaborador sobre su operación: actor, permiso y versión del permiso son los persistidos al crearla. `before(ownerId)` corre
+  // fuera de la transacción (límites externos). Un permiso retirado o cambiado cierra la operación; `apply` recibe la operación bloqueada.
+  async function asCollaborator({ userId, grantId, operationId, era, epoch } = {}, apply, before = null) {
+    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    const actorId = requireUserId(userId);
+    const owner = await ownerOf(pool, catalogConfig, actorId, grantId, 'received');
+    let bound;
+    try {
+      bound = (await pool.query(`SELECT beat_id, grant_version::text AS grant_version FROM catalog_cowork_operations
+        WHERE user_id = $1 AND operation_id = $2 AND actor_id = $3 AND grant_id = $4`, [owner, operationId, actorId, grantId])).rows[0];
+    } catch (error) { throw sqlError(error); }
+    if (!bound) throw notFound('operation');
+    const plan = await requirePlan(resolveAccess, owner);
+    if (before) await before(owner);
+    return libraryTx.mutate(owner, { era, epoch }, async (tx) => {
+      const { client, uid } = tx;
+      try {
+        await requireCoworkEditInTx(tx, { ...cowork, plan, actorId, grantId, grantVersion: bound.grant_version, beatId: bound.beat_id });
+      } catch (error) {
+        if (!['NOT_FOUND', 'VERSION_CONFLICT'].includes(error?.code)) throw error;
+        await closeDelegated(tx, operationId);
+        throw Object.assign(error, { commit: true });
+      }
+      const operation = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
+      if (!operation) throw notFound('operation');
+      await allowDelegated(client, operationId);
+      return apply({ ...tx, actorId, operation });
+    });
+  }
+
+  // Sin permiso la operación no se publicará nunca (FAILED). Lo que pudo llegar al proveedor queda para la reconciliación interna, que lo
+  // registra sin instalarlo (C7.8: ni reenvío ni pérdida de la identidad de envío); las partes con recibo ya tienen su verificación en cola.
+  async function closeDelegated({ client, uid, enqueue }, operationId) {
+    await allowDelegated(client, operationId);
+    const closed = await client.query(`UPDATE catalog_transfer_operations SET status = 'FAILED', completed_at = now(), last_error = 'COWORK_CLOSED'
+      WHERE user_id = $1 AND operation_id = $2 AND status NOT IN ('COMMITTED', 'CANCELED', 'FAILED') RETURNING operation_id`, [uid, operationId]);
+    if (!closed.rows.length) return;
+    for (const p of await sentParts(client, uid, operationId)) {
+      if (p.dispatch_state === 'DISPATCHED') await enqueue({ jobId: partJobId('reconcile', operationId, p.part_key), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey: p.part_key } });
+    }
+  }
+  // El dueño no avanza la operación de un colaborador; el worker (con lease) solo verifica y reconcilia lo ya enviado.
+  async function allowWorker(client, o, lease) {
+    if (!o.delegated) return;
+    if (!lease) throw notFound('operation');
+    await allowDelegated(client, o.operation_id);
   }
 
   // Marca de despacho (gateway T11): evidencia de que se intentó el envío; sin ella un cancel es CANCELED limpio.
   async function markDispatched({ userId, era, epoch, operationId, partKey } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
+    return libraryTx.mutate(userId, { era, epoch }, tx => dispatchInTx(tx, operationId, partKey));
+  }
+  async function dispatchInTx({ client, uid, actorId }, operationId, partKey) {
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o) throw notFound('operation');
+      if (!o || (o.delegated && !actorId)) throw notFound('operation');
       if (!['PREPARED', 'TRANSFERRING', 'VERIFYING'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
       // C7.8: solo una parte con remitente fijado (ticket u operador) se despacha.
       const r = await client.query(`UPDATE catalog_operation_parts SET dispatch_state = 'DISPATCHED', dispatched_at = coalesce(dispatched_at, now()), attempts = attempts + 1
@@ -299,7 +404,6 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       if (!r.rows.length) throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'part is not dispatchable', {});
       if (o.status === 'PREPARED') await client.query("UPDATE catalog_transfer_operations SET status = 'TRANSFERRING' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
       return { operationId, partKey, randomId: r.rows[0].random_id };
-    });
   }
 
   // Ata la parte al bot que la va a enviar, dentro de la transacción del llamador (el ticket, con la parte ya bloqueada o no). Una parte que
@@ -327,7 +431,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   }
 
   // ---------- PUT /operations/:id/parts/:partKey/receipt (recibo candidato, no prueba) ----------
-  async function putReceipt({ userId, era, epoch, operationId, partKey, receipt, lease } = {}) {
+  // `collaboratorTx`: la transacción de asCollaborator (recibo del colaborador sobre su operación delegada).
+  async function putReceipt({ userId, era, epoch, operationId, partKey, receipt, lease } = {}, collaboratorTx = null) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
     if (!receipt || typeof receipt !== 'object') throw inputInvalid('RECEIPT');
     const messageId = receipt.messageId; const size = receipt.size;
@@ -340,7 +445,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     if (bytesSha256 !== null && !SHA_RE.test(bytesSha256)) throw inputInvalid('RECEIPT_BYTES_SHA256');
     const canonical = canonicalJson({ messageId, documentId, size, senderId: receipt.senderId == null ? null : String(receipt.senderId), chatId: receipt.chatId == null ? null : String(receipt.chatId), bytesSha256 });
     const hash = sha256Hex(canonical);
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, enqueue }) => {
+    return collaboratorTx ? persist(collaboratorTx) : libraryTx.mutate(userId, { era, epoch }, persist);
+    async function persist({ client, uid, enqueue }) {
       // Fencing atómico (T10): un worker con lease perdido/reasignado no persiste recibos; la fila del job queda bloqueada hasta el COMMIT.
       if (lease) {
         const j = (await client.query('SELECT state, lease_owner, lease_generation::text AS g FROM catalog_jobs WHERE job_id = $1 FOR UPDATE', [lease.jobId])).rows[0];
@@ -348,6 +454,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       }
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
+      if (!collaboratorTx) await allowWorker(client, o, lease);
       const p = (await client.query(`SELECT p.dispatch_state, p.receipt_hash, p.declared_size::text AS declared_size, p.sender_id, p.chat_id, b.telegram_user_id AS bot_user_id
         FROM catalog_operation_parts p LEFT JOIN transport_bots b ON b.id = p.sender_id WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3 FOR UPDATE OF p`, [uid, operationId, partKey])).rows[0];
       if (!p) throw notFound('part');
@@ -362,15 +469,17 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         if (p.receipt_hash === hash) return opDto(client, uid, operationId, { replay: true, partKey });
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'a different receipt was already recorded for this part', { partKey });
       }
-      if (!['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      // Recibo tardío de una operación delegada ya cerrada (reconciliación): se registra para verificarlo, sin reabrirla.
+      const late = !!o.delegated && !!lease && o.status === 'FAILED';
+      if (!late && !['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
       if (size !== Number(p.declared_size)) throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt size differs from the declared size', { declared: p.declared_size, received: size });
       await client.query(`UPDATE catalog_operation_parts SET dispatch_state = 'RECEIPT', dispatched_at = coalesce(dispatched_at, now()), receipt_json = $4, receipt_hash = $5, provider_message_id = $6::bigint, provider_document_id = $7
         WHERE user_id = $1 AND operation_id = $2 AND part_key = $3`, [uid, operationId, partKey, canonical, hash, messageId, documentId]);
-      if (o.status !== 'VERIFYING') await client.query("UPDATE catalog_transfer_operations SET status = 'VERIFYING' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
+      if (!late && o.status !== 'VERIFYING') await client.query("UPDATE catalog_transfer_operations SET status = 'VERIFYING' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
       // T10: el worker verifica con el proveedor fuera de SQL; el job nace en la misma transacción que el recibo.
       await enqueue({ jobId: partJobId('verify', operationId, partKey), kind: 'TRANSFER_VERIFY', operationId, payload: { partKey } });
       return opDto(client, uid, operationId, { replay: false, partKey });
-    });
+    }
   }
 
   // Verificación del proveedor (gateway T11 / worker T10), independiente del recibo del cliente, con fencing de lease (C7.5, C8). La
@@ -394,6 +503,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         }
         const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
         if (!o) throw notFound('operation');
+        await allowWorker(client, o, lease);
         if (lease && lease.epoch !== undefined && String(lease.epoch) !== o.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'operation epoch differs from the lease epoch', {});
         const p = (await client.query('SELECT dispatch_state, declared_size::text AS declared_size, declared_sha256, provider_document_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 FOR UPDATE', [uid, operationId, partKey])).rows[0];
         if (!p) throw notFound('part');
@@ -407,7 +517,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         const pending = (await client.query("SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND dispatch_state <> 'VERIFIED'", [uid, operationId])).rows[0].n;
         if (pending === 0 && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status)) await client.query("UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
         await client.query('COMMIT');
-        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 };
+        // Una operación delegada cerrada conserva lo verificado sin instalarlo: nadie programa su commit.
+        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 && !(o.delegated && o.status === 'FAILED') };
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
     } catch (error) { throw sqlError(error); } finally { client.release(); }
   }
@@ -415,9 +526,12 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   // ---------- POST /operations/:id/commit (idempotente; 202 | 200 | 409) ----------
   async function commitOperation({ userId, era, epoch, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue, publish }) => {
-      const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o) throw notFound('operation');
+    return libraryTx.mutate(userId, { era, epoch }, (tx) => install(tx, operationId));
+  }
+  // `actorId` y `operation` solo llegan de asCollaborator: el colaborador autor de la versión y su operación ya bloqueada.
+  async function install({ client, ctx, uid, enqueue, publish, actorId, operation }, operationId) {
+      const o = operation || (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
+      if (!o || (o.delegated && !actorId)) throw notFound('operation');
       if (o.status === 'COMMITTED') return { status: 200, operation: await opDto(client, uid, operationId, { replay: true }) };
       if (['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
       const parts = (await client.query(PARTS_SQL, [uid, operationId])).rows;
@@ -442,7 +556,18 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
           throw new CatalogQueryError('QUOTA_EXCEEDED', 409, 'library quota no longer admits this import', { used, max: access.maxBeats });
         }
       }
-      let beatVersion; let facetsBefore = []; let tagsChanged = false;
+      // Barrera de mensajes (0092): los mensajes que se instalan y los vigentes del beat (que pasan al historial) se bloquean juntos, en
+      // orden de chat y mensaje, antes de escribir; los triggers rechazan (BGN04) lo que esté en borrado y la instalación entera se deshace.
+      if (catalogConfig?.historyEnabled === true) {
+        await client.query(`SELECT catalog_lock_message(chat_id, message_id) FROM (
+          SELECT chat_id, provider_message_id AS message_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2
+          UNION SELECT m.chat_id, m.message_id FROM catalog_current_files f
+            JOIN catalog_part_locations l USING (user_id, generation_id, file_id)
+            JOIN catalog_media_objects m USING (user_id, object_id)
+            WHERE f.user_id = $1 AND f.generation_id = $3 AND f.beat_id = $4
+          ) messages ORDER BY chat_id, message_id`, [uid, operationId, gen, o.beat_id]);
+      }
+      let beatVersion; let facetsBefore = []; let tagsChanged = false; let metadata = intent.metadata; let artworkUnlinked = null;
       if (o.kind === 'IMPORT') {
         await assertNameFree(client, uid, gen, intent.metadata.name); // carrera entre importaciones simultáneas: la segunda en confirmar recibe NAME_TAKEN
         const doc = nativeBeatDocument(o.beat_id, intent.metadata);
@@ -458,19 +583,30 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
           throw Object.assign(new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version changed since the operation was created', { current_version: b.version, expected_version: o.expected_version }), { commit: true });
         }
         if (typeof intent.metadata?.name === 'string') await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id);
-        const row = intent.metadata || catalogConfig?.historyEnabled
+        // Ola 6: `metadata.artwork: null` retira la portada vigente en esta misma versión (como el PATCH: sale del slot, queda RETIRED y su
+        // recorte se borra); el resto de los metadatos se aplica igual.
+        if (metadata && 'artwork' in metadata) {
+          const { artwork: _removed, ...rest } = metadata;
+          artworkUnlinked = (await client.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, o.beat_id])).rows[0]?.file_id ?? null;
+          metadata = artworkUnlinked ? { ...rest, crop: null } : Object.keys(rest).length ? rest : null;
+        }
+        const row = metadata || catalogConfig?.historyEnabled
           ? (await client.query('SELECT legacy_json FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, o.beat_id])).rows[0] : null;
         const before = row && JSON.parse(row.legacy_json);
         if (catalogConfig?.historyEnabled === true) {
-          const after = applyPatchToDoc(before, intent.metadata || {}, { replace: true });
-          const entry = history.change({ ...row, beat_id: o.beat_id, version: b.version }, after, parts.map((p) => p.slot_key));
-          await history.archiveCurrentInTx(client, { uid, gen, changes: [entry], action: 'REPLACE', operationId });
+          const after = applyPatchToDoc(before, metadata || {}, { replace: true });
+          const entry = history.change({ ...row, beat_id: o.beat_id, version: b.version }, after, [...parts.map((p) => p.slot_key), ...(artworkUnlinked ? ['ARTWORK'] : [])]);
+          await history.archiveCurrentInTx(client, { uid, gen, changes: [entry], action: 'REPLACE', operationId, actor: actorId });
         }
-        if (intent.metadata) {
-          facetsBefore = await replaceBeatMetadata(client, uid, gen, o.beat_id, before, intent.metadata);
+        if (artworkUnlinked) {
+          await client.query("UPDATE catalog_file_versions SET status = 'RETIRED', retained_until = now() + interval '35 days' WHERE user_id = $1 AND generation_id = $2 AND file_id = $3", [uid, gen, artworkUnlinked]);
+          await client.query("DELETE FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, o.beat_id]);
+        }
+        if (metadata) {
+          facetsBefore = await replaceBeatMetadata(client, uid, gen, o.beat_id, before, metadata);
           tagsChanged = true;
         }
-        beatVersion = (await client.query('UPDATE catalog_beats SET version = version + 1, updated_at = now(), has_artwork = has_artwork OR $4 WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 RETURNING version::text AS v', [uid, gen, o.beat_id, parts.some((x) => x.slot_key === 'ARTWORK')])).rows[0].v;
+        beatVersion = (await client.query(`UPDATE catalog_beats SET version = version + 1, updated_at = now(), has_artwork = ${artworkUnlinked ? '$4' : 'has_artwork OR $4'} WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 RETURNING version::text AS v`, [uid, gen, o.beat_id, parts.some((x) => x.slot_key === 'ARTWORK')])).rows[0].v;
       }
       // Instalación de vínculos: objetos verificados (PRESENT solo tras verificación del proveedor, NATIVO §7), partes, ubicaciones KNOWN, versiones VERIFIED, slots actuales; anteriores RETIRED.
       const bySlot = new Map();
@@ -489,7 +625,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
           // sender numérico del proveedor (recibo) — la identidad del bot de transporte no es un id de Telegram.
           const providerSender = (() => { try { const r = JSON.parse(p.receipt_json || '{}'); return r && r.senderId != null && /^-?[0-9]{1,20}$/.test(String(r.senderId)) ? String(r.senderId) : null; } catch { return null; } })();
           await client.query(`INSERT INTO catalog_media_objects(user_id, object_id, provider, chat_id, message_id, document_id, sender_id, verified_at, status)
-            VALUES ($1, $2, 'telegram', $3, $4::bigint, $5, $6, now(), 'PRESENT') ON CONFLICT (user_id, object_id) DO UPDATE SET status = 'PRESENT', verified_at = now()`, [uid, objectId, p.chat_id, p.provider_message_id, p.provider_document_id, providerSender]);
+            VALUES ($1, $2, 'telegram', $3, $4::bigint, $5, $6, now(), 'PRESENT') ON CONFLICT (user_id, object_id) DO UPDATE SET status = 'PRESENT', verified_at = now()${catalogConfig?.historyEnabled ? " WHERE catalog_media_objects.status NOT IN ('DELETING','DELETED')" : ''}`, [uid, objectId, p.chat_id, p.provider_message_id, p.provider_document_id, providerSender]);
           await client.query('INSERT INTO catalog_file_parts(user_id, generation_id, file_id, part_index, size_bytes, plain_size, declared_sha256, verified_sha256) VALUES ($1,$2,$3,$4,$5::bigint,$6::bigint,$7,$8) ON CONFLICT DO NOTHING', [uid, gen, fileId, p.part_index, p.verified_size, p.plain_size, p.declared_sha256, p.verified_sha256]);
           await client.query(`INSERT INTO catalog_part_locations(user_id, generation_id, file_id, part_index, location, reference_class, object_id, provider, locator, verification_level, checksum_sha256, verified_at)
             VALUES ($1,$2,$3,$4,'PRIMARY','KNOWN',$5,'telegram',$6,'PROVIDER',$7,now()) ON CONFLICT DO NOTHING`, [uid, gen, fileId, p.part_index, objectId, `direct:${p.provider_message_id}`, p.verified_sha256]);
@@ -513,7 +649,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       if (o.kind === 'IMPORT') await client.query("UPDATE catalog_reservations SET state = 'CONSUMED', resolved_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
       const { eventSeqs: [eventSeq] } = await publish({ events: [{
         kind: 'BEAT_PATCHED', beatId: o.beat_id, version: beatVersion, operationId,
-        payload: { kind: o.kind, slots: installed.map((i) => i.slotKey) },
+        payload: { kind: o.kind, slots: installed.map((i) => i.slotKey), ...(artworkUnlinked ? { artworkUnlinked } : {}) },
       }] });
       if (o.kind === 'IMPORT' || (o.kind === 'REPLACE' && tagsChanged)) {
         // Grupos del beat (IMPORT: nuevo; REPLACE: reescritos) y facetas por delta en la misma transacción, bajo el lock de
@@ -523,7 +659,6 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       const result = { beatId: o.beat_id, version: beatVersion, revision, installed, eventSeq };
       await client.query("UPDATE catalog_transfer_operations SET status = 'COMMITTED', result_json = $3, completed_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, operationId, canonicalJson(result)]);
       return { status: 200, operation: await opDto(client, uid, operationId, { replay: false }) };
-    });
   }
 
   // Partes que pudieron llegar al proveedor (C7.8); vacío = ninguna.
@@ -539,9 +674,11 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   // ---------- POST /operations/:id/cancel ----------
   async function cancelOperation({ userId, era, epoch, operationId } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, enqueue }) => {
-      const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o) throw notFound('operation');
+    return libraryTx.mutate(userId, { era, epoch }, (tx) => cancel(tx, operationId));
+  }
+  async function cancel({ client, uid, enqueue, actorId, operation }, operationId) {
+      const o = operation || (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
+      if (!o || (o.delegated && !actorId)) throw notFound('operation');
       if (o.status === 'COMMITTED') throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, 'a committed operation cannot be cancelled', { status: o.status });
       if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
       const sent = await sentParts(client, uid, operationId);
@@ -557,7 +694,6 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       if (sent.length) return opDto(client, uid, operationId, { changed: false });
       await endUnsent(client, uid, o);
       return opDto(client, uid, operationId, { changed: true });
-    });
   }
 
   // ---------- barrido del worker: importaciones abandonadas ----------
@@ -698,7 +834,16 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   }
 
   return Object.freeze({
-    createOperation, markDispatched, bindSender, bindSenderInTx, putReceipt, recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
+    createOperation, markDispatched, bindSender, bindSenderInTx, putReceipt: (h) => putReceipt(h), recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
+    // Ola 6 · S8: las mismas operaciones para un colaborador (h lleva además grantId); null con Cowork apagado. asCollaborator, dispatchInTx y
+    // putReceiptInTx son para direct.js (ticket y recibo dentro de la misma transacción autorizada).
+    cowork: coworkOn ? Object.freeze({
+      createOperation: createCoworkOperation,
+      getOperation: (h) => asCollaborator(h, (tx) => opDto(tx.client, tx.uid, h.operationId)),
+      commitOperation: (h) => asCollaborator(h, (tx) => install(tx, h.operationId)),
+      cancelOperation: (h) => asCollaborator(h, (tx) => cancel(tx, h.operationId)),
+      asCollaborator, dispatchInTx, putReceiptInTx: (tx, h) => putReceipt(h, tx),
+    }) : null,
     enqueueJob, claimJobs, renewJobLease, completeJob, failJob, backoffMs,
     limits: Object.freeze({ RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX }),
   });

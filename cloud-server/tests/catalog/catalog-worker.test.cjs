@@ -220,3 +220,22 @@ test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLU
   assert.deepEqual([r.outcome, r.error], ['retry', 'VERIFY_INCONCLUSIVE']);
   assert.equal(f.log.some((l) => l[0] === 'verify'), false);
 });
+
+// ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
+test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
+  for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
+    const f = fakeOps({ jobs: [job('commit', 'TRANSFER_COMMIT', { actorId: 'intruder', grantId: 'other' })] });
+    const asked = []; const seen = [];
+    const query = f.pool.query;
+    f.pool.query = async (sql, params) => {
+      if (!/FROM catalog_cowork_operations/.test(sql)) return query(sql, params);
+      asked.push(params);
+      return { rows: delegated ? [{ actor_id: 'guest', grant_id: 'grant' }] : [] };
+    };
+    if (cowork) f.ops.cowork = { async commitOperation(h) { seen.push([h.userId, h.grantId, h.operationId, h.era, h.epoch]); throw Object.assign(new Error('revoked'), { code: 'NOT_FOUND', status: 404 }); } };
+    const [result] = await createCatalogWorker({ pool: f.pool, operations: f.ops }).runOnce();
+    const owner = f.log.some(([event]) => event === 'commit');
+    if (cowork && delegated) assert.deepEqual([result.outcome, result.error, seen, asked, owner], ['blocked', 'NOT_FOUND', [['guest', 'grant', 'top-1', 'era', '1']], [['u1', 'top-1']], false]);
+    else assert.deepEqual([result.outcome, seen, asked, owner], ['done', [], cowork ? [['u1', 'top-1']] : [], true]);
+  }
+});

@@ -36,8 +36,9 @@ const TICKET_TTL_MS = 30 * 60_000;
 const HASH_RE = /^[0-9a-f]{64}$/;
 const SESSION_RE = /^ds-[0-9a-f-]{36}$/;
 
-const PART_SQL = `SELECT p.part_key, p.role, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state, p.attempts,
-    o.status AS op_status, o.authority_epoch::text AS op_epoch
+// `delegation` (Ola 6, solo con Cowork encendido): si la operación de la parte es de un colaborador.
+const partSql = (delegation) => `SELECT p.part_key, p.role, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state, p.attempts,
+    ${delegation ? 'EXISTS (SELECT FROM catalog_cowork_operations c WHERE c.user_id = p.user_id AND c.operation_id = p.operation_id) AS delegated, ' : ''}o.status AS op_status, o.authority_epoch::text AS op_epoch
   FROM catalog_operation_parts p JOIN catalog_transfer_operations o ON o.user_id = p.user_id AND o.operation_id = p.operation_id
   WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3`;
 // Remitente de una parte no terminada que pudo llegar al proveedor: el arriendo nuevo prefiere ese bot para no fijarla a otro (C7.8).
@@ -112,6 +113,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogDirect requires the catalog authority');
   if (!operations || ['markDispatched', 'putReceipt', 'bindSenderInTx'].some((f) => typeof operations[f] !== 'function')) throw new Error('createCatalogDirect requires catalog operations');
   if (drawers && typeof drawers.leaseForTicket !== 'function') throw new Error('createCatalogDirect drawers require leaseForTicket');
+  // Ola 6 · S8: `operations.cowork` existe solo con Cowork encendido. El colaborador usa SU sesión Direct (su arriendo y su bot) sobre una
+  // parte de la operación del dueño; cada paso pasa por operations.cowork.asCollaborator, que vuelve a comprobar su permiso.
+  const coworkOps = operations.cowork || null;
+  const PART_SQL = partSql(!!coworkOps);
   const metrics = { sessions: 0, sessionRejected: 0, handovers: 0, released: 0, tickets: 0, reported: 0, receipts: 0, uncertain: 0, conflicts: 0, prewarmed: 0, lastSessionMs: 0 };
   // Bots con la autorización permanente ya hecha en este proceso: a igual carga, el arriendo nuevo prefiere uno de ellos (E73).
   const warm = new Set();
@@ -203,14 +208,19 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
 
   // ---------- POST /operations/:id/parts/:partKey/send-ticket ----------
   // Equivale a emitir y redimir una capacidad de subida: un solo ticket vivo por parte; markDispatched ANTES de devolver la identidad.
-  async function issueSendTicket({ userId, webSessionHash, sessionId, era, epoch, operationId, partKey } = {}) {
+  // `collaborator`: el ticket de un colaborador (h lleva grantId). La parte y la operación son del dueño (uid); el arriendo y el bot, del actor.
+  // El tope de PROJECT es el del plan del dueño, y el despacho se marca en la misma transacción autorizada.
+  async function issueSendTicket(h = {}, collaborator = false) {
+    const { userId, webSessionHash, sessionId, era, epoch, operationId, partKey } = h;
     checkIds(operationId, partKey);
     checkSession({ webSessionHash, sessionId }, { required: false });
     const leaseForTicket = drawer('leaseForTicket');
-    await assertProjectAllowed(requireUserId(userId), operationId, partKey);
+    if (!collaborator) await assertProjectAllowed(requireUserId(userId), operationId, partKey);
     const hash = sha256Hex(randomBytes(32));
-    const planned = await libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {
+    const plan = async (tx) => {
+      const { client, ctx, uid, enqueue, actorId = null } = tx;
       const part = await loadPart(client, uid, operationId, partKey, { forUpdate: true });
+      if (!!part.delegated !== collaborator) throw notFound('part');
       if (!INFLIGHT.includes(part.op_status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${part.op_status}`, { status: part.op_status });
       if (!['PENDING', 'DISPATCHED'].includes(part.dispatch_state)) throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'part already has a receipt or verification', { dispatch_state: part.dispatch_state });
       // Un ticket anterior sin informe (cliente caído tras enviar) o con envío incierto no admite otro ticket: C7.8 (BLOQUEADO → RECONCILE).
@@ -221,17 +231,20 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
         throw Object.assign(new CatalogQueryError('PART_UNCERTAIN', 409, 'a previous dispatch of this part has no reported outcome or is uncertain; reconciliation is pending and no resend is allowed', { partKey, reconcile: true, attempts: open.rows.length }), { commit: true });
       }
       // C7.8: el bot del arriendo de ESTA sesión envía la parte. Se ata antes de crear la capacidad, que ya contaría como posible envío.
-      const lease = await leaseForTicket(client, { userId: uid, webSessionHash, sessionId });
+      const lease = await leaseForTicket(client, { userId: actorId ?? uid, webSessionHash, sessionId });
       await operations.bindSenderInTx(client, { uid, operationId, partKey, senderId: lease.botId });
       await client.query(`UPDATE catalog_transfer_capabilities SET status = 'REVOKED', resolved_at = now(), last_error = 'SUPERSEDED' WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND status = 'ISSUED'`, [uid, operationId, partKey]);
       const attempt = (await client.query('SELECT coalesce(max(attempt), 0)::int + 1 AS n FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2 AND part_key = $3', [uid, operationId, partKey])).rows[0].n;
       const ttlS = Math.round(TICKET_TTL_MS / 1000);
       await client.query(`INSERT INTO catalog_transfer_capabilities(capability_hash, user_id, operation_id, part_key, direction, authority_epoch, attempt, status, redeemed_at, expires_at)
         VALUES ($1, $2, $3, $4, 'UPLOAD', $5::bigint, $6, 'REDEEMED', now(), now() + make_interval(secs => $7))`, [hash, uid, operationId, partKey, ctx.authority_epoch, attempt, ttlS]);
-      return { part, attempt, lease };
-    });
-    let d;
-    try { d = await operations.markDispatched({ userId, era, epoch, operationId, partKey }); } catch (error) {
+      return { part, attempt, lease, dispatch: collaborator ? await coworkOps.dispatchInTx(tx, operationId, partKey) : null };
+    };
+    const planned = collaborator
+      ? await coworkOps.asCollaborator(h, plan, (ownerId) => assertProjectAllowed(ownerId, operationId, partKey))
+      : await libraryTx.mutate(userId, { era, epoch }, plan);
+    let d = planned.dispatch;
+    if (!collaborator) try { d = await operations.markDispatched({ userId, era, epoch, operationId, partKey }); } catch (error) {
       await journal(`UPDATE catalog_transfer_capabilities SET status = 'FAILED', outcome = 'ABORTED', resolved_at = now(), last_error = $2 WHERE capability_hash = $1 AND status = 'REDEEMED'`, [hash, String(error?.code || 'DISPATCH_FAILED').slice(0, 200)]).catch(() => {});
       throw error;
     }
@@ -245,7 +258,8 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
 
   // ---------- POST /operations/:id/parts/:partKey/send-report ----------
   // Resultado de un envío SIN recibo. SENT no existe aquí (va por el recibo). Cualquier otro código desconocido es incierto.
-  async function reportSend({ userId, era, epoch, operationId, partKey, attempt, outcome, code = null, retryAfterMs = null } = {}) {
+  async function reportSend(h = {}, collaborator = false) {
+    const { userId, era, epoch, operationId, partKey, attempt, outcome, code = null, retryAfterMs = null } = h;
     checkIds(operationId, partKey);
     if (!Number.isSafeInteger(attempt) || attempt < 1) throw inputInvalid('ATTEMPT');
     const o = typeof outcome === 'string' ? outcome : '';
@@ -253,35 +267,51 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     if (!known && o !== 'UNCERTAIN') throw inputInvalid('OUTCOME');
     const reason = typeof code === 'string' ? code.slice(0, 200) : null;
     const wait = Number.isFinite(Number(retryAfterMs)) && Number(retryAfterMs) > 0 ? Math.min(Number(retryAfterMs), 3_600_000) : 0;
-    const r = await libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
-      await loadPart(client, uid, operationId, partKey, { forUpdate: true });
+    const report = async ({ client, uid, enqueue }) => {
+      const part = await loadPart(client, uid, operationId, partKey, { forUpdate: true });
+      if (!!part.delegated !== collaborator) throw notFound('part');
       const cap = (await client.query(`SELECT capability_hash, status FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND attempt = $4 FOR UPDATE`, [uid, operationId, partKey, attempt])).rows[0];
       if (!cap) throw notFound('ticket');
       if (cap.status !== 'REDEEMED') return { replay: true, status: cap.status };
       if (known) await client.query(`UPDATE catalog_transfer_capabilities SET status = 'FAILED', outcome = $2, resolved_at = now(), last_error = $3 WHERE capability_hash = $1`, [cap.capability_hash, NO_EFFECT[o], reason]);
       else await client.query(`UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'UNCERTAIN', resolved_at = now(), last_error = $2 WHERE capability_hash = $1`, [cap.capability_hash, reason]);
+      if (collaborator && !known) await enqueue({ jobId: partJobId('reconcile', operationId, partKey), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
       return { replay: false };
-    });
+    };
+    const r = collaborator ? await coworkOps.asCollaborator(h, report) : await libraryTx.mutate(userId, { era, epoch }, report);
     metrics.reported++;
-    if (!known) { metrics.uncertain++; await enqueueReconcile(requireUserId(userId), operationId, partKey); return { state: 'UNCERTAIN', reconcile: true, resend: 'BLOCKED', retryAfterMs: wait || 60_000, replay: r.replay === true }; }
+    if (!known) { metrics.uncertain++; if (!collaborator) await enqueueReconcile(requireUserId(userId), operationId, partKey); return { state: 'UNCERTAIN', reconcile: true, resend: 'BLOCKED', retryAfterMs: wait || 60_000, replay: r.replay === true }; }
     // Fallo sin efecto: la misma identidad (random_id) sigue vigente; el cliente puede pedir otro ticket tras la espera.
     return { state: o, retry: o === 'REJECTED' || o === 'UPLOAD_FAILED' ? 'SAME_IDENTITY' : 'NONE', retryAfterMs: wait || (o === 'REJECTED' || o === 'UPLOAD_FAILED' ? 5000 : 0), replay: r.replay === true };
   }
 
   // ---------- PUT /operations/:id/parts/:partKey/direct-receipt ----------
   // Recibo candidato del navegador + cierre del ticket. El worker T10 verifica con el proveedor (PROVIDER); este recibo no prueba nada.
-  async function submitReceipt({ userId, era, epoch, operationId, partKey, attempt, receipt } = {}) {
+  const TICKET_SENT_SQL = `UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'SENT', resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND attempt = $4 AND status = 'REDEEMED'`;
+  async function submitReceipt(h = {}, collaborator = false) {
+    const { userId, era, epoch, operationId, partKey, attempt, receipt } = h;
     checkIds(operationId, partKey);
     if (!Number.isSafeInteger(attempt) || attempt < 1) throw inputInvalid('ATTEMPT');
+    const upload = { partKey, attempt, state: 'RECEIPT', level: 'CLIENT', verification: 'PENDING_PROVIDER' };
+    // Colaborador: recibo y cierre del ticket en la misma transacción autorizada. Si falla, el ticket sigue abierto y el siguiente pide reconciliar.
+    if (collaborator) {
+      const dto = await coworkOps.asCollaborator(h, async (tx) => {
+        const saved = await coworkOps.putReceiptInTx(tx, { operationId, partKey, receipt });
+        await tx.client.query(TICKET_SENT_SQL, [tx.uid, operationId, partKey, attempt]);
+        return saved;
+      });
+      metrics.receipts++;
+      return { ...dto, upload };
+    }
     let dto;
     try { dto = await operations.putReceipt({ userId, era, epoch, operationId, partKey, receipt }); } catch (error) {
       if (error && ['RECEIPT_CONFLICT', 'OPERATION_TRANSITION_INVALID'].includes(error.code)) metrics.conflicts++;
       else if (error && !(error instanceof CatalogQueryError && error.status < 500)) { metrics.uncertain++; await journal(`UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'UNCERTAIN', resolved_at = now(), last_error = 'RECEIPT_PERSIST_FAILED' WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND attempt = $4 AND status = 'REDEEMED'`, [requireUserId(userId), operationId, partKey, attempt]).catch(() => {}); await enqueueReconcile(requireUserId(userId), operationId, partKey).catch(() => {}); }
       throw error;
     }
-    await journal(`UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'SENT', resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND attempt = $4 AND status = 'REDEEMED'`, [requireUserId(userId), operationId, partKey, attempt]);
+    await journal(TICKET_SENT_SQL, [requireUserId(userId), operationId, partKey, attempt]);
     metrics.receipts++;
-    return { ...dto, upload: { partKey, attempt, state: 'RECEIPT', level: 'CLIENT', verification: 'PENDING_PROVIDER' } };
+    return { ...dto, upload };
   }
 
   // ---------- GET /operations/:id/attempts ----------
@@ -293,7 +323,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     return { operationId, attempts: q.rows.map((a) => ({ partKey: a.part_key, attempt: a.attempt, status: a.status, outcome: a.outcome, issuedAt: a.issued_at, resolvedAt: a.resolved_at })) };
   }
 
-  return Object.freeze({ startSession, stopSession, prewarm, issueSendTicket, reportSend, submitReceipt, listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS });
+  return Object.freeze({
+    startSession, stopSession, prewarm, issueSendTicket: (h) => issueSendTicket(h), reportSend: (h) => reportSend(h), submitReceipt: (h) => submitReceipt(h), listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS,
+    cowork: coworkOps ? Object.freeze({ issueSendTicket: (h) => issueSendTicket(h, true), reportSend: (h) => reportSend(h, true), submitReceipt: (h) => submitReceipt(h, true) }) : null,
+  });
 }
 
 function buildCatalogDirect(options = null) { return options && options.pool && options.authority && options.operations ? createCatalogDirect(options) : null; }

@@ -246,3 +246,145 @@ test('failJob: un fallo al marcar la operación revierte también la escritura d
   assert.equal(fake.stored().jobs.job1.state, 'LEASED');
   assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
 });
+
+// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
+const GRANT = '00000000-0000-4000-8000-0000000000aa';
+// Biblioteca del dueño `owner`, colaborador `guest`, operación delegada `top-1` sobre el beat `b1`. `open` = el permiso sigue vigente.
+function coworkLab({ open = true, operation = {}, parts = [{}], rows = [] } = {}) {
+  const trace = [];
+  const op = { operation_id: 'top-1', kind: 'REPLACE', status: 'READY', beat_id: 'b1', generation_id: 'g1', authority_epoch: '1', authority_era: 'era-1',
+    expected_version: '1', intent_json: JSON.stringify({ metadata: null }), chat_id: '-1', delegated: true, ...operation };
+  const partRows = parts.map((p) => ({ part_key: 'm', slot_key: 'MASTER', role: 'MASTER', part_index: 0, dispatch_state: 'VERIFIED', declared_size: '26', verified_size: '26', plain_size: '10',
+    chat_id: '-1', sender_id: 'Bot20', provider_message_id: '2', provider_document_id: '2', receipt_hash: null, ...p }));
+  const table = [
+    ...rows,
+    [/FROM catalog_transfer_operations o/, [op]],
+    [/count\(\*\)::int AS n FROM catalog_operation_parts/, [{ n: partRows.filter((p) => p.dispatch_state !== 'VERIFIED').length }]],
+    [/FROM catalog_operation_parts/, partRows],
+    [/FROM catalog_jobs WHERE job_id/, [{ state: 'LEASED', lease_owner: 'w', g: '1' }]],
+    [/RETURNING key_id/, partRows.map(() => ({ key_id: 'k1' }))],
+    [/SELECT state, version::text/, [{ state: 'ACTIVE', version: '1' }]],
+    [/SELECT legacy_json FROM catalog_beats/, [{ legacy_json: '{"name":"Old","tags":[],"image_crop":{"x":0,"y":0,"w":1,"h":1,"unit":"ratio"}}' }]],
+    [/WITH snapshots AS/, [{ history_id: 'h1' }]],
+    [/RETURNING version::text AS v/, [{ v: '2' }]],
+    [/RETURNING revision::text/, [{ revision: '8' }]],
+    [/max\(event_seq\)/, [{ seq: '2' }]],
+  ];
+  const client = { async query(sql, args = []) {
+    trace.push([sql, args]);
+    const status = /^UPDATE catalog_transfer_operations SET status = '([A-Z]+)'/.exec(sql);
+    if (status) { op.status = status[1]; if (status[1] === 'COMMITTED') op.result_json = args[2]; return { rows: [{ operation_id: op.operation_id }] }; }
+    return { rows: table.find(([pattern]) => pattern.test(sql))?.[1] ?? [] };
+  }, release() {} };
+  const pool = { connect: async () => client, async query(sql) {
+    if (/FROM catalog_cowork WHERE grant_id/.test(sql)) return { rows: [{ user_id: 'owner' }] };
+    if (/FROM catalog_cowork_operations/.test(sql)) return { rows: [{ beat_id: 'b1', grant_version: '2' }] };
+    return { rows: [] };
+  } };
+  const door = { grantId: GRANT, grantVersion: '2', generationId: 'g1', doorId: 'd1', ownerId: 'owner', kind: 'COWORK', mode: 'RESTRICTED', state: 'ACTIVE', startsAt: null, expiresAt: null,
+    friendMatch: true, coversBeat: true, memberMatch: true, tokenMatch: false };
+  const cowork = {
+    lockUsers: async (_c, a, b) => { trace.push(['lockUsers', [a, b]]); },
+    doorStore: { loadFacts: async (_c, q) => { trace.push(['loadFacts', q]); return open ? { beat: { ownerId: 'owner', state: 'ACTIVE', profileVisible: false }, doors: [door] } : { beat: null, doors: [] }; } },
+  };
+  const authority = { availability: async () => {}, requireLibraryForMutation: async (_c, h) => { trace.push(['library', h.userId]); return { migration_state: 'IDLE', generation_id: 'g1', authority_epoch: '1', authority_era: 'era-1' }; } };
+  const drawers = { writeDrawerFor: async () => ({ chatId: '-1' }), recordStored: async (_c, stored) => { trace.push(['recordStored', stored]); } };
+  const service = ops.createCatalogOperations({ pool, authority, catalogConfig: { historyEnabled: true, coworkEnabled: true }, cowork, resolveAccess: async () => ({ maxBeats: null }), drawers });
+  const sql = (pattern) => trace.filter(([s]) => pattern.test(s));
+  const at = (pattern) => trace.findIndex(([s]) => pattern.test(s));
+  return { service, trace, op, sql, at, h: { userId: 'guest', grantId: GRANT, era: 'era-1', epoch: '1', operationId: 'top-1' } };
+}
+
+test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con historial y en REPLACE', () => {
+  const base = { pool: { connect: async () => assert.fail('sin SQL') }, authority: { requireLibraryForMutation() {} }, resolveAccess: async () => ({}) };
+  const deps = { doorStore: {}, lockUsers() {} };
+  const on = { historyEnabled: true, coworkEnabled: true };
+  for (const extra of [{}, { cowork: deps }, { catalogConfig: { ...on, coworkEnabled: false }, cowork: deps }, { catalogConfig: { ...on, historyEnabled: false }, cowork: deps }, { catalogConfig: on }]) {
+    assert.equal(ops.createCatalogOperations({ ...base, ...extra }).cowork, null, JSON.stringify(extra.catalogConfig || null));
+  }
+  assert.deepEqual(Object.keys(ops.createCatalogOperations({ ...base, catalogConfig: on, cowork: deps }).cowork).sort(),
+    ['asCollaborator', 'cancelOperation', 'commitOperation', 'createOperation', 'dispatchInTx', 'getOperation', 'putReceiptInTx']);
+  const replace = (metadata, parts = [partOf('MASTER', 'MASTER', 984)]) => ({ kind: 'REPLACE', beatId: 'b1', expectedVersion: '1', parts, keys: parts.map((p, i) => keyOf(p.slotKey, i + 1)), metadata });
+  const invalid = (fn, reason) => assert.throws(fn, (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
+  invalid(() => ops.validateIntent(replace({ artwork: null })), 'METADATA'); // como antes de la Ola 6
+  assert.deepEqual(ops.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
+  invalid(() => ops.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => ops.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => ops.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
+});
+
+test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {
+  const lab = coworkLab({ operation: { intent_json: JSON.stringify({ metadata: { name: 'New', artwork: null } }) },
+    rows: [[/slot_key = 'ARTWORK'/, [{ file_id: 'f-art' }]], [/slot_key = \$4/, [{ file_id: 'f-old' }]]] });
+  const r = await lab.service.cowork.commitOperation(lab.h);
+  assert.deepEqual([r.status, r.operation.result.version, lab.op.status], [200, '2', 'COMMITTED']);
+  assert.deepEqual(lab.trace.filter(([s]) => ['library', 'lockUsers'].includes(s)), [['library', 'owner'], ['lockUsers', ['owner', 'guest']]]);
+  const facts = lab.trace.find(([s]) => s === 'loadFacts')[1];
+  assert.deepEqual([facts.ownerId, facts.viewerId, facts.grantId, facts.beatId], ['owner', 'guest', GRANT, 'b1']);
+  // La marca que exige el trigger de 0091 se pone tras autorizar y antes del primer cambio; la barrera de mensajes, antes del historial.
+  assert.ok(lab.at(/^loadFacts$/) < lab.at(/set_config\('beatgaler\.cowork_operation'/));
+  assert.ok(lab.at(/set_config\('beatgaler\.cowork_operation'/) < lab.at(/^UPDATE catalog_transfer_operations/));
+  assert.ok(lab.at(/catalog_lock_message/) > 0 && lab.at(/catalog_lock_message/) < lab.at(/WITH snapshots AS/));
+  const archive = lab.sql(/WITH snapshots AS/)[0][1];
+  assert.deepEqual([archive[0], archive[3], archive[4], archive[5]], ['owner', 'REPLACE', 'guest', 'top-1']);
+  assert.deepEqual(JSON.parse(archive[2])[0].changed, { fields: ['name', 'crop'], slots: ['ARTWORK', 'MASTER'] });
+  assert.ok(lab.at(/WITH snapshots AS/) < lab.at(/^DELETE FROM catalog_current_files/));
+  assert.deepEqual(lab.sql(/SET status = 'RETIRED'/).map(([, a]) => a[2]), ['f-art', 'f-old']);
+  const bump = lab.sql(/RETURNING version::text AS v/)[0];
+  assert.ok(bump[0].includes('has_artwork = $4 ') && bump[1][3] === false);
+  assert.deepEqual(JSON.parse(lab.sql(/^INSERT INTO catalog_events/)[0][1].at(-1)), { artworkUnlinked: 'f-art', kind: 'REPLACE', slots: ['MASTER'] });
+  assert.equal(lab.trace.filter(([s]) => s === 'recordStored').length, 1); // el almacenamiento cuenta una vez, en el cajón de la operación del dueño
+  assert.equal(lab.trace.at(-1)[0], 'COMMIT');
+  // Sin portada vigente la marca no retira nada, y sin más metadatos no se reescriben.
+  const none = coworkLab({ operation: { intent_json: JSON.stringify({ metadata: { artwork: null } }) } });
+  await none.service.cowork.commitOperation(none.h);
+  assert.equal(none.sql(/^DELETE FROM catalog_current_files/).length, 0);
+  assert.ok(none.sql(/RETURNING version::text AS v/)[0][0].includes('has_artwork = has_artwork OR $4'));
+  assert.deepEqual(JSON.parse(none.sql(/WITH snapshots AS/)[0][1][2])[0].changed, { fields: [], slots: ['MASTER'] });
+});
+
+test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo enviarse va a reconciliación (sin reenvío) y el dueño no puede avanzarla', async () => {
+  const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
+  for (const call of ['commitOperation', 'getOperation', 'cancelOperation']) {
+    const lab = coworkLab({ open: false, operation: { status: 'TRANSFERRING' }, rows: [sent] });
+    await assert.rejects(lab.service.cowork[call](lab.h), (e) => e.code === 'NOT_FOUND' && e.status === 404, call);
+    assert.equal(lab.op.status, 'FAILED');
+    assert.deepEqual(lab.sql(/^UPDATE catalog_transfer_operations/).map(([s]) => /status = '([A-Z]+)'/.exec(s)[1]), ['FAILED']);
+    assert.deepEqual(lab.sql(/^INSERT INTO catalog_jobs/).map(([, a]) => [a[1], a[2], a[3], a[4]]), [['owner', 'TRANSFER_RECONCILE', 'top-1', '{"partKey":"m"}']]);
+    assert.equal(lab.trace.at(-1)[0], 'COMMIT'); // el cierre queda escrito aunque la respuesta sea 404
+    assert.equal(lab.sql(/WITH snapshots AS|catalog_current_files|catalog_file_versions/).length, 0);
+  }
+  // Un permiso que no es del actor: 404 sin abrir la biblioteca del dueño.
+  const lab = coworkLab();
+  await assert.rejects(lab.service.cowork.commitOperation({ ...lab.h, grantId: 'nope' }), { code: 'NOT_FOUND' });
+  assert.equal(lab.trace.length, 0);
+  // El dueño (o cualquier llamada sin colaborador) no instala, cancela, despacha ni pone recibos en una operación delegada.
+  const owner = { userId: 'owner', era: 'era-1', epoch: '1', operationId: 'top-1' };
+  for (const [call, extra] of [['commitOperation', {}], ['cancelOperation', {}], ['markDispatched', { partKey: 'm' }], ['putReceipt', { partKey: 'm', receipt: { messageId: 5, size: 26 } }]]) {
+    const mine = coworkLab();
+    await assert.rejects(mine.service[call]({ ...owner, ...extra }), { code: 'NOT_FOUND' }, call);
+    assert.equal(mine.sql(/^UPDATE|^INSERT|^DELETE|set_config/).length, 0, call);
+    assert.equal(mine.trace.at(-1)[0], 'ROLLBACK');
+  }
+});
+
+test('S8 worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {
+  const lease = { jobId: 'j1', owner: 'w', generation: '1' };
+  const receipt = { messageId: 5, documentId: '5', size: 26, chatId: '-1' };
+  const late = coworkLab({ operation: { status: 'FAILED' }, parts: [{ dispatch_state: 'DISPATCHED' }] });
+  await late.service.putReceipt({ userId: 'owner', era: 'era-1', epoch: '1', operationId: 'top-1', partKey: 'm', receipt, lease });
+  assert.ok(late.at(/set_config/) > 0 && late.at(/set_config/) < late.at(/^UPDATE catalog_operation_parts SET dispatch_state = 'RECEIPT'/));
+  assert.equal(late.sql(/^UPDATE catalog_transfer_operations/).length, 0);
+  assert.equal(late.sql(/^INSERT INTO catalog_jobs/)[0][1][2], 'TRANSFER_VERIFY');
+  const closed = coworkLab({ operation: { status: 'FAILED' }, parts: [{ dispatch_state: 'RECEIPT' }], rows: [[/count\(\*\)::int AS n FROM catalog_operation_parts/, [{ n: 0 }]]] });
+  const evidence = { size: 26, documentId: '2', sha256: null };
+  const v = await closed.service.recordVerification({ userId: 'owner', operationId: 'top-1', partKey: 'm', evidence, lease });
+  assert.deepEqual([v.verified, v.ready], [true, false]);
+  assert.ok(closed.at(/set_config/) > 0 && closed.at(/set_config/) < closed.at(/^UPDATE catalog_operation_parts SET dispatch_state = 'VERIFIED'/));
+  assert.equal(closed.sql(/^UPDATE catalog_transfer_operations/).length, 0);
+  await assert.rejects(coworkLab({ parts: [{ dispatch_state: 'RECEIPT' }] }).service.recordVerification({ userId: 'owner', operationId: 'top-1', partKey: 'm', evidence }), { code: 'NOT_FOUND' });
+  // Una operación delegada abierta sigue el camino normal: verificada entera → READY y commit programado por el worker.
+  const live = coworkLab({ operation: { status: 'VERIFYING' }, parts: [{ dispatch_state: 'RECEIPT' }], rows: [[/count\(\*\)::int AS n FROM catalog_operation_parts/, [{ n: 0 }]]] });
+  assert.equal((await live.service.recordVerification({ userId: 'owner', operationId: 'top-1', partKey: 'm', evidence, lease })).ready, true);
+  assert.equal(live.op.status, 'READY');
+});
