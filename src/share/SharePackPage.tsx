@@ -5,7 +5,7 @@
 //    del primer beat se prepara al montar: tocar Play suena al momento.
 //  - Portadas descifradas en memoria (`shareMedia`), pedidas cuando su fila se ve; sin portada, el fondo propio del beat (como en la galería).
 //  - El dueño aparece como metadato (pack: «dueño · N beats»; enlace: «dueño · BPM · tonalidad») y como autor (ID3) del MP3 que se descarga.
-//  - Descargas: MP3 por beat; «Download all» en un ZIP sin compresión, con su avance en el botón.
+//  - Descargas: MP3 por beat cuyo MASTER está listo; «Download all» en un ZIP sin compresión, con su avance en el botón.
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -15,7 +15,7 @@ import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
 import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
-import { downloadMaster, packZip, ZIP_LIMIT_BYTES } from "./downloads";
+import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import type { ShareBeat, SharePage } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
@@ -320,7 +320,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
                     {(open, toggle) => <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`}
                       aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
                   </MenuButton>}
-                  <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />
+                  {mp3Of(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
                 </div>} />;
             })}
           </List>
@@ -331,7 +331,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <p>{[owner, noteOf(link)].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
-              <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />
+              {mp3Of(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
               {beatActions(link).map(action => <Button key={action.id} variant={action.id === "report" ? "bare" : "normal"} size={36} onClick={action.run}>{action.label}</Button>)}
             </div>
           </header>

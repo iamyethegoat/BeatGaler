@@ -1,5 +1,6 @@
 // Cada MP3 se etiqueta en el navegador con nombre, BPM, tonalidad, portada y autor. «Download all» guarda los MP3 en orden en un ZIP sin compresión (`<título>.zip`); por encima de
-// 300 MB en un móvil o 2 GB en un ordenador no se intenta: se descarga cada beat.
+// 300 MB en un móvil o 2 GB en un ordenador no se intenta: se descarga cada beat. Un beat cuyo MASTER aún no está verificado llega sin `files`:
+// no se ofrece ni entra en el ZIP.
 import { readBlobAsArrayBuffer, withBeatGalerId3, type Mp3Artwork } from "../features/audio/mp3Metadata";
 import type { ShareBeat, ShareFile as ShareFileInfo } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
@@ -7,8 +8,8 @@ import { createZipStore } from "./zipStore";
 
 export const ZIP_LIMIT_BYTES = { phone: 300 * 1024 * 1024, computer: 2 * 1024 * 1024 * 1024 } as const;
 
-/** Metadatos del MASTER para calcular el tamaño del ZIP. */
-const mp3Of = (beat: ShareBeat): ShareFileInfo | null => beat.files.find((file) => file.slot === "MASTER") ?? null;
+/** El MASTER verificado del beat (tamaño para el ZIP), o null si aún no está listo. */
+export const mp3Of = (beat: ShareBeat): ShareFileInfo | null => beat.files.find((file) => file.slot === "MASTER") ?? null;
 
 /** Nombre limpio para un archivo: sin caracteres que un sistema de archivos rechace. */
 export function cleanName(name: string, fallback: string): string {
@@ -41,10 +42,11 @@ export async function downloadMaster(beat: Pick<ShareBeat, "beatId" | "name" | "
 
 export type ZipResult = { status: "done"; blob: Blob; filename: string; /** Los beats que van dentro, en orden. */ beatIds: string[] } | { status: "too-large"; bytes: number } | { status: "empty" };
 
-/** Todos los MP3 del pack, en orden, en `<título>.zip`. `onProgress` recibe la fracción hecha (0–1). */
-export async function packZip(title: string, beats: readonly ShareBeat[], ports: ShareDownloadPorts, { limitBytes, onProgress, signal }: {
+/** Todos los MP3 listos del pack, en orden, en `<título>.zip`. `onProgress` recibe la fracción hecha (0–1). */
+export async function packZip(title: string, all: readonly ShareBeat[], ports: ShareDownloadPorts, { limitBytes, onProgress, signal }: {
   limitBytes: number; onProgress?: (done: number) => void; signal?: AbortSignal;
 }): Promise<ZipResult> {
+  const beats = all.filter((beat) => mp3Of(beat));
   if (!beats.length) return { status: "empty" };
   const total = beats.reduce((sum, beat) => sum + (mp3Of(beat)?.plainSize ?? 0), 0);
   if (total > limitBytes) return { status: "too-large", bytes: total };

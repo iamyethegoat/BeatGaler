@@ -250,8 +250,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {!openBeat && notice && <p role="status">{notice}</p>}
       {media?.current && <Suspense fallback={null}>
         <Player beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
-          volume={1} controlsDisabled queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
-          onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={noop}
+          volume={media.volume} controlsDisabled menuActions={[]} queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
+          onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
           onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
       </Suspense>}
     </main>

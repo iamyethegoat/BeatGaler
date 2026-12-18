@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
@@ -16,6 +16,15 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, is
 }) {
   const first = beats[0];
   useEffect(() => { if (first) prepare?.(first); }, [first, prepare]);
+  // Preparing asks for an access (the same per-minute limit as the covers): only the first beat at once; the rest when pressed, or after
+  // a short rest of the pointer or focus on its cover, never for every card the pointer crosses.
+  const resting = useRef<number | undefined>(undefined);
+  const cancelRest = () => window.clearTimeout(resting.current);
+  const rest = (beat: PublicBeat) => {
+    cancelRest();
+    if (prepare) resting.current = window.setTimeout(() => prepare(beat), 250);
+  };
+  useEffect(() => cancelRest, []);
   useEffect(() => {
     if (!loadCover) return;
     for (const folder of folders) folder.coverBeatIds.forEach(loadCover);
@@ -48,7 +57,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, is
       }
       return <article className="bg-card" key={beat.beatId}>
         <button type="button" className="bg-card-cover" aria-label={`Play ${beat.name}`} disabled={!actions.onPlay}
-          style={{ backgroundColor: beat.color ?? undefined }} onPointerEnter={() => prepare?.(beat)} onFocus={() => prepare?.(beat)} onClick={() => actions.onPlay?.(beat)}>
+          style={{ backgroundColor: beat.color ?? undefined }} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
+          onFocus={() => rest(beat)} onBlur={cancelRest} onClick={() => actions.onPlay?.(beat)}>
           {cover && <img src={cover} alt="" draggable={false} />}
           <Icon name="play" />
         </button>
