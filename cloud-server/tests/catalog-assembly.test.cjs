@@ -106,7 +106,8 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('operations').drawers, f.drawerSql);
   assert.equal(f.input('operations').fileKeys, f.fileKeys);
   assert.equal(f.input('media').fileKeys, f.fileKeys);
-  const { resolveAccess, log: doorsLog, ...doorsInput } = f.input('doors');
+  const { resolveAccess, log: doorsLog, catalogConfig: doorsConfig, ...doorsInput } = f.input('doors');
+  assert.equal(doorsConfig.coworkEnabled, false, 'the doors read the Cowork flags from the same catalog config');
   assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null,
     ownerNameOf: f.ownerNameOf }, 'the public name of the owner (identity-authority.publicName) reaches the doors as server.js hands it');
   assert.deepEqual([typeof resolveAccess, typeof doorsLog], ['function', 'function']);
@@ -120,7 +121,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
   assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off history=off cowork=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
@@ -149,7 +150,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off history=off cowork=off');
 });
 
 test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
@@ -188,11 +189,12 @@ test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL
     assert.deepEqual(f.input('social'), on ? { pool: f.pool, profiles: require('../catalog/social-profiles') } : undefined);
     assert.deepEqual([services.copies, services.stopInboxSweep], on ? [f.copies, f.stopSweep] : [null, null]);
     if (!on) { assert.deepEqual([f.input('copies'), f.input('sweep')], [undefined, undefined]); continue; }
-    const { resolveAccess, ...wired } = f.input('copies');
+    const { resolveAccess, catalogConfig: copiesConfig, ...wired } = f.input('copies');
+    assert.equal(copiesConfig.socialEnabled, true, 'saving a copy reads the Cowork flags from the same catalog config');
     assert.deepEqual(wired, { pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, inbox: f.social.inbox }, 'guardar una copia recibe el Inbox social por inyección');
     assert.deepEqual(await resolveAccess('user-2'), f.limits, 'el límite de copias sale de la misma cuota de Access');
     assert.equal(f.input('sweep').inbox, f.social.inbox);
-    assert.match(f.input('log'), / doors=off share=off social=on$/);
+    assert.match(f.input('log'), / doors=off share=off social=on history=off cowork=off$/);
   }
   const off = fixture(t, { cutoverAuthority: 'json' });
   assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');
@@ -314,4 +316,63 @@ test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con 
   assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags', 'visitorDoor']);
   for (const name of ['list', 'create', 'update', 'remove', 'addItems', 'removeItems']) assert.equal(typeof publicSide.folders[name], 'function', name);
   for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
+});
+
+test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puertas; operaciones delegadas en el Cloud y en el worker', async (t) => {
+  const COWORK_ENV = { BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_COWORK_ENABLED: 'true' };
+  const f = fixture(t);
+  Object.assign(f.keyring, { activeKeyVersion: 1, resolveKey: () => Buffer.alloc(32, 7) });
+  f.queries.signer = { sign: () => 'cursor', verify: () => ({ payload: {} }) };
+  f.authority.requireLibraryForMutation = async () => ({});
+  f.pool.connect = async () => assert.fail('assembling opens no connection');
+  const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (this.filename === assemblyPath && request === './catalog/shared-media') return { buildDoors: (input) => { f.calls.push(['doors', input]); return input.enabled ? doors : null; } };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  const run = async (env) => {
+    f.calls.length = 0;
+    const services = await assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+    return { services, operations: f.input('operations'), log: f.input('log') };
+  };
+
+  // Todo apagado: ni historial ni Cowork, y las operaciones no reciben piezas de Cowork.
+  let r = await run({});
+  assert.deepEqual([r.services.history, r.services.cowork, r.operations.cowork], [null, null, null]);
+  assert.match(r.log, / history=off cowork=off$/);
+
+  // Solo el historial: sus cuatro órdenes del dueño; Cowork sigue apagado aunque estén las puertas y los amigos.
+  r = await run({ BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' });
+  assert.deepEqual(Object.keys(r.services.history).sort(), ['getHistory', 'issueHistoryAccess', 'listHistory', 'restore']);
+  assert.deepEqual([r.services.cowork, r.operations.cowork], [null, null]);
+  assert.match(r.log, / history=on cowork=off$/);
+
+  // La bandera de Cowork sin amigos (o sin historial) no enciende nada: config.js ya la apaga.
+  for (const env of [{ ...COWORK_ENV, BEATGALER_SOCIAL_ENABLED: 'false' }, { ...COWORK_ENV, BEATGALER_HISTORY_ENABLED: 'false' }]) {
+    r = await run(env);
+    assert.deepEqual([r.services.cowork, r.operations.cowork], [null, null]);
+  }
+
+  // Todo encendido: permisos, ediciones y lecturas del colaborador; las operaciones reciben los hechos de puertas y los cerrojos sociales.
+  r = await run(COWORK_ENV);
+  const { grants, edits, reads } = r.services.cowork;
+  for (const name of ['invite', 'inviteLink', 'previewLink', 'acceptLink', 'list', 'accept', 'decline', 'leave', 'revoke', 'cancel']) assert.equal(typeof grants[name], 'function', name);
+  assert.equal(typeof edits.patchBeat, 'function');
+  assert.deepEqual(Object.keys(reads).sort(), ['getBeat', 'listBeats']);
+  assert.equal(typeof r.operations.cowork.doorStore.loadFacts, 'function');
+  assert.equal(r.operations.cowork.lockUsers, require('../social/graph').lockUsers);
+  assert.equal(f.input('doors').catalogConfig.coworkEnabled, true);
+  assert.match(r.log, / history=on cowork=on$/);
+
+  // El worker instala las operaciones delegadas: también recibe las piezas de Cowork con las banderas encendidas, y ninguna sin ellas.
+  for (const [env, on] of [[COWORK_ENV, true], [{}, false]]) {
+    f.calls.length = 0;
+    await assembly.assembleWorkerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig({ ...env, BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }) }, env });
+    const cowork = f.input('operations').cowork;
+    assert.equal(cowork === null, !on);
+    if (on) assert.equal(cowork.lockUsers, require('../social/graph').lockUsers);
+  }
 });
