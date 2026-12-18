@@ -40,7 +40,7 @@ describe("Issue #97 production runtime follow-up", () => {
     const workerClient = source("src/features/cloud/webTransportWorkerClient.ts");
     const controller = source("src/features/cloud/webTransportController.ts");
     const sessionControl = source("src/features/cloud/webTransportSession.ts");
-    const sessionBootstrap = source("src/features/auth/webSessionBootstrap.ts");
+    const csrfToken = source("src/lib/webCsrfToken.ts");
 
 
     expect(main).toContain('import WebExperience from "./app/WebExperience";');
@@ -62,9 +62,9 @@ describe("Issue #97 production runtime follow-up", () => {
       expect(source(file)).not.toContain("webStartupPlaybackCoordinator");
     }
 
-    expect(sessionBootstrap).toContain('WEB_CSRF_COOKIE_NAME = "__Host-beatgaler_csrf"');
-    expect(sessionBootstrap).toContain("window.sessionStorage.getItem(WEB_CSRF_SESSION_KEY)");
-    expect(sessionBootstrap).toContain("readWebCookieValue(document.cookie, WEB_CSRF_COOKIE_NAME)");
+    expect(csrfToken).toContain('WEB_CSRF_COOKIE_NAME = "__Host-beatgaler_csrf"');
+    expect(csrfToken).toContain("window.sessionStorage.getItem(WEB_CSRF_SESSION_KEY)");
+    expect(csrfToken).toContain("readWebCookieValue(document.cookie, WEB_CSRF_COOKIE_NAME)");
 
 
     expect(workerClient).toContain("prewarm(): void {");

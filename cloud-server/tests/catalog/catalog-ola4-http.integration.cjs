@@ -200,7 +200,9 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     // ----- la carpeta deja de ser pública: sus beats salen del perfil; al borrarla quedan privados -----
     ok(await c.call('PATCH', `/folders/${folderId}`, { ...owner, headers: { 'if-match': opened.headers.get('etag') }, body: { visibility: 'PRIVATE' } }));
     assert.equal((await session()).text, hidden.text, 'withdrawn beat and private folder cannot open a session');
-    assert.equal((await c.call('GET', P)).text, hidden.text, 'nothing public is left: the profile is gone from outside');
+    const empty = ok(await c.call('GET', P)).body.profile;
+    assert.deepEqual([empty.handle, empty.publicBeats, empty.publicFolders], ['purp4821', 0, 0], 'nothing public is left: the link still opens, empty');
+    assert.deepEqual([ok(await c.call('GET', `${P}/beats`)).body.items, ok(await c.call('GET', `${P}/folders`)).body.items], [[], []]);
     ok(await c.call('POST', `/folders/${folderId}/items/remove`, { ...owner, body: { beatIds: [b2] } }));
     ok(await c.call('POST', `/folders/${folderId}/items`, { ...owner, body: { beatIds: [b3] } }));
     const now = ok(await c.call('GET', '/folders', { as: O.userId })).body.items[0];
