@@ -6,42 +6,37 @@ const test = require('node:test');
 const { createIdentityTransactions } = require('../identity-transaction');
 const { createUserCommand } = require('../identity-command');
 const { createIdentityVaults } = require('../identity-vaults');
-const { deterministicId } = require('../legacy-import-executor');
+const { deterministicId } = require('../identity-primitives');
 
 const userId = 'unit-user';
-const attemptId = '12345678-abcd-4abc-8abc-123456789abc';
-const another = '22345678-abcd-4abc-8abc-123456789abc';
-const chatId = '-1001234567890';
 const at = new Date('2026-12-01T12:34:56.789Z');
-const vault = { telegram_chat_id: chatId, title: 'Vault', created_at: at };
-const base = { userId, attemptId };
-// E5 §4.3: begin exige una admisión cerrada; aquí, la sesión viva del actor.
-const beginInput = { ...base, limit: 450, admission: { kind: 'account', proof: { sessionHash: 'c'.repeat(64) } } };
-const assignInput = { ...base, chatId, title: vault.title, createdAt: at.getTime() };
+// Ola 2: a new vault is only the anchor of a library; it has no chat. An older vault keeps its id and title.
+const fresh = { id: deterministicId('vlt', userId), title: null, created_at: at };
+const legacy = { id: 'vlt_legacy', title: 'Vault', created_at: new Date(0) };
+// E5 §4.3: create exige una admisión cerrada; aquí, la sesión viva del actor.
+const input = { userId, admission: { kind: 'account', proof: { sessionHash: 'c'.repeat(64) } } };
 const unavailable = { code: 'SESSION_AUTHORITY_UNAVAILABLE', message: 'SESSION_AUTHORITY_UNAVAILABLE' };
 const aborted = { code: 'IDENTITY_TX_ABORTED', message: 'IDENTITY_TX_ABORTED' };
 const invalid = { code: 'SESSION_INVALID', message: 'SESSION_INVALID' };
 const uncertain = { code: 'IDENTITY_COMMIT_INDETERMINATE', message: 'IDENTITY_COMMIT_INDETERMINATE' };
+const VAULT_ROW = 'SELECT v.id, v.title, v.created_at FROM vaults AS v WHERE v.user_id = $1';
 
+// Doble de pg.Pool estricto: cualquier sentencia que no sea del comando del vault falla la prueba (ni vault_creations, ni
+// claves de capacidad, ni chats).
 function poolDouble(options = {}) {
-  let saved = {
-    vault: options.vault ?? null, otherOwner: options.otherOwner ?? null,
-    attempt: options.attempt ?? null, stamp: options.stamp ?? null,
-  };
+  let saved = { vault: options.vault ?? null, stamp: options.stamp ?? null };
   let reads = 0;
   let held = 0;
   let connections = 0;
   const steps = [];
   const releases = [];
-  const assignments = [];
-  const vaultInserts = [];
-  const secretError = (code = 'XX000') => Object.assign(new Error('private SQL detail'), { code, detail: chatId });
+  const secretError = (code = 'XX000') => Object.assign(new Error('private SQL detail'), { code, detail: userId });
   const rows = (...result) => ({ rows: result, rowCount: result.length });
-  const noVault = { telegram_chat_id: null, title: null, created_at: null };
 
   const pool = {
-    async query(_sql, values) {
+    async query(sql, values) {
       reads++;
+      assert.ok(sql.startsWith(VAULT_ROW), sql);
       assert.deepEqual(values, [userId]);
       if (options.fail === 'read') throw secretError();
       return !options.tombstone && saved.vault ? rows(saved.vault) : rows();
@@ -81,49 +76,18 @@ function poolDouble(options = {}) {
           } else if (text.includes('FROM auth_sessions s JOIN users u')) {
             step = 'admit';
             result = options.revoked ? rows() : rows({ session_key_hash: 'c'.repeat(64) });
-          } else if (text.includes('pg_advisory_xact_lock')) {
-            // E5 §3.2: only the two-integer key (2, 0) is the capacity; any other take is a different step.
-            const twoKey = text === 'SELECT pg_advisory_xact_lock($1::integer, $2::integer)';
-            step = twoKey && JSON.stringify(values) === '[2,0]' ? 'capacity' : `other-lock:${JSON.stringify(values ?? [])}`;
-            result = rows({});
-          } else if (text.includes(' AS occupied')) {
-            step = 'begin-state';
-            result = rows({ ...(state.vault ?? noVault), attempt_id: state.attempt?.attempt_id ?? null,
-              occupied: String(options.occupied ?? 0) });
-          } else if (text.startsWith('INSERT INTO vault_creations')) {
-            step = 'insert-attempt';
-            assert.deepEqual(values, [userId, attemptId]);
-            state.attempt = { attempt_id: values[1], created_chat_id: null };
-            result = rows({});
           } else if (text.startsWith('INSERT INTO vaults')) {
             step = 'insert-vault';
-            vaultInserts.push(text);
-            assignments.push(values);
-            if (state.vault || state.otherOwner) result = rows();
+            assert.doesNotMatch(text, /telegram_chat_id/);
+            assert.deepEqual(values, [fresh.id, userId]);
+            if (state.vault) result = rows();
             else {
-              state.vault = { telegram_chat_id: values[2], title: values[3], created_at: values[4] ?? at };
+              state.vault = { ...fresh };
               result = rows({});
             }
-          } else if (text.includes(' AS other_owner')) {
-            step = 'assign-state';
-            result = rows({ ...(state.vault ?? noVault), other_owner: state.otherOwner });
-          } else if (text.startsWith('UPDATE vault_creations')) {
-            step = 'evidence';
-            if (state.attempt?.attempt_id === values[1]
-                && (state.attempt.created_chat_id === null || state.attempt.created_chat_id === values[2])) {
-              state.attempt.created_chat_id = values[2];
-              result = rows({});
-            } else result = rows();
-          } else if (text.startsWith('SELECT attempt_id, created_chat_id')) {
-            step = 'attempt-witness';
-            result = state.attempt ? rows(state.attempt) : rows();
-          } else if (/^(DELETE FROM|SELECT 1 FROM) vault_creations/.test(text)) {
-            const deleting = text.startsWith('DELETE');
-            step = deleting ? 'delete' : 'cancel-witness';
-            if (!state.vault && state.attempt?.attempt_id === values[1] && state.attempt.created_chat_id === null) {
-              if (deleting) state.attempt = null;
-              result = rows({});
-            } else result = rows();
+          } else if (text === VAULT_ROW) {
+            step = 'vault';
+            result = state.vault ? rows(state.vault) : rows();
           } else if (text.startsWith('UPDATE users SET identity_command_id')) {
             step = 'stamp';
             state.stamp = values[1];
@@ -131,7 +95,7 @@ function poolDouble(options = {}) {
           } else if (text.startsWith('SELECT identity_command_id')) {
             step = 'witness-id';
             result = rows({ identity_command_id: state.stamp });
-          } else assert.fail('unexpected database operation');
+          } else assert.fail(`unexpected database operation: ${text}`);
 
           steps.push(witness ? 'w:' + step : step);
           if (options.fail === step) throw secretError(options.sqlCode);
@@ -149,15 +113,13 @@ function poolDouble(options = {}) {
     },
   };
   const transactions = createIdentityTransactions({ pool });
-  // The legacy queue can fail for another user. It must never gate a confirmed vault chat.
+  // The legacy queue can fail for another user. It must never gate a confirmed vault.
   transactions.flush = async () => { throw new Error('unrelated legacy flush failure'); };
-  const api = createIdentityVaults({ pool, transactions, creationOpen: options.creationOpen ?? true });
-  return { api, pool, steps, releases, assignments, vaultInserts, saved: () => saved, reads: () => reads, held: () => held };
+  const api = createIdentityVaults({ pool, transactions });
+  return { api, steps, releases, saved: () => saved, reads: () => reads, held: () => held };
 }
 
-const attempt = (id = attemptId, chat = null) => ({ attempt_id: id, created_chat_id: chat });
-const assigned = { status: 'assigned', vault };
-const conflict = { status: 'conflict' };
+const COMMAND = ['lock', 'live', 'admit', 'insert-vault', 'vault', 'stamp', 'commit'];
 
 test('missingUser recibe cero argumentos tanto sin fila como con una cuenta invalidada', async () => {
   for (const locked of [false, true]) {
@@ -175,238 +137,117 @@ test('missingUser recibe cero argumentos tanto sin fila como con una cuenta inva
   }
 });
 
+test('el puerto de vaults solo lee y crea', () => {
+  const { api } = poolDouble();
+  assert.deepEqual(Object.keys(api).sort(), ['create', 'read']);
+});
+
 test('read distingue vault, ausencia, lápida y error de PG sin exponer detalle', async () => {
-  assert.deepEqual(await poolDouble({ vault }).api.read(userId), vault);
+  assert.deepEqual(await poolDouble({ vault: legacy }).api.read(userId), legacy);
   assert.equal(await poolDouble().api.read(userId), null);
-  assert.equal(await poolDouble({ vault, tombstone: true }).api.read(userId), null);
+  assert.equal(await poolDouble({ vault: legacy, tombstone: true }).api.read(userId), null);
   await assert.rejects(poolDouble({ fail: 'read' }).api.read(userId), unavailable);
 });
 
-test('begin bloquea usuario, comprueba lápida, bloquea capacidad y decide assigned/pending/full/create', async () => {
-  for (const [options, expected] of [
-    [{ vault, attempt: attempt(), occupied: 450 }, assigned],
-    [{ attempt: attempt(), occupied: 450 }, { status: 'pending' }],
-    [{ attempt: attempt(another) }, { status: 'pending' }],
-    [{ occupied: 450 }, { status: 'full' }],
-    [{ occupied: 449 }, { status: 'create' }],
-  ]) {
-    const db = poolDouble(options);
-    assert.deepEqual(await db.api.begin(beginInput), expected);
-    const insert = expected.status === 'create' ? ['insert-attempt'] : [];
-    assert.deepEqual(db.steps, ['lock', 'live', 'admit', 'capacity', 'begin-state', ...insert, 'stamp', 'commit']);
-    assert.equal(db.held(), 0);
-    assert.deepEqual(db.releases, [false]);
+test('create sin vault: un solo comando SQL crea el ancla sin chat y la devuelve', async () => {
+  const db = poolDouble();
+  assert.deepEqual(await db.api.create(input), fresh);
+  assert.deepEqual(db.steps, COMMAND);
+  assert.deepEqual(db.saved().vault, fresh);
+  assert.equal(db.held(), 0);
+  assert.deepEqual(db.releases, [false]);
+});
+
+test('create es idempotente: un vault existente, también uno antiguo, se devuelve sin cambios', async () => {
+  for (const vault of [fresh, legacy]) {
+    const db = poolDouble({ vault });
+    assert.deepEqual(await db.api.create(input), vault);
+    assert.deepEqual(db.steps, COMMAND);
+    assert.deepEqual(db.saved().vault, vault);
   }
 });
 
-test('con la creación cerrada, begin no autoriza ni guarda nada; leer, adoptar y cancelar siguen funcionando', async () => {
-  for (const creationOpen of [false, 'true', 1]) {
-    for (const [options, status] of [
-      [{}, 'closed'], [{ occupied: 450 }, 'full'], [{ attempt: attempt(another) }, 'pending'], [{ vault, attempt: attempt() }, 'assigned'],
-    ]) {
-      const db = poolDouble({ ...options, creationOpen });
-      assert.equal((await db.api.begin(beginInput)).status, status);
-      assert.equal(db.steps.includes('insert-attempt'), false);
-      assert.deepEqual(db.saved().attempt, options.attempt ?? null);
-    }
-  }
-  const db = poolDouble({ creationOpen: false });
-  assert.deepEqual(await db.api.assign({ ...assignInput, attemptId: undefined }), assigned);
-  assert.deepEqual(await db.api.read(userId), vault);
-  assert.equal(await poolDouble({ attempt: attempt(), creationOpen: false }).api.cancel(base), true);
-  // Sin la opción, también está cerrada.
-  const { pool } = poolDouble();
-  const closed = createIdentityVaults({ pool, transactions: createIdentityTransactions({ pool }) });
-  assert.deepEqual(await closed.begin(beginInput), { status: 'closed' });
-});
-
-test('begin no llega a capacidad con lápida ni sin usuario y aborta cuando no inserta exactamente una fila', async () => {
+test('create no crea nada con lápida, sin usuario, sin admisión o con la sesión revocada', async () => {
   for (const options of [{ tombstone: true }, { absent: true }]) {
     const db = poolDouble(options);
-    await assert.rejects(db.api.begin(beginInput), invalid);
+    await assert.rejects(db.api.create(input), invalid);
     assert.deepEqual(db.steps, options.absent ? ['lock'] : ['lock', 'live']);
   }
-  for (const badCount of [['insert-attempt', 0], ['insert-attempt', 2], ['begin-state', 0], ['stamp', 0]]) {
+  for (const admission of [undefined, null]) {
+    const db = poolDouble();
+    await assert.rejects(db.api.create({ ...input, admission }), { code: 'IDENTITY_INPUT_INVALID' });
+    assert.deepEqual(db.steps, []);
+    assert.deepEqual(db.releases, []);
+  }
+  const malformed = poolDouble();
+  await assert.rejects(malformed.api.create({ ...input, admission: { kind: 'nope' } }), { code: 'IDENTITY_INPUT_INVALID' });
+  assert.ok(!malformed.steps.includes('insert-vault'), malformed.steps.join());
+  const revoked = poolDouble({ revoked: true });
+  await assert.rejects(revoked.api.create(input), invalid);
+  assert.deepEqual(revoked.steps, ['lock', 'live', 'admit']);
+  assert.equal(revoked.saved().vault, null);
+});
+
+test('create aborta sin guardar nada cuando una sentencia no afecta las filas esperadas', async () => {
+  for (const badCount of [['insert-vault', 2], ['vault', 0], ['stamp', 0]]) {
     const db = poolDouble({ badCount });
-    await assert.rejects(db.api.begin(beginInput), aborted);
-    assert.equal(db.saved().attempt, null);
-    assert.equal(db.held(), 0);
-  }
-});
-
-test('assign inserta los valores del escritor y lee en otra sentencia; conserva el vault si ya existe', async () => {
-  for (const [options, result] of [
-    [{}, assigned], [{ vault }, assigned],
-    [{ vault: { ...vault, telegram_chat_id: '-10041' } }, conflict],
-    [{ otherOwner: 'other' }, conflict],
-  ]) {
-    const db = poolDouble({ ...options, attempt: attempt() });
-    let outcome;
-    await assert.doesNotReject(async () => { outcome = await db.api.assign(assignInput); });
-    assert.deepEqual(outcome, result);
-    assert.deepEqual(db.steps, ['lock', 'live', 'insert-vault', 'assign-state', 'evidence', 'stamp', 'commit']);
-    assert.deepEqual(db.saved().attempt, attempt(attemptId, chatId));
-    assert.deepEqual(db.saved().vault, options.vault ?? (options.otherOwner ? null : vault));
-    assert.deepEqual(db.assignments[0], [deterministicId('vlt', userId, chatId), userId, chatId, 'Vault', at]);
-    assert.match(db.vaultInserts[0], /index_bootstrap_pending, updated_at\)\s+VALUES [^\n]+, true, now\(\)\)/);
-    assert.match(db.vaultInserts[0], /ON CONFLICT DO NOTHING/);
-    assert.equal(db.held(), 0);
-  }
-});
-
-test('assign rechaza intento ajeno, evidencia distinta y recuentos inválidos sin confirmar un vault', async () => {
-  for (const options of [
-    { attempt: attempt(another) }, { attempt: attempt(attemptId, '-10042') },
-    { attempt: attempt(), badCount: ['evidence', 2] }, { badCount: ['insert-vault', 2] },
-    { badCount: ['assign-state', 0] }, { attempt: attempt(), badCount: ['stamp', 2] },
-  ]) {
-    const db = poolDouble(options);
-    await assert.rejects(db.api.assign(assignInput), aborted);
+    await assert.rejects(db.api.create(input), aborted);
     assert.equal(db.saved().vault, null);
-    assert.deepEqual(db.saved().attempt, options.attempt ?? null);
     assert.equal(db.held(), 0);
   }
-  const absent = poolDouble({ absent: true, attempt: attempt() });
-  await assert.rejects(absent.api.assign(assignInput), invalid);
-  assert.deepEqual(absent.steps, ['lock']);
 });
 
-test('assign guarda evidencia con lápida antes de rechazar; sin intento no escribe', async () => {
-  for (const ack of [undefined, 'applied', 'unapplied']) {
-    const db = poolDouble({ tombstone: true, attempt: attempt(), ack });
-    await assert.rejects(db.api.assign(assignInput), ack === 'unapplied' ? uncertain : invalid);
-    assert.deepEqual(db.saved().attempt, attempt(attemptId, ack === 'unapplied' ? null : chatId));
-    assert.equal(db.saved().vault, null);
-    assert.deepEqual(db.steps.slice(0, 5), ['lock', 'live', 'evidence', 'stamp', 'commit']);
-    assert.equal(db.held(), 0);
-  }
-  const db = poolDouble({ tombstone: true });
-  await assert.rejects(db.api.assign({ userId, chatId }), invalid);
-  assert.deepEqual(db.steps, ['lock', 'live']);
-});
-
-test('cancel solo borra un intento propio sin evidencia ni vault, también con lápida', async () => {
-  for (const [options, deleted] of [
-    [{ attempt: attempt() }, true],
-    [{ attempt: attempt(), tombstone: true }, true],
-    [{ attempt: attempt(another) }, false],
-    [{ attempt: attempt(attemptId, chatId) }, false],
-    [{ attempt: attempt(), vault }, false],
-    [{}, false],
-  ]) {
-    const db = poolDouble(options);
-    assert.equal(await db.api.cancel(base), deleted);
-    assert.deepEqual(db.steps, ['lock', 'live', 'delete', 'stamp', 'commit']);
-    assert.deepEqual(db.saved().attempt, deleted ? null : options.attempt ?? null);
-    assert.equal(db.held(), 0);
-  }
-  const db = poolDouble({ attempt: attempt(), badCount: ['delete', 2] });
-  await assert.rejects(db.api.cancel(base), aborted);
-  assert.deepEqual(db.saved().attempt, attempt());
-});
-
-test('un acuse perdido usa un cliente nuevo y distingue los tres efectos aplicados de los no aplicados', async () => {
+test('un acuse perdido usa un cliente nuevo; el testigo confirma el vault solo si el COMMIT se aplicó', async () => {
   for (const ack of ['applied', 'unapplied']) {
-    for (const [method, input, options, expected, check] of [
-      ['begin', beginInput, {}, { status: 'create' }, 'attempt-witness'],
-      ['begin', beginInput, { vault }, assigned, 'witness-id'],
-      ['begin', beginInput, { attempt: attempt(another) }, { status: 'pending' }, 'witness-id'],
-      ['begin', beginInput, { occupied: 450 }, { status: 'full' }, 'witness-id'],
-      ['begin', beginInput, { creationOpen: false }, { status: 'closed' }, 'witness-id'],
-      ['cancel', base, { attempt: attempt(), tombstone: true }, true, 'attempt-witness'],
-      ['cancel', base, { attempt: attempt(another), tombstone: true }, false, 'cancel-witness'],
-      ['assign', assignInput, { attempt: attempt() }, assigned, 'assign-state'],
-      ['assign', assignInput, { attempt: attempt(), otherOwner: 'other' }, conflict, 'assign-state'],
-      ['cancel', base, { attempt: attempt() }, true, 'attempt-witness'],
-      ['cancel', base, { attempt: attempt(), vault }, false, 'cancel-witness'],
-    ]) {
-      const db = poolDouble({ ...options, ack });
-      const action = db.api[method](input);
-      if (ack === 'applied') assert.deepEqual(await action, expected);
+    for (const vault of [null, legacy]) {
+      const db = poolDouble({ vault, ack });
+      const action = db.api.create(input);
+      if (ack === 'applied') assert.deepEqual(await action, vault ?? fresh);
       else await assert.rejects(action, uncertain);
       assert.deepEqual(db.releases, [true, false]);
       assert.equal(db.held(), 0);
       assert.equal(db.steps.filter(step => step === 'commit').length, 1);
-      assert.deepEqual(db.steps.slice(db.steps.indexOf('w:lock'), db.steps.indexOf('w:lock') + 2), ['w:lock', 'w:witness-id']);
-      assert.equal(db.steps.includes('w:' + check), ack === 'applied' || check === 'witness-id');
+      const witness = db.steps.slice(db.steps.indexOf('w:lock'));
+      assert.deepEqual(witness.slice(0, 2), ['w:lock', 'w:witness-id']);
+      assert.equal(witness.includes('w:vault'), ack === 'applied');
+      assert.ok(!witness.includes('w:insert-vault'), 'the witness never writes');
     }
   }
 });
 
-test('si el reintento cambia el resultado y después se pierde el acuse, el testigo comprueba el último resultado', async () => {
-  for (const [method, input, options, change, expected] of [
-    ['begin', beginInput, {}, state => { state.vault = vault; }, assigned],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.otherOwner = 'other'; }, conflict],
-    ['cancel', base, { attempt: attempt() }, state => { state.vault = vault; }, false],
-  ]) {
-    const db = poolDouble({ ...options, deadlock: { step: 'stamp', change }, ack: 'applied', witnessAfter: 2 });
-    assert.deepEqual(await db.api[method](input), expected);
-    assert.equal(db.steps.filter(step => step === 'stamp').length, 2);
-    assert.equal(db.steps.filter(step => step === 'commit').length, 1);
+test('el ID del COMMIT solo no confirma otro vault ni otro sello', async () => {
+  for (const alter of [state => { state.vault = { ...legacy, id: 'vlt_other' }; }, state => { state.vault = null; },
+    state => { state.stamp = 'another-command'; }]) {
+    const db = poolDouble({ ack: 'applied', afterCommit: alter });
+    await assert.rejects(db.api.create(input), uncertain);
     assert.equal(db.held(), 0);
   }
 });
 
-test('el ID del COMMIT solo no confirma evidencia incorrecta, otro resultado ni un cancel revertido', async () => {
-  for (const [method, input, options, alter] of [
-    ['begin', beginInput, {}, state => { state.attempt = attempt(another); }],
-    ['begin', beginInput, {}, state => { state.stamp = another; }],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.attempt.created_chat_id = '-10042'; }],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.attempt.attempt_id = another; }],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.vault.telegram_chat_id = '-10042'; }],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.vault.title = 'different'; }],
-    ['assign', assignInput, { attempt: attempt() }, state => { state.vault.created_at = new Date(at.getTime() + 1); }],
-    ['assign', assignInput, { attempt: attempt(), otherOwner: 'other' }, state => { state.otherOwner = null; }],
-    ['assign', assignInput, { attempt: attempt(), tombstone: true }, state => { state.attempt.created_chat_id = null; }],
-    ['cancel', base, { attempt: attempt() }, state => { state.attempt = attempt(); }],
-    ['cancel', base, { attempt: attempt(), vault }, state => { state.vault = null; }],
-  ]) {
-    const db = poolDouble({ ...options, ack: 'applied', afterCommit: alter });
-    await assert.rejects(db.api[method](input), uncertain);
-    assert.equal(db.held(), 0);
-  }
+test('si el reintento encuentra el vault de otro escritor, lo devuelve sin escribir otro', async () => {
+  const db = poolDouble({ deadlock: { step: 'stamp', change: state => { state.vault = legacy; } }, witnessAfter: 2 });
+  assert.deepEqual(await db.api.create(input), legacy);
+  assert.equal(db.steps.filter(step => step === 'stamp').length, 2);
+  assert.equal(db.steps.filter(step => step === 'commit').length, 1);
+  assert.deepEqual(db.saved().vault, legacy);
+  assert.equal(db.held(), 0);
 });
 
 test('errores de PG y validación usan códigos seguros; entradas inválidas no llegan al pool', async () => {
-  for (const [method, input, step] of [['begin', beginInput, 'capacity'], ['assign', assignInput, 'assign-state'],
-    ['cancel', base, 'delete']]) {
+  for (const step of ['admit', 'insert-vault', 'vault']) {
     const db = poolDouble({ fail: step });
-    const error = await db.api[method](input).catch(error => error);
+    const error = await db.api.create(input).catch(error => error);
     assert.deepEqual({ code: error.code, message: error.message }, unavailable);
     assert.equal(error.cause, undefined);
     assert.equal(error.detail, undefined);
+    assert.equal(db.saved().vault, null);
     assert.equal(db.held(), 0);
   }
   const db = poolDouble();
-  for (const input of [{ chatId: '-10042\n' }, { chatId: ' -10042' }, { chatId: '-100' },
-    { chatId: -10042 }, { chatId: '42' }, { chatId: '-1000123' }, { chatId: '-1000' }, { chatId: '-10090071992547409931234' },
-    { chatId: '-9007199254740993' }, { chatId: '-10' + '0'.repeat(20) + '1' }, { attemptId: null }, { createdAt: Infinity }, { title: 5 }]) {
-    await assert.rejects(db.api.assign({ ...assignInput, ...input }), aborted);
-  }
-  for (const bad of ['', 'no-uuid', attemptId.toUpperCase(), '{' + attemptId + '}']) {
-    await assert.rejects(db.api.begin({ ...beginInput, attemptId: bad }), aborted);
-    await assert.rejects(db.api.cancel({ ...base, attemptId: bad }), aborted);
-  }
-  for (const limit of [0, -1, '450', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    await assert.rejects(db.api.begin({ ...beginInput, limit }), aborted);
-  }
   await assert.rejects(db.api.read(''), invalid);
-  await assert.rejects(db.api.assign({ ...assignInput, userId: 'bad\0user' }), invalid);
-  for (const operation of ['begin', 'assign', 'cancel']) {
-    await assert.rejects(db.api[operation](), invalid);
-    await assert.rejects(db.api[operation](null), invalid);
-  }
+  await assert.rejects(db.api.create({ ...input, userId: 'bad\0user' }), invalid);
+  await assert.rejects(db.api.create(), invalid);
+  await assert.rejects(db.api.create(null), invalid);
   assert.equal(db.reads(), 0);
   assert.deepEqual(db.releases, []);
-});
-
-test('E5 §4.3: begin sin admisión no toca el pool; con la sesión revocada no llega a la capacidad ni inserta', async () => {
-  for (const admission of [undefined, null]) {
-    const db = poolDouble();
-    await assert.rejects(db.api.begin({ ...beginInput, admission }), { code: 'IDENTITY_INPUT_INVALID' });
-    assert.deepEqual(db.steps, []);
-  }
-  const db = poolDouble({ revoked: true });
-  await assert.rejects(db.api.begin(beginInput), { code: 'SESSION_INVALID' });
-  assert.ok(!db.steps.includes('capacity') && !db.steps.includes('insert-attempt'), db.steps.join());
 });

@@ -24,8 +24,6 @@ process.once('message', message => {
 });
 process.channel.unref();
 
-// El worker golden lo reutiliza con su propio doble de MASTER.
-if (require.main === module) require('../../master-storage').masterStorageReady = () => false;
 require('../../billing-web-runtime').configure = async () => ({ ready: false, failureCode: 'TEST_PROVIDER_DISABLED' });
 require('../../account-email-ses').createSesEmailNotifier = () => async message => {
   fs.appendFileSync(path.join(process.env.BEATGALER_STATE_DIR, 'mail.jsonl'), `${JSON.stringify(message)}\n`);

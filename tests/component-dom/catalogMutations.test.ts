@@ -2,15 +2,21 @@
 // por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones C7 con preparación de archivos conservada
 // (strip ID3 / ZIP inyectados), referencias de operación por cuenta (reload, cambio de cuenta), cuota, archivos retenidos tras conflicto;
 // purge pendiente hasta T15; get_index/replace_index = 0 en todas las mutaciones POSTGRES.
+import { createHash, randomUUID } from "node:crypto";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
-import { beatFromCatalogDetail, createCatalogMutations, createLocalOperationRefStore, metadataPatch, type OperationRef } from "../../src/features/library/catalog/catalogMutations";
-import { createCatalogTransfer } from "../../src/features/library/catalog/catalogTransfer";
+import { cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
+import { beatFromCatalogDetail, createCatalogMutations, createLocalOperationRefStore, metadataPatch, type CatalogMutationsOptions, type OperationRef } from "../../src/features/library/catalog/catalogMutations";
+import { createCatalogTransfer, type SlotKey } from "../../src/features/library/catalog/catalogTransfer";
+import { DirectUnavailableError } from "../../src/features/library/catalog/catalogDirectTypes";
+import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
 function memoryStorage() { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, dump: () => Object.fromEntries(m) }; }
-function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}, account = "acc-1") {
+function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}, account = "acc-1", extra: Partial<CatalogMutationsOptions> = {}) {
   const server = createCatalogFakeCommands(opts);
   const common = { fetchImpl: server.fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }) };
   const commands = createCatalogCommandsApi(common);
@@ -19,7 +25,7 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}, acc
   let accountId = account;
   const prepared: string[] = [];
   const mutations = createCatalogMutations({ commands, transfer, accountId: () => accountId, refStore: createLocalOperationRefStore(storage), idempotencyKey: () => `idem-${Math.random().toString(36).slice(2)}`,
-    prepareFiles: async (files, beatName) => { prepared.push(`prepare:${beatName}:${[files.master && "master", files.wav && "wav", files.artwork && "artwork", files.project && "project"].filter(Boolean).join(",")}`); return { ...files, master: files.master ? new File([new Uint8Array(files.master.size)], "stripped.mp3", { type: "audio/mpeg" }) : null, project: files.project ? new File([new Uint8Array(files.project.size)], "project.zip", { type: "application/zip" }) : null, projectFlags: files.project ? { openable: true, hasFlp: true, hasAls: false, hasSamples: false } : null }; } });
+    prepareFiles: async (files, beatName) => { prepared.push(`prepare:${beatName}:${[files.master && "master", files.wav && "wav", files.artwork && "artwork", files.project && "project"].filter(Boolean).join(",")}`); return { ...files, master: files.master ? new File([new Uint8Array(files.master.size)], "stripped.mp3", { type: "audio/mpeg" }) : null, project: files.project ? new File([new Uint8Array(files.project.size)], "project.zip", { type: "application/zip" }) : null, projectFlags: files.project ? { openable: true, hasFlp: true, hasAls: false, hasSamples: false } : null }; }, ...extra });
   return { server, commands, transfer, mutations, storage, prepared, setAccount: (a: string) => { accountId = a; } };
 }
 const blob = (n: number, type = "audio/mpeg") => new File([new Uint8Array(n)], `f${n}.bin`, { type });
@@ -140,7 +146,8 @@ describe("subida abandonada: sin nada enviado se descarta y el beat se puede rep
   const CANCEL = "POST /catalog/v1/operations/:id/cancel";
   /** Una importación creada y recordada que no llegó a enviar nada (p. ej. la pestaña se cerró antes del primer byte). */
   async function leftOver(h: ReturnType<typeof harness>, name: string) {
-    const op = await h.transfer.createOperation({ kind: "IMPORT", parts: [{ partKey: "MASTER:0", slotKey: "MASTER", role: "MASTER", partIndex: 0, size: 100, sha256: null }], metadata: { name } }, { idempotencyKey: `old-${name}` });
+    const plainSha256 = "a".repeat(64);
+    const op = await h.transfer.createOperation({ kind: "IMPORT", parts: [{ partKey: "MASTER:0", slotKey: "MASTER", role: "MASTER", partIndex: 0, plainSize: 100, plainSha256, size: cipherSizeOf(100), sha256: "b".repeat(64) }], keys: [{ slotKey: "MASTER", keyId: randomUUID(), key: "k".repeat(43), plainSha256 }], metadata: { name } }, { idempotencyKey: `old-${name}` });
     h.mutations.rememberOperation({ operationId: op.operationId, kind: "IMPORT", beatId: op.beatId, label: name, nameKey: name.toLowerCase() });
     return op.operationId;
   }
@@ -187,7 +194,7 @@ describe("subida abandonada: sin nada enviado se descarta y el beat se puede rep
   it("al volver a añadir el beat solo se descarta lo que el servidor demuestra sin enviar: un ticket sin informe (pudo enviarse) la conserva y bloquea el reenvío", async () => {
     const h = harness();
     const unsent = await leftOver(h, "Unsent"); const dispatched = await leftOver(h, "Dispatched");
-    await h.server.fetchImpl(`https://cloud.invalid/api/catalog/v1/operations/${dispatched}/parts/MASTER:0/send-ticket`, { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" }, body: "{}" });
+    await h.server.fetchImpl(`https://cloud.invalid/api/catalog/v1/operations/${dispatched}/parts/MASTER:0/send-ticket`, { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" }, body: JSON.stringify({ sessionId: "ds-fake-1" }) });
     await expect(h.mutations.importBeat({ beat: meta("Dispatched"), files: { master: blob(100) } })).rejects.toMatchObject({ code: "OPERATION_PENDING" });
     expect(h.server.counters[CANCEL]).toBeUndefined();
     expect((await h.mutations.importBeat({ beat: meta("Unsent"), files: { master: blob(100) } })).status).toBe("committed");
@@ -242,5 +249,104 @@ describe("nombre de beat: máximo 50 caracteres (rechazo claro, nunca recorte)",
     const e15 = "🎵".repeat(50);
     expect((await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "1", patch: { name: e15 } })).status).toBe("ok");
     expect(await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "2", patch: { name: "🎵".repeat(51) } })).toMatchObject({ status: "error", error: { detail: { reason: "NAME_TOO_LONG" } } });
+  });
+});
+
+describe("subida cifrada (BGE1, Ola 2)", () => {
+  const meta = (name: string) => ({ name, bpm: "", key: "", tags: [], rating: 0, color: "", color2: "", image_base64: null });
+  const patterned = (n: number, seed: number, type: string, name: string) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * seed + 11) & 0xff; return new File([b], name, { type }); };
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  /** Cuerpos de POST /operations tal como salen del navegador (para buscar las claves en crudo donde no deben estar). */
+  function capturing(h: ReturnType<typeof harness>) {
+    const bodies: Array<{ keys: Array<{ slotKey: string; keyId: string; key: string; plainSha256: string }>; parts: Array<Record<string, unknown>> }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => { if (String(input).endsWith("/catalog/v1/operations") && init?.method === "POST") bodies.push(JSON.parse(String(init.body))); return h.server.fetchImpl(input, init); };
+    return { bodies, fetchImpl };
+  }
+
+  it("cada operación cifra cada slot con una clave nueva; lo que guarda Telegram está cifrado y abre con la clave que recibió el Cloud; el prefijo local usa el SHA en claro", async () => {
+    const masters: Array<[number, string]> = [];
+    const h = harness({}, "acc-1", { onMasterPrepared: (file, spec) => { masters.push([file.size, spec.plainSha256]); } });
+    const wav = patterned(70_000, 7, "audio/wav", "take.wav"); const wavBytes = new Uint8Array(await readBlobAsArrayBuffer(wav));
+    expect((await h.mutations.importBeat({ beat: meta("Cifrado"), files: { master: blob(3000), wav, project: blob(500, "application/zip") } })).status).toBe("committed");
+    const original = { name: "Beat 1", bpm: "", key: "", tags: [], rating: 0, color: "", color2: "" };
+    expect((await h.mutations.replaceBeat({ beatId: "g1", expectedVersion: "1", original, updated: original, files: { wav } })).status).toBe("committed");
+    // Una clave por slot y por operación: el mismo WAV en dos operaciones lleva dos claves distintas.
+    const keys = [...h.server.transferKeys.values()];
+    expect(keys.map((k) => k.map((x) => x.slotKey).sort())).toEqual([["FILES:0", "MASTER", "PROJECT"], ["FILES:0"]]);
+    const all = keys.flat();
+    expect(new Set(all.map((k) => k.keyId)).size).toBe(4); expect(new Set(all.map((k) => k.key)).size).toBe(4);
+    // Declarado = cifrado: tamaño cifrado, SHA de los bytes que llegan a Telegram; el claro solo como plainSize/plainSha256.
+    const wavParts = h.server.transfers().map((t) => t.parts.find((p) => p.slotKey === "FILES:0")!);
+    expect(wavParts.map((p) => [p.plainSize, p.size, p.plainSha256])).toEqual([[70_000, cipherSizeOf(70_000), sha(wavBytes)], [70_000, cipherSizeOf(70_000), sha(wavBytes)]]);
+    const sentWavs = h.server.directSent.filter((m) => m.filename === "take.wav");
+    expect(sentWavs.map((m) => sha(m.sealed))).toEqual(wavParts.map((p) => p.sha256));
+    expect(sentWavs[0].sealed.byteLength).toBe(cipherSizeOf(70_000));
+    expect(Buffer.from(sentWavs[0].sealed).includes(Buffer.from(wavBytes.subarray(1000, 1064)))).toBe(false);
+    for (const m of h.server.directSent) expect((await h.server.openSent(m)).byteLength).toBe(m.size);
+    expect(Buffer.from(await h.server.openSent(sentWavs[1])).equals(Buffer.from(wavBytes))).toBe(true);
+    // Cada ticket nombró el arriendo y cada envío fue con su bot.
+    expect(new Set(h.server.ticketSessions)).toEqual(new Set(["ds-fake-1"])); expect(new Set(h.server.directSent.map((m) => m.transportId))).toEqual(new Set(["Bot20"]));
+    expect(masters).toEqual([[3000, sha(new Uint8Array(3000))]]);
+  });
+
+  it("reanudar con la misma clave de idempotencia cifra con las mismas claves: es la misma operación, no reenvía lo recibido y las claves de quien reanuda no se tocan", async () => {
+    const h = harness();
+    const saved: SlotKey[][] = [];
+    const resume = { idempotencyKey: "guest-1", guest: true, persistKeys: async (keys: SlotKey[]) => { saved.push(keys); } };
+    const files = { master: blob(4000), wav: blob(5000, "audio/wav") };
+    // Primer intento: llega el MASTER y el transporte cae antes del WAV; la operación sigue viva (algo pudo enviarse).
+    const send = h.server.directPort.send; let calls = 0; let down = true;
+    h.server.directPort.send = async (input, o) => { if (++calls >= 2 && down) throw new DirectUnavailableError("SESSION"); return send(input, o); };
+    await expect(h.mutations.importBeat({ beat: meta("Vuelve"), files, resume })).rejects.toMatchObject({ code: "UPLOAD_FAILED" });
+    expect(saved).toHaveLength(1);
+    const [kept] = saved; const before = kept.map((k) => Buffer.from(k.raw).toString("hex"));
+    expect(kept.map((k) => [k.slotKey, k.raw.some((b) => b !== 0)])).toEqual([["MASTER", true], ["FILES:0", true]]);
+    // Segundo intento con las claves guardadas: ni claves nuevas ni otra operación; solo sale el WAV, cifrado con su clave de antes.
+    down = false;
+    expect((await h.mutations.importBeat({ beat: meta("Vuelve"), files, resume: { ...resume, keys: kept } })).status).toBe("committed");
+    expect(saved).toHaveLength(1); expect(h.server.transfers()).toHaveLength(1);
+    expect(kept.map((k) => Buffer.from(k.raw).toString("hex"))).toEqual(before);
+    expect(h.server.directSent.map((m) => [m.filename, m.keyId])).toEqual([["stripped.mp3", kept[0].keyId], ["f5000.bin", kept[1].keyId]]);
+    for (const m of h.server.directSent) expect((await h.server.openSent(m)).byteLength).toBe(m.size);
+    // Otras claves con la misma clave de idempotencia declaran otro contenido: el Cloud lo rechaza y no sale nada.
+    await expect(h.mutations.importBeat({ beat: meta("Vuelve"), files, resume: { idempotencyKey: "guest-1", guest: true } })).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
+    expect(h.server.directSent).toHaveLength(2);
+  });
+
+  it("la clave en crudo no sobrevive a la creación de la operación: durante el envío nada retiene el cuerpo que la llevaba", async () => {
+    setFlagsFromString("--expose-gc"); const gc = runInNewContext("gc") as () => void;
+    const h = harness(); let body: WeakRef<object> | null = null; const alive: boolean[] = [];
+    const transfer = { ...h.transfer,
+      createOperation: (intent: Parameters<typeof h.transfer.createOperation>[0], o: Parameters<typeof h.transfer.createOperation>[1]) => { expect(intent.keys).toHaveLength(1); body = new WeakRef(intent); return h.transfer.createOperation(intent, o); },
+      uploadPart: async (args: Parameters<typeof h.transfer.uploadPart>[0]) => { await new Promise((r) => setTimeout(r, 0)); gc(); await new Promise((r) => setTimeout(r, 0)); alive.push(body?.deref() !== undefined); return h.transfer.uploadPart(args); } };
+    const mutations = createCatalogMutations({ commands: h.commands, transfer, accountId: () => "acc-1", refStore: createLocalOperationRefStore(memoryStorage()), idempotencyKey: () => "idem-raw" });
+    expect((await mutations.importBeat({ beat: meta("Sin clave"), files: { master: blob(900) } })).status).toBe("committed");
+    expect(alive).toEqual([false]);
+  });
+
+  it("si lo cifrado al subir no es lo declarado, el Worker no envía nada (PART_BYTES_MISMATCH) y la clave no aparece en logs, errores ni almacenamiento", async () => {
+    const h = harness(); const c = capturing(h);
+    const logs: unknown[][] = []; const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation((...args: unknown[]) => { logs.push(args); }));
+    try {
+      // El ticket declara otro SHA cifrado (otro archivo elegido con la misma clave): no se sube ni se envía.
+      const tampered: typeof fetch = async (input, init) => { const r = await c.fetchImpl(input, init); if (!String(input).endsWith("/send-ticket") || r.status !== 201) return r; const t = await r.json(); return new Response(JSON.stringify({ ...t, declaredSha256: "0".repeat(64) }), { status: 201, headers: { "content-type": "application/json" } }); };
+      const common = { fetchImpl: tampered, baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }) };
+      const storage = memoryStorage();
+      const mutations = createCatalogMutations({ commands: createCatalogCommandsApi(common), transfer: createCatalogTransfer({ ...common, direct: h.server.directPort, sleep: async () => {}, pollIntervalMs: 1 }), accountId: () => "acc-1", refStore: createLocalOperationRefStore(storage) });
+      const errors: unknown[] = [];
+      await mutations.importBeat({ beat: meta("Mal"), files: { master: blob(900) } }).catch((e: unknown) => errors.push(e));
+      expect(errors[0]).toMatchObject({ status: 409, code: "PART_BYTES_MISMATCH" });
+      expect(h.server.directSent).toEqual([]); expect(h.server.counters["POST /catalog/v1/operations/:id/parts/:partKey/send-ticket"]).toBe(1);
+      // Un error del Cloud al crear la operación (cuota) con la clave en el cuerpo.
+      const full = harness({ beats: fakeBeats(1), quotaMax: 1 }); const cf = capturing(full);
+      const fullCommon = { ...common, fetchImpl: cf.fetchImpl };
+      await createCatalogMutations({ commands: createCatalogCommandsApi(fullCommon), transfer: createCatalogTransfer({ ...fullCommon, direct: full.server.directPort, sleep: async () => {} }), accountId: () => "acc-1", refStore: createLocalOperationRefStore(storage) })
+        .importBeat({ beat: meta("Lleno"), files: { master: blob(900) } }).catch((e: unknown) => errors.push(e));
+      expect(errors[1]).toMatchObject({ code: "QUOTA_EXCEEDED" });
+      const secrets = [...c.bodies, ...cf.bodies].flatMap((b) => b.keys.map((k) => k.key)).flatMap((k) => [k, Buffer.from(k, "base64url").toString("hex"), Buffer.from(k, "base64url").toString("base64")]);
+      expect(secrets).toHaveLength(6);
+      const seen = JSON.stringify([logs, errors.map((e) => ({ message: (e as Error).message, stack: (e as Error).stack, detail: (e as CatalogApiError).detail })), storage.dump()]);
+      for (const secret of secrets) expect(seen.includes(secret)).toBe(false);
+    } finally { for (const spy of spies) spy.mockRestore(); }
   });
 });

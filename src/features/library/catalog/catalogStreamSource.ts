@@ -1,6 +1,9 @@
-// E71 — Streaming progresivo de MP3 para la Playbar del catálogo (Documento Maestro §7.3), sobre Direct B (navegador ← Telegram; el Cloud no sirve bytes).
-//  - Empieza con el prefijo local (si existe y coincide con la versión exacta: clave = SHA-256 del archivo completo) y pide SOLO el resto.
-//  - Sin prefijo, la primera lectura es de 128 KiB (arranque rápido) y el resto llega en rangos crecientes; siempre se lee un rango por delante.
+// E71/Ola 2 — Streaming progresivo de MP3 para la Playbar del catálogo (Documento Maestro §7.3), sobre Direct B (navegador ← Telegram; el Cloud
+// no sirve bytes). Todo en el espacio EN CLARO: `size` es el tamaño en claro y las lecturas devuelven datos ya descifrados (BGE1, en el Worker).
+//  - Empieza con el prefijo local (si existe y coincide con la versión exacta: clave = SHA-256 del archivo completo en claro) y pide SOLO el resto.
+//  - Sin prefijo, la primera lectura es el prefijo (2 trozos BGE1, 131.040 bytes: arranque rápido, 128 KiB en la red) y el resto llega en rangos
+//    crecientes de trozos enteros (4 → 32 trozos); siempre se lee un rango por delante. Cada lectura empieza y acaba en un límite de trozo (o en
+//    el final del archivo): ningún byte cifrado se pide dos veces.
 //  - SHA-256 de TODOS los bytes en orden (prefijo incluido): no bloquea el inicio; al final, una discrepancia detiene el audio,
 //    borra el prefijo local y se informa (integridad). El audio original en Telegram nunca se toca. Los trozos se copian a un único búfer del
 //    tamaño del archivo y el hash se calcula con WebCrypto sobre él (nativo, sin bloquear la página) si cabe en NATIVE_DIGEST_MAX_BYTES; si no,
@@ -10,6 +13,8 @@
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
 import { Sha256 } from "./catalogSha256";
 import { NATIVE_DIGEST_MAX_BYTES, sha256Digest } from "./catalogDigest";
+import { PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
+import { PREFIX_BYTES } from "./catalogPrefixCache";
 import { abortError, sleep } from "../../../lib/async";
 
 export interface StreamSink {
@@ -38,7 +43,7 @@ export interface FeedOptions {
 }
 export interface FeedResult { requests: number; networkBytes: number; prefixUsed: boolean; verified: boolean | null; firstAppendMs: number; totalMs: number }
 
-const STREAM_DEFAULTS = Object.freeze({ firstBytes: 128 * 1024, chunkBytes: 256 * 1024, maxChunkBytes: 2 * 1024 * 1024 });
+const STREAM_DEFAULTS = Object.freeze({ firstBytes: PREFIX_BYTES, chunkBytes: 4 * PLAIN_CHUNK_BYTES, maxChunkBytes: 32 * PLAIN_CHUNK_BYTES });
 const aborted = () => abortError("stream cancelled");
 
 export async function feedStream(o: FeedOptions): Promise<FeedResult> {

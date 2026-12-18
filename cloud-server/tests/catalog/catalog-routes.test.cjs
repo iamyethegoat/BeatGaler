@@ -322,3 +322,123 @@ test('P-6/P-7: permisos de publicación. El usuario sale de la sesión, conceder
     assert.equal((await callH(off, 'POST', '/catalog/v1/publisher/permits', E, { beatIds: ['b2'] })).status, 501);
   } finally { await off.close(); }
 });
+
+const HASH_A = 'a'.repeat(64);
+const ola2Router = (calls, services) => createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: user.id === 'ua' ? HASH_A : 'b'.repeat(64) }),
+  authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate, ...services });
+const callOn = (server) => async (method, p, headers = {}, body, token = 'tok-a') => {
+  const res = await fetch(`http://127.0.0.1:${server.port}${p}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
+};
+
+test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renovar, vincular, liberar); el ticket y el MAIN van atados a ella; provision comprueba los cajones', async () => {
+  const calls = [];
+  let drawersReady = true;
+  const drawers = { async assertReady() { calls.push(['drawers-ready']); if (!drawersReady) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: 'NO_OPEN_DRAWER' }); } };
+  const direct = {
+    async startSession(a) { calls.push(['session', a]); return { session_id: a.sessionId || 'ds-new', transport_id: 'Bot20', lease_state: a.tempAuthMetadata ? 'ACTIVE' : 'RESERVED', drawers: [{ chatId: '-1009000000001', writable: true }] }; },
+    async stopSession(a) { calls.push(['stop', a]); return { released: true }; },
+    async issueSendTicket(a) { calls.push(['ticket', a]); return { operationId: a.operationId, partKey: a.partKey, botId: 'Bot20', sessionId: a.sessionId, plainSize: 1484, size: 1500 }; },
+    async listAttempts(a) { calls.push(['attempts', a]); return { attempts: [] }; },
+  };
+  const prefixPacks = {
+    async manifest(a) { calls.push(['manifest', a]); return { main: null, entries: [] }; },
+    async beginMain(a) { calls.push(['main', a]); return { packId: a.packId }; },
+  };
+  const s = await serve(ola2Router(calls, { direct, drawers, prefixPacks }));
+  const call = callOn(s);
+  const E = { 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
+  try {
+    const reserved = await call('POST', '/catalog/v1/direct/session', {}, { userId: 'ub' });
+    assert.deepEqual([reserved.status, reserved.body.lease_state, reserved.headers.get('cache-control')], [200, 'RESERVED', 'no-store']);
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: null, tempAuthMetadata: null, rebind: false }], 'el dueño del arriendo sale de la sesión, nunca del cuerpo');
+    await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1' });
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: null, rebind: false }]);
+    const meta = { expiresAt: 1_900_000_000, msgId: { low: 1, high: 0, unsigned: false } };
+    const bound = await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1', browserClientId: 'c1', tempAuthMetadata: meta });
+    assert.equal(bound.body.lease_state, 'ACTIVE');
+    assert.deepEqual(calls.at(-1), ['session', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', tempAuthMetadata: meta, rebind: false }]);
+    const otherWeb = await call('POST', '/catalog/v1/direct/session', {}, { sessionId: 'ds-1' }, 'tok-b');
+    assert.equal(otherWeb.status, 200);
+    assert.deepEqual(calls.at(-1)[1].webSessionHash, 'b'.repeat(64), 'otra sesión web es otro dueño: el servicio decide 409 SESSION_LEASE_INVALID');
+
+    const stopped = await call('POST', '/catalog/v1/direct/session/stop', {}, { sessionId: 'ds-1' });
+    assert.deepEqual([stopped.status, stopped.body], [200, { released: true }]);
+    assert.deepEqual(calls.at(-1), ['stop', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1' }]);
+
+    assert.equal((await call('POST', '/catalog/v1/operations/top-1/parts/m0/send-ticket', {}, { sessionId: 'ds-1' })).status, 428);
+    const ticket = await call('POST', '/catalog/v1/operations/top-1/parts/m0/send-ticket', E, { sessionId: 'ds-1' });
+    assert.deepEqual([ticket.status, ticket.body.botId, ticket.body.sessionId, ticket.body.plainSize], [201, 'Bot20', 'ds-1', 1484]);
+    assert.deepEqual(calls.at(-1), ['ticket', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', era: 'era-1', epoch: '1', operationId: 'top-1', partKey: 'm0' }]);
+
+    const manifest = await call('GET', '/catalog/v1/prefix-packs/manifest');
+    assert.deepEqual([manifest.status, manifest.headers.get('cache-control')], [200, 'no-store']);
+    const main = { packId: 'pk-1', baseVersion: '3', plainSize: 131_040, sizeBytes: 131_072, sha256: 'c'.repeat(64), keyId: '0f'.repeat(16), key: 'k'.repeat(43), entries: [{ beatId: 'b1' }], sessionId: 'ds-1', userId: 'ub' };
+    const begun = await call('POST', '/catalog/v1/prefix-packs/main', E, main);
+    assert.equal(begun.status, 201);
+    assert.deepEqual(calls.at(-1), ['main', { userId: 'ua', webSessionHash: HASH_A, sessionId: 'ds-1', era: 'era-1', epoch: '1', packId: 'pk-1', baseVersion: '3',
+      plainSize: 131_040, sizeBytes: 131_072, sha256: 'c'.repeat(64), keyId: '0f'.repeat(16), key: 'k'.repeat(43), entries: [{ beatId: 'b1' }] }]);
+
+    const provisioned = await call('POST', '/catalog/v1/library/provision');
+    assert.equal(provisioned.status, 200);
+    assert.deepEqual(calls.slice(-2), [['drawers-ready'], ['provision', 'ua']], 'primero se comprueban los cajones (solo SQL) y después se aprovisiona la biblioteca');
+    drawersReady = false;
+    const asked = calls.length;
+    const notReady = await call('POST', '/catalog/v1/library/provision');
+    assert.deepEqual([notReady.status, notReady.body.code, notReady.body.detail.reason], [503, 'DRAWERS_NOT_READY', 'NO_OPEN_DRAWER']);
+    assert.deepEqual(calls.slice(asked), [['drawers-ready']], 'sin cajones listos no se crea la biblioteca');
+
+    const before = calls.length;
+    const imported = await call('POST', '/catalog/v1/operations', { 'idempotency-key': 'k-i', ...E }, { kind: 'IMPORT', beatId: 'b9' });
+    assert.equal(imported.status, 201);
+    assert.deepEqual(calls.slice(before).map((c) => c[0]), ['t-create'], 'crear una transferencia ya no toca Telegram ni aprovisiona transporte');
+  } finally { await s.close(); }
+});
+
+test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encendidas: acceso compartido sin caché, órdenes del dueño con Idempotency-Key, era/época e If-Match', async () => {
+  const doorRoutes = [['/catalog/v1/shared/uo/beats/b1/files/MASTER/access'], ['/catalog/v1/doors'], ['/catalog/v1/doors/door-1/members'],
+    ['/catalog/v1/doors/door-1/members/ub/revoke'], ['/catalog/v1/doors/door-1/revoke']];
+  const W = { 'idempotency-key': 'k-d', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
+  const offCalls = [];
+  const off = await serve(ola2Router(offCalls, { doors: null }));
+  try {
+    for (const [p] of doorRoutes) {
+      const r = await callOn(off)('POST', p, { ...W, 'if-match': '"1"' }, { kind: 'LINK' });
+      assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND'], p);
+    }
+    assert.deepEqual(offCalls, [], 'con la bandera apagada no se llama a nada');
+  } finally { await off.close(); }
+
+  const calls = [];
+  const doors = {
+    sharedMedia: { async issueSharedAccess(a) { calls.push(['shared', a]); return { fileId: 'f1', cacheKey: 'uo:k:1' }; } },
+    doorStore: {
+      async createDoor(a) { calls.push(['create', a]); return { door: { doorId: 'door-1', version: '1' }, beatCount: 1 }; },
+      async addMember(a) { calls.push(['add', a]); return { door: { doorId: a.doorId, version: '2' } }; },
+      async revokeMember(a) { calls.push(['revoke-member', a]); return { door: { doorId: a.doorId, version: '3' } }; },
+      async revokeDoor(a) { calls.push(['revoke', a]); return { door: { doorId: a.doorId, version: '4' } }; },
+    },
+  };
+  const s = await serve(ola2Router(calls, { doors }));
+  const call = callOn(s);
+  try {
+    const shared = await call('POST', '/catalog/v1/shared/uo/beats/b1/files/MASTER/access', {}, { doorToken: 't'.repeat(20) });
+    assert.deepEqual([shared.status, shared.headers.get('cache-control')], [201, 'no-store']);
+    assert.deepEqual(calls.at(-1), ['shared', { viewerId: 'ua', ownerId: 'uo', beatId: 'b1', slotKey: 'MASTER', doorToken: 't'.repeat(20) }], 'el visitante es el de la sesión');
+
+    assert.equal((await call('POST', '/catalog/v1/doors', {}, { kind: 'ITEMS' })).status, 428);
+    const created = await call('POST', '/catalog/v1/doors', W, { kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], userId: 'ub', tokenHash: 'c'.repeat(64) });
+    assert.equal(created.status, 201);
+    assert.deepEqual(calls.at(-1), ['create', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', kind: 'ITEMS', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: ['b1'], startsAt: null, expiresAt: null }]);
+
+    assert.equal((await call('POST', '/catalog/v1/doors/door-1/members', { 'if-match': '"1"' }, { memberUserId: 'ub' })).status, 428, 'sin era/época');
+    await call('POST', '/catalog/v1/doors/door-1/members', W, { memberUserId: 'ub' });
+    assert.equal(calls.at(-1)[1].expectedVersion, undefined, 'sin If-Match no hay versión: el almacén responde 428');
+    await call('POST', '/catalog/v1/doors/door-1/members', { ...W, 'if-match': '"1"' }, { memberUserId: 'ub', expectedVersion: '9' });
+    assert.deepEqual(calls.at(-1), ['add', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', memberUserId: 'ub', expectedVersion: '1' }], 'la versión sale de If-Match, no del cuerpo');
+    await call('POST', '/catalog/v1/doors/door-1/members/ub/revoke', { ...W, 'if-match': 'W/"2"' });
+    assert.deepEqual(calls.at(-1), ['revoke-member', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', memberUserId: 'ub', expectedVersion: '2' }]);
+    await call('POST', '/catalog/v1/doors/door-1/revoke', { ...W, 'if-match': '3' });
+    assert.deepEqual(calls.at(-1), ['revoke', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', expectedVersion: '3' }]);
+  } finally { await s.close(); }
+});

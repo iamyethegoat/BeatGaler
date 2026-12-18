@@ -115,8 +115,8 @@ test('X111: dos procesos: A borra y B (que ya conocía la cuenta) la rechaza; le
     // La base es compartida por las pruebas del archivo: la identidad Google ya es de la cuenta de la primera.
     const account = await seedAccount(pool, 'tomb-cross', 62);
     const other = await seedAccount(pool, 'tomb-cross-other', 63);
-    const a = await start('a', { worker, args: ['--chat-base=1000000520'] });
-    const b = await start('b', { worker, args: ['--chat-base=1000000620'] });
+    const a = await start('a', { worker });
+    const b = await start('b', { worker });
     const tokenA = web(await a.request('login', { body: loginBody(account) }), 200).token;
     json(await b.request('login', { body: loginBody(account) }), 200);
     json(await deleteAccount(a, tokenA), 200);

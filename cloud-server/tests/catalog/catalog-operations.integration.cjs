@@ -12,6 +12,8 @@ const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
 const queries = require('../../catalog/queries.js');
+const fileKeysMod = require('../../catalog/file-keys.js');
+const { DRAWER_CHAT, seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
@@ -28,15 +30,17 @@ async function withDb(fn, { max = 8 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
-function mk(pool, maxBeats = null) {
+// `raw`: el servicio sin el doble de pruebas (las pruebas de claves mandan sus propias claves y atan el bot a mano).
+function mk(pool, maxBeats = null, { fileKeys = testFileKeys() } = {}) {
   const access = { maxBeats };
-  const ops = operations.createCatalogOperations({ pool, authority: auth(pool), resolveAccess: async () => ({ maxBeats: access.maxBeats }) });
+  const raw = operations.createCatalogOperations({ pool, authority: auth(pool), resolveAccess: async () => ({ maxBeats: access.maxBeats }), drawers: testDrawers(), fileKeys });
   const q = queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
-  return { ops, q, access };
+  return { ops: withTestKeys(raw), raw, q, access };
 }
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
@@ -60,7 +64,7 @@ async function transfer(ops, hdr, op, { verify = true, messageBase = 5000 } = {}
   for (const [i, p] of op.parts.entries()) {
     await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: p.partKey });
     await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, receipt: { messageId: messageBase + i, documentId: `${900000 + i}`, size: Number(p.declaredSize) } });
-    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256 } });
+    if (verify) await ops.recordVerification({ userId: hdr.userId, operationId: op.operationId, partKey: p.partKey, evidence: { size: Number(p.declaredSize), sha256: p.declaredSha256, documentId: `${900000 + i}` } });
   }
 }
 
@@ -72,9 +76,9 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   const op = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: importIntent('Árbol') });
   assert.deepEqual([op.status, op.kind, op.created, op.parts.length, op.parts[0].dispatchState, op.reservation.state, op.progress], ['PREPARED', 'IMPORT', true, 1, 'PENDING', 'HELD', { total: 1, verified: 0, receipts: 0 }]);
   assert.match(op.beatId, /^b-[0-9a-f-]{36}$/, 'beat_id generado por el servidor, dentro del alcance Direct');
-  assert.ok(!JSON.stringify(op).includes(lib.chatId), 'la respuesta no expone el chat');
+  assert.ok(!JSON.stringify(op).includes(lib.chatId) && !JSON.stringify(op).includes(DRAWER_CHAT), 'la respuesta no expone el chat');
   const part = (await pool.query('SELECT random_id, sender_id, chat_id, dispatch_state FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows[0];
-  assert.deepEqual([operations.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', lib.chatId, 'PENDING'], 'identidad de envío persistida antes del efecto');
+  assert.deepEqual([operations.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', DRAWER_CHAT, 'PENDING'], 'identidad de envío persistida antes del efecto (cajón de escritura)');
   assert.deepEqual(await libRow(pool, lib.userId), { revision: '1', active: 0, trash: 0, purging: 0, pending: 1 });
   // replay exacto → misma operación; misma clave con otro cuerpo → 409
   const again = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: importIntent('Árbol') });
@@ -97,9 +101,11 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
     { job_id: `job-commit-${op.operationId}`, user_id: lib.userId, kind: 'TRANSFER_COMMIT', payload: { reason: 'CLIENT_COMMIT' } },
     { job_id: `job-verify-${op.operationId}-m0`, user_id: lib.userId, kind: 'TRANSFER_VERIFY', payload: { partKey: 'm0' } },
   ]);
-  // verificación del proveedor independiente del recibo: tamaño distinto → mismatch; correcta → READY
-  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 999 } }), (e) => e.code === 'VERIFICATION_MISMATCH');
-  const v = await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, sha256: sha('bytes-1000') } });
+  // verificación del proveedor independiente del recibo: tamaño o documento distinto → mismatch; sin documento → 400; correcta → READY
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 999, documentId: '1234' } }), (e) => e.code === 'VERIFICATION_MISMATCH');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '4321' } }), (e) => e.code === 'VERIFICATION_MISMATCH', 'el recibo trae otro documento');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'EVIDENCE_DOCUMENT_ID');
+  const v = await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, sha256: sha('bytes-1000'), documentId: '1234' } });
   assert.deepEqual([v.verified, v.ready], [true, true]);
   assert.equal((await ops.getOperation({ userId: lib.userId, operationId: op.operationId })).status, 'READY');
   const c = await ops.commitOperation({ ...hdr, operationId: op.operationId });
@@ -109,6 +115,7 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
     FROM catalog_current_files cf JOIN catalog_file_versions fv USING (user_id, generation_id, file_id) JOIN catalog_part_locations pl USING (user_id, generation_id, file_id) JOIN catalog_media_objects mo ON mo.user_id = pl.user_id AND mo.object_id = pl.object_id
     WHERE cf.user_id = $1 AND cf.beat_id = $2`, [lib.userId, op.beatId])).rows;
   assert.deepEqual(installed, [{ status: 'VERIFIED', role: 'MASTER', size: '1000', slot_key: 'MASTER', obj: 'PRESENT', mid: '777', reference_class: 'KNOWN', verification_level: 'PROVIDER' }]);
+  assert.deepEqual((await pool.query('SELECT chat_id, objects_count::int AS n, bytes_count::text AS b FROM transport_drawers')).rows, [{ chat_id: DRAWER_CHAT, n: 1, b: '1000' }], 'el commit suma al cajón');
   const page = await q.listBeats({ userId: lib.userId, query: { sort: 'manual' } });
   assert.deepEqual([page.items[0].id, page.items[0].name, page.items[0].playback !== null, page.totalLibrary], [op.beatId, 'Árbol', true, 1]);
   // retry tras COMMITTED: idéntico, sin segunda instalación ni contador
@@ -118,6 +125,74 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   const ev = (await pool.query('SELECT kind, beat_id, operation_id FROM catalog_events WHERE user_id = $1', [lib.userId])).rows;
   assert.deepEqual(ev, [{ kind: 'BEAT_PATCHED', beat_id: op.beatId, operation_id: op.operationId }]);
   assert.equal(await legacyDigest(pool), legacyBefore, '0 bootstrap INDEX / 0 escrituras en tablas legacy');
+}));
+
+test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable; KEY_ID_TAKEN; el bot se ata en el ticket y queda fijado tras el envío; el commit instala la clave', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const keys = testFileKeys(); const { raw: ops } = mk(pool, 10, { fileKeys: keys });
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  const K1 = '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d'; const RAW = crypto.randomBytes(32).toString('base64url');
+  const intentOf = ({ keyId = K1, key = RAW, plainSize = 1000 } = {}) => ({ kind: 'IMPORT', metadata: { name: `Cifrado ${keyId.slice(0, 4)}` },
+    parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, plainSize, size: fileKeysMod.cipherSizeOf(plainSize), sha256: sha('cipher'), filename: 'beat.mp3', mime: 'audio/mpeg' }],
+    keys: [{ slotKey: 'MASTER', keyId, key, plainSha256: sha('plain') }] });
+  const k = key();
+  const op = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf() });
+  assert.ok(!JSON.stringify(op).includes(RAW), 'la respuesta no lleva la clave');
+  const row = (await pool.query('SELECT chat_id, sender_id, intent_json FROM catalog_transfer_operations WHERE operation_id = $1', [op.operationId])).rows[0];
+  assert.deepEqual([row.chat_id, row.sender_id, row.intent_json.includes(RAW)], [DRAWER_CHAT, 'UNBOUND', false], 'D6: nace en el cajón y sin bot');
+  const part0 = (await pool.query(`SELECT random_id, sender_id, chat_id, declared_size::text AS size, plain_size::text AS plain, catalog_bge1_cipher_size(plain_size)::text AS cipher
+    FROM catalog_operation_parts WHERE operation_id = $1`, [op.operationId])).rows[0];
+  assert.deepEqual([part0.sender_id, part0.chat_id, part0.plain, part0.size, part0.cipher], ['UNBOUND', DRAWER_CHAT, '1000', '1016', '1016'], 'plain_size coherente con catalog_bge1_cipher_size');
+  const staged = (await pool.query('SELECT key_id::text AS key_id, scheme, wrapped_key, kek_version, plain_sha256 FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows;
+  assert.deepEqual(staged.map((s) => [s.key_id, s.scheme, s.kek_version, s.plain_sha256]), [[K1, 'BGE1', 1, sha('plain')]]);
+  assert.equal(staged[0].wrapped_key.includes(RAW), false, 'en SQL solo la clave envuelta');
+  assert.equal(keys.unwrapFileKey({ keyId: K1, ownerId: lib.userId, wrappedKey: staged[0].wrapped_key, kekVersion: staged[0].kek_version }).toString('base64url'), RAW);
+  // Clave inmutable por operación: la fila no cambia (BGN04), la repetición idempotente no la vuelve a preparar y otra clave con la misma
+  // clave de idempotencia es otra petición.
+  await assert.rejects(pool.query("UPDATE catalog_operation_keys SET kek_version = 2 WHERE operation_id = $1", [op.operationId]), (e) => e.code === 'BGN04');
+  const replay = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf() });
+  assert.deepEqual([replay.operationId, replay.replay], [op.operationId, true]);
+  assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
+  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ keyId: '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0e' }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
+  // C7.8 ampliada: el hash de la petición incluye sha256(clave); el mismo keyId con otra clave es otra petición y la clave preparada sigue siendo la primera.
+  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ key: crypto.randomBytes(32).toString('base64url') }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
+  assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
+  // KEY_ID_TAKEN: un keyId no se reutiliza en otra operación; nada se crea.
+  const before = await libRow(pool, lib.userId);
+  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: intentOf() }), (e) => e.code === 'KEY_ID_TAKEN' && e.status === 409 && !JSON.stringify(e).includes(RAW));
+  assert.deepEqual(await libRow(pool, lib.userId), before);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_transfer_operations WHERE user_id = $1', [lib.userId])).rows[0].n, 1);
+  // Sin bot no hay despacho; el ticket ata el bot (random_id nuevo, C7.8: nada se había enviado); tras el envío el bot queda fijado.
+  await assert.rejects(ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' }), (e) => e.code === 'PART_STATE_CONFLICT');
+  await assert.rejects(ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'UNBOUND' }), (e) => e.code === 'INPUT_INVALID');
+  const bound = await ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'Bot20' });
+  assert.equal(bound.changed, true);
+  assert.notEqual(bound.randomId, part0.random_id, 'otra identidad de envío con otro bot');
+  assert.equal((await ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'Bot20' })).changed, false);
+  const d = await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+  assert.equal(d.randomId, bound.randomId);
+  await assert.rejects(ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'Bot21' }), (e) => e.code === 'PART_SENDER_PINNED' && e.detail.botId === 'Bot20');
+  // Recibo: si el bot tiene identidad de Telegram, el remitente del recibo debe ser ese bot.
+  await pool.query("UPDATE transport_bots SET telegram_user_id = '7770001' WHERE id = 'Bot20'");
+  await assert.rejects(ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 31, size: 1016, senderId: '1234' } }), (e) => e.code === 'RECEIPT_CONFLICT');
+  await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 31, size: 1016, senderId: '7770001' } });
+  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1016, sha256: sha('cipher'), documentId: '8080' } });
+  assert.equal((await pool.query('SELECT provider_document_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows[0].provider_document_id, '8080', 'un recibo sin documento toma el del proveedor');
+  const c = await ops.commitOperation({ ...hdr, operationId: op.operationId });
+  assert.equal(c.status, 200);
+  const fileId = c.operation.result.installed[0].fileId;
+  assert.equal(fileId, `f-${op.operationId.slice(4)}-MASTER`, 'el id del archivo lleva el uuid entero de la operación (no 8 hex)');
+  const fileKey = await fileKeysMod.loadFileKey(pool, { userId: lib.userId, generationId: lib.generationId, fileId });
+  assert.deepEqual([fileKey.keyId, fileKey.state, fileKey.plainSha256, fileKey.wrappedKey, fileKey.kekVersion], [K1, 'ACTIVE', sha('plain'), staged[0].wrapped_key, 1], 'la clave preparada se instala tal cual');
+  assert.equal((await pool.query('SELECT beat_id FROM catalog_file_keys WHERE key_id = $1', [K1])).rows[0].beat_id, op.beatId);
+  const fp = (await pool.query('SELECT size_bytes::text AS size, plain_size::text AS plain, size_bytes = catalog_bge1_cipher_size(plain_size) AS coherent FROM catalog_file_parts WHERE user_id = $1 AND file_id = $2', [lib.userId, fileId])).rows;
+  assert.deepEqual(fp, [{ size: '1016', plain: '1000', coherent: true }]);
+  assert.deepEqual((await pool.query('SELECT objects_count::int AS n, bytes_count::text AS b FROM transport_drawers WHERE chat_id = $1', [DRAWER_CHAT])).rows[0], { n: 1, b: '1016' });
+  // La clave instalada tampoco cambia de identidad ni se borra sin destruirse (D10: purgar no destruye claves).
+  await assert.rejects(pool.query('UPDATE catalog_file_keys SET file_id = $2 WHERE key_id = $1', [K1, 'other']), (e) => e.code === 'BGN04');
+  await assert.rejects(pool.query('DELETE FROM catalog_file_keys WHERE key_id = $1', [K1]), (e) => e.code === 'BGC02');
+  // Restaurar en un servidor con otro anillo: la clave existe pero no se puede desenvolver.
+  const elsewhere = testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2));
+  assert.throws(() => elsewhere.unwrapFileKey({ keyId: K1, ownerId: lib.userId, wrappedKey: fileKey.wrappedKey, kekVersion: fileKey.kekVersion }), (e) => e.code === 'FILE_KEY_UNAVAILABLE');
 }));
 
 test('C9: enqueue autónomo persiste el job y rechaza la clave duplicada con 23505', () => withDb(async (pool) => {
@@ -281,7 +356,7 @@ test('REPLACE: versión esperada, STAGED visible como STAGED sin tocar el actual
   assert.notEqual(after.playback.fileId, detail.playback.fileId);
   // tombstone → PURGE_PENDING; PURGING → PURGE_PENDING
   await pool.query("UPDATE catalog_beats SET state = 'PURGING' WHERE user_id = $1 AND beat_id = $2", [lib.userId, beatId]);
-  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId, expectedVersion: '4', parts: [master(10)] } }), (e) => e.code === 'PURGE_PENDING');
+  await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId, expectedVersion: '4', parts: [master(100)] } }), (e) => e.code === 'PURGE_PENDING');
 }));
 
 test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; cancel limpio retira STAGED; callbacks de un lease viejo quedan fenced; commit de otra generación/época → stale', () => withDb(async (pool) => {
@@ -298,7 +373,7 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   ]);
   // la reconciliación (T11) adopta el recibo y verifica → READY → commit
   await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 42, size: 1000 } });
-  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 } });
+  await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' } });
   assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
   // jobs: claim con lease, renew, callback viejo fenced, complete, fail con backoff y BLOCKED al octavo transitorio
   const j1 = await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'm0' } });
@@ -315,7 +390,7 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   assert.deepEqual([c.length, c[0].jobId, c[0].lease.generation], [1, a[0].jobId, '2']);
   await assert.rejects(ops.completeJob({ jobId: a[0].jobId, lease: a[0].lease }), (e) => e.code === 'LEASE_FENCED');
   await assert.rejects(ops.renewJobLease({ jobId: a[0].jobId, lease: a[0].lease }), (e) => e.code === 'LEASE_FENCED');
-  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000 }, lease: { jobId: a[0].jobId, owner: 'worker-a', generation: '1' } }), (e) => e.code === 'LEASE_FENCED', 'resultado de worker antiguo no confirma nada');
+  await assert.rejects(ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' }, lease: { jobId: a[0].jobId, owner: 'worker-a', generation: '1' } }), (e) => e.code === 'LEASE_FENCED', 'resultado de worker antiguo no confirma nada');
   assert.deepEqual(await ops.completeJob({ jobId: a[0].jobId, lease: c[0].lease }), { jobId: a[0].jobId, state: 'DONE' });
   let f = await ops.failJob({ jobId: b[0].jobId, lease: b[0].lease, error: 'FLOOD_WAIT', transient: true, retryAfterMs: 30_000 });
   assert.deepEqual([f.state, f.delayMs >= 30_000], ['QUEUED', true]);

@@ -18,6 +18,7 @@ const VARIANTS = { A: mp3, B: mp3.subarray(0, 420000), C: mp3.subarray(0, 262144
 await browser.scriptAddPreloadScript({ functionDeclaration: `() => {
   try { localStorage.setItem('bg:diag', '1'); } catch (e) {}
   window.__fx = []; const of = window.fetch.bind(window); window.fetch = async (...a) => { const u = String((a[0] && a[0].url) || a[0]); if (!u.includes('catalog/v1/')) return of(...a); const e = { u: u.split('catalog/v1/')[1].split('?')[0].replace(/[A-Za-z0-9_-]{16,}/g, '#').slice(0, 48), m: (a[1] && a[1].method) || 'GET', range: (a[1] && a[1].headers && (a[1].headers.Range || a[1].headers.range)) || null, t: Math.round(performance.now()) }; window.__fx.push(e); try { const r = await of(...a); e.status = r.status; e.ttfbMs = Math.round(performance.now()) - e.t; e.len = Number(r.headers.get('content-length') || 0); return r; } catch (err) { e.err = String(err && err.name); throw err; } };
+  window.__cons = []; for (const lv of ['warn', 'error']) { const o = console[lv].bind(console); console[lv] = (...a) => { try { window.__cons.push({ lv, t: Math.round(performance.now()), m: a.map((x) => (x && x.message) || (typeof x === 'string' ? x : JSON.stringify(x))).join(' ').slice(0, 300) }); } catch (e) {} return o(...a); }; }
   window.__pt = []; const ci = console.info.bind(console); console.info = (...a) => { try { const m = typeof a[0] === 'string' && a[0].startsWith('[play-trace] ') ? JSON.parse(a[0].slice(13)) : null; if (m) window.__pt.push({ stage: m.stage, t: m.t_ms, elapsed: m.elapsed_ms, total: m.total_ms }); } catch (e) {} return ci(...a); };
   const W = window.Worker; window.__wk = { out: [], inn: [] };
   const sz = (v, d = 0) => { if (!v || d > 4) return 0; if (v instanceof ArrayBuffer) return v.byteLength; if (ArrayBuffer.isView(v)) return v.byteLength; if (typeof v === 'object') { let n = 0; for (const k of Object.keys(v)) n += sz(v[k], d + 1); return n; } return 0; };
@@ -55,7 +56,7 @@ async function importBeat(name, buf) {
   await waitFor(async () => (await ex(() => /Review beat 1 of 1/.test(document.body.innerText))) || null, { timeout: 30000, msg: 'review' }); await sleep(500);
   await setName(name); await sleep(300);
   const tSave = Date.now(); await saveReview();
-  const ok = await waitFor(async () => new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*importado\\.').test(await notice()) ? await notice() : null, { timeout: 120000, msg: 'import ' + name }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
+  const ok = await waitFor(async () => new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*(?:importado|imported)\\.').test(await notice()) ? await notice() : null, { timeout: 120000, msg: 'import ' + name }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
   const ms = Date.now() - tSave; const m = await since(s0);
   const saved = (await beats()).find((b) => b.name === name);
   return { name, bytes: buf.length, saveToImportedMs: ms, notice: String(ok).slice(0, 80), saved: saved ? { id: saved.id, fileId: saved.playback && saved.playback.fileId } : null, ...m };
@@ -70,7 +71,7 @@ const playMeasured = (beatId, timeout = 20000) => ex(async (id, to) => {
 }, beatId, timeout);
 const idbEntries = () => ex(async () => { if (!(await indexedDB.databases()).some((d) => d.name === 'beatgaler-catalog-prefix')) return 0; /* no crearla antes que la app (quedaría sin almacén) */ return new Promise((res) => { const q = indexedDB.open('beatgaler-catalog-prefix', 1); q.onerror = () => res(-1); q.onsuccess = () => { try { const t = q.result.transaction('prefixes', 'readonly').objectStore('prefixes').count(); t.onsuccess = () => res(t.result); t.onerror = () => res(-2); } catch (e) { res(-3); } }; }); });
 const clearIdb = () => ex(() => new Promise((res) => { const q = indexedDB.open('beatgaler-catalog-prefix', 1); q.onsuccess = () => { const t = q.result.transaction('prefixes', 'readwrite').objectStore('prefixes').clear(); t.onsuccess = () => res(true); t.onerror = () => res(false); }; q.onerror = () => res(false); }));
-const openGallery = async () => { await login(POSTGRES, cfg.account); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: 90000, msg: 'gallery' }); await installAudioCapture(); await sleep(1500); };
+const openGallery = async () => { await login(POSTGRES, cfg.account); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: Number(process.env.LAB_GALLERY_TIMEOUT_MS) || 90000, msg: 'gallery' }); await installAudioCapture(); await sleep(1500); };
 const nameOf = { A: 'E72 Beat A', B: 'E72 Beat B', C: 'E72 Beat C' };
 
 try {
@@ -83,10 +84,15 @@ try {
     const have = await beats(); rec('UPLOAD-LIST', 'INFO', { names: have.map((b) => b.name), idbEntries: await idbEntries() });
   }
 
-  if (phase === 'upload-one') { const N = process.env.UPLOAD_NAME || 'E72 Beat D'; const D = Buffer.concat([mp3.subarray(0, 200000), Buffer.from('E72-' + N)]); const r = await importBeat(N, D); rec('UPLOAD-D', r.saved ? 'PASS' : 'FAIL', r); }
+  if (phase === 'upload-one') { const N = process.env.UPLOAD_NAME || 'E72 Beat D'; const D = process.env.UPLOAD_FULL === '1' ? mp3 : Buffer.concat([mp3.subarray(0, 200000), Buffer.from('E72-' + N)]); const r = await importBeat(N, D); rec('UPLOAD-D', r.saved ? 'PASS' : 'FAIL', { ...r, console: await ex(() => (window.__cons || []).slice(-25)), trace: await ex(() => (window.__pt || []).slice(-30).map((x) => x.stage)) }); }
+  if (phase === 'upload-one' && process.env.WAIT_MAIN === '1') {
+    // M1: la pestaña que sube sigue abierta; tras idleMs reconstruye y publica el MAIN (E75). Se observa el manifiesto en PostgreSQL.
+    const t0 = Date.now(); let m = {}; for (let i = 0; i < 60; i++) { m = (await api('/prefix-packs/manifest')).body || {}; if (m.main && !m.rebuild && !m.building) break; await sleep(3000); }
+    rec('MAIN-PUBLISHED', m.main && !m.rebuild && !m.building ? 'PASS' : 'FAIL', { waitedMs: Date.now() - t0, main: m.main ? { version: m.main.version, plainSize: m.main.plainSize } : null, entries: (m.entries || []).length, pendingCount: m.pendingCount, rebuild: m.rebuild, building: m.building });
+  }
   const find = async (k) => (await beats()).find((b) => b.name === nameOf[k]);
   const argv = (k, d) => { const i = args.rest.indexOf(k); return i >= 0 ? args.rest[i + 1] : d; };
-  const manifestBrief = async () => { const m = (await api('/prefix-packs/manifest')).body || {}; return { main: m.main ? { version: m.main.version, sizeBytes: m.main.sizeBytes } : null, entries: (m.entries || []).length, pendingCount: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current }; };
+  const manifestBrief = async () => { const m = (await api('/prefix-packs/manifest')).body || {}; return { main: m.main ? { version: m.main.version, plainSize: m.main.plainSize } : null, entries: (m.entries || []).length, pendingCount: m.pendingCount, rebuild: m.rebuild, building: m.building, current: m.current }; };
   const traces = (re) => ex((src) => (window.__pt || []).filter((x) => new RegExp(src).test(x.stage)).map((x) => ({ s: x.stage, t: Math.round(x.t) })), re);
   // Espera a la siguiente renovación de clave (latido cada 60 s; la antelación forzada hace que cada latido renueve) y vuelve `leadMs` después:
   // el siguiente latido cae entonces durante lo que se lance a continuación.
@@ -107,29 +113,71 @@ try {
     rec('COVER-UPLOAD-AND-SHOW', done && shown && ((shown.img && shown.img.w > 0) || shown.background) ? 'PASS' : 'FAIL', { hasArtwork: Boolean(done), shown, ...m });
   }
 
+  if (phase === 'cover-check') {
+    // M1: tras recargar, la portada del beat se lee de Telegram (Direct B) y se pinta en su tarjeta.
+    const b = await find(argv('--beat', 'A')); if (!b) throw new Error('beat no existe');
+    const s0 = await snap(); await typeSearch(b.name); await sleep(700);
+    const cardSel = await ex(() => { const c = document.querySelector('[data-card]'); return c ? `[data-card="${c.getAttribute('data-card')}"]` : null; });
+    const probe = (sel) => ex((q) => { const c = document.querySelector(q); if (!c) return null; const img = [...c.querySelectorAll('img')].find((i) => i.naturalWidth > 0); const bg = [...c.querySelectorAll('*')].map((e) => getComputedStyle(e).backgroundImage).find((v) => v && /blob:|data:/.test(v)); return img || bg ? { img: img ? { src: (img.currentSrc || img.src || '').slice(0, 5), w: img.naturalWidth } : null, background: bg ? bg.slice(4, 9) : null } : null; }, sel);
+    const shown = await waitFor(() => probe(cardSel), { timeout: 30000, interval: 300, msg: 'cover shown' }).catch(() => null);
+    rec('COVER-SHOWN-AFTER-RELOAD', b.hasArtwork && shown ? 'PASS' : 'FAIL', { hasArtwork: b.hasArtwork, shown, html: shown ? undefined : await ex((q) => document.querySelector(q)?.outerHTML.slice(0, 600), cardSel), ...(await since(s0)) });
+  }
+  if (phase === 'tabs') {
+    // M1: dos pestañas del mismo navegador (misma cookie) a la vez: cada una con su arriendo (direct_session_leases) y reproduciendo; después
+    // ráfagas de lecturas en frío en las dos (FLOOD: sublecturas en paralelo por lectura). ROUNDS rondas × beats.
+    const { Pool } = (await import('node:module')).createRequire(import.meta.url)('../../cloud-server/node_modules/pg');
+    const pg = new Pool({ connectionString: cfg.databaseUrl, max: 1 });
+    const leases = async () => (await pg.query("SELECT session_id, bot_id, status AS state FROM direct_session_leases WHERE user_id = $1 AND status IN ('RESERVED', 'ACTIVE') AND expires_at > now() ORDER BY created_at", [cfg.account.userId])).rows;
+    const names = ['E72 Beat A', 'E72 Beat B', 'E72 Beat C', 'E72 Beat E'];
+    const all = await beats(); const ids = names.map((n) => (all.find((b) => b.name === n) || {}).id).filter(Boolean);
+    const tab1 = await browser.getWindowHandle();
+    await browser.newWindow(POSTGRES + '/gallery');
+    const tab2 = await browser.getWindowHandle();
+    await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: 90000, msg: 'gallery tab2' }); await installAudioCapture(); await sleep(1500);
+    const playIn = async (tab, id) => { await browser.switchWindow(tab); return playMeasured(id, 30000); };
+    const p1 = await playIn(tab1, ids[0]); const p2 = await playIn(tab2, ids[1]);
+    await sleep(3000);
+    const l = await leases();
+    const playing = async (tab) => { await browser.switchWindow(tab); return ex(() => { const a = window.__v09Audio; return a ? { paused: a.paused, t: Number(a.currentTime.toFixed(2)) } : null; }); };
+    rec('TABS-TWO-LEASES-BOTH-PLAY', !p1.timeout && !p2.timeout && new Set(l.filter((x) => x.state === 'ACTIVE').map((x) => x.session_id)).size >= 2 ? 'PASS' : 'FAIL', { play1: p1, play2: p2, leases: l.map((x) => ({ s: x.session_id.slice(0, 10), bot: x.bot_id, state: x.state })), tab1: await playing(tab1), tab2: await playing(tab2) });
+    const ROUNDS = Number(argv('--rounds', '6')); const times = []; const errs = []; const s0 = {};
+    for (const tab of [tab1, tab2]) { await browser.switchWindow(tab); s0[tab] = await snap(); }
+    for (let r = 0; r < ROUNDS; r++) {
+      for (const [i, tab] of [tab1, tab2].entries()) {
+        await browser.switchWindow(tab); await clearIdb();
+        const id = ids[(r * 2 + i + 2) % ids.length]; // +2: la ronda 0 no repite el beat que ya suena en esa pestaña (pulsarlo lo pausaría)
+        const p = await playMeasured(id, 30000); times.push(p.ms ?? null); if (p.timeout || p.error) errs.push({ r, tab: i, ...p });
+      }
+    }
+    const per = {}; for (const [i, tab] of [tab1, tab2].entries()) { await browser.switchWindow(tab); per[`tab${i + 1}`] = await since(s0[tab]); }
+    const floods = Object.values(per).flatMap((m) => m.workerErrors).filter((e) => /FLOOD/i.test(e));
+    const sorted = times.filter((x) => x != null).sort((a, b) => a - b);
+    rec('FLOOD-READS-TWO-TABS', floods.length === 0 && errs.length === 0 ? 'PASS' : 'FAIL', { rounds: ROUNDS, plays: times.length, p50: sorted[Math.floor(sorted.length / 2)], p90: sorted[Math.floor(sorted.length * 0.9)], max: sorted.at(-1), floods, errs, tab1: per.tab1, tab2: per.tab2 });
+    await pg.end();
+  }
   if (phase === 'project') {
     // E78: PROJECT grande por Direct B con subida por partes REANUDABLE. La sonda fija en SU perfil una antelación de renovación alta para que la
     // clave temporal se renueve durante la subida (cada latido, ~30 s) y espera al momento justo antes de una renovación para guardar.
     const MB = Number(argv('--mb', '48')); const SIZE = MB * 1024 * 1024; const NAME = argv('--name', 'E78 Proyecto');
     const margin = argv('--renew-margin', '590');
     await ex((v) => { localStorage.setItem('bg:lab:renew-margin-s', v); }, margin);
-    await browser.url(POSTGRES + '/gallery'); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: 90000, msg: 'gallery' }); await sleep(1500);
+    await browser.url(POSTGRES + '/gallery'); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: Number(process.env.LAB_GALLERY_TIMEOUT_MS) || 90000, msg: 'gallery' }); await sleep(1500);
     await ex((size) => { const chunk = 1 << 20; const parts = []; let x = 123456789; for (let off = 0; off < size; off += chunk) { const n = Math.min(chunk, size - off); const b = new Uint8Array(n); for (let i = 0; i < n; i++) { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; b[i] = x & 0xff; } parts.push(b); } window.__zip = new File(parts, 'e78-proyecto.zip', { type: 'application/zip' });
       if (!window.__pp) { window.__pp = true; const orig = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function () { if (this.type !== 'file' || !window.__pick) return orig.call(this); const f = window.__pick; window.__pick = null; const dt = new DataTransfer(); dt.items.add(f); this.files = dt.files; setTimeout(() => this.dispatchEvent(new Event('change', { bubbles: true })), 0); }; } }, SIZE);
     await dropFile(NAME + '.mp3', VARIANTS.C);
     await waitFor(async () => (await ex(() => /Review beat 1 of 1/.test(document.body.innerText))) || null, { timeout: 30000, msg: 'review' }); await sleep(600);
     await setName(NAME); await sleep(300);
-    await ex(() => { window.__pick = window.__zip; const rows = [...document.querySelectorAll('span')].filter((sp) => sp.textContent.trim() === 'PROJECT'); const btn = rows[0] && rows[0].parentElement && rows[0].parentElement.querySelector('button'); if (btn) btn.click(); });
+    await ex(() => { window.__pick = window.__zip; const row = [...document.querySelectorAll('.bg-row')].find((r) => /^project$/i.test((r.querySelector('.bg-row-text b')?.textContent || '').trim())); const btn = row && row.querySelector('button'); if (btn) btn.click(); });
     await sleep(1200); await ex(() => { const x = document.querySelector('.bg-catalog-notice button'); if (x) x.click(); });
     // esperar a ~6 s antes de la siguiente renovación (la sesión ya está abierta por la preconexión; los latidos son cada ~30 s)
     await waitFor(async () => (await traces('CONTROLLER_SESSION_DATA_PLANE_READY|CONTROLLER_CREDENTIAL_REFRESH_READY')).length > 0, { timeout: 60000, msg: 'direct session' });
     const tick = await armRenewal(Number(argv('--lead-ms', '53000')));
     const refreshBefore = (await traces('CONTROLLER_CREDENTIAL_REFRESH_BEGIN')).length; const s0 = await snap(); const tSave = Date.now(); const pSave = await ex(() => performance.now());
     await saveReview();
-    const ok = await waitFor(async () => new RegExp(NAME + '.*importado\\.').test(await notice()) ? await notice() : null, { timeout: 600000, interval: 500, msg: 'import project' }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
+    const ok = await waitFor(async () => new RegExp(NAME + '.*(?:importado|imported)\\.').test(await notice()) ? await notice() : null, { timeout: 600000, interval: 500, msg: 'import project' }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
     const ms = Date.now() - tSave; const m = await since(s0); const refreshDuring = (await traces('CONTROLLER_CREDENTIAL_REFRESH_BEGIN')).length - refreshBefore;
     const saved = (await beats()).find((x) => x.name === NAME);
-    rec('PROJECT-RESUMABLE-UPLOAD', saved && saved.hasProject && /importado/.test(String(ok)) ? (refreshDuring > 0 ? 'PASS' : 'PASS-SIN-RENOVACION') : 'FAIL', { name: NAME, projectBytes: SIZE, saveToImportedMs: ms, renewalsDuringUpload: refreshDuring, tick, renewalTrace: await refreshTrace(pSave), notice: String(ok).slice(0, 90), saved: saved ? { id: saved.id, hasProject: saved.hasProject } : null, manifest: await manifestBrief(), ...m });
+    rec('PROJECT-RESUMABLE-UPLOAD', saved && saved.hasProject && /importado|imported/.test(String(ok)) ? (refreshDuring > 0 ? 'PASS' : 'PASS-SIN-RENOVACION') : 'FAIL', { name: NAME, projectBytes: SIZE, saveToImportedMs: ms, renewalsDuringUpload: refreshDuring, tick, renewalTrace: await refreshTrace(pSave), notice: String(ok).slice(0, 90), saved: saved ? { id: saved.id, hasProject: saved.hasProject } : null, manifest: await manifestBrief(), ...m });
     await ex(() => { localStorage.removeItem('bg:lab:renew-margin-s'); });
   }
 
@@ -137,7 +185,7 @@ try {
     // E78: descarga del PROJECT desde la UI (Download → Full Project) por Direct B, con renovación de clave durante la lectura; SHA-256 contra el original.
     const MB = Number(argv('--mb', '48')); const SIZE = MB * 1024 * 1024; const NAME = argv('--name', 'E78 Proyecto');
     await ex((v) => { localStorage.setItem('bg:lab:renew-margin-s', v); }, argv('--renew-margin', '590'));
-    await browser.url(POSTGRES + '/gallery'); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: 90000, msg: 'gallery' }); await sleep(1500);
+    await browser.url(POSTGRES + '/gallery'); await waitFor(async () => { const g = await galleryState(); return g.mode === 'postgres' && g.storeStatus !== 'loading' ? g : null; }, { timeout: Number(process.env.LAB_GALLERY_TIMEOUT_MS) || 90000, msg: 'gallery' }); await sleep(1500);
     const expected = await ex(async (size) => { const chunk = 1 << 20; const parts = []; let x = 123456789; for (let off = 0; off < size; off += chunk) { const n = Math.min(chunk, size - off); const b = new Uint8Array(n); for (let i = 0; i < n; i++) { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; b[i] = x & 0xff; } parts.push(b); } const h = await crypto.subtle.digest('SHA-256', await new Blob(parts).arrayBuffer()); return [...new Uint8Array(h)].map((v) => v.toString(16).padStart(2, '0')).join(''); }, SIZE);
     await ex(() => { window.__saved = []; const orig = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { const name = this.download; const href = this.href; (async () => { const b = await (await fetch(href)).arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); window.__saved.push({ name, size: b.byteLength, sha: [...new Uint8Array(h)].map((v) => v.toString(16).padStart(2, '0')).join('') }); })(); return; } return orig.call(this); }; });
     await typeSearch(NAME); await sleep(800);
@@ -145,7 +193,7 @@ try {
     await waitFor(async () => (await traces('CONTROLLER_SESSION_DATA_PLANE_READY|CONTROLLER_CREDENTIAL_REFRESH_READY')).length > 0, { timeout: 60000, msg: 'direct session' });
     const tick = await armRenewal(Number(argv('--lead-ms', '56000')));
     const refreshBefore = (await traces('CONTROLLER_CREDENTIAL_REFRESH_BEGIN')).length; const s0 = await snap(); const t0 = Date.now(); const p0 = await ex(() => performance.now());
-    const opened = await ex((sel) => { const c = document.querySelector(sel); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20 })); return new Promise((res) => setTimeout(() => { const m = [...document.querySelectorAll('div')].find((d) => d.children.length === 0 && d.textContent.trim() === 'Download'); if (m) m.click(); res(Boolean(m)); }, 250)); }, cardSel);
+    const opened = await ex((sel) => { const c = document.querySelector(sel); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20 })); return new Promise((res) => setTimeout(() => { const m = [...document.querySelectorAll('[role="menuitem"], div')].find((d) => (d.getAttribute('role') === 'menuitem' || d.children.length === 0) && d.textContent.trim() === 'Download'); if (m) m.click(); res(Boolean(m)); }, 250)); }, cardSel);
     await sleep(900);
     const clicked = await ex(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Full Project') && !x.disabled); if (b) b.click(); return Boolean(b); });
     const saved = await waitFor(async () => { const v = await ex(() => window.__saved); return v && v.length ? v[0] : null; }, { timeout: 300000, interval: 500, msg: 'project saved' }).catch((e) => ({ error: String(e.message) }));
@@ -169,7 +217,7 @@ try {
       await typeSearch(nameOf[k]); await sleep(700);
       const id = await ex(() => document.querySelector('[data-card]')?.getAttribute('data-card'));
       const s1 = await snap(); const p = await playMeasured(id); await sleep(2500); const m = await since(s1);
-      rec(`PLAY-${phase.toUpperCase()}-${k}`, p.timeout || p.error ? 'FAIL' : 'PASS', { measure: p, ...m, audio: await ex(() => { const a = window.__v09Audio; return a ? { t: a.currentTime, d: a.duration, err: a.error && a.error.code } : null; }) });
+      rec(`PLAY-${phase.toUpperCase()}-${k}`, p.timeout || p.error ? 'FAIL' : 'PASS', { measure: p, ...m, pt: await ex(() => (window.__pt || []).slice(-45).map((x) => `${x.stage}@${Math.round(x.t)}`)), console: await ex(() => (window.__cons || []).slice(-10)), audio: await ex(() => { const a = window.__v09Audio; return a ? { t: a.currentTime, d: a.duration, err: a.error && a.error.code } : null; }) });
       await ex(() => { window.__v09Audio && window.__v09Audio.pause(); }); await typeSearch(''); await sleep(400);
     }
   }
@@ -193,9 +241,9 @@ try {
     const cardSel = await ex(() => { const c = document.querySelector('[data-card]'); return c ? `[data-card="${c.getAttribute('data-card')}"]` : null; });
     const newBuf = Buffer.concat([mp3.subarray(0, 300000), Buffer.from('E72-REPLACED')]); // mismo audio recortado + marca → hash nuevo
     const s0 = await snap(); await dropFile('reemplazo-e72.mp3', newBuf, cardSel); await sleep(400); await press('Replace');
-    const ok = await waitFor(async () => /MP3 reemplazado/.test(await notice()) ? await notice() : null, { timeout: 90000, msg: 'replace' }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
+    const ok = await waitFor(async () => /MP3 (?:reemplazado|replaced)/.test(await notice()) ? await notice() : null, { timeout: 90000, msg: 'replace' }).catch(async (e) => `ERR ${e.message} :: ${await notice()}`);
     const m = await since(s0); const a2 = await find('A');
-    rec('REPLACE-MP3', /reemplazado/.test(String(ok)) && a2 && a2.playback.fileId !== fileBefore ? 'PASS' : 'FAIL', { notice: String(ok).slice(0, 60), fileBefore, fileAfter: a2 && a2.playback.fileId, idbBefore: idb0, idbAfter: await idbEntries(), ...m });
+    rec('REPLACE-MP3', /reemplazado|replaced/.test(String(ok)) && a2 && a2.playback.fileId !== fileBefore ? 'PASS' : 'FAIL', { notice: String(ok).slice(0, 60), fileBefore, fileAfter: a2 && a2.playback.fileId, idbBefore: idb0, idbAfter: await idbEntries(), ...m });
     const id = await ex(() => document.querySelector('[data-card]')?.getAttribute('data-card')); const s1 = await snap(); const p = await playMeasured(id);
     rec('REPLACE-PLAY-NEW', p.timeout ? 'FAIL' : 'PASS', { measure: p, ...(await since(s1)) });
   }
@@ -206,7 +254,7 @@ try {
     const e0 = await idbEntries();
     const got = await waitFor(async () => { const n = await idbEntries(); return n > e0 ? n : null; }, { timeout: 90000, msg: 'prefix restore' }).catch(() => -1);
     await sleep(3000); const m = await since(s0); const man = (await api('/prefix-packs/manifest')).body;
-    rec('PACKS-FRESH-PROFILE', got > 0 ? 'PASS' : 'FAIL', { entriesBefore: e0, entriesAfter: await idbEntries(), msToFirstEntry: Date.now() - t0, manifest: man && { main: man.main && { version: man.main.version, sizeBytes: man.main.sizeBytes }, entries: (man.entries || []).length, pendingCount: man.pendingCount, rebuild: man.rebuild }, ...m });
+    rec('PACKS-FRESH-PROFILE', got > 0 ? 'PASS' : 'FAIL', { entriesBefore: e0, entriesAfter: await idbEntries(), msToFirstEntry: Date.now() - t0, manifest: man && { main: man.main && { version: man.main.version, plainSize: man.main.plainSize }, entries: (man.entries || []).length, pendingCount: man.pendingCount, rebuild: man.rebuild }, ...m });
     const b = (await beats())[0]; if (b) { const s1 = await snap(); const p = await playMeasured(b.id); rec('PACKS-PLAY-RESTORED', p.timeout ? 'FAIL' : 'PASS', { measure: p, ...(await since(s1)) }); }
   }
   if (phase === 'e73') {

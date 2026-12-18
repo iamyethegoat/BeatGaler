@@ -23,7 +23,7 @@ function setup({ derivePassword = async (value, salt) => sha256String(value + sa
   let commands = 0;
   const controls = { now: 1_000, failSession: false, failInsert: false };
   const state = { rows: new Map(), users: new Map(), tombstones: new Set(), vaults: new Map(),
-    attempts: new Map(), ledger: new Map(), installs: new Map(), deliveries: new Map(),
+    ledger: new Map(), installs: new Map(), deliveries: new Map(),
     failures: new Map(), sessions: new Map(), verification: new Map(), stamps: new Set() };
   const events = [];
   const from = tx => tx?.data ?? state;
@@ -94,7 +94,7 @@ function setup({ derivePassword = async (value, salt) => sha256String(value + sa
       events.push('evidence');
       return {
         user: tx.data.users.get(userId), tombstone: tx.data.tombstones.has(userId),
-        vault: tx.data.vaults.get(userId), attempt: tx.data.attempts.get(userId),
+        vault: tx.data.vaults.get(userId),
         installation: tx.data.installs.get(installationId), ledger: tx.data.ledger.get(signupId) ?? [],
         otherEffects: false,
       };
@@ -156,7 +156,7 @@ function setup({ derivePassword = async (value, salt) => sha256String(value + sa
     sessionHash, sessionExpiresAt: controls.now + 100_000 });
   function vault(signup) {
     const userId = stableUserId(signup.signup_id);
-    state.vaults.set(userId, { user_id: userId, telegram_chat_id: '10', exclusive: true, used: false });
+    state.vaults.set(userId, { user_id: userId, telegram_chat_id: '10', used: false });
     return userId;
   }
   async function granted() {

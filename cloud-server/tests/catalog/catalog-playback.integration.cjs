@@ -26,6 +26,8 @@ const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); 
 const pb = require('../../catalog/playback.js');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
+const fileKeysMod = require('../../catalog/file-keys.js');
+const { DRAWER_CHAT, seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
@@ -48,22 +50,23 @@ async function withDb(fn, { max = 10 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
-function modules(pool, { server = createFakeTelegramServer(), rng = crypto.randomBytes, grantTtlMs = 600_000 } = {}) {
+function modules(pool, { server = createFakeTelegramServer(), rng = crypto.randomBytes, grantTtlMs = 600_000, fileKeys = testFileKeys() } = {}) {
   const a = auth(pool);
   const client = server.session({ selfId: '20' });
   const gateway = { ...telegramOp.createOperatorTelegram({ client, sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) }), client };
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = withTestKeys(operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }), drawers: testDrawers(), fileKeys }));
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
   const transport = createDirectSeeder({ pool, authority: a, operations: ops, browser: gateway });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000 } });
   const playback = pb.createCatalogPlayback({ pool, authority: a, randomBytes: rng });
-  const media = mediaMod.createCatalogMedia({ pool, authority: a });
+  const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
   return { a, ops, q, cmd, gateway, transport, worker, playback, media, server };
 }
 async function nativeLibrary(pool) {
@@ -238,19 +241,21 @@ test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del 
   await rejects(playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: 'b0001', direction: 'next', order: 'down' }), 'INPUT_INVALID');
 }));
 
-test('C9: confirmación sin hash declarado conserva la evidencia del proveedor', () => withDb(async (pool) => {
+test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (parte histórica: desde la Ola 2 toda parte nueva declara su hash)', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
   const { ops, media } = modules(pool);
   const hdr = hdrOf(lib);
   const part = { partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 42, filename: 'test.mp3', mime: 'audio/mpeg' };
-  const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part], metadata: { name: 'Sin hash' } } });
+  await rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part], metadata: { name: 'Sin hash' } } }), 'INPUT_INVALID', (e) => e.detail.reason === 'PART_SHA256');
+  const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [{ ...part, sha256: sha('declared') }], metadata: { name: 'Sin hash' } } });
   const req = { ...hdr, operationId: op.operationId, partKey: 'm0' };
   await ops.markDispatched(req);
   await ops.putReceipt({ ...req, receipt: { messageId: 42, size: part.size } });
-  await ops.recordVerification({ ...req, evidence: { size: part.size } });
+  await ops.recordVerification({ ...req, evidence: { size: part.size, documentId: '4242' } });
   assert.equal((await ops.commitOperation(req)).status, 200);
   const { file_id: fileId } = (await pool.query('SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2', [lib.userId, op.beatId])).rows[0];
+  await pool.query('UPDATE catalog_file_parts SET declared_sha256 = NULL, verified_sha256 = NULL WHERE user_id = $1 AND file_id = $2', [lib.userId, fileId]);
   const confirm = { userId: lib.userId, fileId, partIndex: 0, sha256: sha('bytes'), size: part.size };
   assert.deepEqual(await media.confirmBytes(confirm), { partIndex: 0, level: 'PROVIDER', bytesVerified: false, reason: 'NO_DECLARED_HASH' });
   assert.deepEqual((await pool.query('SELECT verification_level FROM catalog_part_locations WHERE user_id = $1 AND file_id = $2', [lib.userId, fileId])).rows,
@@ -264,22 +269,31 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   const hdr = hdrOf(lib);
   const b0 = crypto.randomBytes(300_000); const b1 = crypto.randomBytes(120_000);
   const part = (k, bytes, idx) => ({ partKey: k, slotKey: 'MASTER', role: 'MASTER', partIndex: idx, size: bytes.length, sha256: sha(bytes), filename: 'beat.mp3', mime: 'audio/mpeg' });
-  const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', b0, 0), part('m1', b1, 1)], metadata: { name: 'Media' } } });
+  const idem = key();
+  const op = await ops.createOperation({ ...hdr, idempotencyKey: idem, intent: { kind: 'IMPORT', parts: [part('m0', b0, 0), part('m1', b1, 1)], metadata: { name: 'Media' } } });
+  const staged = (await pool.query("SELECT key_id::text AS key_id FROM catalog_operation_keys WHERE operation_id = $1 AND slot_key = 'MASTER'", [op.operationId])).rows[0];
+  const rawKey = crypto.createHash('sha256').update(`key|${lib.userId}|${idem}|MASTER`).digest().toString('base64url'); // la que mandó el doble (withTestKeys)
   for (const [k, bytes] of [['m0', b0], ['m1', b1]]) { const cap = await transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: k }); assert.equal((await transport.uploadPart({ ...hdr, token: cap.token, stream: Readable.from([bytes]), contentLength: bytes.length })).status, 200); }
   for (let i = 0; i < 6; i++) { await pool.query("UPDATE catalog_jobs SET next_attempt_at = now() WHERE user_id = $1 AND state = 'QUEUED'", [lib.userId]); await worker.runOnce({ kinds: ['TRANSFER_VERIFY'] }); }
   assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
   const fileId = (await pool.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [lib.userId, op.beatId])).rows[0].file_id;
   const access = await media.issueAccess({ userId: lib.userId, fileId, epoch: lib.epoch });
-  assert.deepEqual([access.beatId, access.role, access.parts.length, access.partsTotalBytes, access.parts.map((p) => p.size), access.parts.map((p) => p.hashVerified)], [op.beatId, 'MASTER', 2, 420_000, [300_000, 120_000], [false, false]]);
+  const enc = access.encryption;
+  // §2.4: tamaños en claro y cifrados por parte, la clave BGE1 del archivo; sin sizeBytes/partsTotalBytes/sha256/parts de primer nivel.
+  assert.deepEqual([access.beatId, access.role, access.slotKey, enc.parts.length, access.plainSize, enc.parts.map((p) => [p.partIndex, p.plainSize, p.cipherSize]), enc.parts.map((p) => p.bytesVerified)],
+    [op.beatId, 'MASTER', 'MASTER', 2, 299_920 + 119_968, [[0, 299_920, 300_000], [1, 119_968, 120_000]], [false, false]]);
+  assert.deepEqual([enc.scheme, enc.keyId, enc.key], ['BGE1', staged.key_id, rawKey], 'la clave preparada con la operación, desenvuelta solo para el dueño');
+  assert.deepEqual(enc.parts.map((p) => p.cipherSha256), [sha(b0), sha(b1)]);
+  for (const gone of ['parts', 'sizeBytes', 'partsTotalBytes', 'sha256', 'declaredSha256', 'direct']) assert.equal(access[gone], undefined, gone);
   assert.match(access.cacheKey, new RegExp(`^${lib.userId}:${lib.epoch}:${op.beatId}:${fileId}:1$`));
-  assert.ok(access.parts.every((p) => p.token === undefined && p.url === undefined && p.direct && p.direct.chatId === lib.chatId && Number.isSafeInteger(p.direct.messageId)), 'solo referencias directas; sin token ni URL de bytes');
+  assert.ok(enc.parts.every((p) => p.token === undefined && p.url === undefined && p.chatId === DRAWER_CHAT && Number.isSafeInteger(p.messageId)), 'solo referencias directas al cajón; sin token ni URL de bytes');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_media_grants')).rows[0].n, 0, 'no se emiten concesiones de bytes');
   // el NAVEGADOR lee de Telegram con la referencia (aquí, el cliente de operador sobre el fake): completo, por rangos y multipart en orden
-  const read = async (p, offset = 0, limit = null) => { const out = []; for await (const c of await gateway.downloadPart({ chatId: p.direct.chatId, messageId: p.direct.messageId, offset, limit })) out.push(Buffer.from(c)); return Buffer.concat(out); };
-  const full0 = await read(access.parts[0]); assert.ok(full0.equals(b0));
-  assert.ok((await read(access.parts[0], 1000, 1000)).equals(b0.subarray(1000, 2000)));
-  assert.ok((await read(access.parts[1], b1.length - 5, 5)).equals(b1.subarray(b1.length - 5)));
-  assert.equal(sha(Buffer.concat([full0, await read(access.parts[1])])), sha(Buffer.concat([b0, b1])), 'todas las partes en orden: hash del archivo completo');
+  const read = async (p, offset = 0, limit = null) => { const out = []; for await (const c of await gateway.downloadPart({ chatId: p.chatId, messageId: p.messageId, offset, limit })) out.push(Buffer.from(c)); return Buffer.concat(out); };
+  const full0 = await read(enc.parts[0]); assert.ok(full0.equals(b0));
+  assert.ok((await read(enc.parts[0], 1000, 1000)).equals(b0.subarray(1000, 2000)));
+  assert.ok((await read(enc.parts[1], b1.length - 5, 5)).equals(b1.subarray(b1.length - 5)));
+  assert.equal(sha(Buffer.concat([full0, await read(enc.parts[1])])), sha(Buffer.concat([b0, b1])), 'todas las partes en orden: hash del archivo completo');
   assert.equal(media.stream, undefined, 'el Cloud no transmite bytes');
   // otra cuenta: sin acceso
   await rejects(media.issueAccess({ userId: other.userId, fileId }), 'NOT_FOUND');
@@ -291,7 +305,7 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   const v2 = (await pool.query('SELECT version::text AS version FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, op.beatId])).rows[0].version;
   await cmd.restoreBeats({ ...hdr, idempotencyKey: key(), items: [{ beatId: op.beatId, expectedVersion: v2 }] });
   const access2 = await media.issueAccess({ userId: lib.userId, fileId });
-  assert.equal(access2.revision, access.revision); assert.deepEqual(access2.parts.map((p) => p.direct), access.parts.map((p) => p.direct));
+  assert.equal(access2.revision, access.revision); assert.deepEqual(access2.encryption, access.encryption);
   // Next de la Playbar: sorteo y vecino traen el MASTER vigente (sin pedir el detalle del beat); otra cuenta no ve el conjunto
   const set = await readySet(q, lib);
   const near = await playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: null, direction: 'next' });
@@ -302,6 +316,21 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   assert.deepEqual([drawn.beatId, drawn.fileId], [op.beatId, fileId]);
   await rejects(playback.neighbor({ userId: other.userId, setId: set.setId, beatId: null, direction: 'next' }), 'NOT_FOUND');
   void server;
+  // Sin clave utilizable no hay acceso, nunca una lectura en claro; la clave no aparece en errores ni en logs.
+  const logged = []; const savedError = console.error; console.error = (...a) => logged.push(JSON.stringify(a));
+  try {
+    await pool.query('UPDATE catalog_file_parts SET plain_size = NULL WHERE user_id = $1 AND file_id = $2 AND part_index = 1', [lib.userId, fileId]);
+    await rejects(media.issueAccess({ userId: lib.userId, fileId }), 'FILE_KEY_MISSING', (e) => e.detail.reason === 'NO_PLAIN_SIZE');
+    await pool.query('UPDATE catalog_file_parts SET plain_size = 119968 WHERE user_id = $1 AND file_id = $2 AND part_index = 1', [lib.userId, fileId]);
+    // Restaurado en un servidor con otro anillo de claves: la clave existe pero no se puede desenvolver.
+    const elsewhere = mediaMod.createCatalogMedia({ pool, authority: auth(pool), fileKeys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
+    await rejects(elsewhere.issueAccess({ userId: lib.userId, fileId }), 'FILE_KEY_UNAVAILABLE', (e) => !JSON.stringify({ ...e, message: e.message }).includes(rawKey));
+    await rejects(mediaMod.createCatalogMedia({ pool, authority: auth(pool) }).issueAccess({ userId: lib.userId, fileId }), 'FILE_KEY_UNAVAILABLE', (e) => e.status === 503);
+    const stored = await fileKeysMod.loadFileKey(pool, { userId: lib.userId, generationId: lib.generationId, fileId });
+    await pool.query("UPDATE catalog_file_keys SET state = 'DESTROYED', wrapped_key = NULL, kek_version = NULL, destroyed_at = now(), destroy_reason = 'test' WHERE key_id = $1", [stored.keyId]);
+    await rejects(media.issueAccess({ userId: lib.userId, fileId }), 'FILE_KEY_MISSING', (e) => e.detail.reason === 'KEY_DESTROYED');
+  } finally { console.error = savedError; }
+  assert.equal(logged.some((l) => l.includes(rawKey)), false, 'la clave no aparece en los logs');
   // objeto no PRESENT → denegado
   await pool.query("UPDATE catalog_media_objects SET status = 'DELETING' WHERE user_id = $1", [lib.userId]);
   await rejects(media.issueAccess({ userId: lib.userId, fileId }), 'ACCESS_DENIED', (e) => e.detail.reason === 'OBJECT_NOT_PRESENT');

@@ -3,7 +3,7 @@ import type { WebTransportRuntime } from "./webTransportController";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "./webTransportEvents";
 import type { WebTransportSession } from "./webTransportSession";
 import type { PreparedWebTempAuth, TempAuthBinding } from "./webTempAuth";
-import { clearWebVaultPeer, readWebVaultPeer, writeWebVaultPeer, type WebVaultPeerRef } from "./webVaultPeerCache";
+import { clearWebVaultPeer, readWebVaultPeer, writeWebVaultPeer } from "./webVaultPeerCache";
 import type {
   WebTransportTempAuthBound,
   WebTransportTempAuthPrepared,
@@ -14,6 +14,7 @@ import type {
   WebTransportCatalogSendResult,
   WebTransportDirectFailure,
   WebTransportProgress,
+  WebTransportVerifiedPeers,
   WebTransportWorkerCommand,
   WebTransportWorkerRequest,
   WebTransportWorkerResponse,
@@ -57,7 +58,8 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   private worker: Worker | null = null;
   private pending = new Map<string, PendingRequest>();
   private dataPlaneInitialized = false;
-  private peerCacheScope: { botId: string; chatId: string } | null = null;
+  /** Bot y cajones escribibles de la última apertura: los peers que `verify` resuelve se recuerdan por (bot, chat). */
+  private peerCacheScope: { botId: string; chatIds: string[] } | null = null;
 
   constructor(
     private readonly bootstrapRequestTimeoutMs = WEB_TRANSPORT_BOOTSTRAP_REQUEST_TIMEOUT_MS,
@@ -115,6 +117,11 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   private onMessage(message: WebTransportWorkerResponse): void {
+    if (!("requestId" in message)) {
+      // Peers de cajones de solo lectura resueltos tras `verify`: se recuerdan por bot, como los escribibles.
+      for (const { chatId, peer } of message.peers) writeWebVaultPeer(message.botId, chatId, peer);
+      return;
+    }
     const pending = this.pending.get(message.requestId);
     if (!pending) return;
     if ("event" in message) {
@@ -206,29 +213,31 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     return this.open(session, false);
   }
 
-  /** Renovación de la clave de la sesión vigente: el Worker puede relevar el cliente sin cortes. */
+  /** Renovación de la clave de la sesión vigente (o relevo a otro bot con `handover`): el Worker releva el cliente sin cortes. */
   replaceCredentials(session: WebTransportSession): Promise<void> {
     return this.open(session, true);
   }
 
   private async open(session: WebTransportSession, renewal: boolean): Promise<void> {
-    this.peerCacheScope = { botId: session.temp_auth.expected_bot_id, chatId: session.chat_id };
+    const botId = session.temp_auth.expected_bot_id;
+    this.peerCacheScope = { botId, chatIds: session.drawers.filter(d => d.writable).map(d => d.chatId) };
     await this.request({
       op: "initialize",
       ...(renewal ? { renewal: true } : {}),
+      ...(renewal && session.handover ? { handover: true } : {}),
       session: {
-        chat_id: session.chat_id,
+        session_id: session.session_id,
         user_id: session.user_id,
         transport_id: session.transport_id,
         transport_user_id: session.transport_user_id,
         lease_state: session.lease_state,
-        expected_bot_id: session.temp_auth.expected_bot_id,
+        drawers: session.drawers.map(d => ({ chatId: d.chatId, writable: d.writable, peer: readWebVaultPeer(botId, d.chatId) })),
+        expected_bot_id: botId,
         temp_api_id: session.temp_auth.api_id,
         temp_auth_key: session.temp_auth_key,
         temp_session_id: session.temp_session_id,
         temp_session_state: session.temp_session_state,
         temp_primary_dcs: session.temp_primary_dcs,
-        vault_peer: readWebVaultPeer(session.temp_auth.expected_bot_id, session.chat_id),
       },
     }, { timeoutMs: this.bootstrapRequestTimeoutMs });
     this.dataPlaneInitialized = true;
@@ -241,11 +250,11 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   async verifyReady(): Promise<void> {
     const scope = this.peerCacheScope;
     try {
-      const peer = await this.request<WebVaultPeerRef>({ op: "verify" }, { timeoutMs: this.bootstrapRequestTimeoutMs });
-      if (scope && peer) writeWebVaultPeer(scope.botId, scope.chatId, peer);
+      const peers = await this.request<WebTransportVerifiedPeers>({ op: "verify" }, { timeoutMs: this.bootstrapRequestTimeoutMs });
+      if (scope && Array.isArray(peers)) for (const { chatId, peer } of peers) writeWebVaultPeer(scope.botId, chatId, peer);
     } catch (error) {
       if (error instanceof WebTransportWorkerError && error.code === "PEER_NOT_RESOLVED" && scope) {
-        clearWebVaultPeer(scope.botId, scope.chatId);
+        for (const chatId of scope.chatIds) clearWebVaultPeer(scope.botId, chatId);
       }
       throw error;
     }
@@ -256,7 +265,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   /**
-   * E70: lectura de un rango del vault. Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
+   * E70: lectura de un rango de un cajón (datos en claro; el Worker descifra). Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
    * WEB_CATALOG_READ_IDLE_TIMEOUT_MS se cancela y falla sin tocar el Worker (el resto de lecturas y la sesión siguen).
    * `onProgress`: bytes de este rango ya recibidos en el Worker. Con `input.hash`, el Worker devuelve el SHA-256 (fuera del hilo de la página).
    */

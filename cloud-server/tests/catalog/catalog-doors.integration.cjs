@@ -1,0 +1,295 @@
+'use strict';
+// Ola 2 · S6b — puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, visitante V y otro dueño B, archivos
+// sembrados como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store (hechos y órdenes) y shared-media (acceso).
+// Cubre: beat PRIVATE sin puerta, LINK con token bueno y malo, PACK, PROFILE con beat público y privado, descarga solo si la permite el beat
+// o la puerta (COWORK), puerta revocada, caducada y aún no abierta, miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del
+// dueño (404 al visitante, 409 al dueño), idempotencia, versión, guardia BGN04 y la clave ausente de errores y logs. Etiqueta FAKE: sin
+// proveedor real.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const path = require('path');
+const { Readable } = require('stream');
+const db = require('../helpers/catalog-test-db.cjs');
+const mig = require('../../postgres-migrations.js');
+const authority = require('../../catalog/authority.js');
+const operations = require('../../catalog/operations.js');
+const queries = require('../../catalog/queries.js');
+const commands = require('../../catalog/commands.js');
+const { createCatalogWorker } = require('../../catalog/worker.js');
+const telegramOp = require('../../operator/telegram-file-io.js');
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs');
+const mediaMod = require('../../catalog/media.js');
+const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
+const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
+const { buildDoors } = require('../../catalog/shared-media.js');
+const { loadDoorKinds } = require('../../catalog/door-store.js');
+const { DOOR_KINDS } = require('../../catalog/doors.js');
+
+const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
+const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
+const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
+db.validateAdminTarget();
+const sdk = { Api, bigInt };
+const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const H = sha('x');
+let seq = 0; let keyN = 0;
+const key = () => `k-${++keyN}`;
+const newToken = () => crypto.randomBytes(32).toString('base64url');
+
+async function withDb(fn) {
+  const h = await db.createCatalogTestDb();
+  const pool = new Pool({ ...h.config, max: 10 });
+  try {
+    await mig.applyMigrations(pool);
+    await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
+    await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
+    return await fn(pool, h);
+  } finally { await pool.end(); await h.cleanup(); }
+}
+const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
+function modules(pool) {
+  const a = auth(pool);
+  const fileKeys = testFileKeys();
+  const client = createFakeTelegramServer().session({ selfId: '20' });
+  const gateway = { ...telegramOp.createOperatorTelegram({ client, sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) }), client };
+  const ops = withTestKeys(operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }), drawers: testDrawers(), fileKeys }));
+  const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
+  const cmd = commands.createCatalogCommands({ pool, authority: a });
+  const transport = createDirectSeeder({ pool, authority: a, operations: ops, browser: gateway });
+  const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: gateway, owner: 'w', options: { globalConcurrency: 2, renewEveryMs: 100_000 } });
+  const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys });
+  return { a, fileKeys, ops, cmd, transport, worker, media };
+}
+async function nativeLibrary(pool) {
+  const id = `u${++seq}`;
+  await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
+  await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
+  await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
+  const ctx = (await auth(pool).provisionLibrary({ userId: id })).context;
+  return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id };
+}
+const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
+// Un beat con MASTER (escuchar) y FILES:0 (descargar), subido como el navegador y confirmado.
+async function seedBeat(pool, m, lib, name) {
+  const hdr = hdrOf(lib);
+  const master = crypto.randomBytes(5000); const wav = crypto.randomBytes(7000);
+  const part = (partKey, slotKey, role, bytes, filename, mime) => ({ partKey, slotKey, role, partIndex: 0, size: bytes.length, sha256: sha(bytes), filename, mime });
+  const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT',
+    parts: [part('m0', 'MASTER', 'MASTER', master, 'beat.mp3', 'audio/mpeg'), part('w0', 'FILES:0', 'WAV', wav, 'beat.wav', 'audio/wav')], metadata: { name } } });
+  for (const [k, bytes] of [['m0', master], ['w0', wav]]) {
+    const cap = await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: k });
+    assert.equal((await m.transport.uploadPart({ ...hdr, token: cap.token, stream: Readable.from([bytes]) })).status, 200);
+  }
+  for (let i = 0; i < 6; i++) { await pool.query("UPDATE catalog_jobs SET next_attempt_at = now() WHERE user_id = $1 AND state = 'QUEUED'", [lib.userId]); await m.worker.runOnce({ kinds: ['TRANSFER_VERIFY'] }); }
+  assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+  return op.beatId;
+}
+const beatVersion = async (pool, lib, beatId) => (await pool.query('SELECT version::text AS version FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, beatId])).rows[0].version;
+const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
+function spyConsole() {
+  const lines = []; const saved = { error: console.error, warn: console.warn, log: console.log, info: console.info };
+  const text = (x) => { if (x instanceof Error) return `${x.message} ${x.stack}`; try { return JSON.stringify(x); } catch { return String(x); } };
+  for (const k of Object.keys(saved)) console[k] = (...a) => lines.push(a.map(text).join(' '));
+  return { lines, restore: () => Object.assign(console, saved) };
+}
+
+test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, otro dueño, papelera, cuarentena; la clave fuera de logs', () => withDb(async (pool) => {
+  const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const B = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beatA = await seedBeat(pool, m, A, 'Shared');
+  const beatB = await seedBeat(pool, m, B, 'Other');
+  const { doorStore: ds, sharedMedia: sm } = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys });
+  assert.deepEqual(Object.fromEntries(await loadDoorKinds(pool)), DOOR_KINDS, 'the store reads the kinds of DOOR_KINDS from SQL');
+
+  const ask = (over = {}) => sm.issueSharedAccess({ viewerId: V.userId, ownerId: A.userId, beatId: beatA, slotKey: 'MASTER', ...over });
+  let denyMessage = null;
+  const hidden = (over, label) => rejects(ask(over), 'NOT_FOUND', (e) => {
+    denyMessage ??= e.message;
+    assert.deepEqual([e.status, e.detail, e.message], [404, {}, denyMessage], label);
+    return true;
+  });
+  const create = (lib, over) => ds.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', rights: 'LISTEN', beatIds: [beatA], ...over });
+  const sharing = (privacy, downloadable) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, downloadable = EXCLUDED.downloadable, version = catalog_beat_sharing.version + 1`, [A.userId, beatA, privacy, downloadable]);
+
+  const spy = spyConsole();
+  let grantedKey; let tLink; let tPack; let tDownload;
+  try {
+    // 1) PRIVATE (sin fila de compartir) y sin puertas: nadie, con o sin sesión; el dueño no entra por aquí (D4)
+    await hidden({}, 'private beat, no door');
+    await hidden({ viewerId: null }, 'anonymous, no door');
+    await hidden({ slotKey: 'FILES:0' }, 'download slot, no door');
+    await hidden({ viewerId: A.userId }, 'the owner uses /files/:fileId/access');
+    await hidden({ ownerId: 'u-nobody' }, 'unknown owner');
+    await hidden({ beatId: 'b-missing' }, 'unknown beat');
+
+    // 2) LINK abierto de escucha: con su token sí (con o sin sesión); con otro token o sin token, no; no abre la descarga
+    const link = await create(A, { kind: 'LINK' });
+    tLink = link.doorToken;
+    assert.deepEqual([link.door.kind, link.door.mode, link.door.state, link.door.version, link.beatCount, link.replay], ['LINK', 'OPEN', 'ACTIVE', '1', 1, false]);
+    const got = await ask({ doorToken: tLink });
+    grantedKey = got.encryption.key;
+    const owner = await m.media.issueAccess({ userId: A.userId, fileId: got.fileId });
+    assert.deepEqual(got.encryption, owner.encryption, 'the same key and drawer references the owner gets');
+    assert.deepEqual([got.beatId, got.slotKey, got.role, got.plainSize, got.plainSha256], [beatA, 'MASTER', 'MASTER', owner.plainSize, owner.plainSha256]);
+    assert.equal(got.cacheKey, `${A.userId}:${owner.encryption.keyId}:${owner.revision}`);
+    assert.ok(!('epoch' in got) && !('revisionLibrary' in got));
+    assert.equal((await ask({ viewerId: null, doorToken: tLink })).fileId, got.fileId, 'an OPEN link opens to an anonymous visitor too');
+    await hidden({ doorToken: newToken() }, 'wrong token');
+    await hidden({}, 'link without its token');
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'a LISTEN link does not download');
+
+    // 3) Otro dueño: su token no abre los beats de A; no ve ni toca las puertas de A; su PROFILE no abre los beats públicos de A
+    const tB = (await create(B, { kind: 'LINK', beatIds: [beatB] })).doorToken;
+    assert.equal((await sm.issueSharedAccess({ viewerId: V.userId, ownerId: B.userId, beatId: beatB, slotKey: 'MASTER', doorToken: tB })).beatId, beatB, 'control: B opens B');
+    await hidden({ doorToken: tB }, "B's token on A's beat");
+    const facts = await ds.loadFacts(pool, { ownerId: A.userId, beatId: beatA, viewerId: V.userId, doorTokenHash: sha(tB) });
+    assert.deepEqual(facts.doors.map((d) => [d.doorId, d.ownerId, d.tokenMatch]), [[link.door.doorId, A.userId, false]], 'only doors of the beat owner are facts');
+    await rejects(ds.revokeDoor({ ...hdrOf(B), idempotencyKey: key(), doorId: link.door.doorId, expectedVersion: '1' }), 'NOT_FOUND');
+    await rejects(ds.addMember({ ...hdrOf(B), idempotencyKey: key(), doorId: link.door.doorId, memberUserId: V.userId, expectedVersion: '1' }), 'NOT_FOUND');
+    await rejects(create(B, { kind: 'LINK' }), 'NOT_FOUND', () => true); // beatA is not B's
+    await create(B, { kind: 'PROFILE', beatIds: [] });
+
+    // 4) PROFILE: beat público sí; privado no; revocada no
+    await sharing('PUBLIC', false);
+    await hidden({ viewerId: null }, "public beat, only B's PROFILE door");
+    const profile = await create(A, { kind: 'PROFILE', beatIds: [] });
+    assert.equal(profile.beatCount, 0);
+    assert.equal((await ask({ viewerId: null })).fileId, got.fileId, 'public beat behind a PROFILE door');
+    assert.equal((await ask()).fileId, got.fileId);
+    await sharing('PRIVATE', false);
+    await hidden({ viewerId: null }, 'private beat behind a PROFILE door');
+    await sharing('PUBLIC', false);
+    const revoked = await ds.revokeDoor({ ...hdrOf(A), idempotencyKey: key(), doorId: profile.door.doorId, expectedVersion: '1' });
+    assert.deepEqual([revoked.door.state, revoked.door.version, revoked.changed, typeof revoked.door.revokedAt], ['REVOKED', '2', true, 'string']);
+    await hidden({ viewerId: null }, 'revoked PROFILE door');
+    await sharing('PRIVATE', false);
+
+    // 5) PACK con su token: un beat PRIVATE dentro de un pack abierto se escucha; sin el token, no
+    tPack = (await create(A, { kind: 'PACK' })).doorToken;
+    assert.equal((await ask({ doorToken: tPack })).beatId, beatA);
+    await hidden({}, 'pack without its token');
+
+    // 6) Ventana: caducada y aún no abierta
+    const expiring = await create(A, { kind: 'LINK', expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    const tExpired = expiring.doorToken;
+    assert.equal((await ask({ doorToken: tExpired })).beatId, beatA);
+    await pool.query("UPDATE access_doors SET expires_at = now() - interval '1 hour' WHERE owner_user_id = $1 AND door_id = $2", [A.userId, expiring.door.doorId]);
+    await hidden({ doorToken: tExpired }, 'expired link');
+    const tLater = (await create(A, { kind: 'LINK', startsAt: new Date(Date.now() + 86_400_000).toISOString() })).doorToken;
+    await hidden({ doorToken: tLater }, 'link not open yet');
+
+    // 7) Descarga: solo si el beat es descargable o la puerta lo salta (COWORK); una puerta de escucha nunca
+    tDownload = (await create(A, { kind: 'LINK', rights: 'LISTEN_DOWNLOAD' })).doorToken;
+    await hidden({ doorToken: tDownload, slotKey: 'FILES:0' }, 'download link, beat not downloadable');
+    await sharing('PRIVATE', true);
+    const wav = await ask({ doorToken: tDownload, slotKey: 'FILES:0' });
+    assert.deepEqual([wav.slotKey, wav.role, wav.encryption.scheme], ['FILES:0', 'WAV', 'BGE1']);
+    assert.notEqual(wav.encryption.keyId, got.encryption.keyId, 'each file has its own key');
+    await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'downloadable beat, LISTEN link');
+    await sharing('PRIVATE', false);
+    const cowork = await create(A, { kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD' });
+    await hidden({ slotKey: 'FILES:0' }, 'cowork before membership');
+    const added = await ds.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '1' });
+    assert.deepEqual([added.door.version, added.changed, added.member], ['2', true, { memberUserId: V.userId, state: 'ACTIVE' }]);
+    assert.equal((await ask({ slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK skips the beat flag');
+    assert.equal((await ask()).slotKey, 'MASTER');
+    await hidden({ viewerId: B.userId, slotKey: 'FILES:0' }, 'cowork, not a member');
+    await hidden({ viewerId: null }, 'cowork, anonymous');
+
+    // 8) Papelera: ninguna puerta abre un beat en la papelera; al restaurarlo vuelve
+    await m.cmd.trashBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: beatA, expectedVersion: await beatVersion(pool, A, beatA) }] });
+    await hidden({}, 'trashed beat, member');
+    await hidden({ doorToken: tLink }, 'trashed beat, link');
+    await m.cmd.restoreBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: beatA, expectedVersion: await beatVersion(pool, A, beatA) }] });
+    assert.equal((await ask()).beatId, beatA);
+
+    // 9) Quitar al miembro cierra la puerta para él
+    const removed = await ds.revokeMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '2' });
+    assert.deepEqual([removed.door.version, removed.changed, removed.member.state], ['3', true, 'REVOKED']);
+    await hidden({ slotKey: 'FILES:0' }, 'member removed, download');
+    await hidden({}, 'member removed, listen');
+
+    // 10) Cuarentena del dueño: el visitante ve el mismo 404; el dueño, 409 en sus órdenes
+    await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [A.userId, H]);
+    await hidden({ doorToken: tLink }, 'owner quarantined');
+    await rejects(create(A, { kind: 'LINK' }), 'VAULT_QUARANTINED', (e) => e.status === 409);
+    await pool.query("UPDATE control_plane_flush_quarantine SET resolved_at = now(), resolution = 'REBIND' WHERE user_id = $1", [A.userId]);
+    assert.equal((await ask({ doorToken: tLink })).beatId, beatA);
+
+    // 11) Otro anillo de claves: la clave existe pero no se desenvuelve; el error no lleva material de la clave
+    const elsewhere = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: testFileKeys(testKeyring({ 2: crypto.randomBytes(32) }, 2)) });
+    await rejects(elsewhere.sharedMedia.issueSharedAccess({ viewerId: V.userId, ownerId: A.userId, beatId: beatA, slotKey: 'MASTER', doorToken: tLink }), 'FILE_KEY_UNAVAILABLE',
+      (e) => e.status === 500 && !`${e.message} ${JSON.stringify(e)}`.includes(grantedKey));
+    assert.ok(sm.metrics.accesses >= 10 && sm.metrics.denied >= 20);
+  } finally { spy.restore(); }
+  for (const secret of [grantedKey, tLink, tPack, tDownload]) assert.equal(spy.lines.some((l) => l.includes(secret)), false, 'no key and no token in the logs');
+  // Solo se guarda el hash del token; ni el token ni la clave están en ninguna fila de puertas ni de solicitudes
+  const rows = JSON.stringify((await pool.query('SELECT d.*, r.result_json FROM access_doors d LEFT JOIN access_door_requests r ON r.owner_user_id = d.owner_user_id')).rows);
+  for (const secret of [grantedKey, tLink, tPack, tDownload]) assert.equal(rows.includes(secret), false);
+  assert.ok(rows.includes(sha(tLink)));
+}));
+
+test('S6b órdenes del dueño: idempotencia, token del servidor, versión, guardia BGN04 de cada tipo, aislamiento y época', () => withDb(async (pool) => {
+  const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beatA = await seedBeat(pool, m, A, 'Owner');
+  const { doorStore: ds } = buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys });
+  const base = { ...hdrOf(A), mode: 'OPEN', rights: 'LISTEN', beatIds: [beatA] };
+  const doorsOf = async (lib) => (await pool.query('SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1', [lib.userId])).rows[0].n;
+
+  // Idempotencia: misma clave y mismo contenido → el mismo resultado sin otra puerta; otro contenido → 409. El token lo crea el servidor:
+  // se guarda su sha256 y solo viaja en la respuesta que crea la puerta.
+  const k1 = key();
+  const first = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'LINK' });
+  assert.match(first.door.doorId, /^door-[0-9a-f-]{36}$/);
+  assert.deepEqual((await pool.query('SELECT token_hash FROM access_doors WHERE door_id = $1', [first.door.doorId])).rows, [{ token_hash: sha(first.doorToken) }]);
+  const again = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'LINK' });
+  assert.deepEqual([again.replay, again.door, again.beatCount, 'doorToken' in again], [true, first.door, 1, false]);
+  await rejects(ds.createDoor({ ...base, idempotencyKey: k1, kind: 'LINK', rights: 'LISTEN_DOWNLOAD' }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
+  assert.equal(await doorsOf(A), 1);
+  assert.deepEqual((await pool.query('SELECT beat_id, position FROM access_door_beats WHERE door_id = $1', [first.door.doorId])).rows, [{ beat_id: beatA, position: 0 }]);
+
+  // Reglas de cada tipo en la guardia de 0054 (BGN04 → 409) y en la tabla de tipos (400)
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'COWORK' }), 'CATALOG_NATIVE_RULE', (e) => e.status === 409 && e.detail.sqlstate === 'BGN04');
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'VIP' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND');
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PROFILE' }), 'INPUT_INVALID', (e) => e.detail.reason === 'BEAT_IDS');
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PACK', beatIds: [] }), 'INPUT_INVALID', (e) => e.detail.reason === 'BEAT_IDS');
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PACK', beatIds: [beatA, 'b-missing'] }), 'NOT_FOUND');
+  assert.deepEqual([await doorsOf(A), await doorsOf(B)], [1, 0], 'nothing half-written');
+
+  // Miembros y versión de la puerta (If-Match)
+  const cow = await ds.createDoor({ ...base, idempotencyKey: key(), kind: 'COWORK', mode: 'RESTRICTED' });
+  const member = (over) => ({ ...hdrOf(A), idempotencyKey: key(), doorId: cow.door.doorId, memberUserId: B.userId, ...over });
+  await rejects(ds.addMember(member({ expectedVersion: '2' })), 'VERSION_CONFLICT', (e) => e.status === 409 && e.detail.current_version === '1');
+  const km = key();
+  const added = await ds.addMember(member({ idempotencyKey: km, expectedVersion: '1' }));
+  assert.deepEqual([added.door.version, added.changed, added.replay], ['2', true, false]);
+  assert.deepEqual([(await ds.addMember(member({ idempotencyKey: km, expectedVersion: '1' }))).replay], [true], 'replay of the same request');
+  const same = await ds.addMember(member({ expectedVersion: '2' }));
+  assert.deepEqual([same.door.version, same.changed], ['2', false], 'already a member: no change, no new version');
+  const out = await ds.revokeMember(member({ expectedVersion: '2' }));
+  assert.deepEqual([out.door.version, out.changed, out.member.state], ['3', true, 'REVOKED']);
+  assert.deepEqual([(await ds.revokeMember(member({ expectedVersion: '3' }))).changed], [false]);
+  await rejects(ds.revokeMember(member({ memberUserId: 'u-never', expectedVersion: '3' })), 'NOT_FOUND');
+  const back = await ds.addMember(member({ expectedVersion: '3' }));
+  assert.deepEqual([back.door.version, back.changed], ['4', true], 'a revoked member comes back');
+  assert.deepEqual((await pool.query('SELECT state, revoked_at FROM access_door_members WHERE door_id = $1', [cow.door.doorId])).rows, [{ state: 'ACTIVE', revoked_at: null }], 'one row per member');
+
+  // Revocar la puerta es definitivo
+  const closed = await ds.revokeDoor({ ...hdrOf(A), idempotencyKey: key(), doorId: cow.door.doorId, expectedVersion: '4' });
+  assert.deepEqual([closed.door.state, closed.door.version, closed.changed], ['REVOKED', '5', true]);
+  assert.deepEqual([(await ds.revokeDoor({ ...hdrOf(A), idempotencyKey: key(), doorId: cow.door.doorId, expectedVersion: '5' })).changed], [false]);
+  await rejects(ds.addMember(member({ memberUserId: 'u-late', expectedVersion: '5' })), 'NOT_FOUND');
+
+  // Aislamiento y época
+  await rejects(ds.revokeDoor({ ...hdrOf(B), idempotencyKey: key(), doorId: first.door.doorId, expectedVersion: '1' }), 'NOT_FOUND');
+  await rejects(ds.createDoor({ ...base, epoch: '999', idempotencyKey: key(), kind: 'LINK' }), 'CATALOG_EPOCH_STALE');
+  assert.equal((await pool.query("SELECT state FROM access_doors WHERE door_id = $1", [first.door.doorId])).rows[0].state, 'ACTIVE', "B did not touch A's door");
+  const requests = (await pool.query('SELECT owner_user_id, count(*)::int AS n FROM access_door_requests GROUP BY owner_user_id')).rows;
+  assert.deepEqual(requests, [{ owner_user_id: A.userId, n: 9 }], 'one stored result per applied command; none for rejected ones');
+}));

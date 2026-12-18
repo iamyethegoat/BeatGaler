@@ -54,9 +54,9 @@ export class SessionConnection {
 
 export const AUDIO_BYTES = 200_000;
 
-/** Mensajes del vault con un audio cada uno. */
+/** Mensajes de un cajón con un audio cada uno; el documento de Telegram del mensaje N es el N (`raw.id`). */
 export function vaultMessages(ids: number[], fileSize = AUDIO_BYTES): any[] {
-  return ids.map(id => ({ id, text: "", media: { type: "audio", mimeType: "audio/mpeg", fileSize, messageId: id } }));
+  return ids.map(id => ({ id, text: "", media: { type: "audio", mimeType: "audio/mpeg", fileSize, messageId: id, raw: { id } } }));
 }
 
 export class TelegramClient {
@@ -106,10 +106,15 @@ export const mtcuteModule = {
 
 export const long = (low: number, high = 0) => ({ low, high, unsigned: false });
 
-/** Sesión temporal vinculada válida (lo que la página manda en `initialize`). */
+/** Cajón escribible de la sesión de prueba. */
+export const DRAWER_CHAT = "-1001234567890";
+
+/** Sesión temporal vinculada válida (lo que la página manda en `initialize`): un arriendo del bot 4242 con un cajón escribible. */
 export function boundSession(overrides: Record<string, unknown> = {}) {
   return {
-    chat_id: "-1001234567890",
+    session_id: "ds-00000000-0000-4000-8000-000000000001",
+    transport_id: "tb-4242",
+    drawers: [{ chatId: DRAWER_CHAT, writable: true, peer: null }] as Array<{ chatId: string; writable: boolean; peer: unknown }>,
     transport_user_id: "4242",
     expected_bot_id: "4242",
     temp_api_id: 12345,

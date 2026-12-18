@@ -7,7 +7,7 @@
 //                     providers: { [provider]: { id, email, name, username } }, in order
 //   source.plan       plan object, as `resolveUserPlan` returns it (copied)
 //   source.token      session token presented in the response (payload only)
-//   source.vault      { telegram_chat_id, title } or null (payload only)
+//   source.vault      { id, title } or null (payload only)
 //   source.status     { email_verified, email_verified_at, email_delivery_configured, mfa_recovery_remaining,
 //                       retention_policy_configured }; in the payload, only for the routes that add it today
 //   source.receiptId, source.exportedAt (ms or Date)   export only

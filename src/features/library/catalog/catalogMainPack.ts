@@ -7,27 +7,37 @@
 //  - Dispositivo con la caché vacía: una lectura del MAIN restaura los prefijos; lo que el MAIN no cubre se reproduce por streaming normal.
 //    MAIN es una optimización: sin él, desactualizado o ilegible, la reproducción no cambia.
 //  - Prioridad baja: lecturas secuenciales, cesión al bucle de eventos, cancelable; nunca bloquea Gallery, Playbar ni las subidas.
+//  - Ola 2 (D9): el MAIN es un objeto BGE1 más, con su propia clave nueva en cada construcción; su caché y sus entradas son datos en claro
+//    (desplazamientos y tamaños del documento en claro). Leerlo descifra en el Worker; un MAIN que no es el del catálogo o no pasa BGE1 no se
+//    vuelve a leer en esa pasada.
 import { CatalogApiError } from "./catalogApi";
+import { prepareEncryptedPart } from "./catalogCipherPrep";
 import { DirectSendError } from "./catalogDirectCore";
-import type { DirectPort } from "./catalogDirectTypes";
+import type { DirectPort, DirectReadRef } from "./catalogDirectTypes";
+import { fileKeyToText, generateFileKey, importFileKey } from "./catalogFileCipher";
 import type { PrefixCache } from "./catalogPrefixCache";
-import { Sha256 } from "./catalogSha256";
 import { sleep } from "../../../lib/async";
 
+/** Prefijo cubierto por el MAIN: archivo en claro (hash y tamaño) y su sitio dentro del documento MAIN en claro. */
 export interface MainEntry { fileId: string; fileSha256: string; fileSize: number; prefixSha256: string; offset: number; length: number }
-export interface MainPending { fileId: string; fileSha256: string; fileSize: number; prefixLength: number; direct?: { chatId: string; messageId: number; partSize: number } }
+export interface MainPending { fileId: string; fileSha256: string; fileSize: number; prefixLength: number }
 export interface MainManifest {
   generationId: string; prefixBytes: number; threshold: number;
-  main: { packId: string; version: string; sizeBytes: number; sha256: string; direct?: { chatId: string; messageId: number } } | null;
+  /** Documento MAIN vigente con su clave ya importada; `ref` es null si PostgreSQL no fijó su documento (no se lee). */
+  main: { packId: string; version: string; plainSize: number; ref: DirectReadRef | null } | null;
   /** Prefijos vigentes cubiertos por el MAIN. */ entries: MainEntry[];
   /** MASTER MP3 vigentes que el MAIN no cubre: el contador de cambios (derivado en PostgreSQL). */ pending: MainPending[];
   current: number; pendingCount: number; rebuild: boolean; building: boolean;
 }
-export interface MainTicket { packId: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; filename: string; mime: string; size: number; baseVersion: string; expiresInMs: number }
-/** Llamadas de METADATOS al Cloud (catalogMediaClient las implementa). */
+/** Ticket del envío del MAIN: cajón, bot del arriendo y sesión fijados en PostgreSQL ANTES del efecto. `size` es el cifrado. */
+export interface MainTicket { packId: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; sessionId: string; filename: string; mime: string; size: number; plainSize: number; baseVersion: string; expiresInMs: number }
+/** Llamadas de METADATOS al Cloud y lectura del prefijo de un pendiente (catalogMediaClient las implementa). */
 export interface MainPackApi {
   manifest(signal?: AbortSignal): Promise<MainManifest>;
-  begin(body: { packId: string; baseVersion: string; sizeBytes: number; sha256: string; entries: MainEntry[] }, signal?: AbortSignal): Promise<MainTicket>;
+  /** Prefijo en claro de un archivo (acceso del archivo y lectura de sus 2 primeros trozos), con el hash y el tamaño en claro que da su acceso. */
+  prefix(fileId: string, signal?: AbortSignal): Promise<{ fileSha256: string | null; fileSize: number; bytes: Uint8Array }>;
+  /** `plainSize`: documento en claro; `sizeBytes`/`sha256`: lo cifrado. `key`: la clave nueva en base64url (viaja una sola vez). */
+  begin(body: { packId: string; baseVersion: string; sessionId: string; plainSize: number; sizeBytes: number; sha256: string; keyId: string; key: string; entries: MainEntry[] }, signal?: AbortSignal): Promise<MainTicket>;
   publish(packId: string, receipt: { messageId: number }, signal?: AbortSignal): Promise<{ packId: string; version: string }>;
   cancel(packId: string, code: string | null, signal?: AbortSignal): Promise<unknown>;
 }
@@ -62,7 +72,8 @@ export async function restoreFromMain({ account, manifest, cache, direct, signal
   const finish = (status: RestoreResult["status"], reason?: string) => ({ ...out, status, reason, ms: Date.now() - t0 });
   try {
     const pack = manifest.main;
-    if (!pack?.direct) return finish("skipped", "NO_MAIN");
+    if (!pack) return finish("skipped", "NO_MAIN");
+    if (!pack.ref) return finish("skipped", "NO_REFERENCE");
     const have = await cache.keys(account);
     const need = manifest.entries.filter((e) => !have.has(e.fileSha256)).sort((a, b) => a.offset - b.offset);
     out.wanted = need.length;
@@ -78,9 +89,15 @@ export async function restoreFromMain({ account, manifest, cache, direct, signal
       if (aborted(signal)) return finish("aborted");
       let body: Uint8Array;
       try {
-        const r = await direct.read({ chatId: pack.direct.chatId, messageId: pack.direct.messageId, size: pack.sizeBytes }, { offset: run.start, length: run.end - run.start, signal });
+        const r = await direct.read(pack.ref, { offset: run.start, length: run.end - run.start, signal });
         body = r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()); out.requests++; out.bytes += body.byteLength;
-      } catch { if (aborted(signal)) return finish("aborted"); continue; } // MAIN ilegible: esos beats siguen por streaming normal
+      } catch (error) {
+        if (aborted(signal)) return finish("aborted");
+        // No es el MAIN del catálogo o no pasa BGE1: no se insiste (esos beats siguen por streaming normal). Otro fallo: se prueba el tramo siguiente.
+        const code = String((error as { code?: unknown } | null)?.code ?? "");
+        if (code === "MEDIA_MISMATCH" || code === "DECRYPT_FAILED") return finish("failed", code);
+        continue;
+      }
       for (const e of run.items) {
         const bytes = body.subarray(e.offset - run.start, e.offset - run.start + e.length);
         const ok = await cache.put({ account, fileSha256: e.fileSha256, fileSize: e.fileSize, bytes, prefixSha256: e.prefixSha256, source: "pack" });
@@ -115,12 +132,13 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     if (restored.status === "aborted") return finish("aborted");
     const have = await cache.keys(account);
     for (const p of m.pending) {
-      if (have.has(p.fileSha256) || !p.direct) continue;
+      if (have.has(p.fileSha256)) continue;
       if (aborted(signal)) return finish("aborted");
       try {
-        const r = await direct.read({ chatId: p.direct.chatId, messageId: p.direct.messageId, size: p.direct.partSize }, { offset: 0, length: p.prefixLength, signal });
+        const r = await api.prefix(p.fileId, signal);
         out.requests++;
-        if (await cache.put({ account, fileSha256: p.fileSha256, fileSize: p.fileSize, bytes: r.bytes ?? new Uint8Array(await r.blob.arrayBuffer()), source: "stream" })) out.fetched++;
+        // Solo el contenido que nombra el manifiesto: si el archivo cambió entretanto, su prefijo no se guarda con el hash del anterior.
+        if (r.fileSha256 === p.fileSha256 && r.fileSize === p.fileSize && await cache.put({ account, fileSha256: p.fileSha256, fileSize: p.fileSize, bytes: r.bytes, source: "stream" })) out.fetched++;
       } catch { if (aborted(signal)) return finish("aborted"); } // ese beat queda fuera de este MAIN y sigue pendiente
       await yieldFn();
     }
@@ -135,28 +153,53 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     if (!items.length) return finish("skipped", "NO_PREFIXES");
     const id = packId();
     const doc = encodeMainPack({ packId: id, generationId: m.generationId, prefixBytes: m.prefixBytes, items });
-    const hasher = new Sha256();
-    for (let i = 0; i < doc.parts.length; i++) { hasher.update(doc.parts[i]); if (i % 8 === 7) { await yieldFn(); if (aborted(signal)) return finish("aborted"); } }
+    const plain = new Blob(doc.parts as BlobPart[], { type: "application/octet-stream" });
     out.entries = doc.entries.length; out.sizeBytes = doc.size;
-    // 4) ticket: el servidor persiste la identidad del envío ANTES del efecto y rechaza una base obsoleta u otra construcción en curso.
-    let ticket: MainTicket;
-    try { ticket = await api.begin({ packId: id, baseVersion: m.main?.version ?? "0", sizeBytes: doc.size, sha256: hasher.digestHex(), entries: doc.entries }, signal); } catch (error) {
+    // 4) cifrado (D9): clave nueva para este MAIN. Se cifra una vez en su propio Worker solo para conocer el tamaño y el SHA-256 de lo cifrado,
+    //    que el ticket fija con la clave; al enviar, el Worker de transporte compara cada parte en claro con esta pasada antes de cifrarla y el
+    //    SHA de lo cifrado antes de publicar el mensaje.
+    const fresh = generateFileKey();
+    let key: CryptoKey; let cipherSize: number; let cipherSha256: string; let plainPartSha256s: string[]; let ticket: MainTicket;
+    try {
+      try {
+        key = await importFileKey(fresh.raw);
+        ({ cipherSize, cipherSha256, plainPartSha256s } = await prepareEncryptedPart(plain, key, fresh.keyId, 0));
+      } catch (error) {
+        if (aborted(signal)) return finish("aborted");
+        return finish("failed", String((error as { code?: unknown } | null)?.code ?? "ENCRYPT_FAILED"));
+      }
       if (aborted(signal)) return finish("aborted");
-      if (error instanceof CatalogApiError && error.status === 409) return finish("conflict", error.code);
-      return finish("failed", error instanceof CatalogApiError ? error.code : "BEGIN_FAILED");
-    }
+      // 5) ticket: el servidor guarda la clave envuelta y la identidad del envío ANTES del efecto (cajón y bot del arriendo de esta sesión) y
+      //    rechaza una base obsoleta u otra construcción en curso.
+      //    Un arriendo que ya no vale (SESSION_LEASE_INVALID: sin ticket no hubo efecto) reabre la sesión una vez y se repite.
+      for (let reopened = false; ;) {
+        const lease = direct.lease();
+        if (!lease) return finish("skipped", "NO_SESSION");
+        try {
+          ticket = await api.begin({ packId: id, baseVersion: m.main?.version ?? "0", sessionId: lease.sessionId, plainSize: doc.size, sizeBytes: cipherSize, sha256: cipherSha256, keyId: fresh.keyId, key: fileKeyToText(fresh.raw), entries: doc.entries }, signal);
+          break;
+        } catch (error) {
+          if (aborted(signal)) return finish("aborted");
+          if (!reopened && direct.reopen && error instanceof CatalogApiError && error.code === "SESSION_LEASE_INVALID") { reopened = true; await direct.reopen(lease.sessionId, signal).catch(() => false); continue; }
+          if (error instanceof CatalogApiError && error.status === 409) return finish("conflict", error.code);
+          return finish("failed", error instanceof CatalogApiError ? error.code : "BEGIN_FAILED");
+        }
+      }
+    } finally { fresh.raw.fill(0); } // la clave cruda viaja una sola vez; aquí solo queda la CryptoKey no exportable
     staged = ticket.packId;
-    // 5) envío directo navegador → Telegram. Sin efecto demostrado → se libera el ticket; incierto → no se reenvía ni se cancela (caduca solo).
+    // 6) envío directo navegador → Telegram (el Worker cifra mientras sube). Sin efecto demostrado → se libera el ticket; incierto → no se reenvía
+    //    ni se cancela (caduca solo).
     let sent: { messageId: number };
     try {
-      sent = await direct.send({ blob: new Blob(doc.parts as BlobPart[], { type: ticket.mime }), filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, size: doc.size }, { signal });
+      sent = await direct.send({ blob: plain, filename: ticket.filename, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size: ticket.size,
+        cipher: { key, keyId: fresh.keyId, partIndex: 0, partPlainSize: doc.size, declaredSha256: cipherSha256, plainPartSha256s } }, { signal });
     } catch (error) {
       const failure = error instanceof DirectSendError ? error.failure : null;
       if (failure?.kind === "UNCERTAIN") return finish("uncertain", failure.code);
       if (failure || (error as { name?: string } | null)?.name === "DirectUnavailableError") { await api.cancel(ticket.packId, failure?.code ?? "NO_SESSION").catch(() => {}); return finish("failed", failure?.code ?? "NO_SESSION"); }
       return finish("uncertain", "SEND_UNKNOWN"); // error desconocido tras iniciar el envío: fail-closed
     }
-    // 6) publicación: comprobación en el proveedor + compare-and-swap en PostgreSQL. Un fallo de red se reintenta (idempotente por mensaje).
+    // 7) publicación: comprobación en el proveedor + compare-and-swap en PostgreSQL. Un fallo de red se reintenta (idempotente por mensaje).
     for (let attempt = 1; ; attempt++) {
       try { const r = await api.publish(ticket.packId, { messageId: sent.messageId }, signal); return finish("published", undefined, { version: r.version }); } catch (error) {
         if (aborted(signal)) return finish("aborted");

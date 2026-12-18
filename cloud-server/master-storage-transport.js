@@ -1,10 +1,6 @@
+// Deadlines of a bounded MASTER session: connecting (connect + GetState) and closing.
 const MASTER_TIMEOUTS = Object.freeze({
   connect: 15000,
-  search: 30000,
-  // Covers renewing an installation (5 s) and `vaults.begin` with its witness (5 + 1.5 s).
-  callback: 15000,
-  create: 15000,
-  topic: 10000,
   close: 3000,
 });
 
@@ -33,7 +29,6 @@ async function withMasterDeadline(stage, timeouts, task) {
 function createMasterTransport(Socket) {
   let socket;
   let sealed = false;
-  let writes = 0;
 
   return {
     networkSocket: class MasterSocket extends Socket {
@@ -46,12 +41,9 @@ function createMasterTransport(Socket) {
 
       write(data) {
         if (sealed) throw new Error("Telegram MASTER connection is closed.");
-        writes += 1;
         return super.write(data);
       }
     },
-    writeCount: () => writes,
-    sealedWithoutWritesSince: count => sealed && writes === count,
     async close(client) {
       // Seal before starting any asynchronous cleanup, including an in-progress connect.
       sealed = true;

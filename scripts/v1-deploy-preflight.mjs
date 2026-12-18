@@ -85,7 +85,7 @@ export function assessProductionEnv(env = process.env, expectedSourceSha = null)
   if (!String(env.BEATGALER_MASTER_SESSION || '').trim() && !String(env.MASTER_SESSION_FILE || '').trim()) {
     missing.push('BEATGALER_MASTER_SESSION_OR_MASTER_SESSION_FILE');
   }
-  for (const name of ['MASTERS_FILE', 'VAULT_REGISTRY_FILE', 'TRANSPORT_BOTS_FILE', 'TRANSPORT_POOL_STATE']) {
+  for (const name of ['TRANSPORT_BOTS_FILE', 'TRANSPORT_POOL_STATE']) {
     if (!String(env[name] || '').trim()) missing.push(name);
   }
   if (String(env.BEATGALER_SECRET_ENVELOPE_KEY_B64 || '').trim()) invalid.push('BEATGALER_SECRET_ENVELOPE_KEY_B64');

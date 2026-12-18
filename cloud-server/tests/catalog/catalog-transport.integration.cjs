@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations, TEST_SESSION, testDrawers } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -35,6 +36,7 @@ async function withDb(fn) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [sha('x')]).catch(() => {});
+    await seedDrawer(pool);
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -48,11 +50,11 @@ function modules(pool, { projectAccess = async () => ({ maxBytes: 1_000_000 }) }
   const serverGw = new Proxy({ ...cloudGateway, verifyMessage: async (x) => { cloud.verifyMessage++; return cloudGateway.verifyMessage(x); } }, { get: (t, k) => { if (k === 'sendPart' || k === 'downloadPart' || k === 'sendDocument') cloud.byteCalls.push(String(k)); return t[k]; } });
   const browser = telegramOp.createOperatorTelegram({ client: server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer }); // el navegador: misma identidad de bot, otra sesión
   const access = { fn: projectAccess };
-  const ops = operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
+  const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const cmd = commands.createCatalogCommands({ pool, authority: a });
-  const direct = createCatalogDirect({ pool, authority: a, operations: ops, resolveProjectAccess: (uid) => access.fn(uid) });
-  const media = mediaMod.createCatalogMedia({ pool, authority: a });
+  const direct = createCatalogDirect({ pool, authority: a, operations: ops, drawers: testDrawers(), resolveProjectAccess: (uid) => access.fn(uid) });
+  const media = mediaMod.createCatalogMedia({ pool, authority: a, fileKeys: testFileKeys() });
   const worker = createCatalogWorker({ pool, operations: ops, queries: q, commands: cmd, transport: serverGw, purge: null, owner: 'w', options: { globalConcurrency: 4, renewEveryMs: 100_000, stepsPerClaim: 4 } });
   return { pool, ops, q, cmd, direct, media, worker, server, cloud, browser, access, cloudGateway };
 }
@@ -77,7 +79,7 @@ const spec = (partKey, slotKey, role, bytes, filename, mime) => ({ partKey, slot
 // El navegador: ticket → envío directo a Telegram → recibo. `send` permite simular un envío con otros bytes que los declarados.
 async function browserUpload(m, lib, operationId, partKey, bytes, { claimSize = bytes.length } = {}) {
   const hdr = hdrOf(lib);
-  const t = await m.direct.issueSendTicket({ ...hdr, operationId, partKey });
+  const t = await m.direct.issueSendTicket({ ...hdr, ...TEST_SESSION, operationId, partKey });
   const sent = await m.browser.sendPart({ operationId, partKey, randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: bytes.length, buffer: bytes }, mimeType: t.mime, fileName: t.filename });
   await m.direct.submitReceipt({ ...hdr, operationId, partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, size: claimSize, senderId: sent.senderId, chatId: sent.chatId } });
   return { ticket: t, sent };
@@ -109,10 +111,11 @@ test('IMPORT completo por Direct B (MASTER, WAV, portada y PROJECT con el bot): 
     const partOf = { ARTWORK: 'ARTWORK:0', 'FILES:0': 'FILES:0:0', MASTER: 'MASTER:0', PROJECT: 'PROJECT:0' };
     for (const row of current) {
       const access = await m.media.issueAccess({ userId: lib.userId, fileId: row.file_id });
-      assert.equal(access.parts.length, 1); const p = access.parts[0];
-      assert.deepEqual(Object.keys(p).sort(), ['bytesVerified', 'direct', 'hashVerified', 'partIndex', 'sha256', 'size', 'verificationLevel'], 'sin token ni URL de medios');
+      assert.equal(access.encryption.parts.length, 1); const p = access.encryption.parts[0];
+      assert.deepEqual(Object.keys(p).sort(), ['bytesVerified', 'chatId', 'cipherSha256', 'cipherSize', 'documentId', 'messageId', 'partIndex', 'plainSize'], 'sin token ni URL de medios');
+      assert.equal(p.chatId, DRAWER_CHAT, 'los bytes están en el cajón');
       const want = files[partOf[row.slot_key]];
-      assert.ok((await browserRead(m, p.direct, p.size)).equals(want), `bytes íntegros de ${row.slot_key}`);
+      assert.ok((await browserRead(m, p, p.cipherSize)).equals(want), `bytes íntegros de ${row.slot_key}`);
       assert.deepEqual(await m.media.confirmBytes({ userId: lib.userId, fileId: row.file_id, partIndex: 0, sha256: sha(want), size: want.length }), { partIndex: 0, level: 'BYTES', bytesVerified: true });
     }
     // otro usuario no obtiene referencias
@@ -134,11 +137,11 @@ test('PROJECT: límites de plan antes del ticket (sin efecto) y tamaño REAL com
     const before = m.server.messages().length;
     // plan sin PROJECT → 403; tope menor que lo declarado → 413; Access caído → 503. Ninguno despacha ni crea mensajes; el MASTER no se ve afectado.
     m.access.fn = async () => { throw Object.assign(new Error('PROJECT upload is not available on this plan.'), { code: 'PROJECT_UPLOAD_DENIED', status: 403 }); };
-    await assert.rejects(m.direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_UPLOAD_DENIED' && e.status === 403);
+    await assert.rejects(m.direct.issueSendTicket({ ...hdr, ...TEST_SESSION, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_UPLOAD_DENIED' && e.status === 403);
     m.access.fn = async () => ({ maxBytes: zip.length - 1 });
-    await assert.rejects(m.direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_TOO_LARGE' && e.status === 413 && e.detail.max_bytes === zip.length - 1);
+    await assert.rejects(m.direct.issueSendTicket({ ...hdr, ...TEST_SESSION, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_TOO_LARGE' && e.status === 413 && e.detail.max_bytes === zip.length - 1);
     m.access.fn = async () => ({ maxBytes: null });
-    await assert.rejects(m.direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_ACCESS_UNAVAILABLE' && e.status === 503);
+    await assert.rejects(m.direct.issueSendTicket({ ...hdr, ...TEST_SESSION, operationId: op.operationId, partKey: 'PROJECT:0' }), (e) => e.code === 'PROJECT_ACCESS_UNAVAILABLE' && e.status === 503);
     assert.equal((await pool.query("SELECT dispatch_state FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND part_key = 'PROJECT:0'", [lib.userId, op.operationId])).rows[0].dispatch_state, 'PENDING');
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2", [lib.userId, op.operationId])).rows[0].n, 0, 'ningún ticket emitido');
     assert.equal(m.server.messages().length, before);
@@ -161,7 +164,7 @@ test('PROJECT: límites de plan antes del ticket (sin efecto) y tamaño REAL com
     assert.equal((await m.q.listBeats({ userId: lib.userId, query: {} })).items.filter((b) => b.name === 'Proyecto alterado').length, 0);
     // un recibo honesto con el tamaño real se rechaza de inmediato (tamaño distinto del declarado)
     const op3 = await mk('Recibo honesto');
-    const t = await m.direct.issueSendTicket({ ...hdr, operationId: op3.operationId, partKey: 'PROJECT:0' });
+    const t = await m.direct.issueSendTicket({ ...hdr, ...TEST_SESSION, operationId: op3.operationId, partKey: 'PROJECT:0' });
     const short = zip.subarray(0, 1000);
     const s = await m.browser.sendPart({ operationId: op3.operationId, partKey: 'PROJECT:0', randomId: t.randomId, chatId: t.chatId, file: { name: 'a.zip', size: short.length, buffer: short }, mimeType: t.mime, fileName: 'a.zip' });
     await assert.rejects(m.direct.submitReceipt({ ...hdr, operationId: op3.operationId, partKey: 'PROJECT:0', attempt: t.attempt, receipt: { messageId: s.messageId, size: s.size, senderId: s.senderId, chatId: s.chatId } }), code('RECEIPT_CONFLICT'));

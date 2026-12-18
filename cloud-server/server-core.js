@@ -13,7 +13,6 @@ const https = require("https");
 const http = require("http");
 const net = require("net");
 const dns = require("dns").promises;
-const { masterStorageReady } = require("./master-storage");
 
 const directTransport = require("./direct-transport-control");
 
@@ -88,7 +87,6 @@ app.use(express.json({ limit: "256kb" }));
 // T06: API nativa /catalog/v1 (solo lectura + provision). Sin autoridad configurada responde 503 CATALOG_UNAVAILABLE.
 // T16: rondas, medios, purge y transferencias montados; sin gateway real responden 503 TRANSFER_UNAVAILABLE / jobs en reintento (fail-closed).
 require('./catalog-boot').mountCatalog(app, (req, res) => authenticatedUser(req, res), cloudBoot.catalog);
-const MASTER_STORAGE_GROUP_LIMIT = Math.max(1, Math.min(450, Number(process.env.BEATGALER_MASTER_GROUP_LIMIT || 450)));
 
 const eventStreams = require("./cloud-event-streams").createEventStreams({ sessions, authenticatedInstallation, safeRequestId });
 app.post("/events/ticket", eventStreams.issueTicket);
@@ -148,14 +146,9 @@ function authenticatedInstallation(req, res) {
 }
 
 // ── BeatGaler account authentication ─────────────────────────────────────
+// Ola 2: storage is the shared drawers, not a MASTER group per account, so the health has no storage mode.
 app.get("/auth/health", (_req, res) => {
-  res.json({
-    ok: true,
-    account_auth: true,
-    storage_mode: "private-group-per-user",
-    master_group_limit: MASTER_STORAGE_GROUP_LIMIT,
-    master_storage_ready: masterStorageReady(),
-  });
+  res.json({ ok: true, account_auth: true });
 });
 
 function privateOrLocalIp(address) {
@@ -342,8 +335,7 @@ app.post("/image/fetch", async (req, res) => {
 app.post("/telegram/connect/start", (req, res) => {
   const auth = authenticatedInstallation(req, res);
   if (!auth) return;
-  // Telegram identity linking is no longer part of the product architecture.
-  // BeatGaler account login provisions/binds storage through MASTER directly.
+  // Telegram identity linking is no longer part of the product architecture. The account's vault is its storage anchor.
   if (requestVault(req)) {
     return res.json({ connected: true, storage_ready: true, manager_only: true });
   }
@@ -404,18 +396,15 @@ app.get("/telegram/connect/status", async (req, res) => {
   try { ({ user } = await sessions.accounts.profile(actorOf(req))); }
   catch { return sendSessionUnavailable(res); }
   const vault = requestVault(req);
-  const storageChatId = vault && vault.telegram_chat_id;
   const reachable = await telegramTransportReachable();
   return res.json({
     connected: true,
     reachable,
     telegram_username: user.username,
-    telegram_user_id: storageChatId,
     beatgaler_account_id: user.id,
     beatgaler_username: user.username,
     connected_at: linkedAt.getTime(),
-    storage_ready: !!storageChatId,
-    storage_chat_id: storageChatId,
+    storage_ready: !!vault,
     storage_chat_title: vault?.title || user.username,
   });
 });

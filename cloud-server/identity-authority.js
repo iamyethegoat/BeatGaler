@@ -29,7 +29,7 @@ const PORT_METHODS = Object.freeze({
     'register', 'signupGate', 'verifySignup', 'resendSignup', 'signupStatus', 'claimSignup', 'finishSignup', 'failSignup',
     'claimDelivery', 'completeDelivery', 'cleanup']),
   installations: Object.freeze(['owner', 'check', 'list', 'reserve', 'renew', 'release']),
-  vaults: Object.freeze(['read', 'begin', 'assign', 'cancel']),
+  vaults: Object.freeze(['read', 'create']),
 });
 
 function stop(message) {
@@ -90,7 +90,7 @@ function actorOf(req) {
   return Object.freeze({ userId: session.userId, sessionHash: session.innerHash });
 }
 
-function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 = proveCookieH4, vaultCreationOpen = false,
+function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 = proveCookieH4,
   providerRegistrationOpen = false, alert = () => {}, commandOptions = {}, flowNow } = {}) {
   if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') throw stop('PostgreSQL pool missing');
   if (!EPOCH.test(String(epoch))) throw stop('single-Cloud epoch missing');
@@ -107,7 +107,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   const { sessions, accounts, mfa, completeProviderReauth } = createPostgresAccounts({ pool: gated, transactions, keyring, signupPepper, commandOptions,
     alert, oauthFlows, providerRegistrationOpen: providerRegistrationOpen === true });
   const installations = createIdentityInstallations({ pool: gated, transactions });
-  const vaults = createIdentityVaults({ pool: gated, transactions, creationOpen: vaultCreationOpen === true });
+  const vaults = createIdentityVaults({ pool: gated, transactions });
   const port = assertCompletePort(Object.freeze({
     ...sessions, accounts: Object.freeze(accounts), installations: Object.freeze(installations), vaults: Object.freeze(vaults),
   }));
@@ -144,7 +144,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   });
 }
 
-// E5 §4.3: the closed admission of a request with a live session (identity-vaults.begin). Login, OAuth and signup
+// E5 §4.3: the closed admission of a request with a live session (identity-vaults.create). Login, OAuth and signup
 // admissions come from their own modules (A/B); a request without a session has none.
 function sessionAdmissionOf(req) {
   const actor = actorOf(req);

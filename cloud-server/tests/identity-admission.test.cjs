@@ -1,10 +1,10 @@
 'use strict';
 
 // E5 · P9-B. Admission rules (identity-admission.js) with a scripted transaction: seal and `ev`, the synchronous
-// beforeCommit hook, the closed begin.admission and the FOR SHARE admission of a session. No database.
+// beforeCommit hook, the closed admission of vault creation and the FOR SHARE admission of a session. No database.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { admitBegin, admitSession, createSealedCommand, lockAssignment, lockCapacity } = require('../identity-admission');
+const { admitBegin, admitSession, createSealedCommand } = require('../identity-admission');
 const { stableUserId } = require('../signup-activation-coordinator');
 const { createIdentityVaults } = require('../identity-vaults');
 
@@ -100,7 +100,7 @@ test('the witness locks the user named by the settled result', async () => {
   assert.deepEqual(witnessDb.log[0].values, ['u1']);
 });
 
-test('begin.admission is closed: callbacks, extra keys and mixed proofs are refused before any statement', async () => {
+test('the vault admission is closed: callbacks, extra keys and mixed proofs are refused before any statement', async () => {
   const bad = [
     { kind: 'account', proof: { sessionHash: HASH }, check: () => true },
     { kind: 'account', proof: { sessionHash: HASH, generation: '1' } },
@@ -120,18 +120,18 @@ test('begin.admission is closed: callbacks, extra keys and mixed proofs are refu
   }
 });
 
-test('an account admission with a stale generation fails, and begin then creates nothing', async () => {
+test('an account admission with a stale generation fails, and vaults.create then creates nothing', async () => {
   const db = scripted([LOCK_USER, [/auth_generation::text = \$2/, () => ({ rowCount: 0 })]]);
   await assert.rejects(admitBegin(db.tx, { userId: 'u1', admission: { kind: 'account', proof: { generation: '3' } } }),
     { code: 'IDENTITY_PROOF_INVALID' });
-  // Through identity-vaults.begin: zero INSERT into vault_creations.
+  // Through identity-vaults.create: zero INSERT into vaults.
   const vaultDb = scripted([LOCK_USER, [/auth_generation::text = \$2/, () => ({ rowCount: 0 })],
     [/account_tombstones AS t/, () => ({ rowCount: 1 })]]);
-  const vaults = createIdentityVaults({ pool: {}, creationOpen: true, transactions: transactionsFor(vaultDb) });
-  await assert.rejects(vaults.begin({ userId: 'u1', attemptId: ACTIVATION, limit: 10,
-    admission: { kind: 'account', proof: { generation: '3' } } }), { code: 'IDENTITY_PROOF_INVALID' });
-  assert.equal(vaultDb.saw(/INSERT INTO vault_creations/), false);
-  assert.equal(vaultDb.saw(/pg_advisory_xact_lock/), false, 'the admission precedes the capacity lock');
+  const vaults = createIdentityVaults({ pool: {}, transactions: transactionsFor(vaultDb) });
+  await assert.rejects(vaults.create({ userId: 'u1', admission: { kind: 'account', proof: { generation: '3' } } }),
+    { code: 'IDENTITY_PROOF_INVALID' });
+  assert.equal(vaultDb.saw(/INSERT INTO vaults/), false);
+  assert.equal(vaultDb.saw(/vault_creations|pg_advisory_xact_lock/), false, 'creating a vault counts nothing');
 });
 
 test('an account admission by session reads the live session; with an epoch it also checks the guard', async () => {
@@ -206,12 +206,4 @@ test('admitSession waits with FOR SHARE and then reads the session in a fresh st
   const gone = scripted([[/FOR SHARE/, () => ({ rowCount: 1 })]]);
   await assert.rejects(admitSession(gone.tx.query, { userId: 'u1', sessionHash: HASH }), { code: 'SESSION_INVALID' });
   await assert.rejects(admitSession(gone.tx.query, { userId: 'u1', sessionHash: 'x' }), { code: 'SESSION_INVALID' });
-});
-
-test('capacity and assignment take the two-integer keys (2,0) and (3,0)', async () => {
-  const db = scripted([]);
-  await lockCapacity(db.tx);
-  await lockAssignment(db.tx);
-  assert.deepEqual(db.log.map(entry => entry.values), [[2, 0], [3, 0]]);
-  assert.ok(db.log.every(entry => /pg_advisory_xact_lock\(\$1::integer, \$2::integer\)/.test(entry.sql)));
 });

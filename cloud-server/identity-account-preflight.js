@@ -15,7 +15,7 @@
 //   ledger: [{ signup_id, step, state, external_ref }],
 //   outbox: [{ signup_id, kind, state }],
 //   emailChanges: [{ state, old_notice_sent_at }],
-//   vaults, vaultCreations, payments: [{ user_id }],
+//   vaults, payments: [{ user_id }],
 //   imports: { sessions: [{ session_key_hash, created_at, expires_at }],
 //              tokens: [{ token_hash, kind, method, session_key_hash, request_hash, issued_at, expires_at }],
 //              notices: [{ id, type, created_at, details }] },
@@ -59,7 +59,7 @@ const COUNT_KEYS = Object.freeze([
   'emailChangesNoticePending', 'ledgerUserWithName', 'ledgerUserWithNameNotActive',
 ]);
 const SECTIONS = Object.freeze(['users', 'providers', 'tombstones', 'signups', 'ledger', 'outbox', 'emailChanges', 'vaults',
-  'vaultCreations', 'payments']);
+  'payments']);
 const IMPORT_SECTIONS = Object.freeze(['sessions', 'tokens', 'notices']);
 const SIGNUP_STATUSES = new Set(['NEW', 'DELIVERY_PENDING', 'CODE_SENT', 'VERIFIED', 'ACTIVATING', 'PROVISIONING', 'ACTIVE',
   'RETRYABLE', 'EXPIRED', 'CANCELLED']);
@@ -168,9 +168,10 @@ function analyzeAccountPreflight(snapshot) {
     row => `${row.provider.trim().toLowerCase()}\0${row.provider_subject.trim()}`));
   flag('USER_PROVIDER_DUPLICATE', collisions(providers, row => `${row.user_id}\0${row.provider.trim().toLowerCase()}`));
 
-  // Evidence that someone already used a user id (§9: ledger, attempt, vault, payment, user, tombstone or provider).
+  // Evidence that someone already used a user id (§9: ledger, vault, payment, user, tombstone or provider). Ola 2:
+  // vault_creations (0046) is only history of the MASTER group per account, and nothing reads it any more.
   const usedIds = new Set();
-  for (const name of ['tombstones', 'vaults', 'vaultCreations', 'payments']) {
+  for (const name of ['tombstones', 'vaults', 'payments']) {
     for (const row of data[name]) {
       if (validText(row.user_id)) usedIds.add(row.user_id);
       else flag('TEXT_INVALID');

@@ -2,9 +2,16 @@
 // El navegador real no puede hablar MTProto con un Telegram falso, así que en `vite dev` con VITE_CATALOG_LAB_DIRECT el puerto habla HTTP con el
 // «Telegram» en memoria que levanta scripts/catalog-lab/lab-preload.cjs (un proceso de pruebas, no el Cloud). Mismo contrato que el puerto real:
 // el Cloud sigue sin ver bytes. Nunca entra en un build de producción (la rama que lo carga exige import.meta.env.DEV).
+// Ola 2 (BGE1): el «Telegram» del LAB guarda bytes cifrados; como aquí no hay Worker, este doble cifra y descifra en la página con W1.
+// Ola 2 (arriendos): la sesión es un arriendo real del Cloud (reserva y vínculo por /catalog/v1/direct/session); solo la clave temporal
+// MTProto es simulada (el Cloud del LAB no la construye), así que los tickets nombran la sesión igual que con el puerto real.
+import { readBlobAsArrayBuffer } from "../../../lib/readBlob";
+import { catalogDirectControlRequest } from "../../cloud/webTransportSession";
+import { sha256Digest } from "./catalogDigest";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
-import { DirectUnavailableError, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
-import { Sha256 } from "./catalogSha256";
+import { DirectUnavailableError, type DirectLease, type DirectPort, type DirectReadOptions, type DirectReadRef, type DirectSendRequest } from "./catalogDirectTypes";
+import { DIRECT_SESSION_PATH, DIRECT_STOP_PATH } from "./catalogDirectPort";
+import { CatalogCipherError, CipherStreamDecryptor, cipherSizeOf, encryptPart } from "./catalogFileCipher";
 
 // POST del envío con los eventos de bytes enviados del propio transporte (XMLHttpRequest.upload): el aviso de subida del LAB avanza con bytes
 // reales, igual que con el puerto real (progreso de saveFilePart/saveBigFilePart del Worker MTProto). Sin XHR (pruebas) → fetch sin progreso.
@@ -20,22 +27,69 @@ function labPost(target: string, body: Blob, onProgress?: (uploadedBytes: number
   });
 }
 
+// Vida pedida para el vínculo del arriendo (dentro del tope del Cloud) y antelación con la que se prolonga.
+const LAB_LEASE_S = 600;
+const LAB_RENEW_MARGIN_S = 120;
+interface LabSession { session_id?: string; transport_id?: string }
+
 export function createLabDirectPort(base: string): DirectPort {
   const url = (path: string, q: Record<string, string | number>) => `${base.replace(/\/$/, "")}/lab-telegram/${path}?${new URLSearchParams(Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)])))}`;
+  let current: (DirectLease & { expiresAt: number }) | null = null;
+  let opening: Promise<boolean> | null = null;
+  let closed = false;
+  const nowS = () => Math.floor(Date.now() / 1000);
+  // Reserva (si no hay arriendo vivo) y vincula; vincular de nuevo el mismo arriendo (rebind) solo alarga su vida.
+  async function open(): Promise<boolean> {
+    const rebind = Boolean(current && current.expiresAt > nowS() + 30);
+    const sessionId = rebind ? current!.sessionId : String((await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, {})).session_id ?? "");
+    if (!sessionId) return false;
+    const expiresAt = nowS() + LAB_LEASE_S;
+    const bound = await catalogDirectControlRequest<LabSession>(DIRECT_SESSION_PATH, { sessionId, tempAuthMetadata: { expiresAt }, ...(rebind ? { rebind: true } : {}) });
+    if (closed || bound.session_id !== sessionId) return false;
+    current = { sessionId, transportId: String(bound.transport_id ?? ""), expiresAt };
+    return true;
+  }
   const port: DirectPort = {
-    ready: async () => true,
-    close: async () => {},
+    async ready() {
+      if (closed) return false;
+      if (current && current.expiresAt - LAB_RENEW_MARGIN_S > nowS()) return true;
+      opening ??= open().catch(() => false).finally(() => { opening = null; });
+      return opening;
+    },
+    async close() {
+      closed = true;
+      const last = current; current = null;
+      if (last) await catalogDirectControlRequest(DIRECT_STOP_PATH, { sessionId: last.sessionId }).catch(() => {});
+    },
+    lease: () => (current && current.expiresAt > nowS() ? { sessionId: current.sessionId, transportId: current.transportId } : null),
+    async reopen(sessionId: string) {
+      if (current?.sessionId === sessionId) current = null;
+      return port.ready();
+    },
     async read(ref: DirectReadRef, o: DirectReadOptions = {}) {
-      const offset = o.offset ?? 0; const length = o.length ?? ref.size - offset;
+      const { key, keyId, partIndex, partPlainSize } = ref.cipher;
+      const offset = Math.max(0, o.offset ?? 0); const length = Math.min(o.length ?? partPlainSize - offset, partPlainSize - offset);
+      if (length <= 0) return { blob: new Blob([]), sha256: null };
+      const decryptor = new CipherStreamDecryptor(key, keyId, partIndex, partPlainSize, offset, length);
+      const { cipherOffset, cipherLength } = decryptor.range;
       let r: Response;
-      try { r = await fetch(url("read", { chatId: ref.chatId, messageId: ref.messageId, offset, length }), { signal: o.signal }); } catch (error) { if (o.signal?.aborted) throw error; throw new DirectUnavailableError("SESSION", "lab telegram unreachable"); }
+      try { r = await fetch(url("read", { chatId: ref.chatId, messageId: ref.messageId, offset: cipherOffset, length: cipherLength }), { signal: o.signal }); } catch (error) { if (o.signal?.aborted) throw error; throw new DirectUnavailableError("SESSION", "lab telegram unreachable"); }
       if (!r.ok) throw new DirectUnavailableError("SESSION", `lab telegram read ${r.status}`);
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      return { blob: new Blob([bytes as BlobPart]), sha256: o.hash === true && offset === 0 && length === ref.size ? new Sha256().update(bytes).digestHex() : null };
+      const sealed = new Uint8Array(await r.arrayBuffer());
+      let pieces: Uint8Array[];
+      try { pieces = await decryptor.push(sealed); decryptor.finish(); } catch (error) {
+        throw error instanceof CatalogCipherError ? Object.assign(new Error(`lab telegram object failed BGE1 (${error.code})`), { code: "DECRYPT_FAILED" }) : error;
+      }
+      const full = o.hash === true && offset === 0 && length === partPlainSize && sealed.byteLength === ref.size;
+      return { blob: new Blob(pieces as BlobPart[]), sha256: full ? await sha256Digest(sealed) : null };
     },
     async send(input: DirectSendRequest, o: { signal?: AbortSignal; onProgress?: (uploadedBytes: number, totalBytes: number) => void } = {}) {
+      const { key, keyId, partIndex, partPlainSize, declaredSha256 } = input.cipher;
+      if (input.blob.size !== partPlainSize || cipherSizeOf(partPlainSize) !== input.size) throw new DirectSendError({ kind: "PERMANENT", code: "FILE_SIZE_MISMATCH", retryAfterMs: 0 });
+      const sealed = await encryptPart(key, keyId, partIndex, new Uint8Array(await readBlobAsArrayBuffer(input.blob)), partPlainSize, 0);
+      if (await sha256Digest(sealed) !== declaredSha256) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 });
       let r: Response;
-      try { r = await labPost(url("send", { chatId: input.chatId, randomId: input.randomId, caption: input.caption, filename: input.filename, mime: input.mime }), input.blob, o.onProgress); } catch { throw new DirectSendError({ kind: "UNCERTAIN", code: "LAB_NETWORK", retryAfterMs: 60_000 }); }
+      try { r = await labPost(url("send", { chatId: input.chatId, randomId: input.randomId, caption: input.caption, filename: input.filename, mime: input.mime }), new Blob([sealed as BlobPart]), o.onProgress); } catch { throw new DirectSendError({ kind: "UNCERTAIN", code: "LAB_NETWORK", retryAfterMs: 60_000 }); }
       const body = (await r.json().catch(() => ({}))) as { messageId?: number; documentId?: string | null; size?: number; senderId?: string; chatId?: string; failure?: DirectFailure };
       if (!r.ok || !body.messageId) throw new DirectSendError(body.failure ?? { kind: "UNCERTAIN", code: "LAB_NO_RECEIPT", retryAfterMs: 60_000 });
       return { messageId: body.messageId, documentId: body.documentId ?? null, size: Number(body.size), senderId: String(body.senderId), chatId: String(body.chatId) };

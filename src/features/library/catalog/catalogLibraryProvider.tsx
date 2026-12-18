@@ -86,8 +86,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   // E79: caché persistente de portadas originales (IndexedDB; clave = cuenta + época + archivo + revisión). Se abre al pedir la primera portada.
   const artworkCache: ArtworkCache | null = artworkCacheIn !== undefined ? artworkCacheIn : typeof indexedDB !== "undefined" ? createArtworkCache() : null;
   const media = createCatalogMediaClient({ ...common, accountId: () => accountId, direct: directPort, prefixCache, artworkCache });
-  const onMasterPrepared = prefixCache ? (file: Blob, spec: { sha256: string | null; mime?: string | null; filename?: string | null }) => {
-    if (spec.sha256 && isMp3Master(spec)) void prefixCache.putFromBlob({ account: accountId, fileSha256: spec.sha256, blob: file }).catch(() => {});
+  const onMasterPrepared = prefixCache ? (file: Blob, spec: { plainSha256: string; mime?: string | null; filename?: string | null }) => {
+    if (isMp3Master(spec)) void prefixCache.putFromBlob({ account: accountId, fileSha256: spec.plainSha256, blob: file }).catch(() => {});
   } : undefined;
   // E75 — MAIN de prefijos: solo con plano directo, caché local y la capacidad anunciada por el servidor. El coordinador decide (con el recuento
   // de PostgreSQL) cuándo reconstruir: nunca durante un lote de subidas y una sola vez al terminar. La versión de MAIN conocida vive en este navegador.

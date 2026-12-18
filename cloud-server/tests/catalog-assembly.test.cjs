@@ -23,6 +23,20 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const operations = {};
   const purge = {};
   const worker = {};
+  const keyring = { fake: 'keyring' };
+  const fileKeys = { fake: 'fileKeys' };
+  const drawerSql = { writeDrawerFor() {}, recordStored() {} };
+  const drawers = { leaseForTicket() {} };
+  const stopMonitor = () => {};
+  // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
+  const master = { opened: [], closes: 0, pending: null };
+  const openMasterSession = async (args) => {
+    master.opened.push(args);
+    let fail; const closedSignal = new Promise((_, reject) => { fail = reject; });
+    closedSignal.catch(() => {});
+    return { port: { closedSignal }, close: async () => { master.closes++; fail(new Error('MASTER closed')); } };
+  };
+  const createDrawerOperator = ({ master: port }) => ({ monitorOnce: () => (master.pending ? port.closedSignal : Promise.resolve({ drawers: 0 })) });
   const prepareControlPlaneCutover = record('cutover', cutover);
   const stubs = {
     './control-plane-cutover-runtime': { prepareControlPlaneCutover },
@@ -45,7 +59,10 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/publisher-presets': { buildPublisherPresets: record('publisherPresets') },
     './catalog/publish-permits': { buildPublishPermits: record('publishPermits') },
     './catalog/direct': { buildCatalogDirect: record('direct', null) },
-    './catalog/native-transport-provisioning': { buildNativeTransportProvisioner: record('transport') },
+    './catalog/file-keys': { createFileKeys: record('fileKeys', fileKeys) },
+    './catalog/drawers': { ...drawerSql, createDrawers: record('drawers', drawers) },
+    './catalog/shared-media': { buildDoors: record('doors', null) },
+    './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
   const load = Module.prototype.require;
@@ -58,10 +75,10 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   t.after(() => { delete require.cache[assemblyPath]; });
   const assembly = require(assemblyPath);
   const runServer = (env = {}, { pool: serverPool = pool } = {}) => assembly.assembleServerCatalog({
-    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'),
+    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
   });
   return {
-    assembly, calls, pool, authority, queries, commands, operations, purge, worker, cutover, limits,
+    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
     prepareControlPlaneCutover, runServer,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
@@ -72,9 +89,15 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   const f = fixture(t);
   const services = await f.runServer();
   assert.deepEqual(f.order(), [
-    'authority', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
-    'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'transport', 'log',
+    'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
+    'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'doors', 'log',
   ]);
+  assert.deepEqual(f.input('fileKeys'), { keyring: f.keyring }, 'las claves de archivo usan el anillo que resuelve server.js');
+  assert.deepEqual(f.input('operations').drawers, f.drawerSql);
+  assert.equal(f.input('operations').fileKeys, f.fileKeys);
+  assert.equal(f.input('media').fileKeys, f.fileKeys);
+  assert.deepEqual(f.input('doors'), { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys });
+  assert.deepEqual([services.drawers, services.doors, services.stopMembershipMonitor], [null, null, null], 'sin Direct no hay cajones ni monitor');
   assert.equal(services.authority, f.authority);
   assert.equal(services.queries, f.queries);
   assert.equal(services.commands, f.commands);
@@ -83,8 +106,48 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('purge'), { pool: f.pool, authority: f.authority, gateway: null, journal: null });
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
+});
+
+test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de membresía; puertas según su bandera', async (t) => {
+  const f = fixture(t);
+  const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
+  assert.deepEqual(f.order(), [
+    'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
+    'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'doors', 'monitor', 'log',
+  ]);
+  assert.equal(f.input('drawers').pool, f.pool);
+  const packs = f.input('prefixPacks');
+  assert.deepEqual([packs.drawers.writeDrawerFor, packs.drawers.recordStored, packs.drawers.leaseForTicket], [f.drawerSql.writeDrawerFor, f.drawerSql.recordStored, f.drawers.leaseForTicket]);
+  assert.equal(packs.fileKeys, f.fileKeys);
+  assert.equal('directReads' in packs, false);
+  const direct = f.input('direct');
+  assert.equal(direct.drawers, f.drawers);
+  assert.equal(direct.operations, f.operations);
+  assert.equal(f.input('doors').enabled, true);
+  assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
+  assert.equal(services.drawers, f.drawers);
+  assert.equal(services.stopMembershipMonitor, f.stopMonitor);
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off');
+});
+
+test('monitor: cada pasada abre MASTER con el pool del Cloud y lo cierra; al vencer su plazo cierra MASTER y la pasada termina', async (t) => {
+  const f = fixture(t);
+  await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' });
+  const { operator } = f.input('monitor');
+  assert.deepEqual(await operator.monitorOnce({ signal: new AbortController().signal }), { drawers: 0 });
+  assert.deepEqual([f.master.opened, f.master.closes], [[{ pool: f.pool, masterId: 'Master01' }], 1]);
+  f.master.pending = true;
+  const expiry = new AbortController();
+  const pass = operator.monitorOnce({ signal: expiry.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  expiry.abort(new Error('deadline'));
+  await assert.rejects(pass, /MASTER closed/);
+  assert.ok(f.master.closes >= 2, 'the expired pass closed its MASTER session');
+  const late = new AbortController(); late.abort(new Error('already expired'));
+  await assert.rejects(operator.monitorOnce({ signal: late.signal }), /already expired/);
+  assert.equal(f.master.opened.length, 3);
 });
 
 test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQL REUSED_UNROTATED', async (t) => {
@@ -98,7 +161,7 @@ test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQ
   await assert.rejects(f.runServer(env), {
     message: 'STOP-GATE: reused bot risk acceptance requires REUSED_UNROTATED SQL activation',
   });
-  assert.deepEqual(f.order(), ['authority', 'queries', 'commands', 'operations', 'query']);
+  assert.deepEqual(f.order(), ['authority', 'fileKeys', 'queries', 'commands', 'operations', 'query']);
   assert.equal(f.input('query'), 'SELECT transport_bot_ids, direct_token_exposure FROM catalog_native_activation');
 });
 
@@ -119,7 +182,7 @@ test('G-c: pasa el entorno al gateway y su rechazo precede a G-b', async (t) => 
   }), {
     message: 'STOP-GATE: BEATGALER_CATALOG_GATEWAY_ENABLED=true in production requires proven G2 or explicitly accepted reused-bot risk; refusing to start.',
   });
-  assert.deepEqual(f.order(), ['authority', 'queries', 'commands', 'operations', 'gateway']);
+  assert.deepEqual(f.order(), ['authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway']);
 });
 
 test('Ensamblado del worker: sin cutover ni lectura de cuentas; conserva disponibilidad, Access y dependencias del runner', async (t) => {
@@ -137,6 +200,8 @@ test('Ensamblado del worker: sin cutover ni lectura de cuentas; conserva disponi
     transport: null, purge: f.purge, options: { pollMs: 1000 }, log: undefined,
   });
   assert.deepEqual(catalog, { worker: f.worker, gatewayRuntime: null, mediaGateway: null });
+  // Ola 2: el worker no tiene anillo de claves; sus operaciones solo usan el SQL de los cajones.
+  assert.deepEqual([f.input('operations').drawers, f.input('operations').fileKeys], [f.drawerSql, null]);
   // P5: la cuota del catálogo es la de Access (el tope de uso razonable D11 se prueba en access-runtime-consumers.test.cjs).
   assert.deepEqual(await f.input('operations').resolveAccess('user-1'), f.limits);
   assert.equal(f.input('catalogAccess'), 'user-1');

@@ -27,7 +27,7 @@ function lease(overrides: Record<string, unknown> = {}) {
     session_id: "lease-1",
     transport_id: "bot-1",
     transport_user_id: "777",
-    chat_id: "-10097",
+    drawers: [{ chatId: "-10097", writable: true }],
     generation: 4,
     credential_version: 1,
     temp_auth_required: true,
@@ -55,11 +55,13 @@ function handshake(...results: Array<ReturnType<typeof prepared> | Error>) {
   return { startPath: START_PATH, prepareTempAuth: fn };
 }
 
-function answerWith(body: unknown) {
-  const fetchMock = vi.fn(async () => ({ ok: true, json: async () => body }));
+function answerWith(...bodies: unknown[]) {
+  const fetchMock = vi.fn(async () => ({ ok: true, json: async () => (bodies.length > 1 ? bodies.shift() : bodies[0]) }));
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+const bodyOf = (fetchMock: ReturnType<typeof answerWith>, index: number) => JSON.parse((fetchMock.mock.calls[index] as unknown as [string, RequestInit])[1].body as string);
 
 function bound(base: WebTransportSessionPublic, expiresAt: number) {
   return {
@@ -86,6 +88,7 @@ describe("Web transport bound temporary session (M10: comportamiento)", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`/beatgaler-api${START_PATH}`);
     expect(JSON.parse(init.body as string)).toMatchObject({
+      sessionId: "lease-1",
       browserClientId: "browser-bound",
       tempAuthMetadata: { tempSessionId: long(4), msgId: long(1), expiresAt: 5000 },
     });
@@ -101,14 +104,57 @@ describe("Web transport bound temporary session (M10: comportamiento)", () => {
   it("renews with the id and state of the new binding, not the previous session", async () => {
     const temp = prepared(7000);
     const base = lease();
-    answerWith(bound(base, 7000));
+    const fetchMock = answerWith(base, bound(base, 7000));
     const previous = { ...base, temp_session_id: long(99), temp_session_state: { ...sessionState, seqNo: 1 } } as never;
 
     const renewed = await renewWebTransportSession(previous, handshake(temp));
 
+    // Primero se comprueba el arriendo ({sessionId}) y después se vincula la clave nueva a ese mismo arriendo.
+    expect(bodyOf(fetchMock, 0)).toEqual({ sessionId: "lease-1", beatgalerUserId: "browser-bound" });
+    expect(bodyOf(fetchMock, 1)).toMatchObject({ sessionId: "lease-1", browserClientId: "browser-bound" });
     expect(renewed.temp_session_id).toEqual(long(4));
     expect(renewed.temp_session_state).toEqual(sessionState);
+    expect(renewed.handover).toBeNull();
     expect(temp.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a lease change on renewal only as a handover of this session, and binds the new lease", async () => {
+    const temp = prepared(7000);
+    const base = lease();
+    const handover = { replaces: "lease-1", session_id: "lease-2", expected_bot_id: "888", dc_id: 2 };
+    const next = lease({ session_id: "lease-2", transport_id: "bot-2", transport_user_id: "888", handover,
+      temp_auth: { version: 1, dc_id: 2, api_id: 12345, expected_bot_id: "888", expires_at: null, binding: null } });
+    const fetchMock = answerWith(next, bound(lease({ session_id: "lease-2", transport_id: "bot-2", transport_user_id: "888",
+      temp_auth: { version: 1, dc_id: 2, api_id: 12345, expected_bot_id: "888", expires_at: null, binding: null } }), 7000));
+
+    const renewed = await renewWebTransportSession({ ...base } as never, handshake(temp));
+
+    expect(bodyOf(fetchMock, 1)).toMatchObject({ sessionId: "lease-2" });
+    expect(renewed).toMatchObject({ session_id: "lease-2", transport_id: "bot-2", handover });
+    expect(temp.bind).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a renewal that changes the lease without a handover of this session, before any handshake", async () => {
+    const base = lease();
+    for (const changed of [
+      lease({ session_id: "lease-2", transport_id: "bot-2" }),
+      lease({ transport_id: "bot-2" }),
+      lease({ session_id: "lease-2", transport_id: "bot-2", handover: { replaces: "lease-x", session_id: "lease-2", expected_bot_id: "888", dc_id: 2 } }),
+      lease({ session_id: "lease-2", transport_id: "bot-2", handover: { replaces: "lease-1", session_id: "lease-3", expected_bot_id: "888", dc_id: 2 } }),
+    ]) {
+      answerWith(changed);
+      const options = handshake(prepared());
+      await expect(renewWebTransportSession({ ...base } as never, options)).rejects.toThrow("changed the Direct lease during temporary-auth renewal");
+      expect(options.prepareTempAuth).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses a bootstrap whose drawer list is missing or malformed", async () => {
+    for (const drawers of [undefined, [{ chatId: "97", writable: true }], [{ chatId: "-10097" }], "x"]) {
+      const options = handshake(prepared());
+      await expect(bindWebTransportSession(lease({ drawers }), options)).rejects.toThrow("invalid storage drawer list");
+      expect(options.prepareTempAuth).not.toHaveBeenCalled();
+    }
   });
 
   it("refuses a lease response that carries permanent credentials and discards the temporary auth", async () => {

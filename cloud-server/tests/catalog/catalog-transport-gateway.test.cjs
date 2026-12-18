@@ -36,6 +36,13 @@ test('caption: marcador no ambiguo op/part, parse estricto, ids inválidos recha
   for (const partKey of ['MASTER:0', 'FILES:0:0', 'ARTWORK:0', 'PROJECT:0', 'a.b-c_d']) assert.deepEqual(g.parseCaption(g.captionFor({ operationId: 'top-abc', partKey })), { operationId: 'top-abc', partKey });
 });
 
+test('documento guardado: nombre <opId>.<partKey>.bin y mime neutro, sin nada del beat; ids inválidos se rechazan como el caption', () => {
+  assert.deepEqual(g.storedDocumentFor({ operationId: 'top-abc', partKey: 'MASTER:0' }), { filename: 'top-abc.MASTER:0.bin', mime: 'application/octet-stream' });
+  assert.equal(g.STORED_MIME, 'application/octet-stream');
+  assert.throws(() => g.storedDocumentFor({ operationId: 'top abc', partKey: 'm0' }), (e) => e.code === 'OPERATION_ID_INVALID');
+  assert.throws(() => g.storedDocumentFor({ operationId: 'top-abc', partKey: '' }), (e) => e.code === 'PART_KEY_INVALID');
+});
+
 test('peticiones TL del SDK instalado: SendMedia con randomId explícito y forceFile, Search con filtro documento y límite ≤100, GetMessages por tipo de peer; serializan', () => {
   const caption = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
   const send = telegramOp.buildSendMedia(sdk, { peer: channel(), inputFile: inputFile(), mimeType: 'audio/wav', fileName: 'a.wav', caption, randomId: '-5' });
@@ -95,6 +102,36 @@ test('reconciliación: candidatos por marcador + remitente + tamaño; 0 → UNCE
   const r = g.receiptFromUpdates({ className: 'Updates', updates: [{ className: 'UpdateMessageID', id: 9, randomId: bigInt('-77') }, { className: 'UpdateNewChannelMessage', message: msg(9, cap, 1000) }] }, { randomId: '-77' });
   assert.deepEqual(r, { messageId: 9, documentId: '90', size: 1000, randomId: '-77', complete: true });
   assert.equal(g.receiptFromUpdates({ className: 'Updates', updates: [{ className: 'UpdateMessageID', id: 9, randomId: bigInt('1') }] }, { randomId: '-77' }), null, 'random_id ajeno no se adopta');
+});
+
+test('D12 canal: publicación sin from_id (o con el propio canal) y out=false → sin remitente; la reconciliación la acepta; otro remitente o un mensaje ajeno sin remitente, no', () => {
+  const doc = { className: 'MessageMediaDocument', document: { className: 'Document', id: bigInt('77'), size: bigInt('1000'), attributes: [] } };
+  const cap = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
+  const inChannel = (over = {}) => ({ className: 'Message', id: 7, out: false, peerId: new Api.PeerChannel({ channelId: bigInt('1001') }), message: cap, date: 1, media: doc, ...over });
+  const see = (m) => { const d = g.describeMessage(m); return [d.senderId, d.post, d.chatId, d.out]; };
+  assert.deepEqual(see(inChannel()), [null, true, '-1001001', false], 'sin from_id');
+  assert.deepEqual(see(inChannel({ post: true })), [null, true, '-1001001', false]);
+  assert.deepEqual(see(inChannel({ fromId: new Api.PeerChannel({ channelId: bigInt('1001') }) })), [null, true, '-1001001', false], 'from_id = el propio canal');
+  assert.deepEqual(see(inChannel({ fromId: new Api.PeerChannel({ channelId: bigInt('555') }) })), ['555', false, '-1001001', false], 'otro canal sí es remitente');
+  assert.deepEqual(see(inChannel({ fromId: new Api.PeerUser({ userId: bigInt('20') }) })), ['20', false, '-1001001', false]);
+  assert.deepEqual(see({ ...inChannel(), peerId: undefined, fromId: undefined }), [null, false, null, false], 'sin peer ni remitente no se presume publicación');
+  const q = { operationId: 'top-1', partKey: 'm0', senderId: '20', declaredSize: 1000 };
+  assert.deepEqual(g.matchCandidates([inChannel()], q).map((c) => c.messageId), [7], 'out=false en canal se acepta');
+  assert.deepEqual(g.matchCandidates([inChannel({ fromId: new Api.PeerUser({ userId: bigInt('21') }) })], q), [], 'otro remitente');
+  assert.deepEqual(g.matchCandidates([{ ...inChannel(), peerId: undefined }], q), [], 'sin remitente, ni out ni publicación de canal');
+});
+
+test('verifyMessage: el mensaje debe estar en el chat pedido; el documento del recibo debe coincidir; sin remitente exige marca del pie', async () => {
+  const cap = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
+  const msg = { className: 'Message', id: 7, out: false, post: true, peerId: new Api.PeerChannel({ channelId: bigInt('1001') }), message: cap, date: 1, media: { className: 'MessageMediaDocument', document: { className: 'Document', id: bigInt('77'), size: bigInt('1000'), attributes: [] } } };
+  const requests = [];
+  const t = g.createTelegramGateway({ client: { async invoke(r) { requests.push(r.className); return { messages: [msg] }; } }, sdk, senderId: '21', botId: 'Bot21', resolvePeer: async () => ({ peer: channel(), channel: true }) });
+  const v = await t.verifyMessage({ chatId: '-1001001', messageId: 7, senderId: 'Bot20', documentId: '77', operationId: 'top-1', partKey: 'm0' });
+  assert.deepEqual([v.size, v.documentId], [1000, '77']);
+  await assert.rejects(t.verifyMessage({ chatId: '-1002002', messageId: 7, operationId: 'top-1', partKey: 'm0' }), (e) => e.code === 'PROVIDER_CHAT_MISMATCH' && e.transient === false);
+  await assert.rejects(t.verifyMessage({ chatId: '-1001001', messageId: 7, documentId: '78', operationId: 'top-1', partKey: 'm0' }), (e) => e.code === 'PROVIDER_DOCUMENT_MISMATCH');
+  await assert.rejects(t.verifyMessage({ chatId: '-1001001', messageId: 7 }), (e) => e.code === 'PROVIDER_MARKER_REQUIRED');
+  assert.deepEqual([...new Set(requests)], ['channels.GetMessages'], 'verificar solo lee el mensaje (nunca messages.Search)');
 });
 
 test('gateway sobre el fake: envío con identidad persistida → recibo con message/document/size; respuesta perdida → SEND_UNCERTAIN sin reenviar; verificación por proveedor; búsqueda por marcador', async () => {

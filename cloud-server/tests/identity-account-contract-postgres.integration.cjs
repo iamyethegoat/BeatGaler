@@ -16,6 +16,7 @@ const { createIdentityTransactions } = require('../identity-transaction');
 const { createOAuthStart, createPostgresAccounts } = require('../identity-accounts');
 const { createOAuthFlows } = require('../oauth-flows');
 const { createIdentityVaults } = require('../identity-vaults');
+const { deterministicId } = require('../identity-primitives');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
 const { FIXTURE_FEATURES, POSTGRES_PENDING, defineAccountContract } = require('./identity-account-contract.cjs');
 
@@ -116,9 +117,8 @@ const seed = {
     await q('INSERT INTO account_installations (installation_id, user_id, linked_at) VALUES ($1, $2, now())',
       [installationId, userId]);
   },
-  async vault(userId, { chatId, title }) {
-    await q('INSERT INTO vaults (id, user_id, telegram_chat_id, title) VALUES ($1, $2, $3, $4)',
-      [`vlt_${hex(8)}`, userId, String(chatId), title]);
+  async vault(userId, { title = null } = {}) {
+    await q('INSERT INTO vaults (id, user_id, title) VALUES ($1, $2, $3)', [deterministicId('vlt', userId), userId, title]);
   },
   async capability(userId, sessionHash) {
     const hash = hex(32);
@@ -166,8 +166,7 @@ function fixture(oauth) {
       .rows[0]?.challenge_failures ?? null,
     installationOwner: async installationId => (await q(
       'SELECT user_id FROM account_installations WHERE installation_id = $1', [installationId])).rows[0]?.user_id ?? null,
-    vaults: createIdentityVaults({ pool: state.pool, transactions: createIdentityTransactions({ pool: state.pool }),
-      creationOpen: true }),
+    vaults: createIdentityVaults({ pool: state.pool, transactions: createIdentityTransactions({ pool: state.pool }) }),
     capabilityStatus: async hash => (await q('SELECT status FROM direct_capabilities WHERE capability_hash = $1', [hash]))
       .rows[0]?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {

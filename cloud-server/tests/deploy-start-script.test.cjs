@@ -63,5 +63,56 @@ test('R3: close-sessions se niega si el Cloud no está parado', t => {
   fs.writeFileSync(calls, '');
   const cloud = run('active', 'cloud');
   assert.match(cloud.stderr, /STOP: no active release/, 'el arranque normal no consulta systemd');
+  for (const role of ['drawers', 'native']) {
+    assert.match(run('active', role).stderr, /STOP: no active release/, `${role}: con el Cloud en marcha y sin consultar systemd`);
+  }
   assert.equal(fs.readFileSync(calls, 'utf8'), '');
+});
+
+test('move exige los dos servicios parados y comparte el entorno de drawers', t => {
+  const bashPath = findBash();
+  if (!bashPath) return t.skip('bash (no WSL) no está disponible');
+  const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-move-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'cloud-server'));
+  fs.writeFileSync(path.join(dir, 'master'), 'fake-master');
+  fs.writeFileSync(path.join(dir, 'node'), [
+    '#!/bin/bash',
+    'if [ "$1" = -e ]; then printf %s "postgresql://fixture.invalid/db"; exit 0; fi',
+    'printf "%s\n" "$DATABASE_URL" "$BEATGALER_MASTER_SESSION" "$BEATGALER_SOURCE_SHA" "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const wrapper = [
+    'systemctl() { case "$2" in beatgaler-cloud) echo "$CLOUD_STATE";; beatgaler-catalog-worker) echo "$WORKER_STATE";; esac; }',
+    'readlink() { echo "$FIXTURE"; }',
+    'cat() { echo fake-sha; }',
+    'aws() { echo fake-secret; }',
+    'source() { BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; }',
+    'builtin source "$@"',
+  ].join('\n');
+  const run = (role, cloud = 'inactive', worker = 'failed') => spawnSync(bashPath,
+    ['-c', wrapper, 'test', script, role, '--apply', '--confirm', 'all'], {
+      encoding: 'utf8',
+      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CLOUD_STATE: cloud, WORKER_STATE: worker },
+    });
+  for (const [cloud, worker, unit] of [['active', 'inactive', 'beatgaler-cloud'], ['inactive', 'activating', 'beatgaler-catalog-worker']]) {
+    const out = run('move', cloud, worker);
+    assert.equal(out.status, 2, out.stderr);
+    assert.match(out.stderr, new RegExp(`STOP: ${unit} is not stopped`));
+    assert.equal(out.stdout, '');
+  }
+  const move = run('move');
+  const drawers = run('drawers', 'active', 'active');
+  assert.equal(move.status, 0, move.stderr);
+  assert.equal(drawers.status, 0, drawers.stderr);
+  const lines = move.stdout.trim().split(/\r?\n/);
+  const drawersLines = drawers.stdout.trim().split(/\r?\n/);
+  assert.match(lines.splice(3, 1)[0], /^cloud-server\/operator\/move-to-drawers\.js$/);
+  assert.match(drawersLines.splice(3, 1)[0], /^cloud-server\/operator\/drawers-cli\.js$/);
+  assert.deepEqual(lines, [
+    'postgresql://fixture.invalid/db', 'fake-master', 'fake-sha',
+    '--database-url-env', 'DATABASE_URL', '--apply', '--confirm', 'all',
+  ]);
+  assert.deepEqual(drawersLines, lines);
 });

@@ -8,6 +8,9 @@ const https = require('https');
 const crypto = require('crypto');
 
 const CLOUD = path.resolve(__dirname, '..', 'cloud-server');
+// Archivos de credenciales (ignorados por Git): por defecto los de este checkout; LAB_REAL_CRED_DIR apunta a otro (p. ej. el checkout principal
+// cuando se prueba desde un worktree). Solo se leen por ruta y en memoria.
+const CRED = path.resolve(process.env.LAB_REAL_CRED_DIR || CLOUD);
 const gateway = require(path.join(CLOUD, 'catalog', 'transport-gateway.js'));
 const TOKEN_RE = /\d{6,12}:[A-Za-z0-9_-]{30,}/;
 
@@ -43,16 +46,16 @@ async function createRealDeps(d, { outDir, runId }) {
   const { Api, TelegramClient } = telegram;
   const sdk = { Api, bigInt, CustomFile };
 
-  const tg = readKv(path.join(CLOUD, '.env.telegram-test'));
+  const tg = readKv(path.join(CRED, '.env.telegram-test'));
   const apiId = Number(tg.TELEGRAM_API_ID); const apiHash = tg.TELEGRAM_API_HASH;
   if (!Number.isSafeInteger(apiId) || !/^[a-f0-9]{32}$/i.test(apiHash || '')) throw new Error('credenciales API de prueba incompletas');
   if (String(tg.BEATGALER_TEST_MASTER_USERNAME || '').toLowerCase() !== d.master.username.toLowerCase()) throw new Error('MASTER local distinto del descriptor');
-  const poolFile = path.join(CLOUD, 'transport-bots.local.json');
+  const poolFile = path.join(CRED, 'transport-bots.local.json');
   const pool = JSON.parse(fs.readFileSync(poolFile, 'utf8'));
   const botCfg = pool.bots.find((b) => b.id === d.bot.id);
   if (pool.bots.length !== 1 || !botCfg || String(botCfg.telegram_user_id) !== String(d.bot.telegramUserId) || !TOKEN_RE.test(botCfg.token || '')) throw new Error('pool local no contiene exactamente el bot del descriptor');
   let token = botCfg.token;
-  const masterSession = fs.readFileSync(path.join(CLOUD, 'master-session.txt'), 'utf8').trim();
+  const masterSession = fs.readFileSync(path.join(CRED, 'master-session.txt'), 'utf8').trim();
   const secretList = [apiHash, masterSession, token];
   const clients = [];
   const filesDir = path.join(outDir, 'files'); fs.mkdirSync(filesDir, { recursive: true });

@@ -1,6 +1,8 @@
 'use strict';
-// T17-N — CLI nativa: `inspect` (solo lectura), `activate`, `reset`, `rebind-chat` y `allow-bots` (dry-run por defecto) según NATIVO r2.1
+// T17-N — CLI nativa: `inspect` (solo lectura), `activate`, `reset` y `allow-bots` (dry-run por defecto) según NATIVO r2.1
 // §3.1, §4.1–§4.4, §5.0, §12.3 y §13 (R12, R14). Sin sombra, freeze, corte ni reversión (TAREAS T17 redefinida).
+// Ola 2 (un solo sistema): una biblioteca vive en los cajones compartidos y no tiene chat propio. Ya no hay rebind-chat, y
+// reset no registra ni retira chats.
 // Telegram nunca se consulta ni se escribe desde aquí (no hay gateway): el inventario es SQL puro y lo dice en su manifiesto.
 // Toda comprobación corre dentro de la misma transacción que escribe; el dry-run usa una transacción READ ONLY y no escribe.
 // Ningún comando vacía una biblioteca nativa ni borra filas legacy, medios o INDEX: reset las deja inertes (§4.2 "Qué no hace").
@@ -38,24 +40,15 @@ Comandos:
       Manifiesto: { environment_id, run_id, transport_bot_ids[], direct_token_exposure, instance_inventory[{id, stopped}],
         inspect{inventory_sha256, approval_ref}, credential_fence{old_db_role, token_rotation_proof_ref,
         transport_fence_proof_ref}, staging_libraries[]? }
-  rebind-chat --manifest <rebind.json> [--auth-json <accounts-data.json>] [--apply]
-      Única vía para cambiar vaults.telegram_chat_id de un vault con catálogo o en reset (§4.3). Con biblioteca: abre
-      catalog_chat_rebinds (OPEN → APPLIED en la misma transacción), el chat anterior pasa a RETIRED (solo lectura) y el nuevo
-      a CURRENT, época +1. Siempre deja una fila append-only en catalog_vault_rebind_audit y resuelve la cuarentena del flush
-      del usuario (resolution REBIND). Con --auth-json actualiza storageChatId del JSON-compat antes del COMMIT.
-      Rechaza: vault_id distinto (R12), from_chat distinto, chat destino ya usado (biblioteca, otro vault o abandonado),
-      operaciones en vuelo. Manifiesto: { environment_id, user_id, vault_id, from_chat_id, to_chat_id, approval_ref, rebind_id? }
   reset --manifest <reset.json> [--apply]
       Reinicio nativo de un vault de prueba descartable (§4.2), en una transacción con el vault bloqueado: recalcula el hash
       del inventario (distinto → STOP-DATA), exige 0 operaciones legacy en vuelo, biblioteca POSTGRES existente → no-op
       ALREADY_APPLIED solo con el mismo manifiesto (si no, LIBRARY_ALREADY_NATIVE: un reset nunca vacía una biblioteca
-      nativa), exige que el vault ya apunte al chat nuevo puesto por rebind-chat (auditoría) y no registrado; generaciones
-      LEGACY → RETIRED sin DELETE; generación reset-<uuid> origin RESET con descriptor de lo abandonado; biblioteca POSTGRES
-      con era nueva y época +1; chat nuevo CURRENT y chat legacy LEGACY_ABANDONED; capacidades Direct revocadas;
-      index_bootstrap_pending=false. No borra filas legacy, medios ni INDEX (eso es T24-N, con autorización propia).
-      Secuencia: inspect → marcar descartable → rebind-chat --apply → inspect (hash posterior al rebind) → reset --apply.
-      Manifiesto: { environment_id, run_id, user_id, vault_id, inventory_sha256, legacy_chat_id, new_chat_id,
-        approval{marked_discardable: true, ref} }
+      nativa); generaciones LEGACY → RETIRED sin DELETE; generación reset-<uuid> origin RESET con descriptor de lo
+      abandonado; biblioteca POSTGRES con era nueva y época +1, sin chat (sus archivos van a los cajones); capacidades Direct
+      revocadas; index_bootstrap_pending=false. No toca chats ni borra filas legacy, medios ni INDEX (T24-N, con autorización
+      propia). Secuencia: inspect → marcar descartable → reset --apply.
+      Manifiesto: { environment_id, run_id, user_id, vault_id, inventory_sha256, approval{marked_discardable: true, ref} }
   allow-bots --manifest <allow-bots.json> [--apply]
       Amplía la lista de bots de transporte permitidos de la activación existente (catalog_native_activation.transport_bot_ids),
       en una transacción con la tabla bloqueada: exige la activación con el mismo environment_id; cada bot que falta debe
@@ -64,7 +57,7 @@ Comandos:
       manifiesto de activate) y deja constancia en audit_events (event_type catalog_native.allow_bots). Telegram no se consulta.
       Manifiesto: { environment_id, add_bot_ids[], approval_ref }
 
-STOP: STOP-ENV (entorno/activación/rol/bots), STOP-DATA (inventario, divergencias, chats, operaciones en vuelo),
+STOP: STOP-ENV (entorno/activación/rol/bots), STOP-DATA (inventario, divergencias, operaciones en vuelo),
 STOP-CONTRACT (manifiesto inválido o incompatible), STOP-APPROVAL (vault no marcado como descartable).`;
 
 class NativeCliError extends Error {
@@ -73,7 +66,6 @@ class NativeCliError extends Error {
 const usage = (message, detail = {}) => new NativeCliError('USAGE', 'USAGE', message, detail);
 const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 
-const CHAT_RE = /^-?[0-9]{1,20}$/;
 const ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const HEX_RE = /^[0-9a-f]{64}$/;
 const PLACEHOLDER_RE = /^(\s*|<.*>|todo.*|tbd.*|placeholder.*|changeme.*|x{3,}|\.{3}|identificador-.*|sha-.*|uuid-.*|hash-.*|evidencia-.*|instruccion-.*|propietario-.*|vault-explicito|entorno-.*|ref-pendiente.*)$/i;
@@ -238,15 +230,7 @@ async function compareJsonCompat(client, authJson) {
   return result;
 }
 
-// El rebind explícito escribe directamente, en la transacción que abre el permiso que ve el trigger 0027.
-const sqlControlPlaneWriter = Object.freeze({
-  async setVaultChat(client, { userId, vaultId, toChatId }) {
-    const r = await client.query('UPDATE vaults SET telegram_chat_id = $1, updated_at = now() WHERE id = $2 AND user_id = $3', [toChatId, vaultId, userId]);
-    if (r.rowCount !== 1) throw stop('STOP-DATA', 'VAULT_WRITE_FAILED', 'vault chat update affected an unexpected number of rows', { rows: r.rowCount });
-  },
-});
-
-function createNativeCli({ pool, now = () => new Date(), randomUUID = () => crypto.randomUUID(), controlPlaneWriter = sqlControlPlaneWriter } = {}) {
+function createNativeCli({ pool, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createNativeCli requires a pg pool');
 
   async function withTx(apply, fn) {
@@ -447,74 +431,6 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     });
   }
 
-  async function rebindChat(flags) {
-    const apply = flags.apply === true;
-    const manifest = loadManifest(flags);
-    const environmentId = requireText(manifest, 'environment_id', { pattern: ID_RE });
-    const userId = requireText(manifest, 'user_id');
-    const vaultId = requireText(manifest, 'vault_id');
-    const fromChat = requireText(manifest, 'from_chat_id', { pattern: CHAT_RE });
-    const toChat = requireText(manifest, 'to_chat_id', { pattern: CHAT_RE });
-    const approvalRef = requireText(manifest, 'approval_ref');
-    if (fromChat === toChat) throw stop('STOP-CONTRACT', 'SAME_CHAT', 'from_chat_id and to_chat_id are equal');
-    const manifestSha = sha256Hex(canonicalJson(manifest));
-    const rebindId = manifest.rebind_id ? requireText(manifest, 'rebind_id', { pattern: /^[A-Za-z0-9_-]{1,64}$/ }) : `rebind-${manifestSha.slice(0, 24)}`;
-    const authFile = flags['auth-json'] || null;
-    const authJson = authFile ? loadAuthJson(authFile) : null;
-
-    return withTx(apply, async (client) => {
-      await requireActivation(client, environmentId);
-      const vault = (await client.query(`SELECT id, user_id, telegram_chat_id FROM vaults WHERE user_id = $1${apply ? ' FOR UPDATE' : ''}`, [userId])).rows[0] || null;
-      if (!vault) throw stop('STOP-DATA', 'VAULT_MISSING', 'no vault for this user', { user_id: userId });
-      if (String(vault.id) !== vaultId) throw stop('STOP-DATA', 'VAULT_ID_MISMATCH', 'vaults.id differs from the manifest (R12): resolve the divergence, never pick one by intuition', { sql: vault.id, manifest: vaultId });
-      const prior = (await client.query('SELECT rebind_id FROM catalog_vault_rebind_audit WHERE user_id = $1 AND vault_id = $2 AND manifest_sha256 = $3', [userId, vaultId, manifestSha])).rows[0] || null;
-      if (prior && String(vault.telegram_chat_id) === toChat) return { exitCode: 0, result: { command: 'rebind-chat', mode: apply ? 'apply' : 'dry-run', outcome: 'ALREADY_APPLIED', rebind_id: prior.rebind_id, writes: 0 } };
-      if (String(vault.telegram_chat_id) !== fromChat) throw stop('STOP-DATA', 'FROM_CHAT_MISMATCH', 'the vault does not point to from_chat_id', { sql: String(vault.telegram_chat_id), manifest: fromChat });
-      const inUse = (await client.query(`SELECT 'catalog_library_chats' AS src FROM catalog_library_chats WHERE provider = 'telegram' AND chat_id = $1
-        UNION ALL SELECT 'vaults' FROM vaults WHERE telegram_chat_id = $1 AND user_id <> $2
-        UNION ALL SELECT 'catalog_vault_rebind_audit' FROM catalog_vault_rebind_audit WHERE from_chat_id = $1 OR to_chat_id = $1`, [toChat, userId])).rows;
-      if (inUse.length) throw stop('STOP-DATA', 'TO_CHAT_IN_USE', 'the destination chat already belongs to a library, another vault or an abandoned/retired chat (a chat belongs to one library forever)', { sources: inUse.map((r) => r.src) });
-      const lib = (await client.query(`SELECT authority, authority_epoch::text AS epoch FROM catalog_libraries WHERE user_id = $1${apply ? ' FOR UPDATE' : ''}`, [userId])).rows[0] || null;
-      const live = (await client.query(`SELECT
-          (SELECT count(*) FROM direct_operations d WHERE d.vault_id = $2 AND d.state NOT IN ('COMMITTED', 'FAILED'))::int AS legacy_ops,
-          (SELECT count(*) FROM catalog_operations o WHERE o.user_id = $1 AND o.status IN ('QUEUED', 'RUNNING', 'CANCELLING'))::int AS catalog_ops`, [userId, vaultId])).rows[0];
-      if (live.legacy_ops > 0 || live.catalog_ops > 0) throw stop('STOP-DATA', 'OPERATIONS_IN_FLIGHT', 'operations are in flight for this vault; drain them first', live);
-      if (authJson) {
-        const user = authJson.users.find((u) => String(u.id) === userId) || null;
-        if (!user) throw stop('STOP-DATA', 'JSON_USER_MISSING', 'the user is missing from the JSON-compat state', { user_id: userId });
-        if (String(user.storageChatId ?? '') !== fromChat) throw stop('STOP-DATA', 'JSON_CHAT_MISMATCH', 'the JSON-compat storageChatId differs from from_chat_id', { json: user.storageChatId ?? null, manifest: fromChat });
-      }
-      const quarantineRows = (await client.query('SELECT count(*)::int AS n FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL', [userId])).rows[0].n;
-      const plan = {
-        rebind_id: rebindId, user_id: userId, vault_id: vaultId, from_chat_id: fromChat, to_chat_id: toChat, library_authority: lib ? lib.authority : null,
-        writes: [
-          ...(lib ? ['catalog_chat_rebinds OPEN→APPLIED'] : []), 'vaults.telegram_chat_id (control-plane write path)',
-          ...(lib && lib.authority === 'POSTGRES' ? ['catalog_library_chats CURRENT→RETIRED + new CURRENT', 'catalog_libraries epoch+1 revision+1'] : []),
-          ...(quarantineRows ? [`control_plane_flush_quarantine resolved (${quarantineRows}) resolution=REBIND`] : []), 'catalog_vault_rebind_audit append', ...(authJson ? ['auth json storageChatId'] : []),
-        ],
-      };
-      if (!apply) return { exitCode: 0, result: { command: 'rebind-chat', mode: 'dry-run', outcome: 'WOULD_REBIND', plan, writes: 0 } };
-      if (lib) await client.query("INSERT INTO catalog_chat_rebinds(rebind_id, user_id, vault_id, from_chat_id, to_chat_id, state, manifest_sha256) VALUES ($1, $2, $3, $4, $5, 'OPEN', $6)", [rebindId, userId, vaultId, fromChat, toChat, manifestSha]);
-      await controlPlaneWriter.setVaultChat(client, { userId, vaultId, fromChatId: fromChat, toChatId: toChat });
-      if (lib && lib.authority === 'POSTGRES') {
-        await client.query("UPDATE catalog_library_chats SET state = 'RETIRED', retired_at = now() WHERE user_id = $1 AND state = 'CURRENT'", [userId]);
-        await client.query("INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state) VALUES ('telegram', $1, $2, $3, 'CURRENT')", [toChat, userId, vaultId]);
-        await client.query('UPDATE catalog_libraries SET authority_epoch = authority_epoch + 1, revision = revision + 1 WHERE user_id = $1', [userId]);
-      }
-      if (lib) await client.query("UPDATE catalog_chat_rebinds SET state = 'APPLIED', closed_at = now() WHERE rebind_id = $1", [rebindId]);
-      const resolved = await client.query("UPDATE control_plane_flush_quarantine SET resolved_at = now(), resolution = 'REBIND' WHERE user_id = $1 AND resolved_at IS NULL", [userId]);
-      await client.query('INSERT INTO catalog_vault_rebind_audit(rebind_id, environment_id, user_id, vault_id, from_chat_id, to_chat_id, library_authority, manifest_sha256, approval_ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-        [rebindId, environmentId, userId, vaultId, fromChat, toChat, lib ? lib.authority : null, manifestSha, approvalRef]);
-      if (authJson) {
-        const user = authJson.users.find((u) => String(u.id) === userId);
-        user.storageChatId = toChat;
-        writeJsonAtomic(authFile, authJson); // antes del COMMIT: si falla, la transacción SQL se revierte
-      }
-      const after = (await client.query('SELECT authority_epoch::text AS epoch FROM catalog_libraries WHERE user_id = $1', [userId])).rows[0] || null;
-      return { exitCode: 0, result: { command: 'rebind-chat', mode: 'apply', outcome: 'REBOUND', plan, rebind_id: rebindId, quarantine_resolved: resolved.rowCount, authority_epoch: after ? after.epoch : null, writes: plan.writes.length } };
-    });
-  }
-
   async function reset(flags) {
     const apply = flags.apply === true;
     const manifest = loadManifest(flags);
@@ -523,9 +439,6 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     const userId = requireText(manifest, 'user_id');
     const vaultId = requireText(manifest, 'vault_id');
     const inventorySha = requireText(manifest, 'inventory_sha256', { pattern: HEX_RE });
-    const legacyChat = requireText(manifest, 'legacy_chat_id', { pattern: CHAT_RE });
-    const newChat = requireText(manifest, 'new_chat_id', { pattern: CHAT_RE });
-    if (legacyChat === newChat) throw stop('STOP-CONTRACT', 'SAME_CHAT', 'legacy_chat_id and new_chat_id are equal');
     const approval = manifest.approval || {};
     if (approval.marked_discardable !== true) throw stop('STOP-APPROVAL', 'VAULT_NOT_MARKED_DISCARDABLE', 'the owner must mark this vault as discardable in the inspect inventory (approval.marked_discardable=true); without a marked inventory there is no reset');
     const approvalRef = requireText(approval, 'ref', { where: 'approval' });
@@ -533,7 +446,7 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
 
     return withTx(apply, async (client) => {
       await requireActivation(client, environmentId);
-      const vault = (await client.query(`SELECT id, user_id, telegram_chat_id FROM vaults WHERE user_id = $1${apply ? ' FOR UPDATE' : ''}`, [userId])).rows[0] || null;
+      const vault = (await client.query(`SELECT id, user_id FROM vaults WHERE user_id = $1${apply ? ' FOR UPDATE' : ''}`, [userId])).rows[0] || null;
       if (!vault) throw stop('STOP-DATA', 'VAULT_MISSING', 'no vault for this user', { user_id: userId });
       if (String(vault.id) !== vaultId) throw stop('STOP-DATA', 'VAULT_ID_MISMATCH', 'vaults.id differs from the manifest (R12): resolve the divergence, never pick one by intuition', { sql: vault.id, manifest: vaultId });
       // 3. Fila existente (antes del hash: una biblioteca ya reiniciada cambia el inventario por construcción).
@@ -548,24 +461,17 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
       // 1. Hash del inventario bajo el lock (TOCTOU).
       const inv = await inventory(client, { userId });
       const entry = inv.vaults[0];
-      if (entry.inventory_sha256 !== inventorySha) throw stop('STOP-DATA', 'INVENTORY_CHANGED', 'the vault inventory differs from the manifest (TOCTOU): re-run inspect after rebind-chat and review again', { expected: inventorySha, actual: entry.inventory_sha256 });
+      if (entry.inventory_sha256 !== inventorySha) throw stop('STOP-DATA', 'INVENTORY_CHANGED', 'the vault inventory differs from the manifest (TOCTOU): re-run inspect and review again', { expected: inventorySha, actual: entry.inventory_sha256 });
       // 2. Operaciones legacy en vuelo.
       if (entry.counts.direct_operations_live > 0 || entry.counts.trash_purges_open > 0) throw stop('STOP-DATA', 'LEGACY_OPERATIONS_IN_FLIGHT', 'legacy operations are in flight for this vault', entry.counts);
-      // 4. Chat nuevo puesto por rebind-chat y no registrado.
-      if (String(vault.telegram_chat_id) !== newChat) throw stop('STOP-DATA', 'VAULT_CHAT_NOT_REBOUND', 'the vault does not point to new_chat_id yet: run rebind-chat --apply first (§4.2.4)', { sql: String(vault.telegram_chat_id), manifest: newChat });
-      const audit = (await client.query('SELECT rebind_id FROM catalog_vault_rebind_audit WHERE user_id = $1 AND vault_id = $2 AND from_chat_id = $3 AND to_chat_id = $4 ORDER BY applied_at DESC LIMIT 1', [userId, vaultId, legacyChat, newChat])).rows[0] || null;
-      if (!audit) throw stop('STOP-DATA', 'REBIND_AUDIT_MISSING', 'the chat change was not made by rebind-chat (no audit row legacy→new)', { legacy_chat_id: legacyChat, new_chat_id: newChat });
-      const chatRows = (await client.query("SELECT chat_id, user_id, state FROM catalog_library_chats WHERE provider = 'telegram' AND chat_id = ANY($1::text[])", [[newChat, legacyChat]])).rows;
-      if (chatRows.some((c) => c.chat_id === newChat)) throw stop('STOP-DATA', 'NEW_CHAT_ALREADY_REGISTERED', 'the new chat is already registered in catalog_library_chats', { chat_id: newChat });
-      if (chatRows.some((c) => c.chat_id === legacyChat && String(c.user_id) !== userId)) throw stop('STOP-DATA', 'LEGACY_CHAT_OWNED_ELSEWHERE', 'the legacy chat belongs to another library', { chat_id: legacyChat });
       const generations = (await client.query("SELECT generation_id, status, origin FROM catalog_generations WHERE user_id = $1 ORDER BY created_at", [userId])).rows;
       const uuid = randomUUID();
       const generationId = `reset-${uuid}`;
       const plan = {
         user_id: userId, vault_id: vaultId, library: lib ? `UPDATE (${lib.authority} → POSTGRES, epoch ${lib.epoch}+1)` : 'INSERT POSTGRES', generation_id: generationId, origin: 'RESET',
-        retire_generations: generations.filter((g) => g.status !== 'RETIRED').map((g) => g.generation_id), chats: { current: newChat, legacy_abandoned: legacyChat }, rebind_id: audit.rebind_id,
-        abandoned: { legacy_chat_id: legacyChat, pointer: entry.pointer, quota_index_message_id: entry.quota_index_message_id, counts: entry.counts },
-        not_done: ['no DELETE of legacy rows', 'no media or INDEX deletion in Telegram (T24-N, separate authorization)'],
+        retire_generations: generations.filter((g) => g.status !== 'RETIRED').map((g) => g.generation_id),
+        abandoned: { pointer: entry.pointer, quota_index_message_id: entry.quota_index_message_id, counts: entry.counts },
+        not_done: ['no chat registered or retired (the library lives in the shared drawers)', 'no DELETE of legacy rows', 'no media or INDEX deletion in Telegram (T24-N, separate authorization)'],
       };
       if (!apply) return { exitCode: 0, result: { command: 'reset', mode: 'dry-run', outcome: 'WOULD_RESET', plan, writes: 0 } };
       let era;
@@ -580,12 +486,8 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
             revision = revision + 1, active_generation_id = $2, active_count = 0, trash_count = 0, purging_count = 0, pending_count = 0, export_bytes_estimate = 0,
             cleanup_enabled = false, restore_hold = true WHERE user_id = $1 RETURNING authority_era::text AS era`, [userId, generationId])).rows[0].era;
       }
-      const descriptor = canonicalJson({ kind: 'RESET', era, vault_id: vaultId, chat_id: newChat, abandoned: plan.abandoned, ledger_sha256: entry.inventory_sha256, manifest_sha256: manifestSha, inventory_sha256: inventorySha, rebind_id: audit.rebind_id, run_id: runId, approval_ref: approvalRef });
+      const descriptor = canonicalJson({ kind: 'RESET', era, vault_id: vaultId, abandoned: plan.abandoned, ledger_sha256: entry.inventory_sha256, manifest_sha256: manifestSha, inventory_sha256: inventorySha, run_id: runId, approval_ref: approvalRef });
       await client.query(RESET_LIBRARY_SQL.insertGeneration, [userId, generationId, `reset:${uuid}`, sha256Hex(descriptor), descriptor]);
-      // 4/6. Chats: el legacy queda LEGACY_ABANDONED (el worker nativo nunca escribe ni borra en él); el nuevo es CURRENT.
-      await client.query(`INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state, retired_at) VALUES ('telegram', $1, $2, $3, 'LEGACY_ABANDONED', now())
-        ON CONFLICT (provider, chat_id) DO UPDATE SET state = 'LEGACY_ABANDONED', retired_at = now() WHERE catalog_library_chats.user_id = EXCLUDED.user_id`, [legacyChat, userId, vaultId]);
-      await client.query(RESET_LIBRARY_SQL.insertCurrentChat, [newChat, userId, vaultId]);
       // 7. Capacidades Direct vivas revocadas; el vault deja de esperar bootstrap.
       await client.query(RESET_LIBRARY_SQL.revokeCapabilities, [userId]);
       await client.query(RESET_LIBRARY_SQL.finishBootstrap, [vaultId, userId]);
@@ -644,12 +546,11 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     const parsed = parseArgs(argv);
     const command = parsed._[0];
     if (parsed.flags.help || command === 'help') return { exitCode: 0, result: { help: HELP } };
-    if (!command) throw usage('a command is required (inspect | activate | rebind-chat | reset | allow-bots | --help)');
+    if (!command) throw usage('a command is required (inspect | activate | reset | allow-bots | --help)');
     if (parsed._.length > 1) throw usage(`unexpected positional arguments: ${parsed._.slice(1).join(' ')}`);
     switch (command) {
       case 'inspect': return inspect(parsed.flags);
       case 'activate': return activate(parsed.flags);
-      case 'rebind-chat': return rebindChat(parsed.flags);
       case 'reset': return reset(parsed.flags);
       case 'allow-bots': return allowBots(parsed.flags);
       default: throw usage(`unknown command "${command}"; T17 has no import-shadow/compare/freeze/drain/cutover/rollback commands (NATIVO r2.1 §8)`);
@@ -661,7 +562,7 @@ function createNativeCli({ pool, now = () => new Date(), randomUUID = () => cryp
     return { stop: 'ERROR', code: error && error.code ? String(error.code) : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
 
-  return Object.freeze({ run, describeError, inspect, activate, rebindChat, reset, allowBots, HELP });
+  return Object.freeze({ run, describeError, inspect, activate, reset, allowBots, HELP });
 }
 
-module.exports = { createNativeCli, NativeCliError, HELP, VERSION, parseArgs, inventory, compareJsonCompat, sqlControlPlaneWriter, VAULT_INVENTORY_SQL };
+module.exports = { createNativeCli, NativeCliError, HELP, VERSION, parseArgs, inventory, compareJsonCompat, VAULT_INVENTORY_SQL };

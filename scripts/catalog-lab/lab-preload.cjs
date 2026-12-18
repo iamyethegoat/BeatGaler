@@ -4,11 +4,16 @@
 //  - el NAVEGADOR del LAB habla con el fake por un doble HTTP propio de este proceso de pruebas (/lab-telegram/read|send, puerto Cloud+5), que
 //    sustituye a MTProto solo en `vite dev` (VITE_CATALOG_LAB_DIRECT); mismo contrato que Direct B: ticket → envío → recibo;
 //  - la siembra usa ese mismo flujo (operación → ticket → envío al fake → recibo → verify → commit) en UNA sola ejecución del Cloud.
+//  - Ola 2 (BGE1): el fake guarda bytes CIFRADOS. La siembra cifra cada parte con una clave propia (W1, catalogFileCipher.ts) y la declara con
+//    la operación (parts con plainSize y tamaño/sha cifrados; keys por slot). El navegador del LAB descifra en la página.
+//  - Ola 2 (cajones): los envíos van al cajón OPEN del LAB (lab-bootstrap) con un arriendo real del Cloud (reserva + vínculo); solo la sesión
+//    MTProto es simulada (sessionSource/bindBuilder de abajo). El LAB no tiene MASTER: el monitor de membresía falla sin tocar nada.
 // Solo laboratorio: se niega fuera de NODE_ENV=development + BEATGALER_DEPLOYMENT_ENV=test y de la base del LAB.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const http = require('node:http');
+const { pathToFileURL } = require('node:url');
 const L = require('./lab-env.cjs');
 const R = path.join(L.ROOT, 'cloud-server') + '/';
 const cfg = JSON.parse(fs.readFileSync(L.CFG_FILE, 'utf8'));
@@ -20,7 +25,6 @@ const bigInt = require(R + 'node_modules/big-integer');
 const g = require(R + 'catalog/transport-gateway.js');
 const telegramOp = require(R + 'operator/telegram-file-io.js');
 const { createFakeTelegramServer } = require(R + 'tests/helpers/catalog-fake-mtproto.cjs');
-const catalogMedia = require(R + 'catalog/media');
 const catalogPurge = require(R + 'catalog/purge');
 const catalogDirect = require(R + 'catalog/direct');
 const catalogPrefixPacks = require(R + 'catalog/prefix-packs');
@@ -28,6 +32,7 @@ const catalogOperations = require(R + 'catalog/operations');
 const catalogQueries = require(R + 'catalog/queries');
 const catalogCommands = require(R + 'catalog/commands');
 const { createCatalogWorker } = require(R + 'catalog/worker');
+const drawerOperator = require(R + 'drawer-operator.js');
 
 const server = createFakeTelegramServer();
 const client = server.session({ selfId: '20' });
@@ -46,10 +51,14 @@ wrap(catalogCommands, 'buildCatalogCommands', null, 'commands');
 wrap(catalogQueries, 'buildCatalogQueries', null, 'queries');
 wrap(catalogPurge, 'buildCatalogPurge', (o) => ({ ...o, gateway }), 'purge');
 wrap(catalogPrefixPacks, 'buildPrefixPacks', (o) => ({ ...o, gateway }));
+// LAB sin MASTER: el monitor de membresía de los cajones nunca abre una sesión (su pasada termina en drawer-monitor-failed).
+drawerOperator.openMasterSession = async () => { throw Object.assign(new Error('LAB: no MASTER session'), { code: 'LAB_NO_MASTER' }); };
 const origDirect = catalogDirect.buildCatalogDirect;
 catalogDirect.buildCatalogDirect = (options) => {
-  // LAB: tope de PROJECT holgado (Access sandbox no configurado). La sesión MTProto real no se usa: el navegador del LAB va por el doble HTTP.
-  const direct = origDirect(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }) });
+  // LAB: tope de PROJECT holgado (Access sandbox no configurado). La sesión MTProto real no se usa: el navegador del LAB va por el doble HTTP,
+  // así que la sesión del arriendo no lleva credenciales ni clave temporal (solo el modo).
+  const direct = origDirect(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }),
+    sessionSource: async () => ({ ok: true, mode: 'lab-fake' }), bindBuilder: async (session) => session });
   if (direct) setTimeout(() => { startWorkerAndSeed(options.pool, direct).catch((e) => console.error('[lab] seed failed', e.stack || e.message, JSON.stringify(e.detail || null), e.cause && (e.cause.message || e.cause))); }, 50);
   return direct;
 };
@@ -79,6 +88,16 @@ const RUN = crypto.randomBytes(3).toString('hex');
 const PNG_1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
+// BGE1 (W1): la misma fuente que usa el navegador. Cada parte, una clave nueva (nunca se reutiliza con otro contenido).
+let cipherModule = null;
+const bge1 = async () => (cipherModule ??= await import(pathToFileURL(path.join(L.ROOT, 'src', 'features', 'library', 'catalog', 'catalogFileCipher.ts')).href));
+async function sealPart(slotKey, plain) {
+  const c = await bge1();
+  const { keyId, raw } = c.generateFileKey();
+  const sealed = Buffer.from(await c.encryptPart(await c.importFileKey(raw), keyId, 0, new Uint8Array(plain), plain.length, 0));
+  return { sealed, key: { slotKey, keyId, key: Buffer.from(raw).toString('base64url'), plainSha256: sha(plain) } };
+}
+
 // Audio de siembra: MP3 reales de tmp/gallery-test si existen; si no, MP3 sintético (frames MPEG1 L3 128 kbps/44.1 kHz silenciosos).
 function silentMp3(seconds) {
   const frame = Buffer.alloc(417); frame[0] = 0xff; frame[1] = 0xfb; frame[2] = 0x90; frame[3] = 0x00;
@@ -105,16 +124,33 @@ async function startWorkerAndSeed(pool, direct) {
   const tagsPool = ['trap', 'drill', 'lofi', 'boombap', 'house', 'ambient', 'rnb', 'afro'];
   const keys = ['Cm', 'Am', 'F#m', 'G', 'Dm', 'Bb', 'E', 'Abm'];
   const hdr = { userId, era: lib.era, epoch: lib.epoch };
+  // Arriendo de la siembra (una «sesión web» sintética): reserva y vínculo; se vuelve a vincular antes de que caduque.
+  const webSessionHash = sha(`lab-seed-${RUN}`);
+  const leaseS = 600; let sessionId = null; let leaseUntil = 0;
+  const lease = async () => {
+    if (sessionId && Date.now() < leaseUntil - 120_000) return sessionId;
+    sessionId ??= (await direct.startSession({ userId, webSessionHash })).session_id;
+    const expiresAt = Math.floor(Date.now() / 1000) + leaseS;
+    await direct.startSession({ userId, webSessionHash, sessionId, tempAuthMetadata: { expiresAt } });
+    leaseUntil = expiresAt * 1000;
+    return sessionId;
+  };
   const t0 = Date.now();
   for (let i = have; i < N; i++) {
     const bytes = i < 6 ? audio.big : audio.small; // 6 beats con audio largo para reproducción; el resto cortos (virtualización)
-    const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: bytes.length, sha256: sha(bytes), filename: `beat-${i}.mp3`, mime: 'audio/mpeg' }];
-    if (i % 3 === 0) parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, size: PNG_1x1.length, sha256: sha(PNG_1x1), filename: 'cover.png', mime: 'image/png' });
+    const master = await sealPart('MASTER', bytes);
+    const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, plainSize: bytes.length, size: master.sealed.length, sha256: sha(master.sealed), filename: `beat-${i}.mp3`, mime: 'audio/mpeg', payload: master.sealed }];
+    const fileKeys = [master.key];
+    if (i % 3 === 0) {
+      const cover = await sealPart('ARTWORK', PNG_1x1);
+      parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, plainSize: PNG_1x1.length, size: cover.sealed.length, sha256: sha(cover.sealed), filename: 'cover.png', mime: 'image/png', payload: cover.sealed });
+      fileKeys.push(cover.key);
+    }
     const metadata = { name: `V09 Beat ${String(i).padStart(3, '0')}`, bpm: String(80 + (i * 7) % 90), key: keys[i % keys.length], tags: [tagsPool[i % tagsPool.length], ...(i % 5 === 0 ? [tagsPool[(i + 3) % tagsPool.length]] : [])], rating: i % 6, color: '#3a3a3a', color2: '#777777' };
-    const op = await ops.createOperation({ ...hdr, idempotencyKey: `lab-seed-${RUN}-${i}`, intent: { kind: 'IMPORT', parts, metadata } });
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: `lab-seed-${RUN}-${i}`, intent: { kind: 'IMPORT', parts: parts.map(({ payload, ...spec }) => spec), keys: fileKeys, metadata } });
     for (const p of parts) {
-      const payload = p.role === 'ARTWORK' ? PNG_1x1 : bytes;
-      const t = await direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: p.partKey });
+      const { payload } = p;
+      const t = await direct.issueSendTicket({ ...hdr, webSessionHash, sessionId: await lease(), operationId: op.operationId, partKey: p.partKey });
       const sent = await browser.sendPart({ operationId: op.operationId, partKey: p.partKey, randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: payload.length, buffer: payload }, mimeType: t.mime, fileName: t.filename });
       const up = await direct.submitReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
       if (i === 0) console.log('[lab] upload', p.partKey, JSON.stringify({ upload: up && up.upload }));
@@ -130,6 +166,7 @@ async function startWorkerAndSeed(pool, direct) {
     if (c.operation.status !== 'COMMITTED') { console.error('[lab] commit not committed', i, c.operation.status); return; }
     if (i % 50 === 0) console.log(`[lab] seeded ${i + 1}/${N}`);
   }
+  if (sessionId) await direct.stopSession({ userId, webSessionHash, sessionId });
   global.__lab.seeded = true;
   console.log(`[lab] seed done N=${N} in ${Date.now() - t0}ms; fake messages=${server.messages().length}`);
 }

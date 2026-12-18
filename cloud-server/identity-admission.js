@@ -2,36 +2,25 @@
 
 // E5 · P9-B. Admission rules of the account authority (contract §1.3, §2 rule 2, §3.2, §4.3 and §8), without callbacks.
 // - `createSealedCommand`: one command = one transaction; `ev` (evidence of this attempt) or the seal decides a lost COMMIT.
-// - `admitBegin`: the closed `begin.admission` of the vault (account, signup or provider), inside the caller's transaction.
+// - `admitBegin`: the closed admission that creating a vault requires (account, signup or provider), inside the caller's
+//   transaction (identity-vaults.create).
 // - `admitSession`: `U FOR SHARE` and a fresh read of the actor session (Direct, checkout and portal; wired in PD/P10).
-// - `lockCapacity` / `lockAssignment`: the two-integer advisory keys `(2,0)` and `(3,0)` of §3.2. P10 moves the current
-//   takes (identity-vaults.js and direct-vault-assignment.js) to them in one change; until then nothing calls them.
-// Nothing here is connected before P10.
+// Ola 2: the advisory keys of the private group per account left with it (capacity `(2,0)` and bot assignment `(3,0)`):
+// creating a vault no longer counts anything and no bot is assigned per vault.
 
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
 const { stableUserId } = require('./identity-primitives');
 const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-account-auth');
 
-const CAPACITY_LOCK = Object.freeze([2, 0]);
-const ASSIGNMENT_LOCK = Object.freeze([3, 0]);
-const TWO_KEY_LOCK = 'SELECT pg_advisory_xact_lock($1::integer, $2::integer)';
-const MIN_LEASE_MS = 120_000;
-const MAX_LEASE_MS = 300_000;
+// How long an admission renews the reservation of an installation or the concession of a signup.
+const LEASE_MS = 120_000;
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const PROVIDER_PROVISIONAL = /^oauth:(?:google|x):[0-9a-f]{64}$/;
-// What begin may answer about its admission. Everything else stays SESSION_AUTHORITY_UNAVAILABLE.
+// What creating a vault may answer about its admission. Everything else stays SESSION_AUTHORITY_UNAVAILABLE.
 const ADMISSION_ERRORS = Object.freeze(['IDENTITY_INPUT_INVALID', 'IDENTITY_PROOF_INVALID', 'SESSION_INVALID',
   'SIGNUP_CONCESSION_LOST', 'OAUTH_INSTALLATION_INVALID', 'OAUTH_EPOCH_INVALID', 'OAUTH_EPOCH_UNAVAILABLE']);
-
-function lockCapacity(tx) {
-  return tx.query(TWO_KEY_LOCK, [...CAPACITY_LOCK]);
-}
-
-function lockAssignment(client) {
-  return client.query(TWO_KEY_LOCK, [...ASSIGNMENT_LOCK]);
-}
 
 // The witness takes U NO KEY UPDATE (the writer's lock) in a fresh transaction. Evidence of this attempt confirms the whole
 // transaction even if another command moved the seal since; without evidence, only this command's seal does (§2 rule 2).
@@ -123,11 +112,10 @@ async function leaseUntil(tx, lease, signupId = null) {
   return rows[0].until;
 }
 
-// §4.3: called by begin after `U NO KEY UPDATE` and the tombstone check, before the capacity lock. Order inside:
+// §4.3: called by identity-vaults.create after `U NO KEY UPDATE` and the tombstone check. Order inside:
 // reservation or link → concession (signups) → renew both. The caller repeats its own final check later.
-async function admitBegin(tx, { userId, admission, leaseMs = MIN_LEASE_MS }) {
+async function admitBegin(tx, { userId, admission }) {
   checkAdmission(admission);
-  const lease = Math.min(MAX_LEASE_MS, Math.max(MIN_LEASE_MS, Number(leaseMs) || 0));
   if (admission.kind === 'account') {
     const { sessionHash, generation, startSnapshot } = admission.proof;
     if (sessionHash !== undefined) await requireSession(tx, { userId, sessionHash });
@@ -143,7 +131,7 @@ async function admitBegin(tx, { userId, admission, leaseMs = MIN_LEASE_MS }) {
     // §1.5: the epoch is checked before the first write.
     await requireOAuthEpoch(tx.query, admission.authorityEpoch);
     await renewReservation(tx, { installationId: admission.installationId, userId, token: admission.token,
-      until: await leaseUntil(tx, lease), code: 'OAUTH_INSTALLATION_INVALID' });
+      until: await leaseUntil(tx, LEASE_MS), code: 'OAUTH_INSTALLATION_INVALID' });
     return { kind: 'provider' };
   }
   const { signupId, activationId } = admission;
@@ -158,9 +146,9 @@ async function admitBegin(tx, { userId, admission, leaseMs = MIN_LEASE_MS }) {
   const live = await tx.query(`SELECT 1 FROM pending_signups WHERE id = $1 AND status = 'PROVISIONING'
     AND activation_id = $2::uuid AND verified_at IS NOT NULL AND archived_at IS NULL AND activated_user_id IS NULL
     AND expires_at > clock_timestamp() + interval '1 millisecond' * $3 AND activation_until > clock_timestamp()`,
-  [signupId, activationId, MIN_LEASE_MS]);
+  [signupId, activationId, LEASE_MS]);
   if (live.rowCount !== 1) throw failure('SIGNUP_CONCESSION_LOST');
-  const until = await leaseUntil(tx, lease, signupId);
+  const until = await leaseUntil(tx, LEASE_MS, signupId);
   if (before.installation_id) {
     await renewReservation(tx, { installationId: before.installation_id, userId, until,
       token: `signup:${signupId}:${activationId}`, code: 'SIGNUP_CONCESSION_LOST' });
@@ -183,5 +171,4 @@ async function admitSession(query, { userId, sessionHash }) {
   return { userId, sessionHash, email: rows[0].email ?? null };
 }
 
-module.exports = { ADMISSION_ERRORS, ASSIGNMENT_LOCK, CAPACITY_LOCK, admitBegin, admitSession, createSealedCommand,
-  lockAssignment, lockCapacity };
+module.exports = { ADMISSION_ERRORS, admitBegin, admitSession, createSealedCommand };

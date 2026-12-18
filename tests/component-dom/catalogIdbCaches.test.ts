@@ -190,6 +190,12 @@ describe("IndexedDB · prefijos de audio", () => {
     expect(await again.usage("a")).toEqual({ entries: 1, bytes: PREFIX_BYTES });
     stored.bytes[0] ^= 0xff; // bytes dañados en disco → se descarta
     expect(await again.get("a", sha(f))).toBeNull(); expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([]);
+    // Ola 2: entrada de antes (128 KiB exactos, hash propio correcto) ≠ 2 trozos BGE1 en claro → se descarta y su sitio queda libre
+    const old = f.subarray(0, 131_072);
+    idb.dump(PDB, "prefixes")!.set(`a|${sha(f)}`, { ...stored, bytes: old.slice(), prefixSha256: sha(old) });
+    const after = prefix({}, idb).cache;
+    expect(await after.get("a", sha(f))).toBeNull(); expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([]);
+    expect(await after.put({ account: "a", fileSha256: sha(f), fileSize: f.length, bytes: old, source: "pack" })).toBe(false); // tampoco se acepta al guardar
   });
 
   it("LRU por bytes: expulsa el de menor `lastUsed` en memoria; el uso (get) NO se persiste → tras recargar el índice sale solo de las claves y lo de visitas anteriores sale antes que lo usado en esta; un prefijo mayor que el tope se guarda y se expulsa a sí mismo", async () => {

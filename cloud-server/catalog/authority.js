@@ -4,14 +4,16 @@
 //  - provisionLibrary(): POST idempotente por user_id, una transacción corta, sin red, lock del vault (FOR UPDATE) y
 //    predicado nativo íntegro en SQL. Si no se cumple: ROLLBACK, 409 LIBRARY_RESET_REQUIRED y 0 escrituras.
 //  - Faltan flag, activación, PG o authority postgres: 503 CATALOG_UNAVAILABLE. Un error SQL nunca implica catálogo vacío.
-//  - Guardas §12 del control-plane JSON y rechazo en origen de rebind (§6.2.1).
+//  - Guardas §12 del control-plane JSON.
+//  - Ola 2 (un solo sistema): la biblioteca nace sin chat. Sus archivos van a los cajones compartidos; nada aquí lee ni
+//    escribe catalog_library_chats ni vaults.telegram_chat_id.
 // No importa INDEX ni consulta Telegram. No contiene ninguna ruta de borrado de cuenta (§6.1 deshabilitado).
 
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { readCatalogConfig, NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV } = require('./config');
 
-// Alta nativa y reset de la CLI comparten las sentencias, con sus variantes de retorno y procedencia.
+// Alta nativa y reset de la CLI comparten las sentencias, con sus variantes de retorno y procedencia. Ninguna registra chat.
 function libraryBirthSql({ eraColumn, origin, revokeReason }) {
   return Object.freeze({
     insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
@@ -19,7 +21,6 @@ function libraryBirthSql({ eraColumn, origin, revokeReason }) {
       VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING ${eraColumn}`,
     insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
       VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), '${origin}')`,
-    insertCurrentChat: "INSERT INTO catalog_library_chats(provider, chat_id, user_id, vault_id, state) VALUES ('telegram', $1, $2, $3, 'CURRENT')",
     revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = '${revokeReason}' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
     finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
   });
@@ -53,9 +54,9 @@ function canonicalJson(value) {
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-// Descriptor canónico de una generación nativa vacía (§3.4.2): su SHA-256 es el source_hash.
-function nativeGenerationDescriptor({ era, chatId, vaultId }) {
-  return { schema: 'beatgaler.catalog.generation', version: 1, origin: 'NATIVE', authority_era: String(era), vault_id: String(vaultId), chat_id: String(chatId), beats: 0 };
+// Descriptor canónico de una generación nativa vacía (§3.4.2): su SHA-256 es el source_hash. Ola 2: sin chat (chat_id null).
+function nativeGenerationDescriptor({ era, vaultId }) {
+  return { schema: 'beatgaler.catalog.generation', version: 1, origin: 'NATIVE', authority_era: String(era), vault_id: String(vaultId), chat_id: null, beats: 0 };
 }
 
 function authorityConfig({ nativeEnabled, accountDeletionRequested }) {
@@ -110,8 +111,7 @@ function containsDirectCredentials(value) {
 //  garbage_journal (0001:163), index_observations (0001:155), direct_operations no terminales (0001:139) y
 //  direct_capabilities de tipo INDEX (0005:3; conjunto INDEX_OPERATION_TYPES).
 const VAULT_PREDICATE_SQL = (forUpdate) => `
-  SELECT v.id, v.user_id, v.telegram_chat_id, v.catalog_native_eligible, v.index_bootstrap_pending, v.transport_bot_id,
-    EXISTS (SELECT 1 FROM catalog_library_chats c WHERE c.provider = 'telegram' AND c.chat_id = v.telegram_chat_id) AS chat_known,
+  SELECT v.id, v.user_id, v.catalog_native_eligible, v.index_bootstrap_pending, v.transport_bot_id,
     EXISTS (SELECT 1 FROM vault_index_pointers p WHERE p.vault_id = v.id) AS t_vault_index_pointers,
     EXISTS (SELECT 1 FROM library_quota_state q WHERE q.user_id = v.user_id) AS t_library_quota_state,
     EXISTS (SELECT 1 FROM library_beats b WHERE b.user_id = v.user_id) AS t_library_beats,
@@ -130,8 +130,7 @@ const LIBRARY_SQL = (forUpdate) => `
   SELECT l.user_id, l.vault_id, l.authority, l.migration_state, l.authority_era, l.authority_epoch::text AS authority_epoch,
     l.revision::text AS revision, l.active_generation_id, l.active_count::text AS active_count, l.trash_count::text AS trash_count,
     l.purging_count::text AS purging_count, l.pending_count::text AS pending_count, l.cleanup_enabled, l.restore_hold, l.created_at,
-    g.origin AS generation_origin, g.status AS generation_status,
-    (SELECT c.chat_id FROM catalog_library_chats c WHERE c.user_id = l.user_id AND c.state = 'CURRENT') AS current_chat_id
+    g.origin AS generation_origin, g.status AS generation_status
   FROM catalog_libraries l
   LEFT JOIN catalog_generations g ON g.user_id = l.user_id AND g.generation_id = l.active_generation_id
   WHERE l.user_id = $1${forUpdate ? ' FOR UPDATE OF l' : ''}`;
@@ -141,7 +140,6 @@ function evaluateNativePredicate(row, activation) {
   if (!row) return { eligible: false, reasons: ['NO_VAULT'] };
   if (row.catalog_native_eligible !== true) reasons.push('NOT_MARKED_ELIGIBLE');
   if (row.index_bootstrap_pending !== true) reasons.push('BOOTSTRAP_NOT_PENDING');
-  if (row.chat_known) reasons.push('CHAT_ALREADY_REGISTERED');
   for (const [key, value] of Object.entries(row)) if (key.startsWith('t_') && value === true) reasons.push(`LEGACY_TRACE:${key.slice(2)}`);
   if (row.transport_bot_id && activation && !activation.transportBotIds.includes(String(row.transport_bot_id))) reasons.push('TRANSPORT_BOT_NOT_ALLOWED');
   return { eligible: reasons.length === 0, reasons };
@@ -152,7 +150,6 @@ function contextOf(lib) {
     authority: 'POSTGRES',
     user_id: lib.user_id,
     vault_id: lib.vault_id,
-    chat_id: lib.current_chat_id || null,
     authority_era: String(lib.authority_era),
     authority_epoch: String(lib.authority_epoch),
     revision: String(lib.revision),
@@ -248,9 +245,8 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
         // 5. Escrituras en orden §3.4.5 (la FK a la generación es DEFERRABLE INITIALLY DEFERRED).
         const generationId = `native-${randomUUID()}`;
         const lib = (await client.query(PROVISION_LIBRARY_SQL.insertLibrary, [uid, vault.id, generationId])).rows[0];
-        const descriptor = canonicalJson(nativeGenerationDescriptor({ era: lib.authority_era, chatId: vault.telegram_chat_id, vaultId: vault.id }));
+        const descriptor = canonicalJson(nativeGenerationDescriptor({ era: lib.authority_era, vaultId: vault.id }));
         await client.query(PROVISION_LIBRARY_SQL.insertGeneration, [uid, generationId, `native:${generationId.slice(7)}`, sha256Hex(descriptor), descriptor]);
-        await client.query(PROVISION_LIBRARY_SQL.insertCurrentChat, [vault.telegram_chat_id, uid, vault.id]);
         await client.query(PROVISION_LIBRARY_SQL.revokeCapabilities, [uid]);
         await client.query(PROVISION_LIBRARY_SQL.finishBootstrap, [vault.id, uid]);
         const created = (await client.query(LIBRARY_SQL(false), [uid])).rows[0];
@@ -280,20 +276,7 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
     return contextOf(lib);
   }
 
-  // §6.2.1 Rechazo en origen: cambiar el chat de un vault con biblioteca POSTGRES exige un rebind OPEN hacia ese chat.
-  async function assertVaultRebindAllowed({ userId, fromChatId = null, toChatId = null } = {}, client = pool) {
-    const uid = requireUserId(userId);
-    const lib = (await client.query("SELECT 1 FROM catalog_libraries WHERE user_id = $1 AND authority = 'POSTGRES'", [uid])).rows[0];
-    if (!lib) return { native: false };
-    const from = fromChatId == null ? null : String(fromChatId);
-    const to = toChatId == null ? null : String(toChatId);
-    const open = (await client.query(`SELECT 1 FROM catalog_chat_rebinds WHERE user_id = $1 AND state = 'OPEN'
-      AND ($2::text IS NULL OR from_chat_id = $2) AND ($3::text IS NULL OR to_chat_id = $3)`, [uid, from, to])).rows[0];
-    if (!open) throw new CatalogAuthorityError('CATALOG_VAULT_REBIND_FORBIDDEN', 409, 'vault chat of a native library can only change through rebind-chat', { user_id: uid });
-    return { native: true, rebind: true };
-  }
-
-  return Object.freeze({ config, availability, resolveContext, provisionLibrary, requireLibraryForMutation, assertVaultRebindAllowed, evaluateNativePredicate });
+  return Object.freeze({ config, availability, resolveContext, provisionLibrary, requireLibraryForMutation, evaluateNativePredicate });
 }
 
 // §12.2: control-plane JSON con pool y activación o bibliotecas → el arranque se niega (STOP-ENV).

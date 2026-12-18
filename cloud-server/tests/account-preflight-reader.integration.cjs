@@ -2,6 +2,7 @@
 
 // Simulacro de predespliegue (2026-12-03): producción corre 0042 y el arranque nuevo ejecuta el preflight P7 ANTES de migrar.
 // El lector leía account_tombstones (0043) y vault_creations (0046) y el Cloud nuevo no arrancaba sobre una base 0042.
+// Ola 2: vault_creations ya no se lee (solo guardaba el historial del grupo de MASTER de cada cuenta).
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { Pool } = require('pg');
@@ -20,12 +21,12 @@ test('P7 lee una base anterior a 0043 sin inventar tablas y falla cerrado si una
     await applyMigrations(pool, upTo('0042'));
     await pool.query(`INSERT INTO users(id, username, username_source, email, password_hash, password_hash_algorithm, password_salt)
       VALUES ('usr_p7', 'p7#0001', 'beatgaler', 'p7@example.test', 'h', 'scrypt-v1', 's')`);
-    for (const table of ['account_tombstones', 'vault_creations']) {
+    for (const table of ['account_tombstones']) {
       assert.equal((await pool.query('SELECT to_regclass($1) AS t', [`public.${table}`])).rows[0].t, null, `${table} no existe en 0042`);
     }
     const snapshot = await readAccountPreflightSnapshot(pool);
     assert.deepEqual(snapshot.tombstones, []);
-    assert.deepEqual(snapshot.vaultCreations, []);
+    assert.equal(Object.hasOwn(snapshot, 'vaultCreations'), false);
     assert.equal(snapshot.users.length, 1);
     const result = analyzeAccountPreflight(snapshot);
     assert.equal(result.status, 'READY', JSON.stringify(result.blockers));

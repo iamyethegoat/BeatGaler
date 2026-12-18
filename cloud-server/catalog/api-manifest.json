@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 14,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b",
+  "version": 15,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2",
   "date": "2026-11-09",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
@@ -162,7 +162,7 @@
       "path": "/context",
       "status": "delivered",
       "task": "T05/T06",
-      "response": "{authority, user_id, vault_id, chat_id, authority_era, authority_epoch, revision, generation_id, generation_origin, migration_state, counts, restore_hold, cleanup_enabled, capabilities, limits}",
+      "response": "{authority, user_id, vault_id, authority_era, authority_epoch, revision, generation_id, generation_origin, migration_state, counts, restore_hold, cleanup_enabled, capabilities, limits}",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_RESET_REQUIRED",
@@ -181,8 +181,10 @@
       "errors": [
         "409 LIBRARY_RESET_REQUIRED",
         "409 VAULT_QUARANTINED",
-        "503 CATALOG_UNAVAILABLE"
-      ]
+        "503 CATALOG_UNAVAILABLE",
+        "503 DRAWERS_NOT_READY (con Direct B: sin cajón abierto o sin bot elegible)"
+      ],
+      "notes": "Ola 2: la biblioteca nace sin chat propio; sus archivos van a los cajones compartidos. Sin grupo por cuenta ni MASTER en la petición."
     },
     {
       "method": "GET",
@@ -405,7 +407,7 @@
       "path": "/operations",
       "status": "delivered",
       "task": "T07 (BULK_*|TAG_RENAME) + T09 (IMPORT|REPLACE) + T15 (PURGE → 202 purge durable)",
-      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, size, sha256?, filename?, mime?}] ≤64, metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
+      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
       "response": "201|200 operation; transfer: {operationId top-…, kind, status PREPARED, beatId (servidor), parts[{partKey, dispatchState, declaredSize…}], reservation{expiresAt, maxUntil}, progress} | purge: 202 {operationId op-purge-…, status ENUMERATING, scope, baseRevision, progress{total, purged, blocked, pending, objects}, items[], durable true}",
       "errors": [
         "409 QUOTA_EXCEEDED (active+trash+purging+pending ≥ max_beats)",
@@ -417,7 +419,7 @@
         "409 PURGE_IN_PROGRESS (una purga activa por biblioteca)",
         "409 BEAT_NOT_IN_TRASH"
       ],
-      "notes": "random_id int64 + sender + chat + partKey + tamaño + hash declarado persistidos antes de cualquier envío; el cliente nunca recibe chat ni token. PURGE (C9, E81): intención durable; fase de catálogo (solo SQL): cada beat TRASH pasa a PURGED (tombstone, cuota liberada una vez) junto con su manifiesto de limpieza; OPAQUE u operación en vuelo → sigue en la papelera (BLOCKED con motivo). Limpieza física en segundo plano, independiente: journal externo antes de cada delete, ausencia probada con lector autorizado; resultado por objeto DELETED / conservado (SHARED/RETENTION) / diferido (RESTORE_HOLD/CLEANUP_DISABLED/JOURNAL/TRANSPORT) / REJECTED / UNCERTAIN (solo se reconcilia consultando, nunca se reenvía a ciegas). Cleanup real apagado (T24)."
+      "notes": "random_id int64 + cajón (chat) + partKey + tamaños en claro y cifrado + hash declarado persistidos antes de cualquier envío; el bot remitente lo ata el ticket (arriendo de la sesión). Sin anillo de claves del servidor → 503. El cliente nunca recibe token. PURGE (C9, E81): intención durable; fase de catálogo (solo SQL): cada beat TRASH pasa a PURGED (tombstone, cuota liberada una vez) junto con su manifiesto de limpieza; OPAQUE u operación en vuelo → sigue en la papelera (BLOCKED con motivo). Limpieza física en segundo plano, independiente: journal externo antes de cada delete, ausencia probada con lector autorizado; resultado por objeto DELETED / conservado (SHARED/RETENTION) / diferido (RESTORE_HOLD/CLEANUP_DISABLED/JOURNAL/TRANSPORT) / REJECTED / UNCERTAIN (solo se reconcilia consultando, nunca se reenvía a ciegas). Cleanup real apagado (T24)."
     },
     {
       "method": "PUT",
@@ -543,7 +545,7 @@
       "status": "delivered",
       "task": "T14 (gateway §8.6)",
       "headers": "X-Catalog-Epoch opcional (409 si difiere)",
-      "response": "201 {fileId, beatId, role, slotKey, revision, filename, mime, sizeBytes, partsTotalBytes, sha256, declaredSha256, cacheKey, epoch, revisionLibrary, ttlMs, parts[{partIndex, size, sha256, hashVerified, verificationLevel, bytesVerified, direct{chatId, messageId}}]}",
+      "response": "201 {fileId, beatId, role, slotKey, revision, filename, mime, plainSize, plainSha256, cacheKey, epoch, revisionLibrary, ttlMs, encryption{scheme BGE1, keyId, key, parts[{partIndex, plainSize, cipherSize, cipherSha256, documentId, chatId, messageId, bytesVerified}]}}; Cache-Control: no-store (lleva la clave del archivo)",
       "errors": [
         "403 ACCESS_DENIED (BEAT_NOT_ACTIVE|PURGE_PENDING|FILE_NOT_CURRENT|FILE_NOT_VERIFIED|PART_OPAQUE|OBJECT_NOT_PRESENT|PART_SIZE_UNKNOWN)",
         "404 NOT_FOUND",
@@ -701,15 +703,19 @@
       "task": "E70 (Direct B)",
       "method": "POST",
       "path": "/direct/session",
-      "headers": "Bearer (sin X-Catalog-*)",
-      "response": "200 bootstrap {mode galer-direct-temp-mtproto, session_id, transport_id, chat_id, temp_auth_required, temp_auth{dc_id, api_id, expected_bot_id, expires_at, binding}, protocol catalog-v1-direct, catalog{authority_era, authority_epoch, chat_id}, index_pointer null}",
+      "headers": "Bearer (sin X-Catalog-*); la sesión web del actor ata el arriendo",
+      "body": "{} reserva | {sessionId} renueva o releva (handover) | {sessionId, browserClientId?, tempAuthMetadata{expiresAt}, rebind?} vincula (rebind: true renueva la clave del arriendo propio)",
+      "response": "200 {mode galer-direct-temp-mtproto, session_id (ds-…), transport_id, lease_state RESERVED|ACTIVE, drawers[{chatId, writable}], temp_auth_required, temp_auth{dc_id, api_id, expected_bot_id, expires_at, binding}?, handover?{replaces, session_id, expected_bot_id, dc_id}, protocol catalog-v1-direct, catalog{authority_era, authority_epoch}}",
       "errors": [
         "400 INPUT_INVALID TEMP_AUTH_EXPIRY (fuera de 30 s … 15 min)",
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_FROZEN",
-        "503 TRANSFER_UNAVAILABLE (plano directo apagado, bot en cuarentena o rotación)"
+        "409 SESSION_LEASE_INVALID (arriendo ajeno, vencido o con bot no elegible; ALREADY_BOUND: primer vínculo de una reserva que otra pestaña ya vinculó)",
+        "429 SESSION_LEASE_LIMIT (8 arriendos vivos por usuario)",
+        "503 DRAWERS_NOT_READY (sin cajón abierto o sin bot elegible)",
+        "503 TRANSFER_UNAVAILABLE (plano directo apagado)"
       ],
-      "notes": "Sin tempAuthMetadata devuelve el bootstrap; con él, el bloque auth.bindTempAuthKey que vincula la clave temporal del navegador al bot asignado a la biblioteca. Sin lease legacy, INDEX, MASTER ni activación. El bot es vaults.transport_bot_id (reparto legacy persistente; sin límites nuevos). La clave temporal no se revoca en el servidor: caduca (≤15 min). No demuestra aislamiento entre bibliotecas que comparten bot (D2 omitido)."
+      "notes": "Arriendo de un bot de la familia de los cajones (direct_session_leases): `{}` devuelve la reserva sin vincular (RESERVED) de la misma sesión web si su bot sigue elegible; un arriendo ACTIVE nunca se entrega a otra pestaña; la reserva caduca a los 120 s si no se vincula; vincular la pone ACTIVE hasta expiresAt. Sin chat propio: la respuesta lista los cajones vivos. Sin INDEX, MASTER ni activación en la petición. La clave temporal no se revoca en el servidor: caduca (≤15 min)."
     },
     {
       "status": "delivered",
@@ -717,9 +723,12 @@
       "method": "POST",
       "path": "/direct/session/stop",
       "headers": "Bearer",
-      "response": "200 {ok:true}",
-      "errors": [],
-      "notes": "Reconoce el cierre; no hay estado durable que revocar."
+      "body": "{sessionId}",
+      "response": "200 {released}",
+      "errors": [
+        "400 INPUT_INVALID"
+      ],
+      "notes": "Libera el arriendo de esta sesión web (RELEASED). Idempotente: un arriendo ajeno, desconocido o vencido no cambia (released false). La clave temporal sigue válida hasta su caducidad."
     },
     {
       "status": "delivered",
@@ -727,9 +736,11 @@
       "method": "POST",
       "path": "/operations/:id/parts/:partKey/send-ticket",
       "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "response": "201 {operationId, partKey, attempt, randomId, caption \"catalog:v1 op=… part=…\", chatId, botId, filename, mime, size, declaredSha256, level CLIENT}",
+      "body": "{sessionId}",
+      "response": "201 {operationId, partKey, attempt, randomId, caption \"catalog:v1 op=… part=…\", chatId, botId, sessionId, filename, mime, size, plainSize, declaredSha256, level CLIENT}",
       "errors": [
         "409 PART_UNCERTAIN (ticket anterior sin informe o incierto: reconcile, sin reenvío)",
+        "409 SESSION_LEASE_INVALID (NOT_BOUND|BOT_INELIGIBLE)",
         "409 PART_STATE_CONFLICT",
         "409 OPERATION_TRANSITION_INVALID",
         "404 NOT_FOUND",
@@ -737,7 +748,7 @@
         "413 PROJECT_TOO_LARGE (tamano declarado mayor que el tope del plan)",
         "503 PROJECT_ACCESS_UNAVAILABLE"
       ],
-      "notes": "Persiste el ticket (catalog_transfer_capabilities REDEEMED) y marca el despacho ANTES de entregar random_id. Mismo random_id en cada reintento de la parte. E77: unico transporte de archivos, PROJECT incluido (bot de la biblioteca, sin MASTER): el plan se comprueba antes del ticket y el tamano real lo verifica el worker contra el proveedor."
+      "notes": "Persiste el ticket (catalog_transfer_capabilities REDEEMED) y marca el despacho ANTES de entregar random_id. Mismo random_id en cada reintento de la parte. E77: unico transporte de archivos, PROJECT incluido (bot del arriendo, sin MASTER); Ola 2: el bot del arriendo ACTIVE de la sesion queda atado a la parte antes del ticket (C7.8): el plan se comprueba antes del ticket y el tamano real lo verifica el worker contra el proveedor."
     },
     {
       "status": "delivered",
@@ -786,11 +797,11 @@
       "method": "GET",
       "path": "/prefix-packs/manifest",
       "headers": "Bearer",
-      "response": "200 {generationId, prefixBytes, threshold, main{packId, version, sizeBytes, sha256, direct?{chatId, messageId}}|null, entries[{fileId, fileSha256, fileSize, prefixSha256, offset, length}], pending[{fileId, fileSha256, fileSize, prefixLength, direct?{chatId, messageId, partSize}}], current, pendingCount, rebuild, building}",
+      "response": "200 {generationId, prefixBytes, threshold, main{packId, version, plainSize, encryption{scheme, keyId, key, parts[{partIndex, plainSize, cipherSize, cipherSha256, documentId, chatId, messageId, bytesVerified}]}}|null, entries[{fileId, fileSha256, fileSize, prefixSha256, offset, length}], pending[{fileId, fileSha256, fileSize, prefixLength, direct?{chatId, messageId, partSize}}], current, pendingCount, rebuild, building}",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED"
       ],
-      "notes": "entries = prefijos vigentes cubiertos por el MAIN; pending = MASTER MP3 vigentes que el MAIN no cubre (contador de cambios derivado). rebuild = pendingCount >= threshold (5). El servidor nunca lee ni envia bytes del MAIN."
+      "notes": "entries = prefijos vigentes cubiertos por el MAIN; pending = MASTER MP3 vigentes que el MAIN no cubre (contador de cambios derivado). rebuild = pendingCount >= threshold (5). El servidor nunca lee ni envia bytes del MAIN. Cache-Control: no-store (lleva la clave del MAIN)."
     },
     {
       "status": "delivered",
@@ -798,7 +809,7 @@
       "method": "POST",
       "path": "/prefix-packs/main",
       "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "response": "201 ticket {packId, attempt, randomId, caption \"catalog:v1 pack=…\", chatId, botId, filename, mime, size, baseVersion, expiresInMs}",
+      "response": "201 ticket {packId, attempt, randomId, caption \"catalog:v1 pack=…\", chatId, botId, sessionId, filename, mime, size, plainSize, baseVersion, expiresInMs}",
       "errors": [
         "409 MAIN_VERSION_CONFLICT (otro dispositivo ya publico)",
         "409 MAIN_BUILD_IN_PROGRESS (retryAfterMs)",
@@ -807,7 +818,7 @@
         "400 INPUT_INVALID",
         "503 TRANSFER_UNAVAILABLE NO_VERIFIER"
       ],
-      "notes": "Body {packId, baseVersion, sizeBytes, sha256, entries[]}. Persiste la identidad del envio (STAGED) ANTES del efecto; una sola construccion en curso por biblioteca (caduca a los 10 min). Cada entrada debe ser el MASTER MP3 vigente."
+      "notes": "Body {packId, baseVersion, sessionId, plainSize, sizeBytes (cifrado), sha256 (cifrado), keyId, key, entries[]}. Persiste la identidad del envio (STAGED), el cajon, el bot del arriendo y la clave envuelta ANTES del efecto; una sola construccion en curso por biblioteca (caduca a los 10 min). Cada entrada debe ser el MASTER MP3 vigente."
     },
     {
       "status": "delivered",
@@ -884,6 +895,75 @@
         "428 PRECONDITION_REQUIRED"
       ],
       "notes": "Body {beatIds}. Concede el lote entero o nada. El permiso se gasta al concederse."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/shared/:ownerId/beats/:beatId/files/:slotKey/access",
+      "headers": "Bearer",
+      "body": "{doorToken?}",
+      "response": "201 acceso como /files/:fileId/access sin epoch ni revisionLibrary; Cache-Control: no-store",
+      "errors": [
+        "404 NOT_FOUND (cualquier ausencia o denegación: beat, archivo, puerta, biblioteca o el propio dueño; sin enumeración)",
+        "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
+      ],
+      "notes": "Lectura: sin Idempotency-Key ni If-Match. La regla de acceso decide sobre las puertas vigentes del dueño; nunca devuelve credenciales."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/doors",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
+      "body": "{kind, mode, rights, beatIds[]?, startsAt?, expiresAt?}",
+      "response": "201 {door{doorId, kind, mode, rights, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay, doorToken?}",
+      "errors": [
+        "400 INPUT_INVALID",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Sin If-Match: la puerta aún no tiene versión. doorToken (LINK/PACK): lo crea el servidor y solo viaja en la respuesta que crea la puerta; se guarda su sha256 y una repetición no lo trae."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/doors/:doorId/members",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
+      "body": "{memberUserId}",
+      "response": "200 {door, member{memberUserId, state ACTIVE}, changed, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/doors/:doorId/members/:memberUserId/revoke",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
+      "response": "200 {door, member{memberUserId, state REVOKED}, changed, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "428 PRECONDITION_REQUIRED"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/doors/:doorId/revoke",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
+      "response": "200 {door, changed, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "428 PRECONDITION_REQUIRED"
+      ]
     }
   ],
   "v02a_decisions": {
@@ -931,11 +1011,10 @@
   },
   "cli": {
     "task": "T17",
-    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|rebind-chat|reset|allow-bots> [--manifest f] [--apply]",
-    "dryRun": "activate/rebind-chat/reset/allow-bots solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
+    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|reset|allow-bots> [--manifest f] [--apply]",
+    "dryRun": "activate/reset/allow-bots solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
     "activate": "única fila catalog_native_activation con precondiciones §3.1/§5.0 en SQL (cutover READY, JSON-compat = SQL, 0 cuarentena, inventario = inspect aprobado, sin R12, rol antiguo NOLOGIN con 0 backends, bots listos, instancias paradas); idempotente por environment_id+manifest_sha256",
-    "rebindChat": "única vía de cambio de vaults.telegram_chat_id para vaults con catálogo o en reset; catalog_chat_rebinds OPEN→APPLIED, CURRENT→RETIRED, época+1, auditoría append-only catalog_vault_rebind_audit (0034), cuarentena resuelta REBIND",
-    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET; exige hash de inventario bajo lock, 0 operaciones legacy en vuelo y chat nuevo puesto por rebind-chat; LEGACY_ABANDONED para el chat legacy; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
+    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET, era nueva y época +1, sin chat (sus archivos van a los cajones); exige hash de inventario bajo lock y 0 operaciones legacy en vuelo; capacidades Direct revocadas; no registra ni retira chats; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
     "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; manifest_sha256 de activate intacto; constancia en audit_events (catalog_native.allow_bots)"
   }
 }

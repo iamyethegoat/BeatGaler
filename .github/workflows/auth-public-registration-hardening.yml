@@ -118,7 +118,7 @@ jobs:
               const c = new Client({ connectionString: process.env.DATABASE_URL });
               await c.connect(); await c.query('CREATE DATABASE bgct_7_auth_2'); await c.end();
             })().catch((e) => { console.error(e.message); process.exit(1); });"
-      - name: Inject activation and Telegram provisioning failures in PostgreSQL
+      - name: Inject activation and vault creation failures in PostgreSQL
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_7_auth_2
         run: node cloud-server/tests/signup-activation-postgres.integration.cjs

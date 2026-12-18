@@ -27,7 +27,7 @@ const SDK_CONTRACT = Object.freeze({
   long: 'big-integer BigInteger: int64 con signo, 8 bytes little-endian en el TL',
   requests: Object.freeze(['messages.SendMedia', 'messages.Search', 'messages.GetMessages', 'channels.GetMessages']),
   caption: `${CAPTION_PREFIX} op=<operationId> part=<partKey>`,
-  randomIdVisibility: 'random_id solo aparece en la respuesta del envío (UpdateMessageID); un Message no lo conserva. La reconciliación posterior busca por caption + remitente + tamaño.',
+  randomIdVisibility: 'random_id solo aparece en la respuesta del envío (UpdateMessageID); un Message no lo conserva. La reconciliación posterior busca por caption + remitente + tamaño, y solo con sesión de usuario (MASTER): un bot no puede llamar a messages.Search (D12).',
 });
 
 // C7.8: reenviar una parte cuyo envío quedó incierto está prohibido hasta que T11 demuestre en sandbox real la deduplicación por
@@ -58,6 +58,14 @@ function randomIdToLong(text, bigInt) {
 }
 // Identidad de envío nueva (C7.3): int64 con signo uniforme, en texto, para persistir ANTES de cualquier efecto.
 function newRandomId() { return crypto.randomBytes(8).readBigInt64BE(0).toString(); }
+
+// ADR-0005: en Telegram el documento de una parte no dice nada del beat: nombre `<opId>.<partKey>.bin` y mime neutro (los reales viven en
+// PostgreSQL y vuelven con el acceso). M1 (Telegram real) encontró el nombre del beat y audio/mpeg en el cajón.
+const STORED_MIME = 'application/octet-stream';
+function storedDocumentFor({ operationId, partKey } = {}) {
+  captionFor({ operationId, partKey }); // mismas validaciones que el marcador del caption
+  return { filename: `${operationId}.${partKey}.bin`, mime: STORED_MIME };
+}
 
 function captionFor({ operationId, partKey } = {}) {
   // Validación previa a cualquier efecto: se declara sin efecto posible y permanente (nunca UNCERTAIN ni reconcile).
@@ -113,15 +121,29 @@ function classifyError(error) {
 }
 
 // ---------- Lectura de mensajes del proveedor ----------
+// Chat del mensaje en la forma del catálogo: canal → -100<id>, grupo básico → -<id>, usuario → <id>; null si el proveedor no lo da.
+function peerChatId(p) {
+  if (!p) return null;
+  if (p.channelId != null) return `-100${String(p.channelId)}`;
+  if (p.chatId != null) return `-${String(p.chatId)}`;
+  return p.userId != null ? String(p.userId) : null;
+}
 function describeMessage(m) {
   if (!m || m.className === 'MessageEmpty' || m.className === 'MessageService') return null;
   const doc = m.media && m.media.document;
   if (!doc || doc.className === 'DocumentEmpty') return null;
-  const from = m.fromId && (m.fromId.userId != null ? m.fromId.userId : m.fromId.channelId);
+  const chatId = peerChatId(m.peerId);
+  const from = m.fromId || null;
+  // D12: una publicación de canal no trae from_id (o trae el propio canal) y otro bot la ve con out=false: no hay remitente (senderId = null).
+  // Quién la envió lo dice el arriendo en SQL, no Telegram.
+  const fromChannel = from && from.channelId != null ? `-100${String(from.channelId)}` : null;
+  const ownChannelPost = !from ? m.peerId != null && m.peerId.channelId != null : fromChannel != null && fromChannel === chatId;
+  const fromId = !from || ownChannelPost ? null : (from.userId != null ? from.userId : from.channelId);
+  const senderId = fromId != null ? String(fromId) : null;
   const fileName = Array.isArray(doc.attributes) ? (doc.attributes.find((a) => a && a.className === 'DocumentAttributeFilename') || {}).fileName ?? null : null;
-  return { messageId: toInt(m.id), documentId: longToText(doc.id), size: toInt(doc.size), out: m.out === true, senderId: from != null ? String(from) : null, caption: typeof m.message === 'string' ? m.message : '', date: toInt(m.date), fileName };
+  return { messageId: toInt(m.id), documentId: longToText(doc.id), size: toInt(doc.size), out: m.out === true, post: m.post === true || ownChannelPost, senderId, chatId, caption: typeof m.message === 'string' ? m.message : '', date: toInt(m.date), fileName };
 }
-// Candidatos para reconciliar (C7.7): mismo marcador op/part, mismo remitente (o propio), mismo tamaño declarado.
+// Candidatos para reconciliar (C7.7): mismo marcador op/part, mismo remitente (propio, o publicación de canal sin remitente), mismo tamaño declarado.
 function matchCandidates(messages, { operationId, partKey, senderId, declaredSize } = {}) {
   const want = captionFor({ operationId, partKey });
   const out = [];
@@ -129,7 +151,7 @@ function matchCandidates(messages, { operationId, partKey, senderId, declaredSiz
     const d = describeMessage(m);
     if (!d || d.caption.trim() !== want) continue;
     if (senderId != null && d.senderId != null && d.senderId !== String(senderId)) continue;
-    if (senderId != null && d.senderId == null && !d.out) continue;
+    if (senderId != null && d.senderId == null && !d.out && !d.post) continue;
     if (Number.isSafeInteger(declaredSize) && d.size !== declaredSize) continue;
     out.push(d);
   }
@@ -172,8 +194,9 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
     return new GatewayError(code, `${stage}: ${c.code}`, { classification: c, transient: c.transient, retryAfterMs: c.retryAfterMs, status: c.kind === 'PERMANENT' || c.kind === 'REVOKED' ? 403 : undefined, resend: false });
   }
 
-  // Verificación del proveedor independiente del recibo (C7.4–C7.5). sha256 remoto no se calcula aquí (bytes no descargados).
-  async function verifyMessage({ chatId, messageId, senderId: expectedSenderRaw = sid, operationId = null, partKey = null, packId = null } = {}) {
+  // Verificación del proveedor independiente del recibo (C7.4–C7.5). sha256 remoto no se calcula aquí (bytes no descargados). Comprueba el
+  // chat, el documento del recibo (si se da) y la marca del pie; el tamaño lo devuelve y lo compara recordVerification con el declarado.
+  async function verifyMessage({ chatId, messageId, senderId: expectedSenderRaw = sid, documentId = null, operationId = null, partKey = null, packId = null } = {}) {
     const expectedSender = expectedOf(expectedSenderRaw);
     const { peer, channel } = await resolvePeer(chatId);
     metrics.verifies++;
@@ -182,9 +205,13 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
     const id = toInt(messageId);
     const d = (Array.isArray(res && res.messages) ? res.messages : []).map(describeMessage).find((x) => x && x.messageId === id);
     if (!d) throw new GatewayError('PROVIDER_MESSAGE_NOT_FOUND', 'the provider has no document message with that id', { transient: false, status: 404 });
+    if (d.chatId != null && d.chatId !== String(chatId)) throw new GatewayError('PROVIDER_CHAT_MISMATCH', 'the message is not in the expected chat', { transient: false, status: 409 });
+    // D12: sin remitente (publicación de canal) no se compara; el remitente sale del arriendo en SQL y la identidad, de la marca del pie.
     if (expectedSender != null && d.senderId != null && d.senderId !== String(expectedSender)) throw new GatewayError('PROVIDER_SENDER_MISMATCH', 'the message was not sent by the expected bot', { transient: false, status: 409 });
+    if (d.senderId == null && (operationId == null || partKey == null) && packId == null) throw new GatewayError('PROVIDER_MARKER_REQUIRED', 'a message without sender is only verified against its catalog marker', { transient: false, status: 409 });
+    if (documentId != null && d.documentId !== String(documentId)) throw new GatewayError('PROVIDER_DOCUMENT_MISMATCH', 'the message carries another document than the receipt', { transient: false, status: 409 });
     // E70 (Direct B): con identidad de operación, el mensaje DEBE llevar el marcador catalog:v1 de ESA parte. Un recibo del navegador no puede
-    // apuntar a otro mensaje del mismo bot y tamaño (de otra operación o de un duplicado ajeno); sin identidad (uso antiguo) no se exige.
+    // apuntar a otro mensaje del mismo bot y tamaño (de otra operación o de un duplicado ajeno); sin identidad solo vale un mensaje con remitente.
     if (operationId != null && partKey != null && d.caption.trim() !== captionFor({ operationId, partKey })) throw new GatewayError('PROVIDER_CAPTION_MISMATCH', 'the message does not carry the catalog marker of this operation part', { transient: false, status: 409 });
     // E75: un MAIN de prefijos publicado por el navegador DEBE llevar el marcador de ESE paquete (solo metadatos; nunca se descargan sus bytes).
     if (packId != null && d.caption.trim() !== packCaptionFor(packId)) throw new GatewayError('PROVIDER_CAPTION_MISMATCH', 'the message does not carry the catalog marker of this prefix pack', { transient: false, status: 409 });
@@ -192,6 +219,7 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
   }
 
   // Reconciliación (C7.7): búsqueda por marcador caption + remitente + tamaño. random_id no es consultable a posteriori (SDK_CONTRACT).
+  // Solo con sesión de usuario (MASTER): el gateway de bots del Cloud responde SEARCH_UNSUPPORTED sin llamar aquí (D12).
   async function searchByRandomId({ chatId, senderId: expectedSenderRaw = sid, declaredSize, operationId, partKey } = {}) {
     if (!operationId || !partKey) throw new GatewayError('RECONCILE_IDENTITY_INCOMPLETE', 'operationId and partKey are required to reconcile', { transient: false });
     const expectedSender = expectedOf(expectedSenderRaw);
@@ -233,7 +261,7 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
 
 module.exports = Object.freeze({
   GatewayError, SDK_CONTRACT, RESEND_POLICY, ERROR_TABLE, CAPTION_PREFIX,
-  newRandomId, randomIdToLong, longToText, toInt, captionFor, parseCaption, packCaptionFor, PACK_CAPTION_RE,
+  newRandomId, randomIdToLong, longToText, toInt, captionFor, storedDocumentFor, STORED_MIME, parseCaption, packCaptionFor, PACK_CAPTION_RE,
   buildSearch, buildGetMessages, classifyError,
   describeMessage, matchCandidates, reconcileDecision, receiptFromUpdates,
   createTelegramGateway,

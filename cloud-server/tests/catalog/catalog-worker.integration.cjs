@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -32,6 +33,7 @@ async function withDb(fn, { max = 10 } = {}) {
     await mig.applyMigrations(pool);
     await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20') ON CONFLICT DO NOTHING");
     await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
+    await seedDrawer(pool);
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
@@ -39,7 +41,7 @@ const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, con
 function modules(pool, maxBeats = null) {
   const a = auth(pool);
   return {
-    ops: operations.createCatalogOperations({ pool, authority: a, resolveAccess: async () => ({ maxBeats }) }),
+    ops: keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats }) }),
     q: queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] }),
     cmd: commands.createCatalogCommands({ pool, authority: a }),
   };
@@ -70,18 +72,21 @@ async function seedBeats(pool, lib, n) {
 }
 const master = () => ({ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: 1000, sha256: sha('bytes'), filename: 'beat.mp3', mime: 'audio/mpeg' });
 // Muestrea el pool: un cliente retenido durante el efecto remoto se vería en todas las muestras; la renovación breve del lease, no.
-const settlesIdle = async (pool, samples = 10) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
+// Muestreo fino en una ventana amplia: el pool debe quedar sin clientes prestados en algún instante. Un cliente retenido durante el efecto remoto
+// nunca lo cumple; la renovación breve del lease (cada 30 ms) sí deja huecos, aunque en un CI lento pueden ser más cortos que 10 ms.
+const settlesIdle = async (pool, samples = 300) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 1)); } return false; };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
-// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado).
+// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
+// es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
 function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
   const calls = { verify: 0, search: 0, inflight: 0, maxInflight: 0 };
   let gate = null; let open = null;
   return {
     calls, messages,
     hold() { gate = new Promise((r) => { open = r; }); }, release() { open?.(); gate = null; },
-    async verifyMessage({ messageId, declaredSize }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null }; } finally { calls.inflight--; } },
+    async verifyMessage({ messageId, declaredSize, documentId = null }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null, documentId: documentId ?? String(900000 + messageId) }; } finally { calls.inflight--; } },
     async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (E5 opción A; el gateway de búsqueda real no la tiene)
-    async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, size: m.size, sha256: m.sha256 ?? null })); },
+    async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, documentId: String(900000 + m.messageId), size: m.size, sha256: m.sha256 ?? null })); },
   };
 }
 
@@ -102,7 +107,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
   const pools = [new Pool({ ...h.config, max: 4 }), new Pool({ ...h.config, max: 4 })];
   try {
     gw.hold();
-    const workers = pools.map((p, i) => createCatalogWorker({ pool: p, operations: operations.createCatalogOperations({ pool: p, authority: auth(p), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: `w${i}`, options: { globalConcurrency: 2, renewEveryMs: 50 } }));
+    const workers = pools.map((p, i) => createCatalogWorker({ pool: p, operations: keyedOperations(operations, { pool: p, authority: auth(p), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: `w${i}`, options: { globalConcurrency: 2, renewEveryMs: 50 } }));
     const runs = workers.map((w) => w.runOnce());
     await new Promise((r) => setTimeout(r, 100));
     const leased = await jobsOf(pool, lib.userId);
@@ -126,7 +131,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
     assert.equal(gw.calls.verify, 1, 'una sola verificación remota');
     // lease vencido: un worker lento retiene el lease (generación 1); vence; otro worker lo reclama con generación 2 y completa; el lento queda fenced
     await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_COMMIT', operationId: op.operationId, payload: { late: true }, jobId: 'job-late' });
-    const slowOps = operations.createCatalogOperations({ pool: pools[0], authority: auth(pools[0]), resolveAccess: async () => ({ maxBeats: 10 }) });
+    const slowOps = keyedOperations(operations, { pool: pools[0], authority: auth(pools[0]), resolveAccess: async () => ({ maxBeats: 10 }) });
     const [late] = await slowOps.claimJobs({ owner: 'slow', limit: 10, kinds: ['TRANSFER_COMMIT'] });
     assert.deepEqual([late.jobId, late.lease.generation], ['job-late', '1']);
     await pool.query("UPDATE catalog_jobs SET lease_until = now() - interval '1 second' WHERE job_id = 'job-late'");
@@ -150,7 +155,7 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
   await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
   const wpool = new Pool({ ...h.config, max: 2 });
   try {
-    const w = createCatalogWorker({ pool: wpool, operations: operations.createCatalogOperations({ pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: 'slow', options: { renewEveryMs: 30 } });
+    const w = createCatalogWorker({ pool: wpool, operations: keyedOperations(operations, { pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: 'slow', options: { renewEveryMs: 30 } });
     gw.hold();
     const run = w.runOnce();
     await new Promise((r) => setTimeout(r, 80));
@@ -169,7 +174,7 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
     await ops.markDispatched({ ...hdrA, operationId: op2.operationId, partKey: 'm0' });
     await ops.putReceipt({ ...hdrA, operationId: op2.operationId, partKey: 'm0', receipt: { messageId: 8, size: 1000 } });
     const flood = { async verifyMessage() { throw Object.assign(new Error('FLOOD_WAIT_120'), { code: 'FLOOD_WAIT', retryAfterMs: 120_000 }); } };
-    const wf = createCatalogWorker({ pool: wpool, operations: operations.createCatalogOperations({ pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: flood, owner: 'flood' });
+    const wf = createCatalogWorker({ pool: wpool, operations: keyedOperations(operations, { pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: flood, owner: 'flood' });
     const rf = await wf.runOnce();
     assert.equal(rf.find((x) => x.jobId === `job-verify-${op2.operationId}-m0`).outcome, 'retry');
     const next = (await pool.query("SELECT next_attempt_at > now() + interval '110 seconds' AS later, state FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op2.operationId}-m0`])).rows[0];

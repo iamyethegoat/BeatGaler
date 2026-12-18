@@ -26,7 +26,7 @@ async function app(t, { retentionDays = 0, accounts = null } = {}) {
   const fixture = createMemoryFixture();
   const userId = fixture.seed.user({ username: 'owner', email: 'owner@example.test', password: password('owner') });
   fixture.seed.installation(userId, 'install-owner');
-  fixture.seed.vault(userId, { chatId: -100555, title: 'Vault owner' });
+  fixture.seed.vault(userId, { title: 'Vault owner' });
   const revoked = [];
   const guards = testGuards({ resolveActor: async req => {
     const token = String(req.get('authorization') ?? '').replace(/^Bearer /, '');

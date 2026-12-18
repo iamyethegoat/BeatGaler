@@ -4,7 +4,8 @@
 // Prepara la base desechable, instala los DOBLES y carga el server.js real sin cambios:
 //  - correo: bandeja local (página /correo y archivo correo.txt) en lugar de Amazon SES;
 //  - Google y X: proveedor falso que pide el correo o el usuario y vuelve al callback real con un código propio;
-//  - MASTER (grupo privado de Telegram del usuario) y Telegram: dobles en memoria (catalog-fake-mtproto) con el bot Bot20;
+//  - Telegram: doble en memoria (catalog-fake-mtproto) con un cajón compartido OPEN y el bot Bot20 como miembro; bytes cifrados (BGE1),
+//    sesiones Direct por arriendo real del Cloud con la clave temporal simulada; sin MASTER (el monitor de membresía falla sin tocar nada);
 //  - worker del catálogo en este mismo proceso (el Telegram falso vive en su memoria) y siembra de la cuenta de ejemplo.
 // No es el LAB de scripts/catalog-lab ni un proveedor real: solo sirve para probar a mano.
 const crypto = require('node:crypto');
@@ -140,33 +141,6 @@ function installDoubles(pool) {
     outer.use(inner);
     return outer;
   };
-  // MASTER: cada cuenta nueva recibe un grupo privado falso; el vault queda con el bot de la activación (Bot20).
-  const { createMasterDouble } = require(path.join(HELPERS, 'master-double.cjs'));
-  const master = cloud('./master-storage');
-  const groups = new Map();
-  let nextChat = 0;
-  master.masterStorageReady = () => true;
-  master.createPrivateUserStorageGroup = createMasterDouble({
-    search: async id => groups.get(id) ?? null,
-    send: async id => {
-      const group = { botApiChatId: Number(`-1007${String(++nextChat).padStart(8, '0')}`) };
-      groups.set(id, { ...group, title: `Prueba [BG:${id}]` });
-      return group;
-    },
-  });
-  const storage = cloud('./cloud-storage-composition');
-  const createStorage = storage.createCloudStorage;
-  storage.createCloudStorage = options => {
-    const vaults = options.vaults;
-    const assign = async input => {
-      const result = await vaults.assign(input);
-      if (result?.status === 'assigned') {
-        await pool.query("UPDATE vaults SET transport_bot_id = 'Bot20' WHERE user_id = $1 AND transport_bot_id IS NULL", [input.userId]);
-      }
-      return result;
-    };
-    return createStorage({ ...options, vaults: Object.freeze({ ...vaults, assign }) });
-  };
   // Cobro: sin proveedor (Polar) en la prueba manual.
   cloud('./billing-web-runtime').configure = async () => ({ ready: false, failureCode: 'PRUEBA_MANUAL_SIN_COBRO' });
 }
@@ -185,6 +159,9 @@ function installTelegram(pool) {
   const catalogQueries = cloud('./catalog/queries');
   const catalogCommands = cloud('./catalog/commands');
   const { createCatalogWorker } = cloud('./catalog/worker');
+  const { bge1Encrypt } = require(path.join(HELPERS, 'catalog-file-keys.cjs'));
+  // Sin MASTER: la pasada del monitor de membresía termina en drawer-monitor-failed sin abrir ninguna sesión.
+  cloud('./drawer-operator').openMasterSession = async () => { throw Object.assign(new Error('prueba manual: sin MASTER'), { code: 'NO_MASTER' }); };
 
   const server = createFakeTelegramServer();
   const peerOf = chatId => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
@@ -205,7 +182,9 @@ function installTelegram(pool) {
   wrap(catalogPrefixPacks, 'buildPrefixPacks', o => ({ ...o, gateway }));
   const buildDirect = catalogDirect.buildCatalogDirect;
   catalogDirect.buildCatalogDirect = options => {
-    const direct = buildDirect(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }) });
+    // La sesión del arriendo no lleva credenciales ni clave temporal: el navegador va por el doble HTTP del Telegram.
+    const direct = buildDirect(options && { ...options, resolveProjectAccess: async () => ({ maxBytes: 200 * 1024 * 1024 }),
+      sessionSource: async () => ({ ok: true, mode: 'prueba-manual' }), bindBuilder: async session => session });
     if (direct) setTimeout(() => startWorkerAndSeed(direct).catch(error => {
       console.error('[prueba-manual] siembra fallida', error?.stack || error?.message);
       tell({ type: 'failed', reason: 'siembra' });
@@ -269,16 +248,31 @@ function installTelegram(pool) {
     const keys = ['Cm', 'Am', 'F#m', 'G', 'Dm', 'Bb'];
     const hdr = { userId, era: lib.era, epoch: lib.epoch };
     const run = crypto.randomBytes(3).toString('hex');
+    // Cada parte va cifrada (BGE1) con una clave nueva que se declara con la operación.
+    const seal = (slotKey, plain) => {
+      const keyId = crypto.randomUUID(); const raw = crypto.randomBytes(32);
+      return { sealed: bge1Encrypt(raw, keyId, plain), key: { slotKey, keyId, key: raw.toString('base64url'), plainSha256: sha(plain) } };
+    };
+    // Arriendo de la siembra con una «sesión web» sintética: reserva y vínculo (la siembra dura mucho menos que su vida).
+    const webSessionHash = sha(`prueba-siembra-${run}`);
+    const { session_id: sessionId } = await direct.startSession({ userId, webSessionHash });
+    await direct.startSession({ userId, webSessionHash, sessionId, tempAuthMetadata: { expiresAt: Math.floor(Date.now() / 1000) + 600 } });
     for (let i = 0; i < C.beats; i++) {
       const bytes = i < 3 ? audio.big : audio.small;
-      const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: bytes.length, sha256: sha(bytes), filename: `beat-${i + 1}.mp3`, mime: 'audio/mpeg' }];
-      if (i % 3 === 0) parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, size: PNG.length, sha256: sha(PNG), filename: 'cover.png', mime: 'image/png' });
+      const master = seal('MASTER', bytes);
+      const parts = [{ partKey: 'MASTER:0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, plainSize: bytes.length, size: master.sealed.length, sha256: sha(master.sealed), filename: `beat-${i + 1}.mp3`, mime: 'audio/mpeg', payload: master.sealed }];
+      const fileKeys = [master.key];
+      if (i % 3 === 0) {
+        const cover = seal('ARTWORK', PNG);
+        parts.push({ partKey: 'ARTWORK:0', slotKey: 'ARTWORK', role: 'ARTWORK', partIndex: 0, plainSize: PNG.length, size: cover.sealed.length, sha256: sha(cover.sealed), filename: 'cover.png', mime: 'image/png', payload: cover.sealed });
+        fileKeys.push(cover.key);
+      }
       const metadata = { name: `Beat de ejemplo ${String(i + 1).padStart(2, '0')}`, bpm: String(80 + (i * 7) % 90), key: keys[i % keys.length],
         tags: [tags[i % tags.length]], rating: i % 6, color: '#3a3a3a', color2: '#777777' };
-      const op = await ops.createOperation({ ...hdr, idempotencyKey: `prueba-${run}-${i}`, intent: { kind: 'IMPORT', parts, metadata } });
+      const op = await ops.createOperation({ ...hdr, idempotencyKey: `prueba-${run}-${i}`, intent: { kind: 'IMPORT', parts: parts.map(({ payload, ...spec }) => spec), keys: fileKeys, metadata } });
       for (const p of parts) {
-        const payload = p.role === 'ARTWORK' ? PNG : bytes;
-        const t = await direct.issueSendTicket({ ...hdr, operationId: op.operationId, partKey: p.partKey });
+        const { payload } = p;
+        const t = await direct.issueSendTicket({ ...hdr, webSessionHash, sessionId, operationId: op.operationId, partKey: p.partKey });
         const sent = await browser.sendPart({ operationId: op.operationId, partKey: p.partKey, randomId: t.randomId, chatId: t.chatId, file: { name: t.filename, size: payload.length, buffer: payload }, mimeType: t.mime, fileName: t.filename });
         await direct.submitReceipt({ ...hdr, operationId: op.operationId, partKey: p.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
       }
@@ -292,6 +286,7 @@ function installTelegram(pool) {
       const committed = await ops.commitOperation({ ...hdr, operationId: op.operationId });
       if (committed.operation.status !== 'COMMITTED') throw new Error(`beat ${i + 1}: ${committed.operation.status}`);
     }
+    await direct.stopSession({ userId, webSessionHash, sessionId });
     console.log(`[prueba-manual] siembra lista: ${C.beats} beats (audio ${audio.source})`);
     tell({ type: 'seeded', beats: C.beats, audio: audio.source });
   }
@@ -302,7 +297,11 @@ async function prepareDatabase(pool) {
   await cloud('./postgres-migrations').applyMigrations(pool);
   await pool.query("INSERT INTO control_plane_cutovers(id, snapshot_sha256, state) VALUES ('legacy-json-v1', $1, 'READY')",
     [process.env.BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256]);
-  await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot20')");
+  // Un cajón compartido OPEN (chat del Telegram falso) con Bot20 como miembro ACTIVE de su familia.
+  await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
+  await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ('dr-prueba-1', 'A', '-1009000000001', 'prueba-master', 'OPEN', now())");
+  await pool.query("INSERT INTO transport_bots(id, family_id, telegram_user_id) VALUES ('Bot20', 'A', '20')");
+  await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ('dr-prueba-1', 'Bot20', 'ACTIVE', 'POST_ONLY', now())");
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory)
     VALUES ('prueba-manual', 'prueba-manual-1', '["Bot20"]', 'FRESH_BOTS', $1, '[{"id":"none","stopped":true}]')`, [sha('prueba-manual-activation')]);
   const { hashPassword, PASSWORD_HASH_ALGORITHM } = cloud('./password-kdf');
@@ -314,8 +313,7 @@ async function prepareDatabase(pool) {
   // y no se podría desconectar un proveedor recién vinculado (p. ej. X).
   await pool.query('INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, now())',
     [userId, sha(email.trim().toLowerCase())]);
-  await pool.query(`INSERT INTO vaults(id, user_id, telegram_chat_id, title, transport_bot_id, index_bootstrap_pending)
-    VALUES ($1, $2, '-1009000000001', 'Vault de ejemplo', 'Bot20', true)`, [`vault_${userId}`, userId]);
+  await pool.query("INSERT INTO vaults(id, user_id, title, index_bootstrap_pending) VALUES ($1, $2, 'Vault de ejemplo', true)", [`vault_${userId}`, userId]);
   const authority = cloud('./catalog/authority').createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
   await authority.provisionLibrary({ userId });
 }

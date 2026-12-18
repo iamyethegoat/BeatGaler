@@ -13,7 +13,6 @@ export interface CatalogContext {
   authority: "POSTGRES";
   user_id: string;
   vault_id: string;
-  chat_id: string | null;
   authority_era: string;
   authority_epoch: string;
   revision: string;

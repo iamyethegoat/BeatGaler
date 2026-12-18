@@ -29,8 +29,8 @@ function requestSession(req) {
 
 // The vault in the same row as the session, as `vaults.read` returns it, or null if its user has none.
 function sessionVault(record) {
-  if (!record?.vault_chat_id) return null;
-  return { telegram_chat_id: record.vault_chat_id, title: record.vault_title ?? null, created_at: record.vault_created_at ?? null };
+  if (!record?.vault_id) return null;
+  return { id: record.vault_id, title: record.vault_title ?? null, created_at: record.vault_created_at ?? null };
 }
 
 function sendSessionInvalid(res) {

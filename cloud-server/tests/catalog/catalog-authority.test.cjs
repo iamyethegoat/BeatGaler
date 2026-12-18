@@ -5,7 +5,6 @@ process.env.DIRECT_DIAGNOSTICS_DIR ||= require('node:path').join(require('node:o
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const authority = require('../../catalog/authority.js');
-const { createUserStorageLifecycle } = require('../../user-storage-lifecycle.js');
 
 const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const ACTIVATION_ROW = { environment_id: 'lab', run_id: 'r1', transport_bot_ids: '["Bot20"]', direct_token_exposure: 'FRESH_BOTS', activated_at: new Date() };
@@ -29,8 +28,8 @@ function fakePool({ activation = ACTIVATION_ROW, library = null, vault = null, q
   return { query, async connect() { return client; }, statements, writes };
 }
 
-const eligibleVault = () => ({ id: 'v1', user_id: 'u1', telegram_chat_id: '-1001', catalog_native_eligible: true, index_bootstrap_pending: true, transport_bot_id: 'Bot20',
-  chat_known: false, t_vault_index_pointers: false, t_library_quota_state: false, t_library_beats: false, t_library_trash_purges: false, t_library_beat_reservations: false,
+const eligibleVault = () => ({ id: 'v1', user_id: 'u1', catalog_native_eligible: true, index_bootstrap_pending: true, transport_bot_id: 'Bot20',
+  t_vault_index_pointers: false, t_library_quota_state: false, t_library_beats: false, t_library_trash_purges: false, t_library_beat_reservations: false,
   t_library_project_uploads: false, t_library_legacy_project_copies: false, t_pin_authority: false, t_garbage_journal: false, t_index_observations: false,
   t_direct_operations_live: false, t_direct_capabilities_index: false });
 
@@ -76,13 +75,14 @@ test('resolveContext es de solo lectura y un error SQL nunca equivale a bibliote
   await assert.rejects(a.resolveContext({ userId: '' }), /CATALOG_TENANT_REQUIRED/);
 });
 
-test('predicado nativo: cada rastro legacy, marca ausente, chat registrado o bot fuera de lista → no elegible (PASS 3)', () => {
+test('predicado nativo: cada rastro legacy, marca ausente o bot fuera de lista → no elegible; un chat antiguo no cuenta (PASS 3)', () => {
   const activation = { transportBotIds: ['Bot20'] };
   assert.deepEqual(authority.evaluateNativePredicate(eligibleVault(), activation), { eligible: true, reasons: [] });
   assert.deepEqual(authority.evaluateNativePredicate(null, activation).reasons, ['NO_VAULT']);
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), catalog_native_eligible: false }, activation).reasons, ['NOT_MARKED_ELIGIBLE']);
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), index_bootstrap_pending: false }, activation).reasons, ['BOOTSTRAP_NOT_PENDING']);
-  assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), chat_known: true }, activation).reasons, ['CHAT_ALREADY_REGISTERED']);
+  // Ola 2: la biblioteca no registra chat; el chat de un vault antiguo ni siquiera se lee.
+  assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), telegram_chat_id: '-1001', chat_known: true }, activation), { eligible: true, reasons: [] });
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), transport_bot_id: 'Bot99' }, activation).reasons, ['TRANSPORT_BOT_NOT_ALLOWED']);
   const traces = Object.keys(eligibleVault()).filter((k) => k.startsWith('t_'));
   assert.equal(traces.length, 12, 'lista exacta de rastros legacy del predicado');
@@ -92,18 +92,24 @@ test('predicado nativo: cada rastro legacy, marca ausente, chat registrado o bot
 test('provision con pool falso: orden de escrituras §3.4.5 e idempotencia por fila existente', async () => {
   const libRow = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '1',
     active_generation_id: 'native-x', active_count: '0', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true,
-    generation_origin: 'NATIVE', generation_status: 'ACTIVE', current_chat_id: '-1001' };
+    generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
   let libraryRows = [];
-  const pool = fakePool({ vault: eligibleVault(), onQuery: (sql) => {
+  let descriptor = null;
+  const pool = fakePool({ vault: eligibleVault(), onQuery: (sql, params) => {
     if (/FROM catalog_libraries l\s+LEFT JOIN catalog_generations/.test(sql)) return { rows: libraryRows };
     if (/^INSERT INTO catalog_libraries/.test(sql.trim())) { libraryRows = [libRow]; return { rows: [{ authority_era: 'era-1' }] }; }
+    if (/^INSERT INTO catalog_generations/.test(sql.trim())) descriptor = JSON.parse(params[4]);
   } });
   const a = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', randomUUID: () => 'x' });
   const first = await a.provisionLibrary({ userId: 'u1' });
   assert.equal(first.created, true);
   assert.equal(first.context.authority, 'POSTGRES');
+  // Ola 2: la biblioteca nace sin chat (sus archivos van a los cajones): ni fila CURRENT ni chat en el descriptor ni en el contexto.
+  assert.equal('chat_id' in first.context, false);
+  assert.deepEqual([descriptor.vault_id, descriptor.chat_id], ['v1', null]);
+  assert.equal(pool.statements.some((s) => /catalog_library_chats|catalog_chats|telegram_chat_id/.test(s)), false);
   const order = pool.writes().map((s) => s.trim().split(/\s+/).slice(0, 3).join(' '));
-  assert.deepEqual(order, ['INSERT INTO catalog_libraries(user_id,', 'INSERT INTO catalog_generations(user_id,', 'INSERT INTO catalog_library_chats(provider,',
+  assert.deepEqual(order, ['INSERT INTO catalog_libraries(user_id,', 'INSERT INTO catalog_generations(user_id,',
     'UPDATE direct_capabilities SET', 'UPDATE vaults SET']);
   const lockAt = pool.statements.findIndex((s) => /SELECT id FROM vaults WHERE user_id = \$1 FOR UPDATE/.test(s));
   const predicateAt = pool.statements.findIndex((s) => /FROM vaults v WHERE v\.user_id = \$1/.test(s));
@@ -143,40 +149,19 @@ test('guardas §12: json + pool con activación/bibliotecas no arranca; re-cutov
   assert.equal(statements.filter((s) => /^(INSERT|UPDATE|DELETE)/i.test(s.trim())).length, 0);
 });
 
-test('rechazo en origen §6.2.1: el núcleo nunca sustituye un vault ni toca Telegram si ya existe (PASS 10)', async () => {
-  const unexpected = async () => assert.fail('operación inesperada');
-  const vault = { telegram_chat_id: '-1001' };
-  const lifecycle = createUserStorageLifecycle({
-    validateStoredChatId: (v) => v, createPrivateUserStorageGroup: unexpected, masterStorageReady: () => assert.fail('no consulta MASTER'), storageGroupLimit: 10,
-    vaults: { read: async () => vault, begin: unexpected, assign: unexpected, cancel: unexpected },
-  });
-  // E4c retiró `recoverMissing`: solo `rebind-chat` cambia el chat de un vault.
-  assert.equal(lifecycle.recoverMissing, undefined);
-  assert.equal(await lifecycle.ensureAssigned({ id: 'native', storageChatId: '-1009' }), vault);
-});
-
-test('la guarda del catálogo exige un rebind abierto para el chat de una biblioteca nativa', async () => {
-  const pool = fakePool({ onQuery(sql, params) {
-    if (/^SELECT 1 FROM catalog_libraries/.test(sql)) return { rows: params[0] === 'native' ? [{}] : [] };
-    assert.match(sql, /FROM catalog_chat_rebinds WHERE user_id = \$1 AND state = 'OPEN'/);
-    return { rows: params[1] === '-1001' && params[2] === '-1002' ? [{}] : [] };
-  } });
-  const catalog = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
-  const input = { userId: 'native', fromChatId: '-1001', toChatId: '-1002' };
-  assert.deepEqual(await catalog.assertVaultRebindAllowed({ ...input, userId: 'legacy' }), { native: false });
-  await assert.rejects(catalog.assertVaultRebindAllowed({ ...input, toChatId: '-1009' }),
-    { code: 'CATALOG_VAULT_REBIND_FORBIDDEN', status: 409 });
-  assert.deepEqual(await catalog.assertVaultRebindAllowed(input), { native: true, rebind: true });
-  assert.deepEqual(pool.writes(), []);
+test('Ola 2: la autoridad no tiene guarda de rebind; una biblioteca no cambia de chat porque no tiene ninguno', () => {
+  const a = authority.createCatalogAuthority({ pool: fakePool(), env: ENV_ON, controlPlaneAuthority: 'postgres' });
+  assert.deepEqual(Object.keys(a).sort(), ['availability', 'config', 'evaluateNativePredicate', 'provisionLibrary',
+    'requireLibraryForMutation', 'resolveContext']);
 });
 
 test('§6.1 deshabilitado: la autoridad no expone ninguna ruta de borrado de cuenta', async () => {
   const a = authority.createCatalogAuthority({ pool: fakePool(), env: ENV_ON, controlPlaneAuthority: 'postgres' });
   assert.deepEqual(Object.keys(a).filter((k) => /delet|purge|remove/i.test(k)), []);
-  // Comportamiento: provisión completa, resolución y guarda de rebind no tocan jamás la tabla de borrados.
+  // Comportamiento: provisión completa y resolución no tocan jamás la tabla de borrados.
   const libRow = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '1',
     active_generation_id: 'native-x', active_count: '0', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true,
-    generation_origin: 'NATIVE', generation_status: 'ACTIVE', current_chat_id: '-1001' };
+    generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
   let libraryRows = [];
   const pool = fakePool({ vault: eligibleVault(), onQuery: (sql) => {
     if (/FROM catalog_libraries l\s+LEFT JOIN catalog_generations/.test(sql)) return { rows: libraryRows };
@@ -185,8 +170,7 @@ test('§6.1 deshabilitado: la autoridad no expone ninguna ruta de borrado de cue
   const live = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', randomUUID: () => 'x' });
   await live.provisionLibrary({ userId: 'u1' });
   await live.resolveContext({ userId: 'u1' });
-  await live.assertVaultRebindAllowed({ userId: 'u1' }).catch(() => {});
-  assert.ok(pool.writes().length >= 5, 'la provisión escribió');
+  assert.ok(pool.writes().length >= 4, 'la provisión escribió');
   assert.equal(pool.statements.some((s) => /catalog_account_deletions/i.test(s)), false);
 });
 

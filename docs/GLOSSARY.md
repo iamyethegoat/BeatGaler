@@ -16,7 +16,7 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 - **Transacción de biblioteca** — Envoltorio SQL que aplica la política de la intención elegida: `read`, `status`, `deriveWrite`, `mutate`, `continuePurge` o `round` (`cloud-server/catalog/library-tx.js`).
 - **Lápida (catálogo)** — Fila de `catalog_tombstones` que se escribe en la misma transacción que pasa un beat a PURGED, para que la salida definitiva del catálogo quede registrada (`cloud-server/catalog/purge.js`).
 - **Lápida (cuenta)** — Registro de cuenta eliminada con retención configurable (`BEATGALER_ACCOUNT_TOMBSTONE_RETENTION_DAYS`) que vive en el estado local del host, no en PostgreSQL (`cloud-server/account-lifecycle.js`).
-- **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. El CLI `rebind-chat` puede resolverla (`cloud-server/catalog/library-tx.js`, `cloud-server/catalog/native-cli.js`).
+- **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. Desde la Ola 2 ningún CLI la resuelve (`rebind-chat` se retiró) (`cloud-server/catalog/authority.js`, `cloud-server/catalog/native-cli.js`).
 
 ## Cliente del catálogo
 
@@ -27,13 +27,26 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 
 ## Transporte de medios (Telegram solo guarda bytes)
 
-- **Vault** — Chat de Telegram que guarda los bytes de la biblioteca de un usuario (`vault_id`, `chat_id`); su asignación persistente está en `cloud-server/direct-vault-assignment.js`.
+- **Vault** — Ancla lógica de la biblioteca de un usuario (`vault_id`). Desde la Ola 2 no tiene chat propio: los bytes viven en cajones compartidos.
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados (BGE1) de muchas bibliotecas; sus bots miembros los mantiene el monitor de membresía (`cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`, ADR 0005).
+- **Arriendo** — Bot de transporte prestado a una sesión web (`direct_session_leases`, `ds-…`): se reserva, se vincula con la clave temporal y se libera al cerrar; el ticket de envío lo nombra (`cloud-server/catalog/drawers.js`).
 - **Direct B** — Transporte de medios entre navegador y Telegram mediante una clave MTProto temporal del navegador vinculada por el Cloud (`src/features/library/catalog/catalogDirectPort.ts`, `cloud-server/catalog/direct.js`).
 - **Capacidad** — Autorización de duración limitada (por defecto 10 min) que el Cloud emite para una transferencia Direct; se guarda su hash, nunca el valor. Vive en la tabla `direct_capabilities`; las transacciones de identidad la revocan al cerrar sesión, cambiar la contraseña o borrar la cuenta (`cloud-server/identity-accounts.js`, `cloud-server/identity-account-auth.js`).
 - **Clave temporal MTProto** — `temp_auth_key` generada en el navegador y vinculada a una sesión MTProto con `auth.bindTempAuthKey`; nunca se devuelve al Cloud ni se mezcla con la clave permanente, `bot_token` o `api_hash`, que no llegan al navegador (`src/features/cloud/webTransportSession.ts`, `cloud-server/direct-transport-control.js`).
-- **MASTER** — Sesión de usuario de Telegram del operador, usada para crear y administrar vaults y tareas internas excepcionales (`cloud-server/direct-transport-control.js`, `cloud-server/TELEGRAM-DIRECT-V5-BOTAPI.md`).
+- **MASTER** — Sesión de usuario de Telegram del operador, usada por las herramientas de operador (cajones, membresías) y tareas internas excepcionales; desde la Ola 2 no crea grupos privados por cuenta (`cloud-server/direct-transport-control.js`, `cloud-server/TELEGRAM-DIRECT-V5-BOTAPI.md`).
 - **MANAGER** — Bot gestor que obtiene mediante la API de bots los tokens de los bots gestionados del pool (`managerBotApiCall` en `cloud-server/direct-transport-control.js`).
 - **C7.8** — Regla de integridad que persiste la identidad antes de enviar y reconcilia un envío incierto sin reenviarlo a ciegas (`cloud-server/catalog/direct.js`, `src/features/library/catalog/catalogTransfer.ts`).
+
+## Cajones, cifrado y puertas
+
+Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). Salvo `catalogFileCipher.ts` y `doors.js`, los módulos y las tablas citados aún no existen.
+
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
+- **Familia de cajones** — Grupo de cajones con los mismos bots miembros. Un canal admite 50 administradores, así que una familia tiene como mucho MASTER y 49 bots (`transport_drawer_families`, `transport_drawer_members`; `cloud-server/catalog/drawers.js`) «(Ola 2, en construcción)».
+- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct.js`, `src/features/cloud/webTransport.worker.ts`) «(Ola 2, en construcción)».
+- **Clave de archivo** — Clave AES-256 aleatoria de cada versión de archivo, con su `keyId` (UUID), en formato BGE1. Se genera en el navegador y se persiste antes de cualquier envío (C7.8). El Cloud solo la guarda envuelta con su KEK y la entrega con el acceso (`src/features/library/catalog/catalogFileCipher.ts`; `catalog_operation_keys`, `catalog_file_keys`; `cloud-server/catalog/file-keys.js`) «(Ola 2, en construcción)».
+- **Puerta** — Vía por la que alguien que no es el dueño puede escuchar o descargar un beat (PROFILE, LINK, PACK, INBOX, COWORK o PURCHASE). Cada tipo fija su alcance, si es solo restringido y si pide el token del enlace (LINK y PACK). Una sola regla pura decide (`decideAccess` en `cloud-server/catalog/doors.js`; hechos SQL en `cloud-server/catalog/door-store.js`; acceso compartido en `cloud-server/catalog/shared-media.js`) «(Ola 2, en construcción)».
+- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
 
 ## Plano de control y arranque del Cloud
 

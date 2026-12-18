@@ -140,6 +140,6 @@ try {
 
   // ---- Regresión: MAIN de prefijos (E75) sigue reconstruyéndose tras el lote ----
   let man = null; for (let i = 0; i < 30; i++) { man = await ex(async () => (await (await fetch('/beatgaler-api/catalog/v1/prefix-packs/manifest', { credentials: 'include', headers: { 'X-BeatGaler-Client': 'web' } })).json())); if (man && man.main && man.pendingCount < 5) break; await sleep(2000); }
-  rec('REGRESSION-MAIN', man && man.main ? 'PASS' : 'FAIL', { main: man && man.main && { version: man.main.version, sizeBytes: man.main.sizeBytes }, entries: man && (man.entries || []).length, pendingCount: man && man.pendingCount });
+  rec('REGRESSION-MAIN', man && man.main ? 'PASS' : 'FAIL', { main: man && man.main && { version: man.main.version, plainSize: man.main.plainSize, scheme: man.main.encryption && man.main.encryption.scheme }, entries: man && (man.entries || []).length, pendingCount: man && man.pendingCount });
   rec('E79-LOGS', 'INFO', { severe: (await browser.getLogs('browser').catch(() => [])).filter((l) => l.level === 'SEVERE').map((l) => String(l.message).slice(0, 220)).slice(0, 12) });
 } catch (e) { rec('E79', 'ERROR', { message: String(e && e.message || e) }); await shot('error').catch(() => {}); } finally { await R.finish(); }

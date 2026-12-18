@@ -1,19 +1,100 @@
 'use strict';
-// T14/E77 — Acceso a medios por referencia SQL (NATIVO r2.1 §8.6; CONTRATO C7.9, §C9 acceso denegado). SOLO metadatos y autorización:
-//  - `issueAccess(fileId)`: autoriza por tenant + generación activa + beat ACTIVE (TRASH/PURGING/tombstone → 403 ACCESS_DENIED) + archivo
-//    vigente en su slot con versión VERIFIED + ubicaciones KNOWN con objeto PRESENT. Devuelve, por parte, tamaño, hash y la referencia directa
-//    (chat y mensaje) para que el NAVEGADOR lea los bytes de Telegram por Direct B, con la clave de caché `(epoch, beat, fileId, revision)`.
-//  - `confirmBytes`: el navegador atestigua el hash de los bytes que recibió.
+// T14/E77/Ola 2 — Acceso a medios por referencia SQL (NATIVO r2.1 §8.6; CONTRATO C7.9, §C9 acceso denegado). SOLO metadatos y autorización:
+//  - `issueAccess(fileId)` (dueño): autoriza por tenant + generación activa + beat ACTIVE (TRASH/PURGING/tombstone → 403 ACCESS_DENIED) + archivo
+//    vigente en su slot con versión VERIFIED + ubicaciones KNOWN con objeto PRESENT. Devuelve la clave BGE1 del archivo y, por parte, tamaños
+//    en claro y cifrado, hash cifrado y la referencia directa (cajón, mensaje y documento) para que el NAVEGADOR lea y descifre los bytes de
+//    Telegram por Direct B, con la clave de caché `(epoch, beat, fileId, revision)`. Sin clave no hay acceso: nunca una lectura en claro.
+//    La clave se desenvuelve después del COMMIT de la lectura.
+//  - `confirmBytes`: el navegador atestigua el hash de los bytes (cifrados) que recibió.
+//  - `loadAccessRow` / `toAccessDto` / `purposeOf`: la fila y la forma de la respuesta, compartidas con el acceso de visitantes (puertas).
 //  El Cloud no transmite bytes: no hay concesiones por token, URLs de medios ni gateway de lectura. Multipart: todas las partes en orden.
-// Solo SQL.
+// Solo SQL + desenvolver la clave.
 
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
+const { loadFileKey, keyMissing, noKeyring } = require('./file-keys');
 
 const ACCESS_TTL_MS = 15 * 60_000; // validez orientativa de la respuesta en la caché del cliente (las referencias cambian con la versión)
 const FILE_ID_RE = /^[A-Za-z0-9._:@+-]{1,256}$/;
 
-function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCESS_TTL_MS } = {}) {
+// D5: el propósito lo fija el slot, nunca el cliente. Escuchar: MASTER y ARTWORK; descargar: PROJECT y FILES:n.
+function purposeOf(slotKey) {
+  if (slotKey === 'MASTER' || slotKey === 'ARTWORK') return 'LISTEN';
+  if (slotKey === 'PROJECT' || /^FILES:[0-9]{1,6}$/.test(String(slotKey))) return 'DOWNLOAD';
+  throw new TypeError('unknown slot');
+}
+
+// Por fileId, el beat es el del archivo; por (beatId, slotKey), el beat pedido (un archivo puede estar vigente en varios beats).
+const BY_FILE = { beat: 'fv.beat_id', where: 'fv.file_id = $3' };
+const BY_SLOT = { beat: 'cf.beat_id', where: 'cf.beat_id = $3 AND cf.slot_key = $4' };
+const FILE_SQL = ({ beat, where }) => `SELECT fv.file_id, b.beat_id, fv.role, fv.revision::text AS revision, fv.filename, fv.mime, fv.status, b.state AS beat_state, cf.slot_key,
+    EXISTS (SELECT 1 FROM catalog_tombstones t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id) AS tombstone
+  FROM catalog_file_versions fv
+  LEFT JOIN catalog_current_files cf ON cf.user_id = fv.user_id AND cf.generation_id = fv.generation_id AND cf.file_id = fv.file_id
+  JOIN catalog_beats b ON b.user_id = fv.user_id AND b.generation_id = fv.generation_id AND b.beat_id = ${beat}
+  WHERE fv.user_id = $1 AND fv.generation_id = $2 AND ${where} LIMIT 1`;
+const PARTS_SQL = `SELECT p.part_index, p.size_bytes::text AS size_bytes, p.plain_size::text AS plain_size, coalesce(p.verified_sha256, p.declared_sha256) AS sha256,
+    l.object_id, l.verification_level, o.status AS object_status, o.chat_id, o.message_id::text AS message_id, o.document_id
+  FROM catalog_file_parts p
+  LEFT JOIN catalog_part_locations l ON l.user_id = p.user_id AND l.generation_id = p.generation_id AND l.file_id = p.file_id AND l.part_index = p.part_index AND l.location = 'PRIMARY' AND l.reference_class = 'KNOWN'
+  LEFT JOIN catalog_media_objects o ON o.user_id = l.user_id AND o.object_id = l.object_id
+  WHERE p.user_id = $1 AND p.generation_id = $2 AND p.file_id = $3 ORDER BY p.part_index`;
+
+// Primer motivo por el que el archivo no se puede servir, o null. ACCESS_DENIED lleva su razón; FILE_KEY_MISSING es un fallo de integridad.
+function problemOf(fv, parts, key) {
+  const denied = (reason, detail = {}) => ({ code: 'ACCESS_DENIED', reason, detail });
+  if (fv.tombstone || fv.beat_state === 'PURGING' || fv.beat_state === 'PURGED') return denied('PURGE_PENDING', { state: fv.beat_state });
+  if (fv.beat_state !== 'ACTIVE') return denied('BEAT_NOT_ACTIVE', { state: fv.beat_state });
+  if (!fv.slot_key) return denied('FILE_NOT_CURRENT', { status: fv.status });
+  if (fv.status !== 'VERIFIED') return denied('FILE_NOT_VERIFIED', { status: fv.status });
+  if (!parts.length) return denied('NO_PARTS');
+  for (const p of parts) {
+    if (!p.object_id) return denied('PART_OPAQUE', { part_index: p.part_index }); // referencia OPAQUE: no hay ubicación conocida que servir
+    if (p.object_status !== 'PRESENT') return denied('OBJECT_NOT_PRESENT', { part_index: p.part_index, status: p.object_status });
+    if (!p.size_bytes) return denied('PART_SIZE_UNKNOWN', { part_index: p.part_index });
+  }
+  if (!key) return { code: 'FILE_KEY_MISSING', reason: 'NO_KEY' };
+  if (key.state !== 'ACTIVE') return { code: 'FILE_KEY_MISSING', reason: 'KEY_DESTROYED' };
+  if (parts.some((p) => !p.plain_size)) return { code: 'FILE_KEY_MISSING', reason: 'NO_PLAIN_SIZE' };
+  // Un archivo cifrado solo se sirve con el documento que fijó la verificación en cada parte: el lector lo compara (0055 lo exige en SQL).
+  const unpinned = parts.find((p) => !p.document_id);
+  if (unpinned) return denied('PART_DOCUMENT_UNKNOWN', { part_index: unpinned.part_index });
+  return null;
+}
+
+// Fila de acceso de un archivo del dueño en su generación activa, por fileId o por (beatId, slotKey); null si no existe. Lleva `problem`
+// (null si se puede servir) y `purpose`. Se llama dentro de la lectura del dueño; la clave sigue envuelta.
+async function loadAccessRow(client, { ownerId, fileId = null, beatId = null, slotKey = null } = {}) {
+  const lib = (await client.query('SELECT active_generation_id FROM catalog_libraries WHERE user_id = $1', [ownerId])).rows[0];
+  if (!lib || !lib.active_generation_id) return null;
+  const gen = lib.active_generation_id;
+  const fv = fileId !== null
+    ? (await client.query(FILE_SQL(BY_FILE), [ownerId, gen, fileId])).rows[0]
+    : (await client.query(FILE_SQL(BY_SLOT), [ownerId, gen, beatId, slotKey])).rows[0];
+  if (!fv) return null;
+  const parts = (await client.query(PARTS_SQL, [ownerId, gen, fv.file_id])).rows;
+  const key = await loadFileKey(client, { userId: ownerId, generationId: gen, fileId: fv.file_id });
+  return {
+    ownerId, generationId: gen, fileId: fv.file_id, beatId: fv.beat_id, role: fv.role, slotKey: fv.slot_key, revision: fv.revision, filename: fv.filename, mime: fv.mime,
+    purpose: fv.slot_key ? purposeOf(fv.slot_key) : null, parts, key, problem: problemOf(fv, parts, key),
+  };
+}
+
+// Respuesta de acceso (§2.4) con la clave ya desenvuelta. Un visitante la recibe sin `epoch` ni `revisionLibrary`.
+function toAccessDto(row, { rawKey, cacheKey, epoch, revisionLibrary, ttlMs = ACCESS_TTL_MS } = {}) {
+  const parts = row.parts.map((p) => ({
+    partIndex: p.part_index, plainSize: Number(p.plain_size), cipherSize: Number(p.size_bytes), cipherSha256: p.sha256 ?? null,
+    documentId: String(p.document_id), chatId: String(p.chat_id), messageId: Number(p.message_id), bytesVerified: p.verification_level === 'BYTES',
+  }));
+  return {
+    fileId: row.fileId, beatId: row.beatId, role: row.role, slotKey: row.slotKey, revision: row.revision, filename: row.filename, mime: row.mime,
+    plainSize: parts.reduce((n, p) => n + p.plainSize, 0), plainSha256: row.key.plainSha256 ?? null, cacheKey,
+    ...(epoch !== undefined ? { epoch } : {}), ...(revisionLibrary !== undefined ? { revisionLibrary } : {}), ttlMs,
+    encryption: { scheme: row.key.scheme, keyId: row.key.keyId, key: rawKey.toString('base64url'), parts },
+  };
+}
+
+function createCatalogMedia({ pool = null, authority = null, fileKeys = null, accessTtlMs = ACCESS_TTL_MS } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createCatalogMedia requires a pool');
   if (!authority || typeof authority.availability !== 'function') throw new Error('createCatalogMedia requires the catalog authority');
   const metrics = { accesses: 0, denied: 0 };
@@ -25,45 +106,24 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
   // ---------- POST /files/:fileId/access ----------
   async function issueAccess({ userId, fileId, epoch = null } = {}) {
     if (typeof fileId !== 'string' || !FILE_ID_RE.test(fileId)) throw inputInvalid('FILE_ID');
-    const plan = await libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
-      if (epoch !== null && String(epoch) !== lib.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'client epoch differs from the library epoch', { current_epoch: lib.authority_epoch });
-      const gen = lib.active_generation_id;
-      const fv = (await client.query(`SELECT fv.file_id, fv.beat_id, fv.role, fv.revision::text AS revision, fv.filename, fv.mime, fv.size_bytes::text AS size_bytes, fv.verified_sha256, fv.declared_sha256, fv.status,
-          b.state AS beat_state, (SELECT cf.slot_key FROM catalog_current_files cf WHERE cf.user_id = fv.user_id AND cf.generation_id = fv.generation_id AND cf.file_id = fv.file_id LIMIT 1) AS slot_key,
-          EXISTS (SELECT 1 FROM catalog_tombstones t WHERE t.user_id = fv.user_id AND t.generation_id = fv.generation_id AND t.beat_id = fv.beat_id) AS tombstone
-        FROM catalog_file_versions fv JOIN catalog_beats b ON b.user_id = fv.user_id AND b.generation_id = fv.generation_id AND b.beat_id = fv.beat_id
-        WHERE fv.user_id = $1 AND fv.generation_id = $2 AND fv.file_id = $3`, [uid, gen, fileId])).rows[0];
-      if (!fv) throw notFound('file');
-      if (fv.tombstone || fv.beat_state === 'PURGING' || fv.beat_state === 'PURGED') throw denied('PURGE_PENDING', { state: fv.beat_state });
-      if (fv.beat_state !== 'ACTIVE') throw denied('BEAT_NOT_ACTIVE', { state: fv.beat_state });
-      if (!fv.slot_key) throw denied('FILE_NOT_CURRENT', { status: fv.status });
-      if (fv.status !== 'VERIFIED') throw denied('FILE_NOT_VERIFIED', { status: fv.status });
-      const parts = (await client.query(`SELECT p.part_index, p.size_bytes::text AS size_bytes, coalesce(p.verified_sha256, p.declared_sha256) AS sha256, p.verified_sha256 IS NOT NULL AS hash_verified, l.object_id, l.verification_level, o.status AS object_status, o.chat_id AS object_chat_id, o.message_id::text AS object_message_id, o.chat_id, o.message_id::text AS message_id
-          FROM catalog_file_parts p
-          LEFT JOIN catalog_part_locations l ON l.user_id = p.user_id AND l.generation_id = p.generation_id AND l.file_id = p.file_id AND l.part_index = p.part_index AND l.location = 'PRIMARY' AND l.reference_class = 'KNOWN'
-          LEFT JOIN catalog_media_objects o ON o.user_id = l.user_id AND o.object_id = l.object_id
-          WHERE p.user_id = $1 AND p.generation_id = $2 AND p.file_id = $3 ORDER BY p.part_index`, [uid, gen, fileId])).rows;
-      if (!parts.length) throw denied('NO_PARTS');
-      for (const p of parts) {
-        if (!p.object_id) throw denied('PART_OPAQUE', { part_index: p.part_index }); // referencia OPAQUE: no hay ubicación conocida que servir
-        if (p.object_status !== 'PRESENT') throw denied('OBJECT_NOT_PRESENT', { part_index: p.part_index, status: p.object_status });
-        if (!p.size_bytes) throw denied('PART_SIZE_UNKNOWN', { part_index: p.part_index });
-      }
-      return { uid, lib, gen, fv, parts };
+    if (!fileKeys) throw noKeyring();
+    const { row, lib, uid } = await libraryTx.read(userId, async ({ client, ctx, uid: owner }) => {
+      if (epoch !== null && String(epoch) !== ctx.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'client epoch differs from the library epoch', { current_epoch: ctx.authority_epoch });
+      const found = await loadAccessRow(client, { ownerId: owner, fileId });
+      if (!found) throw notFound('file');
+      if (found.problem) throw found.problem.code === 'ACCESS_DENIED' ? denied(found.problem.reason, found.problem.detail) : keyMissing({ reason: found.problem.reason });
+      return { row: found, lib: ctx, uid: owner };
     });
-    const issued = plan.parts.map((p) => ({ partIndex: p.part_index, size: Number(p.size_bytes), sha256: p.sha256, hashVerified: p.hash_verified, verificationLevel: p.verification_level, bytesVerified: p.verification_level === 'BYTES', direct: { chatId: String(p.object_chat_id), messageId: Number(p.object_message_id) } }));
-    metrics.accesses++;
-    const total = plan.parts.reduce((n, p) => n + Number(p.size_bytes), 0);
-    return {
-      fileId, beatId: plan.fv.beat_id, role: plan.fv.role, slotKey: plan.fv.slot_key, revision: plan.fv.revision, filename: plan.fv.filename, mime: plan.fv.mime,
-      sizeBytes: plan.fv.size_bytes ? Number(plan.fv.size_bytes) : total, partsTotalBytes: total, sha256: plan.fv.verified_sha256 ?? null, declaredSha256: plan.fv.declared_sha256 ?? null,
-      cacheKey: `${plan.uid}:${plan.lib.authority_epoch}:${plan.fv.beat_id}:${fileId}:${plan.fv.revision}`, epoch: plan.lib.authority_epoch, revisionLibrary: plan.lib.revision, parts: issued, ttlMs: accessTtlMs,
-    };
+    const rawKey = fileKeys.unwrapFileKey({ keyId: row.key.keyId, ownerId: uid, wrappedKey: row.key.wrappedKey, kekVersion: row.key.kekVersion });
+    try {
+      metrics.accesses++;
+      return toAccessDto(row, { rawKey, cacheKey: `${uid}:${lib.authority_epoch}:${row.beatId}:${fileId}:${row.revision}`, epoch: lib.authority_epoch, revisionLibrary: lib.revision, ttlMs: accessTtlMs });
+    } finally { rawKey.fill(0); }
   }
 
   // ---------- POST /files/:fileId/parts/:partIndex/bytes (Direct B, D4) ----------
-  // El navegador descargó la parte de Telegram y calculó su SHA-256 con los bytes REALES recibidos. Si coincide con el hash declarado desde el
-  // archivo original, la ubicación sube a nivel BYTES (atestiguado por el lector; el servidor no leyó los bytes). Una discrepancia no cambia
+  // El navegador descargó la parte de Telegram y calculó su SHA-256 con los bytes REALES recibidos (cifrados). Si coincide con el hash declarado,
+  // la ubicación sube a nivel BYTES (atestiguado por el lector; el servidor no leyó los bytes). Una discrepancia no cambia
   // ningún estado: se devuelve 409 BYTES_MISMATCH para que el cliente avise y no reproduzca/exporte como íntegro.
   async function confirmBytes({ userId, fileId, partIndex, sha256, size } = {}) {
     if (typeof fileId !== 'string' || !FILE_ID_RE.test(fileId)) throw inputInvalid('FILE_ID');
@@ -95,4 +155,4 @@ function createCatalogMedia({ pool = null, authority = null, accessTtlMs = ACCES
 
 function buildCatalogMedia(options = null) { return options && options.pool && options.authority ? createCatalogMedia(options) : null; }
 
-module.exports = { ACCESS_TTL_MS, createCatalogMedia, buildCatalogMedia };
+module.exports = { ACCESS_TTL_MS, purposeOf, loadAccessRow, toAccessDto, createCatalogMedia, buildCatalogMedia };

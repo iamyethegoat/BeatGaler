@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { createMasterDouble } = require('./master-double.cjs');
 
 Object.assign(process.env, {
   BEATGALER_PENDING_SIGNUP_ENABLED: '1',
@@ -11,14 +10,6 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
   X_CLIENT_ID: 'fixture-x-client',
 });
-
-const storage = require('../../master-storage');
-const chatArg = process.argv.find(arg => arg.startsWith('--chat-base='));
-let chatNumber = chatArg ? Number(chatArg.slice(12)) : 1000000120;
-storage.createPrivateUserStorageGroup = createMasterDouble({
-  send: async accountId => ({ botApiChatId: Number(`-1001${++chatNumber}`), title: `Vault [BG:${accountId}]` }),
-});
-storage.masterStorageReady = () => true;
 
 const xProfiles = {
   first: { id: 'golden-x-first', username: 'goldenhandle', name: 'X First' },

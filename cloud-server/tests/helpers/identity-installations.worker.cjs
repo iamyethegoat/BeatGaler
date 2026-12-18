@@ -7,7 +7,6 @@ const { createHash } = require('node:crypto');
 const diagnostics = require('node:diagnostics_channel');
 const http = require('node:http');
 const { Client, DatabaseError, Pool } = require('pg');
-const { createMasterDouble } = require('./master-double.cjs');
 
 Object.assign(process.env, {
   BEATGALER_PENDING_SIGNUP_ENABLED: '1',
@@ -24,7 +23,6 @@ for (const name of ['RATE_IP', 'RATE_ACCOUNT', 'RATE_TENANT', 'DURABLE_IP', 'DUR
 
 const argument = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const barrierPort = Number(argument('barrier'));
-let chatNumber = Number(argument('chat-base'));
 
 function barrier(name) {
   return new Promise((resolve, reject) => {
@@ -38,51 +36,22 @@ function barrier(name) {
   });
 }
 
-// MASTER, en este orden: antes de buscar (`search`), con la búsqueda vacía (`searched`), autorizado pero sin enviar
-// (`authorized`), con el único envío (`telegram`) y con el grupo creado, antes de que llegue su respuesta (`created`). Sin
-// autorización, `sealed`. La prueba puede detener cada paso y hacer fallar la búsqueda, el envío y la respuesta. Una caída
-// se provoca deteniendo el proceso en uno de ellos. FIXTURE_CALLBACK_MS acorta el plazo de la autorización.
-const callbackMs = process.env.FIXTURE_CALLBACK_MS ? Number(process.env.FIXTURE_CALLBACK_MS) : undefined;
-const failWith = (answer, creationOutcome) => {
-  if (answer !== 'go') throw Object.assign(new Error('fixture: Telegram failed'), { creationOutcome });
-};
-// Entradas a `cancel`, contadas antes de que pida un cliente. Se cambia antes de que nadie importe el módulo.
-let cancels = 0;
+// El vault de una cuenta (Ola 2: un solo comando SQL, sin grupo de Telegram), con dos pausas: `create:<usuario>` antes del
+// comando (su admisión aún no se ha comprobado) y `vault:<usuario>` con el vault ya confirmado, antes de que el flujo siga.
+// Una caída se provoca deteniendo el proceso en una de ellas. Se cambia antes de que nadie importe el módulo.
 const vaultModule = require('../../identity-vaults');
 const { createIdentityVaults } = vaultModule;
 vaultModule.createIdentityVaults = options => {
   const api = createIdentityVaults(options);
-  return { ...api, cancel(input) { cancels += 1; return api.cancel(input); } };
-};
-
-const storage = require('../../master-storage');
-storage.masterStorageReady = () => true;
-const createGroup = createMasterDouble({
-  callbackMs,
-  async search(accountId) {
-    failWith(await barrier(`search:${accountId}`), 'not_sent');
-    const chat = await barrier(`found:${accountId}`);
-    if (chat) return { botApiChatId: Number(chat), title: `Vault [BG:${accountId}]` };
-    await barrier(`searched:${accountId}`);
-    return null;
-  },
-  sealed: accountId => barrier(`sealed:${accountId}`),
-  async send(accountId) {
-    await barrier(`authorized:${accountId}`);
-    const answer = await barrier(`telegram:${accountId}`);
-    failWith(answer, { rejected: 'definitive_rejection', 'not-sent': 'not_sent' }[answer] ?? 'uncertain');
-    const botApiChatId = Number(`-1001${++chatNumber}`);
-    failWith(await barrier(`created:${accountId}:${botApiChatId}`), 'uncertain');
-    return { botApiChatId, title: `Vault [BG:${accountId}]` };
-  },
-});
-// `master-ended` sale cuando quien llamó a MASTER ya ha podido reaccionar a su resultado.
-storage.createPrivateUserStorageGroup = async input => {
-  try {
-    return await createGroup(input);
-  } finally {
-    setImmediate(() => { barrier(`master-ended:${input.accountId}`).catch(() => {}); });
-  }
+  return {
+    ...api,
+    async create(input) {
+      await barrier(`create:${input?.userId}`);
+      const vault = await api.create(input);
+      await barrier(`vault:${input?.userId}`);
+      return vault;
+    },
+  };
 };
 
 const guard = require('../../single-cloud-guard');
@@ -134,29 +103,19 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ sub, email: `${sub}@oauth.example.test`, email_verified: true, name: sub });
 };
 
-// Los COMMIT que crean o borran una sesión, los que guardan un proveedor y los de cada comando del vault. La prueba puede
-// perder el acuse, con el COMMIT aplicado o sin enviarlo.
+// Los COMMIT que crean o borran una sesión, los que guardan un proveedor y el que crea un vault. La prueba puede perder el
+// acuse, con el COMMIT aplicado o sin enviarlo.
 const rejected = code => Object.assign(new DatabaseError('fixture: rejected', 10, 'error'), { severity: 'ERROR', code });
-const VAULT_READ = /^SELECT v\.telegram_chat_id[^]* FROM vaults AS v WHERE/;
 const { query } = Client.prototype;
 Client.prototype.query = function barrierQuery(input, ...rest) {
   const text = String(typeof input === 'string' ? input : input?.text ?? '');
   const values = input?.values ?? rest[0];
-  // Lo último que hace quien busca su vault en PostgreSQL antes de decidir si se une a una creación en curso. La lectura
-  // sale fuera de transacción por deadlineQuery (identity-transaction.js): pool.connect y la consulta en ese cliente, no
-  // pool.query; por eso se observa aquí. La pausa cuenta dentro del plazo de 5 s de esa lectura y retiene su cliente.
-  if (VAULT_READ.test(text)) return query.call(this, input, ...rest).then(async value => {
-    await barrier(`vault-read:${values[0]}`);
-    return value;
-  });
   if (text.startsWith('BEGIN')) this.watchedChange = null;
   if (text.startsWith('INSERT INTO auth_sessions')) this.watchedChange = 'issue';
   if (/^DELETE FROM auth_sessions WHERE (?:user_id|session_key_hash) =/.test(text)) this.watchedChange = 'logout';
   if (text.startsWith('INSERT INTO provider_identities')) this.watchedChange = 'provider';
   if (text.startsWith('UPDATE pending_signups SET') && values?.includes('PROVISIONING')) this.watchedChange = 'signup-claim';
-  if (text.startsWith('INSERT INTO vault_creations')) this.watchedChange = 'begin';
-  if (text.startsWith('INSERT INTO vaults')) this.watchedChange = 'assign';
-  if (text.startsWith('DELETE FROM vault_creations')) this.watchedChange = 'cancel';
+  if (text.startsWith('INSERT INTO vaults')) this.watchedChange = 'vault';
   if (text !== 'COMMIT' || !this.watchedChange) return query.call(this, input, ...rest);
   const name = `commit:${this.watchedChange}`;
   this.watchedChange = null;
@@ -182,11 +141,10 @@ diagnostics.subscribe('http.server.request.start', ({ response }) => {
   response.once('close', () => { if (!response.writableFinished) abandoned += 1; });
 });
 // `borrowed`: clientes del pool principal que alguien tiene. `abandoned`: respuestas cuya conexión se cerró a mitad.
-// `cancels`: entradas a `cancel`.
 process.on('message', message => {
   if (!message?.stats) return;
   const [pool] = [...pools].filter(({ options }) => options.application_name === 'beatgaler-cloud');
-  process.send({ borrowed: pool.totalCount - pool.idleCount, waiting: pool.waitingCount, max: pool.options.max, abandoned, cancels });
+  process.send({ borrowed: pool.totalCount - pool.idleCount, waiting: pool.waitingCount, max: pool.options.max, abandoned });
 });
 
 require('./accounts-postgres.worker.cjs');

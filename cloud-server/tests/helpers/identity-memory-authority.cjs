@@ -12,6 +12,7 @@ const { createIdentityAccountMfa } = require('../../identity-account-mfa');
 const { createOAuthFlows } = require('../../oauth-flows');
 const { proveAccountOAuthCookie } = require('../../account-oauth-routes');
 const { failure } = require('../../identity-command');
+const { deterministicId } = require('../../identity-primitives');
 
 const EPOCH = '0123456789abcdef0123456789abcdef';
 
@@ -46,7 +47,7 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
   const vaultRows = new Map();
   const vaults = Object.freeze({
     read: async userId => vaultRows.get(String(userId)) ?? null,
-    begin: unavailable, assign: unavailable, cancel: unavailable,
+    create: unavailable,
   });
   const port = assertCompletePort(Object.freeze({
     ...fixture.port.sessions,
@@ -75,9 +76,13 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
     reopen: memory.reopen,
     seed: {
       ...memory.seed,
-      vault(userId, { chatId, title }) {
-        memory.seed.vault(userId, { chatId, title });
-        vaultRows.set(String(userId), { telegram_chat_id: String(chatId), title, created_at: new Date(0) });
+      vault(userId, { title = null } = {}) {
+        memory.seed.vault(userId, { title });
+        vaultRows.set(String(userId), { id: deterministicId('vlt', userId), title, created_at: new Date(0) });
+      },
+      dropVault(userId) {
+        memory.seed.dropVault(userId);
+        vaultRows.delete(String(userId));
       },
     },
   };

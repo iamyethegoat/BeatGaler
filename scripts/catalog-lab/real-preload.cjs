@@ -4,6 +4,8 @@
 // descriptor T11-SANDBOX vigente. Las credenciales se leen del disco local ignorado por Git y viven únicamente en memoria de este proceso.
 // Se niega fuera de NODE_ENV=development + BEATGALER_DEPLOYMENT_ENV=test, de la base del LAB, con G2 aprobado o sin descriptor/aprobación válidos.
 // Cada mensaje enviado se anota en state/ledger.jsonl; la limpieza (real-cleanup.cjs) solo borra mensajes del ledger/posteriores a la línea base.
+// M1 (Ola 2): las credenciales se leen de LAB_REAL_CRED_DIR (por defecto cloud-server de este checkout). MASTER solo se usa con el cerrojo MASTER
+// (una sesión a la vez entre procesos) y el monitor de cajones del Cloud la recibe en el entorno de ESTE proceso.
 const fs = require('node:fs');
 const path = require('node:path');
 const L = require('./lab-env.cjs');
@@ -16,10 +18,11 @@ if (String(process.env.BEATGALER_CATALOG_G2_APPROVED || '').toLowerCase() === 't
 
 const { loadDescriptor } = require(path.join(L.ROOT, 'scripts', 'catalog-transport-sandbox.cjs'));
 const d = loadDescriptor(process.env.LAB_REAL_DESCRIPTOR, { env: process.env, execute: true });
-if (String(cfg.account.chatId) !== String(d.chats[0])) throw new Error('STOP-ISOLATION: el vault del LAB no apunta al chat del descriptor');
+const inDescriptor = (chatId) => d.chats.map(String).includes(String(chatId));
+if (cfg.account.chatId && !inDescriptor(cfg.account.chatId)) throw new Error('STOP-ISOLATION: el cajón del LAB no es un chat del descriptor');
 
 const readKv = (file) => { const out = {}; for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) { const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)$/); if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, '').trim(); } return out; };
-const CLOUD = path.join(L.ROOT, 'cloud-server');
+const CLOUD = path.resolve(process.env.LAB_REAL_CRED_DIR || path.join(L.ROOT, 'cloud-server'));
 const tgEnv = readKv(path.join(CLOUD, '.env.telegram-test'));
 const apiId = Number(tgEnv.TELEGRAM_API_ID); const apiHash = tgEnv.TELEGRAM_API_HASH;
 if (!Number.isSafeInteger(apiId) || !apiHash) throw new Error('real-preload: credenciales API de prueba incompletas');
@@ -29,6 +32,7 @@ const botCfg = poolJson.bots.find((b) => b.id === d.bot.id);
 if (poolJson.bots.length !== 1 || !botCfg || String(botCfg.telegram_user_id) !== String(d.bot.telegramUserId)) throw new Error('STOP-ISOLATION: el pool local no contiene exactamente el bot del descriptor');
 const botToken = botCfg.token;
 const masterSession = fs.readFileSync(path.join(CLOUD, 'master-session.txt'), 'utf8').trim();
+Object.assign(process.env, { TELEGRAM_API_ID: String(apiId), TELEGRAM_API_HASH: apiHash, BEATGALER_MASTER_SESSION: masterSession, TRANSPORT_BOTS_FILE: path.join(CLOUD, 'transport-bots.local.json') });
 
 const telegram = require(R + 'node_modules/telegram');
 const { StringSession } = require(R + 'node_modules/telegram/sessions');
@@ -51,19 +55,35 @@ const provider = gatewayRuntime.createRealBotClientProvider({
   apiCredentials: () => ({ apiId, apiHash }),
 });
 let runtime = null; let gateway = null;
-const getGateway = (pool) => {
+const getGateway = () => {
   if (gateway) return gateway;
-  runtime = gatewayRuntime.createGatewayRuntime({ pool, clientProvider: provider, sdk, log: console });
-  gateway = runtime.gateway; // E77: solo metadatos (verificar, reconciliar, purgar, MAIN); los envíos son del navegador y no pasan por aquí
+  // Ola 2: el LAB real solo opera chats del descriptor (cajón y chat de la biblioteca antigua de T1) y su único bot.
+  runtime = gatewayRuntime.createGatewayRuntime({ resolveBots: async (chatId) => (inDescriptor(chatId) ? [d.bot.id] : []), clientProvider: provider, sdk, log: console });
+  gateway = runtime.gateway; // E77: solo metadatos (verificar, purgar, MAIN; la búsqueda es de MASTER, D12); los envíos son del navegador y no pasan por aquí
   return gateway;
 };
 
 // MASTER de pruebas: solo LECTURA para la línea base del chat (E77: PROJECT ya no se publica por MASTER; va por Direct B con el bot).
-let masterP = null;
-const openMaster = () => masterP || (masterP = (async () => { const c = new TelegramClient(new StringSession(masterSession), apiId, apiHash, { connectionRetries: 3, autoReconnect: true }); c.setLogLevel?.('none'); await c.connect(); const me = await c.getMe(); if (String(me.id) !== String(d.master.telegramUserId)) { await c.disconnect(); throw Object.assign(new Error('MASTER distinto del descriptor'), { code: 'MASTER_MISMATCH', effectPossible: false }); } return { client: c, id: String(me.id) }; })().catch((e) => { masterP = null; throw e; }));
-const chatGuard = (chatId) => { if (String(chatId) !== String(d.chats[0])) throw Object.assign(new Error('STOP-ISOLATION: chat fuera del descriptor'), { effectPossible: false }); };
-// Línea base: último mensaje del chat antes de operar (la limpieza nunca toca ids ≤ base).
-(async () => { try { const m = await openMaster(); const h = await m.client.getMessages(await m.client.getInputEntity(d.chats[0]), { limit: 1 }); fs.writeFileSync(path.join(L.STATE_DIR, 'baseline.json'), JSON.stringify({ chatId: String(d.chats[0]), lastMessageId: h && h[0] ? Number(h[0].id) : 0, at: new Date().toISOString() })); console.log('[real] línea base registrada'); } catch (e) { console.error('[real] sin línea base:', e.code || e.message); } })();
+// Ola 2: una sola sesión MASTER a la vez entre procesos (el monitor del Cloud, drawers-cli, move-to-drawers): la línea base toma el cerrojo
+// MASTER, lee y cierra; si está ocupado, no hay línea base (nunca dos conexiones con la misma clave).
+(async () => {
+  const { Pool } = require(R + 'node_modules/pg');
+  const { acquireMasterLock } = require(R + 'master-storage');
+  const pool = new Pool({ connectionString: cfg.databaseUrl, max: 1 }); pool.on('error', () => {});
+  let unlock = null; let c = null;
+  try {
+    unlock = await acquireMasterLock(pool);
+    c = new TelegramClient(new StringSession(masterSession), apiId, apiHash, { connectionRetries: 1, autoReconnect: false }); c.setLogLevel?.('none'); await c.connect();
+    const me = await c.getMe(); if (String(me.id) !== String(d.master.telegramUserId)) throw Object.assign(new Error('MASTER distinto del descriptor'), { code: 'MASTER_MISMATCH' });
+    const h = await c.getMessages(await c.getInputEntity(d.chats[0]), { limit: 1 });
+    fs.writeFileSync(path.join(L.STATE_DIR, 'baseline.json'), JSON.stringify({ chatId: String(d.chats[0]), lastMessageId: h && h[0] ? Number(h[0].id) : 0, at: new Date().toISOString() }));
+    console.log('[real] línea base registrada');
+  } catch (e) { console.error('[real] sin línea base:', e.code || e.message); } finally {
+    if (c) await c.disconnect().catch(() => {});
+    if (unlock) await unlock().catch(() => {});
+    await pool.end().catch(() => {});
+  }
+})();
 
 // Captura la última instancia que devuelve cada fábrica del Cloud (sustituye a los antiguos currentX()).
 const made = {};
@@ -90,13 +110,12 @@ catalogDirect.buildCatalogDirect = (options) => {
 // La frontera temporal (productive-temp-auth-boundary) quita token/hash antes de responder al navegador: éste solo recibe el bloque de vinculación.
 if (String(process.env.BEATGALER_CATALOG_DIRECT_ENABLED || '').toLowerCase() === 'true') {
   const catalogTransport = require(R + 'catalog-telegram-transport').getCatalogTelegramTransport();
-  const crypto = require('node:crypto');
-  catalogTransport.catalogDirectSession = async ({ botId, chatId, sessionId = null }) => {
+  // Ola 2: la sesión es el arriendo (sessionId) y no nombra chat; el único cajón del LAB real es el chat del descriptor (lab-bootstrap).
+  catalogTransport.catalogDirectSession = async ({ botId, sessionId = null }) => {
     if (botId !== d.bot.id) throw Object.assign(new Error('bot fuera del descriptor'), { code: 'BOT_UNKNOWN', transient: false });
-    chatGuard(chatId);
-    return { ok: true, mode: 'catalog-v1-direct', session_id: sessionId || `cdirect-${crypto.createHash('sha256').update(`${botId}|${chatId}`).digest('hex').slice(0, 24)}`,
-      transport_id: String(botId), transport_user_id: String(d.bot.telegramUserId), transport_username: null, chat_id: String(chatId),
-      bot_token: botToken, telegram_api_id: apiId, telegram_api_hash: apiHash, resolver_chat_id: null, generation: 1, credential_version: 1,
+    return { ok: true, mode: 'catalog-v1-direct', session_id: sessionId,
+      transport_id: String(botId), transport_user_id: String(d.bot.telegramUserId), transport_username: null,
+      bot_token: botToken, telegram_api_id: apiId, telegram_api_hash: apiHash, generation: 1, credential_version: 1,
       heartbeat_interval_ms: 30000, heartbeat_timeout_ms: 90000, token_rotation_enabled: false, lease_state: 'ACTIVE' };
   };
   console.log('[real] Direct B real: sesión del catálogo servida con el Bot20 del descriptor (G2 NO aprobado)');

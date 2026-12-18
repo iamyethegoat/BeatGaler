@@ -1,32 +1,28 @@
 'use strict';
 
-const fs = require('node:fs');
 const { Pool } = require('pg');
+const { createCloudStorage } = require('../cloud-storage-composition');
 const { createIdentityVaults } = require('../identity-vaults');
 const { createIdentityTransactions } = require('../identity-transaction');
 const { createSignupActivationCoordinator } = require('../signup-activation-coordinator');
-const { createUserStorageLifecycle } = require('../user-storage-lifecycle');
-const { createMasterDouble } = require('./helpers/master-double.cjs');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
 const { openAccounts } = require('./helpers/u4b-postgres.cjs');
 
-function activation(pool, { search, send, afterAssign, afterFinish } = {}) {
+// La activación de server.js sobre PostgreSQL real. Ola 2: el vault es solo una fila (sin grupo). `beforeCreate` y
+// `afterCreate` rodean a su comando; `afterFinish` sigue al cierre ACTIVE.
+function activation(pool, { beforeCreate, afterCreate, afterFinish } = {}) {
   const port = openAccounts(pool);
-  const vaults = createIdentityVaults({ pool, transactions: createIdentityTransactions({ pool }), creationOpen: true });
-  const storage = createUserStorageLifecycle({
+  const vaults = createIdentityVaults({ pool, transactions: createIdentityTransactions({ pool }) });
+  const storage = createCloudStorage({
     vaults: {
       ...vaults,
-      async assign(input) {
-        const result = await vaults.assign(input);
-        await afterAssign?.(input);
-        return result;
+      async create(input) {
+        await beforeCreate?.(input);
+        const vault = await vaults.create(input);
+        await afterCreate?.(input);
+        return vault;
       },
     },
-    createPrivateUserStorageGroup: createMasterDouble({ search, send }),
-    validateStoredChatId: Number,
-    masterStorageReady: () => true,
-    storageGroupLimit: 450,
-    logger: { warn() {} },
   });
   return createSignupActivationCoordinator({
     sessions: { accounts: {
@@ -37,27 +33,23 @@ function activation(pool, { search, send, afterAssign, afterFinish } = {}) {
         return result;
       },
     } },
-    ensureVault: ({ userId, admission }) => storage.ensureAssigned({ id: userId, username: 'signup' }, { admission }),
+    ensureVault: ({ userId, admission }) => storage.ensureAssigned({ id: userId }, { admission }),
   });
 }
 
+// Con `crash`, el proceso muere justo después de confirmar el vault.
 async function main() {
   const { url } = runnerDatabase();
-  const { input, groupFile, crash } = JSON.parse(process.argv[2]);
+  const { input, crash } = JSON.parse(process.argv[2]);
   const pool = new Pool({ connectionString: url, ssl: false, max: 2 });
-  let sends = 0;
+  let creates = 0;
   try {
     const activate = activation(pool, {
-      search: async () => fs.existsSync(groupFile) ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null,
-      async send() {
-        sends++;
-        if (!crash) throw new Error('unexpected second CreateChannel');
-        fs.writeFileSync(groupFile, JSON.stringify({ botApiChatId: -1009000001, title: 'Grupo recuperable' }));
-        process.exit(82);
-      },
+      beforeCreate() { creates++; },
+      afterCreate() { if (crash) process.exit(82); },
     });
     const result = await activate(input);
-    process.stdout.write(JSON.stringify({ status: result.status, userId: result.user_id, sends }));
+    process.stdout.write(JSON.stringify({ status: result.status, userId: result.user_id, creates }));
   } finally {
     await pool.end();
   }

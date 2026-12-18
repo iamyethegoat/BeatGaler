@@ -34,7 +34,7 @@ Mapa de la rama de integración de la limpieza V1. [Glosario](../../GLOSSARY.md)
 | `transport-gateway.js` | Adaptador MTProto del Cloud (verificación, búsqueda, borrado y prueba de ausencia). SDK inyectado; sin bytes de archivos. |
 | `backup.js` | Backup/restore SQL cifrado (G4); los medios no se copian aquí. |
 | `flush-quarantine.js` | Cuarentena del control-plane. El cerco `legacy-fence.js` se retiró en M6.2. |
-| `native-cli.js` | CLI de operador (`inspect`/`activate`/`rebind-chat`/`reset`), dry-run por defecto. |
+| `native-cli.js` | CLI de operador (`inspect`/`activate`/`reset`/`allow-bots`), dry-run por defecto. |
 | `routes.js`, `api-manifest.json` | Router HTTP `/catalog/v1` (único módulo con express) y su contrato publicado. |
 
 El router delega en los módulos de dominio, que usan `authority` y `contract`. La prueba `catalog-contract.test.cjs` inspecciona las importaciones de transporte y red.
@@ -108,9 +108,9 @@ La composición Web requiere el catálogo PostgreSQL. `LibraryCompositionGate` m
 
 ### Conexión del transporte en la instalación LIVE
 
-- `catalog/native-transport-provisioning.js`: valida chat y activación, asigna un bot existente de forma durable, usa lock por vault, verifica membresía en Telegram y marca `ready` solamente con prueba.
-- `direct-vault-assignment.js`, `direct-transport-control.js`: persistencia del bot, operación MASTER de membresía y proveedor Telegram (`direct-persistent-membership-runtime.js` se retiró en M6.2).
+- Ola 2 (S8): ninguna cuenta tiene grupo propio. `catalog/drawers.js` elige el cajón compartido OPEN (`writeDrawerFor`) y los arriendos de bot por sesión web (`direct_session_leases`: reserva, vínculo, relevo, cierre); el alta de la biblioteca solo comprueba que haya cajón y bot elegible (`assertReady`, si no `503 DRAWERS_NOT_READY`). El gateway resuelve los bots de un chat con `memberBotsForChat`.
+- `drawer-operator.js`: la membresía de los bots en los cajones. El Cloud arranca el monitor (`startMembershipMonitor`, cada 10 min, sesión MASTER propia y cerrada en cada pasada; nunca dentro de una petición) y `operator/drawers-cli.js` crea cajones y añade bots. `direct-transport-control.js` queda con el pool de bots y sus tokens gestionados (`managedBots`); `native-transport-provisioning.js` y `direct-vault-assignment.js` se borraron (el reparto por vault y la invitación de MASTER por chat ya no existen).
 - `catalog-worker.js` y `catalog/worker.js`: servicio **independiente del Cloud HTTP**, debe estar habilitado para hacer `TRANSFER_VERIFY` y `TRANSFER_COMMIT`. Su ausencia fue la causa del spinner tras las primeras 2 subidas; al arrancarlo se procesaron las 6 tareas sin reenvío de medios.
-- `catalog-gateway-runtime.js`: resuelve bot por `vaults.transport_bot_id` con control de cuarentena/rotación; la activación de producción tiene modo `REUSED_UNROTATED` con riesgo residual expresamente aceptado, **no G2 PASS**.
+- `catalog-gateway-runtime.js`: resuelve los bots miembros del cajón del chat con control de cuarentena/rotación; la activación de producción tiene modo `REUSED_UNROTATED` con riesgo residual expresamente aceptado, **no G2 PASS**.
 
 Para diagnóstico actual usar [CIERRE-LIVE-2026-11-20.md](CIERRE-LIVE-2026-11-20.md), no asumir que Cloud HTTP 200 significa que el worker esté activo.

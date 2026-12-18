@@ -14,8 +14,7 @@ const { createPersistentCheckoutService } = require('../billing-checkout-persist
 const { createBillingReconciliationService } = require('../billing-reconciliation');
 const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 const { createLifecycleWorker } = require('../billing-lifecycle-runtime');
-const { createDirectVaultAssignmentStore } = require('../direct-vault-assignment');
-const { createNativeTransportProvisioner } = require('../catalog/native-transport-provisioning');
+const { createExternalWaitLock } = require('../postgres-external-wait');
 const { createSandboxRunGuard, drainPending, waitForRunSignal } = require('../scripts/polar-sandbox-daily-e2e.cjs');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
@@ -109,35 +108,21 @@ test('conciliación espera capacidad sin pedir el pool principal ni descubrir en
   assert.equal(locks, 1);
 });
 
-test('Direct espera capacidad sin invitar y descarta la sesión si falla el unlock', async t => {
+test('el lock externo espera capacidad sin ejecutar la acción y descarta la sesión si falla el unlock', async t => {
   let calls = 0;
-  let membership = 'pending';
   let oldClient;
   const externalWaitPool = offlinePool(t, (sql, _, client) => {
     oldClient = client;
     if (sql.includes('pg_advisory_unlock')) throw Error('unlock failed');
     return lockQuery(sql) || unexpected(sql);
   });
-  const vault = () => ({ telegram_chat_id: '-100123', transport_bot_id: 'Bot01', transport_membership_state: membership });
-  const pool = { connect: () => unexpected('principal connect'), async query(sql) {
-    if (sql.includes('FROM catalog_libraries')) return row({ chat_id: '-100123', telegram_chat_id: '-100123' });
-    // The eligibility rule also names catalog_native_activation: match it first (Bot01 is allow-listed and healthy).
-    if (sql.includes('FROM transport_bots tb WHERE tb.id=$1')) return row({});
-    if (sql.includes('FROM catalog_native_activation')) return row({});
-    if (sql.includes('FROM vaults')) return row(vault());
-    if (sql.includes('UPDATE vaults')) { membership = 'ready'; return row(vault()); }
-    return unexpected(sql);
-  } };
-  const transport = { async ensureCatalogBotMembership({ botId }) { calls += 1; return { ready: true, botId }; } };
-  const assignmentStore = createDirectVaultAssignmentStore(pool, externalWaitPool);
-  const provisioner = createNativeTransportProvisioner({ pool, assignmentStore, transport });
-  const input = { userId: 'direct-user' };
+  const withLock = createExternalWaitLock(externalWaitPool, 'hashtext($1)');
+  const action = async () => { calls += 1; return 'done'; };
   await whileFull(externalWaitPool, async () => {
-    await assert.rejects(provisioner.ensureForUser(input), capacity);
-    assert.equal(membership, 'pending');
+    await assert.rejects(withLock('key-1', action), capacity);
     assert.equal(calls, 0);
   });
-  assert.deepEqual(await provisioner.ensureForUser(input), { ready: true, botId: 'Bot01' });
+  assert.equal(await withLock('key-1', action), 'done');
   assert.equal(calls, 1);
   const replacement = await externalWaitPool.connect();
   replacement.release();
@@ -398,10 +383,13 @@ test('server.js entrega los dos pools distintos a sus consumidores y los cierra'
   assert.equal(externalWaitPool.options.max, 1);
   assert.equal(externalWaitPool.options.application_name, 'beatgaler-cloud-external-wait');
   assert.equal(configured.get('operability').pool, principal);
-  for (const name of ['catalog', 'checkout', 'webhook', 'reconciliation']) {
+  for (const name of ['checkout', 'webhook', 'reconciliation']) {
     assert.equal(configured.get(name).pool, principal, name);
     assert.equal(configured.get(name).externalWaitPool, externalWaitPool, name);
   }
+  // Ola 2: el catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
+  assert.equal(configured.get('catalog').pool, principal);
+  assert.equal(configured.get('catalog').externalWaitPool, undefined);
   shutdown();
   await delay(0);
   assert.deepEqual(constructed.map(pool => pool.closed), [true, true]);

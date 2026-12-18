@@ -48,6 +48,9 @@ async function start(boot) {
   let pool = null;
   let externalWaitPool = null;
   let catalogGatewayRuntime = null;
+  let stopCatalogMonitor = null;
+  // The server keyring, resolved once: the account authority and the catalog file keys share it.
+  let keyring = null;
   let account = null;
   let closePostgres;
   let singleCloudGuard = null;
@@ -71,15 +74,16 @@ async function start(boot) {
         throw error;
       }
     },
-    compose: async ({ pool: authorityPool, epoch }) => createIdentityAuthority({
-      pool: authorityPool, epoch,
-      keyring: await resolveSecretEnvelopeKeyring(env),
-      signupPepper: signupPepperFrom(env),
-      proveH4: proveAccountOAuthCookie,
-      vaultCreationOpen: env.BEATGALER_VAULT_CREATION === 'open',
-      providerRegistrationOpen: publicRegistrationOpen(env),
-      alert: portAlerts.alert,
-    }),
+    compose: async ({ pool: authorityPool, epoch }) => {
+      keyring = await resolveSecretEnvelopeKeyring(env);
+      return createIdentityAuthority({
+        pool: authorityPool, epoch, keyring,
+        signupPepper: signupPepperFrom(env),
+        proveH4: proveAccountOAuthCookie,
+        providerRegistrationOpen: publicRegistrationOpen(env),
+        alert: portAlerts.alert,
+      });
+    },
     // The authority is already closed (P5 empty, no new transaction) when this runs: drain HTTP and exit.
     onLost: () => {
       console.error('[control-plane] STOP-ENV CLOUD_AUTHORITY_LOCK_LOST');
@@ -104,6 +108,7 @@ async function start(boot) {
       stopping = true;
       identity?.close('SHUTDOWN');
       await account?.stopWorker();
+      await stopCatalogMonitor?.();
       await catalogGatewayRuntime?.close?.();
       await Promise.all([lifecycleRuntime.stop(), reconciliationRuntime.stop()]);
     } });
@@ -114,8 +119,8 @@ async function start(boot) {
   configureRuntimeDependencies({ pool, postgresRequired: Boolean(pool) });
   accessRuntime.configure({ pool });
 
-  // One storage lifecycle (MASTER) over the vaults of the authority: A and B provision through it.
-  const storage = createCloudStorage({ vaults: identity.port.vaults, env });
+  // One storage lifecycle over the vaults of the authority (SQL rows only since Ola 2): A and B provision through it.
+  const storage = createCloudStorage({ vaults: identity.port.vaults });
   account = createAccountComposition({
     identity, express, env, pool, durableStore: booted.durableStore, storage,
     resolveUserPlan: accessRuntime.resolveUserPlan,
@@ -128,11 +133,12 @@ async function start(boot) {
   installHttpContainment(guardContext);
   prepareCloudBoot({ guards: guardContext, identity, account });
 
-  const catalogContext = Object.freeze({ pool, externalWaitPool, config: readCatalogConfig(env), postgres: pgConfig });
-  const catalogServices = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }),
+  const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
+  const { stopMembershipMonitor, ...catalogServices } = await assembleServerCatalog({
+    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
+  stopCatalogMonitor = stopMembershipMonitor;
   prepareCloudCatalog(catalogServices);
   // T25: INDEX retirado del runtime. PostgreSQL es la única autoridad del catálogo.
   if (pool) {
@@ -171,7 +177,7 @@ async function start(boot) {
       operationsRuntime.recordCondition('provider_failure');
     }
   }
-  console.log(`[control-plane] authority=postgres accounts=${pool ? 'postgres' : 'injected-test'} vault-creation=${env.BEATGALER_VAULT_CREATION === 'open' ? 'open' : 'closed'} email-delivery=${account.deliveryConfigured ? 'ses' : 'disabled'} direct-capabilities=${pool ? 'postgres' : 'injected-test'}`);
+  console.log(`[control-plane] authority=postgres accounts=${pool ? 'postgres' : 'injected-test'} email-delivery=${account.deliveryConfigured ? 'ses' : 'disabled'} direct-capabilities=${pool ? 'postgres' : 'injected-test'}`);
 
   singleCloudGuard?.assertHeld();
   if (singleCloudGuard && stopping) return;
