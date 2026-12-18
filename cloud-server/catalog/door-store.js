@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { publicBeatSql, heldSql } = require('./public-visibility');
+const cowork = require('./cowork-access');
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DOOR_ID_RE = /^door-[0-9a-f-]{36}$/;
@@ -35,7 +36,7 @@ const MODES = new Set(['OPEN', 'RESTRICTED']);
 const RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_BEATS_MAX = 500;
 const FACTS_MANY_MAX = 48;
-const MANAGED_KINDS = new Set(['PACK', 'LINK']); // los crea y cambia share-store (Ola 3)
+const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK']);
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
 const KINDS_SQL = 'SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds';
@@ -64,7 +65,12 @@ const DOORS_SQL = `WITH ids AS (SELECT DISTINCT unnest($2::text[]) AS beat_id),
     ($3::text IS NOT NULL AND EXISTS (SELECT 1 FROM access_door_members m WHERE m.owner_user_id = d.owner_user_id AND m.door_id = d.door_id
       AND m.member_user_id = $3 AND m.state = 'ACTIVE')) AS member_match
   FROM reach JOIN access_doors d ON d.owner_user_id = $1 AND d.door_id = reach.door_id
+  WHERE d.kind <> 'COWORK'
   ORDER BY reach.beat_id, d.door_id`;
+const COWORK_SQL = `SELECT b.beat_id, d.door_id, d.kind, d.mode, d.rights, d.state, d.starts_at, d.expires_at,
+  c.grant_id, c.version::text AS grant_version, c.generation_id,
+  true AS covers_beat, true AS friend_match, true AS member_match, false AS token_match
+  ${cowork.scopeSql} AND b.beat_id=ANY($4::text[])`;
 const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, token_kek_version, starts_at, expires_at, created_at, revoked_at`;
 
 // access_door_kinds → Map(kind → fila con la forma de doors.DOOR_KINDS). Sin caché aquí: el almacén la guarda para todo el proceso.
@@ -156,7 +162,7 @@ function doorCommands(libraryTx) {
 
   async function lockDoor(client, uid, doorId, expected, kind = null) {
     const door = (await client.query(`SELECT ${DOOR_COLUMNS} FROM access_doors WHERE owner_user_id = $1 AND door_id = $2 FOR UPDATE`, [uid, doorId])).rows[0];
-    if (!door || (kind !== null && (door.kind !== kind || door.state === 'REVOKED'))) throw notFound('door');
+    if (!door || door.kind === 'COWORK' || (kind !== null && (door.kind !== kind || door.state === 'REVOKED'))) throw notFound('door');
     if (door.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'door version does not match', { current_version: door.version, expected_version: expected });
     return door;
   }
@@ -181,7 +187,7 @@ async function resolveToken(queryable, tokenHash) {
 }
 
 // tokens: door-tokens.createDoorTokens; solo hace falta si un tipo no gestionado pide token (hoy ninguno: PACK y LINK son de share-store).
-function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
+function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createDoorStore requires the library transaction');
   const { command, lockDoor, bumpDoor, insertDoor } = doorCommands(libraryTx);
   let kindsCache = null; // caché de proceso: un tipo nuevo llega con una migración y un despliegue
@@ -194,7 +200,7 @@ function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), ran
   // ---------- hechos para decideAccess (en la lectura del dueño) ----------
   // beatIds (1..48, distintos o no) → Map(beatId → { beat: { ownerId, state, profileVisible, downloadable } | null, doors, kinds }), en dos
   // consultas. beat null: no existe en la generación activa o tiene retirada BEAT. profileVisible: sale en el perfil público (publicBeatSql).
-  async function loadFactsMany(client, { ownerId, beatIds, viewerId = null, doorTokenHash = null } = {}) {
+  async function loadFactsMany(client, { ownerId, beatIds, viewerId = null, doorTokenHash = null, grantId = null } = {}) {
     if (!isText(ownerId) || !Array.isArray(beatIds) || beatIds.length < 1 || beatIds.length > FACTS_MANY_MAX || !beatIds.every((b) => isText(b))
       || (viewerId !== null && !isText(viewerId)) || (doorTokenHash !== null && !HASH_RE.test(String(doorTokenHash)))) {
       throw new TypeError(`loadFacts requires ownerId, beatIds (1..${FACTS_MANY_MAX}), viewerId (string|null) and doorTokenHash (sha256 hex|null)`);
@@ -203,9 +209,12 @@ function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), ran
     const ids = [...new Set(beatIds)];
     const beats = new Map((await client.query(BEATS_SQL, [ownerId, ids])).rows.map((b) => [b.beat_id, b]));
     const doors = new Map([...beats.keys()].map((id) => [id, []]));
-    if (beats.size) {
-      for (const r of (await client.query(DOORS_SQL, [ownerId, [...beats.keys()], viewerId, doorTokenHash])).rows) {
+    if (beats.size && (grantId === null || (cowork.enabled(catalogConfig) && cowork.validGrant(grantId) && viewerId && !doorTokenHash))) {
+      const query = grantId === null ? [DOORS_SQL, [ownerId, [...beats.keys()], viewerId, doorTokenHash]]
+        : [COWORK_SQL, [ownerId, viewerId, grantId, [...beats.keys()]]];
+      for (const r of (await client.query(...query)).rows) {
         doors.get(r.beat_id).push({
+          ...(r.grant_id && { grantId: r.grant_id, grantVersion: r.grant_version, generationId: r.generation_id }),
           doorId: r.door_id, ownerId, kind: r.kind, mode: r.mode, rights: r.rights, state: r.state, startsAt: r.starts_at, expiresAt: r.expires_at,
           friendMatch: r.friend_match, coversBeat: r.covers_beat, memberMatch: r.member_match, tokenMatch: r.token_match,
         });
@@ -219,9 +228,9 @@ function createDoorStore({ libraryTx, tokens = null, now = () => new Date(), ran
     }));
   }
   // Un beat: → { beat | null, doors, kinds }.
-  async function loadFacts(client, { ownerId, beatId, viewerId = null, doorTokenHash = null } = {}) {
+  async function loadFacts(client, { ownerId, beatId, viewerId = null, doorTokenHash = null, grantId = null } = {}) {
     if (!isText(beatId)) throw new TypeError('loadFacts requires ownerId, beatId, viewerId (string|null) and doorTokenHash (sha256 hex|null)');
-    return (await loadFactsMany(client, { ownerId, beatIds: [beatId], viewerId, doorTokenHash })).get(beatId);
+    return (await loadFactsMany(client, { ownerId, beatIds: [beatId], viewerId, doorTokenHash, grantId })).get(beatId);
   }
 
   // ---------- POST /doors ----------

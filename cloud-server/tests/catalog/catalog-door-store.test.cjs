@@ -218,3 +218,46 @@ test('INBOX: rate before write, sorted state locks before notifications, replay 
   await assert.rejects(send({ ...args, idempotencyKey: 'send-2', toUserIds: ['a', 'other'] }), e => e.status === 409 && e.code === 'NOT_FRIENDS');
   assert.deepEqual(steps.slice(-2), ['send', 'graph']);
 });
+
+test('Cowork needs both flags, a resolved owner plan and an explicit grant, never generic creation', async () => {
+  const { createCowork } = require('../../catalog/cowork');
+  const { noticeActions } = require('../../social/notification-kinds');
+  assert.deepEqual(noticeActions('COWORK_INVITE', {}), ['ACCEPT', 'DECLINE']);
+  const catalogConfig = { historyEnabled: true, coworkEnabled: true };
+  const store = createDoorStore({ libraryTx: noTx, catalogConfig });
+  await assert.rejects(store.createDoor({ kind: 'COWORK' }), e => e.detail.reason === 'KIND_MANAGED');
+  for (const config of [{}, { historyEnabled: true }, { coworkEnabled: true }]) {
+    assert.equal(createCowork({ catalogConfig: config }), null);
+    const off = createDoorStore({ libraryTx: noTx, catalogConfig: config });
+    const client = fakeClient({ doorRows: [{ kind: 'PURCHASE' }] });
+    const facts = await off.loadFacts(client, { ownerId: OWNER, beatId: 'beat', viewerId: 'guest', grantId: crypto.randomUUID() });
+    assert.deepEqual(facts.doors, []);
+  }
+  const cw = createCowork({ libraryTx: noTx, catalogConfig, resolveAccess: async () => null });
+  const args = { userId: OWNER, friendId: 'guest', beatId: 'beat' };
+  await assert.rejects(cw.invite(args), { code: 'PLAN_REQUIRED' });
+  await assert.rejects(cw.invite({ ...args, folderId: 'folder' }), { code: 'INPUT_INVALID' });
+  await assert.rejects(cw.accept({}), { code: 'PRECONDITION_REQUIRED' });
+});
+
+test('Cowork edit is bound to owner plan, grant, generation and version even with a working purchase', async () => {
+  const { requireCoworkEditInTx, requirePlan } = require('../../catalog/cowork-access');
+  const grantId = crypto.randomUUID();
+  const door = { grantId, grantVersion: '2', generationId: 'g', doorId: 'door', ownerId: OWNER,
+    kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', state: 'ACTIVE',
+    memberMatch: true, friendMatch: true, coversBeat: true };
+  const tx = { uid: OWNER, ctx: { generation_id: 'g' } };
+  const beat = { ownerId: OWNER, state: 'ACTIVE', profileVisible: false, downloadable: false };
+  const plan = await requirePlan(async () => ({ maxBeats: 20 }), OWNER);
+  const check = (change, args = {}) => requireCoworkEditInTx(tx, {
+    actorId: 'guest', grantId, grantVersion: '2', beatId: 'beat', plan, lockUsers: async () => {},
+    doorStore: { loadFacts: async () => ({ beat, doors: [{ ...door, ...change }] }) }, ...args,
+  });
+  assert.deepEqual(await check({}), door);
+  await assert.rejects(check({}, { plan: null }), { code: 'PLAN_REQUIRED' });
+  await assert.rejects(check({}, { grantVersion: '1' }), { code: 'VERSION_CONFLICT' });
+  for (const change of [{ kind: 'PURCHASE' }, { grantId: crypto.randomUUID() }, { generationId: 'old' },
+    { friendMatch: false }, { memberMatch: false }, { coversBeat: false }, { state: 'REVOKED' }]) {
+    await assert.rejects(check(change), { code: 'NOT_FOUND' });
+  }
+});

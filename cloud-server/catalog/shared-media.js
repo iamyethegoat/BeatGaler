@@ -54,7 +54,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   const deny = (reason) => { metrics.denied++; metrics.deniedBy[reason] = (metrics.deniedBy[reason] || 0) + 1; return hidden(); };
 
   // ---------- POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?} ----------
-  async function issueSharedAccess({ viewerId = null, ownerId, beatId, slotKey, doorToken = null } = {}) {
+  async function issueSharedAccess({ viewerId = null, ownerId, beatId, slotKey, doorToken = null, grantId = null } = {}) {
     if (viewerId !== null && !isText(viewerId)) throw inputInvalid('VIEWER_ID');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
@@ -65,7 +65,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
 
     const read = await ownerRead(ownerId, async (client, uid) => {
-      const facts = await doorStore.loadFacts(client, { ownerId: uid, beatId, viewerId, doorTokenHash });
+      const facts = await doorStore.loadFacts(client, { ownerId: uid, beatId, viewerId, doorTokenHash, ...(grantId !== null && { grantId }) });
       if (!facts.beat) return null;
       return { facts, row: await media.loadAccessRow(client, { ownerId: uid, beatId, slotKey }) };
     });
@@ -75,7 +75,8 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     const reason = refusal(viewerId, facts, row);
     if (reason) throw deny(reason);
     if (row.problem) throw keyMissing({ reason: row.problem.reason }); // integridad: el visitante ya tenía acceso, no revela nada nuevo
-    return grant(row, `${row.ownerId}:${row.key.keyId}:${row.revision}`);
+    const prefix = grantId === null ? row.ownerId : JSON.stringify([viewerId, ownerId, grantId, beatId, row.fileId]);
+    return grant(row, `${prefix}:${row.key.keyId}:${row.revision}`);
   }
 
   // ---------- /share/v1 (Ola 3) y perfil público (Ola 4): varios archivos, una sola lectura ----------
@@ -141,14 +142,14 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
 // del anillo del servidor): el almacén de puertas, el acceso compartido, los packs y enlaces del dueño (share-store) y, con los arriendos
 // de visitante (visitorDirect; sin Direct B, null), la API pública (share-public). `fileKeys` es el del servidor (createFileKeys) y
 // `resolveAccess` la cuota del plan (access-runtime.catalogAccess: maxPacks, maxPackBeats). `ownerNameOf`: el nombre público del dueño (share-public).
-function buildDoors({ enabled = false, pool = null, authority = null, fileKeys = null, keyring = null, resolveAccess = null, visitorDirect = null,
+function buildDoors({ catalogConfig, enabled = false, pool = null, authority = null, fileKeys = null, keyring = null, resolveAccess = null, visitorDirect = null,
   ownerNameOf, now, randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (enabled !== true) return null;
   if (!pool || !authority) throw new Error('buildDoors requires pool and authority when doors are enabled');
   if (!keyring) throw new Error('buildDoors requires the server keyring when doors are enabled');
   const libraryTx = createLibraryTx({ pool, authority, variant: 'doors' });
   const tokens = createDoorTokens({ keyring });
-  const doorStore = createDoorStore({ libraryTx, tokens, now, randomUUID });
+  const doorStore = createDoorStore({ libraryTx, catalogConfig, tokens, now, randomUUID });
   const sharedMedia = createSharedMedia({ libraryTx, doorStore, fileKeys, now });
   const shares = createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens, resolveAccess, selections: selectedBeatIdsInTx, randomUUID });
   const sharePublic = visitorDirect

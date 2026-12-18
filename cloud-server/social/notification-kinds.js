@@ -38,7 +38,7 @@ function mergeSubject(prev, next, actorUserId) {
 
 // What the Web may offer on a notice (§2.5). Saving a received beat follows its download right (owner, 16-dec: one switch).
 function noticeActions(kind, subject) {
-  if (kind === 'FRIEND_REQUEST') return ['ACCEPT', 'DECLINE'];
+  if (kind === 'FRIEND_REQUEST' || kind === 'COWORK_INVITE') return ['ACCEPT', 'DECLINE'];
   if (kind === 'BEAT_RECEIVED') return subject.rights === 'LISTEN_DOWNLOAD' ? ['PLAY', 'SAVE'] : ['PLAY'];
   return [];
 }
