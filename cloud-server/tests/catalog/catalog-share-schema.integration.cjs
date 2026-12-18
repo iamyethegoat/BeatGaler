@@ -37,6 +37,8 @@ async function tx(pool, fn) {
   } finally { c.release(); }
 }
 const one = (pool, sql, params) => tx(pool, (c) => c.query(sql, params));
+// La vuelta atrás del ADR 0005 es del paso 0083 → 0084 (servidor viejo de 0083); las migraciones posteriores no entran en ese paso.
+const through0084 = () => mig.listMigrations().filter((m) => m.version <= '0084');
 const doorId = (n) => `door-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const door = (pool, n, kind, { mode = kind === 'INBOX' ? 'RESTRICTED' : 'OPEN', token = ['PACK', 'LINK'].includes(kind), kek = token ? 1 : null } = {}) => one(pool,
   'INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -198,7 +200,7 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
   const dropped = async () => (await pool.query(`SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'public'
     AND (table_name, column_name) IN (('access_doors', 'rights'), ('access_door_kinds', 'download_overrides_beat'), ('catalog_beat_sharing', 'downloadable'))`))
     .rows.map((r) => r.c).sort();
-  assert.deepEqual((await mig.applyMigrations(pool)).applied, ['0084']);
+  assert.deepEqual((await mig.applyMigrations(pool, through0084())).applied, ['0084']);
   assert.deepEqual(await archived(pool), want, 'every door and sharing row keeps its choice, by its primary key');
   assert.deepEqual(await dropped(), []);
 
@@ -220,7 +222,7 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
     { PURCHASE: true, COWORK: true, INBOX: false, PACK: true, LINK: false, PROFILE: false }, 'the seed of 0054 and 0060');
 
   // 0084 runs again on the rolled-back base and archives the same choices (plus the rows made in between).
-  assert.deepEqual((await mig.applyMigrations(pool)).applied, ['0084']);
+  assert.deepEqual((await mig.applyMigrations(pool, through0084())).applied, ['0084']);
   assert.deepEqual(await archived(pool), [...want.slice(0, 2),
     { source_table: 'access_doors', owner_user_id: 'u1', item_id: doorId(3), column_name: 'rights', value: 'LISTEN_DOWNLOAD' },
     ...want.slice(2),

@@ -454,7 +454,10 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
 
     // Reconciliar con lectura real de los bytes (Telegram FAKE): el MASTER vigente y el del historial son el mismo objeto íntegro.
     const reader = telegramOp.createOperatorTelegram({ client: m.server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) });
-    const rec = await dbk.reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
+    // Sin las claves de archivo no hay prueba de que el historial se pueda abrir: el restore queda BLOCKED aunque los bytes cuadren.
+    const blind = await dbk.reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
+    assert.deepEqual([blind.status, blind.blocking, blind.bytes.missing.length, blind.bytes.mismatches.length], ['BLOCKED', [{ kind: 'HISTORY_VERIFICATION_REQUIRED' }], 0, 0]);
+    const rec = await backupMod.createCatalogBackup({ pool: dst, fileKeys: testFileKeys() }).reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
     assert.deepEqual([rec.status, rec.bytes.missing.length, rec.bytes.mismatches.length], ['RECONCILED', 0, 0]);
     assert.ok(rec.bytes.ok >= 1);
 
