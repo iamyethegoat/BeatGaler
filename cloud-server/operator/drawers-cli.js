@@ -6,7 +6,7 @@
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createDrawerOperator, openMasterSession } = require('../drawer-operator');
-const { databaseUrlArg } = require('./database-url-arg');
+const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 
 const HELP = `drawers-cli — cajones compartidos (Ola 2)
 
@@ -141,7 +141,7 @@ async function main(argv) {
   }
   const { Pool } = require('pg');
   // Una conexión la ocupa el cerrojo MASTER mientras dura la sesión; las otras dos, el operador.
-  const pool = new Pool({ connectionString: db.url, max: 3, application_name: 'beatgaler-drawers-cli' });
+  const pool = new Pool({ connectionString: db.url, ssl: operatorSsl(), max: 3, application_name: 'beatgaler-drawers-cli' });
   pool.on('error', () => {});
   const log = (event, fields) => process.stderr.write(`${redact(JSON.stringify({ event, ...fields }))}\n`);
   const cli = createDrawersCli({ pool, openMaster: openMasterSession, confirm: confirmOnTerminal, log });

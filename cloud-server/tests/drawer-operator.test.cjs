@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const op = require('../drawer-operator');
 const { createDrawersCli, redact } = require('../operator/drawers-cli');
-const { databaseUrlArg } = require('../operator/database-url-arg');
+const { databaseUrlArg, operatorSsl } = require('../operator/database-url-arg');
 
 const ACTION = ['changeInfo', 'postMessages', 'editMessages', 'deleteMessages', 'banUsers', 'inviteUsers', 'pinMessages', 'addAdmins',
   'anonymous', 'manageCall', 'manageTopics', 'postStories', 'editStories', 'deleteStories'];
@@ -230,4 +230,11 @@ test('CLI M2: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm ex
   assert.equal(out.result.mode, 'apply');
   assert.deepEqual(y.calls.map((c) => [c.name, c.args.dryRun, c.master]), [['syncBots', true, false], ['addBotsToFamily', true, true], ['addBotsToFamily', false, true]]);
   assert.ok(y.masters.every((m) => m.closed));
+});
+
+test('las CLI de operador usan TLS verificado solo con BEATGALER_POSTGRES_SSL_MODE=require (producción, RDS)', () => {
+  assert.deepEqual(operatorSsl({ BEATGALER_POSTGRES_SSL_MODE: 'require' }), { rejectUnauthorized: true });
+  assert.deepEqual(operatorSsl({ BEATGALER_POSTGRES_SSL_MODE: 'REQUIRE' }), { rejectUnauthorized: true });
+  assert.equal(operatorSsl({ BEATGALER_POSTGRES_SSL_MODE: 'disable' }), false);
+  assert.equal(operatorSsl({}), false);
 });
