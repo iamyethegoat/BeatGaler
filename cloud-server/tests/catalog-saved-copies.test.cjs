@@ -62,11 +62,12 @@ test('a visitor copy holds the MP3 and its cover; stems and project only through
     authority: { availability: async () => {}, requireLibraryForMutation: async () => ({ generation_id: 'g', migration_state: 'IDLE' }) },
     fileKeys: { rewrapForHolder: ({ key }) => { copied.push(key.keyId.slice(2)); return {}; } }, resolveAccess: async () => ({ maxBeats: 10 }),
     doorStore: { loadFacts: async () => ({ beat, doors }) }, inbox: { notify: async () => {} },
+    catalogConfig: { historyEnabled: true, coworkEnabled: true },
   });
-  const save = async (list) => {
+  const save = async (list, over = {}) => {
     doors = list;
     copied.length = 0;
-    await assert.rejects(copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request' }), { code: 'ALREADY_SAVED' });
+    await assert.rejects(copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request', ...over }), { code: 'ALREADY_SAVED' });
     return [...copied].sort();
   };
   const base = { ownerId, state: 'ACTIVE', startsAt: null, expiresAt: null, coversBeat: true, memberMatch: true, friendMatch: true, tokenMatch: true };
@@ -77,8 +78,12 @@ test('a visitor copy holds the MP3 and its cover; stems and project only through
   copied.length = 0;
   await assert.rejects(copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request' }), { code: 'NOT_FOUND' });
   assert.deepEqual(copied, []);
-  t.mock.method(media, 'loadAccessRow', async (_c, { slotKey }) => ({ fileId: `f-${slotKey}`, slotKey, key: { keyId: `k-${slotKey}` }, problem: null }));
+  t.mock.method(media, 'loadAccessRow', async (_c, { slotKey }) => ({ fileId: `f-${slotKey}`, slotKey, generationId: 'g', key: { keyId: `k-${slotKey}` }, problem: null }));
   assert.deepEqual(await save([{ ...base, doorId: 'd-b', kind: 'PURCHASE', mode: 'RESTRICTED' }]), SLOTS);
-  assert.deepEqual(await save([{ ...base, doorId: 'd-c', kind: 'COWORK', mode: 'RESTRICTED' }]), SLOTS);
+  // A collaboration (Ola 6) opens every file of the current beat, only through its grant; without it a COWORK door is no door.
+  const cowork = { ...base, doorId: 'd-c', kind: 'COWORK', mode: 'RESTRICTED', grantId: 'grant-1', generationId: 'g' };
+  doors = [cowork];
+  await assert.rejects(copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request' }), { code: 'NOT_FOUND' });
+  assert.deepEqual(await save([cowork], { grantId: 'grant-1' }), SLOTS);
   assert.deepEqual(await save([{ ...base, doorId: 'd-l', kind: 'LINK', mode: 'OPEN' }]), ['ARTWORK', 'MASTER']);
 });
