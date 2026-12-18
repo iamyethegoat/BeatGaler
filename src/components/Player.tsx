@@ -51,6 +51,7 @@ interface Props {
   onCycleRepeat: () => void;
   onToggleQueue: () => void;
   onPlayQueueIndex: (index: number) => void;
+  /** Off for a single beat: shuffle, previous, next, repeat and the queue. The menu, the volume and play stay. */
   controlsDisabled?: boolean;
   menuActions?: readonly PlaybarAction[];
   onAddBeat?: () => void;
@@ -409,7 +410,7 @@ export default function Player({
               type="button"
               className="bg-playbar-btn"
               data-tone="more"
-              disabled={controlsDisabled || actions.length === 0}
+              disabled={actions.length === 0}
               ref={moreButtonRef}
               onClick={(e) => {
                 e.stopPropagation();
@@ -431,10 +432,10 @@ export default function Player({
 
       {/* RIGHT: Auxiliary Controls */}
       <div className="bg-playbar-aux">
-        {/* The way to add a beat while something plays: green, so it is seen. */}
-        <button type="button" className="bg-playbar-btn" data-tone="add" disabled={!onAddBeat} onClick={onAddBeat} title="Add beat">
+        {/* The way to add a beat while something plays: green, so it is seen. Only where there is a library to add to. */}
+        {onAddBeat && <button type="button" className="bg-playbar-btn" data-tone="add" onClick={onAddBeat} title="Add beat">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
+        </button>}
         <button
           type="button"
           className="bg-playbar-btn"
@@ -458,7 +459,6 @@ export default function Player({
         <div className="bg-playbar-volume">
           <button
             type="button"
-            disabled={controlsDisabled}
             ref={volumeButtonRef}
             className="bg-playbar-volume-button"
             aria-expanded={showVolume}

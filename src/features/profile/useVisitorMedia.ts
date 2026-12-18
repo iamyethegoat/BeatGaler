@@ -55,6 +55,8 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     handle, clock,
     get current() { return current; },
     get playing() { return !audio.paused; },
+    get volume() { return audio.volume; },
+    setVolume(value: number) { audio.volume = value; update(); },
     toggle: () => player?.toggle(),
     seek: (ratio: number) => player?.seek(ratio * player.duration()),
     coverOf: (id: string) => covers.get(id),

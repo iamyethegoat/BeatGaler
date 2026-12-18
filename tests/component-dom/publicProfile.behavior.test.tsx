@@ -10,6 +10,7 @@ import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootst
 import WebExperience from "../../src/app/WebExperience";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
+import { PublicBeatGrid } from "../../src/features/profile/PublicBeatGrid";
 
 const folderId = "fo-00000000-0000-4000-8000-000000000001";
 const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], xVerified: false, publicBeats: 3, publicFolders: 1 };
@@ -399,6 +400,16 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
   await click("Play Moonlight");
   await vi.waitFor(() => expect(play.mock.instances.some(audio => (audio as unknown as HTMLAudioElement).src.startsWith("blob:test"))).toBe(true));
   await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector(".bg-playbar")?.textContent).toContain("Moonlight"); });
+  const playbar = (title: string) => host.querySelector<HTMLButtonElement>(`.bg-playbar button[title="${title}"]`);
+  expect(playbar("Add beat")).toBeNull();
+  expect(playbar("More")?.disabled).toBe(true); // no beat actions in the playbar of a profile
+  await act(async () => playbar("Volume")!.click());
+  const slider = host.querySelector<HTMLInputElement>('[aria-label="Volume level"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0.5");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(slider.value).toBe("0.5"); // the slider follows the audio's real volume
   expect(read).toHaveBeenCalledTimes(2);
   expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ session_id: "ds-visitor" }));
   await click("More options for Moonlight");
@@ -427,4 +438,31 @@ it("uses the same cookie-free visitor across profile session operations", async 
   expect(calls.every(call => call.body.visitor === calls[0].body.visitor)).toBe(true);
   expect(calls[1].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
   expect(calls[2].keepalive).toBe(true);
+});
+
+it("prepares the first beat at once and any other only when pressed or rested on, not on every pass", () => {
+  vi.useFakeTimers();
+  const prepare = vi.fn();
+  try {
+    act(() => root.render(<PublicBeatGrid folders={[]} beats={[loose, inside, second]} actions={{ signedIn: false, onPlay: vi.fn() }}
+      isOwner={false} prepare={prepare} onFolder={vi.fn()} onDetails={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />));
+    expect(prepare.mock.calls).toEqual([[loose]]);
+    const cover = (name: string) => host.querySelector<HTMLButtonElement>(`[aria-label="Play ${name}"]`)!;
+    const fire = (type: string, target: HTMLElement, relatedTarget: EventTarget | null = null) => act(() => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget }));
+    });
+    fire("pointerover", cover("Moonlight"));
+    act(() => { vi.advanceTimersByTime(100); });
+    fire("pointerout", cover("Moonlight"), document.body);
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(prepare).toHaveBeenCalledTimes(1); // crossed on the way: nothing asked
+    fire("pointerover", cover("Drift"));
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(prepare).toHaveBeenLastCalledWith(second);
+    fire("pointerdown", cover("Moonlight"));
+    expect(prepare).toHaveBeenLastCalledWith(inside); // pressed: at once
+    expect(prepare).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

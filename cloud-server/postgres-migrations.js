@@ -129,6 +129,8 @@ const CATALOG_REQUIRED_TABLES = Object.freeze([
   'catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit',
   'catalog_cowork', 'catalog_cowork_operations', 'catalog_cowork_requests',
   'catalog_beat_copies', 'catalog_copy_requests',
+  // 0084: archive of the dropped download choices, only for the rollback (the app never reads it).
+  'catalog_access_0084_archive',
 ]);
 // Guardas 0027 que el contrato exige presentes (NATIVO r2.1 §3.2, §5.1, §6, §7). No relajan nada de 0026.
 const CATALOG_NATIVE_REQUIRED = Object.freeze([

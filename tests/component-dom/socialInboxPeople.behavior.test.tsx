@@ -144,7 +144,7 @@ describe("Inbox", () => {
     });
     const openCopy = vi.fn(), setNotice = vi.fn(), refresh = vi.fn(), onClose = vi.fn();
     const onSaveCopy = createSaveCopyAction({ copies: createCatalogCopies({ commands: { saveCopy } }), openCopy, setNotice, refresh });
-    const acquire = vi.fn(async () => ({ url: "blob:inbox", cacheKey: "b4", bytes: 42, release: vi.fn() }));
+    const acquire = vi.fn(async (_owner: string, beatId: string) => ({ url: "blob:inbox", cacheKey: beatId, bytes: 42, mime: beatId === "b1" ? "audio/wav" : "audio/mpeg", release: vi.fn() }));
     const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={acquire} />);
     expect(buttons("Play")).toHaveLength(2);
@@ -152,6 +152,8 @@ describe("Inbox", () => {
     await click(buttons("Download Beat 4")[0]);
     expect(acquire).toHaveBeenCalledWith("u-mika", "b4", expect.any(AbortSignal), true);
     expect(save.mock.instances[0]).toMatchObject({ href: "blob:inbox", download: "Beat 4.mp3" });
+    await click(buttons("Download Beat 1")[0]);
+    expect(save.mock.instances[1]).toMatchObject({ download: "Beat 1.wav" }); // the extension follows the file's type
     save.mockRestore();
     await click(buttons("Save a copy")[0]);
     expect(saveCopy).toHaveBeenCalledWith({ ownerId: "u-mika", beatId: "b4" }, expect.any(String));

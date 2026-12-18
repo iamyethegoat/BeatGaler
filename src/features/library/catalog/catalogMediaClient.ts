@@ -61,7 +61,7 @@ const readRefOf = (enc: MediaEncryption, part: MediaPart, documentId: string, mi
 });
 /** Manifiesto MAIN tal como llega del Cloud (§2.5): el documento MAIN es un objeto BGE1 con su propia clave. */
 type MainManifestWire = Omit<MainManifest, "main"> & { main: { packId: string; version: string; plainSize: number; encryption: MediaEncryption<string> } | null };
-export interface MediaLease { url: string; cacheKey: string; bytes: number; release(): void }
+export interface MediaLease { url: string; cacheKey: string; bytes: number; /** MIME del archivo, cuando se conoce (descarga del Inbox). */ mime?: string | null; release(): void }
 export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque ya no las esperaba nadie. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; /** Lecturas con un objeto que no es el del catálogo o que no pasa BGE1 (definitivas). */ integrityFailures: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
 
 export interface CatalogMediaClientOptions {
@@ -287,7 +287,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     const full = async () => {
       const { blob } = await readFile(a, null, signal, "audio");
       const url = createURL(blob);
-      return { url, cacheKey: a.cacheKey, bytes: blob.size, release: () => revokeURL(url) };
+      return { url, cacheKey: a.cacheKey, bytes: blob.size, mime: a.mime, release: () => revokeURL(url) };
     };
     return note ? streamGrant(a, note, signal, full) : full();
   }

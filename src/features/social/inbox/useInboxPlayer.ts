@@ -3,6 +3,12 @@ import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import { saveUrlWithBrowser } from "../../../lib/saveBlob";
 import type { MediaLease } from "../../library/catalog/catalogMediaClient";
 
+/** The file's extension from its MIME type; a MASTER with none known is an MP3. */
+const AUDIO_EXTENSIONS: Record<string, string> = { "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/vnd.wave": "wav",
+  "audio/flac": "flac", "audio/x-flac": "flac", "audio/aiff": "aiff", "audio/x-aiff": "aiff", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+  "audio/aac": "aac", "audio/ogg": "ogg" };
+const extensionOf = (mime: string | null | undefined) => AUDIO_EXTENSIONS[(mime ?? "").split(";")[0].trim().toLowerCase()] ?? "mp3";
+
 export type AcquireInbox = (owner: string, beat: string, signal: AbortSignal, complete?: boolean) => Promise<MediaLease>;
 
 export function useInboxPlayer(acquire: AcquireInbox | undefined, pauseGallery: (() => void) | undefined, failed: () => void) {
@@ -17,7 +23,7 @@ export function useInboxPlayer(acquire: AcquireInbox | undefined, pauseGallery: 
     try {
       const lease = await acquire(owner, beat, controller.signal, true);
       if (controller.signal.aborted) return lease.release();
-      saveUrlWithBrowser(lease.url, (name || "Beat") + ".mp3", () => lease.release());
+      saveUrlWithBrowser(lease.url, `${name || "Beat"}.${extensionOf(lease.mime)}`, () => lease.release());
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof CatalogApiError && error.status === 404) setGone(old => new Set(old).add(seq));

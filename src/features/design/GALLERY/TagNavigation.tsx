@@ -234,13 +234,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
                 aria-label={name + ": " + state + ". Click to include or clear; Alt+click to exclude or clear; right-click, long-press or Shift+F10 to change color."}
                 title="Click: include/clear · Alt+click: exclude/clear · Right-click: color"
                 onClick={event => activate(name, event.altKey)}
-                {...menu(() => openPalette(name))}
-                onKeyDown={event => {
-                  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
-                    event.preventDefault();
-                    openPalette(name);
-                  }
-                }}>{name}</button>
+                {...menu(() => openPalette(name))}>{name}</button>
             </div>;
           })}
         </div>

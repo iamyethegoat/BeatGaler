@@ -105,6 +105,18 @@ test('ausencia de lecturas de process.env en los consumidores del catálogo', ()
   }
 });
 
+// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra, salvo la lista
+// de tablas del contrato y un comentario del backup (lo copia por el prefijo catalog_, sin nombrarlo en SQL).
+test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () => {
+  const cloud = path.resolve(__dirname, '..', '..');
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return e.name.startsWith('.') || ['node_modules', 'tests', 'diagnostics', 'migrations'].includes(e.name) ? [] : walk(path.join(dir, e.name));
+    return e.isFile() && /\.[cm]?js$/.test(e.name) ? [path.join(dir, e.name)] : [];
+  });
+  const naming = walk(cloud).filter((f) => fs.readFileSync(f, 'utf8').includes('catalog_access_0084_archive')).map((f) => path.relative(cloud, f));
+  assert.deepEqual(naming.sort(), [path.join('catalog', 'backup.js'), 'postgres-migrations.js']);
+});
+
 test('beatIdIssues coincide con D-06 y el fixture t01-id-astral', () => {
   const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'catalog', 't01-id-astral.json'), 'utf8'));
   const [ok, tooLong, mixed] = fx.beats.map((b) => b.id);
