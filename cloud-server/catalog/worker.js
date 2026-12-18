@@ -87,8 +87,15 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
+      // Ola 6 · S8: la operación de un colaborador se instala con el actor y el permiso persistidos al crearla; operations vuelve a comprobar
+      // el permiso (retirado → 404 → BLOCKED, sin recurrir al dueño). Con Cowork apagado no hay consulta y el trigger de 0091 la rechaza.
+      const guest = operations.cowork ? (await pool.query('SELECT actor_id, grant_id FROM catalog_cowork_operations WHERE user_id = $1 AND operation_id = $2', [job.userId, job.operationId])).rows[0] : null;
       let r;
-      try { r = await operations.commitOperation({ ...h, operationId: job.operationId }); } catch (error) {
+      try {
+        r = guest
+          ? await operations.cowork.commitOperation({ ...h, userId: guest.actor_id, grantId: guest.grant_id, operationId: job.operationId })
+          : await operations.commitOperation({ ...h, operationId: job.operationId });
+      } catch (error) {
         if (error && ['VERSION_CONFLICT', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(error.code)) throw new WorkerJobError(error.code, error.message, { transient: false });
         throw error;
       }

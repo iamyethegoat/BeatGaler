@@ -561,3 +561,151 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
   assert.equal(await canAccess(), false);
   assert.deepEqual(await counts(), { doors: 2, notices: 0 });
 }));
+
+// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) ----------
+test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
+  const { keyedIntent, TEST_SESSION, DRAWER_CHAT } = require('../helpers/catalog-file-keys.cjs');
+  const { createCatalogDirect } = require('../../catalog/direct.js');
+  const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const B = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beatId = await seedBeat(pool, m, A, 'Original');
+  let planOk = true; let maxBytes = 1000; const projectOwners = []; const lessees = [];
+  const resolveAccess = async () => (planOk ? catalogLimits(null) : null);
+  const libraryTx = createLibraryTx({ pool, authority: m.a, variant: 'doors' });
+  const { doorStore } = buildDoors({ catalogConfig, enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
+  const cw = createCowork({ graph, pool, libraryTx, catalogConfig, inbox: createInbox({ pool }), resolveAccess: async () => catalogLimits(null) });
+  await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId, V.userId]);
+  const { grantId } = await cw.invite({ ...hdrOf(A), friendId: V.userId, beatId, idempotencyKey: key() });
+  // h: el colaborador V con el contexto (era y época) de la biblioteca del dueño A y su propia sesión Direct.
+  const h = { ...hdrOf(A), userId: V.userId, grantId, ...TEST_SESSION };
+  await cw.accept({ ...h, ifMatch: '"1"', idempotencyKey: key() });
+
+  const drawers = testDrawers();
+  const ops = operations.createCatalogOperations({ pool, authority: m.a, catalogConfig, cowork: { doorStore, lockUsers: graph.lockUsers }, resolveAccess, drawers, fileKeys: m.fileKeys });
+  const direct = createCatalogDirect({ pool, authority: m.a, operations: ops,
+    drawers: { ...drawers, async leaseForTicket(client, args) { lessees.push(args.userId); return drawers.leaseForTicket(client, args); } },
+    resolveProjectAccess: async (uid) => { projectOwners.push(uid); return { maxBytes }; } });
+  const api = direct.cowork;
+  let searches = 0;
+  const worker = createCatalogWorker({ pool, operations: ops, owner: 'w8', transport: {
+    verifyMessage: async (a) => ({ size: a.declaredSize, documentId: String(a.messageId), sha256: a.declaredSha256 }),
+    searchByRandomId: async (a) => { searches++; assert.equal(a.senderId, 'Bot20'); return [{ messageId: 9100 + searches, documentId: String(9100 + searches), size: a.declaredSize, sha256: a.declaredSha256 }]; },
+    proveUniqueMatch: async () => true,
+  } });
+  const drain = async (kind) => { for (let i = 0; i < 3; i++) { await pool.query("UPDATE catalog_jobs SET next_attempt_at = now() WHERE user_id = $1 AND state = 'QUEUED'", [A.userId]); await worker.runOnce({ kinds: [kind] }); } };
+  const part = (slotKey, role = slotKey) => ({ partKey: 'p', slotKey, role, size: 100, sha256: H });
+  const request = async (parts, extra = {}) => ({ ...h, grantVersion: '2', ifMatch: `"${await beatVersion(pool, A, beatId)}"`, idempotencyKey: key(), intent: keyedIntent({ kind: 'REPLACE', beatId, parts, ...extra }, key()) });
+  const prepare = async (req) => {
+    const created = await ops.cowork.createOperation(req);
+    const again = await ops.cowork.createOperation(req);
+    assert.deepEqual([created.created, again.replay, again.operationId], [true, true, created.operationId]);
+    return { ...h, operationId: created.operationId, partKey: 'p' };
+  };
+  const receipt = (messageId) => ({ messageId, chatId: DRAWER_CHAT, size: 100, documentId: String(messageId) });
+  const statusOf = async (t) => (await pool.query('SELECT status FROM catalog_transfer_operations WHERE user_id = $1 AND operation_id = $2', [A.userId, t.operationId])).rows[0].status;
+  const partOf = async (t) => (await pool.query('SELECT dispatch_state, sender_id, random_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [A.userId, t.operationId])).rows[0];
+  const send = async (target, messageId) => {
+    const { attempt } = await api.issueSendTicket(target);
+    await api.submitReceipt({ ...target, attempt, receipt: receipt(messageId) });
+    await drain('TRANSFER_VERIFY');
+    assert.equal((await ops.cowork.getOperation(target)).status, 'READY');
+  };
+  const count = async (sql, args) => (await pool.query(`SELECT count(*)::int AS n FROM ${sql}`, args)).rows[0].n;
+
+  // --- crear: solo REPLACE con los campos del colaborador, con If-Match y el permiso exacto; el dueño sin banderas no cambia
+  await rejects(ops.cowork.createOperation(await request([part('MASTER')], { metadata: { rating: 1 } })), 'INPUT_INVALID');
+  await rejects(ops.cowork.createOperation(await request([part('FILES:1', 'STEMS')])), 'INPUT_INVALID');
+  await rejects(ops.cowork.createOperation(await request([part('ARTWORK')], { metadata: { artwork: null } })), 'INPUT_INVALID');
+  await rejects(ops.cowork.createOperation({ ...await request([part('MASTER')]), ifMatch: undefined }), 'PRECONDITION_REQUIRED');
+  await rejects(ops.cowork.createOperation({ ...await request([part('MASTER')]), userId: B.userId }), 'NOT_FOUND');
+  await rejects(ops.cowork.createOperation({ ...await request([part('MASTER')]), grantVersion: '1' }), 'VERSION_CONFLICT');
+  await rejects(m.ops.createOperation({ ...hdrOf(A), idempotencyKey: key(), intent: { kind: 'REPLACE', beatId, expectedVersion: await beatVersion(pool, A, beatId), parts: [part('MASTER')], metadata: { artwork: null } } }), 'INPUT_INVALID');
+  assert.equal(await count('catalog_transfer_operations WHERE user_id = $1 AND kind = $2', [A.userId, 'REPLACE']), 0);
+
+  // --- portada nueva: ticket con el arriendo del colaborador; nadie más avanza la operación; reintento con la misma identidad
+  const v0 = Number(await beatVersion(pool, A, beatId));
+  const art = await prepare(await request([part('ARTWORK')]));
+  assert.deepEqual([(await partOf(art)).sender_id, (await partOf(art)).dispatch_state], ['UNBOUND', 'PENDING']);
+  await rejects(api.issueSendTicket({ ...art, userId: B.userId }), 'NOT_FOUND');
+  await rejects(api.issueSendTicket({ ...art, partKey: 'other' }), 'NOT_FOUND');
+  await rejects(direct.issueSendTicket({ ...art, userId: A.userId }), 'NOT_FOUND');
+  await rejects(ops.commitOperation({ ...hdrOf(A), operationId: art.operationId }), 'NOT_FOUND');
+  await rejects(ops.cancelOperation({ ...hdrOf(A), operationId: art.operationId }), 'NOT_FOUND');
+  await rejects(ops.putReceipt({ ...hdrOf(A), operationId: art.operationId, partKey: 'p', receipt: receipt(9000) }), 'NOT_FOUND');
+  assert.deepEqual(lessees, []); // para el dueño y para un tercero la parte delegada no existe: ni siquiera se consulta un arriendo
+  const first = await api.issueSendTicket(art);
+  // C7.8: al volver el ticket la identidad de envío (bot del colaborador y random_id) y el despacho ya están persistidos.
+  assert.deepEqual([first.botId, first.attempt, lessees.at(-1), await partOf(art)], ['Bot20', 1, V.userId, { dispatch_state: 'DISPATCHED', sender_id: 'Bot20', random_id: first.randomId }]);
+  assert.equal(JSON.stringify(first).includes('token'), false);
+  assert.equal((await api.reportSend({ ...art, attempt: 1, outcome: 'REJECTED' })).retry, 'SAME_IDENTITY');
+  const second = await api.issueSendTicket(art);
+  assert.deepEqual([second.attempt, second.randomId], [2, first.randomId]);
+  await api.submitReceipt({ ...art, attempt: 2, receipt: receipt(9001) });
+  await rejects(api.submitReceipt({ ...art, attempt: 2, receipt: receipt(9002) }), 'RECEIPT_CONFLICT');
+  await drain('TRANSFER_VERIFY');
+  await drain('TRANSFER_COMMIT'); // el worker instala con el actor y el permiso persistidos
+  assert.equal((await ops.cowork.getOperation(art)).status, 'COMMITTED');
+  assert.equal(await beatVersion(pool, A, beatId), String(v0 + 1));
+  assert.equal(await count("catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'ARTWORK'", [A.userId, beatId]), 1);
+  // Todo queda en la biblioteca del dueño: el colaborador no gana operaciones ni archivos.
+  assert.equal(await count('catalog_transfer_operations WHERE user_id = $1', [V.userId]) + await count('catalog_file_versions WHERE user_id = $1', [V.userId]), 0);
+
+  // --- retirar la portada y reemplazar el audio a la vez; la pestaña cae tras enviar: sin reenvío, la reconciliación lo recupera una vez
+  const master = await prepare(await request([part('MASTER')], { metadata: { name: 'New', artwork: null } }));
+  await api.issueSendTicket(master);
+  await rejects(api.issueSendTicket(master), 'PART_UNCERTAIN');
+  await rejects(api.issueSendTicket(master), 'PART_UNCERTAIN');
+  await drain('TRANSFER_RECONCILE');
+  await drain('TRANSFER_COMMIT');
+  assert.equal(searches, 1);
+  assert.equal((await ops.cowork.commitOperation(master)).operation.result.version, String(v0 + 2)); // repetir el commit devuelve el mismo resultado
+  assert.deepEqual((await pool.query('SELECT name_display, has_artwork FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows[0], { name_display: 'New', has_artwork: false });
+  assert.equal(await count("catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'ARTWORK'", [A.userId, beatId]), 0);
+  assert.equal(await count("catalog_history_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'ARTWORK'", [A.userId, beatId]), 1);
+  assert.equal(await count("catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 AND actor_id = $3 AND action = 'REPLACE'", [A.userId, beatId, V.userId]), 2);
+
+  // --- PROJECT: el tope es el del plan del dueño, antes del ticket; sin envío, cancelar deja la operación CANCELED
+  const project = await prepare(await request([part('PROJECT')]));
+  maxBytes = 99;
+  await rejects(api.issueSendTicket(project), 'PROJECT_TOO_LARGE');
+  assert.equal(projectOwners.at(-1), A.userId);
+  maxBytes = 1000;
+  assert.equal((await ops.cowork.cancelOperation(project)).status, 'CANCELED');
+
+  // --- dos reemplazos desde la misma versión: el primero gana, el segundo recibe VERSION_CONFLICT y no se instala
+  const winner = await prepare(await request([part('MASTER')]));
+  const loser = await prepare(await request([part('MASTER')]));
+  await send(winner, 9003);
+  assert.equal((await ops.cowork.commitOperation(winner)).status, 200);
+  await send(loser, 9004);
+  await rejects(ops.cowork.commitOperation(loser), 'VERSION_CONFLICT');
+  assert.deepEqual([await statusOf(loser), await beatVersion(pool, A, beatId)], ['CONFLICT', String(v0 + 3)]);
+
+  // --- el dueño se queda sin plan: ni ticket ni instalación, y la operación espera sin cerrarse
+  const unsent = await prepare(await request([part('MASTER')]));
+  const lost = await prepare(await request([part('MASTER')]));
+  const waiting = await prepare(await request([part('MASTER')]));
+  await send(waiting, 9005);
+  planOk = false;
+  await rejects(api.issueSendTicket(unsent), 'PLAN_REQUIRED');
+  await rejects(ops.cowork.commitOperation(waiting), 'PLAN_REQUIRED');
+  planOk = true;
+  assert.deepEqual([await statusOf(unsent), await statusOf(waiting)], ['PREPARED', 'READY']);
+
+  // --- permiso retirado antes del ticket, entre el envío y el recibo, y antes del commit
+  const lostTicket = await api.issueSendTicket(lost);
+  await cw.revoke({ ...hdrOf(A), grantId, ifMatch: '"2"', idempotencyKey: key() });
+  await rejects(api.issueSendTicket(unsent), 'NOT_FOUND');
+  await rejects(api.submitReceipt({ ...lost, attempt: lostTicket.attempt, receipt: receipt(9006) }), 'NOT_FOUND');
+  await rejects(ops.cowork.commitOperation(waiting), 'NOT_FOUND');
+  await rejects(ops.cowork.getOperation(winner), 'NOT_FOUND');
+  await rejects(ops.cowork.createOperation(await request([part('MASTER')])), 'NOT_FOUND');
+  assert.deepEqual([await statusOf(unsent), await statusOf(lost), await statusOf(waiting), await statusOf(winner)], ['FAILED', 'FAILED', 'FAILED', 'COMMITTED']);
+  // Lo que pudo enviarse se reconcilia por dentro: queda registrado y verificado, nunca instalado ni reenviado.
+  await drain('TRANSFER_RECONCILE');
+  await drain('TRANSFER_COMMIT');
+  assert.deepEqual([searches, (await partOf(lost)).dispatch_state, await statusOf(lost)], [2, 'VERIFIED', 'FAILED']);
+  assert.equal(await count('catalog_media_objects WHERE user_id = $1 AND message_id = ANY($2::bigint[])', [A.userId, [9004, 9005, 9102]]), 0);
+  assert.equal(await beatVersion(pool, A, beatId), String(v0 + 3));
+  assert.equal(await count("catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 AND actor_id = $3 AND action = 'REPLACE'", [A.userId, beatId, V.userId]), 3);
+}));
