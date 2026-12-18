@@ -7,7 +7,9 @@ INSERT INTO social_notification_kinds(kind, retention_days, grouped, introduced_
 CREATE TABLE catalog_cowork (
   user_id text NOT NULL, generation_id text NOT NULL,
   grant_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  guest_id text NOT NULL REFERENCES users(id) ON DELETE RESTRICT CHECK (guest_id<>user_id),
+  -- An invite link has no guest until its first acceptance. Only the token hash is stored.
+  guest_id text REFERENCES users(id) ON DELETE RESTRICT CHECK (guest_id<>user_id),
+  token_hash text UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'), token_kek_version integer CHECK (token_kek_version>0),
   beat_id text, folder_id text, door_id text,
   version bigint NOT NULL DEFAULT 1 CHECK (version>0),
   state text NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING','ACTIVE','CLOSED')),
@@ -17,6 +19,8 @@ CREATE TABLE catalog_cowork (
   CHECK ((state='CLOSED')=(closed_at IS NOT NULL) AND (state='CLOSED')=(reason IS NOT NULL)),
   CHECK ((door_id IS NULL)=(accepted_at IS NULL)),
   CHECK (state='CLOSED' OR (state='ACTIVE')=(door_id IS NOT NULL)),
+  CHECK ((token_hash IS NULL)=(token_kek_version IS NULL)),
+  CHECK (guest_id IS NOT NULL OR (token_hash IS NOT NULL AND state<>'ACTIVE')),
   UNIQUE (user_id,door_id),
   UNIQUE (user_id,generation_id,grant_id,guest_id),
   FOREIGN KEY (user_id,generation_id) REFERENCES catalog_generations ON DELETE RESTRICT,
@@ -26,19 +30,22 @@ CREATE TABLE catalog_cowork (
 );
 CREATE UNIQUE INDEX cowork_beat ON catalog_cowork(user_id,generation_id,beat_id,guest_id) WHERE beat_id IS NOT NULL AND state<>'CLOSED';
 CREATE UNIQUE INDEX cowork_folder ON catalog_cowork(user_id,generation_id,folder_id,guest_id) WHERE folder_id IS NOT NULL AND state<>'CLOSED';
+CREATE UNIQUE INDEX cowork_beat_link ON catalog_cowork(user_id,generation_id,beat_id) WHERE beat_id IS NOT NULL AND guest_id IS NULL AND state<>'CLOSED';
+CREATE UNIQUE INDEX cowork_folder_link ON catalog_cowork(user_id,generation_id,folder_id) WHERE folder_id IS NOT NULL AND guest_id IS NULL AND state<>'CLOSED';
 CREATE INDEX cowork_guest ON catalog_cowork(guest_id,state,created_at DESC);
 
 CREATE FUNCTION catalog_cowork_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF (TG_OP='INSERT' AND (NEW.state<>'PENDING' OR NEW.version<>1)) OR
     (TG_OP='UPDATE' AND (OLD.state='CLOSED' OR OLD.state=NEW.state OR NEW.version<>OLD.version+1 OR
-      (OLD.user_id,OLD.generation_id,OLD.grant_id,OLD.guest_id,OLD.beat_id,OLD.folder_id,OLD.expires_at)
-      IS DISTINCT FROM (NEW.user_id,NEW.generation_id,NEW.grant_id,NEW.guest_id,NEW.beat_id,NEW.folder_id,NEW.expires_at)
+      (OLD.user_id,OLD.generation_id,OLD.grant_id,OLD.beat_id,OLD.folder_id,OLD.expires_at,OLD.token_hash,OLD.token_kek_version)
+      IS DISTINCT FROM (NEW.user_id,NEW.generation_id,NEW.grant_id,NEW.beat_id,NEW.folder_id,NEW.expires_at,NEW.token_hash,NEW.token_kek_version)
+      OR (NEW.guest_id IS DISTINCT FROM OLD.guest_id AND (OLD.guest_id IS NOT NULL OR NEW.state<>'ACTIVE'))
       OR (NEW.state='CLOSED' AND (NEW.door_id,NEW.accepted_at) IS DISTINCT FROM (OLD.door_id,OLD.accepted_at)))) THEN
     RAISE EXCEPTION 'invalid grant transition' USING ERRCODE='BGN04';
   END IF;
-  IF NEW.state<>'CLOSED' AND (NOT EXISTS (SELECT FROM social_friendships WHERE
-      user_a=least(NEW.user_id,NEW.guest_id) AND user_b=greatest(NEW.user_id,NEW.guest_id) FOR SHARE)
+  IF NEW.state<>'CLOSED' AND ((NEW.guest_id IS NOT NULL AND NOT EXISTS (SELECT FROM social_friendships WHERE
+      user_a=least(NEW.user_id,NEW.guest_id) AND user_b=greatest(NEW.user_id,NEW.guest_id) FOR SHARE))
       OR catalog_is_saved_copy(NEW.user_id,NEW.beat_id)) THEN
     RAISE EXCEPTION 'invalid collaborator' USING ERRCODE='BGN04';
   END IF;

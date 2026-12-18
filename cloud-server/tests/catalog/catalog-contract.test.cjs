@@ -61,6 +61,7 @@ test('catalog/ no importa transporte ni red', () => {
       './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
     // S6: only the SQL scope and the pure decision. Social locks and Inbox stay injected.
     if (['cowork.js', 'cowork-edits.js', 'door-store.js'].includes(f)) allowed.push('./cowork-access');
+    if (f === 'cowork.js') allowed.push('./door-tokens'); // S6b: forma y hash del token del enlace para colaborar; la derivación se inyecta
     if (f === 'cowork-edits.js') allowed.push('./cowork'); // deduplicación SQL por actor
     if (f === 'cowork-access.js') allowed.push('./doors');
     if (f === 'config.js') allowed.push('../runtime-env');

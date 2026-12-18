@@ -54,6 +54,19 @@ const friendCount = async (client, userId) => (await client.query(`SELECT count(
 const visibleIds = async (client, viewerId, ids) => (await client.query(`SELECT u.id FROM users u WHERE u.id = ANY($2::text[]) AND u.provisional_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM social_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $1))`,
 [viewerId, ids])).rows.map((r) => r.id);
+// Makes two users friends (both already locked) and settles the pending requests between them, plus the answered one (it may be a
+// declined request in the shadow). Also used by the Cowork invite link, which has no request. → since
+async function befriendInTx(client, inbox, a, b, requestId = null) {
+  await inbox.lockInboxes(client, [a, b]); // it writes to both Inboxes: lock them first, in id order
+  for (const id of [a, b]) if (await friendCount(client, id) >= SOCIAL_LIMITS.maxFriends) throw conflict('FRIEND_LIMIT', 'friend limit reached', { max: SOCIAL_LIMITS.maxFriends });
+  const [x, y] = pair(a, b);
+  const settled = (await client.query(`UPDATE social_friend_requests SET state = 'ACCEPTED', resolved_at = coalesce(resolved_at, now())
+    WHERE request_id = $3 OR (state = 'PENDING' AND least(from_user_id, to_user_id) = $1 AND greatest(from_user_id, to_user_id) = $2)
+    RETURNING request_id`, [x, y, requestId])).rows.map((r) => r.request_id);
+  await client.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2) ON CONFLICT DO NOTHING', [x, y]);
+  await inbox.retract(client, { kind: 'FRIEND_REQUEST', refId: settled });
+  return (await client.query('SELECT created_at FROM social_friendships WHERE user_a = $1 AND user_b = $2', [x, y])).rows[0].created_at;
+}
 const visible = async (client, viewerId, userId) => (await visibleIds(client, viewerId, [userId])).length > 0;
 
 async function assertCanSend(client, userId) {
@@ -120,13 +133,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
 
   // Turns a request into a friendship (both users already locked). → since (ISO)
   async function befriend(client, requestId, fromId, toId) {
-    await inbox.lockInboxes(client, [fromId, toId]); // it writes to both Inboxes: lock them first, in id order
-    for (const id of [fromId, toId]) if (await friendCount(client, id) >= SOCIAL_LIMITS.maxFriends) throw conflict('FRIEND_LIMIT', 'friend limit reached', { max: SOCIAL_LIMITS.maxFriends });
-    await client.query(`UPDATE social_friend_requests SET state = 'ACCEPTED', resolved_at = coalesce(resolved_at, now()) WHERE request_id = $1`, [requestId]);
-    const [a, b] = pair(fromId, toId);
-    await client.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2) ON CONFLICT DO NOTHING', [a, b]);
-    const since = (await client.query('SELECT created_at FROM social_friendships WHERE user_a = $1 AND user_b = $2', [a, b])).rows[0].created_at;
-    await inbox.retract(client, { kind: 'FRIEND_REQUEST', refId: requestId });
+    const since = await befriendInTx(client, inbox, fromId, toId, requestId);
     await inbox.notify(client, { userId: fromId, kind: 'FRIEND_ACCEPTED', actorUserId: toId, refId: requestId });
     return iso(since);
   }
@@ -381,4 +388,4 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
   });
 }
 
-module.exports = { lockUsers, createSocialGraph, areFriends, blockedEitherWay };
+module.exports = { lockUsers, createSocialGraph, areFriends, blockedEitherWay, befriendInTx };
