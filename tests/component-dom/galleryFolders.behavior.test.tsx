@@ -109,6 +109,8 @@ it("a right click on a folder opens the same actions as the «···» of its he
   expect(fromContext).toContain("Rename");
   expect(fromContext).toContain("Delete folder");
   expect(fromContext.some(label => label === "Make public" || label === "Make private")).toBe(true);
+  // Every entry carries its icon, Make public/private and Copy link included, as the beat card's menu does.
+  expect([...document.querySelectorAll('[aria-label="Folder options"] [role="menuitem"]')].every(item => item.querySelector("svg.bg-icon"))).toBe(true);
   press(menuItem("Rename"));
   await flush(8);
   expect(g.el.querySelector('[aria-label="Folder name"]')).not.toBeNull();

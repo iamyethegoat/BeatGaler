@@ -49,8 +49,10 @@
 @media (max-width: 600px) {
   .sm[data-kind="link"] > .sm-busy { position: relative; top: auto; left: auto; transform: none; justify-self: center;
     margin: 24px 0 16px; animation: none; }
-  .sm[data-kind="link"] .sm-acts { gap: 12px; }
+  /* Play, Download, Save a copy and Report fit one line of a phone: tighter gaps, and Report (a quiet word) without a pill's padding. */
+  .sm[data-kind="link"] .sm-acts { gap: 8px; }
   .sm[data-kind="link"] .sm-acts > .bg-btn:first-child { min-width: 100px; }
+  .sm[data-kind="link"] .sm-acts > .bg-btn[data-variant="bare"] { padding: 0 8px; }
 }
 .sm-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: sm-spin 800ms linear infinite; }
 @keyframes sm-spin { to { transform: rotate(360deg); } }

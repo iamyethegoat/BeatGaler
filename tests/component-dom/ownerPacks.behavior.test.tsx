@@ -120,11 +120,24 @@ describe("the Quick Packs row", () => {
     const labels = () => [...document.querySelectorAll('[aria-label="Pack options"] [role="menuitem"]')].map(item => item.textContent);
     const fromContext = labels();
     expect(fromContext).toEqual(["Copy link", "Edit", "Turn off link", "Delete pack"]);
+    // Every entry carries its icon, as the other menus of the Gallery do.
+    expect([...document.querySelectorAll('[aria-label="Pack options"] [role="menuitem"]')].every((item) => item.querySelector("svg.bg-icon"))).toBe(true);
     press(menuItem("Edit"));
     await flush();
     expect(g.page()?.querySelector('[aria-label="Pack name"]')).not.toBeNull();
     press(g.page()!.querySelector('button[aria-label="More options"]'));
     expect(labels()).toEqual(fromContext);
+    await g.teardown();
+  });
+
+  it("a pack's pile shows every cover beat, a beat without artwork with its generated background, as a folder's pile does", async () => {
+    const g = await mountGallery();
+    const pile = (title: string) => [...g.row()!.querySelectorAll("button[data-pack]")].find((b) => b.querySelector("b")?.textContent === title)!
+      .querySelectorAll(".bg-pile > img");
+    await vi.waitFor(async () => { await flush(2); expect(pile("Dark pack")).toHaveLength(3); });
+    // Its first beat on top (last in the pile), none left out for lacking a picture.
+    expect([...pile("Dark pack")].map((img) => img.getAttribute("src"))).toEqual(["PROC-g4", "PROC-g2", "PROC-g0"].map((p) => `data:image/png;base64,${p}`));
+    expect(pile("Rage ideas")).toHaveLength(2);
     await g.teardown();
   });
 

@@ -13,27 +13,7 @@
 - Migraciones aditivas 0051–0055 con SQLSTATE BGN04/BGC02 (409 por D13.1/2). 0055: ninguna parte VERIFIED nueva sin el id de documento que fijó la verificación (la verificación lo exige igual al del recibo; el acceso no sirve una parte cifrada sin él).
 - **0084 tiene vuelta atrás.** Antes de retirar `rights` y `downloadable`, 0084 copia cada valor con la clave de su fila a `catalog_access_0084_archive` (solo para esto: la app no la lee; el backup del catálogo la lleva por ser `catalog_*`). `download_overrides_beat` es semilla (0054, 0060) y 0084 se detiene si alguna fila difiere de ella. Vuelta atrás a mano, con el servidor nuevo parado y antes de arrancar el viejo (no es una migración):
 
-  ```sql
-  BEGIN;
-  ALTER TABLE access_door_kinds ADD COLUMN download_overrides_beat boolean NOT NULL DEFAULT false;
-  UPDATE access_door_kinds SET download_overrides_beat = (kind IN ('PURCHASE', 'COWORK', 'PACK'));
-  ALTER TABLE access_door_kinds ALTER COLUMN download_overrides_beat DROP DEFAULT;
-  -- Solo se devuelve la columna: sin disparadores, y sin la CHECK NOT VALID de 0060, que una puerta de antes de 0060 no cumple.
-  ALTER TABLE access_doors DROP CONSTRAINT access_doors_token_kek_check, DISABLE TRIGGER USER,
-    ADD COLUMN rights text NOT NULL DEFAULT 'LISTEN_DOWNLOAD' CHECK (rights IN ('LISTEN', 'LISTEN_DOWNLOAD'));
-  UPDATE access_doors d SET rights = a.value FROM catalog_access_0084_archive a
-    WHERE a.source_table = 'access_doors' AND a.owner_user_id = d.owner_user_id AND a.item_id = d.door_id;
-  ALTER TABLE access_doors ALTER COLUMN rights DROP DEFAULT, ENABLE TRIGGER USER,
-    ADD CONSTRAINT access_doors_token_kek_check CHECK (token_hash IS NULL OR token_kek_version IS NOT NULL) NOT VALID;
-  ALTER TABLE catalog_beat_sharing DISABLE TRIGGER USER, ADD COLUMN downloadable boolean NOT NULL DEFAULT false;
-  UPDATE catalog_beat_sharing s SET downloadable = a.value::boolean FROM catalog_access_0084_archive a
-    WHERE a.source_table = 'catalog_beat_sharing' AND a.owner_user_id = s.owner_user_id AND a.item_id = s.beat_id;
-  ALTER TABLE catalog_beat_sharing ENABLE TRIGGER USER;
-  -- Volver a crear (CREATE OR REPLACE) catalog_public_profile_door_guard() con el cuerpo de 0070 y catalog_saved_copy_guard() con el de 0083.
-  DROP TABLE catalog_access_0084_archive; -- así 0084 puede volver a aplicarse más tarde
-  DELETE FROM schema_migrations WHERE version = '0084';
-  COMMIT;
-  ```
+  Está en [`docs/operations/rollback-0084.sql`](../operations/rollback-0084.sql) y la prueba de 0084 la ejecuta.
 
   Las puertas creadas después de 0084 quedan en `LISTEN_DOWNLOAD` (lo que daban) y las filas de compartir nuevas en `false` (el valor por defecto de antes). Una copia guardada nunca tuvo `downloadable = true`, así que la guarda de 0083 vuelve a cumplirse. Una fila del archivo sin fila de origen (borrada después) no se usa.
 - Una sola sesión MASTER a la vez (monitor de cajones del Cloud, `drawers-cli`, `move-to-drawers`): cerrojo de sesión de PostgreSQL (`acquireMasterLock`, `master-storage.js`) tomado antes de conectar; el monitor salta la pasada si está ocupado y las herramientas se paran con `MASTER_BUSY`. Cada pasada del monitor tiene plazo y su parada no frena el apagado. Las claves no caen en cascadas; solo ACTIVE → DESTROYED, y borrar exige DESTROYED sin retención activa.

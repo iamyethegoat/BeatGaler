@@ -182,8 +182,9 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const { handle } = profile;
   const menuFor = (target: CatalogFolder): MenuItem[] => [
     { id: "rename", label: "Rename", icon: "edit" },
-    ...(visibility && (handle || target.visibility === "PUBLIC") ? [{ id: "visibility", label: target.visibility === "PUBLIC" ? "Make private" : "Make public" }] : []),
-    ...(visibility && target.visibility === "PUBLIC" && handle ? [{ id: "copy", label: "Copy link" }] : []),
+    ...(visibility && (handle || target.visibility === "PUBLIC") ? [target.visibility === "PUBLIC"
+      ? { id: "visibility", label: "Make private", icon: "lock" as const } : { id: "visibility", label: "Make public", icon: "globe" as const }] : []),
+    ...(visibility && target.visibility === "PUBLIC" && handle ? [{ id: "copy", label: "Copy link", icon: "link" as const }] : []),
     { id: "delete", label: "Delete folder", icon: "trash", danger: true },
   ];
   const pickMenu = (target: CatalogFolder, id: string) => {

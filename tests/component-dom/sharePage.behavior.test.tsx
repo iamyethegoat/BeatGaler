@@ -225,6 +225,22 @@ describe("visitor's page", () => {
     expect(links).toEqual([["beat galer", "/"], ["Log in", "/login"], ["Sign up", "/signup"]]);
   });
 
+  it("brand on top with a session in this browser: no Log in or Sign up, Open Gallery instead", async () => {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    await show(LINK);
+    const links = [...host.querySelectorAll(".sm-brand a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(links).toEqual([["beat galer", "/"], ["Open Gallery", "/gallery"]]);
+  });
+
+  it("brand on top: a session that begins in another tab (Report's log in) takes the place of Log in when the page comes back", async () => {
+    await show(PACK);
+    expect(host.querySelector('.sm-brand a[href="/login"]')).not.toBeNull();
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(host.querySelector('.sm-brand a[href="/login"]')).toBeNull();
+    expect(host.querySelector('.sm-brand a[href="/gallery"]')?.textContent).toBe("Open Gallery");
+  });
+
   it("no text names the storage provider", async () => {
     const { busy } = await show(PACK);
     act(() => busy(5_000));
