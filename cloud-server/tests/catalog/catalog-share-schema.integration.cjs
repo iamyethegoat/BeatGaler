@@ -205,8 +205,7 @@ test('0084: una base con datos de 0083 archiva sus elecciones de descarga; la vu
   // A door and a sharing row made after 0084 have no archived choice.
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ('u1', $1, 'LINK', 'OPEN', $2, 1)", [doorId(3), sha('t3')]);
   await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ('u1', 'c', 'PRIVATE')");
-  const adr = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'adr', '0005-cajones-cifrado-puertas.md'), 'utf8');
-  const rollback = /```sql\n([\s\S]*?)```/.exec(adr.slice(adr.indexOf('0084 tiene vuelta atrás')))[1];
+  const rollback = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'operations', 'rollback-0084.sql'), 'utf8');
   const c = await pool.connect();
   try { await c.query(rollback); } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE version = '0084'")).rows[0].n, 0);
