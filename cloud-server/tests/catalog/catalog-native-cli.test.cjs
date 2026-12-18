@@ -259,6 +259,42 @@ test('inspect: transacción READ ONLY, rol con escritura rechazado salvo --allow
   assert.equal(pool.writes().length, 0);
 });
 
+test('inspect Ola 6 · S9: sección ola6 de solo lectura (puertas COWORK sin permiso, archivos sin historial íntegro, delegadas en vuelo), fuera del hash y filtrada por --user', async () => {
+  // Sin las migraciones de la Ola 6 la sección lo dice y no consulta sus tablas.
+  const before = fakePool({ canWrite: false });
+  const old = (await cli.createNativeCli({ pool: before }).run(['inspect', '--environment', 'lab'])).result;
+  assert.deepEqual(old.ola6, { state: 'NOT_MIGRATED' });
+  assert.ok(!before.statements.some((s) => /catalog_cowork_operations c USING|FROM access_doors d|WITH current AS/.test(s)));
+  const seen = [];
+  const respond = (sql, params) => {
+    if (/to_regclass\('public\.catalog_cowork_operations'\)/.test(sql)) return { rows: [{ ready: true }] };
+    if (/FROM access_doors d/.test(sql)) { seen.push(['doors', params]); return { rows: [{ user_id: 'u1', door_id: 'door-1', state: 'ACTIVE', created_at: new Date(0), total: 3 }] }; }
+    if (/WITH current AS/.test(sql)) { seen.push(['intact', params]); return { rows: [{ user_id: 'u1', beat_id: 'b1', beat_state: 'ACTIVE', slot_key: 'MASTER', file_id: 'f1', total: 1 }] }; }
+    if (/JOIN catalog_cowork_operations c USING/.test(sql)) { seen.push(['delegated', params]); return { rows: [] }; }
+    return undefined;
+  };
+  const pool = fakePool({ respond });
+  const c = cli.createNativeCli({ pool, now: () => new Date(0) });
+  const all = (await c.run(['inspect', '--environment', 'lab'])).result;
+  assert.equal(all.ola6.state, 'REVIEW');
+  assert.deepEqual(all.ola6.legacy_cowork_doors, { total: 3, truncated: true, items: [{ user_id: 'u1', door_id: 'door-1', state: 'ACTIVE', created_at: '1970-01-01T00:00:00.000Z' }] });
+  assert.deepEqual(all.ola6.history_not_intact, { total: 1, truncated: false, items: [{ user_id: 'u1', beat_id: 'b1', beat_state: 'ACTIVE', slot_key: 'MASTER', file_id: 'f1' }] });
+  assert.deepEqual(all.ola6.delegated_in_flight, { total: 0, truncated: false, items: [] });
+  assert.equal(all.inventory_sha256, old.inventory_sha256, 'la sección ola6 no entra en el hash que activate y reset recalculan');
+  // La comprobación de historial repite la condición de 0090 sin bloqueos (la función bloquea filas y no corre en READ ONLY).
+  const intactSql = pool.statements.find((s) => /WITH current AS/.test(s));
+  assert.doesNotMatch(intactSql, /FOR (UPDATE|SHARE)|catalog_history_intact\(/);
+  assert.match(intactSql, /l\.location = 'PRIMARY' AND l\.reference_class = 'KNOWN'/);
+  assert.match(pool.statements.find((s) => /JOIN catalog_cowork_operations c USING/.test(s)), /NOT IN \('COMMITTED', 'CANCELED', 'FAILED'\)/);
+  await c.run(['inspect', '--environment', 'lab', '--user', 'u1']);
+  assert.deepEqual(seen.map(([k, p]) => [k, p[0]]), [['doors', null], ['intact', null], ['delegated', null], ['doors', 'u1'], ['intact', 'u1'], ['delegated', 'u1']]);
+  assert.ok(pool.statements.some((s) => /^BEGIN READ ONLY/.test(s)));
+  assert.equal(pool.writes().length, 0);
+  // Todo limpio → CLEAR.
+  const clean = fakePool({ respond: (sql) => (/to_regclass/.test(sql) ? { rows: [{ ready: true }] } : undefined) });
+  assert.equal((await cli.createNativeCli({ pool: clean }).run(['inspect', '--environment', 'lab'])).result.ola6.state, 'CLEAR');
+});
+
 test('inspect interrumpe la lectura, revierte y libera el cliente ante un fallo SQL', async (t) => {
   const out = path.join(TMP, 'failed-inspect.json');
   const readError = Object.assign(new Error('fallo de lectura simulado'), { code: '57014' });
