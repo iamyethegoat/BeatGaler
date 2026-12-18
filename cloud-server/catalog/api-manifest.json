@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 20,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5",
+  "version": 21,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
   "date": "2026-12-18",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
@@ -46,7 +46,8 @@
       "ACCESS_DENIED",
       "MEDIA_GRANT_INVALID",
       "MEDIA_GRANT_EXPIRED",
-      "EMAIL_NOT_VERIFIED"
+      "EMAIL_NOT_VERIFIED",
+      "PLAN_REQUIRED"
     ],
     "404": [
       "LIBRARY_NOT_PROVISIONED",
@@ -101,7 +102,11 @@
       "PROFILE_HELD",
       "APPEAL_EXISTS",
       "APPEAL_WINDOW_CLOSED",
-      "KEY_ID_TAKEN"
+      "KEY_ID_TAKEN",
+      "HISTORY_FILE_UNAVAILABLE",
+      "NAME_TAKEN",
+      "NOT_FRIENDS",
+      "COWORK_EXISTS"
     ],
     "410": [
       "LEGACY_CLIENT_UNSUPPORTED",
@@ -926,7 +931,7 @@
       "method": "POST",
       "path": "/shared/:ownerId/beats/:beatId/files/:slotKey/access",
       "headers": "Bearer",
-      "body": "{doorToken?}",
+      "body": "{doorToken?} | Ola 6 (Cowork): {grantId} (sin token; con Cowork apagado → 404 NOT_FOUND)",
       "response": "201 acceso como /files/:fileId/access sin epoch ni revisionLibrary; Cache-Control: no-store",
       "errors": [
         "404 NOT_FOUND (cualquier ausencia o denegación: beat, archivo, puerta, biblioteca o el propio dueño; sin enumeración)",
@@ -1481,7 +1486,7 @@
       "method": "POST",
       "path": "/copies",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (los de la biblioteca de quien guarda)",
-      "body": "{ownerId, beatId, doorToken?}",
+      "body": "{ownerId, beatId, doorToken?} | Ola 6 (Cowork): {ownerId, beatId, grantId} (sin token; con Cowork apagado → 404 NOT_FOUND)",
       "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[], replay:false} | 200 lo mismo con replay:true",
       "errors": [
         "400 INPUT_INVALID",
@@ -1495,6 +1500,391 @@
         "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
       ],
       "notes": "Guardar = puerta usable y visitante con sesión; no hace falta ser amigos. La copia es un beat nuevo de quien guarda que apunta a los mismos mensajes: ningún byte se mueve. Avisa al autor (COPY_SAVED) en la misma transacción."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/beats/:id/history",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {currentVersion, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\" (la que pide restaurar)",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID|LIMIT|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Solo el dueño, beat activo que no es copia guardada. Las versiones pueden tener saltos."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/beats/:id/history/:historyId",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "200 {historyId, version, actor|null, archivedAt, changed, metadata, files: [{slotKey, role, filename}]}",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID)",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/beats/:id/history/:historyId/files/:slotKey/access",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "201 acceso como /files/:fileId/access (también de un archivo ya retirado del beat actual)",
+      "errors": [
+        "400 INPUT_INVALID (reason SLOT_KEY)",
+        "404 NOT_FOUND",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 CATALOG_EPOCH_STALE",
+        "503 FILE_KEY_UNAVAILABLE"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/beats/:id/history/:historyId/restore",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match \"<versión actual>\" (fuerte, decimal)",
+      "body": "{keepCurrentName?: true}",
+      "response": "200 {beatId, version, revision, changed{fields[], slots[]}, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason RESTORE|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail.current_version)",
+        "409 NAME_TAKEN (reintentar con keepCurrentName)",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_ERA_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Instala la instantánea entera como una edición nueva, incluidas las ausencias; archiva el estado saliente. Compartición, carpeta y estadísticas se conservan."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork",
+      "query": "side mine|received (obligatorio), cursor, limit (1..50, por defecto 20), grantId",
+      "response": "200 {items: [{grantId, state PENDING|ACTIVE, version, ownerId, guestId|null, era, epoch, target BEAT|FOLDER, name, targetId|null}], next}",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_LIST|CURSOR)",
+        "400 CURSOR_INVALID"
+      ],
+      "notes": "Pendientes solo describen el destino; un enlace abierto es un permiso pendiente sin guestId. targetId solo cuando está activo."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/invites",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{friendId, beatId} | {friendId, folderId}",
+      "response": "201 {grantId, state PENDING, version, replay:false} | 200 lo mismo con replay:true",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_TARGET)",
+        "403 PLAN_REQUIRED (el plan del propio dueño)",
+        "404 NOT_FOUND",
+        "409 NOT_FRIENDS",
+        "409 COWORK_EXISTS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Vence a los siete días. Avisa al invitado en su Inbox (COWORK_INVITE)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{beatId} | {folderId}",
+      "response": "201 {grantId, state PENDING, version, expiresAt, path \"/collab#<token>\", replay:false} | 200 con replay:true",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_TARGET)",
+        "403 PLAN_REQUIRED (el plan del propio dueño)",
+        "404 NOT_FOUND",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Un enlace abierto por destino; pedirlo otra vez devuelve el mismo. Solo se guarda el hash del token."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links/preview",
+      "body": "{token}",
+      "response": "200 {state, target, name, ownerId, era, epoch, expiresAt, grantId|null}",
+      "errors": [
+        "404 NOT_FOUND (desconocido, usado por otra cuenta, vencido, cancelado, propio, bloqueo o destino no disponible)"
+      ],
+      "notes": "El token viaja solo en el cuerpo. era/epoch son las que pide aceptar."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links/accept",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño, de la vista previa)",
+      "body": "{token}",
+      "response": "200 {grantId, state ACTIVE, version, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "La primera cuenta que acepta gana: quedan como amigos y el permiso pasa a activo en una transacción."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/accept",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state ACTIVE, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el invitado. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/decline",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el invitado. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/leave",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el colaborador. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/revoke",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/cancel",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {grantId, grantVersion, ownerId, era, epoch, items: [{beatId, version, etag \"\\\"<version>\\\"\", metadata{name?, bpm?, key?, tags?, color?, color2?, crop?}, slots: [{slotKey, role, filename}]}], next}",
+      "errors": [
+        "400 INPUT_INVALID (reason LIMIT|CURSOR|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso de carpeta lista su contenido actual. Nunca la puntuación del dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId",
+      "response": "200 {grantId, grantVersion, ownerId, era, epoch, beat}; cabecera ETag \"<version>\" (la que piden PATCH y REPLACE)",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID)",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/cowork/:grantId/beats/:beatId",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del beat>\"",
+      "body": "{grantVersion, patch:{name?, bpm?, key?, tags?, color?, color2?, crop?, artwork?: null}}",
+      "response": "200 {beatId, version, revision, noop, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason PATCH|COWORK_PATCH_FIELD|GRANT_VERSION|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (beat o permiso)",
+        "409 NAME_TAKEN",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "413 PAYLOAD_TOO_LARGE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Ni puntuación, ni compartición, ni carpeta. Archiva el estado saliente con el colaborador como autor."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del beat>\"",
+      "body": "{grantVersion, kind REPLACE, beatId, parts, keys, metadata?, expectedVersion?}",
+      "response": "201 operación como POST /operations (created:true) | 200 repetición",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_REPLACE|COWORK_SLOT|GRANT_VERSION|IDEMPOTENCY_KEY)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED",
+        "503 DRAWERS_NOT_READY",
+        "503 FILE_KEY_UNAVAILABLE"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. La operación, sus archivos y su almacenamiento son del dueño; el colaborador es el actor y usa su propia sesión Direct."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/operations/:id",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "200 operación como GET /operations/:id",
+      "errors": [
+        "404 NOT_FOUND",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso retirado o cambiado cierra la operación (FAILED COWORK_CLOSED)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/cancel",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "200 operación",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 OPERATION_TRANSITION_INVALID",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/commit",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "202 pendiente de verificación (el worker la instala) | 200 instalada",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 OPERATION_TRANSITION_INVALID",
+        "409 VERSION_CONFLICT",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/send-ticket",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{sessionId}",
+      "response": "201 como /operations/:id/parts/:partKey/send-ticket, con el bot del arriendo de la sesión del colaborador",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 PART_UNCERTAIN",
+        "409 PART_STATE_CONFLICT",
+        "409 OPERATION_TRANSITION_INVALID",
+        "409 SESSION_LEASE_INVALID",
+        "413 PROJECT_TOO_LARGE (tope del plan del dueño)",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El despacho se marca en la misma transacción autorizada (C7.8)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/send-report",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{attempt, outcome, code?, retryAfterMs?}",
+      "response": "200 como /operations/:id/parts/:partKey/send-report",
+      "errors": [
+        "400 INPUT_INVALID (reason ATTEMPT|OUTCOME)",
+        "404 NOT_FOUND",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PUT",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/direct-receipt",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{attempt, receipt}",
+      "response": "200 como /operations/:id/parts/:partKey/direct-receipt",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "409 RECEIPT_CONFLICT",
+        "409 OPERATION_TRANSITION_INVALID",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Recibo candidato; lo verifica el worker con el proveedor."
     }
   ],
   "v02a_decisions": {

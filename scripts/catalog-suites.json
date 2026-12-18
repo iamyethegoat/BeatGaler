@@ -386,6 +386,17 @@
           ],
           "kind": "node-test",
           "network": "loopback"
+        },
+        {
+          "id": "ola6-catalog-mount",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola6-mount.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
         }
       ]
     },
@@ -455,6 +466,18 @@
             "cloud-server/tests/catalog/catalog-history.integration.cjs"
           ],
           "kind": "node-test"
+        },
+        {
+          "id": "ola6-http-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola6-http.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
         },
         {
           "id": "test-db-lifecycle",

@@ -1,0 +1,160 @@
+'use strict';
+// Ola 6 — historial y Cowork por HTTP contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs): el router del
+// catálogo sobre los servicios que arma catalog-assembly.assembleOla6 con las puertas reales (shared-media.buildDoors) y el Inbox real.
+// Las peticiones entran a la aplicación Express en el mismo proceso, sin socket (la política de red de la suite solo deja PostgreSQL).
+// Recorrido: el dueño invita a un amigo → el amigo acepta → lee el beat (ETag) y lo edita con If-Match → una edición con la versión
+// vieja falla sin mezclar → el dueño ve el historial con el colaborador como autor → restaura → el beat vuelve al estado archivado.
+// Subidas sembradas como el navegador (Direct B sobre el Telegram FAKE). Etiqueta FAKE: sin proveedor real.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const net = require('net');
+const path = require('path');
+const db = require('../helpers/catalog-test-db.cjs');
+const mig = require('../../postgres-migrations.js');
+const lab = require('../helpers/catalog-copies-lab.cjs');
+const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
+const { createCatalogRouter } = require('../../catalog/routes.js');
+const { buildDoors } = require('../../catalog/shared-media.js');
+const { assembleOla6 } = require('../../catalog-assembly.js');
+const { createInbox } = require('../../social/inbox.js');
+const { catalogLimits } = require('../../access-runtime.js');
+
+const express = require(path.join(__dirname, '..', '..', 'node_modules', 'express'));
+const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
+db.validateAdminTarget();
+
+const SESSION = 'a'.repeat(64);
+const catalogConfig = Object.freeze({ historyEnabled: true, coworkEnabled: true, socialEnabled: true, doorsEnabled: true });
+const userOf = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || null;
+const authenticate = (req, res) => {
+  const id = userOf(req);
+  if (!id) { res.status(401).json({ error: 'Session expired. Sign in again.' }); return null; }
+  return { id };
+};
+const getActor = (req) => { const id = userOf(req); return id ? { userId: id, sessionHash: SESSION } : null; };
+
+async function withDb(fn) {
+  const h = await db.createCatalogTestDb();
+  const pool = new Pool({ ...h.config, max: 10 });
+  try {
+    await mig.applyMigrations(pool);
+    await lab.prepareLab(pool);
+    return await fn(pool);
+  } finally { await pool.end(); await h.cleanup(); }
+}
+
+// El Cloud del catálogo con todo real salvo la sesión (el token es el id del usuario) y el plan (sin límites comerciales).
+function cloud(pool, m) {
+  const keyring = testKeyring();
+  const resolveAccess = async () => catalogLimits(null);
+  const doors = buildDoors({ catalogConfig, enabled: true, pool, authority: m.a, fileKeys: m.fileKeys, keyring, resolveAccess });
+  const social = { inbox: createInbox({ pool }) };
+  const { history, cowork } = assembleOla6({ pool, authority: m.a, catalogConfig, fileKeys: m.fileKeys, keyring, queries: m.q, doors, social, resolveAccess });
+  assert.ok(history && cowork, 'assembled with the flags on');
+  const app = express();
+  app.use(createCatalogRouter({ authority: m.a, queries: m.q, commands: m.cmd, doors, social, history, cowork, authenticate, getActor }));
+  const inject = (method, url, headers, body) => new Promise((resolve, reject) => {
+    const req = new http.IncomingMessage(new net.Socket());
+    Object.assign(req, { method, url, headers, body });
+    const res = new http.ServerResponse(req);
+    const chunks = [];
+    res.write = (chunk) => { chunks.push(Buffer.from(chunk)); return true; };
+    res.end = (chunk) => {
+      if (chunk) chunks.push(Buffer.from(chunk));
+      const sent = res.getHeaders();
+      resolve({ status: res.statusCode, headers: { get: (name) => (sent[name] === undefined ? null : String(sent[name])) }, text: Buffer.concat(chunks).toString('utf8') });
+      return res;
+    };
+    app(req, res, reject);
+  });
+  // as: el usuario de la sesión. lib: la biblioteca cuya era y época lleva la orden (la del dueño también para el colaborador).
+  let orderSeq = 0;
+  return async (method, p, { as, lib = null, headers = {}, body } = {}) => {
+    const order = lib ? { 'idempotency-key': `http-${++orderSeq}`, 'x-catalog-era': lib.era, 'x-catalog-epoch': lib.epoch } : {};
+    const res = await inject(method, `/catalog/v1${p}`, { authorization: `Bearer ${as}`, ...order, ...headers }, body === undefined ? undefined : JSON.parse(JSON.stringify(body)));
+    return { ...res, body: JSON.parse(res.text) };
+  };
+}
+const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r; };
+
+test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match → el dueño ve el historial y restaura', () => withDb(async (pool) => {
+  const owner = await lab.nativeLibrary(pool);
+  const guest = await lab.nativeLibrary(pool);
+  const stranger = await lab.nativeLibrary(pool);
+  const m = lab.modules(pool);
+  const beatId = await lab.seedBeat(pool, m, owner, 'Night');
+  await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES (least($1::text,$2::text),greatest($1::text,$2::text))', [owner.userId, guest.userId]);
+  const call = cloud(pool, m);
+
+  const caps = ok(await call('GET', '/context', { as: owner.userId })).body.capabilities;
+  assert.deepEqual([caps.history, caps.cowork], [true, true]);
+  const start = ok(await call('GET', `/beats/${encodeURIComponent(beatId)}`, { as: owner.userId })).body.version;
+  const beatPath = encodeURIComponent(beatId);
+
+  // ----- el dueño invita; el cuerpo no elige quién invita -----
+  const invited = ok(await call('POST', '/cowork/invites', { as: owner.userId, lib: owner, body: { friendId: guest.userId, beatId, userId: stranger.userId } }), 201);
+  const { grantId } = invited.body;
+  assert.deepEqual([invited.body.state, invited.body.version], ['PENDING', '1']);
+  assert.equal((await pool.query('SELECT user_id FROM catalog_cowork WHERE grant_id = $1', [grantId])).rows[0].user_id, owner.userId);
+
+  // ----- el amigo lo ve, con la era y la época de la biblioteca del dueño, y acepta con If-Match -----
+  const [received] = ok(await call('GET', '/cowork?side=received', { as: guest.userId })).body.items;
+  assert.deepEqual([received.grantId, received.ownerId, received.era, received.epoch], [grantId, owner.userId, owner.era, owner.epoch]);
+  const ownerLib = { era: received.era, epoch: received.epoch };
+  assert.equal((await call('POST', `/cowork/${grantId}/accept`, { as: stranger.userId, lib: ownerLib, headers: { 'if-match': '"1"' } })).status, 404, 'not their invitation');
+  assert.equal((await call('POST', `/cowork/${grantId}/accept`, { as: guest.userId, lib: ownerLib })).status, 428, 'If-Match is required');
+  const accepted = ok(await call('POST', `/cowork/${grantId}/accept`, { as: guest.userId, lib: ownerLib, headers: { 'if-match': '"1"' } }));
+  assert.deepEqual([accepted.body.state, accepted.body.version], ['ACTIVE', '2']);
+
+  // ----- el colaborador lee el beat del dueño: su versión como ETag fuerte, la del permiso y sus posiciones -----
+  const listed = ok(await call('GET', `/cowork/${grantId}/beats`, { as: guest.userId })).body;
+  assert.deepEqual([listed.grantVersion, listed.ownerId, listed.items.map((b) => b.beatId)], ['2', owner.userId, [beatId]]);
+  assert.deepEqual(listed.items[0].slots.map((s) => s.slotKey), ['FILES:0', 'MASTER']);
+  assert.equal(Object.hasOwn(listed.items[0].metadata, 'rating'), false, 'never the owner rating');
+  const read = ok(await call('GET', `/cowork/${grantId}/beats/${beatPath}`, { as: guest.userId }));
+  assert.equal(read.headers.get('etag'), `"${start}"`);
+  assert.equal(read.body.beat.metadata.name, 'Night');
+  assert.equal((await call('GET', `/cowork/${grantId}/beats/${beatPath}`, { as: stranger.userId })).status, 404, 'someone else gets the same 404');
+
+  // ----- el colaborador edita con If-Match; una segunda edición con la versión vieja falla sin mezclar -----
+  const edit = (ifMatch, patch) => call('PATCH', `/cowork/${grantId}/beats/${beatPath}`, { as: guest.userId, lib: ownerLib, headers: { 'if-match': ifMatch },
+    body: { grantVersion: '2', patch, userId: owner.userId } });
+  const patched = ok(await edit(read.headers.get('etag'), { name: 'Night (guest)', tags: ['night'] }));
+  const edited = String(BigInt(start) + 1n);
+  assert.deepEqual([patched.body.version, patched.body.noop, patched.headers.get('etag')], [edited, false, `"${edited}"`]);
+  const stale = await edit(`"${start}"`, { name: 'Lost update' });
+  assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
+  assert.equal((await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body.name, 'Night (guest)');
+  assert.equal((await edit(`"${edited}"`, { rating: 5 })).status, 400, 'the collaborator never rates');
+  const audit = await pool.query('SELECT actor_id FROM catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 ORDER BY to_version', [owner.userId, beatId]);
+  assert.deepEqual(audit.rows.map((r) => r.actor_id), [guest.userId], 'the author is the session user, not the body');
+
+  // ----- el dueño ve el historial (el colaborador no tiene ruta a él) -----
+  const history = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId }));
+  assert.equal(history.headers.get('etag'), `"${edited}"`);
+  assert.equal(history.body.currentVersion, edited);
+  const [snapshot] = history.body.items;
+  assert.deepEqual([history.body.items.length, snapshot.version, snapshot.changed.fields.sort()], [1, start, ['name', 'tags']]);
+  assert.equal((await call('GET', `/beats/${beatPath}/history`, { as: guest.userId })).status, 404, 'history is the owner\'s');
+  const detail = ok(await call('GET', `/beats/${beatPath}/history/${snapshot.historyId}`, { as: owner.userId })).body;
+  assert.deepEqual([detail.metadata.name, detail.metadata.tags], ['Night', ['drill']]);
+
+  // ----- el dueño restaura: If-Match con la versión actual; una restauración con la vieja falla -----
+  const restore = (ifMatch) => call('POST', `/beats/${beatPath}/history/${snapshot.historyId}/restore`, { as: owner.userId, lib: owner, headers: { 'if-match': ifMatch }, body: {} });
+  const old = await restore(`"${start}"`);
+  assert.deepEqual([old.status, old.body.code], [409, 'VERSION_CONFLICT']);
+  const restored = ok(await restore(history.headers.get('etag')));
+  const after = String(BigInt(edited) + 1n);
+  assert.deepEqual([restored.body.version, restored.headers.get('etag')], [after, `"${after}"`]);
+  const beat = ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body;
+  assert.deepEqual([beat.name, beat.tags, beat.version], ['Night', ['drill'], after]);
+  const again = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId })).body;
+  assert.deepEqual(again.items.map((i) => i.version), [edited, start], 'the restore archived the collaborator version too');
+  assert.equal(again.items[0].actor, guest.userId);
+
+  // ----- el dueño retira el permiso: el colaborador ya no lee ni edita -----
+  ok(await call('POST', `/cowork/${grantId}/revoke`, { as: owner.userId, lib: owner, headers: { 'if-match': '"2"' } }));
+  assert.equal((await call('GET', `/cowork/${grantId}/beats`, { as: guest.userId })).status, 404);
+  assert.equal((await edit(`"${after}"`, { name: 'After revoke' })).status, 404);
+}));
