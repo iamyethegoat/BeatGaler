@@ -8,9 +8,9 @@ const { cipherSizeOf } = require('../../catalog/file-keys.js');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: 'bc100e4d4ac4bacf0752538f7a20fce915e9b0a05d86bcd69e63c60fe7f35429' },
-    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '389c7b8878ee2ea961f367c08316dcced9ba4fcc02114b5706b84f36b2bb20fd' },
-    { kind: 'REPLACE', metadata: null, version: '2', golden: '93382f1a4aeab9d947cf478cc55fb3f84666593356a1609582af4ec01e408945' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '8ccca08344309de5e8758b5ff4527eabdac6bbe4e4c6d7e77cd5898b41b6f208' },
+    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '942f01565abe0befaa900223a35b01b30c49e18e95adee345a3489e0b99e5f05' },
+    { kind: 'REPLACE', metadata: null, version: '2', golden: 'b1317950beb2b17c908c971326b4c79cce3c6c69735372eadb46a4a04fff5c28' },
   ];
   for (const { kind, metadata, version, golden } of cases) {
     await t.test(`${kind} ${JSON.stringify(metadata)}`, async () => {
@@ -46,6 +46,7 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
       assert.equal(response.status, 200);
       assert.equal(response.operation.result.version, version);
       // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2. Ola 5: la cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
+      // Ola 6 S9: la lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
       assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
     });
   }
@@ -250,7 +251,7 @@ test('failJob: un fallo al marcar la operación revierte también la escritura d
 // ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
 const GRANT = '00000000-0000-4000-8000-0000000000aa';
 // Biblioteca del dueño `owner`, colaborador `guest`, operación delegada `top-1` sobre el beat `b1`. `open` = el permiso sigue vigente.
-function coworkLab({ open = true, operation = {}, parts = [{}], rows = [] } = {}) {
+function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], config = { historyEnabled: true, coworkEnabled: true } } = {}) {
   const trace = [];
   const op = { operation_id: 'top-1', kind: 'REPLACE', status: 'READY', beat_id: 'b1', generation_id: 'g1', authority_epoch: '1', authority_era: 'era-1',
     expected_version: '1', intent_json: JSON.stringify({ metadata: null }), chat_id: '-1', delegated: true, ...operation };
@@ -289,7 +290,7 @@ function coworkLab({ open = true, operation = {}, parts = [{}], rows = [] } = {}
   };
   const authority = { availability: async () => {}, requireLibraryForMutation: async (_c, h) => { trace.push(['library', h.userId]); return { migration_state: 'IDLE', generation_id: 'g1', authority_epoch: '1', authority_era: 'era-1' }; } };
   const drawers = { writeDrawerFor: async () => ({ chatId: '-1' }), recordStored: async (_c, stored) => { trace.push(['recordStored', stored]); } };
-  const service = ops.createCatalogOperations({ pool, authority, catalogConfig: { historyEnabled: true, coworkEnabled: true }, cowork, resolveAccess: async () => ({ maxBeats: null }), drawers });
+  const service = ops.createCatalogOperations({ pool, authority, catalogConfig: config, cowork, resolveAccess: async () => ({ maxBeats: null }), drawers });
   const sql = (pattern) => trace.filter(([s]) => pattern.test(s));
   const at = (pattern) => trace.findIndex(([s]) => pattern.test(s));
   return { service, trace, op, sql, at, h: { userId: 'guest', grantId: GRANT, era: 'era-1', epoch: '1', operationId: 'top-1' } };
@@ -366,6 +367,38 @@ test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo env
     assert.equal(mine.sql(/^UPDATE|^INSERT|^DELETE|set_config/).length, 0, call);
     assert.equal(mine.trace.at(-1)[0], 'ROLLBACK');
   }
+});
+
+test('S9 Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra (FAILED, COWORK_CLOSED) en vez de chocar con el trigger, y el worker reconcilia', async () => {
+  const off = { historyEnabled: true, coworkEnabled: false };
+  const owner = { userId: 'owner', era: 'era-1', epoch: '1', operationId: 'top-1' };
+  const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
+  // Cancelar: cierra con la marca de 0091 puesta antes del UPDATE; lo que pudo enviarse va a reconciliación y el cierre se confirma.
+  const cancel = coworkLab({ config: off, operation: { status: 'TRANSFERRING' }, rows: [sent] });
+  assert.equal(cancel.service.cowork, null);
+  const dto = await cancel.service.cancelOperation(owner);
+  assert.equal(cancel.op.status, 'FAILED');
+  assert.equal(dto.changed, true);
+  assert.ok(cancel.at(/set_config\('beatgaler\.cowork_operation'/) >= 0);
+  assert.ok(cancel.at(/set_config\('beatgaler\.cowork_operation'/) < cancel.at(/^UPDATE catalog_transfer_operations/));
+  assert.match(cancel.sql(/^UPDATE catalog_transfer_operations/)[0][0], /last_error = 'COWORK_CLOSED'/);
+  assert.deepEqual(cancel.sql(/^INSERT INTO catalog_jobs/).map(([, a]) => [a[1], a[2], a[3], a[4]]), [['owner', 'TRANSFER_RECONCILE', 'top-1', '{"partKey":"m"}']]);
+  assert.equal(cancel.trace.at(-1)[0], 'COMMIT');
+  // Una ya cerrada no cambia ni vuelve a escribir.
+  const done = coworkLab({ config: off, operation: { status: 'FAILED' } });
+  assert.equal((await done.service.cancelOperation(owner)).changed, false);
+  assert.equal(done.sql(/^UPDATE|^INSERT/).length, 0);
+  // Confirmar (dueño o TRANSFER_COMMIT del worker): nunca instala; la operación queda FAILED y el 409 conserva el cierre.
+  const commit = coworkLab({ config: off, operation: { status: 'READY' } });
+  await assert.rejects(commit.service.commitOperation(owner), (e) => e.code === 'OPERATION_TRANSITION_INVALID' && e.status === 409 && e.detail.status === 'FAILED');
+  assert.equal(commit.op.status, 'FAILED');
+  assert.equal(commit.sql(/WITH snapshots AS|catalog_current_files|catalog_file_versions|catalog_lock_message|INSERT INTO catalog_events/).length, 0);
+  assert.equal(commit.trace.at(-1)[0], 'COMMIT');
+  // El worker, con lease, sigue registrando el recibo tardío de una operación cerrada (la marca de 0091 va antes de la escritura).
+  const late = coworkLab({ config: off, operation: { status: 'FAILED' }, parts: [{ dispatch_state: 'DISPATCHED' }] });
+  await late.service.putReceipt({ ...owner, partKey: 'm', receipt: { messageId: 5, documentId: '5', size: 26, chatId: '-1' }, lease: { jobId: 'j1', owner: 'w', generation: '1' } });
+  assert.ok(late.at(/set_config/) >= 0 && late.at(/set_config/) < late.at(/^UPDATE catalog_operation_parts SET dispatch_state = 'RECEIPT'/));
+  assert.equal(late.sql(/^UPDATE catalog_transfer_operations/).length, 0);
 });
 
 test('S8 worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {

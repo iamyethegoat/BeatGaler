@@ -162,7 +162,7 @@ async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, 
   const artworkSlot = removeArtwork ? (await client.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId])).rows[0] || null : null;
   if (artworkSlot && after.image_crop != null) after.image_crop = null; // el recorte pertenecía a la portada desvinculada
   // Renombrar: el nuevo nombre no puede coincidir (trim + minúsculas) con otro beat ACTIVO; bajo el lock de la biblioteca.
-  if (typeof set.name === 'string' && nameKey(set.name) !== nameKey(before.name)) await assertNameFree(client, uid, gen, set.name, beatId);
+  if (typeof set.name === 'string' && nameKey(set.name) !== nameKey(before.name)) await assertNameFree(client, uid, gen, set.name, beatId, { revealOwner: actor === uid });
   const shared = share ? await writeSharing(client, uid, beatId, share) : { status: 'SAME' };
   if (shared.status === 'FOLDER') throw folderControls(shared.folderId);
   const sharingChanged = shared.status === 'CHANGED';

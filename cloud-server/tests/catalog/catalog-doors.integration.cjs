@@ -815,9 +815,13 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   assert.equal((await cw.previewLink({ userId: winner.userId, token })).grantId, link.grantId);
   await gone(loser, token, 'used link');
   await gone(D, token, 'used link, blocked');
-  const next = await cw.inviteLink({ ...header(), beatId });
+  // Replaying the first request describes the link as it is now: no path to copy once someone used it.
+  assert.deepEqual(await cw.inviteLink(ask), { grantId: link.grantId, state: 'ACTIVE', version: '2', expiresAt: link.expiresAt, path: null, replay: true });
+  const nextAsk = { ...header(), beatId };
+  const next = await cw.inviteLink(nextAsk);
   assert.notEqual(next.grantId, link.grantId);
   assert.notEqual(next.path, link.path);
+  assert.deepEqual(await cw.inviteLink(nextAsk), { ...next, replay: true }, 'still open: the same link');
 
   // 6) Cancelled like any pending invitation.
   await rejects(cw.cancel({ ...header(), userId: loser.userId, grantId: next.grantId, ifMatch: '"1"' }), 'NOT_FOUND');
@@ -826,6 +830,8 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   assert.equal((await cw.cancel({ ...header(), grantId: next.grantId, ifMatch: '"1"' })).state, 'CLOSED');
   assert.deepEqual([(await grantRow(next.grantId)).reason, (await grantRow(next.grantId)).guest_id], ['CANCEL', null]);
   await gone(loser, tokenOfLink(next), 'cancelled link');
+  assert.deepEqual(await cw.inviteLink(nextAsk), { grantId: next.grantId, state: 'CLOSED', version: '2', expiresAt: next.expiresAt, path: null, replay: true },
+    'a cancelled link is not handed out again by a replay');
   assert.equal((await cw.list({ userId: A.userId, side: 'mine', grantId: next.grantId })).items.length, 0);
 
   // 7) A folder link, and the end of the friendship closes what the link opened.
@@ -835,11 +841,19 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   assert.equal((await accept(loser, tokenOfLink(folderLink))).state, 'ACTIVE');
   assert.deepEqual((await cw.list({ userId: loser.userId, side: 'received' })).items.map((g) => [g.grantId, g.state, g.name, g.targetId]),
     [[folderLink.grantId, 'ACTIVE', 'Sessions', folder.folderId]]);
+  const spare = await cw.inviteLink({ ...header(), beatId }); // open while they were still friends
   await social.unfriend({ userId: winner.userId, otherId: A.userId });
   assert.deepEqual([(await grantRow(link.grantId)).state, (await grantRow(link.grantId)).reason, await reaches(winner, link.grantId)], ['CLOSED', 'UNFRIEND', false]);
   await gone(winner, token, 'closed grant');
+  // An old open link is no way back for the ex-friend: it closed with the friendship (0093). A new friendship needs another invitation.
+  assert.deepEqual([(await grantRow(spare.grantId)).state, (await grantRow(spare.grantId)).reason], ['CLOSED', 'UNFRIEND']);
+  await gone(winner, tokenOfLink(spare), 'open link from before the unfriend');
+  assert.equal(await friends(A, winner), false, 'refusing the old link does not make them friends');
+  assert.equal((await accept(loser, tokenOfLink(folderLink))).state, 'ACTIVE', 'other friendships keep their grants');
+  const fresh = await cw.inviteLink({ ...header(), beatId });
+  assert.deepEqual([(await accept(winner, tokenOfLink(fresh))).state, await friends(A, winner)], ['ACTIVE', true], 'a new link is a new invitation');
 
   // Only the hash is stored: no token in the grants nor in the saved results.
   const stored = JSON.stringify([(await pool.query('SELECT * FROM catalog_cowork')).rows, (await pool.query('SELECT * FROM catalog_cowork_requests')).rows]);
-  for (const secret of [token, tokenOfLink(next), tokenOfLink(folderLink)]) assert.equal(stored.includes(secret), false);
+  for (const secret of [token, tokenOfLink(next), tokenOfLink(folderLink), tokenOfLink(spare), tokenOfLink(fresh)]) assert.equal(stored.includes(secret), false);
 }));

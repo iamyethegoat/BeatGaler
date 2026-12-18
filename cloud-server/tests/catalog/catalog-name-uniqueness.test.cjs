@@ -22,4 +22,7 @@ test('findNameOwner consulta solo beats ACTIVE de la biblioteca, por la clave no
 test('assertNameFree: libre no lanza; ocupado lanza NAME_TAKEN 409 con el nombre', async () => {
   await assertNameFree(fakeClient(null), 'u', 'g', 'Libre');
   await assert.rejects(() => assertNameFree(fakeClient('b-2'), 'u', 'g', ' Ocupado '), (e) => e.code === 'NAME_TAKEN' && e.status === 409 && e.detail.name === 'Ocupado' && e.detail.beatId === 'b-2');
+  // Ola 6: a un colaborador (Cowork) no se le revela qué beat del dueño ocupa el nombre.
+  await assert.rejects(() => assertNameFree(fakeClient('b-2'), 'u', 'g', 'Ocupado', 'b-1', { revealOwner: false }),
+    (e) => e.code === 'NAME_TAKEN' && e.status === 409 && e.detail.name === 'Ocupado' && !('beatId' in e.detail));
 });

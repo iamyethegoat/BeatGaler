@@ -299,6 +299,10 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
       return { rows: [{ grantId: row.grant_id, state: 'ACTIVE', version: '2' }] };
     }
     if (sql.startsWith('SELECT guest_id FROM catalog_cowork')) return { rows: link ? [{ guest_id: link.guest_id }] : [] };
+    if (sql.startsWith('SELECT state, version::text AS version')) { // a replayed link request reads the grant as it is now
+      return { rows: link && params[1] === link.grant_id ? [{ state: link.state, version: link.version, expiresAt: link.expires_at,
+        open: link.state === 'PENDING' && !link.guest_id && link.expires_at > new Date() }] : [] };
+    }
     if (sql.startsWith("UPDATE catalog_cowork SET state='CLOSED',closed_at")) { link.state = 'CLOSED'; return { rows: [{ grantId: link.grant_id, state: 'CLOSED', version: '2' }] }; }
     throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
   } };
@@ -360,6 +364,8 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   assert.deepEqual(steps, [`lock:${OWNER},guest`, `befriend:${OWNER},guest`, 'active:link:guest', 'publish']);
   assert.deepEqual(await cw.acceptLink(accept), { ...accepted, replay: true });
   assert.equal((await cw.acceptLink({ ...hdr('guest'), token })).grantId, made.grantId, 'its guest gets the same grant, nothing is duplicated');
+  // Replaying the owner's first request no longer hands out the used link: it reports the grant as it is now.
+  assert.deepEqual(await cw.inviteLink(ask), { grantId: made.grantId, state: 'ACTIVE', version: '2', expiresAt: made.expiresAt, path: null, replay: true });
   assert.equal((await cw.previewLink({ userId: 'guest', token })).grantId, made.grantId);
   await refused(cw.previewLink({ userId: 'late', token }));
   await refused(cw.acceptLink({ ...hdr('late'), token }));
