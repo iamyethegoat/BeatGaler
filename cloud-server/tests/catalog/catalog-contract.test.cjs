@@ -59,6 +59,9 @@ test('catalog/ no importa transporte ni red', () => {
       // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL), los perfiles y su puerta PROFILE
       // (door-store.insertDoorInTx, solo SQL): SQL y reglas, sin red.
       './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
+    // S6: only the SQL scope and the pure decision. Social locks and Inbox stay injected.
+    if (f === 'cowork.js' || f === 'door-store.js') allowed.push('./cowork-access');
+    if (f === 'cowork-access.js') allowed.push('./doors');
     if (f === 'config.js') allowed.push('../runtime-env');
     if (f === 'file-keys.js') allowed.push('../secret-envelope');
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');

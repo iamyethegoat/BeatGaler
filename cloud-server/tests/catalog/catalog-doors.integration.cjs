@@ -22,6 +22,12 @@ const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
+const graph = require('../../social/graph');
+const { createCowork } = require('../../catalog/cowork');
+const { requireCoworkEditInTx, requirePlan } = require('../../catalog/cowork-access');
+const { createInbox } = require('../../social/inbox');
+const { createFolders } = require('../../catalog/folders');
+const catalogConfig = { historyEnabled: true, coworkEnabled: true };
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { loadDoorKinds, doorCommands, insertDoorInTx } = require('../../catalog/door-store.js');
 const { ensureProfileInTx } = require('../../catalog/profiles.js');
@@ -114,7 +120,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const m = modules(pool);
   const beatA = await seedBeat(pool, m, A, 'Shared');
   const beatB = await seedBeat(pool, m, B, 'Other');
-  const { doorStore: ds, sharedMedia: sm } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
+  const { doorStore: ds, sharedMedia: sm } = buildDoors({ catalogConfig, enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   assert.deepEqual(Object.fromEntries(await loadDoorKinds(pool)), DOOR_KINDS, 'the store reads the kinds of DOOR_KINDS from SQL');
 
   const ask = (over = {}) => sm.issueSharedAccess({ viewerId: V.userId, ownerId: A.userId, beatId: beatA, slotKey: 'MASTER', ...over });
@@ -226,30 +232,117 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await toggle(false);
     await hidden({ doorToken: tLink, slotKey: 'FILES:0' }, 'same link after disabling downloads');
     assert.equal((await ask({ doorToken: tDownload, slotKey: 'FILES:0' })).fileId, wav.fileId);
-    const cowork = await create(A, { kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD' });
-    await hidden({ slotKey: 'FILES:0' }, 'cowork before membership');
-    const added = await ds.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '1' });
-    assert.deepEqual([added.door.version, added.changed, added.member], ['2', true, { memberUserId: V.userId, state: 'ACTIVE' }]);
-    await hidden({ slotKey: 'FILES:0' }, 'cowork without friendship');
-    await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId,V.userId]);
-    assert.equal((await ask({ slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK skips the beat flag');
-    assert.equal((await ask()).slotKey, 'MASTER');
-    await hidden({ viewerId: B.userId, slotKey: 'FILES:0' }, 'cowork, not a member');
-    await hidden({ viewerId: null }, 'cowork, anonymous');
+    await rejects(create(A, { kind: 'COWORK', mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD' }), 'INPUT_INVALID',
+      e => e.detail.reason === 'KIND_MANAGED');
+    const libraryTx = createLibraryTx({ pool, authority: m.a, variant: 'doors' });
+    const inbox = createInbox({ pool });
+    const services = { graph, pool, libraryTx, catalogConfig, inbox, resolveAccess: async () => catalogLimits(null) };
+    const cw = createCowork(services);
+    const invite = { ...hdrOf(A), friendId: V.userId, beatId: beatA, idempotencyKey: key() };
+    await rejects(cw.invite(invite), 'NOT_FRIENDS');
+    const friend = () => pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId,V.userId]);
+    await friend();
+    const expired = (await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,guest_id,beat_id,expires_at)
+      VALUES ($1,$2,$3,$4,now()-interval '1 day') RETURNING grant_id`, [A.userId,A.generationId,V.userId,beatA])).rows[0];
+    await rejects(cw.accept({ ...hdrOf(A), userId: V.userId, grantId: expired.grant_id,
+      ifMatch: '"1"', idempotencyKey: key() }), 'NOT_FOUND');
+    const { grantId } = await cw.invite(invite);
+    assert.equal((await pool.query('SELECT reason FROM catalog_cowork WHERE grant_id=$1', [expired.grant_id])).rows[0].reason, 'EXPIRED');
+    assert.equal((await cw.invite(invite)).replay, true);
+    await rejects(cw.invite({ ...invite, idempotencyKey: key() }), 'COWORK_EXISTS');
+    assert.equal((await pool.query("SELECT FROM social_notifications WHERE kind='COWORK_INVITE'")).rowCount, 1);
+    await hidden({ grantId, slotKey: 'FILES:0' }, 'pending');
+    const reply = { ...hdrOf(A), userId: V.userId, grantId, ifMatch: '"1"', idempotencyKey: key() };
+    await rejects(cw.accept({ ...reply, userId: B.userId }), 'NOT_FOUND');
+    await rejects(cw.accept({ ...reply, ifMatch: '"2"' }), 'VERSION_CONFLICT');
+    assert.equal((await cw.accept(reply)).version, '2');
+    assert.equal((await cw.accept(reply)).replay, true);
+    const doorId = (await pool.query('SELECT door_id FROM catalog_cowork WHERE grant_id=$1', [grantId])).rows[0].door_id;
+    for (const method of ['addMember','revokeMember','revokeDoor']) {
+      await rejects(ds[method]({ ...hdrOf(A), idempotencyKey: key(), doorId, memberUserId: V.userId, expectedVersion: '1' }), 'NOT_FOUND');
+    }
+    await hidden({}, 'no implicit grant');
+    assert.equal((await ask({ grantId, slotKey: 'FILES:0' })).slotKey, 'FILES:0', 'COWORK skips the beat flag');
+    assert.equal((await ask({ grantId })).slotKey, 'MASTER');
+    await hidden({ grantId, viewerId: B.userId, slotKey: 'FILES:0' }, 'cowork, not a member');
+    await hidden({ grantId, viewerId: null }, 'cowork, anonymous');
 
-    // 8) Papelera: ninguna puerta abre un beat en la papelera; al restaurarlo vuelve
     await m.cmd.trashBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: beatA, expectedVersion: await beatVersion(pool, A, beatA) }] });
-    await hidden({}, 'trashed beat, member');
+    await hidden({ grantId }, 'trashed beat, member');
     await hidden({ doorToken: tLink }, 'trashed beat, link');
     await m.cmd.restoreBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: beatA, expectedVersion: await beatVersion(pool, A, beatA) }] });
-    assert.equal((await ask()).beatId, beatA);
+    assert.equal((await ask({ grantId })).beatId, beatA);
 
-    // 9) Quitar al miembro cierra la puerta para él
-    const removed = await ds.revokeMember({ ...hdrOf(A), idempotencyKey: key(), doorId: cowork.door.doorId, memberUserId: V.userId, expectedVersion: '2' });
-    assert.deepEqual([removed.door.version, removed.changed, removed.member.state], ['3', true, 'REVOKED']);
-    await hidden({ slotKey: 'FILES:0' }, 'member removed, download');
-    await hidden({}, 'member removed, listen');
+    const folders = createFolders({ libraryTx });
+    const header = () => ({ ...hdrOf(A), idempotencyKey: key() });
+    const { folder } = await folders.create({ ...header(), name: 'Later' });
+    const folderId = folder.folderId;
+    const folderInvite = () => cw.invite({ ...header(), folderId, friendId: V.userId });
+    const respond = grant => ({ ...reply, grantId: grant.grantId, idempotencyKey: key() });
+    const pending = await folderInvite();
+    await libraryTx.mutate(A.userId, hdrOf(A), ({ client }) => inbox.retract(client, { kind: 'COWORK_INVITE', refId: pending.grantId }));
+    assert.equal((await cw.list({ userId: V.userId, side: 'received', grantId: pending.grantId })).items[0].name, 'Later');
+    await cw.accept(respond(pending));
+    const via = { grantId: pending.grantId };
+    const plan = await requirePlan(async () => catalogLimits(null), A.userId);
+    const edit = () => libraryTx.mutate(A.userId, hdrOf(A), tx => requireCoworkEditInTx(tx,
+      { doorStore: ds, lockUsers: graph.lockUsers, plan, actorId: V.userId, beatId: beatA, ...via, grantVersion: '2' }));
+    await hidden(via, 'empty folder despite direct access');
+    await folders.addItems({ ...header(), folderId, beatIds: [beatA] });
+    assert.equal((await edit()).grantId, via.grantId);
+    assert.equal((await ask(via)).beatId, beatA);
+    const hold = 'mh-' + crypto.randomUUID();
+    await pool.query("INSERT INTO moderation_holds(hold_id,target_owner_id,target_kind,target_id) VALUES ($1,$2,'BEAT',$3)",
+      [hold,A.userId,beatA]);
+    await hidden(via, 'moderation hold');
+    await rejects(edit(), 'NOT_FOUND');
+    await pool.query("UPDATE moderation_holds SET state='LIFTED',lifted_at=now() WHERE hold_id=$1", [hold]);
+    const copyId = await seedBeat(pool, m, A, 'Copy');
+    await pool.query(`INSERT INTO catalog_beat_copies(user_id,generation_id,beat_id,source_owner_id,source_beat_id,source_version,via_kind,via_door_id)
+      VALUES ($1,$2,$3,$4,$5,1,'LINK',$6)`, [A.userId,A.generationId,copyId,B.userId,beatB,link.link.linkId]);
+    await folders.addItems({ ...header(), folderId, beatIds: [copyId] });
+    await hidden({ ...via, beatId: copyId }, 'copy inside shared folder');
+    await rejects(cw.invite({ ...invite, beatId: copyId, idempotencyKey: key() }), 'NOT_FOUND');
+    await folders.removeItems({ ...header(), folderId, beatIds: [beatA] });
+    await rejects(edit(), 'NOT_FOUND');
+    await hidden(via, 'moved out');
+    assert.equal((await ask({ grantId })).beatId, beatA);
+    await folders.addItems({ ...header(), folderId, beatIds: [beatA] });
+    await folders.remove({ ...header(), folderId, expectedVersion: folder.version });
+    await hidden(via, 'folder deleted');
+    assert.equal((await pool.query('SELECT state FROM catalog_cowork WHERE grant_id=$1', [via.grantId])).rows[0].state, 'CLOSED');
 
+    await cw.revoke({ ...header(), grantId, ifMatch: '"2"' });
+    await hidden({ grantId, slotKey: 'FILES:0' }, 'member removed, download');
+    await hidden({ grantId }, 'member removed, listen');
+    await hidden({ grantId, doorToken: tLink }, 'no token fallback');
+    const again = () => cw.invite({ ...invite, idempotencyKey: key() });
+    await cw.decline(respond(await again()));
+    await cw.cancel({ ...header(), grantId: (await again()).grantId, ifMatch: '"1"' });
+    const leaving = await cw.accept(respond(await again()));
+    await cw.leave({ ...respond(leaving), ifMatch: '"2"' });
+    const last = await cw.accept(respond(await again()));
+    const offStore = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a }).doorStore;
+    assert.deepEqual((await offStore.loadFacts(pool, { ownerId: A.userId, viewerId: V.userId, beatId: beatA, grantId: last.grantId })).doors, []);
+    const social = graph.createSocialGraph({ pool, inbox, limits: { consume: async () => {} } });
+    const pair = { userId: V.userId, otherId: A.userId };
+    await social.unfriend(pair);
+    await friend();
+    await hidden({ grantId: last.grantId }, 'friendship alone never restores cowork');
+
+    // A second connection commits unfriend after accept has locked the library but before it locks the pair.
+    const racing = createCowork({ ...services, graph: { ...graph, async lockUsers(client, ...ids) {
+      await social.unfriend(pair);
+      await graph.lockUsers(client, ...ids);
+    } } });
+    const interrupted = await again();
+    await rejects(racing.accept(respond(interrupted)), 'VERSION_CONFLICT');
+    await friend();
+    await hidden({ grantId: interrupted.grantId }, 'pending grant closed during acceptance');
+    const blocked = await cw.accept(respond(await again()));
+    await social.block(pair);
+    await hidden({ grantId: blocked.grantId }, 'blocked owner');
+    await rejects(again(), 'NOT_FRIENDS');
     // 10) Cuarentena del dueño: el visitante ve el mismo 404; el dueño, 409 en sus órdenes
     await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [A.userId, H]);
     await hidden({ doorToken: tLink }, 'owner quarantined');
@@ -280,25 +373,25 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
 
   // Idempotencia: misma clave y mismo contenido → el mismo resultado sin otra puerta; otro contenido → 409. Un tipo sin token no guarda hash.
   const k1 = key();
-  const first = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'COWORK' });
+  const first = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE' });
   assert.match(first.door.doorId, /^door-[0-9a-f-]{36}$/);
   assert.deepEqual((await pool.query('SELECT token_hash, token_kek_version FROM access_doors WHERE door_id = $1', [first.door.doorId])).rows, [{ token_hash: null, token_kek_version: null }]);
-  const again = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'COWORK' });
+  const again = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE' });
   assert.deepEqual([again.replay, again.door, again.beatCount, 'doorToken' in again], [true, first.door, 1, false]);
-  await rejects(ds.createDoor({ ...base, idempotencyKey: k1, kind: 'COWORK', rights: 'LISTEN_DOWNLOAD' }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
+  await rejects(ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE', rights: 'LISTEN_DOWNLOAD' }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
   assert.equal(await doorsOf(A), 1);
   assert.deepEqual((await pool.query('SELECT beat_id, position FROM access_door_beats WHERE door_id = $1', [first.door.doorId])).rows, [{ beat_id: beatA, position: 0 }]);
 
   // Reglas de cada tipo en la guardia de 0054 (BGN04 → 409) y en la tabla de tipos (400); PACK y LINK son de share-store (KIND_MANAGED)
-  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'COWORK', mode: 'OPEN' }), 'CATALOG_NATIVE_RULE', (e) => e.status === 409 && e.detail.sqlstate === 'BGN04');
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PURCHASE', mode: 'OPEN' }), 'CATALOG_NATIVE_RULE', (e) => e.status === 409 && e.detail.sqlstate === 'BGN04');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'VIP' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PROFILE', mode: 'OPEN' }), 'INPUT_INVALID', (e) => e.detail.reason === 'BEAT_IDS');
-  for (const kind of ['PACK', 'LINK']) await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind, mode: 'OPEN' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND_MANAGED');
+  for (const kind of ['PACK', 'LINK', 'COWORK']) await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind, mode: 'OPEN' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND_MANAGED');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'INBOX', beatIds: [beatA, 'b-missing'] }), 'NOT_FOUND');
   assert.deepEqual([await doorsOf(A), await doorsOf(B)], [1, 0], 'nothing half-written');
 
   // Miembros y versión de la puerta (If-Match)
-  const cow = await ds.createDoor({ ...base, idempotencyKey: key(), kind: 'COWORK', mode: 'RESTRICTED' });
+  const cow = await ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PURCHASE', mode: 'RESTRICTED' });
   const member = (over) => ({ ...hdrOf(A), idempotencyKey: key(), doorId: cow.door.doorId, memberUserId: B.userId, ...over });
   await rejects(ds.addMember(member({ expectedVersion: '2' })), 'VERSION_CONFLICT', (e) => e.status === 409 && e.detail.current_version === '1');
   const km = key();
@@ -323,7 +416,7 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
 
   // Aislamiento y época
   await rejects(ds.revokeDoor({ ...hdrOf(B), idempotencyKey: key(), doorId: first.door.doorId, expectedVersion: '1' }), 'NOT_FOUND');
-  await rejects(ds.createDoor({ ...base, epoch: '999', idempotencyKey: key(), kind: 'COWORK' }), 'CATALOG_EPOCH_STALE');
+  await rejects(ds.createDoor({ ...base, epoch: '999', idempotencyKey: key(), kind: 'PURCHASE' }), 'CATALOG_EPOCH_STALE');
   assert.equal((await pool.query("SELECT state FROM access_doors WHERE door_id = $1", [first.door.doorId])).rows[0].state, 'ACTIVE', "B did not touch A's door");
   const requests = (await pool.query('SELECT owner_user_id, count(*)::int AS n FROM access_door_requests GROUP BY owner_user_id')).rows;
   assert.deepEqual(requests, [{ owner_user_id: A.userId, n: 9 }], 'one stored result per applied command; none for rejected ones');

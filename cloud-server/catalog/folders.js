@@ -154,6 +154,9 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
     const expected = versionOf(expectedVersion);
     return command('remove', { userId, era, epoch, idempotencyKey }, { folderId: id, expectedVersion: expected }, async ({ client, uid, publish }) => {
       await lockFolder(client, uid, id, expected);
+      // 0091 records the former folder and detaches its FK even while Cowork is switched off.
+      await client.query(`UPDATE catalog_cowork SET state='CLOSED', reason='FOLDER_DELETED', closed_by=$1,
+        closed_at=now(), version=version+1 WHERE user_id=$1 AND folder_id=$2 AND state<>'CLOSED'`, [uid, id]);
       await client.query('DELETE FROM catalog_folders WHERE user_id = $1 AND folder_id = $2', [uid, id]);
       await changed(publish, [id]);
       return { deleted: true };
