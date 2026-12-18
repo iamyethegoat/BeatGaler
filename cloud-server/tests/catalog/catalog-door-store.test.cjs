@@ -259,3 +259,116 @@ test('Cowork edit is bound to owner plan, grant, generation and version even wit
     await assert.rejects(check(change), { code: 'NOT_FOUND' });
   }
 });
+
+// S6b: the invite link without a database. A scripted client holds one catalog_cowork row; PostgreSQL semantics are covered in
+// catalog-doors.integration.cjs.
+test('Cowork invite link: derived token, only its hash stored, uniform 404, one guest, friendship and no wasted link', async () => {
+  const { createCowork } = require('../../catalog/cowork');
+  const { tokenHashOf } = require('../../catalog/door-tokens.js');
+  const tokens = createDoorTokens({ keyring: testKeyring() });
+  const requests = new Map();
+  const steps = [];
+  let link = null; // the stored link grant
+  let other = null; // another open grant of the guest on the same target
+  let friends = false; let blocked = false; let plan = { maxBeats: null };
+  const client = { async query(sql, params = []) {
+    if (sql.includes('FROM catalog_cowork_requests')) return { rows: requests.has(params.join()) ? [requests.get(params.join())] : [] };
+    if (sql.startsWith('INSERT INTO catalog_cowork_requests')) { requests.set(params.slice(0, 3).join(), { request_hash: params[3], result_json: params[4] }); return { rows: [] }; }
+    if (sql.startsWith('SELECT b.name_display')) return { rows: [{ name: 'Haze' }], rowCount: 1 };
+    if (sql.startsWith('UPDATE catalog_cowork\n  SET state=\'CLOSED\',reason=\'EXPIRED\'')) return { rows: [] };
+    if (sql.startsWith('SELECT grant_id AS "grantId"')) return { rows: link && link.state === 'PENDING' ? [{ grantId: link.grant_id, state: link.state, version: '1', expiresAt: link.expires_at, kekVersion: link.token_kek_version }] : [] };
+    if (sql.startsWith('INSERT INTO catalog_cowork(')) {
+      const [user_id, generation_id, beat_id, folder_id, grant_id, token_hash, token_kek_version] = params;
+      link = { user_id, generation_id, beat_id, folder_id, grant_id, token_hash, token_kek_version, guest_id: null, state: 'PENDING', version: '1', expires_at: new Date(Date.now() + 7 * 86400e3) };
+      return { rows: [{ grantId: grant_id, state: 'PENDING', version: '1', expiresAt: link.expires_at, kekVersion: token_kek_version }] };
+    }
+    if (sql.startsWith('SELECT c.grant_id AS "grantId"')) { // linkOf, by hash and viewer
+      const ok = link && params[0] === link.token_hash && params[1] !== OWNER && !blocked && (link.state === 'PENDING' ? !link.guest_id : link.guest_id === params[1]);
+      return { rows: ok ? [{ grantId: link.grant_id, state: link.state, ownerId: OWNER, era: '1', epoch: '1', expiresAt: link.expires_at, target: 'BEAT', name: 'Haze' }] : [] };
+    }
+    if (sql.includes('grant_id=$3 FOR UPDATE')) return { rows: [{ ...link, expired: false }] };
+    if (sql.startsWith('SELECT *,expires_at<=clock_timestamp()')) return { rows: link && params[2] === link.token_hash ? [{ ...link, expired: false }] : [] };
+    if (sql.startsWith('SELECT * FROM catalog_cowork')) return { rows: other ? [other] : [] };
+    if (sql.startsWith('SELECT count(*)')) return { rows: [{ n: 1 }] };
+    if (sql.startsWith('INSERT INTO access_doors(')) return { rows: [{ door_id: params[1], kind: 'COWORK', mode: 'RESTRICTED', state: 'ACTIVE', version: '1' }] };
+    if (sql.startsWith('INSERT INTO access_door_beats') || sql.startsWith('INSERT INTO access_door_members')) return { rows: [] };
+    if (sql.startsWith("UPDATE catalog_cowork SET state='ACTIVE'")) {
+      const row = other?.grant_id === params[2] ? other : link;
+      Object.assign(row, { state: 'ACTIVE', guest_id: params[3], version: '2' });
+      steps.push(`active:${row === link ? 'link' : 'other'}:${params[3]}`);
+      return { rows: [{ grantId: row.grant_id, state: 'ACTIVE', version: '2' }] };
+    }
+    if (sql.startsWith('SELECT guest_id FROM catalog_cowork')) return { rows: link ? [{ guest_id: link.guest_id }] : [] };
+    if (sql.startsWith("UPDATE catalog_cowork SET state='CLOSED',closed_at")) { link.state = 'CLOSED'; return { rows: [{ grantId: link.grant_id, state: 'CLOSED', version: '2' }] }; }
+    throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+  } };
+  const pool = { query: (sql, params) => (sql.startsWith('SELECT user_id FROM catalog_cowork') ? { rows: link ? [{ user_id: OWNER }] : [] } : client.query(sql, params)) };
+  const libraryTx = { mutate: (owner, _h, fn) => fn({ client, uid: owner, ctx: { generation_id: 'g' }, publish: async () => steps.push('publish') }) };
+  const graph = {
+    lockUsers: async (_c, ...ids) => steps.push(`lock:${ids.join()}`), areFriends: async () => friends, blockedEitherWay: async () => blocked,
+    befriendInTx: async (_c, _inbox, a, b) => { friends = true; steps.push(`befriend:${a},${b}`); },
+  };
+  const inbox = { retract: async (_c, n) => steps.push(`retract:${n.refId}`) };
+  const cw = createCowork({ pool, libraryTx, catalogConfig: { historyEnabled: true, coworkEnabled: true }, resolveAccess: async () => plan, inbox, graph, tokens });
+  let n = 0;
+  const hdr = (userId) => ({ userId, era: '1', epoch: '1', idempotencyKey: `k${++n}` });
+
+  await assert.rejects(cw.inviteLink({ ...hdr(OWNER), beatId: 'beat', folderId: 'folder' }), { code: 'INPUT_INVALID' });
+  const ask = { ...hdr(OWNER), beatId: 'beat' };
+  const made = await cw.inviteLink(ask);
+  const token = made.path.slice('/collab#'.length);
+  assert.deepEqual([made.state, made.version, made.replay, made.path.startsWith('/collab#'), 'kekVersion' in made], ['PENDING', '1', false, true, false]);
+  assert.equal(link.token_hash, tokenHashOf(token));
+  assert.equal(token, tokens.tokenFor({ ownerId: OWNER, doorId: made.grantId }).token, 'derived from owner and grant, like LINK and PACK');
+  assert.equal(JSON.stringify([...requests.values()]).includes(token), false, 'the token never reaches the stored result');
+  assert.deepEqual(await cw.inviteLink(ask), { ...made, replay: true });
+  const again = await cw.inviteLink({ ...hdr(OWNER), beatId: 'beat' });
+  assert.deepEqual([again.grantId, again.path, again.replay], [made.grantId, made.path, false], 'asking again returns the open link');
+
+  // The same refusal whatever the cause, before any transaction when the cause is already visible.
+  const refused = (p) => assert.rejects(p, (e) => e.code === 'NOT_FOUND' && e.status === 404 && e.message.endsWith('cowork is not accessible'));
+  for (const bad of [undefined, '', 'short', `${token}x`, tokens.tokenFor({ ownerId: OWNER, doorId: 'another' }).token]) {
+    await refused(cw.previewLink({ userId: 'guest', token: bad }));
+    await refused(cw.acceptLink({ ...hdr('guest'), token: bad }));
+  }
+  await refused(cw.previewLink({ userId: OWNER, token }));
+  await refused(cw.acceptLink({ ...hdr(OWNER), token }));
+  blocked = true;
+  await refused(cw.previewLink({ userId: 'guest', token }));
+  await refused(cw.acceptLink({ ...hdr('guest'), token }));
+  blocked = false; plan = null;
+  await refused(cw.previewLink({ userId: 'guest', token }));
+  plan = { maxBeats: null };
+  assert.equal(steps.length, 0, 'no refusal opened a transaction');
+
+  assert.deepEqual(await cw.previewLink({ userId: 'guest', token }),
+    { state: 'PENDING', ownerId: OWNER, era: '1', epoch: '1', target: 'BEAT', name: 'Haze', expiresAt: link.expires_at.toISOString(), grantId: null });
+
+  // Someone who already collaborates there keeps that grant; an invitation pending for them is the one accepted. The link stays open.
+  other = { user_id: OWNER, generation_id: 'g', grant_id: 'other-grant', guest_id: 'guest', beat_id: 'beat', state: 'ACTIVE', version: '2' };
+  assert.deepEqual(await cw.acceptLink({ ...hdr('guest'), token }), { grantId: 'other-grant', state: 'ACTIVE', version: '2', replay: false });
+  other = { ...other, state: 'PENDING', version: '1' };
+  friends = true;
+  assert.equal((await cw.acceptLink({ ...hdr('guest'), token })).grantId, 'other-grant');
+  assert.deepEqual([link.state, link.guest_id, steps.includes('active:other:guest'), steps.includes('retract:other-grant')], ['PENDING', null, true, true]);
+
+  // First acceptance: friends first, then the grant, under the owner's library and both users' locks.
+  other = null; friends = false; steps.length = 0;
+  const accept = { ...hdr('guest'), token };
+  const accepted = await cw.acceptLink(accept);
+  assert.deepEqual(accepted, { grantId: made.grantId, state: 'ACTIVE', version: '2', replay: false });
+  assert.deepEqual(steps, [`lock:${OWNER},guest`, `befriend:${OWNER},guest`, 'active:link:guest', 'publish']);
+  assert.deepEqual(await cw.acceptLink(accept), { ...accepted, replay: true });
+  assert.equal((await cw.acceptLink({ ...hdr('guest'), token })).grantId, made.grantId, 'its guest gets the same grant, nothing is duplicated');
+  assert.equal((await cw.previewLink({ userId: 'guest', token })).grantId, made.grantId);
+  await refused(cw.previewLink({ userId: 'late', token }));
+  await refused(cw.acceptLink({ ...hdr('late'), token }));
+
+  // The owner cancels an open link like any pending invitation: nobody to lock, no notice to retract.
+  link = null;
+  const open = await cw.inviteLink({ ...hdr(OWNER), beatId: 'beat' });
+  steps.length = 0;
+  assert.equal((await cw.cancel({ ...hdr(OWNER), grantId: open.grantId, ifMatch: '"1"' })).state, 'CLOSED');
+  assert.deepEqual(steps, []);
+  await refused(cw.acceptLink({ ...hdr('guest'), token: open.path.slice('/collab#'.length) }));
+});

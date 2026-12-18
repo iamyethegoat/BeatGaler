@@ -90,4 +90,5 @@ Decisión técnica en [ADR-0008](adr/0008-amigos-inbox-copias-guardadas.md). Tod
 - **Restauración de versión** — Edición del dueño que recupera todo el contenido de una instantánea con un contador nuevo. Es distinta de recuperar de la papelera.
 - **Cowork** — Colaboración directa sobre el original de un amigo, por beat o por el contenido actual de una carpeta.
 - **Permiso de colaboración (grant)** — Invitación pendiente, activa tras aceptación o cerrada definitivamente. La puerta asociada permite escuchar y descargar.
+- **Enlace para colaborar** — Permiso pendiente sin persona que el dueño copia como enlace (`/collab#<token>`). Dura siete días y sirve a la primera cuenta que lo acepta: en ese momento ambos quedan como amigos y el permiso pasa a activo. Uno abierto por destino; solo se guarda el hash del token.
 - **Actor** — Cuenta autenticada que realiza el cambio. En una operación delegada, el dueño conserva la biblioteca y el actor usa su propia sesión.

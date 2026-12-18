@@ -709,3 +709,137 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   assert.equal(await beatVersion(pool, A, beatId), String(v0 + 3));
   assert.equal(await count("catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 AND actor_id = $3 AND action = 'REPLACE'", [A.userId, beatId, V.userId]), 3);
 }));
+
+test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueño, ya colaborador, cancelar, amistad y 404 uniforme', () => withDb(async (pool) => {
+  const [A, V, C, E, D] = [await nativeLibrary(pool), await nativeLibrary(pool), await nativeLibrary(pool), await nativeLibrary(pool), await nativeLibrary(pool)];
+  const m = modules(pool);
+  const beatId = await seedBeat(pool, m, A, 'Open session');
+  const libraryTx = createLibraryTx({ pool, authority: m.a, variant: 'cowork' });
+  const inbox = createInbox({ pool });
+  const tokens = createDoorTokens({ keyring: testKeyring() });
+  const ports = { pool, libraryTx, catalogConfig, resolveAccess: async () => catalogLimits(null) };
+  const { doorStore } = buildDoors({ ...ports, enabled: true, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys });
+  const cw = createCowork({ ...ports, graph, inbox, tokens });
+  const social = graph.createSocialGraph({ pool, inbox, limits: { consume: async () => {} } });
+  const header = () => ({ ...hdrOf(A), idempotencyKey: key() });
+  const tokenOfLink = (link) => link.path.slice('/collab#'.length);
+  const accept = (lib, token, over = {}) => cw.acceptLink({ ...header(), userId: lib.userId, token, ...over });
+  let refusal = null;
+  const refused = (p, label) => rejects(p, 'NOT_FOUND', (e) => {
+    refusal ??= e.message;
+    assert.deepEqual([e.status, e.detail, e.message], [404, {}, refusal], label);
+    return true;
+  });
+  const gone = async (lib, token, label) => {
+    await refused(cw.previewLink({ userId: lib.userId, token }), `${label}, preview`);
+    await refused(accept(lib, token), `${label}, accept`);
+  };
+  const grantRow = async (grantId) => (await pool.query('SELECT * FROM catalog_cowork WHERE grant_id=$1', [grantId])).rows[0];
+  const friends = async (a, b) => graph.areFriends(pool, a.userId, b.userId);
+  const reaches = async (lib, grantId) => (await doorStore.loadFacts(pool, { ownerId: A.userId, viewerId: lib.userId, beatId, grantId })).doors.length === 1;
+
+  // The table accepts a grant without a guest only as an open link.
+  await assert.rejects(pool.query('INSERT INTO catalog_cowork(user_id,generation_id,beat_id) VALUES ($1,$2,$3)', [A.userId, A.generationId, beatId]), { code: '23514' });
+
+  // 1) Expired: it stops working at its time and asking again replaces it.
+  const oldId = crypto.randomUUID();
+  const old = tokens.tokenFor({ ownerId: A.userId, doorId: oldId });
+  await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,beat_id,grant_id,token_hash,token_kek_version,expires_at)
+    VALUES ($1,$2,$3,$4,$5,$6,now()-interval '1 minute')`, [A.userId, A.generationId, beatId, oldId, old.tokenHash, old.kekVersion]);
+  await gone(C, old.token, 'expired link');
+  await rejects(cw.inviteLink({ ...header(), beatId: 'b-missing' }), 'NOT_FOUND');
+  const ask = { ...header(), beatId };
+  const link = await cw.inviteLink(ask);
+  const token = tokenOfLink(link);
+  assert.deepEqual([link.state, link.version, link.replay, token === old.token], ['PENDING', '1', false, false]);
+  assert.ok(Date.parse(link.expiresAt) - Date.now() > 6.9 * 86400e3 && Date.parse(link.expiresAt) - Date.now() < 7.1 * 86400e3, 'seven days');
+  assert.equal((await grantRow(oldId)).reason, 'EXPIRED');
+  assert.deepEqual(await cw.inviteLink(ask), { ...link, replay: true });
+  const same = await cw.inviteLink({ ...header(), beatId });
+  assert.deepEqual([same.grantId, same.path, same.replay], [link.grantId, link.path, false], 'asking again returns the open link');
+  await assert.rejects(pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,beat_id,token_hash,token_kek_version) VALUES ($1,$2,$3,$4,1)`,
+    [A.userId, A.generationId, beatId, sha('second')]), { code: '23505' }, 'one open link per target');
+  const mine = (await cw.list({ userId: A.userId, side: 'mine' })).items;
+  assert.deepEqual(mine.map((g) => [g.grantId, g.state, g.guestId, g.target, g.name]), [[link.grantId, 'PENDING', null, 'BEAT', 'Open session']]);
+
+  // 2) Before accepting: the minimum to decide. Every refusal is the same 404.
+  assert.deepEqual(await cw.previewLink({ userId: C.userId, token }), { state: 'PENDING', ownerId: A.userId, era: String(A.era), epoch: String(A.epoch),
+    target: 'BEAT', name: 'Open session', expiresAt: link.expiresAt, grantId: null });
+  await gone(C, newToken(), 'unknown token');
+  await gone(C, 'not-a-token', 'malformed token');
+  await gone(A, token, 'the owner');
+  await rejects(cw.accept({ ...header(), userId: C.userId, grantId: link.grantId, ifMatch: '"1"' }), 'NOT_FOUND');
+  await social.block({ userId: D.userId, otherId: A.userId });
+  await gone(D, token, 'guest blocked the owner');
+  await social.unblock({ userId: D.userId, otherId: A.userId });
+  await social.block({ userId: A.userId, otherId: D.userId });
+  await gone(D, token, 'owner blocked the guest');
+  assert.equal((await grantRow(link.grantId)).state, 'PENDING', 'refusals do not spend the link');
+  await rejects(accept(C, token, { epoch: String(BigInt(A.epoch) + 1n) }), 'CATALOG_EPOCH_STALE');
+
+  // 3) Someone who already collaborates there keeps that grant and the link stays open.
+  await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [A.userId, V.userId]);
+  const invited = await cw.invite({ ...header(), friendId: V.userId, beatId });
+  const viaInvite = await accept(V, token);
+  assert.deepEqual([viaInvite.grantId, viaInvite.state, viaInvite.version], [invited.grantId, 'ACTIVE', '2'], 'the invitation pending for them is the one accepted');
+  assert.equal((await pool.query("SELECT FROM social_notifications WHERE kind='COWORK_INVITE'")).rowCount, 0);
+  assert.equal((await accept(V, token)).grantId, invited.grantId, 'already a collaborator');
+  assert.deepEqual([(await grantRow(link.grantId)).state, (await grantRow(link.grantId)).guest_id], ['PENDING', null]);
+  assert.equal((await pool.query("SELECT FROM catalog_cowork WHERE guest_id=$1 AND state<>'CLOSED'", [V.userId])).rowCount, 1, 'nothing duplicated');
+
+  // 4) Two people accept at once: one wins. They become friends and a request pending between them is settled.
+  const requestOf = async (from) => {
+    const id = `fr-${crypto.randomUUID()}`;
+    await pool.query('INSERT INTO social_friend_requests(request_id,from_user_id,to_user_id) VALUES ($1,$2,$3)', [id, from.userId, A.userId]);
+    return id;
+  };
+  const asked = { [C.userId]: await requestOf(C), [E.userId]: await requestOf(E) };
+  const winKey = { [C.userId]: key(), [E.userId]: key() };
+  const race = await Promise.allSettled([C, E].map((lib) => accept(lib, token, { idempotencyKey: winKey[lib.userId] })));
+  assert.deepEqual(race.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const [winner, loser] = race[0].status === 'fulfilled' ? [C, E] : [E, C];
+  const won = race.find((r) => r.status === 'fulfilled').value;
+  await refused(Promise.reject(race.find((r) => r.status === 'rejected').reason), 'the second acceptance');
+  assert.deepEqual(won, { grantId: link.grantId, state: 'ACTIVE', version: '2', replay: false });
+  const active = await grantRow(link.grantId);
+  assert.deepEqual([active.guest_id, active.state, active.door_id !== null, active.token_hash === sha(token)], [winner.userId, 'ACTIVE', true, true]);
+  assert.deepEqual([await friends(A, winner), await friends(A, loser)], [true, false]);
+  const requestState = async (id) => (await pool.query('SELECT state FROM social_friend_requests WHERE request_id=$1', [id])).rows[0].state;
+  assert.deepEqual([await requestState(asked[winner.userId]), await requestState(asked[loser.userId])], ['ACCEPTED', 'PENDING']);
+  assert.deepEqual([await reaches(winner, link.grantId), await reaches(loser, link.grantId)], [true, false]);
+  assert.equal((await pool.query("SELECT actor_id FROM catalog_edit_audit WHERE grant_id=$1 AND action='ACCEPT'", [link.grantId])).rows[0].actor_id, winner.userId);
+
+  // 5) Used: its guest gets the same answer again; for anyone else it no longer exists. The owner's next link is a new one.
+  assert.deepEqual(await accept(winner, token, { idempotencyKey: winKey[winner.userId] }), { ...won, replay: true });
+  assert.deepEqual(await accept(winner, token), won);
+  assert.equal((await cw.previewLink({ userId: winner.userId, token })).grantId, link.grantId);
+  await gone(loser, token, 'used link');
+  await gone(D, token, 'used link, blocked');
+  const next = await cw.inviteLink({ ...header(), beatId });
+  assert.notEqual(next.grantId, link.grantId);
+  assert.notEqual(next.path, link.path);
+
+  // 6) Cancelled like any pending invitation.
+  await rejects(cw.cancel({ ...header(), userId: loser.userId, grantId: next.grantId, ifMatch: '"1"' }), 'NOT_FOUND');
+  await assert.rejects(pool.query("UPDATE catalog_cowork SET state='CLOSED',reason='X',closed_at=now(),version=2,guest_id=$2 WHERE grant_id=$1",
+    [next.grantId, loser.userId]), { code: 'BGN04' }, 'a link gets its guest only by becoming active');
+  assert.equal((await cw.cancel({ ...header(), grantId: next.grantId, ifMatch: '"1"' })).state, 'CLOSED');
+  assert.deepEqual([(await grantRow(next.grantId)).reason, (await grantRow(next.grantId)).guest_id], ['CANCEL', null]);
+  await gone(loser, tokenOfLink(next), 'cancelled link');
+  assert.equal((await cw.list({ userId: A.userId, side: 'mine', grantId: next.grantId })).items.length, 0);
+
+  // 7) A folder link, and the end of the friendship closes what the link opened.
+  const { folder } = await createFolders({ libraryTx }).create({ ...header(), name: 'Sessions' });
+  const folderLink = await cw.inviteLink({ ...header(), folderId: folder.folderId });
+  assert.equal((await cw.previewLink({ userId: loser.userId, token: tokenOfLink(folderLink) })).target, 'FOLDER');
+  assert.equal((await accept(loser, tokenOfLink(folderLink))).state, 'ACTIVE');
+  assert.deepEqual((await cw.list({ userId: loser.userId, side: 'received' })).items.map((g) => [g.grantId, g.state, g.name, g.targetId]),
+    [[folderLink.grantId, 'ACTIVE', 'Sessions', folder.folderId]]);
+  await social.unfriend({ userId: winner.userId, otherId: A.userId });
+  assert.deepEqual([(await grantRow(link.grantId)).state, (await grantRow(link.grantId)).reason, await reaches(winner, link.grantId)], ['CLOSED', 'UNFRIEND', false]);
+  await gone(winner, token, 'closed grant');
+
+  // Only the hash is stored: no token in the grants nor in the saved results.
+  const stored = JSON.stringify([(await pool.query('SELECT * FROM catalog_cowork')).rows, (await pool.query('SELECT * FROM catalog_cowork_requests')).rows]);
+  for (const secret of [token, tokenOfLink(next), tokenOfLink(folderLink)]) assert.equal(stored.includes(secret), false);
+}));
