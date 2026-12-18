@@ -68,6 +68,20 @@ async function restoreInTx({ client, ctx, uid, publish }, { beatId, historyId, v
   }
   if (nameKey(after.name) !== nameKey(before.name)) await assertNameFree(client, uid, gen, after.name, beatId);
 
+  // Barrera de mensajes (0092), como archiveEdits y la instalación de una operación: los mensajes vigentes (pasan al historial) y los de
+  // la instantánea (vuelven a ser vigentes) se bloquean juntos, en orden de chat y mensaje, antes de comprobarlos y escribir. Sin esto los
+  // triggers los bloquearían archivo a archivo y dos restauraciones o una purga podrían esperarse en orden cruzado.
+  await client.query(`SELECT catalog_lock_message(chat_id,message_id) FROM (
+    SELECT o.chat_id,o.message_id FROM catalog_current_files f
+      JOIN catalog_part_locations l USING(user_id,generation_id,file_id)
+      JOIN catalog_media_objects o USING(user_id,object_id)
+      WHERE f.user_id=$1 AND f.generation_id=$2 AND f.beat_id=$3
+    UNION SELECT o.chat_id,o.message_id FROM catalog_history_files h
+      JOIN catalog_part_locations l USING(user_id,generation_id,file_id)
+      JOIN catalog_media_objects o USING(user_id,object_id)
+      WHERE h.user_id=$1 AND h.generation_id=$2 AND h.beat_id=$3 AND h.history_id=$4
+  ) messages ORDER BY chat_id,message_id`, ids);
+
   const { rows } = await client.query(`SELECT slot_key,c.file_id AS old,h.file_id AS target,
       CASE WHEN h.file_id IS NOT NULL THEN catalog_history_intact($1,$2,$3,h.file_id) ELSE true END AS intact
     FROM (SELECT slot_key,file_id FROM catalog_current_files WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3) c

@@ -71,6 +71,31 @@ test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acces
   assert.equal(pool.statements.filter(({ sql }) => sql.includes('FROM catalog_cowork_requests')).length, 2);
 });
 
+test('PATCH Cowork a un nombre ocupado: NAME_TAKEN sin el beat del dueño que lo ocupa', async () => {
+  const grantId = randomUUID();
+  const pool = fakePool({ lib: LIB, onQuery(sql) {
+    if (sql.includes('SELECT user_id FROM catalog_cowork')) return { rows: [{ user_id: LIB.user_id }] };
+    if (sql.includes('SELECT beat_id, state')) return { rows: [{ beat_id: 'beat', version: '12', state: 'ACTIVE', legacy_json: '{"name":"Mine"}' }] };
+    if (sql.startsWith('SELECT beat_id FROM catalog_beats')) return { rows: [{ beat_id: 'owner-secret' }] };
+    if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('un nombre ocupado no escribe');
+  } });
+  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const { createLibraryTx } = require('../../catalog/library-tx');
+  const edits = createCoworkEdits({
+    pool, libraryTx: createLibraryTx({ pool, authority: a, variant: 'cowork-edits' }),
+    catalogConfig: { historyEnabled: true, coworkEnabled: true },
+    resolveAccess: async () => ({}), lockUsers: async () => {},
+    doorStore: { async loadFacts() {
+      return { beat: { ownerId: LIB.user_id, state: 'ACTIVE', profileVisible: false }, doors: [{
+        grantId, grantVersion: '2', generationId: LIB.active_generation_id, doorId: 'door', ownerId: LIB.user_id,
+        kind: 'COWORK', mode: 'RESTRICTED', state: 'ACTIVE', memberMatch: true, friendMatch: true, coversBeat: true,
+      }] };
+    } },
+  });
+  await assert.rejects(edits.patchBeat({ ...H, userId: 'guest', grantId, grantVersion: '2', beatId: 'beat', ifMatch: '"12"', patch: { name: 'Taken' } }),
+    (e) => e.code === 'NAME_TAKEN' && e.status === 409 && e.detail.name === 'Taken' && !('beatId' in e.detail));
+});
+
 test('rechaza un job de reanudación de 65 caracteres antes de consultar SQL', async () => {
   const pool = fakePool();
   const operationId = 'o'.repeat(32);

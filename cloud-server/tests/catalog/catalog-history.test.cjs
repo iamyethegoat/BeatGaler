@@ -38,11 +38,14 @@ test('batch stores full allowed metadata once per change, ignoring extras, noops
 function fake({ intact = true, fail = false, occupied = false } = {}) {
   const events = [];
   const writes = [];
+  const reads = [];
   const client = { async query(sql, args) {
     if (sql.startsWith('SELECT request_hash')) return { rows: [] };
+    if (sql.startsWith('SELECT catalog_lock_message')) { reads.push('lock'); return { rows: [] }; }
     if (sql.startsWith('SELECT beat_id FROM catalog_beats')) return { rows: occupied ? [{ beat_id: 'other' }] : [] };
     if (sql.startsWith('SELECT b.beat_id')) return { rows: [{ beat_id: 'b', legacy_json: '{"name":"live","rating":1,"sort_order":4}',
       version: '8', metadata_json: '{"name":"prior","rating":3,"sort_order":9}' }] };
+    if (sql.startsWith('SELECT slot_key')) reads.push('slots');
     if (sql.startsWith('SELECT slot_key')) return { rows: [
       { slot_key: 'MASTER', old: 'a', target: 'b', intact }, { slot_key: 'ARTWORK', old: 'c', target: null, intact: true },
     ] };
@@ -56,14 +59,16 @@ function fake({ intact = true, fail = false, occupied = false } = {}) {
   } };
   const libraryTx = { mutate: (uid, headers, apply) => apply({ uid, client, ctx: { generation_id: 'g' },
     publish: async (msg) => { if (msg.events) events.push(...msg.events); return { revision: '42' }; } }) };
-  return { events, writes, api: createHistory({ catalogConfig: { historyEnabled: true }, libraryTx }) };
+  return { events, writes, reads, api: createHistory({ catalogConfig: { historyEnabled: true }, libraryTx }) };
 }
 
 test('restore keeps current name on request, preserves order and publishes once', async () => {
-  const { api, writes, events } = fake({ occupied: true });
+  const { api, writes, events, reads } = fake({ occupied: true });
   await assert.rejects(api.restore(request), { code: 'NAME_TAKEN', status: 409 });
   assert.equal(writes.length, 0);
   const result = await api.restore({ ...request, keepCurrentName: true });
+  // Los mensajes se bloquean en orden (0092) antes de leer los slots, como archiveEdits.
+  assert.deepEqual(reads, ['lock', 'slots']);
   assert.deepEqual(result, { beatId: 'b', version: '9', revision: '42', replay: false,
     changed: { fields: ['rating'], slots: ['ARTWORK', 'MASTER'] } });
   assert.equal(events.length, 1);

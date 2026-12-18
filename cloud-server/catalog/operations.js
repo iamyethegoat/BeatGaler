@@ -175,11 +175,13 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'operations' });
   const { translateError: sqlError } = libraryTx;
 
-  // Ola 6 · S8: `cowork` = { doorStore, lockUsers } (S6). Solo con las dos banderas una operación puede estar delegada a un colaborador;
-  // apagadas, ninguna consulta de este módulo nombra Cowork.
+  // Ola 6 · S8: `cowork` = { doorStore, lockUsers } (S6). Solo con las dos banderas un colaborador crea o avanza una operación delegada.
+  // Toda lectura sabe si la operación es delegada, también con Cowork apagado: el trigger de 0091 sigue rechazando que el dueño la avance,
+  // así que apagado se cierra (FAILED, COWORK_CLOSED) en vez de quedar varada (sin cancelar, sin reconciliar y bloqueando la purga).
   const coworkOn = coworkEnabled(catalogConfig) && !!cowork;
   const OP_SQL = `SELECT o.operation_id, o.kind, o.status, o.beat_id, o.expected_version::text AS expected_version, o.generation_id, o.authority_era::text AS authority_era, o.authority_epoch::text AS authority_epoch,
-    o.idempotency_key, o.request_hash, o.intent_json, o.result_json, o.chat_id, o.sender_id, o.reservation_id, o.declared_bytes::text AS declared_bytes, o.last_error, o.created_at, o.updated_at, o.completed_at${coworkOn ? ', EXISTS (SELECT FROM catalog_cowork_operations c WHERE c.user_id = o.user_id AND c.operation_id = o.operation_id) AS delegated' : ''}
+    o.idempotency_key, o.request_hash, o.intent_json, o.result_json, o.chat_id, o.sender_id, o.reservation_id, o.declared_bytes::text AS declared_bytes, o.last_error, o.created_at, o.updated_at, o.completed_at,
+    EXISTS (SELECT FROM catalog_cowork_operations c WHERE c.user_id = o.user_id AND c.operation_id = o.operation_id) AS delegated
     FROM catalog_transfer_operations o WHERE o.user_id = $1 AND o.operation_id = $2`;
   const PARTS_SQL = `SELECT p.part_key, p.slot_key, p.role, p.part_index, p.filename, p.mime, p.declared_size::text AS declared_size, p.plain_size::text AS plain_size, p.declared_sha256, p.random_id, p.sender_id, p.chat_id, p.dispatch_state,
     p.dispatched_at, p.receipt_json, p.receipt_hash, p.provider_message_id::text AS provider_message_id, p.provider_document_id, p.verified_size::text AS verified_size, p.verified_sha256, p.verified_at, p.attempts
@@ -250,7 +252,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     });
   }
   // Operación PREPARED con su identidad de envío, claves y reserva o versiones STAGED. → operationId
-  async function prepareInTx({ client, ctx, uid }, { v, staged, hash, idempotencyKey }) {
+  // `actorId`: el colaborador que prepara un REPLACE delegado (Cowork); un nombre ocupado no le revela el beat que lo ocupa.
+  async function prepareInTx({ client, ctx, uid }, { v, staged, hash, idempotencyKey, actorId = null }) {
       const { writeDrawerFor } = requireDrawers();
       const gen = ctx.generation_id;
       let beatId = v.beatId;
@@ -271,7 +274,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         if ((await client.query("SELECT 1 FROM catalog_beat_copies WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND state = 'ACTIVE'", [uid, gen, beatId])).rows.length) {
           throw new CatalogQueryError('COPY_READ_ONLY', 409, 'a saved copy keeps its files', {});
         }
-        if (v.metadata && typeof v.metadata.name === 'string') await assertNameFree(client, uid, gen, v.metadata.name, beatId);
+        if (v.metadata && typeof v.metadata.name === 'string') await assertNameFree(client, uid, gen, v.metadata.name, beatId, { revealOwner: !actorId });
       }
       const { chatId } = await writeDrawerFor(client);
       const operationId = `top-${randomUUID()}`;
@@ -332,7 +335,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       await requireCoworkEditInTx(tx, { ...cowork, plan, actorId, grantId, grantVersion, beatId: v.beatId });
       // Idempotencia por actor (S6). La clave interna de la operación, única por biblioteca, no puede chocar con una del dueño ('/' no es pública).
       const r = await coworkOnceInTx(client, { uid, actorId, idempotencyKey, hash }, async () => {
-        const operationId = await prepareInTx(tx, { v, staged, hash, idempotencyKey: `cw/${sha256Hex(canonicalJson([actorId, idempotencyKey]))}` });
+        const operationId = await prepareInTx(tx, { v, staged, hash, idempotencyKey: `cw/${sha256Hex(canonicalJson([actorId, idempotencyKey]))}`, actorId });
         await client.query(`INSERT INTO catalog_cowork_operations(user_id, generation_id, beat_id, operation_id, actor_id, grant_id, grant_version)
           VALUES ($1, $2, $3, $4, $5, $6, $7::bigint)`, [uid, ctx.generation_id, v.beatId, operationId, actorId, grantId, grantVersion]);
         return { operationId };
@@ -381,6 +384,15 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     for (const p of await sentParts(client, uid, operationId)) {
       if (p.dispatch_state === 'DISPATCHED') await enqueue({ jobId: partJobId('reconcile', operationId, p.part_key), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey: p.part_key } });
     }
+  }
+  // Una llamada sin colaborador (dueño o worker) sobre una operación delegada: con Cowork encendido no existe (404); apagado nadie podrá
+  // instalarla, así que se cierra como un permiso retirado (FAILED, COWORK_CLOSED). → { status: el estado en que queda, changed }.
+  const FINAL = Object.freeze(['COMMITTED', 'CANCELED', 'FAILED']);
+  async function closeStranded(tx, o) {
+    if (coworkOn) throw notFound('operation');
+    if (FINAL.includes(o.status)) return { status: o.status, changed: false };
+    await closeDelegated(tx, o.operation_id);
+    return { status: 'FAILED', changed: true };
   }
   // El dueño no avanza la operación de un colaborador; el worker (con lease) solo verifica y reconcilia lo ya enviado.
   async function allowWorker(client, o, lease) {
@@ -529,9 +541,14 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     return libraryTx.mutate(userId, { era, epoch }, (tx) => install(tx, operationId));
   }
   // `actorId` y `operation` solo llegan de asCollaborator: el colaborador autor de la versión y su operación ya bloqueada.
-  async function install({ client, ctx, uid, enqueue, publish, actorId, operation }, operationId) {
+  async function install(tx, operationId) {
+      const { client, ctx, uid, enqueue, publish, actorId, operation } = tx;
       const o = operation || (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o || (o.delegated && !actorId)) throw notFound('operation');
+      if (!o) throw notFound('operation');
+      if (o.delegated && !actorId) {
+        const { status } = await closeStranded(tx, o);
+        throw Object.assign(new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${status}`, { status }), { commit: true });
+      }
       if (o.status === 'COMMITTED') return { status: 200, operation: await opDto(client, uid, operationId, { replay: true }) };
       if (['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status)) throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
       const parts = (await client.query(PARTS_SQL, [uid, operationId])).rows;
@@ -582,7 +599,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
           await client.query("UPDATE catalog_transfer_operations SET status = 'CONFLICT', last_error = 'VERSION_CONFLICT' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
           throw Object.assign(new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version changed since the operation was created', { current_version: b.version, expected_version: o.expected_version }), { commit: true });
         }
-        if (typeof intent.metadata?.name === 'string') await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id);
+        if (typeof intent.metadata?.name === 'string') await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id, { revealOwner: !o.delegated });
         // Ola 6: `metadata.artwork: null` retira la portada vigente en esta misma versión (como el PATCH: sale del slot, queda RETIRED y su
         // recorte se borra); el resto de los metadatos se aplica igual.
         if (metadata && 'artwork' in metadata) {
@@ -676,9 +693,14 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, (tx) => cancel(tx, operationId));
   }
-  async function cancel({ client, uid, enqueue, actorId, operation }, operationId) {
+  async function cancel(tx, operationId) {
+      const { client, uid, enqueue, actorId, operation } = tx;
       const o = operation || (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
-      if (!o || (o.delegated && !actorId)) throw notFound('operation');
+      if (!o) throw notFound('operation');
+      if (o.delegated && !actorId) {
+        const { changed } = await closeStranded(tx, o);
+        return opDto(client, uid, operationId, { changed });
+      }
       if (o.status === 'COMMITTED') throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, 'a committed operation cannot be cancelled', { status: o.status });
       if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
       const sent = await sentParts(client, uid, operationId);

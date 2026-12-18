@@ -11,7 +11,7 @@ const { catalogLimits } = require('../../access-runtime');
 const { PLAN_DEFINITIONS } = require('../../plan-definitions');
 db.validateAdminTarget();
 
-test('0083 populated upgrade keeps data, isolates grants and permanently closes on unfriend', async () => {
+test('0083 populated upgrade keeps data, isolates grants and permanently closes on unfriend, open links included', async () => {
   const h = await db.createCatalogTestDb();
   const pool = new Pool(h.config);
   try {
@@ -24,7 +24,7 @@ test('0083 populated upgrade keeps data, isolates grants and permanently closes 
         bpm_sort_class,name_display,name_search,key_display,key_search,bpm_display,rating_display)
         VALUES ('a','g','song','ACTIVE',1,'{}',encode(sha256(convert_to('{}','UTF8')),'hex'),2,3,'Song','song','','','',0);
       INSERT INTO social_friendships(user_a,user_b) VALUES ('a','b')`);
-    assert.deepEqual((await applyMigrations(pool)).applied, ['0090','0091','0092']);
+    assert.deepEqual((await applyMigrations(pool)).applied, ['0090','0091','0092','0093']);
     assert.equal((await pool.query('SELECT beat_id FROM catalog_beats')).rows[0].beat_id, 'song');
     assert.equal((await pool.query('SELECT * FROM catalog_beat_history')).rowCount, 0);
     for (const r of (await pool.query('SELECT * FROM access_door_kinds')).rows)
@@ -44,10 +44,14 @@ test('0083 populated upgrade keeps data, isolates grants and permanently closes 
       assert.ok(catalogLimits(PLAN_DEFINITIONS[plan]).maxBeats > 0);
       assert.equal((await pool.query('SELECT state FROM catalog_cowork')).rows[0].state, 'ACTIVE');
     }
+    // 0093: an open link of either side does not survive the end of the friendship (a new one needs another invitation).
+    await pool.query("INSERT INTO catalog_cowork(user_id,generation_id,beat_id,token_hash,token_kek_version) VALUES ('a','g','song',repeat('a',64),1)");
     await pool.query("DELETE FROM social_friendships; INSERT INTO social_friendships(user_a,user_b) VALUES ('a','b')");
-    assert.equal((await pool.query('SELECT state FROM catalog_cowork')).rows[0].state, 'CLOSED');
+    assert.deepEqual((await pool.query('SELECT state,reason FROM catalog_cowork ORDER BY guest_id NULLS LAST')).rows,
+      [{ state:'CLOSED', reason:'UNFRIEND' }, { state:'CLOSED', reason:'UNFRIEND' }]);
     assert.equal((await pool.query('SELECT state FROM access_doors')).rows[0].state, 'REVOKED');
-    assert.deepEqual((await pool.query('SELECT action FROM catalog_edit_audit ORDER BY to_version')).rows.map((r) => r.action), ['INVITE','ACCEPT','CLOSE']);
+    assert.deepEqual((await pool.query('SELECT action FROM catalog_edit_audit WHERE grant_id=(SELECT grant_id FROM catalog_cowork WHERE guest_id IS NOT NULL) ORDER BY to_version')).rows.map((r) => r.action), ['INVITE','ACCEPT','CLOSE']);
+    assert.deepEqual((await pool.query('SELECT action FROM catalog_edit_audit WHERE grant_id=(SELECT grant_id FROM catalog_cowork WHERE guest_id IS NULL) ORDER BY to_version')).rows.map((r) => r.action), ['INVITE','CLOSE']);
   } finally {
     await pool.end();
     await h.cleanup();

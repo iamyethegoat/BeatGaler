@@ -353,3 +353,146 @@ test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tra
     assert.deepEqual([after.encryption.keyId, after.encryption.key], [before.encryption.keyId, before.encryption.key], 'the restored hold still opens the copy');
   });
 }));
+
+// Ola 6 · S9: el historial y Cowork viajan en el backup. La amistad (social_*) no, así que la postura del restore (y la de una copia física
+// adoptada) cierra todo permiso con su puerta y deja constancia; una operación delegada en vuelo queda FAILED (COWORK_CLOSED) y nunca se
+// instala, ni siquiera cuando los workers vuelven tras reconciliar. El historial sigue restaurando y abriendo, con evidencia de bytes.
+test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción cierran permisos, puertas y operaciones delegadas en vuelo; el historial sigue restaurando y abriendo con sus bytes', () => withDb(async (src) => {
+  const graph = require('../../social/graph');
+  const { createInbox } = require('../../social/inbox.js');
+  const { createCowork } = require('../../catalog/cowork');
+  const { createCoworkEdits } = require('../../catalog/cowork-edits');
+  const { createHistory } = require('../../catalog/history');
+  const { createHistoryMedia } = require('../../catalog/history-media');
+  const { createLibraryTx } = require('../../catalog/library-tx.js');
+  const { buildDoors } = require('../../catalog/shared-media.js');
+  const { createCatalogDirect } = require('../../catalog/direct.js');
+  const { catalogLimits } = require('../../access-runtime.js');
+  const { testDrawers, keyedIntent, TEST_SESSION } = require('../helpers/catalog-file-keys.cjs');
+  const catalogConfig = { historyEnabled: true, coworkEnabled: true };
+  const resolveAccess = async () => catalogLimits(null);
+  // Las piezas de Cowork sobre una base (origen o destino): puertas, permisos, ediciones y operaciones delegadas con un worker de transporte fake.
+  const coworkOn = (pool) => {
+    const a = auth(pool); const fileKeys = testFileKeys(); const drawers = testDrawers();
+    const libraryTx = createLibraryTx({ pool, authority: a, variant: 'cowork' });
+    const ports = { pool, libraryTx, catalogConfig, resolveAccess };
+    const { doorStore } = buildDoors({ ...ports, enabled: true, authority: a, keyring: testKeyring(), fileKeys });
+    const ops = operations.createCatalogOperations({ pool, authority: a, catalogConfig, cowork: { doorStore, lockUsers: graph.lockUsers }, resolveAccess, drawers, fileKeys });
+    let searches = 0;
+    const worker = createCatalogWorker({ pool, operations: ops, owner: 'w9', transport: {
+      verifyMessage: async (x) => ({ size: x.declaredSize, documentId: String(x.messageId), sha256: x.declaredSha256 }),
+      searchByRandomId: async (x) => { searches++; return [{ messageId: 9500 + searches, documentId: String(9500 + searches), size: x.declaredSize, sha256: x.declaredSha256 }]; },
+      proveUniqueMatch: async () => true,
+    } });
+    return { a, ops, worker, fileKeys, libraryTx,
+      cw: createCowork({ ...ports, graph, inbox: createInbox({ pool }) }),
+      edits: createCoworkEdits({ ...ports, doorStore, lockUsers: graph.lockUsers }),
+      direct: createCatalogDirect({ pool, authority: a, operations: ops, drawers, resolveProjectAccess: async () => ({ maxBytes: 1000 }) }).cowork };
+  };
+  const A = await nativeLibrary(src); const V = await nativeLibrary(src); const W = await nativeLibrary(src);
+  const m = modules(src); const s = coworkOn(src);
+  const { beatId, fileId: master } = await importBeat(m, A, 'Original', [900]);
+  const version = async (pool) => (await pool.query('SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows[0].v;
+  for (const friend of [V, W]) await src.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [A.userId, friend.userId]);
+  const { grantId } = await s.cw.invite({ ...hdrOf(A), friendId: V.userId, beatId, idempotencyKey: key() });
+  const { version: grantVersion } = await s.cw.accept({ ...hdrOf(A), userId: V.userId, grantId, ifMatch: '"1"', idempotencyKey: key() });
+  const { grantId: pending } = await s.cw.invite({ ...hdrOf(A), friendId: W.userId, beatId, idempotencyKey: key() }); // invitación sin aceptar
+  // El colaborador renombra: una instantánea del historial (con el MASTER importado) y su autoría.
+  await s.edits.patchBeat({ ...hdrOf(A), userId: V.userId, grantId, grantVersion, beatId, ifMatch: `"${await version(src)}"`, idempotencyKey: key(), patch: { name: 'Renamed' } });
+  const [snap] = (await src.query('SELECT history_id FROM catalog_beat_history WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows;
+  // Dos REPLACE delegados en vuelo: uno despachado sin recibo (pudo enviarse) y otro verificado y listo para instalar.
+  const h = { ...hdrOf(A), userId: V.userId, grantId, ...TEST_SESSION };
+  const prepare = async () => {
+    const intent = keyedIntent({ kind: 'REPLACE', beatId, parts: [{ partKey: 'p', slotKey: 'MASTER', role: 'MASTER', size: 100, sha256: H }] }, key());
+    const { operationId } = await s.ops.cowork.createOperation({ ...h, grantVersion, ifMatch: `"${await version(src)}"`, idempotencyKey: key(), intent });
+    return { ...h, operationId, partKey: 'p' };
+  };
+  const sent = await prepare(); const ready = await prepare();
+  await s.direct.issueSendTicket(sent);
+  const { attempt } = await s.direct.issueSendTicket(ready);
+  await s.direct.submitReceipt({ ...ready, attempt, receipt: { messageId: 9401, chatId: DRAWER_CHAT, size: 100, documentId: '9401' } });
+  await drain(s.worker, src, A, { kinds: ['TRANSFER_VERIFY'] });
+  const opState = async (pool, t) => (await pool.query('SELECT status, last_error FROM catalog_transfer_operations WHERE user_id = $1 AND operation_id = $2', [A.userId, t.operationId])).rows[0];
+  assert.equal((await opState(src, ready)).status, 'READY');
+  assert.notEqual((await opState(src, sent)).status, 'READY');
+  const versionBefore = await version(src);
+
+  const store = backupMod.createMemoryBackupStore();
+  const made = await bkOf(src).createBackup({ store, backupId: 'bkO6' });
+  const names = JSON.parse(store.files.get('bkO6/manifest.json').toString()).tables.map((t) => t.name);
+  const OLA6 = ['catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit', 'catalog_cowork', 'catalog_cowork_requests', 'catalog_cowork_operations'];
+  for (const t of OLA6) assert.ok(names.includes(t), `${t} entra en el backup`);
+  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA6.filter((t) => t !== 'catalog_edit_audit').map(async (t) => [t, await tableCount(pool, t)])));
+  const want = await countsOf(src);
+  for (const [t, n] of Object.entries(want)) assert.ok(n > 0, `${t} tiene filas que viajar`);
+  const auditBefore = await tableCount(src, 'catalog_edit_audit');
+
+  // La postura, igual tras un restore NDJSON y tras adoptar una copia física.
+  const closedPosture = async (pool) => {
+    const grants = (await pool.query('SELECT grant_id::text AS id, state, reason FROM catalog_cowork WHERE user_id = $1 ORDER BY created_at', [A.userId])).rows;
+    assert.deepEqual(grants.map((g) => [g.id, g.state, g.reason]), [[grantId, 'CLOSED', 'RESTORE'], [pending, 'CLOSED', 'RESTORE']]);
+    assert.deepEqual((await pool.query("SELECT DISTINCT state FROM access_doors WHERE kind = 'COWORK'")).rows, [{ state: 'REVOKED' }]);
+    const audit = async (g) => (await pool.query('SELECT action, actor_id FROM catalog_edit_audit WHERE grant_id = $1 ORDER BY to_version', [g])).rows.map((r) => `${r.action}:${r.actor_id}`);
+    assert.deepEqual(await audit(grantId), [`INVITE:${A.userId}`, `ACCEPT:${V.userId}`, 'CLOSE:system']);
+    assert.deepEqual(await audit(pending), [`INVITE:${A.userId}`, 'CLOSE:system']);
+    for (const t of [sent, ready]) assert.deepEqual(await opState(pool, t), { status: 'FAILED', last_error: 'COWORK_CLOSED' });
+    // Lo que pudo enviarse va a reconciliación (sin reenvío); nada se instaló.
+    const reconcile = (await pool.query("SELECT payload_json FROM catalog_jobs WHERE user_id = $1 AND operation_id = $2 AND kind = 'TRANSFER_RECONCILE'", [A.userId, sent.operationId])).rows;
+    assert.deepEqual(reconcile.map((r) => JSON.parse(r.payload_json)), [{ partKey: 'p' }]);
+    assert.equal(await version(pool), versionBefore);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_media_objects WHERE user_id = $1 AND message_id = 9401', [A.userId])).rows[0].n, 0);
+  };
+
+  await withTarget(async (dst) => {
+    const dbk = bkOf(dst);
+    const { restoreId, status } = await dbk.restoreBackup({ store, backupId: 'bkO6', restoreId: 'rsO6' });
+    assert.equal(status, 'HELD');
+    assert.deepEqual(await countsOf(dst), want, 'mismas filas de historial y Cowork');
+    assert.equal(await tableCount(dst, 'catalog_edit_audit'), auditBefore + 2, 'una fila CLOSE por permiso cerrado');
+    assert.equal(await tableCount(dst, 'social_friendships'), 0, 'la amistad no viaja');
+    await closedPosture(dst);
+
+    // Reconciliar con lectura real de los bytes (Telegram FAKE): el MASTER vigente y el del historial son el mismo objeto íntegro.
+    const reader = telegramOp.createOperatorTelegram({ client: m.server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer: async (chatId) => ({ peer: peerOf(chatId), channel: true }) });
+    const rec = await dbk.reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
+    assert.deepEqual([rec.status, rec.bytes.missing.length, rec.bytes.mismatches.length], ['RECONCILED', 0, 0]);
+    assert.ok(rec.bytes.ok >= 1);
+
+    // Con los workers de vuelta, la reconciliación del despachado y el commit del listo no instalan nada.
+    const d = coworkOn(dst);
+    await drain(d.worker, dst, A, { kinds: ['TRANSFER_RECONCILE', 'TRANSFER_VERIFY', 'TRANSFER_COMMIT'] });
+    for (const t of [sent, ready]) assert.equal((await opState(dst, t)).status, 'FAILED');
+    assert.equal(await version(dst), versionBefore);
+    assert.equal((await dst.query("SELECT count(*)::int AS n FROM catalog_edit_audit WHERE user_id = $1 AND action = 'REPLACE'", [A.userId])).rows[0].n, 0);
+    const lib = (await dst.query('SELECT authority_era::text AS era, authority_epoch::text AS epoch FROM catalog_libraries WHERE user_id = $1', [A.userId])).rows[0];
+    assert.equal(lib.epoch, String(Number(A.epoch) + 1));
+    const hdr = { userId: A.userId, era: lib.era, epoch: lib.epoch };
+    await rejects(d.ops.cowork.commitOperation({ ...hdr, userId: V.userId, grantId, operationId: ready.operationId }), 'NOT_FOUND');
+
+    // El historial sigue: abrir la instantánea (bytes descargados = hash verificado) y restaurarla con la época nueva.
+    const historyMedia = createHistoryMedia({ media: mediaMod, libraryTx: createLibraryTx({ pool: dst, authority: auth(dst), variant: 'media' }), catalogConfig, fileKeys: testFileKeys() });
+    const access = await historyMedia.issueHistoryAccess({ userId: A.userId, beatId, historyId: snap.history_id, slotKey: 'MASTER' });
+    assert.equal(access.fileId, master);
+    const want8 = (await dst.query('SELECT coalesce(verified_sha256, declared_sha256) AS sha, size_bytes::int AS size FROM catalog_file_parts WHERE user_id = $1 AND file_id = $2 ORDER BY part_index', [A.userId, master])).rows;
+    assert.equal(access.encryption.parts.length, want8.length);
+    for (const [i, p] of access.encryption.parts.entries()) {
+      const hash = crypto.createHash('sha256'); let size = 0;
+      for await (const c of await reader.downloadPart({ chatId: p.chatId, messageId: String(p.messageId) })) { hash.update(c); size += c.length; }
+      assert.deepEqual({ sha: hash.digest('hex'), size }, want8[i], `parte ${i} del historial`);
+    }
+    const restored = await createHistory({ libraryTx: createLibraryTx({ pool: dst, authority: auth(dst), variant: 'history' }), catalogConfig })
+      .restore({ ...hdr, beatId, historyId: snap.history_id, ifMatch: `"${versionBefore}"`, idempotencyKey: key() });
+    assert.equal(restored.version, String(Number(versionBefore) + 1));
+    assert.deepEqual(restored.changed, { fields: ['name'], slots: [] });
+    assert.equal((await dst.query('SELECT name_display FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows[0].name_display, 'Original');
+    assert.equal((await dst.query("SELECT actor_id FROM catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 AND action = 'RESTORE'", [A.userId, beatId])).rows[0].actor_id, A.userId);
+  });
+
+  // Una copia física (pg_restore) adoptada recibe la misma postura; adoptar dos veces no repite nada.
+  assert.equal((await opState(src, ready)).status, 'READY');
+  const adopted = await bkOf(src).adoptRestoredDatabase({ backupId: 'bkO6', manifestSha256: made.manifestSha256, takenAt: made.takenAt, restoreId: 'adO6' });
+  assert.equal(adopted.status, 'HELD');
+  await closedPosture(src);
+  assert.equal((await bkOf(src).adoptRestoredDatabase({ backupId: 'bkO6', restoreId: 'adO6b' })).status, 'ALREADY_ADOPTED');
+  assert.equal((await src.query('SELECT authority_epoch::text AS e FROM catalog_libraries WHERE user_id = $1', [A.userId])).rows[0].e, String(Number(A.epoch) + 1));
+}));

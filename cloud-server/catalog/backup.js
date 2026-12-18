@@ -16,6 +16,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { CatalogQueryError } = require('./cursor');
+const { partJobId } = require('./contract');
+const { enqueue } = require('./queue');
+const { PART_MAY_HAVE_SENT_SQL } = require('./operations'); // la misma condición de «pudo enviarse» que el cancel
 
 const SCHEMA = 'beatgaler.catalog-backup/1';
 const BATCH = 1000;
@@ -166,6 +169,23 @@ function createCatalogBackup({ pool, fileKeys = null, clock = () => new Date(), 
     // Friendships are outside this backup. Closing grants also revokes their linked doors.
     await q("UPDATE catalog_cowork SET state='CLOSED',reason='RESTORE',closed_at=now(),version=version+1 WHERE state<>'CLOSED'");
     await q("UPDATE access_doors SET state='REVOKED',revoked_at=now(),version=version+1 WHERE kind='COWORK' AND state='ACTIVE'");
+    // Ola 6: una operación delegada en vuelo ya no tiene permiso que la respalde; se cierra como un permiso retirado (FAILED, COWORK_CLOSED)
+    // en vez de esperar a que alguien la toque: nadie la instala y no bloquea la purga. Lo que pudo enviarse va a reconciliación (nunca se
+    // reenvía). El trigger de 0091 exige la marca de la operación en cada fila; se pone y se quita operación a operación.
+    const delegated = (await q(`SELECT o.user_id, o.operation_id FROM catalog_transfer_operations o
+      JOIN catalog_cowork_operations c USING (user_id, operation_id)
+      WHERE o.status NOT IN ('COMMITTED', 'CANCELED', 'FAILED') ORDER BY o.user_id, o.operation_id`)).rows;
+    for (const { user_id: uid, operation_id: operationId } of delegated) {
+      await q("SELECT set_config('beatgaler.cowork_operation', $1, true)", [operationId]);
+      await q(`UPDATE catalog_transfer_operations SET status = 'FAILED', completed_at = now(), last_error = 'COWORK_CLOSED'
+        WHERE user_id = $1 AND operation_id = $2`, [uid, operationId]);
+      const sent = (await q(`SELECT p.part_key FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2
+        AND p.dispatch_state = 'DISPATCHED' AND ${PART_MAY_HAVE_SENT_SQL} ORDER BY p.part_key`, [uid, operationId])).rows;
+      for (const { part_key: partKey } of sent) {
+        await enqueue({ query: q }, uid, { jobId: partJobId('reconcile', operationId, partKey), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
+      }
+    }
+    if (delegated.length) await q("SELECT set_config('beatgaler.cowork_operation', '', true)");
     const bumped = (await q('UPDATE catalog_libraries SET restore_hold = true, authority_epoch = authority_epoch + 1, updated_at = now()')).rowCount;
     await q("UPDATE catalog_transfer_capabilities SET status = 'REVOKED', resolved_at = now(), last_error = 'RESTORE' WHERE status = 'ISSUED'");
     // E77: un ticket de envío directo en curso al tomar el backup (REDEEMED) tiene efecto desconocido: queda INCIERTO (nunca se reenvía, C7.8).

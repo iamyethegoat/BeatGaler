@@ -128,6 +128,14 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
       }
       return { ...link, expiresAt: link.expiresAt.toISOString() };
     });
+    if (grant.replay) {
+      // Una repetición describe el enlace tal como está ahora: aceptado, cancelado o caducado ya no se entrega para copiarlo.
+      const now = (await pool.query(`SELECT state, version::text AS version, expires_at AS "expiresAt",
+        guest_id IS NULL AND state='PENDING' AND expires_at>now() AS open FROM catalog_cowork WHERE user_id=$1 AND grant_id=$2`,
+      [userId, grant.grantId])).rows[0];
+      if (!now) throw notFound('cowork');
+      if (!now.open) return { grantId: grant.grantId, state: now.state, version: now.version, expiresAt: now.expiresAt.toISOString(), path: null, replay: true };
+    }
     return { ...grant, path: invitePath(tokens.tokenFor({ ownerId: userId, doorId: grant.grantId, kekVersion }).token) };
   }
 
