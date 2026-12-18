@@ -56,7 +56,7 @@ describe("inboxRows", () => {
       notice(5, "COPY_SAVED", { actor: null, count: 2, subject: { beatId: "b2", name: "Kairo", actors: [] } }),
       notice(4, "PACK_ACTIVITY", { actor: null, count: 10, subject: { doorId: "d", packName: "Dark pack", opens: 6, downloads: 4, actors: [card("nine")] } }),
       notice(3, "PACK_ACTIVITY", { actor: null, count: 2, subject: { doorId: "d", packName: "Dark pack", opens: 2, downloads: 0 } }),
-      notice(2, "BEAT_RECEIVED", { subject: { ownerId: "u-mika", doorId: "d2", beats: [{ beatId: "b", name: "Haze", bpm: 104, key: "Gm" }], beatCount: 1, rights: "LISTEN" }, actions: ["PLAY"] }),
+      notice(2, "BEAT_RECEIVED", { subject: { ownerId: "u-mika", doorId: "d2", beats: [{ beatId: "b", name: "Haze", bpm: 104, key: "Gm" }], beatCount: 1 }, actions: ["PLAY"] }),
     ], NOW);
     expect(rows.map((row) => row.seq)).toEqual([9, 8, 6, 5, 4, 3, 2]);
     expect(rows[0]).toMatchObject({ title: [{ bold: "mika" }, " sent you a friend request"], actions: ["ACCEPT", "DECLINE"], requestId: "r1", meta: "2d", unread: true });
@@ -130,15 +130,13 @@ describe("Inbox", () => {
     expect(fake.callsTo("POST", "/inbox/read")).toHaveLength(0);
   });
 
-  it("saves only the downloadable beat, keeps Play, and opens an existing copy", async () => {
-    const received = (seq: number, rights: string, actions: string[]) => notice(seq, "BEAT_RECEIVED", {
-      subject: { rights, beats: [{ beatId: `b${seq}`, name: `Beat ${seq}` }], beatCount: 1 }, actions,
+  it("downloads and saves a received beat, keeps Play, and opens an existing copy", async () => {
+    const received = (seq: number, actions: string[]) => notice(seq, "BEAT_RECEIVED", {
+      subject: { beats: [{ beatId: `b${seq}`, name: `Beat ${seq}` }], beatCount: 1 }, actions,
     });
     fake.state.inbox = [
-      received(4, "LISTEN_DOWNLOAD", ["PLAY", "SAVE"]),
-      received(3, "LISTEN", ["PLAY", "SAVE"]),
-      received(2, "LISTEN_DOWNLOAD", ["PLAY"]),
-      received(1, "LISTEN_DOWNLOAD", ["PLAY", "SAVE"]),
+      received(4, ["PLAY", "SAVE"]),
+      received(1, ["PLAY", "SAVE"]),
     ];
     const saveCopy = vi.fn(async ({ beatId }: { beatId: string }) => {
       if (beatId === "b1") throw new CatalogApiError(409, "ALREADY_SAVED", "already saved", { beatId: "old-copy" });
@@ -146,10 +144,15 @@ describe("Inbox", () => {
     });
     const openCopy = vi.fn(), setNotice = vi.fn(), refresh = vi.fn(), onClose = vi.fn();
     const onSaveCopy = createSaveCopyAction({ copies: createCatalogCopies({ commands: { saveCopy } }), openCopy, setNotice, refresh });
-    await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={vi.fn()} />);
-    expect(buttons("Play")).toHaveLength(4);
+    const acquire = vi.fn(async () => ({ url: "blob:inbox", cacheKey: "b4", bytes: 42, release: vi.fn() }));
+    const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={acquire} />);
+    expect(buttons("Play")).toHaveLength(2);
     expect(buttons("Save a copy")).toHaveLength(2);
-    expect(buttons("Download")).toHaveLength(0);
+    await click(buttons("Download Beat 4")[0]);
+    expect(acquire).toHaveBeenCalledWith("u-mika", "b4", expect.any(AbortSignal), true);
+    expect(save.mock.instances[0]).toMatchObject({ href: "blob:inbox", download: "Beat 4.mp3" });
+    save.mockRestore();
     await click(buttons("Save a copy")[0]);
     expect(saveCopy).toHaveBeenCalledWith({ ownerId: "u-mika", beatId: "b4" }, expect.any(String));
     expect(buttons("Saved")[0].disabled).toBe(true);
@@ -162,7 +165,7 @@ describe("Inbox", () => {
     act(() => root.unmount());
     root = createRoot(host);
     await render(<InboxObject api={fake.api} onClose={onClose} onSaveCopy={onSaveCopy} acquire={vi.fn()} />);
-    expect(buttons("Play")).toHaveLength(4);
+    expect(buttons("Play")).toHaveLength(2);
     expect(buttons("Save a copy")).toHaveLength(1);
     expect(buttons("Saved")[0].disabled).toBe(true);
   });
@@ -295,24 +298,18 @@ describe("header and People", () => {
 });
 
 describe("Send to friend", () => {
-  it("uses just Allow download for download and save on an eligible beat", async () => {
+  it("sends just the selected beat and recipient", async () => {
     fake.state.people = [person("nine", "FRIEND")];
     const send = vi.fn().mockResolvedValue({});
-    const beat = { id: "b", name: "Haze", bpm: "84", key: "A", downloadable: true } as Beat;
+    const beat = { id: "b", name: "Haze", bpm: "84", key: "A" } as Beat;
     await render(<SendToFriend beats={[beat]} send={send} onClose={vi.fn()} onSent={vi.fn()} />);
-    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(1);
-    expect(host.textContent).toContain("They can download it and save a copy");
-    const toggle = buttons("Allow download")[0];
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    await click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await click(toggle);
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(0);
     await click(Array.from(host.querySelectorAll(".bg-row-text b")).find(el => el.textContent === "nine"));
     await click(buttons("Send to 1 friend")[0]);
-    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"], allowDownload: true });
+    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"] });
   });
 
-  it("lists only friends, disables download, translates errors and retries with the same key", async () => {
+  it("lists only friends, translates errors and retries with the same key", async () => {
     fake.state.people = [person("nine", "FRIEND"), person("stranger"), person("waiting", "OUTGOING")];
     const send = vi.fn().mockRejectedValueOnce(new CatalogApiError(409, "NOT_FRIENDS", "internal")).mockResolvedValue({});
     const done = vi.fn();
@@ -320,15 +317,12 @@ describe("Send to friend", () => {
     expect(rowTitles()).toContain("nine");
     expect(rowTitles()).not.toContain("stranger");
     expect(rowTitles()).not.toContain("waiting");
-    expect(buttons("Allow download")[0].disabled).toBe(true);
-    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(1);
-    expect(host.textContent).toContain("This beat can't be downloaded or saved");
     await click(Array.from(host.querySelectorAll(".bg-row-text b")).find(el => el.textContent === "nine"));
     await click(buttons("Send to 1 friend")[0]);
     expect(host.textContent).toContain("only send beats to current friends");
     expect(host.textContent).not.toContain("NOT_FRIENDS");
     await click(buttons("Send to 1 friend")[0]);
-    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"], allowDownload: false });
+    expect(send.mock.calls[0][0]).toEqual({ beatIds: ["b"], toUserIds: ["u-nine"] });
     expect(send.mock.calls[0][1]).toBeTruthy();
     expect(send.mock.calls[1][1]).toBe(send.mock.calls[0][1]);
     expect(done).toHaveBeenCalledTimes(1);

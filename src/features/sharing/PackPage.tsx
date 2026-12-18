@@ -6,7 +6,7 @@ import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBack
 import { Button, Dot, Icon, List, MenuButton, Row, shortKey, type MenuItem } from "../../design-system/components";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
 import { packActivityLine, packStatusLine, pileOf } from "./PacksRow";

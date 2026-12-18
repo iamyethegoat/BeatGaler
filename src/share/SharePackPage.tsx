@@ -5,7 +5,7 @@
 //    del primer beat se prepara al montar: tocar Play suena al momento.
 //  - Portadas descifradas en memoria (`shareMedia`), pedidas cuando su fila se ve; sin portada, el fondo propio del beat (como en la galería).
 //  - El dueño aparece como metadato (pack: «dueño · N beats»; enlace: «dueño · BPM · tonalidad») y como autor (ID3) del MP3 que se descarga.
-//  - Descargas: solo el MP3 que el dueño permitió (`files`); «Download all» en un ZIP sin compresión, con su avance en el botón.
+//  - Descargas: MP3 por beat; «Download all» en un ZIP sin compresión, con su avance en el botón.
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -15,7 +15,7 @@ import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
 import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
-import { beatMp3, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
+import { downloadMaster, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import type { ShareBeat, SharePage } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
@@ -266,8 +266,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     if (downloading.current.has(beat.beatId)) return;
     downloading.current.add(beat.beatId);
     setToast({ text: `Downloading ${beat.name}.mp3`, download: true });
-    void beatMp3(beat, ports).then((got) => {
-      if (!got) return;
+    void downloadMaster(beat, ports).then((got) => {
       saveBlobWithBrowser(got.blob, got.filename);
       session.downloaded(beat.beatId);
     }, () => setToast({ text: `Couldn't download ${beat.name}.` }))
@@ -281,14 +280,12 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       else if (result.status === "too-large") setToast({ text: "This pack is too big to download at once. Download each beat." });
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
   };
-  const canDownload = (beat: ShareBeat) => page.downloads && mp3Of(beat) !== null;
   const owner = page.ownerName;
-  const anyDownload = beats.some(canDownload);
   function beatActions(beat: ShareBeat) {
     const door = session.report?.doorToken, ownerId = page.ownerId;
     if (!door) return [];
     const report = { id: "report", label: "Report", run: () => setReportBeat(beat) };
-    if (!ownerId || !canDownload(beat)) return [report];
+    if (!ownerId) return [report];
     return [{ id: "save", label: "Save a copy", run: () => {
       const hash = new URLSearchParams({ door, owner: ownerId, beat: beat.beatId });
       window.open(`/save#${hash}`, "_blank", "noopener,noreferrer");
@@ -308,8 +305,8 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <p>{[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
-              {anyDownload && <Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
-                data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />}
+              <Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
+                data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />
             </div>
           </header>
           <List>
@@ -323,7 +320,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
                     {(open, toggle) => <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`}
                       aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
                   </MenuButton>}
-                  {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
+                  <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />
                 </div>} />;
             })}
           </List>
@@ -334,7 +331,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <p>{[owner, noteOf(link)].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
-              {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
+              <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />
               {beatActions(link).map(action => <Button key={action.id} variant={action.id === "report" ? "bare" : "normal"} size={36} onClick={action.run}>{action.label}</Button>)}
             </div>
           </header>

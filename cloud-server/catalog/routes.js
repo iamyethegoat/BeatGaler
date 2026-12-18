@@ -105,7 +105,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
-    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide), beatDownload: Boolean(publicSide),
+    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide),
     reports: Boolean(publicSide) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
@@ -270,12 +270,12 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey, doorToken: body(req).doorToken ?? null }) })));
   router.post(`${CATALOG_PREFIX}/inbox/send`, withDoors(async (req, _res, userId) => {
     if (!social?.send) throw notFound('route');
-    const { beatIds, toUserIds, allowDownload } = body(req);
-    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds, allowDownload }) };
+    const { beatIds, toUserIds } = body(req);
+    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds }) };
   }));
   router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
     const b = body(req);
-    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],
+    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, beatIds: b.beatIds ?? [],
       startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null }) };
   }));
   router.post(`${CATALOG_PREFIX}/doors/:doorId/members`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.addMember({ userId, ...writeHeaders(req),
@@ -289,7 +289,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.get(`${CATALOG_PREFIX}/shares`, withShares(async (_req, _res, userId) => ({ body: await doors.shares.summary({ userId }) })));
   router.post(`${CATALOG_PREFIX}/packs`, withShares(async (req, _res, _userId, order) => {
     const b = body(req);
-    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, allowDownloads: b.allowDownloads, expires: b.expires })) };
+    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, expires: b.expires })) };
   }));
   router.get(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, res, userId) => {
     const pack = await doors.shares.getPack({ userId, packId: req.params.packId });
@@ -301,9 +301,9 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.post(`${CATALOG_PREFIX}/packs/:packId/beats`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.addPackBeats(order({ ...packChange(req), beatIds: body(req).add })) })));
   router.post(`${CATALOG_PREFIX}/packs/:packId/beats/remove`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.removePackBeats(order({ ...packChange(req), beatIds: body(req).remove })) })));
   router.post(`${CATALOG_PREFIX}/packs/:packId/delete`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.deletePack(order(packChange(req))) })));
-  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId, allowDownload: body(req).allowDownload })) })));
+  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId })) })));
   router.patch(`${CATALOG_PREFIX}/links/:linkId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updateLink(order({
-    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn, allowDownload: body(req).allowDownload })) })));
+    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn })) })));
   // Copias guardadas (Ola 5): registrada siempre; sin amigos ni Inbox (copies = null) responde 404 como un recurso que no existe.
   router.post(`${CATALOG_PREFIX}/copies`, handle(async (req, _res, userId) => {
     if (!copies) throw notFound('route');

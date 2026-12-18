@@ -6,7 +6,7 @@
 //    Telegram por Direct B, con la clave de caché `(epoch, beat, fileId, revision)`. Sin clave no hay acceso: nunca una lectura en claro.
 //    La clave se desenvuelve después del COMMIT de la lectura.
 //  - `confirmBytes`: el navegador atestigua el hash de los bytes (cifrados) que recibió.
-//  - `loadAccessRow` / `toAccessDto` / `purposeOf`: la fila y la forma de la respuesta, compartidas con el acceso de visitantes (puertas).
+//  - `loadAccessRow` / `toAccessDto` / `validateSlot`: la fila y la forma de la respuesta, compartidas con el acceso de visitantes (puertas).
 //  El Cloud no transmite bytes: no hay concesiones por token, URLs de medios ni gateway de lectura. Multipart: todas las partes en orden.
 // Solo SQL + desenvolver la clave.
 
@@ -17,10 +17,9 @@ const { loadFileKey, keyMissing, noKeyring } = require('./file-keys');
 const ACCESS_TTL_MS = 15 * 60_000; // validez orientativa de la respuesta en la caché del cliente (las referencias cambian con la versión)
 const FILE_ID_RE = /^[A-Za-z0-9._:@+-]{1,256}$/;
 
-// D5: el propósito lo fija el slot, nunca el cliente. Escuchar: MASTER y ARTWORK; descargar: PROJECT y FILES:n.
-function purposeOf(slotKey) {
-  if (slotKey === 'MASTER' || slotKey === 'ARTWORK') return 'LISTEN';
-  if (slotKey === 'PROJECT' || /^FILES:[0-9]{1,6}$/.test(String(slotKey))) return 'DOWNLOAD';
+function validateSlot(slotKey) {
+  if (slotKey === 'MASTER' || slotKey === 'ARTWORK') return true;
+  if (slotKey === 'PROJECT' || /^FILES:[0-9]{1,6}$/.test(String(slotKey))) return true;
   throw new TypeError('unknown slot');
 }
 
@@ -63,7 +62,7 @@ function problemOf(fv, parts, key) {
 }
 
 // Fila de acceso de un archivo del dueño en su generación activa, por fileId o por (beatId, slotKey); null si no existe. Lleva `problem`
-// (null si se puede servir) y `purpose`. Se llama dentro de la lectura del dueño; la clave sigue envuelta.
+// (null si se puede servir). Se llama dentro de la lectura del dueño; la clave sigue envuelta.
 async function loadAccessRow(client, { ownerId, fileId = null, beatId = null, slotKey = null } = {}) {
   const lib = (await client.query('SELECT active_generation_id FROM catalog_libraries WHERE user_id = $1', [ownerId])).rows[0];
   if (!lib || !lib.active_generation_id) return null;
@@ -74,9 +73,10 @@ async function loadAccessRow(client, { ownerId, fileId = null, beatId = null, sl
   if (!fv) return null;
   const parts = (await client.query(PARTS_SQL, [ownerId, gen, fv.file_id])).rows;
   const key = await loadFileKey(client, { userId: ownerId, generationId: gen, fileId: fv.file_id });
+  if (fv.slot_key) validateSlot(fv.slot_key);
   return {
     ownerId, generationId: gen, fileId: fv.file_id, beatId: fv.beat_id, role: fv.role, slotKey: fv.slot_key, revision: fv.revision, filename: fv.filename, mime: fv.mime,
-    purpose: fv.slot_key ? purposeOf(fv.slot_key) : null, parts, key, problem: problemOf(fv, parts, key),
+    parts, key, problem: problemOf(fv, parts, key),
   };
 }
 
@@ -155,4 +155,4 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
 
 function buildCatalogMedia(options = null) { return options && options.pool && options.authority ? createCatalogMedia(options) : null; }
 
-module.exports = { ACCESS_TTL_MS, purposeOf, loadAccessRow, toAccessDto, createCatalogMedia, buildCatalogMedia };
+module.exports = { ACCESS_TTL_MS, validateSlot, loadAccessRow, toAccessDto, createCatalogMedia, buildCatalogMedia };

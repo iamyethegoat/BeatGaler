@@ -14,9 +14,9 @@ export type ShareSlot = "MASTER" | "ARTWORK" | `FILES:${number}`;
 export interface ShareFile { slot: ShareSlot; filename: string; mime: string; plainSize: number }
 export interface ShareBeat {
   beatId: string; name: string; bpm: number | null; key: string | null; color: string | null; color2: string | null; hasArtwork: boolean;
-  /** Solo lo descargable. */ files: ShareFile[];
+  files: ShareFile[];
 }
-export interface SharePage { ownerId?: string; kind: ShareKind; /** LINK: el nombre del beat. */ title: string; ownerName: string | null; expiresAt: string | null; downloads: boolean; beats: ShareBeat[] }
+export interface SharePage { ownerId?: string; kind: ShareKind; /** LINK: el nombre del beat. */ title: string; ownerName: string | null; expiresAt: string | null; beats: ShareBeat[] }
 /** `media.toAccessDto` sin `epoch` ni `revisionLibrary`; `cacheKey = keyId:revision`. La clave llega en base64url. */
 export type ShareMediaAccess = Omit<MediaAccess, "encryption" | "epoch" | "revisionLibrary"> & { encryption: MediaEncryption<string> | null };
 export interface ShareAccessItem { beatId: string; slot: ShareSlot; /** null = no disponible. */ access: ShareMediaAccess | null }

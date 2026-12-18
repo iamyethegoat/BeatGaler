@@ -2,7 +2,7 @@
 // webFetchBoundary.installWebFetchBoundary). Cadena: coordinador CSRF -> frontera de credenciales (solo Web) -> fetch nativo.
 // Las aserciones son el contrato: no se cambian al refactorizar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WEB_CSRF_SESSION_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";
 
 const CSRF_COOKIE = "__Host-beatgaler_csrf";
 const REMOTE_HOST = "desktop-7l93a0j.tailabe8ff.ts.net";

@@ -6,8 +6,7 @@ const { publicProfileSql } = require('./public-visibility');
 const fields = "p.handle, p.line";
 function card(row) {
   const handle = row.handle ?? row.username;
-  return { userId: row.id, handle, displayName: handle, line: row.line ?? '',
-    avatar: null };
+  return { userId: row.id, handle, displayName: handle, line: row.line ?? '' };
 }
 
 async function loadUserCards(client, ids) {

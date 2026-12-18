@@ -111,10 +111,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       ? () => window.location.assign(publicProfilePath({ handle: owner.handle }))
       : profile.edit;
   }, [profile.current, profile.edit]);
-  const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility" | "downloadable">) => {
+  const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility">) => {
     setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, ...change } } : open);
   }, [setDrawer]);
-  const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, beatDownload: services.beatDownload === true, mutations: services.mutations, profile,
+  const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, mutations: services.mutations, profile,
     rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation, onSaved: onSharingSaved });
   const moderation = useOwnerModeration({
     accountId,
@@ -226,7 +226,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onSaveVisibility={scope.connectionState === "online" ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} onSaveDownload={scope.connectionState === "online" ? visibility.saveDownload : undefined} />
+          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}

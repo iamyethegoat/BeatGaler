@@ -39,25 +39,23 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BULK_KINDS = Object.freeze(['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE']);
 const PRIVACIES = Object.freeze(['PRIVATE', 'PUBLIC']);
 
-// Solo el PATCH individual admite downloadable. BULK_PATCH conserva su contrato de privacidad.
-function sharingOf(sharing, single = false) {
+function sharingOf(sharing) {
   if (sharing == null) return null;
-  const valid = (k) => k === 'privacy' ? PRIVACIES.includes(sharing.privacy)
-    : single && k === 'downloadable' && typeof sharing.downloadable === 'boolean';
+  const valid = (k) => k === 'privacy' && PRIVACIES.includes(sharing.privacy);
   if (typeof sharing !== 'object' || Array.isArray(sharing) || !Object.keys(sharing).length || !Object.keys(sharing).every(valid)) throw inputInvalid('SHARING');
   return sharing;
 }
 
 // La carpeta controla solo la privacidad.
 async function writeSharing(client, uid, beatId, share) {
-  const cur = (await client.query('SELECT privacy, downloadable, folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = $2 FOR UPDATE', [uid, beatId])).rows[0]
-    || { privacy: 'PRIVATE', downloadable: false, folder_id: null };
-  const { privacy = cur.privacy, downloadable = cur.downloadable } = share;
-  if (privacy === cur.privacy && downloadable === cur.downloadable) return { status: 'SAME' };
-  if (privacy !== cur.privacy && cur.folder_id !== null) return { status: 'FOLDER', folderId: cur.folder_id };
-  await client.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, $3, $4)
-    ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, downloadable = EXCLUDED.downloadable,
-      version = catalog_beat_sharing.version + 1, updated_at = now()`, [uid, beatId, privacy, downloadable]);
+  const cur = (await client.query('SELECT privacy, folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = $2 FOR UPDATE', [uid, beatId])).rows[0]
+    || { privacy: 'PRIVATE', folder_id: null };
+  const { privacy } = share;
+  if (privacy === cur.privacy) return { status: 'SAME' };
+  if (cur.folder_id !== null) return { status: 'FOLDER', folderId: cur.folder_id };
+  await client.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, $3)
+    ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy,
+      version = catalog_beat_sharing.version + 1, updated_at = now()`, [uid, beatId, privacy]);
   return { status: 'CHANGED' };
 }
 const folderControls = (folderId) => new CatalogQueryError('FOLDER_CONTROLS_VISIBILITY', 409, 'the folder decides the visibility of its beats', { folderId });
@@ -151,15 +149,15 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         extra.setId || null, extra.selectionId || null, extra.selectionVersion ?? null, extra.expectedRevision ?? null, extra.totalFrozen ?? 0, extra.frontierBeatId || null]);
     return operationId;
   }
-  // withSharing: añade sharing { privacy, downloadable, publishedAt } (la respuesta de un PATCH con sharing).
+  // withSharing: añade sharing { privacy, publishedAt } (la respuesta de un PATCH con sharing).
   const beatDto = async (client, uid, gen, beatId, { withSharing = false } = {}) => {
     const r = (await client.query(`SELECT ${PATCH_BEAT_COLUMNS}${withSharing ? `,
-        (SELECT json_build_object('privacy', s.privacy, 'downloadable', s.downloadable, 'publishedAt', s.published_at) FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS sharing` : ''}
+        (SELECT json_build_object('privacy', s.privacy, 'publishedAt', s.published_at) FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS sharing` : ''}
       FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3`, [uid, gen, beatId])).rows[0];
     const dto = patchBeatDto(r);
     if (!dto || !withSharing) return dto;
     const sh = r.sharing || { privacy: 'PRIVATE', publishedAt: null };
-    return { ...dto, sharing: { privacy: sh.privacy, downloadable: sh.downloadable === true, publishedAt: sh.publishedAt ? new Date(sh.publishedAt).toISOString() : null } };
+    return { ...dto, sharing: { privacy: sh.privacy, publishedAt: sh.publishedAt ? new Date(sh.publishedAt).toISOString() : null } };
   };
   const lockBeats = async (client, uid, gen, beatIds) => (await client.query(`SELECT beat_id, state, version::text AS version, legacy_json, manual_rank::text AS manual_rank FROM catalog_beats
       WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) ORDER BY beat_id COLLATE "C" FOR UPDATE`, [uid, gen, beatIds])).rows;
@@ -168,7 +166,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
   async function patchBeat({ userId, beatId, era, epoch, idempotencyKey, expectedVersion, ifMatch = null, patch, sharing } = {}) {
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
     if (Buffer.byteLength(JSON.stringify(patch ?? null), 'utf8') > BODY_METADATA_BYTES) throw new CatalogQueryError('PAYLOAD_TOO_LARGE', 413, 'patch exceeds 64 KiB', { max_bytes: BODY_METADATA_BYTES });
-    const share = sharingOf(sharing, true);
+    const share = sharingOf(sharing);
     // patch y/o sharing: con sharing solo, el documento no se toca.
     const v = share && (patch === undefined || patch === null) ? { ok: true, set: {} } : rules.validatePatch(patch, { allowArtworkRemoval: true });
     if (!v.ok) throw inputInvalid('PATCH', { errors: v.errors });

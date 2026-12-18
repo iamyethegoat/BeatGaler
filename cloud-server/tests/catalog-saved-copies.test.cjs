@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const { createSavedCopies } = require('../catalog/saved-copies');
 const media = require('../catalog/media');
 
-test('copies only consult the existing copy after a usable PROFILE download', async (t) => {
+test('copies only consult the existing copy after a usable PROFILE door', async (t) => {
   const ownerId = 'author';
-  const beat = { ownerId, state: 'ACTIVE', profileVisible: true, downloadable: false };
-  const door = { ownerId, doorId: 'profile', kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD',
+  const beat = { ownerId, state: 'ACTIVE', profileVisible: false };
+  const door = { ownerId, doorId: 'profile', kind: 'PROFILE', mode: 'OPEN',
     state: 'ACTIVE', startsAt: null, expiresAt: null };
   const client = {
     release() {},
@@ -29,7 +29,7 @@ test('copies only consult the existing copy after a usable PROFILE download', as
   });
   const save = () => copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request' });
   await assert.rejects(save(), { code: 'NOT_FOUND' });
-  beat.downloadable = true;
+  beat.profileVisible = true;
   beat.profileVisible = false;
   await assert.rejects(save(), { code: 'NOT_FOUND' });
   assert.equal(rewrapForHolder.mock.callCount(), 0);

@@ -1,5 +1,5 @@
 import { getBeatGalerAuthToken, getResolvedCloudApiBase } from "../auth/webSession";
-import { readWebCsrfToken } from "../auth/webSessionBootstrap";
+import { readWebCsrfToken } from "../../lib/webCsrfToken";
 import { getWebClientId } from "../../lib/webClientId";
 import type { PreparedWebTempAuth } from "./webTempAuth";
 import { bindLease, bindLeaseRenewal, checkLeaseRenewal, type LeaseBindOptions, type WebTransportSession, type WebTransportSessionPublic } from "./webTransportLease";

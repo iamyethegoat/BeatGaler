@@ -72,9 +72,7 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
       current = beat;
       player.play(indexOf(beat));
     },
-    canDownload: (beat: PublicBeat) => beat.downloadable === true,
     async onDownload(beat: PublicBeat) {
-      if (!beat.downloadable) return;
       const result = await downloadMaster(beat, { media, ownerName: handle, artworkUrl: id => covers.get(id) ?? null }, signal);
       if (!signal.aborted) saveBlobWithBrowser(result.blob, result.filename);
     },

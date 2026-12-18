@@ -42,7 +42,7 @@ test('S1: published_at lo pone la base (PUBLIC → ahora, sigue PUBLIC → igual
   await rawSharing(pool, lib, 'b000', 'PUBLIC');
   const first = await sharingOf(pool, lib, 'b000');
   assert.ok(first.published_at);
-  await pool.query("UPDATE catalog_beat_sharing SET downloadable = true, version = version + 1 WHERE owner_user_id = $1", [lib.userId]);
+  await pool.query("UPDATE catalog_beat_sharing SET version = version + 1 WHERE owner_user_id = $1", [lib.userId]);
   assert.equal((await sharingOf(pool, lib, 'b000')).published_at.getTime(), first.published_at.getTime(), 'sigue PUBLIC: misma fecha');
   await pool.query("UPDATE catalog_beat_sharing SET privacy = 'PRIVATE', published_at = now() WHERE owner_user_id = $1", [lib.userId]);
   const priv = await sharingOf(pool, lib, 'b000');
@@ -74,13 +74,11 @@ test('S1: nombre de carpeta único sin mayúsculas; un beat no entra en la carpe
   await rejects(pool.query("INSERT INTO catalog_events(user_id, event_seq, generation_id, revision, kind) VALUES ($1, 999, $2, 1, 'NOPE')", [A.userId, A.generationId]), '23514');
 }));
 
-test('S1: perfil con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
+test('S1: perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const R = await nativeLibrary(pool);
-  const door = async (lib, kind, mode = 'OPEN', token = null, rights = 'LISTEN_DOWNLOAD') => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6, $7)', [lib.userId, id, kind, mode, rights, token, token && 1]); return id; };
+  const door = async (lib, kind, mode = 'OPEN', token = null) => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6)', [lib.userId, id, kind, mode, token, token && 1]); return id; };
   const profileDoor = await door(A, 'PROFILE'); const linkDoor = await door(A, 'LINK', 'OPEN', sha('t'));
   const profile = (lib, doorId, handle) => pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [lib.userId, `pf-${uuid()}`, handle, doorId]);
-  assert.equal((await pool.query("SELECT download_overrides_beat FROM access_door_kinds WHERE kind = 'PROFILE'")).rows[0].download_overrides_beat, false);
-  await rejects(profile(A, await door(A, 'PROFILE', 'OPEN', null, 'LISTEN'), 'purp1234'), 'BGN04');
   await rejects(profile(A, await door(A, 'PROFILE', 'RESTRICTED'), 'purp1234'), 'BGN04');
   await rejects(profile(R, profileDoor, 'purp1234'), 'BGN04');
   await rejects(profile(A, linkDoor, 'purp1234'), 'BGN04');
@@ -107,7 +105,7 @@ test('S1: backup y restore llevan perfiles, carpetas, peticiones, foto y las tab
   const A = await nativeLibrary(src); const R = await nativeLibrary(src);
   await seedBeats(src, A, 2);
   const doorId = `door-${uuid()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD')", [A.userId, doorId]);
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [A.userId, doorId]);
   await src.query("INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, 'purp1234', $3)", [A.userId, `pf-${uuid()}`, doorId]);
   const fA = `fo-${uuid()}`;
   await src.query("INSERT INTO catalog_folders(user_id, folder_id, name, visibility) VALUES ($1, $2, 'Live', 'PUBLIC')", [A.userId, fA]);
@@ -297,7 +295,7 @@ test('S4: listBeats folder= con cursores en los dos sentidos, loose=true, visibi
   // Punto amarillo: una puerta ACTIVE y vigente; una revocada o caducada no cuenta.
   const door = async (beatId, expiresAt = null) => {
     const d = `door-${uuid()}`;
-    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version, expires_at) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1, $4)", [lib.userId, d, sha(d), expiresAt]);
+    await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version, expires_at) VALUES ($1, $2, 'LINK', 'OPEN', $3, 1, $4)", [lib.userId, d, sha(d), expiresAt]);
     await pool.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, d, beatId]);
   };
   await door(beats[3]); await door(beats[6], new Date(Date.now() - 60_000));

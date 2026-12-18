@@ -7,16 +7,14 @@ const validIds = (ids, max) => Array.isArray(ids) && ids.length > 0 && ids.lengt
 const notFriends = userIds => new CatalogQueryError('NOT_FRIENDS', 409, 'only friends can receive beats', { userIds });
 
 function createInboxSend({ doorStore, inbox, limits, recipientsPerSend, areFriends, lockUsers }) {
-  return async function send({ userId, era, epoch, idempotencyKey, beatIds, toUserIds, allowDownload }) {
+  return async function send({ userId, era, epoch, idempotencyKey, beatIds, toUserIds }) {
     if (!validIds(beatIds, 20)) throw inputInvalid('BEAT_IDS');
     if (!validIds(toUserIds, recipientsPerSend)) throw inputInvalid('TO_USER_IDS');
-    if (typeof allowDownload !== 'boolean') throw inputInvalid('PERMISSIONS');
     if (toUserIds.includes(userId)) throw notFriends([userId]);
     const recipients = [...toUserIds].sort();
-    const rights = allowDownload ? 'LISTEN_DOWNLOAD' : 'LISTEN';
     await limits.consume('send', userId);
     const result = await doorStore.createDoor({
-      userId, era, epoch, idempotencyKey, beatIds, memberUserIds: recipients, rights, kind: 'INBOX', mode: 'RESTRICTED',
+      userId, era, epoch, idempotencyKey, beatIds, memberUserIds: recipients, kind: 'INBOX', mode: 'RESTRICTED',
       async inTx(client, uid, { doorId }) {
         await lockUsers(client, uid, ...recipients);
         const missing = [];
@@ -29,7 +27,7 @@ function createInboxSend({ doorStore, inbox, limits, recipientsPerSend, areFrien
         // One playable row per beat also keeps long selections within the 4 KiB notice budget.
         for (const id of recipients) for (const beat of beats) {
           const notice = await inbox.notify(client, { userId: id, actorUserId: uid, kind: 'BEAT_RECEIVED', refId: doorId,
-            subject: { ownerId: uid, doorId, rights, beats: [beat], beatCount: 1 } });
+            subject: { ownerId: uid, doorId, beats: [beat], beatCount: 1 } });
           if (notice.seq === null) throw notFriends([id]);
         }
       },

@@ -272,7 +272,7 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   }
   await src.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind, detail) VALUES ('dr-test', 'Bot20', 'MISSING', 'lab')");
   const doorId = `door-${crypto.randomUUID()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1)", [lib.userId, doorId, sha('door-token')]);
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', $3, 1)", [lib.userId, doorId, sha('door-token')]);
   await src.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, doorId, A.beatId]);
   await src.query("INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) VALUES ($1, $2, 'u-friend')", [lib.userId, doorId]);
   await src.query("INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, 'k-door', $2, '{}')", [lib.userId, sha('request')]);
@@ -306,7 +306,7 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   });
   const changes = {
     'fila cambiada': "UPDATE access_door_kinds SET priority = 99 WHERE kind = 'PROFILE'",
-    'fila de más': "INSERT INTO access_door_kinds(kind, priority, download_overrides_beat, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 70, false, 'ITEMS', true, false, '0099')",
+    'fila de más': "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 70, 'ITEMS', true, false, '0099')",
   };
   for (const [label, change] of Object.entries(changes)) {
     await withTarget(async (dst) => {
@@ -327,7 +327,7 @@ test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tra
   const A = await nativeLibrary(src); const V = await nativeLibrary(src); const m = modules(src);
   const beat = await importBeat(m, A, 'Shared', [900]);
   const { shares } = buildDoors({ enabled: true, pool: src, authority: m.a, fileKeys: testFileKeys(), keyring: testKeyring(), resolveAccess: async () => ({}) });
-  await src.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, 'PRIVATE', true)", [A.userId, beat.beatId]);
+  await src.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, 'PRIVATE')", [A.userId, beat.beatId]);
   // Ola 3: el enlace lo crea share-store; el token sale de su ruta /l/<token>.
   const link = { doorToken: (await shares.linkForBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beat.beatId })).link.path.split('/').pop() };
   const copies = createSavedCopies({ pool: src, authority: m.a, fileKeys: testFileKeys(), resolveAccess: async () => ({ maxBeats: null }), inbox: createInbox({ pool: src }) });

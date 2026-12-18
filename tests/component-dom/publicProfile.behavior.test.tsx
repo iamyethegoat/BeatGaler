@@ -12,7 +12,7 @@ import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
 
 const folderId = "fo-00000000-0000-4000-8000-000000000001";
-const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], image: null, xVerified: false, publicBeats: 3, publicFolders: 1 };
+const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], xVerified: false, publicBeats: 3, publicFolders: 1 };
 const folder = { folderId, name: "Late nights", beatCount: 1, coverBeatIds: ["inside"] };
 const beat = (beatId: string, name: string): PublicBeat => ({
   beatId, name, bpm: 120, key: "A minor", tags: ["Dark"], color: null, color2: null, artwork: null,
@@ -133,7 +133,7 @@ describe("public profile", () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.includes("/social/v1/people?")) return Response.json({ items: [{
-        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "NONE",
+        user: { userId: "u-mika", handle: "mika", displayName: "mika" }, relationship: "NONE",
         counts: { friends: 1 }, status: null,
       }], next: null });
       if (path.endsWith("/friends/requests")) return Response.json({ state: "PENDING", requestId: "r-1" }, { status: 201 });
@@ -200,7 +200,7 @@ describe("public profile", () => {
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/social/v1/people?")) return Response.json({ items: [{
-        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "FRIEND",
+        user: { userId: "u-mika", handle: "mika", displayName: "mika" }, relationship: "FRIEND",
         counts: { friends: 2 }, status: null,
       }], next: null });
       if (url.endsWith("/catalog/v1/context")) return Response.json({ authority_era: "1", authority_epoch: "2", capabilities: { inboxSend: true } });
@@ -226,7 +226,7 @@ describe("public profile", () => {
     expect(send).not.toHaveBeenCalled();
     await act(async () => (host.querySelector(".bg-row-text b") as HTMLElement).click());
     await click("Send to 1 friend");
-    expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"], allowDownload: false },
+    expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"] },
       expect.objectContaining({ "X-Catalog-Era": "1", "X-Catalog-Epoch": "2", "Idempotency-Key": expect.any(String) }));
     expect(host.querySelector('[data-notice-tone="success"][role="status"]')?.textContent).toBe("Sent to Inbox");
     await click("Dismiss notice");
@@ -280,25 +280,30 @@ describe("public profile", () => {
     expect(host.querySelector('[role="dialog"] .bg-list img')?.getAttribute("src")).toBe(cover);
   });
 
-  it("offers an actual login link to anonymous visitors and gates both actions", async () => {
+  it("downloads a beat inside a public folder without a session", async () => {
+    const onDownload = vi.fn(async () => {});
+    await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(server())}
+      route={{ handle: "mika", folderId }} onNavigate={vi.fn()} actions={{ signedIn: false, onDownload }} />));
+    await click("More options for Moonlight");
+    await click("Download");
+    expect(onDownload).toHaveBeenCalledExactlyOnceWith(inside);
+  });
+
+  it("offers an actual login link to anonymous visitors and lets them download", async () => {
     const onDownload = vi.fn(async () => {});
     const onSaveCopy = vi.fn(async () => {});
     const api = createPublicProfileApi(server());
-    const render = async (signedIn: boolean, allowed: boolean) => {
+    const render = async (signedIn: boolean) => {
       await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()}
-        actions={{ signedIn, onDownload, canDownload: () => allowed, onSaveCopy, canSaveCopy: () => allowed }} />));
+        actions={{ signedIn, onDownload, onSaveCopy }} />));
       await click("More options for City lights");
     };
-    await render(false, false);
+    await render(false);
     expect(named("Log in")?.getAttribute("href")).toBe("/login");
-    expect(named("Save a copy")).toBeUndefined();
-    expect(named("Download")).toBeUndefined();
-    await click("More options for City lights");
-    await render(false, true);
     expect(named("Save a copy")).toBeUndefined();
     expect(named("Download")).toBeDefined();
     await click("More options for City lights");
-    await render(true, true);
+    await render(true);
     expect(named("Log in")).toBeUndefined();
     await click("Save a copy");
     expect(onSaveCopy).toHaveBeenCalledExactlyOnceWith(loose);
@@ -312,14 +317,14 @@ describe("public profile", () => {
   });
 });
 
-it("a signed-in visitor sees Download and Save a copy only for downloadable beats", async () => {
+it("a signed-in visitor sees Download and Save a copy for every beat", async () => {
   const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
   const session = await import("../../src/features/auth/webSession");
   vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
   vi.spyOn(session, "restoreBeatGalerSession").mockResolvedValue({} as NonNullable<Awaited<ReturnType<typeof session.restoreBeatGalerSession>>>);
   const fallback = server();
   const api = createPublicProfileApi(async input => String(input).includes("/beats?")
-    ? Response.json({ items: [{ ...inside, downloadable: false }, { ...loose, downloadable: true }], nextCursor: null })
+    ? Response.json({ items: [inside, loose], nextCursor: null })
     : fallback(input));
   await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
   await click("More options for City lights");
@@ -327,8 +332,8 @@ it("a signed-in visitor sees Download and Save a copy only for downloadable beat
   expect(named("Save a copy")).toBeDefined();
   await click("More options for City lights");
   await click("More options for Moonlight");
-  expect(named("Download")).toBeUndefined();
-  expect(named("Save a copy")).toBeUndefined();
+  expect(named("Download")).toBeDefined();
+  expect(named("Save a copy")).toBeDefined();
 });
 
 it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
@@ -382,7 +387,7 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
       } })) });
     }
     if (String(input).includes("/beats?")) return Response.json({ items: [
-      { ...inside, downloadable: false, artwork: { revision: "1" } }, { ...loose, downloadable: true },
+      { ...inside, artwork: { revision: "1" } }, { ...loose },
     ], nextCursor: null });
     return fallback(input);
   });
@@ -397,7 +402,7 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
   expect(read).toHaveBeenCalledTimes(2);
   expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ session_id: "ds-visitor" }));
   await click("More options for Moonlight");
-  expect(named("Download")).toBeUndefined();
+  expect(named("Download")).toBeDefined();
   await click("More options for Moonlight");
   await click("More options for City lights");
   expect(named("Download")).toBeDefined();

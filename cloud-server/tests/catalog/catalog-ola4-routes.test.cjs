@@ -118,7 +118,6 @@ test('doors off: every profile, folder, moderation and public route answers 404;
         assert.deepEqual([r.status, r.body, r.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store'], `${method} ${p}`);
       }
     }
-    assert.equal((await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { downloadable: true } } })).status, 404);
     const patch = await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { privacy: 'PUBLIC' } } });
     assert.deepEqual([patch.status, patch.body.code], [404, 'NOT_FOUND']);
     const bulk = await call('POST', '/operations', { headers: W, body: { kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '1', sharing: { privacy: 'PUBLIC' } } });
@@ -137,12 +136,6 @@ test('doors on: /context announces profile, folders, visibility and reports; PAT
   await withServer({ commands: fakeCommands(calls), publicSide: fakeSide(calls) }, async (call) => {
     const caps = (await call('GET', '/context')).body.capabilities;
     assert.deepEqual([caps.profile, caps.folders, caps.visibility, caps.reports], [true, true, true, true]);
-    assert.equal(caps.beatDownload, true);
-    for (const downloadable of [true, false]) {
-      const change = await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { downloadable } } });
-      assert.equal(change.status, 200);
-      assert.deepEqual(last(calls, 'patch').sharing, { downloadable });
-    }
     const patch = await call('PATCH', '/beats/b1', { headers: { ...W, 'if-match': 'W/"2-1"' }, body: { sharing: { privacy: 'PUBLIC' } } });
     assert.equal(patch.status, 200);
     assert.deepEqual(last(calls, 'patch'), { userId: 'ua', beatId: 'b1', ...ORDER, expectedVersion: undefined, ifMatch: 'W/"2-1"', patch: undefined, sharing: { privacy: 'PUBLIC' } });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WEB_CSRF_SESSION_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";
 import { createWebCsrfCoordinatedFetch } from "../../src/features/auth/webCsrfFetchCoordinator";
 
 describe("Web CSRF fetch coordinator", () => {

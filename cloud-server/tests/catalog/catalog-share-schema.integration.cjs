@@ -37,8 +37,8 @@ async function tx(pool, fn) {
 const one = (pool, sql, params) => tx(pool, (c) => c.query(sql, params));
 const doorId = (n) => `door-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const door = (pool, n, kind, { mode = kind === 'INBOX' ? 'RESTRICTED' : 'OPEN', token = ['PACK', 'LINK'].includes(kind), kek = token ? 1 : null } = {}) => one(pool,
-  'INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-  ['u1', doorId(n), kind, mode, 'LISTEN', token ? sha(`token-${n}`) : null, kek]);
+  'INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6)',
+  ['u1', doorId(n), kind, mode, token ? sha(`token-${n}`) : null, kek]);
 const setDoor = (pool, n, set) => one(pool, `UPDATE access_doors SET ${set} WHERE door_id = $1`, [doorId(n)]);
 // n beats (b-<from>…) en una sola sentencia.
 const addBeats = (q, n, count, from = 0) => q.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
@@ -56,7 +56,7 @@ test('0060: PAUSED va y vuelve en PACK y LINK; no existe en un tipo sin token; R
   assert.equal(await setDoor(pool, 1, "state = 'NOPE'"), '23514');
   assert.equal(await door(pool, 3, 'INBOX'), 'OK');
   assert.equal(await setDoor(pool, 3, "state = 'PAUSED'"), 'BGN04', 'una puerta sin token no se apaga');
-  assert.equal(await one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, state) VALUES ('u1', $1, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD', 'PAUSED')", [doorId(4)]), 'BGN04');
+  assert.equal(await one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, state) VALUES ('u1', $1, 'PROFILE', 'OPEN', 'PAUSED')", [doorId(4)]), 'BGN04');
   // REVOKED no vuelve: ni a ACTIVE ni a PAUSED
   assert.equal(await setDoor(pool, 2, "state = 'REVOKED', revoked_at = now()"), 'OK');
   assert.equal(await setDoor(pool, 2, "state = 'ACTIVE', revoked_at = NULL"), 'BGN04');
@@ -145,13 +145,14 @@ test('0061: un arriendo de visitante usa un bot VISITOR y uno de cuenta un TRANS
 }));
 
 test('semilla de access_door_kinds = DOOR_KINDS tras todas las migraciones', () => withDb(async (pool) => {
-  const rows = (await pool.query('SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds')).rows;
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, downloadOverridesBeat: r.download_overrides_beat, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend }])),
+  const rows = (await pool.query('SELECT kind, priority, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds')).rows;
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.kind, { priority: r.priority, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend }])),
     JSON.parse(JSON.stringify(DOOR_KINDS)));
 }));
 
 test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums registrados, repetición sin cambios y checksum alterado → error', () => withDb(async (pool) => {
-  // una puerta LINK y un arriendo de la Ola 2 antes de subir
+  // The fixture predates 0084. Preserve both sharing rows and the original token door.
+  await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ('u1', 'a', 'PUBLIC', false), ('u1', 'b', 'PRIVATE', true)");
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ('u1', $1, 'LINK', 'OPEN', 'LISTEN', $2)", [doorId(1), sha('t')]);
   await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
   await pool.query("INSERT INTO transport_bots(id, family_id) VALUES ('Bot20', 'A')");
@@ -160,6 +161,8 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
   const all = mig.listMigrations();
   const up = await mig.applyMigrations(pool);
   assert.deepEqual(up.applied, all.map((m) => m.version).filter((v) => v > '0055'), 'sube todo lo de después de la Ola 2, sin saltos');
+  assert.deepEqual((await pool.query("SELECT beat_id, privacy FROM catalog_beat_sharing WHERE owner_user_id = 'u1' ORDER BY beat_id")).rows,
+    [{ beat_id: 'a', privacy: 'PUBLIC' }, { beat_id: 'b', privacy: 'PRIVATE' }]);
   assert.deepEqual(up.applied.slice(0, OLA3.length), OLA3);
   assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }], 'NOT VALID: la puerta de antes se queda');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 1'), 'OK', 'una puerta de antes puede recibir su primera versión de clave');

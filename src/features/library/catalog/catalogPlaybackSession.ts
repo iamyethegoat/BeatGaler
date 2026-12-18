@@ -15,7 +15,7 @@
 //  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat); la siguiente canción conocida sin consumir nada
 //    (cabeza de la cola o vecino secuencial) se precarga en segundo plano. Startup ≤14 referencias (prefetch acotado por el llamador).
 //    Teardown explícito en logout/cambio de cuenta.
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useSyncExternalStore } from "react";
 import { playbackFiltersIdentity } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogOrder, type CatalogQueryFilters, type CatalogSort } from "./catalogApi";

@@ -3,7 +3,7 @@
 // decision D8). It is checked while it is written and can change once every 30 days.
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, GlassObject, Icon } from "../../design-system/components";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { profileRefusalOf, type MyProfile, type MyProfileApi, type MyProfileRead } from "./myProfileApi";
 import { Soon } from "../comingSoon";
 import "../../components/objects.css";

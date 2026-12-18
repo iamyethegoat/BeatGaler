@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Button, Field, GlassObject, List, Row } from "../../design-system/components";
-import { readWebCsrfToken } from "../auth/webSessionBootstrap";
+import { readWebCsrfToken } from "../../lib/webCsrfToken";
 import { createCatalogApi, type CatalogBeatDto, type CatalogPage } from "../library/catalog/catalogApi";
 import { createSharesApi } from "../sharing/sharesApi";
 import { SendToFriend } from "../social/send/SendToFriend.tsx";

@@ -31,7 +31,7 @@ const NOT_EXPIRED = '(d.expires_at IS NULL OR d.expires_at > now())';
 const LIVE_PACK = `d.kind = 'PACK' AND d.state IN ('ACTIVE', 'PAUSED') AND ${NOT_EXPIRED}`;
 // Contadores anónimos de la puerta (access_door_stats): reproducciones, descargas y copias guardadas.
 const STATS_COLUMNS = 'coalesce(st.plays, 0)::text AS plays, coalesce(st.downloads, 0)::text AS downloads, coalesce(st.saves, 0)::text AS saves';
-const PACK_SQL = `SELECT d.door_id, d.state, d.rights, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title,
+const PACK_SQL = `SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title,
     ${STATS_COLUMNS}, (d.expires_at IS NOT NULL AND d.expires_at <= now()) AS expired
   FROM access_doors d JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   LEFT JOIN access_door_stats st ON st.owner_user_id = d.owner_user_id AND st.door_id = d.door_id`;
@@ -94,7 +94,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     }));
     return {
       ...summaryDto({ ...r, beat_count: beats.length, cover_beat_ids: beats.slice(0, 3).map((b) => b.beatId) }),
-      state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', allowDownloads: r.rights === 'LISTEN_DOWNLOAD', beats,
+      state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', beats,
     };
   }
   const linkDto = (r) => ({ linkId: r.door_id, beatId: r.beat_id, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', version: r.version, kek: r.token_kek_version });
@@ -142,7 +142,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
 
   // ---------- POST /packs ----------
   // Beats: `beatIds` (en ese orden) o `selection` (los seleccionados ahora, en el orden del conjunto; la selección no cambia). Uno de los dos.
-  async function createPack({ userId, era, epoch, idempotencyKey, title, beatIds, selection, allowDownloads, expires } = {}) {
+  async function createPack({ userId, era, epoch, idempotencyKey, title, beatIds, selection, expires } = {}) {
     const name = titleOf(title);
     const hasIds = beatIds !== undefined && beatIds !== null;
     const hasSelection = selection !== undefined && selection !== null;
@@ -150,11 +150,10 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     const ids = hasIds ? beatListOf(beatIds) : null;
     if (ids && ids.length !== beatIds.length) throw inputInvalid('BEAT_IDS');
     if (hasSelection && (typeof selection !== 'object' || typeof selection.selectionId !== 'string' || !['string', 'number'].includes(typeof selection.selectionVersion))) throw inputInvalid('SOURCE');
-    if (typeof allowDownloads !== 'boolean') throw inputInvalid('ALLOW_DOWNLOADS');
     if (typeof expires !== 'string' || !Object.hasOwn(EXPIRES_DAYS, expires)) throw inputInvalid('EXPIRES');
     const from = hasSelection ? { selectionId: selection.selectionId, selectionVersion: String(selection.selectionVersion) } : null;
     const limits = await limitsOf(userId);
-    const request = { title: name, beatIds: ids, selection: from, allowDownloads, expires };
+    const request = { title: name, beatIds: ids, selection: from, expires };
     return packCommand('createPack', { userId, era, epoch, idempotencyKey }, request, async (client, uid) => {
       const live = await livePacks(client, uid);
       if (live >= limits.maxPacks) throw packLimit(limits.maxPacks, live);
@@ -164,7 +163,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
       if (members.length > limits.maxPackBeats) throw beatsLimit(limits.maxPackBeats, members.length);
       const packId = `door-${randomUUID()}`;
       await insertDoor(client, uid, {
-        doorId: packId, kind: 'PACK', mode: 'OPEN', rights: allowDownloads ? 'LISTEN_DOWNLOAD' : 'LISTEN',
+        doorId: packId, kind: 'PACK', mode: 'OPEN',
         token: tokens.tokenFor({ ownerId: uid, doorId: packId }), expiresInDays: EXPIRES_DAYS[expires], beatIds: members,
       });
       await client.query('INSERT INTO access_door_packs(owner_user_id, door_id, title) VALUES ($1, $2, $3)', [uid, packId, name]);
@@ -259,16 +258,14 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     return { packId: out.packId, deleted: true, replay: out.replay };
   }
 
-  // LINK siempre consulta el permiso del beat.
-  async function linkForBeat({ userId, era, epoch, idempotencyKey, beatId, allowDownload } = {}) {
+  async function linkForBeat({ userId, era, epoch, idempotencyKey, beatId } = {}) {
     if (!isBeatId(beatId)) throw inputInvalid('BEAT_ID');
-    if (allowDownload !== undefined) throw inputInvalid('ALLOW_DOWNLOAD');
     return linkCommand('linkForBeat', { userId, era, epoch, idempotencyKey }, { beatId }, async (client, uid) => {
       const door = (await client.query(`SELECT d.door_id, d.state FROM access_door_links k JOIN access_doors d ON d.owner_user_id = k.owner_user_id AND d.door_id = k.door_id
         WHERE k.owner_user_id = $1 AND k.beat_id = $2 FOR UPDATE OF d`, [uid, beatId])).rows[0];
       if (!door) {
         const linkId = `door-${randomUUID()}`;
-        await insertDoor(client, uid, { doorId: linkId, kind: 'LINK', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', token: tokens.tokenFor({ ownerId: uid, doorId: linkId }), beatIds: [beatId] });
+        await insertDoor(client, uid, { doorId: linkId, kind: 'LINK', mode: 'OPEN', token: tokens.tokenFor({ ownerId: uid, doorId: linkId }), beatIds: [beatId] });
         await client.query('INSERT INTO access_door_links(owner_user_id, beat_id, door_id) VALUES ($1, $2, $3)', [uid, beatId, linkId]);
         return { linkId, created: true };
       }
@@ -280,10 +277,9 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   }
 
   // ---------- PATCH /links/:linkId {linkOn} ----------
-  async function updateLink({ userId, era, epoch, idempotencyKey, linkId, expectedVersion, linkOn, allowDownload } = {}) {
+  async function updateLink({ userId, era, epoch, idempotencyKey, linkId, expectedVersion, linkOn } = {}) {
     const id = doorIdOf(linkId, 'link');
     const expected = versionOf(expectedVersion);
-    if (allowDownload !== undefined) throw inputInvalid('ALLOW_DOWNLOAD');
     if (linkOn === undefined) throw inputInvalid('PATCH_EMPTY');
     flagOf(linkOn, 'LINK_ON');
     const request = { linkId: id, expectedVersion: expected, linkOn };

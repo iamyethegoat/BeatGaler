@@ -1,12 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
+import { saveUrlWithBrowser } from "../../../lib/saveBlob";
 import type { MediaLease } from "../../library/catalog/catalogMediaClient";
 
-export type AcquireInbox = (owner: string, beat: string, signal: AbortSignal) => Promise<MediaLease>;
+export type AcquireInbox = (owner: string, beat: string, signal: AbortSignal, complete?: boolean) => Promise<MediaLease>;
 
 export function useInboxPlayer(acquire: AcquireInbox | undefined, pauseGallery: (() => void) | undefined, failed: () => void) {
   const [active, setActive] = useState<number>();
   const [gone, setGone] = useState(new Set<number>());
+  const pending = useRef(new Map<number, AbortController>());
+  useEffect(() => () => pending.current.forEach(controller => controller.abort()), []);
+  const download = async (seq: number, owner: string, beat: string, name: string, onError: () => void) => {
+    if (!acquire || pending.current.has(seq)) return;
+    const controller = new AbortController();
+    pending.current.set(seq, controller);
+    try {
+      const lease = await acquire(owner, beat, controller.signal, true);
+      if (controller.signal.aborted) return lease.release();
+      saveUrlWithBrowser(lease.url, (name || "Beat") + ".mp3", () => lease.release());
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof CatalogApiError && error.status === 404) setGone(old => new Set(old).add(seq));
+      else onError();
+    } finally {
+      pending.current.delete(seq);
+    }
+  };
   const stop = useRef(() => {});
   useEffect(() => () => stop.current(), []);
   const play = async (seq: number, owner: string, beat: string) => {
@@ -46,5 +65,5 @@ export function useInboxPlayer(acquire: AcquireInbox | undefined, pauseGallery: 
       else failed();
     }
   };
-  return { play, active, gone, stop: () => { stop.current(); setActive(undefined); } };
+  return { play, download, active, gone, stop: () => { stop.current(); setActive(undefined); } };
 }

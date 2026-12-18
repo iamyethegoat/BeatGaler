@@ -3,8 +3,8 @@
 // descarga y se cuentan plays y downloads. Chrome aislado; no borra nada en el almacenamiento.
 // Chrome emulado NO es un teléfono: no reproduce Safari, ManagedMediaSource, el tacto real, la barra del navegador ni la red móvil.
 //   node scripts/catalog-lab/probe-share-real.mjs --phase owner-create
-//   node scripts/catalog-lab/probe-share-real.mjs --phase visitor --target packDl|packNoDl|link --view mobile|desktop [--expect gone]
-//   node scripts/catalog-lab/probe-share-real.mjs --phase owner-check|owner-off --target packDl
+//   node scripts/catalog-lab/probe-share-real.mjs --phase visitor --target multiPack|singlePack|link --view mobile|desktop [--expect gone]
+//   node scripts/catalog-lab/probe-share-real.mjs --phase owner-check|owner-off --target multiPack
 // El LAB real tiene un solo bot: entre el dueño y los visitantes, `real-bot-role.cjs VISITOR` + `real-drawers.cjs monitor --apply`.
 // Las direcciones creadas quedan en <LAB_STATE_DIR>/share.json (ignorado por Git; un token de enlace del LAB, que muere con su base).
 import fs from 'node:fs';
@@ -16,7 +16,7 @@ const args = parseArgs();
 const arg = (k, d = null) => { const i = args.rest.indexOf(k); return i >= 0 ? args.rest[i + 1] : d; };
 const phase = arg('--phase', 'owner-create');
 const view = arg('--view', 'desktop');
-const target = arg('--target', 'packDl');
+const target = arg('--target', 'multiPack');
 const expect = arg('--expect', null);
 const visitor = phase === 'visitor';
 Object.assign(args, localChromeOptions()); // driver y Chrome locales: no se descarga nada
@@ -83,38 +83,36 @@ try {
     await waitFor(() => ex(() => document.querySelector('[data-selection-count="3"][data-selection-status="active"]') !== null), { timeout: 30000, msg: 'selección de 3 activa' });
     await press('Quick Pack');
     await waitFor(() => setField('Pack name', 'B1 Pack'), { timeout: 15000, msg: 'objeto Quick Pack' }); await sleep(300);
-    const rowsDl = await ex(() => [...document.querySelectorAll('.bg-object .bg-row b, [class*="object"] .bg-row b')].map((b) => b.textContent));
+    const multiRows = await ex(() => [...document.querySelectorAll('.bg-object .bg-row b, [class*="object"] .bg-row b')].map((b) => b.textContent));
     await press('Create link');
-    const urlDl = await waitFor(() => packUrl(), { timeout: 30000, msg: 'enlace del pack' }).catch(async (e) => { rec('PACK-CREATE-DUMP', 'INFO', await dump()); throw e; });
-    rec('PACK-CREATE-DOWNLOADS', urlDl ? 'PASS' : 'FAIL', { ms: Date.now() - t0, shown: urlDl.replace(/[A-Za-z0-9_-]{22}$/, '<token>'), rows: rowsDl });
+    const multiUrl = await waitFor(() => packUrl(), { timeout: 30000, msg: 'enlace del pack' }).catch(async (e) => { rec('PACK-CREATE-DUMP', 'INFO', await dump()); throw e; });
+    rec('PACK-CREATE-MULTI', multiUrl ? 'PASS' : 'FAIL', { ms: Date.now() - t0, shown: multiUrl.replace(/[A-Za-z0-9_-]{22}$/, '<token>'), rows: multiRows });
     await shot('owner-pack-created');
     await browser.url(`${POSTGRES}/gallery`); await openGallery(); // sale del modo Select
 
-    // 2) Pack sin descargas: menú de la tarjeta → Quick Pack → Allow downloads apagado → Create link.
+    // 2) Pack de un beat: menú de la tarjeta → Quick Pack → Create link.
     t0 = Date.now();
     await typeSearch(NAMES[1]); const idB = await waitFor(() => cardOf(NAMES[1]), { timeout: 30000, interval: 500, msg: 'tarjeta B' });
     await menu(idB, 'Quick Pack');
-    await waitFor(() => setField('Pack name', 'B1 Solo escucha'), { timeout: 15000, msg: 'objeto Quick Pack (tarjeta)' }); await sleep(300);
-    const off = await ex(() => { const s = document.querySelector('[role="switch"][aria-label="Allow downloads"]'); if (!s) return null; if (s.getAttribute('aria-checked') === 'true') s.click(); return true; }); await sleep(300);
-    const offNow = await ex(() => document.querySelector('[role="switch"][aria-label="Allow downloads"]')?.getAttribute('aria-checked'));
+    await waitFor(() => setField('Pack name', 'B1 Single'), { timeout: 15000, msg: 'objeto Quick Pack (tarjeta)' }); await sleep(300);
     await press('Create link');
-    const urlNo = await waitFor(() => packUrl(), { timeout: 30000, msg: 'enlace del pack sin descargas' });
-    rec('PACK-CREATE-NO-DOWNLOADS', urlNo && off && offNow === 'false' ? 'PASS' : 'FAIL', { ms: Date.now() - t0, switchChecked: offNow });
+    const singleUrl = await waitFor(() => packUrl(), { timeout: 30000, msg: 'enlace del pack de un beat' });
+    rec('PACK-CREATE-SINGLE', singleUrl ? 'PASS' : 'FAIL', { ms: Date.now() - t0 });
     await closeObject();
 
-    // 3) Enlace de un beat: menú de la tarjeta → Copy link (solo escucha por defecto, D3).
+    // 3) Enlace de un beat: menú de la tarjeta → Copy link.
     t0 = Date.now();
     await typeSearch(NAMES[0]); const idA = await waitFor(() => cardOf(NAMES[0]), { timeout: 30000, interval: 500, msg: 'tarjeta A' });
     await menu(idA, 'Copy link');
     const link = await waitFor(async () => ((await shares()).links || []).find((l) => l.beatId === idA) || null, { timeout: 30000, interval: 500, msg: 'enlace del beat' });
     const notice = await ex(() => document.querySelector('.bg-catalog-notice')?.textContent || null);
-    rec('LINK-CREATE', link && link.state === 'ON' && !('allowDownload' in link) ? 'PASS' : 'FAIL', { ms: Date.now() - t0, state: link.state, notice });
+    rec('LINK-CREATE', link && link.state === 'ON' ? 'PASS' : 'FAIL', { ms: Date.now() - t0, state: link.state, notice });
 
     const s = await shares();
     const packs = s.packs || []; const byTitle = (t) => packs.find((p) => p.title === t);
-    const out = { ownerName: String(cfg.account.userId).replace(/[^a-z0-9]/gi, '').slice(0, 20), packDl: byTitle('B1 Pack'), packNoDl: byTitle('B1 Solo escucha'), link, beats: { A: idA, B: idB } };
+    const out = { ownerName: String(cfg.account.userId).replace(/[^a-z0-9]/gi, '').slice(0, 20), multiPack: byTitle('B1 Pack'), singlePack: byTitle('B1 Single'), link, beats: { A: idA, B: idB } };
     fs.writeFileSync(SHARE_FILE, JSON.stringify(out, null, 2));
-    rec('OWNER-SHARES', out.packDl && out.packNoDl && out.link && out.packDl.beatCount === 3 && out.packNoDl.beatCount === 1 ? 'PASS' : 'FAIL',
+    rec('OWNER-SHARES', out.multiPack && out.singlePack && out.link && out.multiPack.beatCount === 3 && out.singlePack.beatCount === 1 ? 'PASS' : 'FAIL',
       { packs: packs.map((p) => ({ title: p.title, state: p.state, beatCount: p.beatCount, plays: p.plays, downloads: p.downloads, expiresAt: p.expiresAt })), links: (s.links || []).length, sharedBeatIds: (s.sharedBeatIds || []).length, limits: s.limits });
     await typeSearch(''); await sleep(800);
     rec('OWNER-PACKS-ROW', 'INFO', { row: await ex(() => [...document.querySelectorAll('.bgs-packs-row button')].map((b) => b.textContent)), dots: await ex(() => document.querySelectorAll('.bg-dot').length) });
@@ -148,7 +146,7 @@ try {
 
   if (visitor) {
     const saved = JSON.parse(fs.readFileSync(SHARE_FILE, 'utf8'));
-    const item = saved[target]; const isPack = target !== 'link'; const downloads = target === 'packDl';
+    const item = saved[target]; const isPack = target !== 'link'; const multi = target === 'multiPack';
     const url = `${process.env.SHARE_WEB_URL || POSTGRES}${item.path}`; // SHARE_WEB_URL: un build de producción servido con vite preview
     const settleMs = Number(arg('--settle', 0)); // espera antes del toque: «tibio» (la cabecera del primer beat ya está leída)
     if (view === 'mobile') {
@@ -161,7 +159,7 @@ try {
       window.__share = []; window.__open = null; const of = window.fetch.bind(window);
       window.fetch = async (...a) => { const u = String((a[0] && a[0].url) || a[0]); if (!u.includes('/share/v1/')) return of(...a); const e = { p: u.split('/share/v1')[1], t: Math.round(performance.now()) }; window.__share.push(e);
         try { const r = await of(...a); e.status = r.status; e.ms = Math.round(performance.now()) - e.t; e.retryAfter = r.headers.get('Retry-After');
-          try { const j = await r.clone().json(); if (e.p === '/open' && j && j.page) window.__open = { kind: j.page.kind, title: j.page.title, ownerName: j.page.ownerName, downloads: j.page.downloads, expiresAt: j.page.expiresAt, beats: j.page.beats.map((b) => ({ name: b.name, files: b.files.map((f) => f.slot + ':' + f.mime), hasArtwork: b.hasArtwork })), session: j.session ? { leaseState: j.session.lease_state || j.session.leaseState || null, keys: Object.keys(j.session) } : null, sessionRetryAfterMs: j.sessionRetryAfterMs || null, prefetch: (j.prefetch || []).map((x) => x.slot + (x.access ? '' : ':null')) };
+          try { const j = await r.clone().json(); if (e.p === '/open' && j && j.page) window.__open = { kind: j.page.kind, title: j.page.title, ownerName: j.page.ownerName, expiresAt: j.page.expiresAt, beats: j.page.beats.map((b) => ({ name: b.name, files: b.files.map((f) => f.slot + ':' + f.mime), hasArtwork: b.hasArtwork })), session: j.session ? { leaseState: j.session.lease_state || j.session.leaseState || null, keys: Object.keys(j.session) } : null, sessionRetryAfterMs: j.sessionRetryAfterMs || null, prefetch: (j.prefetch || []).map((x) => x.slot + (x.access ? '' : ':null')) };
             else if (j && ('counted' in j || 'accepted' in j || 'code' in j)) e.body = { counted: j.counted, accepted: j.accepted, code: j.code }; } catch (_) {}
           return r; } catch (err) { e.err = String(err && err.name); throw err; } };
       window.__saved = []; const click = HTMLAnchorElement.prototype.click;
@@ -193,7 +191,7 @@ try {
       if (typeof first === 'string') throw new Error(`el enlace no abre: ${first}`);
       const open = await ex(() => window.__open);
       const ownerOk = open && open.ownerName === saved.ownerName && String(first.line || '').startsWith(saved.ownerName);
-      rec(`VISITOR-OPEN-${tag}`, open && open.session && open.kind === (isPack ? 'PACK' : 'LINK') && open.downloads === downloads && ownerOk && env.cookies === 0 ? 'PASS' : 'FAIL', { openMs, page: first, env, open });
+      rec(`VISITOR-OPEN-${tag}`, open && open.session && open.kind === (isPack ? 'PACK' : 'LINK') && ownerOk && env.cookies === 0 ? 'PASS' : 'FAIL', { openMs, page: first, env, open });
 
       // Play: del toque en Play a que el audio avanza. Se mide en la página (el reloj de la sonda no cuenta). Sin --settle el toque llega
       // en cuanto hay página (frío: la sesión aún se está vinculando); con --settle, cuando la cabecera del primer beat ya está leída.
@@ -239,7 +237,7 @@ try {
         const parts = []; for (let at = 0; at < meta.size; at += 384 * 1024) parts.push(Buffer.from(await ex((i, from, len) => { const u = new Uint8Array(window.__saved[i].buf, from, Math.min(len, window.__saved[i].buf.byteLength - from)); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode.apply(null, u.subarray(k, k + 0x8000)); return btoa(s); }, index, at, 384 * 1024), 'base64'));
         return { ...meta, bytes: Buffer.concat(parts) };
       };
-      if (downloads) {
+      if (multi) {
         const original = fs.readFileSync(path.join(ROOT, 'tmp', 'gallery-test', 'Galer E2E Beat.mp3'));
         // Descarga de un MP3: el botón de su fila.
         let t0 = Date.now();
@@ -261,16 +259,10 @@ try {
           { ms: Date.now() - t0, name: zip.name, size: zip.size, entries: entries.map((e) => ({ name: e.name, size: e.size, method: e.method })), authors, fullBeatAudioEqualsOriginal: firstSame });
         await sleep(1500);
       } else {
-        // Sin descarga permitida: ni botones ni archivos descargables, y el servidor no cuenta una descarga.
-        const filesOffered = open.beats.reduce((n, b) => n + b.files.length, 0);
-        rec(`VISITOR-NO-DOWNLOAD-${tag}`, dlButtons.length === 0 && filesOffered === 0 && open.downloads === false ? 'PASS' : 'FAIL', { downloadButtons: dlButtons, filesOffered, downloads: open.downloads });
+        const labels = isPack ? ['Download all', 'Download ' + open.beats[0].name] : ['Download'];
+        rec('VISITOR-DOWNLOAD-' + tag, labels.every(label => dlButtons.includes(label)) && open.beats[0].files.length === 1 ? 'PASS' : 'FAIL', { dlButtons });
       }
       const calls = await ex(() => window.__share.map((c) => ({ p: c.p, status: c.status, ms: c.ms, body: c.body, retryAfter: c.retryAfter })));
-      if (!downloads) {
-        const beatId = target === 'link' ? item.beatId : saved.beats.B;
-        const refused = await ex(async (tokenPath, id) => { const token = tokenPath.split('/').pop(); const r = await fetch('/beatgaler-api/share/v1/downloaded', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BeatGaler-Share': '1' }, credentials: 'omit', body: JSON.stringify({ token, beatId: id, visitor: sessionStorage.getItem('bg:share-visitor:v1') }) }); return { status: r.status, body: await r.json().catch(() => null) }; }, item.path, beatId);
-        rec(`VISITOR-DOWNLOAD-NOT-COUNTED-${tag}`, refused.status === 200 && refused.body && refused.body.counted === false ? 'PASS' : 'FAIL', { response: refused });
-      }
       const played = calls.filter((c) => c.p === '/played'); const downloaded = calls.filter((c) => c.p === '/downloaded' && c.body && c.body.counted);
       rec(`VISITOR-COUNTED-${tag}`, played.some((c) => c.body && c.body.counted) ? 'PASS' : 'FAIL', { played: played.map((c) => c.body), downloaded: downloaded.length });
       const wk = await ex(() => ({ messages: window.__wk.n, errors: window.__wk.errs, reads: window.__wk.reads }));

@@ -98,7 +98,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
   async function cards(client, ids) {
     if (profiles?.loadUserCards) return profiles.loadUserCards(client, ids);
     const rows = (await client.query('SELECT id, username FROM users WHERE id = ANY($1::text[])', [ids])).rows;
-    return new Map(rows.map((r) => [r.id, { userId: r.id, handle: r.username, displayName: r.username, avatar: null }]));
+    return new Map(rows.map((r) => [r.id, { userId: r.id, handle: r.username, displayName: r.username }]));
   }
 
   function command(op, { userId, idempotencyKey }, request, apply) {

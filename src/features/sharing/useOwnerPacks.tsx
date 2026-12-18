@@ -3,7 +3,7 @@
 // in Select with a single action in the dock. Without the server's sharing capability (`api` null) there is none of it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogApi";
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";

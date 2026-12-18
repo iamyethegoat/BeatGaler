@@ -4,13 +4,11 @@ export interface PublicProfile {
   handle: string;
   line: string;
   colors: string[];
-  image: { imageId: string } | null;
   xVerified: boolean;
   publicBeats: number;
   publicFolders: number;
 }
 export interface PublicBeat {
-  downloadable?: boolean;
   rating?: number;
   beatId: string;
   name: string;

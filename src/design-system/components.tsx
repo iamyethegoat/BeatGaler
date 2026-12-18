@@ -1,3 +1,4 @@
+import { useContextMenu } from "./useContextMenu";
 import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
 // One component per function. Looks come from system.css; here is only structure and behaviour.
@@ -293,8 +294,9 @@ export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(
 
 /* Folders and Quick Packs: the beat card with a pile of covers. */
 export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
+  const menu = useContextMenu();
   return (
-    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined}>
+    <article className="bg-card" {...menu(onContext)}>
       <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
         {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
       </button>

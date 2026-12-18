@@ -183,7 +183,6 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     onReport: reportBeat,
     ...(actions ?? {
       ...media, signedIn: signedIn || data.viewer.isOwner,
-      canSaveCopy: item => item.downloadable === true,
       onSaveCopy: async item => {
         setNotice("Saving…");
         setSaving(true);
@@ -242,7 +241,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
       {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
         notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
-        onDownload={visitor.canDownload?.(openBeat) && visitor.onDownload ? () => {
+        onDownload={visitor.onDownload ? () => {
           void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
         } : undefined}
         onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}

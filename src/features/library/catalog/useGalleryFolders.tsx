@@ -14,7 +14,7 @@ import { getProceduralBeatBackgroundDataUrl } from "../../../lib/proceduralBeatB
 import type { Beat } from "../../../types";
 import type { CatalogFileRef } from "./catalogApi";
 import { CatalogApiError } from "./catalogHttp";
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogFolderHeader, beatsOf, folderNote } from "./CatalogFolderHeader";
 import { FOLDER_BATCH_MAX, type CatalogFolder, type CatalogFoldersApi, type FolderVisibility } from "./catalogFoldersApi";
 import { FolderPickerObject, FolderPublicObject } from "./folderPicker";

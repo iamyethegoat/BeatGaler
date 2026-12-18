@@ -11,7 +11,7 @@ vi.mock("../../src/features/auth/webSession", () => ({
 }));
 
 import { createCatalogControlApi } from "../../src/features/library/catalog/catalogDirectPort";
-import { WEB_CSRF_SESSION_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";
 import { bindWebTransportSession, catalogDirectControlRequest, isSessionLeaseInvalid, renewWebTransportSession, webTransportRequestBody, type WebTransportSession, type WebTransportSessionPublic } from "../../src/features/cloud/webTransportSession";
 
 describe("Web transport control-plane identity", () => {

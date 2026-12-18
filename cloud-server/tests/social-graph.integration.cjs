@@ -253,7 +253,7 @@ test('People: friends with their status and count; Everyone only through the dir
   assert.deepEqual(await graph.people({ userId: me, filter: 'everyone', q: 'na' }), { items: [], next: null }, 'no directory yet: nobody');
   await graph.block({ userId: blocked, otherId: me });
   const directory = { async searchDiscoverable(_client, { excludeIds }) {
-    return { cards: [f1, stranger, blocked].filter((id) => !excludeIds.includes(id)).map((id) => ({ userId: id, handle: id, displayName: id, avatar: null })), next: null };
+    return { cards: [f1, stranger, blocked].filter((id) => !excludeIds.includes(id)).map((id) => ({ userId: id, handle: id, displayName: id })), next: null };
   } };
   const withDirectory = createSocialGraph({ pool, inbox, limits, profiles: directory });
   const everyone = await withDirectory.people({ userId: me, filter: 'everyone', q: 'na' });

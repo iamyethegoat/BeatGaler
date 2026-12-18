@@ -51,17 +51,17 @@ async function serveCloud(services) {
   return { call, close: () => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); } };
 }
 
-test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
+test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   await pool.query('UPDATE users SET email = NULL WHERE id = ANY($1::text[])', [[A.userId, V.userId]]); // cuentas sin correo: piden amistad sin verificarlo
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Haze');
-  await sharing(pool, A, beat, 'PRIVATE', true);
+  await sharing(pool, A, beat, 'PRIVATE');
   const base = { authority: m.a, queries: m.q, commands: m.cmd, media: m.media, doors: buildDoors({ enabled: true, pool, authority: m.a, fileKeys: m.fileKeys, keyring: testKeyring(), resolveAccess: async () => catalogLimits(null) }) };
   const social = buildSocial({ pool, doorStore: base.doors.doorStore, profiles });
   const copies = createSavedCopies({ pool, authority: m.a, fileKeys: m.fileKeys, resolveAccess: async () => ({ maxBeats: 20 }), inbox: social.inbox });
   const write = (lib) => ({ 'idempotency-key': key(), 'x-catalog-era': lib.era, 'x-catalog-epoch': lib.epoch });
-  const cardOf = (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '', avatar: null });
+  const cardOf = (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '' });
 
   // Bandera apagada: ni /social/v1 ni guardar existen, y /context lo dice
   const off = await serveCloud(base);
@@ -79,14 +79,14 @@ test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo
     assert.equal((await on.call(A, 'POST', `/social/v1/friends/requests/${asked.body.requestId}/accept`, { headers: { 'idempotency-key': key() } })).status, 200);
     assert.deepEqual((await on.call(V, 'GET', `/social/v1/relationship/${A.userId}`)).body, { relationship: 'FRIEND' });
 
-    // A comparte por un enlace con descarga; V lo escucha y lo guarda
+    // A comparte por un enlace; V lo escucha y lo guarda
     // Desde la Ola 3 los enlaces nacen en share-store (no por POST /doors).
     const door = { body: await linkFor(m, A, beat) };
     const shared = { ownerId: shareOwnerRef(tokenHashOf(door.body.doorToken), A.userId), beatId: beat, doorToken: door.body.doorToken };
     assert.equal((await on.call(V, 'POST', `/catalog/v1/shared/${A.userId}/beats/${beat}/files/MASTER/access`, { body: { doorToken: door.body.doorToken } })).status, 201);
     assert.equal((await on.call(V, 'POST', '/catalog/v1/copies', { headers: write(V), body: { ownerId: A.userId, beatId: beat } })).status, 404, 'sin una puerta no hay nada que guardar, aunque sean amigos');
     assert.equal((await on.call(V, 'POST', '/catalog/v1/copies', { body: shared })).status, 428);
-    const send = () => on.call(A, 'POST', '/catalog/v1/inbox/send', { headers: write(A), body: { beatIds: [beat], toUserIds: [V.userId], allowDownload: true } });
+    const send = () => on.call(A, 'POST', '/catalog/v1/inbox/send', { headers: write(A), body: { beatIds: [beat], toUserIds: [V.userId] } });
     const received = async () => (await on.call(V, 'GET', '/social/v1/inbox')).body.items.filter(n => n.kind === 'BEAT_RECEIVED');
     assert.equal((await send()).status, 201);
     assert.deepEqual((await received()).map(n => n.saved), [false]);
@@ -107,7 +107,7 @@ test('S8 por HTTP: amigos → guardar por un enlace con descarga → el autor lo
     assert.deepEqual([detail.body.copy.sourceBeatId, detail.body.copy.source], [beat, { userId: A.userId, handle: `user${A.userId}` }]);
     await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch },
       ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
-    await sharing(pool, A, beat, 'PUBLIC', true);
+    await sharing(pool, A, beat, 'PUBLIC');
     const { rows: [profile] } = await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [A.userId]);
     const publicAuthor = await on.call(V, 'GET', `/catalog/v1/beats/${saved.body.beatId}`);
     assert.deepEqual(publicAuthor.body.copy.source, { userId: A.userId, handle: profile.handle });

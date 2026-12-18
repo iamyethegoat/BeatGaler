@@ -49,7 +49,6 @@ export interface CatalogServices {
   /** Ola 4: the owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
   folders?: CatalogFoldersApi | null;
   visibility?: boolean;
-  beatDownload?: boolean;
   /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
   profile?: MyProfileApi | null;
   moderation?: ReportApi;
@@ -148,7 +147,6 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
     inboxSend: context.capabilities?.inboxSend ? createSharesApi(common).sendToFriend : undefined,
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
-    beatDownload: context.capabilities?.beatDownload === true,
     visibility: context.capabilities?.visibility === true,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,

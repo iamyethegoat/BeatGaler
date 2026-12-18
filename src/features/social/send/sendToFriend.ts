@@ -1,7 +1,7 @@
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import { actionKeys, socialErrorText, type SocialApi, type UserCard } from "../socialApi";
 
-export interface SendBody { beatIds: string[]; toUserIds: string[]; allowDownload: boolean }
+export interface SendBody { beatIds: string[]; toUserIds: string[] }
 export type Send = (body: SendBody, key: string) => Promise<unknown>;
 
 export async function loadFriends(api: Pick<SocialApi, "friends">, signal: AbortSignal) {

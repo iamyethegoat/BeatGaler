@@ -10,10 +10,10 @@ const { createProfiles, resolveHandle } = require('../../catalog/profiles.js');
 const { createPublicGallery } = require('../../catalog/public-gallery.js');
 const { KEYS, uuid, withDb, auth, nativeLibrary, seedBeats, hdr, rejects, rawSharing } = require('../helpers/catalog-ola4-lab.cjs');
 
-const insertDoorInTx = async (client, uid, { kind, mode, rights }) => {
+const insertDoorInTx = async (client, uid, { kind, mode }) => {
   const doorId = `door-${uuid()}`;
-  await client.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, $3, $4, $5)', [uid, doorId, kind, mode, rights]);
-  return { doorId, kind, mode, rights };
+  await client.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, $3, $4)', [uid, doorId, kind, mode]);
+  return { doorId, kind, mode };
 };
 function lab(pool) {
   const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'ola4-public' });
@@ -43,7 +43,7 @@ async function allPages(fn, args) {
 
 // ---------------------------------------------------------------- S2 ----------------------------------------------------------------
 
-test('S2: el perfil nace con una puerta PROFILE (OPEN, LISTEN_DOWNLOAD); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
+test('S2: el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'PurpX', 'x');
   const G = await nativeLibrary(pool); await setUsername(pool, G, 'purp#4821', 'beatgaler');
@@ -58,10 +58,10 @@ test('S2: el perfil nace con una puerta PROFILE (OPEN, LISTEN_DOWNLOAD); @ de X 
   assert.deepEqual({ handle: made.profile.handle, xVerified: made.profile.xVerified, version: made.profile.version, line: made.profile.line, colors: made.profile.colors },
     { handle: 'purpx', xVerified: true, version: '1', line: 'Producer · Mexico City', colors: ['#aabbcc'] });
   assert.match(made.profile.profileId, /^pf-/);
-  assert.deepEqual({ held: made.profile.held, publicBeats: made.profile.publicBeats, publicFolders: made.profile.publicFolders, image: made.profile.image, next: made.profile.handleChangeAvailableAt },
-    { held: false, publicBeats: 0, publicFolders: 0, image: null, next: null });
-  const doors = (await pool.query('SELECT d.kind, d.mode, d.rights FROM access_doors d JOIN catalog_public_profiles p ON p.user_id = d.owner_user_id AND p.profile_door_id = d.door_id WHERE d.owner_user_id = $1', [X.userId])).rows;
-  assert.deepEqual(doors, [{ kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }]);
+  assert.deepEqual({ held: made.profile.held, publicBeats: made.profile.publicBeats, publicFolders: made.profile.publicFolders, next: made.profile.handleChangeAvailableAt },
+    { held: false, publicBeats: 0, publicFolders: 0, next: null });
+  const doors = (await pool.query('SELECT d.kind, d.mode FROM access_doors d JOIN catalog_public_profiles p ON p.user_id = d.owner_user_id AND p.profile_door_id = d.door_id WHERE d.owner_user_id = $1', [X.userId])).rows;
+  assert.deepEqual(doors, [{ kind: 'PROFILE', mode: 'OPEN' }]);
   // Repetición idempotente; misma clave con otro cuerpo → 409; crear otra vez → VERSION_CONFLICT; If-Match viejo → VERSION_CONFLICT.
   const again = await m.profiles.putMine({ ...h, ifNoneMatch: '*', line: '  Producer · Mexico City ', colors: ['#AABBCC'] });
   assert.equal(again.replay, true); assert.equal(again.profile.profileId, made.profile.profileId);
@@ -152,13 +152,13 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   await rawSharing(pool, B, 'z000', 'PUBLIC');
 
   const prof = await m.gallery.profile({ handle: `@${handle.toUpperCase()}`, viewerId: B.userId });
-  assert.deepEqual(prof.profile, { handle, line: '', colors: [], image: null, xVerified: false, publicBeats: 7, publicFolders: 1 });
+  assert.deepEqual(prof.profile, { handle, line: '', colors: [], xVerified: false, publicBeats: 7, publicFolders: 1 });
   assert.deepEqual(prof.viewer, { isOwner: false });
   assert.equal((await m.gallery.profile({ handle, viewerId: A.userId })).viewer.isOwner, true);
 
   const p1 = await m.gallery.beats({ handle, limit: 2 });
   assert.deepEqual(p1.items.map((b) => b.beatId), ['a004', 'a003']);
-  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'downloadable', 'key', 'name', 'owner', 'price', 'publishedOn', 'rating', 'tags']);
+  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'key', 'name', 'owner', 'price', 'publishedOn', 'rating', 'tags']);
   assert.deepEqual(p1.items.map((b) => b.rating), [4, 0]);
   assert.deepEqual(p1.items[0].owner, { handle }); assert.match(p1.items[0].publishedOn, /^\d{4}-\d{2}-\d{2}$/);
   await rawSharing(pool, A, ids[7], 'PUBLIC'); // nueva publicación entre páginas: sale arriba, no en las siguientes

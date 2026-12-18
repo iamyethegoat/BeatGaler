@@ -1,5 +1,4 @@
 import { readWebCsrfCookieToken } from "../../lib/webCsrfToken";
-export { readWebCookieValue, readWebCsrfToken, WEB_CSRF_COOKIE_NAME, WEB_CSRF_SESSION_KEY } from "../../lib/webCsrfToken";
 
 export const WEB_SESSION_MARKER_KEY = "beatgaler:web-session-present:v1";
 /** Marker value of a session that ended in this browser (sign-out, expiry, revocation). "1" is a live one. */

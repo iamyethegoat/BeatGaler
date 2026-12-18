@@ -3,8 +3,7 @@
 // mensajes de Telegram del autor: ningún byte pasa por el Cloud ni se vuelve a subir. Su clave es la del autor envuelta de nuevo para el
 // receptor (catalog_key_holds, file-keys.rewrapForHolder): la AAD de cada trozo BGE1 lleva la key_id, así que la copia no puede tener otra.
 // Reglas del propietario:
-//  - Un solo interruptor: guardar = puerta usable que permite DESCARGAR (doors.decideAccess con DOWNLOAD) y visitante con sesión. Desde
-//    cualquier sitio donde esté activo (Inbox, pack, enlace, perfil); no hace falta ser amigos. Por eso la copia lleva siempre todos los slots.
+//  - Guardar requiere sesión y acceso vigente al beat. La copia lleva todos los slots.
 //  - Límite de copias = límite de beats del plan (resolveAccess().maxBeats: Free 20, Producer 100, Studio 5000). Las copias no ocupan cuota de
 //    beats (operations.USAGE_SQL las descuenta).
 //  - Dejar de ser amigos o que el autor purgue su beat no toca la copia: sus mensajes quedan KEPT (purge.crossUserLiveRefs).
@@ -106,7 +105,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     // La regla es pura: corre fuera de la transacción, sobre los hechos de la instantánea ya cerrada.
     const candidates = sourceKind ? read.facts.doors.filter(d => d.kind === sourceKind) : read.facts.doors;
     const verdict = decideAccess({ viewerId, beat: read.facts.beat, doors: candidates, kinds: read.facts.kinds,
-      purpose: 'DOWNLOAD', now: now() });
+      now: now() });
     if (!verdict.allowed || verdict.via === 'OWNER') return null;
     if (!read.rows.some((r) => r && r.slotKey === 'MASTER') || read.rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
     const broken = read.rows.find((r) => r.problem);

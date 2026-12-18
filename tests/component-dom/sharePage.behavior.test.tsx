@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Ola 3 · W5: la página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
-// Play y una fila suenan dentro del toque; descargas solo de lo permitido, con el dueño como autor (ID3); «Download all» en un ZIP con sus
+// Play y una fila suenan dentro del toque; descarga de cada beat, con el dueño como autor (ID3); «Download all» en un ZIP con sus
 // nombres; ocupado → aviso y reintento; ningún texto nombra al proveedor. A 390 y 1440 px de ancho: la misma página, otra hoja de estilo.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -14,10 +14,10 @@ import { beat, mp3File, savedFiles, sessionDouble } from "../helpers/shareDouble
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const PACK: SharePage = {
-  kind: "PACK", title: "Dark pack", ownerName: "purp", expiresAt: null, downloads: true,
+  kind: "PACK", title: "Dark pack", ownerName: "purp", expiresAt: null,
   beats: [beat("b1", "Vanta", { hasArtwork: true, files: mp3File() }), beat("b2", "Kairo", { bpm: 144, key: "G minor", files: mp3File() }), beat("b3", "Fable", { bpm: null, key: null })],
 };
-const LINK: SharePage = { kind: "LINK", title: "Kairo", ownerName: "purp", expiresAt: null, downloads: false, beats: [beat("b2", "Kairo", { bpm: 144, key: "G minor" })] };
+const LINK: SharePage = { kind: "LINK", title: "Kairo", ownerName: "purp", expiresAt: null, beats: [beat("b2", "Kairo", { bpm: 144, key: "G minor" })] };
 
 let host: HTMLDivElement;
 let root: Root | null = null;
@@ -135,9 +135,9 @@ describe("visitor's page", () => {
     expect(audio.volume).toBe(0.4);
   });
 
-  it("offers a download only for the beats whose MP3 the owner allows, writes the owner as the MP3's author and counts it", async () => {
+  it("offers a download for each beat, writes the owner as the MP3's author and counts it", async () => {
     const { downloaded } = await show(PACK);
-    expect(rows().map((row) => !!row.querySelector('[aria-label^="Download"]'))).toEqual([true, true, false]);
+    expect(rows().map((row) => !!row.querySelector('[aria-label^="Download"]'))).toEqual([true, true, true]);
     act(() => button("Download Vanta")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Vanta.mp3"]);
@@ -149,19 +149,14 @@ describe("visitor's page", () => {
     expect(contains(tagged, utf16("Vanta"))).toBe(true);
   });
 
-  it("without downloads allowed there is no download at all", async () => {
-    await show({ ...PACK, downloads: false });
-    expect(host.querySelector('[aria-label^="Download"]')).toBeNull();
-  });
-
-  it("Download all saves <title>.zip with every allowed MP3 in order, each tagged and counted once", async () => {
+  it("Download all saves <title>.zip with every MP3 in order, each tagged and counted once", async () => {
     const { downloaded } = await show(PACK);
     act(() => button("Download all")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Dark pack.zip"]);
-    expect(downloaded.mock.calls).toEqual([["b1"], ["b2"]]);
+    expect(downloaded.mock.calls).toEqual([["b1"], ["b2"], ["b3"]]);
     const entries = zipEntries(await bytes(saved[0].blob));
-    expect(entries.map((entry) => entry.name)).toEqual(["Vanta.mp3", "Kairo.mp3"]);
+    expect(entries.map((entry) => entry.name)).toEqual(["Vanta.mp3", "Kairo.mp3", "Fable.mp3"]);
     for (const entry of entries) expect(String.fromCharCode(...entry.data.slice(0, 3))).toBe("ID3");
     expect(button("Download all")!.disabled).toBe(false);
   });
@@ -200,17 +195,16 @@ describe("visitor's page", () => {
     expect(played).toHaveBeenCalledExactlyOnceWith("b1");
   });
 
-  it("a beat's link: its cover, name, owner · BPM · key and Play; Download only if the owner turned it on", async () => {
+  it("a beat's link: its cover, name, owner · BPM · key and Play; Download", async () => {
     const { audio } = await show(LINK, 1440);
     expect(host.querySelector(".sm-cover")).not.toBeNull();
     expect(host.querySelector("h1")?.textContent).toBe("Kairo");
     expect(host.querySelector(".sm-head > p")?.textContent).toBe("purp · 144 BPM · Gm");
-    expect(button("Download")).toBeUndefined();
+    act(() => button("Download")!.click());
+    await settle();
+    expect(saved.map(file => file.filename)).toEqual(["Kairo.mp3"]);
     act(() => button("Play")!.click());
     expect(audio.plays).toHaveLength(1);
-    act(() => root?.unmount()); root = null;
-    await show({ ...LINK, downloads: true, beats: [{ ...LINK.beats[0], files: mp3File() }] });
-    expect(button("Download")).toBeDefined();
   });
 
   it("brand on top: BeatGaler leads to the Landing, with Log in and Sign up", async () => {
@@ -253,7 +247,7 @@ describe("visitor's page", () => {
   });
 });
 
-it.each(["PACK", "LINK"] as const)("opens a separate save prompt only for downloadable beats in %s", async kind => {
+it.each(["PACK", "LINK"] as const)("opens a separate save prompt in %s", async kind => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { session } = sessionDouble({ ...PACK, kind, ownerId: "share:opaque", beats: kind === "PACK" ? PACK.beats : [PACK.beats[0]] });
   act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "a_b-c" } }} />); });
@@ -261,7 +255,7 @@ it.each(["PACK", "LINK"] as const)("opens a separate save prompt only for downlo
   if (kind === "PACK") {
     expect(button("Save a copy")).toBeUndefined();
     act(() => button("More options for Fable")!.click());
-    expect(button("Save a copy")).toBeUndefined();
+    expect(button("Save a copy")).toBeDefined();
     act(() => button("More options for Fable")!.click());
     act(() => button("More options for Vanta")!.click());
   }

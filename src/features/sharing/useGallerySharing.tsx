@@ -3,7 +3,7 @@
 // wired and the controls stay "Coming soon".
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
 import { QuickPackObject } from "./QuickPackObject";

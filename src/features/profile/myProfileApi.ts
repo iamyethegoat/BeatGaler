@@ -6,7 +6,7 @@ import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson, 
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
 
 export interface MyProfile {
-  profileId: string; handle: string; line: string; colors: string[]; image: { imageId: string } | null;
+  profileId: string; handle: string; line: string; colors: string[];
   /** The @ is the account's X username. */ xVerified: boolean; version: string;
   /** When the @ can change again; null: it can change now. */ handleChangeAvailableAt: string | null;
   publicBeats: number; publicFolders: number; /** Hidden from others after a report. */ held: boolean;

@@ -45,7 +45,7 @@ const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
 
 // Beats que salen del dueño $1. El llamador añade condiciones con sus parámetros.
 const BEATS_FROM = `FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = $1`;
-const BEAT_COLUMNS = `s.beat_id, s.downloadable, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.rating_display AS rating, b.color, b.color2, ${BEAT_TAGS},
+const BEAT_COLUMNS = `s.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.rating_display AS rating, b.color, b.color2, ${BEAT_TAGS},
   (SELECT fv.revision::text FROM catalog_current_files cf
      JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
      WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK') AS artwork_revision,
@@ -59,11 +59,11 @@ const FOLDER_SQL = `SELECT f.folder_id, f.name,
   FROM catalog_folders f WHERE f.user_id = $1 AND ${publicFolderSql('f')}`;
 
 const profileDto = (r) => ({
-  handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [], image: null,
+  handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [],
   xVerified: r.x_verified === true, publicBeats: r.public_beats, publicFolders: r.public_folders,
 });
 const beatDto = (r, handle) => ({
-  beatId: r.beat_id, downloadable: r.downloadable === true, name: r.name, bpm: r.bpm, key: r.key, rating: r.rating, tags: r.tags || [], color: r.color, color2: r.color2,
+  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, rating: r.rating, tags: r.tags || [], color: r.color, color2: r.color2,
   artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // price: Ola 7
   owner: { handle },
 });

@@ -31,7 +31,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, is
         { id: "details", label: "Details", icon: "grid" },
         { id: "link", label: "Copy link", icon: "link" },
       ];
-      if (actions.canDownload?.(beat) && actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
+      if (actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
       const save = visitorSaveAction(actions, beat, isOwner);
       if (save) {
         items.push({ id: "save", label: "Save a copy", icon: "plus" });

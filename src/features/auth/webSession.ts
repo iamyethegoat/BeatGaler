@@ -3,7 +3,8 @@ import { playTrace } from "../playback/playTrace";
 import { getWebAccountGeneration, setActiveWebAccountId } from "./activeWebAccount";
 import { installWebFetchBoundary } from "./webFetchBoundary";
 import { adoptWebClientId, rotateWebClientId } from "../../lib/webClientId";
-import { WEB_SESSION_ENDED, WEB_SESSION_MARKER_KEY, WEB_CSRF_SESSION_KEY as CSRF_KEY, hasPossibleWebSession } from "./webSessionBootstrap";
+import { WEB_SESSION_ENDED, WEB_SESSION_MARKER_KEY, hasPossibleWebSession } from "./webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY as CSRF_KEY } from "../../lib/webCsrfToken";
 
 const TOKEN_KEY = "beatgaler:account-session:v1";
 const BROWSER_SESSION_SENTINEL = "browser-cookie-session";

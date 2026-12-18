@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  WEB_CSRF_SESSION_KEY,
-  readWebCookieValue,
-  readWebCsrfToken,
-} from "../../src/features/auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY, readWebCookieValue, readWebCsrfToken } from "../../src/lib/webCsrfToken";
 
 describe("remembered Web session bootstrap", () => {
   beforeEach(() => {

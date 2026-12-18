@@ -32,7 +32,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
   const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
     coverBeatIds: pack.beats.slice(0, 3), path: `/p/TOKEN-${pack.packId.slice(-1)}`, version: String(pack.version) });
-  const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, allowDownloads: true, createdAt: "2026-12-16T00:00:00Z",
+  const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, createdAt: "2026-12-16T00:00:00Z",
     beats: pack.beats.map((beatId, position) => { const beat = beats.get(beatId)!; return { beatId, position, name: beat.name, bpm: pack.meta?.[beatId]?.bpm ?? beat.bpm, key: pack.meta?.[beatId]?.key ?? beat.key, color: null, color2: null, hasArtwork: false }; }) });
   const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(input)).pathname.replace(/^\/api/, "");

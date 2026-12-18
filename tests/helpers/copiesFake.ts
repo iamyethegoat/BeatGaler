@@ -3,7 +3,7 @@
 // not shared, cannot be downloaded or is one's own is the same 404; then ALREADY_SAVED, COPY_LIMIT and SOURCE_CHANGED.
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
 
-export interface SharedBeat { ownerId: string; beatId: string; download: boolean; doorToken?: string; changing?: boolean }
+export interface SharedBeat { ownerId: string; beatId: string; doorToken?: string; changing?: boolean }
 export interface CopyCall { headers: Record<string, string>; body: { ownerId?: unknown; beatId?: unknown; doorToken?: unknown } }
 
 export function createCopiesFake({ viewerId = "u-me", maxCopies = 20, shared = [] as SharedBeat[] } = {}) {
@@ -25,7 +25,7 @@ export function createCopiesFake({ viewerId = "u-me", maxCopies = 20, shared = [
     const prior = requests.get(key);
     if (prior) return prior.hash === hash ? json(200, { ...prior.result, replay: true }) : refuse(409, "IDEMPOTENCY_MISMATCH");
     const source = state.shared.find((beat) => beat.ownerId === ownerId && beat.beatId === beatId);
-    if (ownerId === viewerId || !source || !source.download || (source.doorToken ?? null) !== doorToken) return refuse(404, "NOT_FOUND");
+    if (ownerId === viewerId || !source || (source.doorToken ?? null) !== doorToken) return refuse(404, "NOT_FOUND");
     const saved = copies.get(`${ownerId}/${beatId}`);
     if (saved) return refuse(409, "ALREADY_SAVED", { beatId: saved });
     if (copies.size >= state.maxCopies) return refuse(409, "COPY_LIMIT", { used: copies.size, max: state.maxCopies });

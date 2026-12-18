@@ -1,11 +1,11 @@
 // The Quick Pack object, ported as it is from Studio (Visual.tsx `QuickPack`, approved p22): a name, the beats with an X
-// (but the last), Allow downloads, Link expires and Create link; once created, the address with Copy, Open page and a note.
+// (but the last), Link expires and Create link; once created, the address with Copy, Open page and a note.
 // A pack made from the server selection (Select All) takes the beats selected at that moment: its rows are the ones
 // this page knows and they cannot be taken out here.
 import { useRef, useState } from "react";
-import { Button, Field, GlassObject, List, Row, Segmented, Switch, shortKey } from "../../design-system/components";
+import { Button, Field, GlassObject, List, Row, Segmented, shortKey } from "../../design-system/components";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import type { Beat } from "../../types";
 import type { NewPack, Pack, PackExpiry, PackSource, SharesApi } from "./sharesApi";
 import { packExpiryLine } from "./PacksRow";
@@ -25,7 +25,6 @@ export function QuickPackObject({ api, beats, selection, planName, onCreated, on
   api: SharesApi; beats: readonly Beat[]; /** Present when the pack is made from the server selection. */ selection?: { selectionId: string; selectionVersion: string } | null;
   planName: string | null; onCreated: (pack: Pack) => void; onCopy: (path: string) => void; onOpen: (pack: Pack) => void; onSeePlans: () => void; onClose: () => void;
 }) {
-  const [downloads, setDownloads] = useState(true);
   const [expires, setExpires] = useState("7 days");
   const [name, setName] = useState("Quick Pack");
   const [ids, setIds] = useState(() => beats.map((beat) => beat.id));
@@ -38,7 +37,7 @@ export function QuickPackObject({ api, beats, selection, planName, onCreated, on
 
   const create = async () => {
     const source: PackSource = selection ? { selection } : { beatIds: ids };
-    const request: NewPack = { title, source, allowDownloads: downloads, expires: EXPIRES[expires] };
+    const request: NewPack = { title, source, expires: EXPIRES[expires] };
     const body = JSON.stringify(request);
     if (attempt.current?.body !== body) attempt.current = { body, key: defaultIdempotencyKey() };
     setBusy(true); setProblem(null);
@@ -66,7 +65,6 @@ export function QuickPackObject({ api, beats, selection, planName, onCreated, on
       <List style={{ maxHeight: 248, overflow: "auto" }}>{rows.map((beat) => <Row key={beat.id} image={beat.image_preview_base64 || beat.image_base64} title={beat.name} note={`${beat.bpm} BPM · ${shortKey(beat.key)}`}
         onRemove={!selection && ids.length > 1 ? () => setIds((list) => list.filter((id) => id !== beat.id)) : undefined} />)}</List>
       <List style={{ marginTop: 12 }}>
-        <Row hover={false} title="Allow downloads" end={<Switch label="Allow downloads" checked={downloads} onChange={setDownloads} />} />
         <Row hover={false} title="Link expires" end={<Segmented size={36} label="Link expires" options={Object.keys(EXPIRES)} value={expires} onChange={setExpires} />} />
       </List>
       {problem?.plans

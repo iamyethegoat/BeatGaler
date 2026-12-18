@@ -1,5 +1,3 @@
-// The picture of a person. Profile pictures come with the Ola 4; until then (and for anyone without one) a quiet circle with the
-// first letter of the name, so every row and card keeps the shape of the approved design.
 import type { UserCard } from "./socialApi";
 
 const letterAvatars = new Map<string, string>();
@@ -14,4 +12,4 @@ function letterAvatar(name: string): string {
   return src;
 }
 
-export const userAvatar = (user: UserCard): string => user.avatar?.url || letterAvatar(user.displayName || user.handle);
+export const userAvatar = (user: UserCard): string => letterAvatar(user.displayName || user.handle);
