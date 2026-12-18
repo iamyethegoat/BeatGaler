@@ -6,7 +6,7 @@ import type { CatalogHttpOptions } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
 
 /** Public photos are resolved via direct transport in People. */
-export interface UserCard { userId: string; handle: string; displayName: string; line?: string; avatar: { url?: string; imageId?: string } | null }
+export interface UserCard { userId: string; handle: string; displayName: string; line?: string; avatar: { url: string } | null }
 export type Relationship = "SELF" | "NONE" | "FRIEND" | "OUTGOING" | "INCOMING" | "BLOCKED";
 export interface InboxSummary { unread: number; pendingRequests: number; version: number }
 export type SummaryFetch = { kind: "fresh"; summary: InboxSummary; etag: string | null } | { kind: "unchanged" };

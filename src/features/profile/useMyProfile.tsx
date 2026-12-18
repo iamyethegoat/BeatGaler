@@ -6,11 +6,9 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { successNotice, type Notice } from "../../lib/notice";
 import { EditProfileObject } from "./EditProfileObject";
 import type { MyProfileApi, MyProfileRead } from "./myProfileApi";
-import type { ProfileImageUpload } from "./profileImageUpload";
 
-export function useMyProfile({ api, photos, notify, readXConnected, onConnectX }: {
+export function useMyProfile({ api, notify, readXConnected, onConnectX }: {
   api: MyProfileApi | null; notify: (notice: Notice) => void;
-  photos?: ProfileImageUpload | null;
   /** Whether the account signs in with X, asked when the object opens. */ readXConnected: () => Promise<boolean>;
   /** Where X is connected (Settings → Account). */ onConnectX: () => void;
 }) {
@@ -32,7 +30,6 @@ export function useMyProfile({ api, photos, notify, readXConnected, onConnectX }
   const layer = api && read && editing && (
     <ObjectLayer kind="share" onClose={close}>
       <EditProfileObject api={api} read={read} xConnected={editing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
-        photos={photos} onPhotoSaved={() => { void refresh(); }}
         onConnectX={() => { close(); onConnectX(); }}
         onSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); close(); notify(successNotice("Saved")); }} />
     </ObjectLayer>

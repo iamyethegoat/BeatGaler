@@ -41,7 +41,7 @@ async function cloud(pool, { doorsEnabled = true } = {}) {
   const leases = [];
   const visitorDirect = { session(input) { leases.push(input); return { session_id: 's' }; } };
   const doors = buildDoors({ visitorDirect, enabled: doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: async () => ({}) });
-  const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers: null, gateway: null });
+  const publicSide = assemblePublicSide({ pool, authority, doors, queries });
   const app = express();
   app.use(createCatalogRouter({ authority, queries, commands, doors, publicSide, authenticate, getActor }));
   // Una petición sin socket: el cuerpo llega ya como objeto (lo que dejaría express.json) y la respuesta se recoge de res.end.
@@ -97,12 +97,15 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     const stale = await c.call('PUT', '/me/profile', { ...owner, headers: { 'if-match': 'W/"p-1"' }, body: { line: 'Old' } });
     assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
     const P = '/public/profiles/purp4821';
-    // Con perfil pero sin nada público, desde fuera no existe (D11): el mismo 404 que un @ que nadie tiene.
     const session = (path = P, as = null) => c.call('POST', path + '/session', { as, body: { visitor: 'A'.repeat(43) } });
-    const hidden = await c.call('GET', P);
+    const hidden = await c.call('GET', '/public/profiles/nobody0000');
     assert.deepEqual([hidden.status, hidden.body, hidden.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store']);
     for (const path of [P, '/public/profiles/nobody0000']) assert.equal((await session(path)).text, hidden.text);
-    assert.equal((await c.call('GET', '/public/profiles/nobody0000')).text, hidden.text);
+    for (const as of [null, O.userId]) {
+      const empty = ok(await c.call('GET', P, { as })).body;
+      assert.deepEqual(empty, { profile: { handle: 'purp4821', line: 'Beats', colors: ['#112233'], image: null, xVerified: false, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner: as === O.userId } });
+    }
+    assert.deepEqual(ok(await c.call('GET', P + '/beats')).body, { items: [], nextCursor: null });
 
     // ----- público: un beat suelto por PATCH sharing y una carpeta pública con dos beats -----
     const beat0 = ok(await c.call('GET', `/beats/${b0}`, { as: O.userId }));
@@ -157,7 +160,7 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     assert.equal(ok(await c.call('GET', `${P}/beats/${b0}`)).body.beat.beatId, b0);
     assert.deepEqual(ok(await c.call('GET', `${P}/tags`)).body.tags.map((t) => t.count).reduce((a, n) => a + n, 0), 3);
     // Lo privado no sale por ninguna ruta, y responde como lo que no existe.
-    for (const p of [`${P}/beats/${b3}`, `${P}/beats/zzz`, `${P}/folders/fo-00000000-0000-4000-8000-000000000000`, `${P}/image/access`]) {
+    for (const p of [`${P}/beats/${b3}`, `${P}/beats/zzz`, `${P}/folders/fo-00000000-0000-4000-8000-000000000000`]) {
       const r = await c.call('GET', p);
       assert.deepEqual([r.status, r.text], [404, hidden.text], p);
     }

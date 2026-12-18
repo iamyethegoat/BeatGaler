@@ -44,7 +44,7 @@ export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => 
   [...beatIds].reverse().map((id) => coverOf(id)).filter((cover): cover is string => Boolean(cover))
     .map((cover, index) => <img key={index} src={cover} alt="" draggable={false} />);
 
-export function PacksRow({ packs, coverOf, onOpen }: { packs: readonly PackSummary[]; coverOf: (beatId: string) => string | null; onOpen: (packId: string) => void }) {
+export function PacksRow({ packs, coverOf, onOpen, onMenu }: { packs: readonly PackSummary[]; coverOf: (beatId: string) => string | null; onOpen: (packId: string) => void; onMenu: (pack: PackSummary, x: number, y: number) => void }) {
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = row.current;
@@ -63,7 +63,7 @@ export function PacksRow({ packs, coverOf, onOpen }: { packs: readonly PackSumma
     <div ref={row} className="bgs-packs" aria-label="Quick Packs">
       <div className="bgs-packs-row">
         {packs.map((pack) => (
-          <button type="button" key={pack.packId} data-pack={pack.packId} onClick={() => onOpen(pack.packId)}>
+          <button type="button" key={pack.packId} data-pack={pack.packId} onClick={() => onOpen(pack.packId)} onContextMenu={event => { event.preventDefault(); onMenu(pack, event.clientX, event.clientY); }}>
             <span className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</span>
             <span><b>{pack.title}</b><small><Icon name="link" />{packRowNote(pack)}</small></span>
           </button>

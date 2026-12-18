@@ -10,7 +10,6 @@ const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"))
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const SavePage = lazy(() => import("../features/profile/SavePage"));
-const ReportPage = lazy(() => import("../features/moderation/ReportPage"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
 
 // Las rutas propias de la Web. El primer segmento de cada una nunca puede ser el @ de un perfil público: una prueba compara esta tabla con
@@ -23,7 +22,6 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
   "/gallery": () => <AuthenticatedPage initialPhase="login" />,
   "/login": () => <AuthenticatedPage initialPhase="login" />,
   "/save": () => <SavePage />,
-  "/report": () => <ReportPage />,
   "/signup": () => <AuthenticatedPage initialPhase="register" />,
 };
 

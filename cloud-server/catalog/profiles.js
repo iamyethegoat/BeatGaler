@@ -1,7 +1,7 @@
 'use strict';
 // Ola 4 · S2 perfiles (DISENO-OLA4 §2.2 con las decisiones del propietario del 16-dic, §8 D8 y D11).
 //  - Toda cuenta tiene perfil (D11): nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC, S3 → ensureProfileInTx),
-//    con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD). Desde fuera solo se ve si tiene algo público (public-visibility.publicProfileSql).
+//    con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD). Desde fuera se ve salvo retirada (public-visibility.visibleProfileSql).
 //  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en 4 cifras. Nunca reservado ni igual al
 //    `username` de otra cuenta, ni al @ de otro perfil. Se toma con el cerrojo de nombres de la identidad (identity-keys.lockIdentityKeys
 //    sobre nameKey), el mismo que usa el alta, así un alta y un perfil no se cruzan.
@@ -19,7 +19,7 @@ const { CatalogQueryError, inputInvalid } = require('./cursor');
 const { FORBIDDEN_TEXT } = require('./metadata-rules');
 const { mutateOnce } = require('./requests');
 const rules = require('./handle-rules');
-const { publicBeatSql, publicFolderSql, publicProfileSql, heldSql } = require('./public-visibility');
+const { publicBeatSql, publicFolderSql, visibleProfileSql, heldSql } = require('./public-visibility');
 const { nameKey, lockIdentityKeys } = require('../identity-keys');
 
 const LINE_MAX = 80;
@@ -31,11 +31,10 @@ const ETAG_RE = /^W\/"p-([1-9][0-9]{0,17})"$/;
 
 const unavailable = () => new CatalogQueryError('HANDLE_UNAVAILABLE', 409, 'handle is not available', {});
 
-// Perfil del dueño ($1) con lo que ve de él: recuentos de lo que sale en público (lo mismo que ve un visitante), retirada y foto.
+// Perfil del dueño ($1) con lo que ve de él: recuentos de lo que sale en público (lo mismo que ve un visitante) y retirada.
 const OWNER_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors, p.version::text AS version,
     CASE WHEN p.handle_changed_at + ${COOLDOWN} > now() THEN p.handle_changed_at + ${COOLDOWN} END AS change_at,
     (u.username_source = 'x' AND lower(u.username) = p.handle) AS x_verified,
-    (SELECT i.image_id FROM catalog_profile_images i WHERE i.user_id = p.user_id AND i.status = 'PUBLISHED') AS image_id,
     ${heldSql('PROFILE', 'p.user_id', 'p.profile_id')} AS held,
     (SELECT count(*) FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = p.user_id)::int AS public_beats,
     (SELECT count(*) FROM catalog_folders f WHERE f.user_id = p.user_id AND ${publicFolderSql('f')})::int AS public_folders
@@ -43,7 +42,7 @@ const OWNER_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors, p.version::t
 
 const ownerDto = (r) => ({
   profileId: r.profile_id, handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [],
-  image: r.image_id ? { imageId: r.image_id } : null, xVerified: r.x_verified === true, version: r.version,
+  image: null, xVerified: r.x_verified === true, version: r.version,
   handleChangeAvailableAt: r.change_at ? new Date(r.change_at).toISOString() : null,
   publicBeats: r.public_beats, publicFolders: r.public_folders, held: r.held === true,
 });
@@ -102,13 +101,13 @@ async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, r
   return { profile: ownerDto(await readOwner(client, uid)), created: !exists };
 }
 
-// Perfil visible desde fuera con ese @ (ya normalizado o en bruto), o null: no existe, está reservado, retirado o sin nada público.
+// Perfil visible desde fuera con ese @ (ya normalizado o en bruto), o null: no existe, está reservado o retirado.
 // `ownerId` es interno: nunca sale en una respuesta pública. Sin historial de @ (D8): un @ viejo ya no resuelve.
 // → { ownerId, profileId, handle } | null
 async function resolveHandle(queryable, handle) {
   const h = rules.normalizeHandle(handle);
   if (!h || rules.isReserved(h)) return null;
-  const r = (await queryable.query(`SELECT p.user_id, p.profile_id, p.handle FROM catalog_public_profiles p WHERE p.handle = $1 AND ${publicProfileSql('p')}`, [h])).rows[0];
+  const r = (await queryable.query(`SELECT p.user_id, p.profile_id, p.handle FROM catalog_public_profiles p WHERE p.handle = $1 AND ${visibleProfileSql('p')}`, [h])).rows[0];
   return r ? { ownerId: r.user_id, profileId: r.profile_id, handle: r.handle } : null;
 }
 

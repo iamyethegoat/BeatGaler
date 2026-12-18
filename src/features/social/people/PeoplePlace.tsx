@@ -1,5 +1,5 @@
 // Ola 5 · W3 — People (Studio, Gallery2 Visual): title, search, Requests (opens the Inbox) and Everyone / Friends over the sphere.
-// The sphere stops while something is open over it. Everyone lists discoverable profiles, with public photos.
+// The sphere stops while something is open over it. Everyone lists discoverable profiles.
 // The page covers the Gallery and its playbar: People never shows a player.
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -22,13 +22,12 @@ const FILTERS: readonly [PeopleFilter, string][] = [["everyone", "Everyone"], ["
 const SEARCH_FROM = 2;
 const TYPING_MS = 250;
 
-export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pick<import("../../profile/profileImageUpload").ProfileImageUpload, "load"> | null; /** The page's header (Places and the account). */ header: ReactNode; api?: SocialApi }) {
+export function PeoplePlace({ header, api = socialApi() }: { /** The page's header (Places and the account). */ header: ReactNode; api?: SocialApi }) {
   const summary = useInboxSummary();
   const { inbox } = useSocialView();
   const [filter, setFilter] = useState<PeopleFilter>("everyone");
   const [query, setQuery] = useState("");
   const [loaded, setLoaded] = useState<{ filter: PeopleFilter; query: string } | null>(null);
-  const [results, setResults] = useState<PersonItem[]>([]);
   const [items, setItems] = useState<PersonItem[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -40,35 +39,12 @@ export function PeoplePlace({ header, photos, api = socialApi() }: { photos?: Pi
     const stop = new AbortController();
     const timer = window.setTimeout(() => {
       api.people(filter, asked, stop.signal).then((page) => { if (!stop.signal.aborted) {
-        setResults(page.items);
         setItems(page.items);
         setLoaded({ filter, query: asked });
       } }, (error) => { if (!stop.signal.aborted) setNotice(errorNotice(socialErrorText(error))); });
     }, asked ? TYPING_MS : 0);
     return () => { window.clearTimeout(timer); stop.abort(); };
   }, [api, filter, asked]);
-
-  useEffect(() => {
-    if (!photos) return;
-    const stop = new AbortController();
-    const urls: string[] = [];
-    const { load } = photos;
-    const queue = results.flatMap(({ user }) => user.avatar?.imageId ? [{ user, imageId: user.avatar.imageId }] : []);
-    async function loadNext() {
-      while (!stop.signal.aborted && queue.length) {
-        const { user, imageId } = queue.shift()!;
-        try {
-          const blob = await load(stop.signal, { handle: user.handle, imageId });
-          if (stop.signal.aborted) return;
-          const url = URL.createObjectURL(blob);
-          urls.push(url);
-          setItems(list => list.map(item => item.user === user ? { ...item, user: { ...user, avatar: { url } } } : item));
-        } catch { /* Keep the monogram when a photo is unavailable. */ }
-      }
-    }
-    for (let i = 0; i < 3; i++) void loadNext();
-    return () => { stop.abort(); urls.forEach(url => URL.revokeObjectURL(url)); };
-  }, [photos, results]);
 
   const shown = useMemo(() => items.filter((item) => item.user.handle.toLowerCase().includes(q)), [items, q]);
   const empty = loaded?.filter === filter && loaded.query === asked && !shown.length;

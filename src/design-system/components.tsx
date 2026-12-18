@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
 // One component per function. Looks come from system.css; here is only structure and behaviour.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -160,6 +161,30 @@ export function MenuButton({ items, onPick, label, align = "left", stay, childre
         style={{ top: "calc(100% + 8px)", [align]: 0, "--origin": `top ${align}` } as CSSProperties} />}
     </span>
   );
+}
+
+/** A system menu positioned at a contextual anchor above scroll containers. */
+export function PointerMenu({ point, items, label, onPick, onClose }: {
+  point: { x: number; y: number }; items: readonly MenuItem[]; label: string; onPick: (id: string) => void; onClose: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => { if (!host.current?.contains(event.target as Node)) onClose(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("scroll", onClose, true);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", onClose, true);
+    };
+  }, [onClose]);
+  return createPortal(<div ref={host} className="bg-root" style={{ position: "fixed", zIndex: 230,
+    left: Math.max(8, Math.min(point.x, window.innerWidth - 248)),
+    top: Math.max(8, Math.min(point.y, window.innerHeight - items.length * 44 - 24)) }}>
+    <Menu pop autoFocus label={label} items={items} onPick={id => { onClose(); onPick(id); }} />
+  </div>, document.body);
 }
 
 /* Glass object: everything that opens. Three widths; an optional veil of the cover's colour (never in the Publisher). */

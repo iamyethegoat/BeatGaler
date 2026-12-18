@@ -7,9 +7,10 @@ import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey"
 import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogApi";
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
-import { PackAddDock, PackHeader, PackPage, usePack } from "./PackPage";
+import { PackAddDock, PackHeader, PackPage, packMenu, usePack } from "./PackPage";
 import { PacksRow } from "./PacksRow";
-import type { Pack, SharesApi, Shares } from "./sharesApi";
+import { PointerMenu } from "../../design-system/components";
+import type { Pack, PackSummary, SharesApi, Shares } from "./sharesApi";
 import { useBeatCovers } from "./useBeatCovers";
 
 const PARAM = "pack";
@@ -49,6 +50,8 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   getBeat: (beatId: string) => Promise<CatalogBeatDto>; loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; account: ReactNode;
 }) {
   const [adding, setAdding] = useState<Pack | null>(null);
+  const [menu, setMenu] = useState<{ pack: PackSummary; x: number; y: number } | null>(null);
+  const [editRequest, setEditRequest] = useState(0);
   const [busy, setBusy] = useState(false);
   // Done (the dock's, the header's or Escape) ends «Add beats»: back to the pack's page.
   useEffect(() => { if (adding && !selection.selectMode) setAdding(null); }, [adding, selection.selectMode]);
@@ -87,11 +90,19 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
     }
   };
 
+  const open = (packId: string) => { setEditRequest(0); route.open(packId); };
+  const pick = (pack: PackSummary, id: string) => {
+    if (id === "edit") { if (route.packId !== pack.packId) route.open(pack.packId); setEditRequest(n => n + 1); }
+    else if (id === "copy") copy(pack.path);
+    else if (id === "link") void view.setLinkOn(pack.state !== "ON", pack);
+    else if (id === "delete") void view.remove(pack);
+  };
   return {
     onPage,
-    row: rowPacks.length > 0 && <PacksRow packs={rowPacks} coverOf={covers.coverOf} onOpen={route.open} />,
-    header: onPage && <PackHeader pack={view.pack} onBack={route.close} account={account} />,
-    page: onPage && <PackPage view={view} coverOf={covers.coverOf} playingId={playingId} onPlay={playBeat} onCopy={copy}
+    row: rowPacks.length > 0 && <><PacksRow packs={rowPacks} coverOf={covers.coverOf} onOpen={open} onMenu={(pack, x, y) => setMenu({ pack, x, y })} />
+      {menu && <PointerMenu point={menu} items={packMenu(menu.pack.state === "ON")} label="Pack options" onClose={() => setMenu(null)} onPick={id => pick(menu.pack, id)} />}</>,
+    header: onPage && <PackHeader onBack={() => { setEditRequest(0); route.close(); }} account={account} />,
+    page: onPage && <PackPage view={view} editRequest={editRequest} onMenu={pick} coverOf={covers.coverOf} playingId={playingId} onPlay={playBeat} onCopy={copy}
       onAddBeats={(pack) => { setAdding(pack); selection.finish(); selection.enter(); }} />,
     dock: adding && <PackAddDock title={adding.title} count={selection.count} ready={!busy && selection.status === "active"} onAdd={() => { void addTo(adding); }} onDone={selection.finish} />,
   };

@@ -139,8 +139,10 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   await seedBeats(pool, B, 1, { prefix: 'z' });
   const handle = (await create(m, A)).profile.handle;
   const hb = (await create(m, B)).profile.handle;
-  const empty = await errorOf(m.gallery.profile({ handle }));
-  assert.equal(empty.status, 404, 'perfil sin nada público: no se ve (D11)');
+  const empty = await m.gallery.profile({ handle });
+  assert.equal(empty.profile.handle, handle);
+  assert.equal(empty.profile.publicBeats, 0);
+  assert.equal(empty.profile.publicFolders, 0);
 
   for (const id of ids.slice(0, 5)) await rawSharing(pool, A, id, 'PUBLIC'); // a000 … a004, cada uno en su sentencia (published_at crece)
   const pf = await folderRow(pool, A, 'PUBLIC', 'Live');
@@ -190,11 +192,10 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.deepEqual(m.calls.at(-1), { viewerId: B.userId, ownerId: A.userId, items: [{ beatId: 'a004', slotKey: 'MASTER' }], doorToken: null });
   await rejects(m.gallery.access({ handle, viewerId: A.userId, items: [{ beatId: 'a004', slotKey: 'ARTWORK' }] }), 'NOT_FOUND', 404);
 
-  // 404 idéntico: desconocido, reservado, sin nada público, retirado; un @ viejo tampoco resuelve (sin historial, D8).
+  // 404 idéntico: desconocido, reservado y retirado; un @ viejo tampoco resuelve (sin historial, D8).
   const ref = await errorOf(m.gallery.profile({ handle: 'nobody1234' }));
   assert.equal(ref.status, 404);
   assert.deepEqual(await errorOf(m.gallery.profile({ handle: 'gallery' })), ref);
-  assert.deepEqual(empty, ref);
   await hold(pool, A, 'PROFILE', (await m.profiles.getMine({ userId: A.userId })).profile.profileId);
   for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
     () => m.gallery.beat({ handle, beatId: 'a004' }), () => m.gallery.folder({ handle, folderId: pf }), () => m.gallery.folderBeats({ handle, folderId: pf }),
@@ -252,11 +253,11 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     const visible = [...beats.keys()].filter(out);
     const hiddenIds = [...beats.keys()].filter((id) => !out(id));
     const visibleFolders = folders.filter((f) => !f.held && !profileHeld && visible.some((id) => beats.get(id).folder === f));
-    const profileVisible = visible.length > 0;
+    const discoverable = visible.length > 0;
     const people = require('../../catalog/social-profiles');
     const query = { q: handle, after: null, limit: 60, excludeIds: [] };
     const discovered = (await people.searchDiscoverable(pool, query)).cards.find(c => c.userId === lib.userId);
-    assert.equal(!!discovered, profileVisible);
+    assert.equal(!!discovered, discoverable);
     if (discovered) assert.deepEqual((await people.loadUserCards(pool, [lib.userId])).get(lib.userId), discovered);
     assert.ok(!(await people.searchDiscoverable(pool, { ...query, excludeIds: [lib.userId] })).cards.some(c => c.userId === lib.userId));
     const ordered = async (list) => (list.length ? (await pool.query(`SELECT beat_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])
@@ -265,12 +266,12 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
     const seen = [];
     const record = (x) => { seen.push(JSON.stringify(x)); return x; };
     if (oldHandle) assert.equal((await errorOf(m.gallery.profile({ handle: oldHandle }))).status, 404);
-    if (!profileVisible) {
+    if (profileHeld) {
       for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
         () => m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call())).status, 404, `round ${round}`);
       continue;
     }
-    visibleRounds++;
+    if (discoverable) visibleRounds++;
     const prof = record(await m.gallery.profile({ handle }));
     assert.equal(prof.profile.publicBeats, visible.length, `round ${round}`);
     assert.equal(prof.profile.publicFolders, visibleFolders.length, `round ${round}`);

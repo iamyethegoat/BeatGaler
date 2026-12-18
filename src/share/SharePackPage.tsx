@@ -1,6 +1,6 @@
 // Ola 3 (W5) — La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
 // aprobado en Studio (W5a, marca arriba) portado tal cual y, en un ordenador, la página del pack de Gallery2 Visual. Piezas del sistema (Row,
-// List, Button, la pila) y la playbar de la app (Gallery2) con un adaptador: sin cola, menú, añadir ni volumen.
+// List, Button, la pila) y la playbar de la app (Gallery2) con la cola y las acciones del pack.
 //  - Suena con `sharePlayer` (MSE, ManagedMediaSource en iPhone o arranque por tramos); el toque llama a `play()` de forma síncrona. La cabecera
 //    del primer beat se prepara al montar: tocar Play suena al momento.
 //  - Portadas descifradas en memoria (`shareMedia`), pedidas cuando su fila se ve; sin portada, el fondo propio del beat (como en la galería).
@@ -10,12 +10,13 @@
 //    proveedor de almacenamiento.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
-import { Button, Icon, List, Row, shortKey } from "../design-system/components";
-import type { AudioClock } from "../hooks/useAudio";
+import { Button, Icon, List, MenuButton, Row, shortKey } from "../design-system/components";
+import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
-import type { Beat } from "../types";
+import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
 import { beatMp3, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
+import type { SubmitReport } from "../features/moderation/reportForm";
 import type { ShareBeat, SharePage } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
@@ -32,7 +33,7 @@ export const SHARE_TEXT = {
 /** What the page needs from an open link: its contents, its files and the one audio element. */
 export interface ShareSession {
   page: SharePage;
-  report?: { doorToken: string };
+  report?: { doorToken: string; submit?: SubmitReport };
   media: ShareMedia;
   audio: HTMLAudioElement;
   /** A play counted after 1 s of audio (the server keeps one per visitor, beat and 30 min). */
@@ -47,22 +48,13 @@ export interface ShareSession {
 // page stays light (≤ 90 KB). The sound never waits for it: it lives in `sharePlayer`.
 const loadPlayer = () => import("../components/Player");
 const Player = lazy(loadPlayer);
-/** Report opens the main Web in another tab: this page carries no session. The fragment never travels to the server. */
-function reportBeat(doorToken: string, beat: ShareBeat, owner: string | null | undefined, cover: string | null) {
-  const hash = new URLSearchParams({ door: doorToken, beat: beat.beatId, title: beat.name.slice(0, 200) });
-  if (owner) hash.set("by", owner.slice(0, 100));
-  // A same-origin object URL is a browser-local reference, not a media credential or a copy of the cover.
-  if (cover?.startsWith(`blob:${window.location.origin}/`)) hash.set("cover", cover);
-  else if (beat.hasArtwork) hash.set("artwork", "1");
-  window.open(`/report#${hash}`, "_blank", "noopener,noreferrer");
-}
+const ShareReport = lazy(() => import("./ShareReport"));
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 /** A cover on its way: an empty picture over the dark square of share.css. A valid 1×1 transparent GIF: Safari draws a broken-image
  *  icon for an invalid one (Chrome draws nothing). */
 const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
-const CLOCK_EVENTS = ["timeupdate", "durationchange", "loadedmetadata", "seeked", "emptied"] as const;
 
 const noteOf = (beat: ShareBeat) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
 const isPhone = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
@@ -164,25 +156,6 @@ function useCovers(media: ShareMedia, beats: readonly ShareBeat[], body: React.R
   }, [beats, loaded]);
 }
 
-/** The playbar's clock, read from the audio element (and the player's duration, which knows the whole file while it starts in stages). */
-function audioClock(audio: HTMLAudioElement, duration: () => number): AudioClock {
-  let value = { progress: 0, duration: 0 };
-  const listen = (events: readonly string[]) => (listener: () => void) => {
-    for (const type of events) audio.addEventListener(type, listener);
-    return () => { for (const type of events) audio.removeEventListener(type, listener); };
-  };
-  return {
-    get() {
-      const total = duration();
-      const progress = total > 0 ? Math.min(1, audio.currentTime / total) : 0;
-      if (progress !== value.progress || total !== value.duration) value = { progress, duration: total };
-      return value;
-    },
-    subscribe: listen(CLOCK_EVENTS),
-    onEnded: listen(["ended"]),
-  };
-}
-
 export function SharePackPage({ session }: { session: ShareSession }) {
   const { page, media, audio } = session;
   const beats = page.beats;
@@ -196,8 +169,14 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     for (const type of AUDIO_EVENTS) audio.addEventListener(type, listener);
     return () => { for (const type of AUDIO_EVENTS) audio.removeEventListener(type, listener); };
   }, () => !audio.paused);
+  const [reportBeat, setReportBeat] = useState<ShareBeat | null>(null);
   const [busyUntil, setBusyUntil] = useState(0);
   const [toast, setToast] = useState<{ text: string; download?: boolean } | null>(null);
+  const multi = pack && beats.length > 1;
+  const [order, setOrder] = useState<number[] | null>(null);
+  const [repeat, setRepeat] = useState<RepeatMode>("off");
+  const [showQueue, setShowQueue] = useState(false);
+  const [volume, setVolume] = useState(() => audio.volume);
   const [zipping, setZipping] = useState<number | null>(null);
   const downloading = useRef(new Set<string>());
 
@@ -214,11 +193,11 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
   const tracks = useMemo(() => beats.map((beat) => ({ beatId: beat.beatId, title: beat.name, artist: page.ownerName, artworkUrl: artwork(beat.beatId) })), [beats, page.ownerName, artwork]);
-  const prepared = useRef(false);
+  const prepared = useRef<SharePlayer | null>(null);
   useEffect(() => {
     if (!player) return;
     player.setTracks(tracks);
-    if (!prepared.current) { prepared.current = true; player.prepare(0); }
+    if (prepared.current !== player) { prepared.current = player; player.prepare(0); }
   }, [player, tracks]);
   const clock = useMemo(() => audioClock(audio, () => player?.duration() ?? 0), [audio, player]);
 
@@ -257,6 +236,31 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   };
   const playButton = () => { if (!player) return; if (pausable) player.pause(); else player.play(started && !state.error ? state.index : 0); };
 
+  function toggleShuffle() {
+    if (!player) return;
+    let nextOrder: number[] | null = null;
+    if (!order) {
+      const currentIndex = player.state().index;
+      const other = beats.flatMap((_, index) => index === currentIndex ? [] : [index]);
+      for (let index = other.length - 1; index > 0; index--) {
+        const pick = Math.floor(Math.random() * (index + 1));
+        [other[index], other[pick]] = [other[pick], other[index]];
+      }
+      nextOrder = [currentIndex, ...other];
+    }
+    player.setOrder(nextOrder);
+    setOrder(nextOrder);
+  }
+  function cycleRepeat() {
+    const mode = repeat === "off" ? "all" : repeat === "all" ? "one" : "off";
+    player?.setRepeat(mode);
+    setRepeat(mode);
+  }
+  const queue = useMemo(() => {
+    const items = beats.map(beat => playerBeat(beat, loadedCover(covers[beat.beatId]) ?? undefined));
+    return order ? order.map(index => items[index]) : items;
+  }, [beats, covers, order]);
+
   const ports = { media, ownerName: page.ownerName, artworkUrl: artwork };
   const downloadBeat = (beat: ShareBeat) => {
     if (downloading.current.has(beat.beatId)) return;
@@ -278,18 +282,18 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
   };
   const canDownload = (beat: ShareBeat) => page.downloads && mp3Of(beat) !== null;
-  function saveButton(beat: ShareBeat) {
-    const door = session.report?.doorToken, owner = page.ownerId;
-    if (!door || !owner || !canDownload(beat)) return null;
-    return <Button size={36} onClick={event => {
-      event.stopPropagation();
-      const hash = new URLSearchParams({ door, owner, beat: beat.beatId });
-      window.open(`/save#${hash}`, "_blank", "noopener,noreferrer");
-    }}>Save a copy</Button>;
-  }
-  const anyDownload = beats.some(canDownload);
-
   const owner = page.ownerName;
+  const anyDownload = beats.some(canDownload);
+  function beatActions(beat: ShareBeat) {
+    const door = session.report?.doorToken, ownerId = page.ownerId;
+    if (!door) return [];
+    const report = { id: "report", label: "Report", run: () => setReportBeat(beat) };
+    if (!ownerId || !canDownload(beat)) return [report];
+    return [{ id: "save", label: "Save a copy", run: () => {
+      const hash = new URLSearchParams({ door, owner: ownerId, beat: beat.beatId });
+      window.open(`/save#${hash}`, "_blank", "noopener,noreferrer");
+    } }, report];
+  }
   const link = beats[0];
   return (
     <main className="sm bg-root" data-kind={pack ? "pack" : "link"} data-started={started ? "" : undefined} style={{ "--sm-glow": glow ?? "transparent" } as CSSProperties}>
@@ -309,13 +313,19 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             </div>
           </header>
           <List>
-            {beats.map((beat, index) => <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={noteOf(beat)}
-              current={started && state.index === index} onClick={() => playAt(index)}
-              end={<>
-                {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={(event) => { event.stopPropagation(); downloadBeat(beat); }} />}
-                {saveButton(beat)}
-                {session.report && <Button variant="bare" size={36} label={`Report ${beat.name}`} onClick={(event) => { event.stopPropagation(); reportBeat(session.report!.doorToken, beat, owner, artwork(beat.beatId)); }}>Report</Button>}
-              </>} />)}
+            {beats.map((beat, index) => {
+              const actions = beatActions(beat);
+              return <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={noteOf(beat)}
+                current={started && state.index === index} onClick={() => playAt(index)}
+                end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
+                  {actions.length > 0 && <MenuButton items={actions} label={`Actions for ${beat.name}`} align="right"
+                    onPick={id => actions.find(action => action.id === id)?.run()}>
+                    {(open, toggle) => <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`}
+                      aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
+                  </MenuButton>}
+                  {canDownload(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
+                </div>} />;
+            })}
           </List>
         </> : link && (
           <header className="sm-head sm-one">
@@ -325,26 +335,25 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {canDownload(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
-              {saveButton(link)}
-              {session.report && <Button variant="bare" size={36} onClick={() => reportBeat(session.report!.doorToken, link, owner, artwork(link.beatId))}>Report</Button>}
+              {beatActions(link).map(action => <Button key={action.id} variant={action.id === "report" ? "bare" : "normal"} size={36} onClick={action.run}>{action.label}</Button>)}
             </div>
           </header>
         )}
       </div>
-      {current && player && <ShareErrorBoundary><Suspense fallback={null}><Player beat={playerBeat(current, covers[current.beatId])} playing={pausable} clock={clock} volume={1}
-        queue={[]} currentIndex={-1} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
-        onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())} onPrev={() => player.prev()} onNext={() => player.next()}
-        onVolumeChange={noop} onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop}
-        onAddBeat={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} /></Suspense></ShareErrorBoundary>}
+      {current && player && <ShareErrorBoundary><Suspense fallback={null}><Player beat={playerBeat(current, loadedCover(covers[current.beatId]) ?? undefined)} playing={pausable} clock={clock} volume={volume}
+        queue={queue} currentIndex={order?.indexOf(state.index) ?? state.index} showQueue={showQueue} canShowQueue={multi}
+        controlsDisabled={!multi} shuffleEnabled={order !== null} repeatMode={repeat}
+        menuActions={beatActions(current)} onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())}
+        onPrev={() => player.prev()} onNext={() => player.next()} onVolumeChange={value => { audio.volume = value; setVolume(audio.volume); }}
+        onToggleShuffle={toggleShuffle} onCycleRepeat={cycleRepeat} onToggleQueue={() => setShowQueue(open => !open)}
+        onPlayQueueIndex={index => player.play(order?.[index] ?? index)} /></Suspense></ShareErrorBoundary>}
+      {reportBeat && session.report?.submit && <Suspense fallback={null}>
+        <ShareReport submit={session.report.submit} target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
+          subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />
+      </Suspense>}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
     </main>
   );
 }
 
-const noop = () => {};
 const loadedCover = (url: string | undefined) => (url && url !== PENDING_COVER ? url : null);
-/** The playbar reads only these fields of a beat (name, key, BPM and its cover). */
-function playerBeat(beat: ShareBeat, cover: string | undefined): Beat {
-  const picture = loadedCover(cover);
-  return { id: beat.beatId, name: beat.name, key: beat.key ?? "", bpm: beat.bpm ? String(beat.bpm) : "", color: beat.color ?? "#1b1b1d", color2: beat.color2 ?? "#232325", image_base64: picture } as Beat;
-}

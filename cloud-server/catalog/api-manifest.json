@@ -1149,7 +1149,7 @@
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED"
       ],
-      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], image{imageId}|null, xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
+      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], image:null, xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
     },
     {
       "status": "delivered",
@@ -1182,17 +1182,6 @@
         "429 RATE_LIMITED (20/min por cuenta; Retry-After)"
       ],
       "notes": "Pista para el formulario: PUT /me/profile lo vuelve a comprobar bajo el cerrojo de nombres."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "GET",
-      "path": "/me/profile/image/access",
-      "response": "201 DTO de acceso de la foto en uso del dueño (también con el perfil sin publicar o retirado)",
-      "errors": [
-        "404 NOT_FOUND (sin foto)",
-        "503 FILE_KEY_UNAVAILABLE"
-      ]
     },
     {
       "status": "delivered",
@@ -1288,56 +1277,6 @@
     {
       "status": "delivered",
       "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{sessionId, plainSize (≤1 MiB), sizeBytes (cifrado), sha256 (cifrado), keyId, key}",
-      "response": "201 ticket {imageId pi-…, attempt, randomId, caption \"catalog:v1 image=…\", chatId, botId, sessionId, filename, mime, size, plainSize, expiresInMs}",
-      "errors": [
-        "400 INPUT_INVALID (reason PLAIN_SIZE|DOCUMENT|CIPHER_SIZE|KEY_ID|KEY_BYTES)",
-        "409 IMAGE_UPLOAD_IN_PROGRESS (retryAfterMs)",
-        "409 KEY_ID_TAKEN",
-        "503 DRAWERS_NOT_READY",
-        "503 TRANSFER_UNAVAILABLE NO_VERIFIER",
-        "428 PRECONDITION_REQUIRED"
-      ],
-      "notes": "El camino del MAIN para la foto: el navegador la reduce (WebP 512×512), la cifra y la sube por Direct B; el Cloud persiste la identidad del envío y la clave envuelta ANTES del efecto y nunca ve sus bytes."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images/:imageId/publish",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{receipt{messageId}}",
-      "response": "200 {image{imageId, revision}}",
-      "errors": [
-        "400 INPUT_INVALID (reason IMAGE_ID|RECEIPT)",
-        "404 NOT_FOUND",
-        "409 IMAGE_STATE_CONFLICT",
-        "409 IMAGE_VERIFY_FAILED",
-        "503 TRANSFER_UNAVAILABLE",
-        "428 PRECONDITION_REQUIRED"
-      ],
-      "notes": "Una foto PUBLISHED por cuenta; la anterior pasa a SUPERSEDED."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images/:imageId/cancel",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{code?}",
-      "response": "200 {cancelled}",
-      "errors": [
-        "400 INPUT_INVALID (reason IMAGE_ID)",
-        "404 NOT_FOUND",
-        "428 PRECONDITION_REQUIRED"
-      ]
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/moderation",
       "response": "200 {holds: [{holdId, targetKind BEAT|FOLDER|PROFILE, targetId, reason, since, reportId, appealUntil, appeal{appealId, state}|null}]}",
@@ -1388,7 +1327,7 @@
       "path": "/public/profiles/:handle",
       "session": "optional",
       "response": "200 {profile: PublicProfile, viewer{isOwner}}",
-      "notes": "PublicProfile = {handle, line, colors, image{imageId}|null, xVerified, publicBeats, publicFolders}. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Toda negativa (no existe, sin nada público, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
+      "notes": "PublicProfile = {handle, line, colors, image:null, xVerified, publicBeats, publicFolders}. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
       "errors": [
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
@@ -1538,19 +1477,6 @@
         "429 RATE_LIMITED"
       ],
       "notes": "access null: el beat no sale o el archivo no existe. El dueño no entra por aquí (404): usa POST /files/:fileId/access. Cada archivo pedido cuenta contra public.limits.accessItemsPerHour."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "GET",
-      "path": "/public/profiles/:handle/image/access",
-      "session": "optional",
-      "response": "201 DTO de acceso de la foto del perfil (cacheKey con pf-…, nunca usr_…)",
-      "errors": [
-        "503 FILE_KEY_UNAVAILABLE",
-        "404 NOT_FOUND",
-        "429 RATE_LIMITED"
-      ]
     },
     {
       "status": "delivered",

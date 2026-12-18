@@ -311,7 +311,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     const r = await copies.saveCopy({ userId, ...writeHeaders(req), ownerId: b.ownerId, beatId: b.beatId, doorToken: b.doorToken ?? null });
     return { status: r.replay ? 200 : 201, body: r };
   }));
-  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, eraHeaders, body, respondError, log });
+  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, body, respondError, log });
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

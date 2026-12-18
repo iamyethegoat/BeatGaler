@@ -1,3 +1,4 @@
+import { PointerMenu, type MenuItem } from "../../../design-system/components";
 // Ola 4 · W2: the owner's folders in the Gallery (DISENO-OLA4 §3 «Carpetas en la galería», with the owner's decisions of §8).
 //  - The piles come first in the grid, only without a search or a tag; the grid after them shows the beats outside every
 //    folder (the query's `loose`, catalogQueryIdentity.withFolderScope).
@@ -52,9 +53,10 @@ function useFolderCovers(loadArtwork: (ref: CatalogFileRef, beatId: string) => P
 }
 
 /** A folder in the grid: the beat card with a pile of its first covers (its first beat on top). */
-function FolderCard({ folder, showVisibility, want, urlOf, onOpen }: { folder: CatalogFolder; showVisibility: boolean; want: (covers: readonly CoverRef[]) => void; urlOf: (cover: CoverRef | undefined) => string | null; onOpen: () => void }) {
+function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
+  onMenu: (x: number, y: number) => void; folder: CatalogFolder; showVisibility: boolean; want: (covers: readonly CoverRef[]) => void; urlOf: (cover: CoverRef | undefined) => string | null; onOpen: () => void }) {
   useEffect(() => { want(folder.covers); }, [folder.covers, want]);
-  return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...folder.covers].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} />;
+  return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...folder.covers].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} onContext={onMenu} />;
 }
 
 type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
@@ -78,6 +80,8 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   current.current = { selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId };
   const covers = useFolderCovers(loadArtwork);
 
+  const [context, setContext] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; revision: number } | null>(null);
   const latest = useRef(0);
   const known = useRef(false);
   const refresh = useCallback(() => {
@@ -176,13 +180,27 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   };
 
   const { handle } = profile;
+  const menuFor = (target: CatalogFolder): MenuItem[] => [
+    { id: "rename", label: "Rename", icon: "edit" },
+    ...(visibility && (handle || target.visibility === "PUBLIC") ? [{ id: "visibility", label: target.visibility === "PUBLIC" ? "Make private" : "Make public" }] : []),
+    ...(visibility && target.visibility === "PUBLIC" && handle ? [{ id: "copy", label: "Copy link" }] : []),
+    { id: "delete", label: "Delete folder", icon: "trash", danger: true },
+  ];
+  const pickMenu = (target: CatalogFolder, id: string) => {
+    if (id === "rename") {
+      setEdit(old => ({ id: target.folderId, revision: (old?.revision ?? 0) + 1 }));
+      if (folderId !== target.folderId) open(target.folderId);
+    } else if (id === "visibility") setVisibility(target, target.visibility === "PUBLIC" ? "PRIVATE" : "PUBLIC");
+    else if (id === "copy" && handle) copyLink(target, handle);
+    else if (id === "delete") void remove(target);
+  };
+  const menuFolder = context && folders?.find(item => item.folderId === context.id);
   const head: ReactNode = api && folder && (
-    <CatalogFolderHeader folder={folder} showVisibility={visibility} pending={confirming?.folderId === folder.folderId ? "PUBLIC" : null}
+    <CatalogFolderHeader key={folder.folderId + (edit?.revision ?? 0)} folder={folder} editing={edit?.id === folder.folderId} menu={menuFor(folder)} onMenu={id => pickMenu(folder, id)} showVisibility={visibility} pending={confirming?.folderId === folder.folderId ? "PUBLIC" : null}
       onRename={(name) => { void run((a, idempotencyKey) => a.update(folder.folderId, { name }, { idempotencyKey, expectedVersion: folder.version }), () => {}, (code) => (code === "FOLDER_NAME_TAKEN" ? "You already have a folder with that name." : "Couldn't rename the folder.")); }}
       // A folder that is public already can always go back to private.
       onVisibility={visibility && (handle || folder.visibility === "PUBLIC") ? (visibility) => setVisibility(folder, visibility) : undefined}
-      onCopyLink={visibility && folder.visibility === "PUBLIC" && handle ? () => copyLink(folder, handle) : undefined}
-      onDelete={() => { void remove(folder); }} />
+      onCopyLink={visibility && folder.visibility === "PUBLIC" && handle ? () => copyLink(folder, handle) : undefined} />
   );
   const piles = api && folders && !folderId && !filtering ? folders : [];
   const layer: ReactNode = api && (picking ? (
@@ -203,8 +221,9 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
     inFolder: Boolean(api && folderId),
     head,
     /** The piles, first in the grid: they keep their place while the grid scrolls. */
-    leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: <FolderCard folder={item} showVisibility={visibility} want={covers.want} urlOf={covers.urlOf} onOpen={() => open(item.folderId)} /> })),
+    leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: <FolderCard folder={item} showVisibility={visibility} want={covers.want} urlOf={covers.urlOf} onOpen={() => { setEdit(null); open(item.folderId); }} onMenu={(x, y) => setContext({ id: item.folderId, x, y })} /> })),
     handlers,
-    layer,
+    layer: <>{layer}{context && menuFolder && <PointerMenu point={context} items={menuFor(menuFolder)} label="Folder options"
+      onClose={() => setContext(null)} onPick={id => pickMenu(menuFolder, id)} />}</>,
   };
 }

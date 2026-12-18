@@ -5,6 +5,9 @@ import type { MediaEncryption, MediaAccess } from "../features/library/catalog/c
 import type { WebTransportSessionPublic } from "../features/cloud/webTransportSession";
 import type { PreparedWebTempAuth } from "../features/cloud/webTempAuth";
 
+import { readWebCsrfToken } from "../lib/webCsrfToken";
+import type { ReportInput, SubmitReport } from "../features/moderation/reportForm";
+
 export type ShareKind = "PACK" | "LINK";
 export type ShareSlot = "MASTER" | "ARTWORK" | `FILES:${number}`;
 
@@ -63,6 +66,7 @@ export class ShareApiError extends Error {
 export const isShareNotFound = (error: unknown) => error instanceof ShareApiError && error.status === 404;
 
 export interface ShareApi {
+  reportContent: SubmitReport;
   open(): Promise<ShareOpen>;
   /** Sin `sessionId`: reserva. Con `sessionId`: renueva (el mismo arriendo o relevo). Con `tempAuthMetadata`: vincula. */
   session(input?: { sessionId?: string; tempAuthMetadata?: PreparedWebTempAuth["metadata"]; rebind?: boolean }): Promise<WebTransportSessionPublic>;
@@ -95,7 +99,19 @@ export function createShareApi({ token, visitor = shareVisitor(), fetchImpl = (.
       Number.isFinite(retryAfterS) && retryAfterS > 0 ? retryAfterS * 1000 : null,
       payload?.detail && typeof payload.detail === "object" ? payload.detail : {});
   }
+  async function reportContent(input: ReportInput, key: string) {
+    const csrf = readWebCsrfToken();
+    const response = await fetchImpl("/beatgaler-api/catalog/v1/public/reports", {
+      method: "POST", credentials: "same-origin", cache: "no-store", referrerPolicy: "no-referrer",
+      headers: { "Content-Type": "application/json", "X-BeatGaler-Client": "web", "Idempotency-Key": key, ...(csrf ? { "X-BeatGaler-CSRF": csrf } : {}) },
+      body: JSON.stringify(input), signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new ShareApiError(response.status, payload?.code ?? "UNAVAILABLE", null, payload?.detail ?? {});
+    return payload;
+  }
   return {
+    reportContent,
     open: () => post("/open", { token }),
     session: (input = {}) => post("/session", { token, ...input }),
     // Se manda también al cerrar la página: `keepalive` deja que llegue.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { BGE1_SCHEME, cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
-import * as transport from "../../src/share/shareTransport";
+import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +77,20 @@ async function open(path: string) {
 }
 
 describe("public profile", () => {
+  it.each([false, true])("shows the identity and empty state when isOwner is %s", async isOwner => {
+    const fetcher = vi.fn(async () => Response.json({
+      profile: { ...profile, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    await open("/mika");
+    expect(host.querySelector("h1")?.textContent).toBe("mika");
+    expect(host.querySelector(".vx-hero p")?.textContent).toBe("Producer · Tokyo");
+    expect(host.querySelector(".o45-face")?.textContent).toBe("M");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("No public beats yet");
+    expect(named("Back to Gallery") !== undefined).toBe(isOwner);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("canonicalizes the handle, puts piles first, opens the folder and returns via history", async () => {
     vi.stubGlobal("fetch", server());
     await open("/@MIKA");
@@ -317,11 +331,28 @@ it("a signed-in visitor sees Download and Save a copy only for downloadable beat
   expect(named("Save a copy")).toBeUndefined();
 });
 
-it("plays through a visitor transport, renders artwork and offers only permitted downloads", async () => {
+it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
   vi.stubGlobal("crypto", webcrypto);
-  const close = vi.fn(async () => {});
-  const read = vi.fn(async () => ({ buffer: new Uint8Array([1, 2, 3]).buffer, sha256: "a".repeat(64) }));
-  vi.spyOn(transport, "createShareTransport").mockReturnValue({ read, close, adopt: vi.fn(), ready: vi.fn() });
+  const worker = WebTransportWorkerClient.prototype;
+  vi.spyOn(worker, "prewarm").mockImplementation(() => {});
+  const close = vi.spyOn(worker, "shutdown").mockResolvedValue(undefined);
+  const initialize = vi.spyOn(worker, "initialize").mockResolvedValue(undefined);
+  vi.spyOn(worker, "verifyIdentity").mockResolvedValue(undefined);
+  vi.spyOn(worker, "verifyReady").mockResolvedValue(undefined);
+  const read = vi.spyOn(worker, "catalogRead").mockResolvedValue({ buffer: new Uint8Array([1, 2, 3]).buffer, totalBytes: 3 });
+  const long = { low: 1, high: 0, unsigned: false };
+  const expiresAt = Math.floor(Date.now() / 1000) + 900;
+  const metadata = { msgId: long, nonce: long, tempAuthKeyId: long, tempSessionId: long, expiresAt };
+  vi.spyOn(worker, "prepareTempAuth").mockResolvedValue({ dcId: 2, metadata,
+    bind: async () => ({ authKey: new Uint8Array(256), primaryDcs: { main: { id: 2 } }, sessionState: {} }),
+    destroy: async () => {},
+  } as never);
+  const lease = {
+    mode: "galer-direct-temp-mtproto", session_id: "ds-visitor", user_id: "vs-visitor", transport_id: "tb-501", transport_user_id: "501",
+    generation: 1, credential_version: 1, heartbeat_interval_ms: 60_000, heartbeat_timeout_ms: 300_000, token_rotation_enabled: false,
+    lease_state: "RESERVED", temp_auth_required: true, drawers: [{ chatId: "-100123", writable: false }],
+    temp_auth: { version: 1, dc_id: 2, api_id: 12345, expected_bot_id: "501", expires_at: null, binding: null },
+  };
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
@@ -332,7 +363,17 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   });
   const fallback = server();
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/profiles/mika")) return Response.json({ profile, viewer: { isOwner } });
+    if (String(input).endsWith("/session")) {
+      expect(init?.credentials).toBe("omit");
+      const { tempAuthMetadata, visitor } = JSON.parse(String(init?.body));
+      expect(visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      return Response.json(tempAuthMetadata ? { ...lease, lease_state: "ACTIVE", temp_auth: { ...lease.temp_auth, expires_at: expiresAt,
+        binding: { perm_auth_key_id: long, encrypted_message: "AA==" } } } : lease);
+    }
+    if (String(input).endsWith("/session/stop")) return Response.json({ released: true });
     if (String(input).endsWith("/access")) {
+      expect(init?.credentials).toBe("omit");
       const { items } = JSON.parse(String(init?.body));
       return Response.json({ items: items.map((item: { slotKey: string }) => ({ ...item, access: {
         cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
@@ -352,7 +393,9 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   });
   await click("Play Moonlight");
   await vi.waitFor(() => expect(play.mock.instances.some(audio => (audio as unknown as HTMLAudioElement).src.startsWith("blob:test"))).toBe(true));
+  await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector(".bg-playbar")?.textContent).toContain("Moonlight"); });
   expect(read).toHaveBeenCalledTimes(2);
+  expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ session_id: "ds-visitor" }));
   await click("More options for Moonlight");
   expect(named("Download")).toBeUndefined();
   await click("More options for Moonlight");
@@ -362,20 +405,21 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   expect(close).toHaveBeenCalled();
 });
 
-it("uses the same visitor across profile session operations and retries a stale cookie once", async () => {
+it("uses the same cookie-free visitor across profile session operations", async () => {
   const calls: { url: string; body: Record<string, unknown>; keepalive?: boolean }[] = [];
   const api = createPublicProfileApi(async (url, init) => {
+    expect(init?.credentials).toBe("omit");
     calls.push({ url: String(url), body: JSON.parse(String(init?.body)), keepalive: init?.keepalive });
-    return Response.json({}, { status: calls.length === 1 ? 401 : 200 });
+    return Response.json({}, { status: 200 });
   });
   const visitor = api.visitor("mika", new AbortController().signal);
   await visitor.session();
   await visitor.report("lease", 7000);
   await visitor.stop("lease");
-  expect(calls.map(call => call.url)).toEqual(["", "", "/report", "/stop"].map(suffix =>
+  expect(calls.map(call => call.url)).toEqual(["", "/report", "/stop"].map(suffix =>
     "/beatgaler-api/catalog/v1/public/profiles/mika/session" + suffix));
   expect(calls[0].body.visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(calls.every(call => call.body.visitor === calls[0].body.visitor)).toBe(true);
-  expect(calls[2].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
-  expect(calls[3].keepalive).toBe(true);
+  expect(calls[1].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
+  expect(calls[2].keepalive).toBe(true);
 });

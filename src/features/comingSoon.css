@@ -1,4 +1,5 @@
 /* Coming soon: a control the design shows and the product does not have yet (switches in comingSoon.tsx). Its note opens under the pointer. */
 .bgs-soon { position: relative; display: inline-flex; }
-.bgs-soon::after { content: attr(data-note); position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); height: var(--bg-h-28); padding: 0 12px; border-radius: var(--bg-r-pill); display: flex; align-items: center; font-size: 11px; font-weight: 500; color: var(--bg-text-2); white-space: nowrap; background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); opacity: 0; pointer-events: none; transition: opacity var(--bg-fast) var(--bg-ease); }
-.bgs-soon:hover::after { opacity: 1; }
+.bgs-soon[data-note]::after { content: attr(data-note); }
+.bgs-soon[data-note]::after, .bgs-soon-note { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); height: var(--bg-h-28); padding: 0 12px; border-radius: var(--bg-r-pill); display: flex; align-items: center; font-size: 11px; font-weight: 500; color: var(--bg-text-2); white-space: nowrap; background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); opacity: 0; pointer-events: none; transition: opacity var(--bg-fast) var(--bg-ease); }
+.bgs-soon:hover::after, .bgs-soon-note { opacity: 1; }

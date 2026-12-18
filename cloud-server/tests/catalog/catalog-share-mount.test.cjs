@@ -152,7 +152,7 @@ test('(2) contract: api-manifest v19 lists exactly the /catalog/v1 routes that a
 
 test('(2) contract: the public side of api-manifest v19 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
   const optional = catalogManifest.endpoints.filter((e) => e.session === 'optional').map((e) => `${e.method} ${e.path}`);
-  assert.equal(optional.length, 12);
+  assert.equal(optional.length, 11);
   assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');
   const L = PUBLIC_LIMITS;
   assert.deepEqual(catalogManifest.public.limits, { profilePerMin: L.profile.max, listPerMin: L.list.max, tagsPerMin: L.tags.max, accessPerMin: L.access.max,

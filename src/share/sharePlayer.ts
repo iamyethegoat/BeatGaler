@@ -1,3 +1,4 @@
+import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
 // Ola 3 (W3) — Reproductor de la página del visitante (enlace individual o Quick Pack). Sin sesión ni IndexedDB: concesiones y bytes, en memoria.
 //  - MP3 con `MediaSource` o, en iPhone (iOS ≥ 17.1), `ManagedMediaSource`, que Safari solo abre con `disableRemotePlayback`: los trozos en
 //    claro se añaden en orden con `feedStream`, como en la galería del dueño.
@@ -33,6 +34,8 @@ export interface SharePlayerOptions<A extends ShareAudioAccess> {
   /** Por defecto `mp3MediaSource()`; null = arranque por tramos. */
   mediaSource?: { ctor: MediaSourceCtor; managed: boolean } | null;
   /** Por defecto `navigator.mediaSession`, si existe. */
+  /** Public profiles browse independent beats without automatically moving to another one. */
+  autoAdvance?: boolean;
   mediaSession?: MediaSessionPort | null;
   createObjectURL?: (object: Blob | MediaSource) => string;
   revokeObjectURL?: (url: string) => void;
@@ -46,6 +49,8 @@ export interface SharePlayer {
   prepare(index: number): void;
   /** Misma lista con datos nuevos (p. ej. la portada ya descifrada): refresca Media Session. */
   setTracks(tracks: readonly ShareTrack[]): void;
+  setOrder(order: readonly number[] | null): void;
+  setRepeat(mode: RepeatMode): void;
   /** Duración del archivo entero (en el arranque por tramos, la que declara el MP3; si no, la del audio). */
   duration(): number;
   state(): SharePlayerState;
@@ -74,6 +79,8 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
   const revokeURL = o.revokeObjectURL ?? ((u: string) => URL.revokeObjectURL(u));
   const life = new AbortController();
   let tracks = [...o.tracks];
+  let order: readonly number[] | null = null;
+  let repeat: RepeatMode = "off";
   const heads = new Map<string, HeadEntry<A>>(); // beatId → cabecera precargada
   let cur: Current | null = null;
   let st: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
@@ -139,7 +146,7 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
         durationOf: c.sink && isMp3(a) ? createMp3DurationProbe(a.plainSize) : undefined,
         onFile: c.sink ? undefined : (bytes) => swapToFull(c, bytes, a.mime),
       });
-      if (cur === c && c.index + 1 < tracks.length) prepare(c.index + 1);
+      if (cur === c && o.autoAdvance !== false) prepare(neighbor(c.index, 1));
     } catch (error) {
       if (cur !== c || isAbort(error)) return;
       if (!c.sink) { audio.pause(); audio.removeAttribute("src"); } // tramos: el MSE ya lo detiene su sumidero
@@ -173,15 +180,26 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
     void run(c, entry);
   }
   function prepare(index: number) { if (tracks[index] && !life.signal.aborted) headEntry(index).promise.catch(() => {}); }
-  const next = () => { if (cur && cur.index + 1 < tracks.length) play(cur.index + 1); };
-  const prev = () => { if (!cur) return; if (cur.index === 0 || audio.currentTime > 3) seek(0); else play(cur.index - 1); };
+  function neighbor(index: number, direction: 1 | -1) {
+    const position = (order ? order.indexOf(index) : index) + direction;
+    const target = repeat === "all" ? (position + tracks.length) % tracks.length : position;
+    return order ? order[target] ?? -1 : target;
+  }
+  const next = () => { if (cur && tracks.length > 1) play(neighbor(cur.index, 1)); };
+  const prev = () => {
+    if (!cur || tracks.length < 2) return;
+    const target = neighbor(cur.index, -1);
+    if (audio.currentTime > 3 || target < 0) seek(0);
+    else play(target);
+  };
   function seek(seconds: number) { if (cur && Number.isFinite(seconds)) audio.currentTime = Math.max(0, seconds); }
 
   const listeners: Array<[string, () => void]> = [
     ["ended", () => {
       if (!cur) return;
       if (cur.mode === "staged" && !cur.full) set({ waiting: true }); // el tramo acabó antes que la descarga: no es el final
-      else next();
+      else if (repeat === "one") { seek(0); kick(); }
+      else if (o.autoAdvance !== false) next();
     }],
     ["play", () => { if (ms) ms.session.playbackState = "playing"; }],
     ["pause", () => { if (ms) ms.session.playbackState = "paused"; }],
@@ -196,6 +214,8 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
 
   const player: SharePlayer = {
     play, prepare, next, prev, seek,
+    setOrder(value) { order = value; },
+    setRepeat(mode) { repeat = mode; },
     pause: () => { audio.pause(); if (st.waiting) set({ waiting: false }); }, // pausado mientras esperaba: no reanuda solo
     toggle: () => { if (cur && !audio.paused) player.pause(); else play(); },
     setTracks(list) { tracks = [...list]; const t = cur && tracks[cur.index]; if (t) metadata(t); },

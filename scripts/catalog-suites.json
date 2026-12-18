@@ -1199,18 +1199,6 @@
           "timeout_ms": 900000
         },
         {
-          "id": "ola4-catalog-profile-images-integration",
-          "cmd": [
-            "node",
-            "--test",
-            "--test-reporter=tap",
-            "--test-concurrency=1",
-            "cloud-server/tests/catalog/catalog-ola4-profile-images.integration.cjs"
-          ],
-          "kind": "node-test",
-          "timeout_ms": 900000
-        },
-        {
           "id": "ola3-catalog-visitor-direct",
           "cmd": [
             "node",

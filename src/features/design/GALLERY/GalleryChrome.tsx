@@ -84,7 +84,7 @@ export function GalleryHeader({ children }: { children: ReactNode }) {
 /** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
 export default memo(GalleryChrome);
 
-function GalleryChrome({scope, photos}: {scope: GalleryChromeScope; photos?: import("../../profile/profileImageUpload").ProfileImageUpload | null}) {
+function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
   const { includedTags, excludedTags, allTags, tagColors, handleTagClick, clearTagFilters, openTagRename } = scope;
   const filters = useMemo(() => Object.fromEntries([
     ...Array.from(includedTags as Set<string>, name => [name, "include"]),
@@ -106,7 +106,7 @@ function GalleryChrome({scope, photos}: {scope: GalleryChromeScope; photos?: imp
       {account}
     </GalleryHeader>
     {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
-    {place === "people" && <PeoplePlace photos={photos} header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
+    {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
     <InboxLayer acquire={scope.acquireInbox} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} />
   </>;
 }

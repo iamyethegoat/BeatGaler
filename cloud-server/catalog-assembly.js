@@ -17,7 +17,6 @@ const { createProfiles, resolveHandle } = require('./catalog/profiles');
 const { createFolders } = require('./catalog/folders');
 const { createPublicGallery } = require('./catalog/public-gallery');
 const { createModeration } = require('./catalog/moderation');
-const { createProfileImages } = require('./catalog/profile-images');
 
 // Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
 const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
@@ -40,9 +39,9 @@ function configurePurge(config, gateway, journalDir) {
   } : null);
 }
 
-// Ola 4: perfiles, carpetas, galería pública, denuncias y foto de perfil. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
+// Ola 4: perfiles, carpetas, galería pública y denuncias. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
 // null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
-function assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway }) {
+function assemblePublicSide({ pool, authority, doors, queries }) {
   if (!doors) return null;
   const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
   const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
@@ -53,7 +52,6 @@ function assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers
     folders: createFolders({ libraryTx: tx('folders') }),
     gallery, sessions: doors.sharePublic?.sessionsFor(gallery.visitorDoor),
     moderation: createModeration({ pool, libraryTx: reader, profiles: handles, doorStore: doors.doorStore }),
-    images: createProfileImages({ pool, authority, gateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, profiles: handles }),
   });
 }
 
@@ -147,7 +145,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const stopInboxSweep = social
     ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
     : null;
-  const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway: mediaGateway });
+  const publicSide = assemblePublicSide({ pool, authority, doors, queries });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers

@@ -71,7 +71,6 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'visitor-direct.js') allowed.push('./direct'); // Ola 3 S4: el Bootstrap y el precalentado de direct.js; sesión y vinculación inyectadas
     if (f === 'shared-media.js') allowed.push('./doors', './door-store', './media'); // Ola 2 S6b: regla pura, hechos SQL y fila/DTO de acceso de S3; sin transporte ni red
     if (f === 'moderation.js') allowed.push('./doors', '../email-verification-authority'); // Ola 4 S6: regla pura de acceso y el estado del correo verificado (solo SQL); sin transporte ni red
-    if (f === 'profile-images.js') allowed.push('./transport-gateway'); // Ola 4 S7: solo el marcador de la foto; verificador inyectado; sin SDK ni red
     // Ola 3 S5: buildDoors arma con el anillo los tokens, los packs y enlaces del dueño y la API pública (los arriendos se inyectan)
     if (f === 'shared-media.js') allowed.push('./door-tokens', './share-store', './share-public');
     if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
