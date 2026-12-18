@@ -70,6 +70,8 @@ async function hashFile(store, name) {
 // Ola 5 (0083): las copias guardadas (catalog_beat_copies, catalog_copy_requests) y sus retenciones de clave (catalog_key_holds) entran por el
 // prefijo catalog_ y viajan juntas, así que una base restaurada conserva cada copia con su clave. Las tablas social_* (amistades, bloqueos,
 // Inbox) quedan FUERA a propósito: no son catálogo y no se restauran con él.
+// 0084: catalog_access_0084_archive (las elecciones de descarga retiradas, solo para volver atrás) entra por el prefijo catalog_: sin ella una
+// base restaurada después de 0084 ya no podría volver atrás. No lleva semilla: en una base vacía 0084 no archiva nada.
 // Una tabla con SEMILLA la escriben las migraciones: el restore no la carga; compara sus filas con las del backup (RESTORE_SEED_MISMATCH).
 const SEEDED_TABLES = Object.freeze(['access_door_kinds']);
 async function discoverTables(q) {
