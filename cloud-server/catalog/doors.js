@@ -6,23 +6,24 @@
 // The rule (owner decision):
 //  - The beat must be ACTIVE; otherwise nobody gets it, owner included (as media.issueAccess does today).
 //  - The owner always listens and downloads.
-//  - A door is usable when it is ACTIVE, inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
+//  - A door is usable when it is ACTIVE (never PAUSED or REVOKED), inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
 //    beat.profileVisible; scope ITEMS: coversBeat), was reached with its token when its kind needs one (tokenMatch), and the viewer
 //    passes it (OPEN, or RESTRICTED with a member match; an anonymous viewer is never a member).
 //  - listen = any usable door. download = any usable door with rights LISTEN_DOWNLOAD and (beat.downloadable or the kind overrides the
 //    beat flag). Privacy (beat or folder) only feeds beat.profileVisible: a PRIVATE beat inside an OPEN pack is reachable.
 
-const kindRow = (priority, downloadOverridesBeat, scope, restrictedOnly, needsToken) =>
-  Object.freeze({ priority, downloadOverridesBeat, scope, restrictedOnly, needsToken });
+const kindRow = (priority, downloadOverridesBeat, scope, restrictedOnly, needsToken, requiresFriend = false) =>
+  Object.freeze({ priority, downloadOverridesBeat, scope, restrictedOnly, needsToken, requiresFriend });
 
-// One row per door kind; mirrors access_door_kinds (migration 0054, checked by a test), so a new kind is a row, not code.
+// One row per door kind; mirrors access_door_kinds (migrations 0054, 0060 and 0082, checked by a test).
 //   priority: the door `via` names when several qualify (lower first). downloadOverridesBeat: download skips the beat's flag.
 //   scope: what the door covers. restrictedOnly: the door can only be RESTRICTED. needsToken: usable only when reached by its token.
+//   requiresFriend: membership also requires a current friendship between owner and viewer.
 const DOOR_KINDS = Object.freeze({
   PURCHASE: kindRow(10, true, 'ITEMS', true, false),
   COWORK: kindRow(20, true, 'ITEMS', true, false),
-  INBOX: kindRow(30, false, 'ITEMS', true, false),
-  PACK: kindRow(40, false, 'ITEMS', false, true),
+  INBOX: kindRow(30, false, 'ITEMS', true, false, true),
+  PACK: kindRow(40, true, 'ITEMS', false, true), // 0060: only the pack has its own download switch
   LINK: kindRow(50, false, 'ITEMS', false, true),
   PROFILE: kindRow(60, false, 'PROFILE_PUBLIC', false, false),
 });
@@ -31,7 +32,7 @@ const BEAT_STATES = new Set(['ACTIVE', 'TRASH', 'PURGING', 'PURGED']);
 const DOOR_MODES = new Set(['OPEN', 'RESTRICTED']);
 const DOOR_RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_SCOPES = new Set(['ITEMS', 'PROFILE_PUBLIC']);
-const DOOR_STATES = new Set(['ACTIVE', 'REVOKED']);
+const DOOR_STATES = new Set(['ACTIVE', 'PAUSED', 'REVOKED']); // PAUSED (Ola 3): a pack or link turned off; like REVOKED, it never serves
 const PURPOSES = new Set(['LISTEN', 'DOWNLOAD']);
 
 // Why the verdict came out as it did. For logs and metrics only: the client sees 404 for every deny.
@@ -83,8 +84,8 @@ function kindOf(lookup, kind, field) {
   const row = typeof kind === 'string' ? lookup(kind) : undefined;
   if (row === undefined) fail(field, `unknown kind ${describe(kind)}`);
   if (!row || !Number.isSafeInteger(row.priority) || !DOOR_SCOPES.has(row.scope)
-    || ![row.downloadOverridesBeat, row.restrictedOnly, row.needsToken].every((v) => typeof v === 'boolean')) {
-    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean downloadOverridesBeat, restrictedOnly, needsToken');
+    || ![row.downloadOverridesBeat, row.restrictedOnly, row.needsToken, row.requiresFriend].every((v) => typeof v === 'boolean')) {
+    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean downloadOverridesBeat, restrictedOnly, needsToken, requiresFriend');
   }
   return row;
 }
@@ -101,6 +102,7 @@ function readDoor(door, at, lookup, ownerId) {
   oneOf(DOOR_STATES, door.state, `${at}.state`);
   boolIf(mode === 'RESTRICTED', door.memberMatch, `${at}.memberMatch`);
   boolIf(kind.scope === 'ITEMS', door.coversBeat, `${at}.coversBeat`);
+  boolIf(kind.requiresFriend, door.friendMatch, `${at}.friendMatch`);
   boolIf(kind.needsToken, door.tokenMatch, `${at}.tokenMatch`);
   return { door, kind, startsAt: instant(door.startsAt, `${at}.startsAt`, true), expiresAt: instant(door.expiresAt, `${at}.expiresAt`, true) };
 }
@@ -108,6 +110,7 @@ function readDoor(door, at, lookup, ownerId) {
 function usable({ door, kind, startsAt, expiresAt }, viewerId, beat, now) {
   if (door.state !== 'ACTIVE') return false;
   if ((startsAt !== null && now < startsAt) || (expiresAt !== null && now >= expiresAt)) return false;
+  if (kind.requiresFriend && (viewerId === null || !door.friendMatch)) return false;
   if (kind.needsToken && door.tokenMatch !== true) return false;
   const covers = kind.scope === 'PROFILE_PUBLIC' ? beat.profileVisible : door.coversBeat;
   const passes = door.mode === 'OPEN' || (viewerId !== null && door.memberMatch === true);
@@ -129,8 +132,8 @@ function verdict(purpose, listen, download, via, reason) {
 // decideAccess({ viewerId, beat, doors, kinds?, purpose, now })
 //   viewerId  string | null (anonymous)
 //   beat      { ownerId, state, profileVisible, downloadable }
-//   doors     [{ doorId, ownerId, kind, mode, rights, state, startsAt, expiresAt, memberMatch, coversBeat, tokenMatch }], the doors
-//             that may reach the beat, one per doorId. memberMatch / coversBeat / tokenMatch are required where they decide the door.
+//   doors     [{ doorId, ownerId, kind, mode, rights, state, startsAt, expiresAt, memberMatch, coversBeat, tokenMatch, friendMatch }], the doors
+//             that may reach the beat, one per doorId. memberMatch / coversBeat / tokenMatch / friendMatch are required where they decide the door.
 //   purpose   'LISTEN' | 'DOWNLOAD';  now  Date | epoch ms
 // → frozen { allowed, listen, download, via: 'OWNER' | { doorId, kind } | null, reason }   (via is null whenever allowed is false)
 function decideAccess({ viewerId, beat, doors, kinds, purpose, now } = {}) {

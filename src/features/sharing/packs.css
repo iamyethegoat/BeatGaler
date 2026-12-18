@@ -1,0 +1,34 @@
+/* Quick Packs: the row above the Gallery and the owner's page of a pack, ported from Studio (visual.css .vx-packs, .vx-pack). */
+
+/* The row lines up with the grid's covers (the same columns as the header and the track) and sits above the header's veil
+   (z 75) but under the header (z 80): the veil never darkens it, and its own fade (PacksRow) hides it before it reaches
+   the buttons. It follows the header without a gap (p22, p25/p29). */
+.bgs-packs { position: relative; z-index: 76; width: var(--gallery-page-width); margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center; }
+.bgs-packs-row { grid-column: 1 / -1; min-width: 0; display: flex; gap: 40px; padding: 14px 0 36px; overflow: hidden; }
+.bgs-packs-row > button { flex: none; display: flex; align-items: center; gap: 16px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.bgs-packs .bg-pile { width: 64px; height: 64px; aspect-ratio: auto; flex: none; }
+.bgs-packs .bg-pile > img { border-radius: 7px; }
+.bgs-packs b { display: block; font-size: 13px; font-weight: 600; }
+.bgs-packs small { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 12px; color: var(--bg-text-3); }
+.bgs-packs small > .bg-icon { width: 13px; height: 13px; color: var(--bg-yellow); stroke-width: 2; }
+
+/* The pack's page: the pile and what it says on the left (it stays while the list scrolls), the beats on the right, no
+   lines. No veil on this page, as in Studio. */
+.bgs-page[data-place="pack"] .bgs-veil { display: none; }
+.bgs-pack-gap { flex: 1; }
+.bgs-pack { display: grid; grid-template-columns: 1fr minmax(0, 520px); gap: 40px; align-items: start; width: min(1100px, 100%); margin: 0 auto; }
+.bgs-pack > aside { position: sticky; top: 120px; display: grid; justify-items: center; text-align: center; padding-top: 24px; }
+.bgs-pack > aside > .bg-pile { cursor: default; width: 340px; }
+.bgs-pack > aside > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 28px 0 4px; }
+.bgs-pack > aside > p { color: var(--bg-text-3); margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.bgs-pack > aside > .bgs-pack-activity { font-size: 13px; margin-top: -2px; }
+/* The beats sit on the page itself: no well behind them (owner, 2026-12-16). */
+.bgs-pack > .bg-list { background: none; border-radius: 0; padding: 0; }
+.bgs-pack-acts { display: flex; gap: 8px; margin-top: 20px; }
+/* The title is text until it is clicked; then the same text, editable. */
+.bgs-pack-title { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; text-align: center; cursor: text; }
+input.bgs-pack-title { width: 440px; max-width: 100%; outline: none; box-shadow: 0 1.5px 0 var(--bg-fill-2); }
+.bgs-pack-add { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.bgs-pack-addbox { width: 56px; height: 56px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); display: grid; place-items: center; flex: none; }
+/* A beat whose cover is still on its way keeps its place. */
+.bgs-pack .bg-row > img { background: var(--bg-fill-1); }

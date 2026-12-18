@@ -5,7 +5,7 @@ import type { WebDrawerSave } from "../../../components/Drawer";
 import { useGalleryAudio } from "./useGalleryAudio";
 import { useTagColors } from "../../../lib/tagColors";
 import { platform } from "../../../platform";
-import { logoutBeatGalerAccount } from "../../auth/webSession";
+import { getBeatGalerAccountInfo, logoutBeatGalerAccount } from "../../auth/webSession";
 import { createKnownGalleryCards } from "./catalogGalleryCards";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { createGallerySelection, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
@@ -34,7 +34,7 @@ const CAPABILITIES = { publish: publisherEnabled } as const;
 
 export function useCatalogGalleryScope({ services, accountId, context }: CatalogGalleryScopeOptions) {
   const { store, interaction: interactionStore, playback: session, media, mutations } = services;
-  const [galleryQuery] = useState(() => createGalleryQuerySession(store.getSnapshot().filters));
+  const [galleryQuery] = useState(() => createGalleryQuerySession(store.getSnapshot().filters, { folders: Boolean(services.folders) }));
   const querySession = useMemo(() => galleryQuery.bind({ store, interaction: interactionStore, playback: session }),
     [galleryQuery, store, interactionStore, session]);
   const queryView = useSyncExternalStore(querySession.subscribe, querySession.getSnapshot, querySession.getSnapshot);
@@ -105,9 +105,9 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   // ---- Drawer, edición, papelera, lote ----
   const [drawer, setDrawer] = useState<{ beat: Beat; mode: "detail" | "edit" } | null>(null);
   const [publishing, setPublishing] = useState<Beat[] | null>(null);
-  const { commitDrawerCloudMutation, saveDrawerToCatalog, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop } =
+  const { commitDrawerCloudMutation, saveDrawerToCatalog, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop, openBeat, saveCopy } =
     useMemo(() => createGalleryBeatEditor({
-      mutations, media, knownDto, errorMessage: importFailureMessage,
+      mutations, media, knownDto, errorMessage: importFailureMessage, setDrawer,
       refreshAfterMutation, setNotice, confirm: appConfirm, setBusy: setBeatCloudUpdateBusy,
       onTrashConfirmed: session.confirmTrash,
       forgetArtworkOf: (id) => knownCards.forgetArtworkOf(id, media, firstBlockCache, accountId, setArtworkUrls),
@@ -135,7 +135,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const loading = snapshot.status === "loading" || snapshot.status === "resolving";
   const rejectOfflineMutation = (_action: string) => { if (connectionState !== "online") { setNotice(errorNotice("Reconnect to verify your Galer Cloud library.")); return true; } return false; };
   // ---- «Download» de una BeatCard: MP3 / WAV / PROJECT / todo, por el cliente de medios del catálogo (verifica tamaño y hash) ----
-  const downloadPorts = useRef<GalleryDownloadsPorts | null>(null); downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser };
+  const downloadPorts = useRef<GalleryDownloadsPorts | null>(null); downloadPorts.current = { mutations, media, rejectOfflineMutation, setNotice, save: saveBlobWithBrowser, ownerName: () => getBeatGalerAccountInfo().then((account) => account.username || null) };
   const [downloads] = useState(() => createGalleryDownloadsStore(() => downloadPorts.current!));
   const { cloudFiles, downloadBusy, downloaded } = useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
   const publish = (beats: Beat[]) => { if (!beats.length) return; if (publisherFitsScreen()) setPublishing(beats); else void appAlert(PUBLISHER_NEEDS_COMPUTER); };
@@ -143,14 +143,14 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   // ---- Acciones: una tabla de identidad fija para tarjetas, Playbar, Drawer, barra de selección y cabecera (nombres = sus props) ----
   const actions = useStableActions({
     onPlay: handlePlay, onAddToQueue: addToQueue, onDelete: deleteBeat, onCloudFiles: downloads.openDownloads, onSelectAll: toggleSelectAll, onBulkDelete: handleRemoveBulk,
-    onDetail: (beat: Beat) => setDrawer({ beat, mode: "detail" }), onEdit: (beat: Beat) => { if (!rejectOfflineMutation("Editing metadata")) setDrawer({ beat, mode: "edit" }); },
+    onDetail: (beat: Beat) => openBeat(beat), onEdit: (beat: Beat) => { if (!rejectOfflineMutation("Editing metadata")) openBeat(beat, "edit"); }, onSaveCopy: (shared: Parameters<typeof saveCopy>[0]) => saveCopy(shared, beatById),
     onBulkEdit: () => { const item = snapshot.blocks.flatMap((b) => b.items)[0]; const first = residentSelectedBeats()[0] ?? (item && toBeat(item)); if (first) setDrawer({ beat: first, mode: "edit" }); },
     onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey),
-    onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats) : undefined,
-    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
+    onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,
+    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, refreshAfterMutation, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
     handleDisconnectTelegramAccount: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
     openUpgrade: () => openPlans("upgrade_button"), togglePause, toggleQueue: () => setShowQueue((v) => !v),
-    rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); },
+    rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); }, notify: setNotice,
   });
   // Atajos aprobados (Escape cierra Drawer/menús/selección, Space pausa): el mismo hook que el AppShell legacy; los toma al montar.
   useAppShortcuts({ togglePauseRef: { current: actions.togglePause }, clearSelection: () => { clearSelection(); setSelectMode(false); }, setDrawer: () => setDrawer(null), setShowAdd: (v) => setShowAdd(v), setShowSettings: (v) => setShowSettings(v), closeQueue: () => setShowQueue(false), setShowUpload: () => {} });
@@ -164,7 +164,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }) as WebDrawerSave;
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
-    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, },
+    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** Ola 4: the open folder. */ folderId: snapshot.filters.folder ?? null, },
     transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },

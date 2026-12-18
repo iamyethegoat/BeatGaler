@@ -91,20 +91,20 @@ export function Segmented<T extends string>({ options, value, onChange, size = 4
   );
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
-  return <button type="button" className="bg-switch" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} />;
+export function Switch({ checked, onChange, label, disabled }: { disabled?: boolean; checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+  return <button type="button" className="bg-switch" disabled={disabled} role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} />;
 }
 
 /* Menu. Items always carry a symbol. `current` marks the chosen one; `trail` is a count or a direction arrow at the end.
    `disabled` draws the item switched off: it cannot be chosen and the arrow keys skip it. */
 export type MenuItem =
-  | { kind?: "item"; id: string; label: string; icon?: IconName; danger?: boolean; current?: boolean; disabled?: boolean; trail?: ReactNode; trailTone?: "new"; flip?: boolean }
+  | { kind?: "item"; id: string; label: string; href?: string; icon?: IconName; danger?: boolean; current?: boolean; disabled?: boolean; trail?: ReactNode; trailTone?: "new"; flip?: boolean }
   | { kind: "separator"; id: string }
   | { kind: "header"; id: string; label: string };
 /** `autoFocus`: the menu was opened with the keyboard, so its first item takes the focus. Arrows, Home and End move between items. */
 export function Menu({ items, onPick, label, pop, style, autoFocus }: { items: readonly MenuItem[]; onPick?: (id: string) => void; label: string; pop?: boolean; style?: CSSProperties; autoFocus?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const enabled = () => Array.from(host.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+  const enabled = () => Array.from(host.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []);
   useEffect(() => { if (autoFocus) enabled()[0]?.focus(); }, [autoFocus]);
   const move = (event: ReactKeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -112,13 +112,15 @@ export function Menu({ items, onPick, label, pop, style, autoFocus }: { items: r
     const all = enabled();
     if (!all.length) return;
     event.preventDefault();
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const at = all.indexOf(document.activeElement as HTMLElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length;
     all[next].focus();
   };
   return (
     <div ref={host} className="bg-menu" role="menu" aria-label={label} data-pop={pop ? "" : undefined} style={style} onKeyDown={move}>
-      {items.map((item) => item.kind === "separator" ? <hr key={item.id} /> : item.kind === "header" ? <h5 key={item.id}>{item.label}</h5> : (
+      {items.map((item) => item.kind === "separator" ? <hr key={item.id} /> : item.kind === "header" ? <h5 key={item.id}>{item.label}</h5> : item.href ? (
+        <a role="menuitem" key={item.id} href={item.href}>{item.label}</a>
+      ) : (
         <button type="button" role="menuitem" key={item.id} data-danger={item.danger ? "" : undefined} aria-current={item.current ? "true" : undefined}
           disabled={item.disabled} aria-disabled={item.disabled ? "true" : undefined} onClick={() => onPick?.(item.id)}>
           {item.icon && <Icon name={item.icon} />}{item.label}
@@ -236,6 +238,9 @@ export function PriceField({ value, onChange, label = "Price" }: { value: number
 
 /** A tag with a colour takes a light tint of it. */
 export const Chip = ({ children, small, color }: { children: ReactNode; small?: boolean; color?: string }) => <span className="bg-chip" data-size={small ? 20 : undefined} data-tinted={color ? "" : undefined} style={color ? { "--tint": color } as CSSProperties : undefined}>{children}</span>;
+export type Visibility = "private" | "shared" | "public";
+/** Green = public. Yellow = other people can see it (cowork, Quick Pack). Private beats carry no dot. */
+export const Dot = ({ tone }: { tone: Visibility }) => <i className="bg-dot" data-tone={tone} role="img" aria-label={tone === "public" ? "Public" : tone === "shared" ? "Shared" : "Private"} />;
 export function Stars({ value }: { value: number }) {
   const full = Math.max(0, Math.min(5, Math.round(value)));
   return <span className="bg-stars" role="img" aria-label={`${full} of 5 stars`}>{[0, 1, 2, 3, 4].map((index) => <svg key={index} viewBox="0 0 24 24" data-off={index >= full ? "" : undefined} aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z" /></svg>)}</span>;
@@ -260,3 +265,20 @@ export function packTags(tags: readonly string[], colors: Readonly<Record<string
 }
 /** "D minor" → "Dm", "G major" → "G". */
 export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(/\s*major$/i, "");
+
+/* Folders and Quick Packs: the beat card with a pile of covers. */
+export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
+  return (
+    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined}>
+      <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
+        {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
+      </button>
+      <div className="bg-card-name">
+        {tone && tone !== "private" && <Dot tone={tone} />}
+        <span>{title}</span>
+        {onMore && <button type="button" className="bg-card-more" aria-label={`More options for ${title}`} onClick={(event) => onMore(event.currentTarget)}>···</button>}
+      </div>
+      <div className="bg-card-sub">{note}</div>
+    </article>
+  );
+}

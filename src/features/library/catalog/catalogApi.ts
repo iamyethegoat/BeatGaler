@@ -45,6 +45,11 @@ export interface CatalogBeatDto {
   hasStems: boolean;
   hasProject: boolean;
   fileCount: number;
+  visibility?: "PUBLIC" | "PRIVATE";
+  shared?: boolean;
+  /** Ola 5: a saved copy of someone else's beat. Only the detail says where it came from (`source: null`: the author's account is gone). */
+  downloadable?: boolean;
+  copy?: { savedAt: string; sourceBeatId?: string; source?: { userId: string; handle: string } | null } | null;
 }
 
 export interface CatalogPage {
@@ -77,8 +82,14 @@ export interface CatalogQueryFilters {
   includeTags: readonly string[];
   excludeTags: readonly string[];
   includeMode: CatalogIncludeMode;
+  /** Ola 4: only the beats of this folder (`fo-…`). Absent unless the server has folders. */
+  folder?: string;
+  /** Ola 4: only the beats outside every folder (the Gallery without a search or a tag). Never with `folder`. */
+  loose?: boolean;
 }
 export interface CatalogListRequest extends Partial<CatalogQueryFilters> {
+  /** Ola 4: only the public (or only the private) beats. */
+  visibility?: "PUBLIC" | "PRIVATE";
   sort?: CatalogSort;
   order?: CatalogOrder;
   limit?: number;
@@ -118,6 +129,9 @@ function buildQuery(req: CatalogListRequest): string {
   for (const t of req.includeTags ?? []) p.append("includeTag", t);
   for (const t of req.excludeTags ?? []) p.append("excludeTag", t);
   if (req.includeMode) p.set("includeMode", req.includeMode);
+  if (req.folder) p.set("folder", req.folder);
+  if (req.loose) p.set("loose", "true");
+  if (req.visibility) p.set("visibility", req.visibility);
   if (req.limit !== undefined) p.set("limit", String(req.limit));
   if (req.includeTotal) p.set("includeTotal", "true");
   if (req.cursor) p.set("cursor", req.cursor);

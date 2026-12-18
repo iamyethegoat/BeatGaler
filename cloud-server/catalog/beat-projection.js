@@ -177,6 +177,13 @@ async function refreshBeatTagFacets(client, uid, gen, beatIds, before, revision)
 const BEAT_HEADER = 'b.beat_id AS id, b.version::text AS version, b.state, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key,';
 const BEAT_DISPLAY = 'b.rating_display AS rating, b.color, b.color2, b.has_artwork';
 const BEAT_TAGS = "(SELECT coalesce(array_agg(t.label ORDER BY t.position), '{}') FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id) AS tags";
+// Ola 4: visibilidad (sin fila de compartir: PRIVATE) y `shared` (alguna puerta ACTIVE y vigente nombra el beat: el punto amarillo). Las filas
+// de access_door_beats son siempre de puertas de alcance ITEMS.
+const BEAT_SHARING = `coalesce((SELECT s.privacy FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id), 'PRIVATE') AS visibility,
+  EXISTS (SELECT 1 FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id AND s.downloadable) AS downloadable,
+  EXISTS (SELECT 1 FROM access_door_beats db JOIN access_doors d ON d.owner_user_id = db.owner_user_id AND d.door_id = db.door_id
+    WHERE db.owner_user_id = b.user_id AND db.beat_id = b.beat_id AND d.state = 'ACTIVE'
+      AND (d.starts_at IS NULL OR d.starts_at <= now()) AND (d.expires_at IS NULL OR d.expires_at > now())) AS shared`;
 const PATCH_BEAT_COLUMNS = `${BEAT_HEADER} ${BEAT_DISPLAY},
         ${BEAT_TAGS}`;
 const QUERY_BEAT_COLUMNS = `${BEAT_HEADER}
@@ -184,7 +191,9 @@ const QUERY_BEAT_COLUMNS = `${BEAT_HEADER}
   ${BEAT_TAGS},
   (SELECT coalesce(json_agg(json_build_object('slot', cf.slot_key, 'fileId', cf.file_id, 'role', fv.role, 'revision', fv.revision::text) ORDER BY cf.slot_key), '[]'::json)
      FROM catalog_current_files cf JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
-     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id) AS files`;
+     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id) AS files,
+  ${BEAT_SHARING},
+  (SELECT c.saved_at FROM catalog_beat_copies c WHERE c.user_id = b.user_id AND c.generation_id = b.generation_id AND c.beat_id = b.beat_id AND c.state = 'ACTIVE') AS copy_saved_at`;
 
 function beatFields(row, tags) {
   return {
@@ -206,11 +215,14 @@ function itemDto(row) {
     artwork: ref(slot('ARTWORK')), playback: ref(slot('MASTER')),
     hasArtwork: row.has_artwork === true || slot('ARTWORK') !== null, hasWav: files.some((f) => f.role === 'WAV'), hasStems: files.some((f) => f.role === 'STEMS'),
     hasProject: slot('PROJECT') !== null, fileCount: files.length,
+    ...(row.downloadable && { downloadable: true }), visibility: row.visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE', shared: row.shared === true, price: null, // price: Ola 7
+    // Ola 5: un beat que es copia guardada (solo lectura de archivos, nunca compartible); el detalle añade su procedencia.
+    copy: row.copy_saved_at ? { savedAt: new Date(row.copy_saved_at).toISOString() } : null,
   };
 }
 
 module.exports = {
   SEARCH_TEXT_SEP, projectBeat, deepDiff, applyPatchToDoc, nativeBeatDocument, tagsEqual, beatRowsFromDoc,
   writeBeatDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets,
-  PATCH_BEAT_COLUMNS, QUERY_BEAT_COLUMNS, patchBeatDto, itemDto,
+  BEAT_TAGS, PATCH_BEAT_COLUMNS, QUERY_BEAT_COLUMNS, patchBeatDto, itemDto,
 };

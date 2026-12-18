@@ -14,7 +14,7 @@ import { useTagColors } from "../lib/tagColors";
 import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
-import { Chip, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
+import { Chip, Dot, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
 
 interface Props {
   beat: Beat;
@@ -37,13 +37,28 @@ interface Props {
   onBulkUpload?: () => void;
   onBulkDelete: () => void;
   onToggleSelect: (beat: Beat, e: React.MouseEvent) => void;
+  /** A link (Quick Pack or the beat's own) opens this beat: the yellow dot beside its name. */
+  shared?: boolean;
+  showPublic?: boolean;
+  onVisibility?: (beat: Beat, privacy: "PRIVATE" | "PUBLIC") => void;
+  /** Present where the server shares: Quick Pack opens its object and Copy link (after Download) copies the beat's link.
+   *  Absent, Quick Pack is "Coming soon" and Copy link is not in the menu. */
+  onSend?: (beat: Beat) => void;
+  onBulkSend?: () => void;
+  onQuickPack?: (beat: Beat) => void;
+  onBulkQuickPack?: () => void;
+  onCopyLink?: (beat: Beat) => void;
+  /** Present where the server has folders: «Add to folder» opens the picker. */
+  onAddToFolder?: (beat: Beat) => void;
+  onBulkAddToFolder?: () => void;
+  /** Present inside an open folder: the menu can take the beat out of it. */
+  onRemoveFromFolder?: (beat: Beat) => void;
 }
 
 /**
  * An entry of the card menus. `soon` names a feature the approved design shows and the product does not have yet
  * (switches in features/comingSoon.tsx): while it is off the entry appears switched off with the "Coming soon" note.
- * To launch a feature: turn its switch off and give its entries a `run`. The dot of visibility beside the name is
- * left out until beats carry a visibility.
+ * To launch a feature: turn its switch off and give its entries a `run`.
  */
 type MenuEntry =
   | { kind: "separator"; id: string }
@@ -106,6 +121,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
+  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -208,8 +224,9 @@ function BeatCard({
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
   const menuEntries: MenuEntry[] = !menu ? [] : bulkMenu ? [
-    { id: "folder", label: "Add to folder", icon: "folder", soon: "folders" },
-    { id: "pack", label: "Quick Pack", icon: "pack", soon: "quickPacks" },
+    ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
+    { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
+    ...(onBulkSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: onBulkSend } as const] : []),
     { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
     ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
     { id: "download", label: "Download", icon: "download", soon: "bulkDownload" },
@@ -217,11 +234,17 @@ function BeatCard({
     { id: "remove", label: "Remove all", icon: "trash", danger: true, run: onBulkDelete },
   ] : [
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
-    { id: "pack", label: "Quick Pack", icon: "pack", soon: "quickPacks" },
-    { id: "folder", label: "Add to folder", icon: "folder", soon: "folders" },
-    { id: "public", label: "Make public", icon: "globe", soon: "visibility" },
-    ...(onUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
+    // A saved copy of someone else's beat is never shared: no pack, no public, no YouTube.
+    ...(onSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: () => onSend(beat) } as const] : []),
+    ...(beat.copy ? [] : [{ id: "pack", label: "Quick Pack", icon: "pack", ...(onQuickPack ? { run: () => onQuickPack(beat) } : { soon: "quickPacks" as const }) } as const]),
+    ...(onAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: () => onAddToFolder(beat) } as const] : []),
+    ...(onRemoveFromFolder ? [{ id: "unfolder", label: "Remove from folder", icon: "folder", run: () => onRemoveFromFolder(beat) } as const] : []),
+    ...(onVisibility && !beat.copy ? [beat.visibility === "PUBLIC"
+      ? { id: "private", label: "Make private", icon: "lock", run: () => onVisibility(beat, "PRIVATE") } as const
+      : { id: "public", label: "Make public", icon: "globe", run: () => onVisibility(beat, "PUBLIC") } as const] : []),
+    ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
+    ...(onCopyLink && !beat.copy ? [{ id: "link", label: "Copy link", icon: "link", run: () => onCopyLink(beat) } as const] : []),
     { id: "edit", label: "Edit metadata", icon: "edit", run: () => onEdit(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },
     { kind: "separator", id: "s" },
@@ -310,6 +333,7 @@ function BeatCard({
       )}
 
       <div className="bg-card-name">
+        {showPublic ? <Dot tone="public" /> : shared && <Dot tone="shared" />}
         <button type="button" className="bg-card-title bg-beat-detail" title={beat.name}
           // While selecting, the whole card selects: the click goes on to the card.
           onClick={e => { if (selectMode) return; e.stopPropagation(); if (interactive) onDetail(beat); }}>{beat.name}</button>

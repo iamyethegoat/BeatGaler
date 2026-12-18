@@ -1,0 +1,20 @@
+/* Studio Ola45, Report A, notice, Inbox and appeal. */
+.o45-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 4px; }
+.o45-stack { display: grid; gap: 10px; margin-top: 12px; }
+.o45-label { display: block; font-size: 14px; font-weight: 600; color: var(--bg-text-1); margin: 4px 8px 8px; }
+.o45-stack > .o45-label { margin-bottom: -2px; }
+.o45-text { margin: 0 12px 16px; color: var(--bg-text-2); line-height: 1.5; }
+.o45-hint { margin: -2px 8px 0; font-size: 12px; color: var(--bg-text-3); display: inline-flex; align-items: center; }
+.o45-hint[data-tone="bad"] { color: var(--bg-red); }
+.bg-row-text .o45-hint { margin: 0; font-size: inherit; font-weight: 600; }
+.bg-row-text > small:has(.moderation-detail-note) { white-space: normal; overflow-wrap: anywhere; }
+.o45-area { width: 100%; height: auto; align-items: flex-start; padding: 12px 14px; }
+.o45-area > textarea { flex: 1; min-width: 0; min-height: 84px; resize: none; padding: 0; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; }
+.o45-area > textarea::placeholder { color: var(--bg-text-3); }
+.o45-area:focus-within { outline: 1px solid var(--bg-text-3); }
+.vx-note { font-size: 12px; color: var(--bg-text-3); text-align: center; margin: 14px 0 6px; }
+.vx-wide { width: 100%; margin-top: 12px; }
+
+@media (pointer: coarse) {
+  .o45-area > textarea, .o45-stack .bg-field input { font-size: 16px; }
+}

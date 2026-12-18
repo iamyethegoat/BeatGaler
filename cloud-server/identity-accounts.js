@@ -1182,7 +1182,17 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
   // P2-B proofs of this same instance (keyring, KDF, setups in RAM): the composition hands them to A and B (E5 §10).
   const proofs = Object.freeze({ provePassword: mfa.provePassword, factorProof: mfa.factorProof,
     clearExpiredSetups: mfa.clearExpiredSetups });
-  return { sessions, accounts, mfa: proofs, completeProviderReauth };
+  const publicName = userId => read(query => publicNameOf(query, userId));
+  return { sessions, accounts, mfa: proofs, completeProviderReauth, publicName };
+}
+
+// Ola 3: the public name of a live user (today users.username; Ola 4 swaps it for the @ of the public profile), or null.
+// No session: the public page of a pack or link shows it. Only that column leaves; never the id, the email or anything private.
+async function publicNameOf(query, userId) {
+  if (typeof userId !== 'string' || !userId) return null;
+  const { rows } = await query(`SELECT u.username FROM users u WHERE u.id = $1 AND ${LIVE_USER}`, [userId]);
+  const name = rows[0]?.username;
+  return typeof name === 'string' && name ? name : null;
 }
 
 // P5's readStart: the epoch (checked as the live guard holder) and the exact autocommit snapshot, before any flow exists.
@@ -1191,4 +1201,4 @@ function createOAuthStart(pool, epoch) {
 }
 
 module.exports = { CONTRACT_CODES, MAX_COMMAND_ATTEMPTS, contractError, createAccountStore, createOAuthFlow,
-  createOAuthStart, guardEpoch, createPostgresAccounts, inCommand, readDeliveryEvidence, readFlowEvidence };
+  createOAuthStart, guardEpoch, createPostgresAccounts, inCommand, publicNameOf, readDeliveryEvidence, readFlowEvidence };

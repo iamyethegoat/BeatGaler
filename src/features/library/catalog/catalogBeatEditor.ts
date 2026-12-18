@@ -11,6 +11,7 @@ import { beatFromCatalogDetail, metadataPatch, type CatalogMutations, type Patch
 import { prepareProjectForBeat } from "./catalogProjectMerge";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import { coverFileForUpload } from "../../../lib/coverImage";
+import { COPY_READ_ONLY_TEXT, createGalleryCopies, type GalleryCopiesPorts } from "./catalogCopies";
 
 type PendingReason = "uncertain" | "blocked" | "timeout";
 type RejectedReason = "conflict" | "error" | "failed" | "canceled" | "name-taken";
@@ -357,7 +358,8 @@ function effectsFor(intent: keyof typeof editEffects, result: EditResult): EditE
   return effects;
 }
 interface GalleryBeatEditorPorts {
-  mutations: DrawerPort & Pick<CatalogMutations, "trashBeats" | "listBeatFiles">;
+  mutations: DrawerPort & Pick<CatalogMutations, "trashBeats" | "listBeatFiles"> & GalleryCopiesPorts["mutations"];
+  setDrawer: GalleryCopiesPorts["setDrawer"];
   media: { downloadFile(fileId: string): Promise<{ blob: Blob }> };
   knownDto: DrawerSaveDeps["knownDto"];
   errorMessage: DrawerSaveDeps["errorMessage"];
@@ -371,7 +373,7 @@ interface GalleryBeatEditorPorts {
 
 export function createGalleryBeatEditor({
   mutations, media, knownDto, errorMessage, refreshAfterMutation, setNotice, confirm, setBusy,
-  onTrashConfirmed, forgetArtworkOf,
+  onTrashConfirmed, forgetArtworkOf, setDrawer,
 }: GalleryBeatEditorPorts) {
   const editor = createBeatEditor({
     mutations, knownDto, errorMessage,
@@ -409,7 +411,11 @@ export function createGalleryBeatEditor({
     if (effects.throw && result.reading !== "success") throw drawerEditError(result);
   }
 
+  // A saved copy keeps the author's files and cover (Galer Cloud refuses too: COPY_READ_ONLY): said here, before asking or sending anything.
+  const refusesCopy = (beatId: string) => { if (!knownDto(beatId)?.copy) return false; setNotice(errorNotice(COPY_READ_ONLY_TEXT)); return true; };
+
   async function replaceAudioByDrop(beatId: string, file: File) {
+    if (refusesCopy(beatId)) return;
     const result = await editor.replaceAudio(beatId, file, {
       confirm, onStart: () => setBusy(beatId, true),
       onProgress: (t) => setNotice(progressNotice(`Replacing audio: ${t}`)),
@@ -423,6 +429,7 @@ export function createGalleryBeatEditor({
   }
 
   async function replaceArtworkByDrop(beatId: string, sources: ArtworkDropSource[] | Promise<ArtworkDropSource[]>) {
+    if (refusesCopy(beatId)) return;
     setBusy(beatId, true);
     let effects: EditEffects = editEffects.artwork.rejected;
     try {
@@ -435,7 +442,8 @@ export function createGalleryBeatEditor({
     finally { if (effects.finishBusy) setBusy(beatId, false, effects.complete === true); }
   }
 
-  return { commitDrawerCloudMutation, deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop };
+  return { commitDrawerCloudMutation, deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop,
+    ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation }) };
 }
 
 type WebDrawerRequest = Parameters<WebDrawerSave>[0];
@@ -446,7 +454,7 @@ export function dispatchWebDrawerSave(
   handlers: {
     review(updated: Beat, onProgress: Extract<WebDrawerRequest, { kind: "review" }>["onProgress"]): Promise<void> | void;
     edit(request: Extract<WebDrawerRequest, { kind: "edit" }>): Promise<void> | void;
-    bulk(updates: Partial<Beat>, options?: { tagsMode: "add" | "replace" | "remove" }): Promise<void> | void;
+    bulk(updates: Partial<Beat>, options?: Extract<WebDrawerRequest, { kind: "bulk" }>["options"]): Promise<void> | void;
   },
 ): Promise<void> | void {
   switch (request.kind) {

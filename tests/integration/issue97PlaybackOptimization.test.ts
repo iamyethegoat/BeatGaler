@@ -20,7 +20,7 @@ describe("Issue #97 definitive Web startup + playback architecture", () => {
 
     expect(main).not.toContain("preconnectRememberedWebDirect();");
     expect(main).not.toContain("prewarmDirectRuntime");
-    expect(experience).toContain('path === "/" ? <LandingPage />');
+    expect(experience).toContain('"/": () => <LandingPage />');
     expect(galleryEntry).toContain('<AuthExperienceGate initialPhase={initialPhase} onAuthenticated={accountReady} onClose={backToLanding}>');
     expect(authGate).toContain('if (account?.id) return <React.Fragment key={account.id}>{children}</React.Fragment>;');
     expect(workspace).not.toContain("preconnectRememberedWebDirect");

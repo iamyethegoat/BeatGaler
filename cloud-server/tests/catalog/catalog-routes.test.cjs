@@ -442,3 +442,39 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
     assert.deepEqual(calls.at(-1), ['revoke', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', expectedVersion: '3' }]);
   } finally { await s.close(); }
 });
+
+test('Ola 5: guardar una copia detrás de BEATGALER_SOCIAL_ENABLED. Apagada → 404 y capabilities.social false; encendida: en la biblioteca de la sesión, con Idempotency-Key y era/época', async () => {
+  const W = { 'idempotency-key': 'k-c', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
+  const offCalls = [];
+  const off = await serve(ola2Router(offCalls, {}));
+  try {
+    const r = await callOn(off)('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b1' });
+    assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND']);
+    assert.equal((await callOn(off)('GET', '/catalog/v1/context')).body.capabilities.social, false);
+    assert.deepEqual(offCalls, [['context', 'ua']], 'con la bandera apagada no se guarda nada');
+  } finally { await off.close(); }
+
+  const calls = [];
+  const copies = { async saveCopy(a) {
+    calls.push(['save', a]);
+    if (a.beatId === 'b-hidden') throw new CatalogQueryError('NOT_FOUND', 404, 'shared beat not found', {});
+    if (a.beatId === 'b-saved') throw new CatalogQueryError('ALREADY_SAVED', 409, 'this beat is already saved', { beatId: 'b-copy' });
+    return { beatId: 'b-copy', copy: { sourceOwnerId: a.ownerId, sourceBeatId: a.beatId }, slots: ['MASTER'], replay: a.idempotencyKey === 'k-again' };
+  } };
+  const s = await serve(ola2Router(calls, { copies, social: {} }));
+  const call = callOn(s);
+  try {
+    assert.equal((await call('GET', '/catalog/v1/context')).body.capabilities.social, true);
+    assert.equal((await call('POST', '/catalog/v1/copies', {}, { ownerId: 'uo', beatId: 'b1' })).status, 428, 'sin Idempotency-Key ni era/época');
+    const saved = await call('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b1', doorToken: 't'.repeat(20), userId: 'ub' });
+    assert.deepEqual([saved.status, saved.body.beatId, saved.headers.get('cache-control')], [201, 'b-copy', 'no-store']);
+    assert.deepEqual(calls.at(-1), ['save', { userId: 'ua', idempotencyKey: 'k-c', era: 'era-1', epoch: '1', ownerId: 'uo', beatId: 'b1', doorToken: 't'.repeat(20) }], 'el receptor es el de la sesión, nunca el del cuerpo');
+    const again = await call('POST', '/catalog/v1/copies', { ...W, 'idempotency-key': 'k-again' }, { ownerId: 'uo', beatId: 'b1' });
+    assert.deepEqual([again.status, again.body.replay, calls.at(-1)[1].doorToken], [200, true, null], 'una repetición responde 200');
+    const hidden = await call('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b-hidden' });
+    assert.deepEqual([hidden.status, hidden.body.code], [404, 'NOT_FOUND']);
+    const dup = await call('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b-saved' });
+    assert.deepEqual([dup.status, dup.body.code, dup.body.detail], [409, 'ALREADY_SAVED', { beatId: 'b-copy' }]);
+    assert.equal((await call('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b1' }, 'tok-none')).status, 401);
+  } finally { await s.close(); }
+});

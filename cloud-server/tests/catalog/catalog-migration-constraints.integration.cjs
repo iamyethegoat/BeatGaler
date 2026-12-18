@@ -209,9 +209,17 @@ test('0052/0054: file keys and beats keep their owner; keys go only ACTIVE → D
   assert.equal(await update("state = 'DESTROYED', destroyed_at = now()"), '23514', 'destroying drops the wrapped copy');
   assert.equal(await update("state = 'DESTROYED', destroyed_at = now(), destroy_reason = 'ACCOUNT_DELETED', wrapped_key = NULL, kek_version = NULL"), 'OK');
   assert.equal(await update("state = 'ACTIVE', destroyed_at = NULL, wrapped_key = 'wrapped', kek_version = 1"), 'BGN04', 'a destroyed key never comes back');
-  await pool.query("INSERT INTO catalog_key_holds(key_id, holder_user_id, reason, object_refs_json) VALUES ($1, 'u2', 'SAVED', '[]')", [keyId]);
+  // 0083: one hold per file of the holder, with its own wrap; identity fixed, releasing drops the wrap and is final.
+  const hold = () => one(pool, "INSERT INTO catalog_key_holds(key_id, holder_user_id, holder_generation_id, holder_file_id, reason, wrapped_key, kek_version) VALUES ($1, 'u2', 'g2', 'cp-1', 'SAVED', 'held', 1)", [keyId]);
+  assert.equal(await one(pool, "INSERT INTO catalog_key_holds(key_id, holder_user_id, holder_generation_id, holder_file_id, reason) VALUES ($1, 'u2', 'g2', 'cp-1', 'SAVED')", [keyId]), '23514', 'an ACTIVE hold carries its wrap');
+  assert.equal(await hold(), 'OK');
+  assert.equal(await hold(), '23505', 'one hold per file of the holder');
+  const updateHold = (set) => one(pool, `UPDATE catalog_key_holds SET ${set} WHERE key_id = $1`, [keyId]);
+  for (const set of ["holder_user_id = 'u3'", "holder_file_id = 'cp-2'", "reason = 'PURCHASED'", 'key_id = gen_random_uuid()']) assert.equal(await updateHold(set), 'BGN04', set);
+  assert.equal(await updateHold("state = 'RELEASED', released_at = now()"), '23514', 'releasing drops the wrap');
   assert.equal(await one(pool, 'DELETE FROM catalog_file_keys WHERE key_id = $1', [keyId]), 'BGC02', 'an ACTIVE hold keeps the key');
-  await pool.query("UPDATE catalog_key_holds SET state = 'RELEASED' WHERE key_id = $1", [keyId]);
+  assert.equal(await updateHold("state = 'RELEASED', released_at = now(), wrapped_key = NULL, kek_version = NULL"), 'OK');
+  assert.equal(await updateHold("state = 'ACTIVE', released_at = NULL, wrapped_key = 'held', kek_version = 1"), 'BGN04', 'a released hold never comes back');
   assert.equal(await one(pool, 'DELETE FROM catalog_file_keys WHERE key_id = $1', [keyId]), 'OK', 'destroyed and not held');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_key_holds')).rows[0].n, 0, 'released holds go with the key');
   assert.equal(await tx(pool, async (c) => {
@@ -256,7 +264,8 @@ test('0054: the door kind decides what a door may be; owner, id and kind are fix
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM access_door_kinds')).rows[0].n, 6, 'seeded (catalog-doors.test.cjs compares the rows with DOOR_KINDS)');
   const doorId = (n) => `door-00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
   const token = (n) => crypto.createHash('sha256').update(`token-${n}`).digest('hex');
-  const door = (n, kind, mode, tokenHash = null) => one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ('u1', $1, $2, $3, 'LISTEN', $4)", [doorId(n), kind, mode, tokenHash]);
+  const door = (n, kind, mode, tokenHash = null) => one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ('u1', $1, $2, $3, 'LISTEN', $4, $5)",
+    [doorId(n), kind, mode, tokenHash, tokenHash && 1]); // 0060: un token nombra la versión de su clave
   assert.equal(await door(1, 'NOPE', 'OPEN'), '23503', 'unknown kind');
   for (const kind of ['PURCHASE', 'COWORK', 'INBOX']) assert.equal(await door(1, kind, 'OPEN', token(1)), 'BGN04', `${kind} admits only members`);
   for (const kind of ['PACK', 'LINK']) assert.equal(await door(1, kind, 'OPEN'), 'BGN04', `${kind} needs its token`);

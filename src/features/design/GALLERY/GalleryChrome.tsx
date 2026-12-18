@@ -3,8 +3,12 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import TagNavigation from "./TagNavigation";
+import { Button } from "../../../design-system/components";
 import { GalleryTools } from "../../library/shell/GalleryTools";
 import { AccountMenu, PlacesMenu } from "../../library/shell/HeaderMenus";
+import { InboxLayer } from "../../social/inbox/InboxObject";
+import { PeoplePlace } from "../../social/people/PeoplePlace";
+import { useSocialView } from "../../social/socialView";
 import type { SortKey } from "../../library/librarySelectors";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
@@ -16,6 +20,9 @@ import "../../../design-system/system.css";
 import "../../library/shell/shell.css";
 
 export interface GalleryChromeScope {
+  acquireInbox?: import("../../social/inbox/useInboxPlayer").AcquireInbox;
+  onSaveCopy?: (target: import("../../library/catalog/catalogCommandsApi").CatalogCopyTarget) => Promise<import("../../library/catalog/catalogCopies").SaveCopyResult>;
+  pauseGallery?: () => void;
   includedTags: ReadonlySet<string>;
   excludedTags: ReadonlySet<string>;
   allTags: readonly string[];
@@ -36,6 +43,12 @@ export interface GalleryChromeScope {
   handleDisconnectTelegramAccount: () => void;
   /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
   openUpgrade?: () => void;
+  /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
+  inboxNotices?: ReactNode[];
+  moderationUnread?: number;
+  onProfile?: () => void;
+  /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
+  onBack?: () => void;
 }
 
 /** The veil is fully in after this much scroll, so at rest nothing is covered. */
@@ -71,22 +84,29 @@ export function GalleryHeader({ children }: { children: ReactNode }) {
 /** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
 export default memo(GalleryChrome);
 
-function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
+function GalleryChrome({scope, photos}: {scope: GalleryChromeScope; photos?: import("../../profile/profileImageUpload").ProfileImageUpload | null}) {
   const { includedTags, excludedTags, allTags, tagColors, handleTagClick, clearTagFilters, openTagRename } = scope;
   const filters = useMemo(() => Object.fromEntries([
     ...Array.from(includedTags as Set<string>, name => [name, "include"]),
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
-  return <GalleryHeader>
-    <PlacesMenu />
-    <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
-      onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
-    <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
-      onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
-    <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} onAction={action => {
-      if (action === "upgrade") scope.openUpgrade?.();
-      else if (action === "settings") scope.setShowSettings(true);
-      else void scope.handleDisconnectTelegramAccount();
-    }} />
-  </GalleryHeader>;
+  const { place } = useSocialView();
+  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} onAction={action => {
+    if (action === "upgrade") scope.openUpgrade?.();
+    else if (action === "settings") scope.setShowSettings(true);
+    else void scope.handleDisconnectTelegramAccount();
+  }} />;
+  return <>
+    <GalleryHeader>
+      {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu onProfile={scope.onProfile} />}
+      <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
+        onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} />
+      <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
+        onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
+      {account}
+    </GalleryHeader>
+    {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
+    {place === "people" && <PeoplePlace photos={photos} header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
+    <InboxLayer acquire={scope.acquireInbox} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} />
+  </>;
 }

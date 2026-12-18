@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -272,7 +272,7 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   }
   await src.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind, detail) VALUES ('dr-test', 'Bot20', 'MISSING', 'lab')");
   const doorId = `door-${crypto.randomUUID()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3)", [lib.userId, doorId, sha('door-token')]);
+  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1)", [lib.userId, doorId, sha('door-token')]);
   await src.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [lib.userId, doorId, A.beatId]);
   await src.query("INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) VALUES ($1, $2, 'u-friend')", [lib.userId, doorId]);
   await src.query("INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, 'k-door', $2, '{}')", [lib.userId, sha('request')]);
@@ -317,4 +317,38 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
       assert.equal(await tableCount(dst, 'catalog_restore_runs'), 0);
     });
   }
+}));
+
+// Ola 5 · S9: las copias guardadas viajan con sus retenciones de clave; las tablas social_* quedan fuera del backup.
+test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tras restaurar la copia sigue abriendo con su clave; social_* fuera', () => withDb(async (src) => {
+  const { buildDoors } = require('../../catalog/shared-media.js');
+  const { createSavedCopies } = require('../../catalog/saved-copies.js');
+  const { createInbox } = require('../../social/inbox.js');
+  const A = await nativeLibrary(src); const V = await nativeLibrary(src); const m = modules(src);
+  const beat = await importBeat(m, A, 'Shared', [900]);
+  const { shares } = buildDoors({ enabled: true, pool: src, authority: m.a, fileKeys: testFileKeys(), keyring: testKeyring(), resolveAccess: async () => ({}) });
+  await src.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, 'PRIVATE', true)", [A.userId, beat.beatId]);
+  // Ola 3: el enlace lo crea share-store; el token sale de su ruta /l/<token>.
+  const link = { doorToken: (await shares.linkForBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beat.beatId })).link.path.split('/').pop() };
+  const copies = createSavedCopies({ pool: src, authority: m.a, fileKeys: testFileKeys(), resolveAccess: async () => ({ maxBeats: null }), inbox: createInbox({ pool: src }) });
+  const saved = await copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat.beatId, doorToken: link.doorToken });
+  const copyFile = (await src.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [V.userId, saved.beatId])).rows[0].file_id;
+  const before = await m.media.issueAccess({ userId: V.userId, fileId: copyFile });
+  assert.ok((await tableCount(src, 'social_notifications')) > 0, 'the save left a notice (social_*)');
+
+  const store = backupMod.createMemoryBackupStore();
+  await bkOf(src).createBackup({ store, backupId: 'bkO5' });
+  const names = JSON.parse(store.files.get('bkO5/manifest.json').toString()).tables.map((t) => t.name);
+  const OLA5 = ['catalog_beat_copies', 'catalog_copy_requests', 'catalog_key_holds'];
+  for (const t of OLA5) assert.ok(names.includes(t), `${t} entra en el backup`);
+  assert.deepEqual(names.filter((t) => t.startsWith('social_')), [], 'social_* stays outside the catalog backup');
+  const want = Object.fromEntries(await Promise.all(OLA5.map(async (t) => [t, await tableCount(src, t)])));
+  assert.deepEqual(want, { catalog_beat_copies: 1, catalog_copy_requests: 1, catalog_key_holds: 1 });
+  await withTarget(async (dst) => {
+    assert.equal((await bkOf(dst).restoreBackup({ store, backupId: 'bkO5', restoreId: 'rsO5' })).status, 'HELD');
+    assert.deepEqual(Object.fromEntries(await Promise.all(OLA5.map(async (t) => [t, await tableCount(dst, t)]))), want);
+    assert.equal(await tableCount(dst, 'social_notifications'), 0);
+    const after = await mediaMod.createCatalogMedia({ pool: dst, authority: auth(dst), fileKeys: testFileKeys() }).issueAccess({ userId: V.userId, fileId: copyFile });
+    assert.deepEqual([after.encryption.keyId, after.encryption.key], [before.encryption.keyId, before.encryption.key], 'the restored hold still opens the copy');
+  });
 }));

@@ -39,6 +39,8 @@ interface Props {
   plansEntry?: PlansEntry;
   /** La papelera se vació: puede caber el beat que el límite rechazó. */
   onTrashEmptied?: () => void;
+  /** Ola 4: el perfil del dueño (su @ y Edit profile), solo donde el servidor tiene perfiles. */
+  profile?: { handle: string; onEdit: () => void };
 }
 
 type Section = "plan" | "account" | "preferences" | "trash";
@@ -178,7 +180,7 @@ export default function SettingsPanel(props: Props) {
               {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}
             </div>} />}
 
-            {active === "account" && <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} onLogOut={() => void onDisconnectTelegram()} />}
+            {active === "account" && <AccountPane model={account} plans={plans} profile={props.profile} onViewPlans={() => setActive("plan")} onLogOut={() => void onDisconnectTelegram()} />}
 
             {active === "preferences" && <Pane title="Preferences">
               <List>

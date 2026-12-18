@@ -16,6 +16,13 @@
 //  - Puertas (Ola 2, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND): POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?},
 //    POST /doors, POST /doors/:doorId/members, POST /doors/:doorId/members/:memberUserId/revoke, POST /doors/:doorId/revoke. Las órdenes del
 //    dueño llevan Idempotency-Key y era/época; las que cambian una puerta existente, su versión en If-Match (sin ella → 428).
+//  - Quick Packs y enlaces (Ola 3, misma bandera): GET /shares, POST /packs, GET|PATCH /packs/:packId, POST /packs/:packId/beats,
+//    POST /packs/:packId/beats/remove, POST /packs/:packId/delete, POST /beats/:beatId/link, PATCH /links/:linkId. /context anuncia
+//    capabilities.sharing solo si además existe la API pública /share/v1 (share-routes.js, montada aparte y sin sesión).
+//  - Copias guardadas (Ola 5, BEATGALER_SOCIAL_ENABLED; apagada → 404 NOT_FOUND): POST /copies {ownerId, beatId, doorToken?} guarda en la
+//    biblioteca de la sesión un beat compartido que permite descarga → 201 | 200 (repetición) | 404 | 409 ALREADY_SAVED, COPY_LIMIT, SOURCE_CHANGED.
+//  - Perfiles, carpetas, foto, denuncias y galería pública (Ola 4, misma bandera): public-routes.js las monta en este router. Con ellas,
+//    PATCH /beats/:id y BULK_PATCH aceptan `sharing: {privacy}` y /context anuncia capabilities.profile, folders, visibility y reports.
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
 // Cualquier entrada con cerco legacy (410 LEGACY_CLIENT_UNSUPPORTED) no pasa por aquí: estas rutas son solo nativas.
 
@@ -24,6 +31,7 @@ const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, notFound } = require('./cursor');
 const { LIMITS } = require('./queries');
 const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./commands');
+const { mountPublicSide } = require('./public-routes');
 
 const CATALOG_PREFIX = '/catalog/v1';
 // Límites anunciados en /context: los mismos que aplican queries y commands.
@@ -32,7 +40,9 @@ const API_LIMITS = Object.freeze({ listDefault: LIMITS.LIMIT_DEFAULT, listMax: L
 
 function respondError(res, error) {
   if (error instanceof CatalogAuthorityError || error instanceof CatalogQueryError) {
-    const ra = error.detail && Number(error.detail.retry_after_ms);
+    // La espera llega en el detalle como retry_after_ms, retryAfterMs o, con una fecha, retryAt.
+    const d = error.detail || {};
+    const ra = Number(d.retry_after_ms ?? d.retryAfterMs ?? (d.retryAt ? Date.parse(d.retryAt) - Date.now() : NaN));
     if (Number.isFinite(ra) && ra > 0) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(ra / 1000))));
     return res.status(error.status).json({ error: error.message, code: error.code, detail: error.detail || {} });
   }
@@ -61,7 +71,7 @@ function ifMatchVersion(req) {
   return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, authenticate, getActor, log = () => {} } = {}) {
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -94,7 +104,9 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   };
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
-  const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks) }, limits: API_LIMITS });
+  const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
+    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide), beatDownload: Boolean(publicSide),
+    reports: Boolean(publicSide) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
@@ -125,11 +137,17 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.get(`${CATALOG_PREFIX}/query-sets/:id`, handle(async (req, _res, userId) => ({ body: await queries.getQuerySet({ userId, setId: req.params.id }) })));
   router.post(`${CATALOG_PREFIX}/query-sets/:id/cancel`, handle(async (req, _res, userId) => ({ body: await queries.cancelQuerySet({ userId, setId: req.params.id }) })));
   router.post(`${CATALOG_PREFIX}/query-sets/:id/release`, handle(async (req, _res, userId) => ({ body: await queries.releaseQuerySet({ userId, setId: req.params.id }) })));
+  // Ola 4: `sharing` (público o privado) solo existe con el lado público montado; sin él, pedirlo es pedir algo que no existe.
+  const sharingOf = (b) => {
+    if (b.sharing === undefined) return {};
+    if (!publicSide) throw notFound('route');
+    return { sharing: b.sharing };
+  };
   if (commands) {
     // T07 — mutaciones (C5/C6, r4 §4/§6). Validación antes de la transacción; errores estables; nunca Telegram.
     router.patch(`${CATALOG_PREFIX}/beats/:id`, handle(async (req, res, userId) => {
       const h = writeHeaders(req); const b = body(req);
-      const r = await commands.patchBeat({ userId, beatId: req.params.id, ...h, expectedVersion: b.expectedVersion, ifMatch: req.get('if-match') || null, patch: b.patch ?? b.set });
+      const r = await commands.patchBeat({ userId, beatId: req.params.id, ...h, expectedVersion: b.expectedVersion, ifMatch: req.get('if-match') || null, patch: b.patch ?? b.set, ...sharingOf(b) });
       if (r.beat) res.setHeader('ETag', `W/"${r.beat.id.length}-${r.beat.version}"`);
       return { body: r };
     }));
@@ -159,7 +177,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
         return { status: r.created ? 201 : 200, body: r };
       }
       if (!['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE', 'TAG_RENAME'].includes(b.kind)) return { status: 400, body: { error: `unknown operation kind ${String(b.kind)}`, code: 'INPUT_INVALID', detail: { reason: 'OPERATION_KIND' } } };
-      const r = await commands.createOperation({ userId, ...writeHeaders(req), kind: b.kind, selectionId: b.selectionId, selectionVersion: b.selectionVersion, patch: b.patch, rename: b.rename, tagsOp: b.tagsOp });
+      const r = await commands.createOperation({ userId, ...writeHeaders(req), kind: b.kind, selectionId: b.selectionId, selectionVersion: b.selectionVersion, patch: b.patch, rename: b.rename, tagsOp: b.tagsOp, ...sharingOf(b) });
       return { status: r.created ? 201 : 200, body: r };
     }));
     const isTransfer = (id) => typeof id === 'string' && id.startsWith('top-');
@@ -250,6 +268,11 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   });
   router.post(`${CATALOG_PREFIX}/shared/:ownerId/beats/:beatId/files/:slotKey/access`, withDoors(async (req, _res, userId) => ({ status: 201,
     body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey, doorToken: body(req).doorToken ?? null }) })));
+  router.post(`${CATALOG_PREFIX}/inbox/send`, withDoors(async (req, _res, userId) => {
+    if (!social?.send) throw notFound('route');
+    const { beatIds, toUserIds, allowDownload } = body(req);
+    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds, allowDownload }) };
+  }));
   router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
     const b = body(req);
     return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],
@@ -261,6 +284,34 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     doorId: req.params.doorId, memberUserId: req.params.memberUserId, expectedVersion: ifMatchVersion(req) }) })));
   router.post(`${CATALOG_PREFIX}/doors/:doorId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeDoor({ userId, ...writeHeaders(req),
     doorId: req.params.doorId, expectedVersion: ifMatchVersion(req) }) })));
+  // Quick Packs y enlaces de un beat (Ola 3, §3.2): las mismas reglas de órdenes; el token nunca viaja, solo su ruta (/p/…, /l/…).
+  const withShares = (fn) => withDoors((req, res, userId) => fn(req, res, userId, (cmd) => ({ userId, ...writeHeaders(req), ...cmd })));
+  router.get(`${CATALOG_PREFIX}/shares`, withShares(async (_req, _res, userId) => ({ body: await doors.shares.summary({ userId }) })));
+  router.post(`${CATALOG_PREFIX}/packs`, withShares(async (req, _res, _userId, order) => {
+    const b = body(req);
+    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, allowDownloads: b.allowDownloads, expires: b.expires })) };
+  }));
+  router.get(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, res, userId) => {
+    const pack = await doors.shares.getPack({ userId, packId: req.params.packId });
+    res.setHeader('ETag', `"${pack.version}"`);
+    return { body: pack };
+  }));
+  const packChange = (req) => ({ packId: req.params.packId, expectedVersion: ifMatchVersion(req) });
+  router.patch(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updatePack(order({ ...packChange(req), title: body(req).title, linkOn: body(req).linkOn })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/beats`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.addPackBeats(order({ ...packChange(req), beatIds: body(req).add })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/beats/remove`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.removePackBeats(order({ ...packChange(req), beatIds: body(req).remove })) })));
+  router.post(`${CATALOG_PREFIX}/packs/:packId/delete`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.deletePack(order(packChange(req))) })));
+  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId, allowDownload: body(req).allowDownload })) })));
+  router.patch(`${CATALOG_PREFIX}/links/:linkId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updateLink(order({
+    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn, allowDownload: body(req).allowDownload })) })));
+  // Copias guardadas (Ola 5): registrada siempre; sin amigos ni Inbox (copies = null) responde 404 como un recurso que no existe.
+  router.post(`${CATALOG_PREFIX}/copies`, handle(async (req, _res, userId) => {
+    if (!copies) throw notFound('route');
+    const b = body(req);
+    const r = await copies.saveCopy({ userId, ...writeHeaders(req), ownerId: b.ownerId, beatId: b.beatId, doorToken: b.doorToken ?? null });
+    return { status: r.replay ? 200 : 201, body: r };
+  }));
+  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, eraHeaders, body, respondError, log });
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

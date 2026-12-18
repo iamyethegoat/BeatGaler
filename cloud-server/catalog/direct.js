@@ -45,6 +45,67 @@ const PENDING_SENDER_SQL = `SELECT p.sender_id FROM catalog_operation_parts p JO
   WHERE p.user_id = $1 AND o.status IN ('PREPARED', 'TRANSFERRING', 'VERIFYING') AND p.dispatch_state IN ('PENDING', 'DISPATCHED') AND p.sender_id <> '${UNBOUND}'
     AND ${PART_MAY_HAVE_SENT_SQL} ORDER BY p.dispatched_at DESC NULLS LAST LIMIT 1`;
 
+// ---------- sesión compartida con visitor-direct.js ----------
+
+// Caducidad pedida para la clave temporal: misma ventana que el límite legacy (30 s … capS sobre el reloj `at`); null sin metadatos. Fuera
+// de ella no se emite ningún bloque de vinculación.
+function tempAuthExpiresAt(tempAuthMetadata, at, capS) {
+  if (tempAuthMetadata === null) return null;
+  const exp = Number(tempAuthMetadata && tempAuthMetadata.expiresAt); const t = Math.floor(at.getTime() / 1000);
+  if (!Number.isInteger(exp) || exp <= t + 30 || exp > t + capS) throw inputInvalid('TEMP_AUTH_EXPIRY');
+  return new Date(exp * 1000);
+}
+
+// Bootstrap de una sesión Direct B (dueño o visitante): mueve el arriendo según la petición —sin sessionId lo reserva (`reserve`), con
+// sessionId comprueba la renovación (el mismo arriendo o un relevo) y con la caducidad de la clave la vincula— y devuelve el bloque que vincula la
+// clave temporal al bot del arriendo con los cajones vivos. Sin chat suelto: stripDirectPublicJson quita cualquier credencial permanente que se
+// colara en la salida. → { body, lease, replaced, ms }
+async function buildBootstrap({ drawers, owner, sessionId = null, expiresAt = null, tempAuthMetadata = null, rebind = false, reserve, sessionSource, bindBuilder, requireWritable = true, extra = {} }) {
+  let lease; let replaced = null;
+  if (sessionId === null) lease = await reserve();
+  else if (expiresAt === null) {
+    const r = await drawers.renewLease({ ...owner, sessionId });
+    lease = r.handover || r.lease;
+    if (r.handover) replaced = sessionId;
+  } else lease = await drawers.bindLease({ ...owner, sessionId, expiresAt, rebind: rebind === true });
+  const live = await drawers.liveDrawers();
+  if (!(requireWritable ? live.some((d) => d.writable) : live.length)) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: requireWritable ? 'NO_OPEN_DRAWER' : 'NO_LIVE_DRAWER' });
+  const t0 = Date.now();
+  const out = await bindBuilder(await sessionSource({ botId: lease.botId, sessionId: lease.sessionId }), tempAuthMetadata);
+  const ms = Date.now() - t0;
+  const { chat_id: _chat, resolver_chat_id: _resolver, ...safe } = out;
+  const tempAuth = safe.temp_auth || {};
+  const body = stripDirectPublicJson({
+    ...safe, session_id: lease.sessionId, transport_id: String(lease.botId), lease_state: lease.status, drawers: live,
+    ...(replaced ? { handover: { replaces: replaced, session_id: lease.sessionId, expected_bot_id: tempAuth.expected_bot_id ?? null, dc_id: tempAuth.dc_id ?? null } } : {}),
+    protocol: SESSION_PROTOCOL, ...extra,
+  }, []);
+  return { body, lease, replaced, ms };
+}
+
+// E73 (C): precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los próximos bots que tomaría un
+// arriendo nuevo de `drawers`. Sin vinculación (metadata null): no emite claves temporales. Secuencial, espaciado y fail-soft: el primer fallo
+// (flood, red, credencial) detiene la tanda para no insistir contra Telegram; el arranque y /readyz no dependen de esto. Los bots listos van a `warm`.
+async function prewarmBots({ drawers, sessionSource, bindBuilder, warm, maxBots, gapMs, sleep, log, tag }) {
+  if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function' || !drawers) return [];
+  const n = Math.max(0, Math.min(8, Math.floor(Number(maxBots) || 0)));
+  if (!n) return [];
+  let bots;
+  try {
+    bots = await drawers.prewarmCandidates(n);
+    if (!(await drawers.liveDrawers()).length) return [];
+  } catch (error) { log(`[${tag}] prewarm skipped code=${String((error && error.code) || 'ERROR').slice(0, 40)}`); return []; }
+  const out = [];
+  for (let i = 0; i < bots.length; i++) {
+    if (i) await sleep(gapMs);
+    const botId = String(bots[i]); const t0 = Date.now();
+    try { await bindBuilder(await sessionSource({ botId, sessionId: null }), null); warm.add(botId); out.push({ botId, ok: true, ms: Date.now() - t0 }); }
+    catch (error) { out.push({ botId, ok: false, ms: Date.now() - t0, code: String((error && (error.code || error.name)) || 'ERROR').slice(0, 60), detail: String((error && error.message) || '').replace(/\d{6,12}:[A-Za-z0-9_-]{30,}/g, '<token>').slice(0, 160) }); break; }
+  }
+  log(`[${tag}] prewarm ${JSON.stringify(out)}`);
+  return out;
+}
+
 // drawers: createDrawers (drawers.js). Sin él no hay sesión ni ticket (503 DRAWERS_NOT_READY).
 function createCatalogDirect({ pool = null, authority = null, operations = null, drawers = null, sessionSource = null, bindBuilder = null, resolveProjectAccess = null, sessionTtlCapS = 15 * 60, now = () => new Date(), randomBytes = crypto.randomBytes, log = () => {} } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createCatalogDirect requires a pool');
@@ -91,45 +152,23 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     requireTransport();
     const uid = requireUserId(userId);
     const sid = checkSession({ webSessionHash, sessionId }, { required: tempAuthMetadata !== null });
-    let expiresAt = null;
-    if (tempAuthMetadata !== null) {
-      // Misma ventana que el límite legacy (30 s … sessionTtlCapS); fuera de ella no se emite ningún bloque de vinculación.
-      const exp = Number(tempAuthMetadata && tempAuthMetadata.expiresAt); const t = Math.floor(now().getTime() / 1000);
-      if (!Number.isInteger(exp) || exp <= t + 30 || exp > t + sessionTtlCapS) { metrics.sessionRejected++; throw inputInvalid('TEMP_AUTH_EXPIRY'); }
-      expiresAt = new Date(exp * 1000);
-    }
-    const [reserve, renew, bind, liveDrawers] = ['reserveLease', 'renewLease', 'bindLease', 'liveDrawers'].map(drawer);
+    let expiresAt;
+    try { expiresAt = tempAuthExpiresAt(tempAuthMetadata, now(), sessionTtlCapS); } catch (error) { metrics.sessionRejected++; throw error; }
+    ['reserveLease', 'renewLease', 'bindLease', 'liveDrawers'].forEach(drawer); // sin cajones: 503 antes de tocar la biblioteca
     const ctx = await authority.resolveContext({ userId: uid }); // 404/409 fail-closed si no hay biblioteca nativa
     if (ctx.migration_state !== 'IDLE') throw new CatalogQueryError('LIBRARY_FROZEN', 409, 'library is not accepting transfers', { migration_state: ctx.migration_state });
-    let lease; let replaced = null;
-    if (sid === null) {
+    const reserve = async () => {
       const pending = (await journal(PENDING_SENDER_SQL, [uid])).rows[0];
-      lease = await reserve({ userId: uid, webSessionHash, preferBotId: pending ? String(pending.sender_id) : null, warmBotIds: [...warm] });
-    } else if (expiresAt === null) {
-      const r = await renew({ userId: uid, webSessionHash, sessionId: sid });
-      lease = r.handover || r.lease;
-      if (r.handover) { replaced = sid; metrics.handovers++; }
-    } else {
-      lease = await bind({ userId: uid, webSessionHash, sessionId: sid, expiresAt, rebind: rebind === true });
-    }
-    const live = await liveDrawers();
-    const first = live.find((d) => d.writable);
-    if (!first) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: 'NO_OPEN_DRAWER' });
-    const t0 = Date.now();
-    const out = await bindBuilder(await sessionSource({ botId: lease.botId, sessionId: lease.sessionId }), tempAuthMetadata);
-    warm.add(lease.botId);
-    metrics.sessions++; metrics.lastSessionMs = Date.now() - t0;
+      return drawers.reserveLease({ userId: uid, webSessionHash, preferBotId: pending ? String(pending.sender_id) : null, warmBotIds: [...warm] });
+    };
+    const r = await buildBootstrap({ drawers, owner: { userId: uid, webSessionHash }, sessionId: sid, expiresAt, tempAuthMetadata, rebind, reserve, sessionSource, bindBuilder,
+      extra: { catalog: { authority_era: ctx.authority_era, authority_epoch: ctx.authority_epoch } } });
+    if (r.replaced) metrics.handovers++;
+    warm.add(r.lease.botId);
+    metrics.sessions++; metrics.lastSessionMs = r.ms;
     // E73: una autorización lenta delata un bot sin precalentar (handshake permanente dentro de la petición del usuario).
-    if (metrics.lastSessionMs >= 2000) log(`[catalog-direct] slow session authorization ms=${metrics.lastSessionMs} bind=${tempAuthMetadata !== null}`);
-    // Sin chat único: la sesión lista los cajones (nunca un chat suelto). stripDirectPublicJson quita cualquier credencial permanente que se
-    // colara en la salida.
-    const { chat_id: _chat, resolver_chat_id: _resolver, ...safe } = out;
-    const tempAuth = safe.temp_auth || {};
-    return stripDirectPublicJson({
-      ...safe, session_id: lease.sessionId, transport_id: String(lease.botId), lease_state: lease.status, drawers: live,
-      ...(replaced ? { handover: { replaces: replaced, session_id: lease.sessionId, expected_bot_id: tempAuth.expected_bot_id ?? null, dc_id: tempAuth.dc_id ?? null } } : {}),
-      protocol: SESSION_PROTOCOL, catalog: { authority_era: ctx.authority_era, authority_epoch: ctx.authority_epoch },
-    }, []);
+    if (r.ms >= 2000) log(`[catalog-direct] slow session authorization ms=${r.ms} bind=${tempAuthMetadata !== null}`);
+    return r.body;
   }
 
   // ---------- POST /catalog/v1/direct/session/stop ----------
@@ -141,27 +180,10 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     return { released: r.released };
   }
 
-  // E73 (C): precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los próximos bots que tomaría un
-  // arriendo nuevo. Sin vinculación (metadata null): no emite claves temporales. Secuencial, espaciado y fail-soft: el primer fallo (flood,
-  // red, credencial) detiene la tanda para no insistir contra Telegram; el arranque y /readyz no dependen de esto.
+  // E73 (C): precalentamiento de los bots TRANSPORT (prewarmBots).
   async function prewarm({ maxBots = 3, gapMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-    if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function' || !drawers) return [];
-    const n = Math.max(0, Math.min(8, Math.floor(Number(maxBots) || 0)));
-    if (!n) return [];
-    let bots; let first;
-    try {
-      bots = await drawers.prewarmCandidates(n);
-      first = (await drawers.liveDrawers()).find((d) => d.writable);
-    } catch (error) { log(`[catalog-direct] prewarm skipped code=${String((error && error.code) || 'ERROR').slice(0, 40)}`); return []; }
-    if (!first) return [];
-    const out = [];
-    for (let i = 0; i < bots.length; i++) {
-      if (i) await sleep(gapMs);
-      const botId = String(bots[i]); const t0 = Date.now();
-      try { await bindBuilder(await sessionSource({ botId, sessionId: null }), null); warm.add(botId); metrics.prewarmed++; out.push({ botId, ok: true, ms: Date.now() - t0 }); }
-      catch (error) { out.push({ botId, ok: false, ms: Date.now() - t0, code: String((error && (error.code || error.name)) || 'ERROR').slice(0, 60), detail: String((error && error.message) || '').replace(/\d{6,12}:[A-Za-z0-9_-]{30,}/g, '<token>').slice(0, 160) }); break; }
-    }
-    log(`[catalog-direct] prewarm ${JSON.stringify(out)}`);
+    const out = await prewarmBots({ drawers, sessionSource, bindBuilder, warm, maxBots, gapMs, sleep, log, tag: 'catalog-direct' });
+    metrics.prewarmed += out.filter((x) => x.ok).length;
     return out;
   }
 
@@ -276,4 +298,4 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
 
 function buildCatalogDirect(options = null) { return options && options.pool && options.authority && options.operations ? createCatalogDirect(options) : null; }
 
-module.exports = { SESSION_PROTOCOL, createCatalogDirect, buildCatalogDirect };
+module.exports = { SESSION_PROTOCOL, tempAuthExpiresAt, buildBootstrap, prewarmBots, createCatalogDirect, buildCatalogDirect };

@@ -10,6 +10,7 @@ import {
   type BeatGalerAccount, type OAuthProvider,
 } from "../features/auth/webSession";
 import { planStatus } from "../features/billing/billingPresentation";
+import { profileAddress } from "../features/profile/myProfileApi";
 import type { Plans } from "../features/billing/usePlans";
 import AccountSecurityActions from "./AccountSecurityActions";
 import MfaRecoveryCodes from "./MfaRecoveryCodes";
@@ -174,8 +175,9 @@ export function useAccountSettings() {
 }
 export type AccountSettings = ReturnType<typeof useAccountSettings>;
 
-export function AccountPane({ model, plans, onViewPlans, onLogOut }: {
-  model: AccountSettings; plans: Plans; onViewPlans: () => void; onLogOut: () => void;
+export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
+  model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: { handle: string; onEdit: () => void };
+  onViewPlans: () => void; onLogOut: () => void;
 }) {
   const m = model;
   const { account, busy } = m;
@@ -202,6 +204,8 @@ export function AccountPane({ model, plans, onViewPlans, onLogOut }: {
           <FormActions><Button size={36} variant="primary" disabled={busy} onClick={() => void m.xAction(!xConnected)}>{xConnected ? "Disconnect X" : "Continue to X"}</Button></FormActions>
         </FormBlock>}
         <PlaceStatus status={m.status} place="x" />
+
+        {profile && <Row hover={false} title="Profile" note={profileAddress(profile.handle)} end={<Button size={36} onClick={profile.onEdit}>Edit profile</Button>} />}
 
         <Row hover={false} title="Email" note={account?.email || "Not connected"}
           end={<Button size={36} data-account-open="email" aria-expanded={emailOpen} onClick={() => m.toggle("email")}>{account && !account.email ? "Add email" : "Change"}</Button>} />

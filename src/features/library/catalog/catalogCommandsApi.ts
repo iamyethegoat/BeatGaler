@@ -18,6 +18,8 @@ export interface CatalogWriteHeaders { era: string; epoch: string }
 export interface CatalogBeatFile { fileId: string; role: string; revision: string; filename: string | null; mime: string | null; sizeBytes: string; status: string; verified: boolean; slot: string | null; partCount: number; current: boolean }
 export interface CatalogBeatDetail extends CatalogBeatDto {
   manualRank: string | null;
+  /** Ola 4: the folder the beat is in (a beat lives in one), where the server has folders. */
+  folder?: { folderId: string; name: string } | null;
   trash: { trashId: string; trashedAt: string; purgeAfter: string } | null;
   updatedAt: string;
   etag: string;
@@ -29,15 +31,19 @@ export interface CatalogBeatDetail extends CatalogBeatDto {
 export type CatalogMetadataPatch = Partial<{ name: string; bpm: string; key: string; tags: string[]; rating: number; color: string | null; color2: string | null; crop: { x: number; y: number; w: number; h: number; unit: "ratio" } | null; /** Solo PATCH individual: `null` desvincula la portada (el archivo de Telegram no se toca). */ artwork: null }>;
 /** Bulk add/remove de tags sobre BULK_PATCH (C12-V-INTERACTION, "bulk desde Drawer con reporte por lote"); nunca reemplaza el set. */
 export type CatalogBulkTagsOp = { op: "add" | "remove"; tags: string[] };
-export interface CatalogPatchResult { noop: boolean; beat: CatalogBeatDto | null; revision: string; eventSeq?: string; operationId: string; replay: boolean }
+export type CatalogBeatSharing = { privacy: NonNullable<CatalogBeatDto["visibility"]> };
+export interface CatalogPatchResult { profile?: { handle: string; created: true }; noop: boolean; beat: CatalogBeatDto | null; revision: string; eventSeq?: string; operationId: string; replay: boolean }
 export interface CatalogVersionedItem { beatId: string; expectedVersion: string }
+/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token. */
+export interface CatalogCopyTarget { ownerId: string; beatId: string; doorToken?: string | null }
+export interface CatalogSavedCopy { beatId: string; copy: { sourceOwnerId: string; sourceBeatId: string; savedAt: string }; slots: string[]; replay: boolean }
 /** Presets de metadatos del Publisher: un documento por biblioteca; `version` es la condición para guardar. */
 export interface CatalogPublisherPresets { presets: Record<string, { title: string; description: string; tags: string }>; version: string }
 /** Permisos de publicación del Publisher: cuándo se mandó a publicar cada beat, y el uso frente a los límites del plan (24 horas y 30 días). */
 export interface CatalogPublishPermits { published: Record<string, string>; used: { day: number; month: number }; limits: { day: number; month: number } }
 export interface CatalogBatchResult { items: Array<{ beatId: string; version: string }>; revision: string; operationId: string; replay: boolean }
 export interface CatalogQuerySet { setId: string; status: "BUILDING" | "READY" | "STALE" | "FAILED" | "CANCELLED" | "RELEASED"; scope: string; baseRevision: string; memberCount: number; checkpointSeq: number; predicateHash: string; errorCode: string | null; created?: boolean }
-export interface CatalogQuerySetQuery { state?: CatalogState; q?: string; includeTags?: string[]; excludeTags?: string[]; includeMode?: "any" | "all"; sort?: CatalogSort }
+export interface CatalogQuerySetQuery { state?: CatalogState; q?: string; includeTags?: string[]; excludeTags?: string[]; includeMode?: "any" | "all"; sort?: CatalogSort; /** Ola 4 */ folder?: string; loose?: "true" }
 export type CatalogSelectionStatus = "ACTIVE" | "FROZEN" | "CONFLICT" | "RELEASED";
 export interface CatalogSelection { selectionId: string; setId: string; sort: CatalogSort; defaultSelected: boolean; selectionVersion: string; status: CatalogSelectionStatus; count: number; baseRevision: string; currentRevision?: string; stale?: boolean; flags?: Record<string, boolean>; replay?: boolean; created?: boolean }
 export type CatalogSelectionOp = { kind: "INCLUDE_IDS" | "EXCLUDE_IDS"; beatIds: string[] } | { kind: "INCLUDE_RANGE" | "EXCLUDE_RANGE"; fromBeatId: string; toBeatId: string } | { kind: "CLEAR" };
@@ -92,10 +98,13 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     getPublishPermits: async (signal?: AbortSignal) => (await request<CatalogPublishPermits>("GET", "/catalog/v1/publisher/permits", { signal })).body,
     /** Un permiso por beat, todos o ninguno; si el plan no da más, 409 PUBLISH_LIMIT. */
     grantPublishPermits: async (beatIds: string[], signal?: AbortSignal) => (await request<CatalogPublishPermits>("POST", "/catalog/v1/publisher/permits", { body: { beatIds }, signal })).body,
+    /** Ola 5: saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from. */
+    saveCopy: async ({ ownerId, beatId, doorToken }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
+      (await request<CatalogSavedCopy>("POST", "/catalog/v1/copies", { body: doorToken ? { ownerId, beatId, doorToken } : { ownerId, beatId }, idempotencyKey, signal })).body,
     getBeat: async (beatId: string, signal?: AbortSignal) => (await request<CatalogBeatDetail>("GET", `/catalog/v1/beats/${enc(beatId)}`, { signal })).body,
-    patchBeat: async (beatId: string, { expectedVersion, patch, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch: CatalogMetadataPatch; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
+    patchBeat: async (beatId: string, { expectedVersion, patch, sharing, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing | { downloadable: boolean }; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
       assertBeatNameWithinLimit(patch?.name);
-      return (await request<CatalogPatchResult>("PATCH", `/catalog/v1/beats/${enc(beatId)}`, { body: { expectedVersion, patch }, idempotencyKey, ifMatch, signal })).body;
+      return (await request<CatalogPatchResult>("PATCH", `/catalog/v1/beats/${enc(beatId)}`, { body: { expectedVersion, patch, sharing }, idempotencyKey, ifMatch, signal })).body;
     },
     trashBeats: async (items: CatalogVersionedItem[], idempotencyKey: string, signal?: AbortSignal) => {
       if (items.length > BATCH_MAX) throw new CatalogApiError(413, "PAYLOAD_TOO_LARGE", `trash batch exceeds ${BATCH_MAX} items`, { max: BATCH_MAX });
@@ -117,9 +126,9 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     applySelectionOp: async (selectionId: string, { selectionVersion, op, idempotencyKey }: { selectionVersion: string; op: CatalogSelectionOp; idempotencyKey: string }, signal?: AbortSignal) =>
       (await request<CatalogSelection>("POST", `/catalog/v1/selections/${enc(selectionId)}/ops`, { body: { selectionVersion, op }, idempotencyKey, signal })).body,
     releaseSelection: async (selectionId: string, signal?: AbortSignal) => (await request<CatalogSelection>("POST", `/catalog/v1/selections/${enc(selectionId)}/release`, { body: {}, signal })).body,
-    createBulkOperation: async ({ kind, selectionId, selectionVersion, patch, tagsOp, idempotencyKey }: { kind: Exclude<CatalogBulkKind, "TAG_RENAME">; selectionId: string; selectionVersion: string; patch?: CatalogMetadataPatch; tagsOp?: CatalogBulkTagsOp; idempotencyKey: string }, signal?: AbortSignal) => {
+    createBulkOperation: async ({ kind, selectionId, selectionVersion, patch, tagsOp, sharing, idempotencyKey }: { kind: Exclude<CatalogBulkKind, "TAG_RENAME">; selectionId: string; selectionVersion: string; patch?: CatalogMetadataPatch; tagsOp?: CatalogBulkTagsOp; sharing?: CatalogBeatSharing; idempotencyKey: string }, signal?: AbortSignal) => {
       assertBeatNameWithinLimit(patch?.name);
-      return (await request<CatalogBulkOperation>("POST", "/catalog/v1/operations", { body: { kind, selectionId, selectionVersion, patch, tagsOp }, idempotencyKey, signal })).body;
+      return (await request<CatalogBulkOperation>("POST", "/catalog/v1/operations", { body: { kind, selectionId, selectionVersion, patch, tagsOp, sharing }, idempotencyKey, signal })).body;
     },
     getOperation: async (operationId: string, detailsAfter: string | null = null, signal?: AbortSignal) =>
       (await request<CatalogBulkOperation>("GET", `/catalog/v1/operations/${enc(operationId)}${detailsAfter ? `?detailsAfter=${enc(detailsAfter)}` : ""}`, { signal })).body,

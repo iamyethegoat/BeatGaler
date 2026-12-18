@@ -1,0 +1,40 @@
+/* People: the approved page (Studio, Gallery2 Visual: .vx-people, .vx-person) and its sphere (Studio PEOPLE/people.css: only the
+   sphere's rules, as they are). Layout only: every control is a component of the design system. */
+
+/* The page covers the Gallery and its playbar (People never shows a player); objects still open over it. */
+.bgs-people-page { --bgs-veil: 0; position: fixed; inset: 0; z-index: 96; background: var(--bg-page); padding: 92px 0 0; overflow: hidden; }
+.bgs-people-page .bgs-header-row > :last-child { margin-left: auto; }
+
+.bgs-people { display: grid; justify-items: center; }
+.bgs-people > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 0 0 16px; }
+.bgs-people-row { display: flex; gap: 10px; margin-bottom: 14px; }
+.bgs-count { color: var(--bg-blue); margin-left: 8px; }
+.bgs-pills { display: flex; gap: 4px; }
+.bgs-pills > .bg-btn { min-width: 84px; }
+.bgs-sphere { width: min(1000px, 100%); margin-top: 8px; isolation: isolate; }
+.bgs-sphere > .lab-people-sphere { height: calc(100vh - 250px); min-height: 420px; width: 100%; margin: 0; }
+.bgs-person { display: grid; justify-items: center; text-align: center; padding: 20px 8px 8px; }
+.bgs-person > img { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; }
+.bgs-person > h2 { font-size: 26px; font-weight: 600; letter-spacing: -.4px; margin: 14px 0 0; }
+.bgs-person > p { color: var(--bg-text-3); margin: 2px 0 0; }
+.bgs-counts { display: flex; gap: 40px; margin: 20px 0 24px; }
+.bgs-counts > div > b { display: block; font-size: 20px; font-weight: 600; }
+.bgs-counts > div > span { font-size: 12px; color: var(--bg-text-3); }
+.bgs-person > .bg-btn, .bgs-person > .bgs-soon, .bgs-person > .bgs-soon > .bg-btn { width: 100%; margin-top: 8px; }
+.bgs-person > .bgs-soon > .bg-btn { margin-top: 0; }
+
+/* The sphere (Studio PEOPLE/people.css). */
+.lab-people-canvas{flex:1;position:relative;min-height:340px;overflow:hidden;margin:15px auto 0;width:min(100%,1370px)}.lab-people-orb{position:absolute;left:0;top:0;width:78px;height:78px;padding:0;border:0;border-radius:50%;background:none;color:#eee;cursor:pointer;touch-action:manipulation;display:grid;place-items:center}.lab-person-avatar{width:100%;height:100%;flex:none;display:grid;place-items:center;overflow:hidden;border-radius:50%;background:#333;box-sizing:border-box;border:2px solid transparent}.lab-person-avatar img{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}.lab-person-avatar.is-friend{border-color:#41b864;padding:3px}.lab-person-status{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;font-size:11px;color:#aaa;pointer-events:none}.lab-people-orb:focus-visible{outline:2px solid #eee;outline-offset:3px}.lab-people-empty{text-align:center;color:var(--bg-text-3);margin:80px 0 0}
+.lab-people-sphere{height:min(760px,calc(100dvh - 190px));min-height:360px;flex:1 0 auto;width:min(100%,1000px);touch-action:none;cursor:grab;user-select:none}
+.lab-people-sphere[data-still] { display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: center; gap: 20px; padding: 24px; box-sizing: border-box; min-height: 220px; height: min(48dvh, 460px); touch-action: auto; cursor: default; }
+.lab-people-sphere[data-still] .lab-people-orb { position: relative; flex: 0 0 64px; width: 64px; height: 64px; touch-action: manipulation; cursor: pointer; }
+.lab-people-sphere:active{cursor:grabbing}.lab-people-sphere .lab-people-orb{touch-action:none}.lab-people-sphere .lab-people-orb:active{cursor:grabbing}
+.lab-people-sphere .lab-people-orb>.lab-person-avatar{transition:transform 200ms ease-out}
+@media(hover:hover){.lab-people-sphere .lab-people-orb:hover>.lab-person-avatar{transform:scale(1.2)}}
+.lab-people-sphere .lab-person-status{font-size:14px}
+/* Sphere status: only for the profile under the pointer (or keyboard focus), always the same size
+   whatever the orb's depth scale. */
+.lab-people-sphere .lab-person-status{font-size:13px;opacity:0;transform:translateX(-50%) scale(calc(1/var(--orb-scale,1)));transform-origin:50% 100%;transition:opacity 120ms ease;background:rgba(20,20,20,.86);color:#eee;padding:4px 9px;border-radius:999px}
+.lab-people-sphere .lab-people-orb:focus-visible>.lab-person-status{opacity:1}
+@media(hover:hover){.lab-people-sphere .lab-people-orb:hover>.lab-person-status{opacity:1}}
+@media(hover:none){.lab-people-sphere .lab-person-status{display:none}}

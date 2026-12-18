@@ -27,7 +27,12 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const fileKeys = { fake: 'fileKeys' };
   const drawerSql = { writeDrawerFor() {}, recordStored() {} };
   const drawers = { leaseForTicket() {} };
+  const prewarmed = [];
+  const visitorDirect = { prewarm: async () => { prewarmed.push('VISITOR'); } };
+  const social = { inbox: { fake: 'inbox' } };
+  const copies = { fake: 'copies' };
   const stopMonitor = () => {};
+  const stopSweep = () => {};
   // Sesión MASTER de prueba: close() la cierra y rechaza lo que la pasada tenga pendiente (como cerrar el cliente de gramjs).
   const master = { opened: [], closes: 0, pending: null };
   const openMasterSession = async (args) => {
@@ -62,6 +67,10 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     './catalog/file-keys': { createFileKeys: record('fileKeys', fileKeys) },
     './catalog/drawers': { ...drawerSql, createDrawers: record('drawers', drawers) },
     './catalog/shared-media': { buildDoors: record('doors', null) },
+    './catalog/visitor-direct': { createVisitorDirect: record('visitorDirect', visitorDirect) },
+    './social/routes': { buildSocial: record('social', social) },
+    './catalog/saved-copies': { createSavedCopies: record('copies', copies) },
+    './social/inbox-sweep': { startInboxSweep: record('sweep', stopSweep) },
     './drawer-operator': { startMembershipMonitor: record('monitor', stopMonitor), openMasterSession, createDrawerOperator },
     './catalog/worker': { createCatalogWorker: record('worker', worker) },
   };
@@ -74,12 +83,13 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   delete require.cache[assemblyPath];
   t.after(() => { delete require.cache[assemblyPath]; });
   const assembly = require(assemblyPath);
+  const ownerNameOf = async () => 'purp';
   const runServer = (env = {}, { pool: serverPool = pool } = {}) => assembly.assembleServerCatalog({
-    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring,
+    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring, ownerNameOf,
   });
   return {
-    assembly, calls, master, pool, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor,
-    prepareControlPlaneCutover, runServer,
+    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social, copies, stopSweep,
+    prepareControlPlaneCutover, runServer, ownerNameOf,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
   };
@@ -96,7 +106,10 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('operations').drawers, f.drawerSql);
   assert.equal(f.input('operations').fileKeys, f.fileKeys);
   assert.equal(f.input('media').fileKeys, f.fileKeys);
-  assert.deepEqual(f.input('doors'), { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys });
+  const { resolveAccess, log: doorsLog, ...doorsInput } = f.input('doors');
+  assert.deepEqual(doorsInput, { enabled: false, pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, keyring: f.keyring, visitorDirect: null,
+    ownerNameOf: f.ownerNameOf }, 'the public name of the owner (identity-authority.publicName) reaches the doors as server.js hands it');
+  assert.deepEqual([typeof resolveAccess, typeof doorsLog], ['function', 'function']);
   assert.deepEqual([services.drawers, services.doors, services.stopMembershipMonitor], [null, null, null], 'sin Direct no hay cajones ni monitor');
   assert.equal(services.authority, f.authority);
   assert.equal(services.queries, f.queries);
@@ -106,7 +119,8 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(f.input('purge'), { pool: f.pool, authority: f.authority, gateway: null, journal: null });
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off');
+  assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
@@ -115,8 +129,14 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
   assert.deepEqual(f.order(), [
     'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
-    'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'doors', 'monitor', 'log',
+    'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'drawers', 'visitorDirect', 'doors', 'monitor', 'log',
   ]);
+  // Ola 3: los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
+  const visitorDrawers = f.calls.filter(([name]) => name === 'drawers')[1][1];
+  assert.equal(visitorDrawers.principal, 'VISITOR');
+  const visitor = f.input('visitorDirect');
+  assert.deepEqual([visitor.drawers, visitor.sessionSource, visitor.bindBuilder], [f.drawers, f.input('direct').sessionSource, f.input('direct').bindBuilder]);
+  assert.equal(f.input('doors').visitorDirect, f.visitorDirect);
   assert.equal(f.input('drawers').pool, f.pool);
   const packs = f.input('prefixPacks');
   assert.deepEqual([packs.drawers.writeDrawerFor, packs.drawers.recordStored, packs.drawers.leaseForTicket], [f.drawerSql.writeDrawerFor, f.drawerSql.recordStored, f.drawers.leaseForTicket]);
@@ -129,7 +149,53 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off');
+});
+
+test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  const order = [];
+  const direct = { prewarm: async ({ maxBots }) => { order.push(`TRANSPORT:${maxBots}`); } };
+  f.visitorDirect.prewarm = async () => { order.push('VISITOR'); };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (request === './catalog/direct') return { buildCatalogDirect: () => direct };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  const on = { BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '2' };
+  await run(on);
+  assert.deepEqual(order, [], 'nada antes de 3 s: el arranque no espera');
+  t.mock.timers.tick(3000);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.deepEqual(order, ['TRANSPORT:2', 'VISITOR']);
+  order.length = 0;
+  await run({ ...on, BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' });
+  await run({ ...on, BEATGALER_DOORS_ENABLED: 'false' });
+  t.mock.timers.tick(3000);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.deepEqual(order, ['TRANSPORT:2'], 'con 0 no hay precalentado; sin puertas solo los TRANSPORT');
+});
+
+test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
+  for (const [env, on] of [[{ BEATGALER_SOCIAL_ENABLED: 'true' }, false], [{ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, true]]) {
+    const f = fixture(t);
+    const services = await f.runServer(env);
+    assert.equal(services.social, on ? f.social : null);
+    assert.deepEqual(f.input('social'), on ? { pool: f.pool, profiles: require('../catalog/social-profiles') } : undefined);
+    assert.deepEqual([services.copies, services.stopInboxSweep], on ? [f.copies, f.stopSweep] : [null, null]);
+    if (!on) { assert.deepEqual([f.input('copies'), f.input('sweep')], [undefined, undefined]); continue; }
+    const { resolveAccess, ...wired } = f.input('copies');
+    assert.deepEqual(wired, { pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, inbox: f.social.inbox }, 'guardar una copia recibe el Inbox social por inyección');
+    assert.deepEqual(await resolveAccess('user-2'), f.limits, 'el límite de copias sale de la misma cuota de Access');
+    assert.equal(f.input('sweep').inbox, f.social.inbox);
+    assert.match(f.input('log'), / doors=off share=off social=on$/);
+  }
+  const off = fixture(t, { cutoverAuthority: 'json' });
+  assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');
 });
 
 test('monitor: cada pasada abre MASTER con el pool del Cloud y lo cierra; al vencer su plazo cierra MASTER y la pasada termina', async (t) => {
@@ -223,4 +289,30 @@ test('X120: el worker acepta las banderas G2 sin consultar la exposición de la 
     assert.equal(f.input(consumer).catalogConfig, config);
   }
   await assert.rejects(f.runServer(env), /requires REUSED_UNROTATED SQL activation/);
+});
+
+test('Ola 4: perfiles, carpetas, galería pública, denuncias y foto solo existen con las puertas, sobre sus mismos servicios', async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.runServer({ BEATGALER_DOORS_ENABLED: 'true' })).publicSide, null, 'sin puertas construidas no hay lado público');
+  const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
+  const load = Module.prototype.require;
+  t.mock.method(Module.prototype, 'require', function (request) {
+    if (this.filename === assemblyPath && request === './catalog/shared-media') return { buildDoors: ({ enabled }) => (enabled ? doors : null) };
+    return load.call(this, request);
+  });
+  delete require.cache[assemblyPath];
+  const assembly = require(assemblyPath);
+  f.queries.signer = { sign: () => 'cursor', verify: () => ({ payload: {} }) };
+  f.authority.requireLibraryForMutation = async () => ({});
+  const pool = { ...f.pool, connect: async () => assert.fail('assembling opens no connection') };
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  assert.equal((await run({})).publicSide, null, 'bandera apagada: null y sus rutas responden 404');
+  const { publicSide, doors: mounted } = await run({ BEATGALER_DOORS_ENABLED: 'true' });
+  assert.equal(mounted, doors);
+  assert.deepEqual(Object.keys(publicSide).sort(), ['folders', 'gallery', 'images', 'moderation', 'profiles', 'sessions']);
+  assert.deepEqual(Object.keys(publicSide.profiles).sort(), ['checkHandle', 'getMine', 'putMine']);
+  assert.deepEqual(Object.keys(publicSide.gallery).sort(), ['access', 'beat', 'beats', 'folder', 'folderBeats', 'folders', 'profile', 'tags', 'visitorDoor']);
+  for (const name of ['list', 'create', 'update', 'remove', 'addItems', 'removeItems']) assert.equal(typeof publicSide.folders[name], 'function', name);
+  for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
+  for (const name of ['begin', 'publish', 'cancel', 'access', 'publicAccess']) assert.equal(typeof publicSide.images[name], 'function', name);
 });

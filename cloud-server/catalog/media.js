@@ -114,7 +114,7 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
       if (found.problem) throw found.problem.code === 'ACCESS_DENIED' ? denied(found.problem.reason, found.problem.detail) : keyMissing({ reason: found.problem.reason });
       return { row: found, lib: ctx, uid: owner };
     });
-    const rawKey = fileKeys.unwrapFileKey({ keyId: row.key.keyId, ownerId: uid, wrappedKey: row.key.wrappedKey, kekVersion: row.key.kekVersion });
+    const rawKey = fileKeys.unwrapKeyRow(row.key, { userId: uid }); // Ola 5: en una copia guardada, la retención del receptor
     try {
       metrics.accesses++;
       return toAccessDto(row, { rawKey, cacheKey: `${uid}:${lib.authority_epoch}:${row.beatId}:${fileId}:${row.revision}`, epoch: lib.authority_epoch, revisionLibrary: lib.revision, ttlMs: accessTtlMs });

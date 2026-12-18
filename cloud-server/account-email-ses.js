@@ -36,7 +36,22 @@ const EMAIL_TEMPLATES = Object.freeze({
     intro: 'The sign-in email on your BeatGaler account was changed. If you did not make this change, secure your account and contact support.',
     requiresToken: false,
   }),
+  // Ola 4 · avisos de denuncias (moderation-mail.js). Sin datos de la otra parte: el contacto es solo a través de BeatGaler.
+  ...moderationTemplates({
+    moderation_report_received: ['REPORT_RECEIVED', 'We received your report', "Thanks. We'll review it and let you know what we decide."],
+    moderation_report_decided: ['REPORT_DECIDED', 'Your report was reviewed', 'We reviewed your report and made a decision. Thank you for helping keep BeatGaler safe.'],
+    moderation_owner_decision: ['OWNER_DECISION', 'Some of your content was hidden', 'After a report, some of your content is hidden from others. Only you can see and play it. You can see why and appeal within 30 days in BeatGaler.'],
+    moderation_appeal_received: ['APPEAL_RECEIVED', 'We received your appeal', "We'll review it and let you know what we decide."],
+    moderation_appeal_decided: ['APPEAL_DECIDED', 'Your appeal was reviewed', 'We reviewed your appeal. Open BeatGaler to see the result.'],
+    moderation_alert: ['MODERATION_ALERT', 'New item to review', 'There is a new report or appeal waiting for review in the moderation tool.'],
+  }),
 });
+
+function moderationTemplates(entries) {
+  return Object.fromEntries(Object.entries(entries).map(([kind, [name, heading, intro]]) => [kind, Object.freeze({
+    name, heading, subject: `BeatGaler: ${heading.toLowerCase()}`, intro, requiresToken: false, note: 'You do not need to reply to this email.',
+  })]));
+}
 
 function hmac(key, value, encoding) {
   return crypto.createHmac('sha256', key).update(value).digest(encoding);
@@ -125,11 +140,12 @@ function renderAccountEmail(kind, token, expiresAt) {
     throw error;
   }
   if (!template.requiresToken) {
+    const note = template.note || 'If you made this change, no action is required.';
     return {
       template_name: template.name,
       subject: template.subject,
-      text: `${template.intro}\n\nIf you made this change, no action is required.`,
-      html: layoutHtml({ heading: template.heading, intro: template.intro, token: '', notes: ['If you made this change, no action is required.'] }),
+      text: `${template.intro}\n\n${note}`,
+      html: layoutHtml({ heading: template.heading, intro: template.intro, token: '', notes: [note] }),
     };
   }
   if (kind === 'email_verification') return renderVerificationEmail(template, rawToken);

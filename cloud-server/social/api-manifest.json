@@ -1,0 +1,61 @@
+{
+  "schema": "beatgaler.social-api-manifest",
+  "version": 2,
+  "task": "Ola5/S4",
+  "date": "2026-12-17",
+  "note": "Manifiesto de /social/v1 (amigos e Inbox; ADR-0008 §2.5 y decisiones del propietario del 16-dic: solo amigos mutuos, sin seguidores, los mismos límites para todos los planes). La lista de endpoints es exactamente la de social/routes.js (lo comprueba social-routes.test.cjs).",
+  "prefix": "/social/v1",
+  "flag": "BEATGALER_SOCIAL_ENABLED=true y BEATGALER_DOORS_ENABLED=true; si no, toda ruta responde 404 NOT_FOUND (también sin sesión).",
+  "auth": "La sesión que acepta el resolvedor del Cloud (cookie + X-BeatGaler-CSRF en escrituras, o Bearer), como /catalog/v1. Sin sesión → 401; CSRF inválido → 403 CSRF_REQUIRED. Cada ruta actúa solo para el usuario de la sesión.",
+  "common": {
+    "cacheControl": "no-store",
+    "error": "{error, code, detail}",
+    "idempotency": "Idempotency-Key (1..128 [A-Za-z0-9_.:-]) en las órdenes marcadas idempotencyKey; sin ella → 428 PRECONDITION_REQUIRED. Repetir con la misma clave devuelve el mismo resultado (replay:true); con otra orden → 409 IDEMPOTENCY_MISMATCH. Las demás escrituras son idempotentes por naturaleza.",
+    "rateLimited": "429 RATE_LIMITED con Retry-After (segundos) y detail.retryAfterMs",
+    "UserCard": "{userId, handle, displayName, avatar:{url}|null} [interfaz Ola 4; hoy users.username sin foto]",
+    "invisibleUser": "404 USER_NOT_FOUND: no existe, cuenta provisional o bloqueo en cualquier sentido, sin distinguir el caso"
+  },
+  "limits": {
+    "friendRequestsPerDay": 20,
+    "maxFriends": 1000,
+    "recipientsPerSend": 10,
+    "sendsPerDay": 50,
+    "peoplePerMinute": 60,
+    "inboxListMax": 50,
+    "friendsListMax": 100,
+    "requestsListMax": 50,
+    "peopleListMax": 60,
+    "unreadCap": 99,
+    "statusMaxChars": 16
+  },
+  "notification": {
+    "shape": "{seq, kind, actor:UserCard|null, count, unread, createdAt, updatedAt, subject, actions[], saved?}",
+    "kinds": {
+      "FRIEND_REQUEST": { "subject": "{requestId}", "actions": ["ACCEPT", "DECLINE"] },
+      "FRIEND_ACCEPTED": { "subject": "{}", "actions": [] },
+      "BEAT_RECEIVED": { "subject": "{ownerId, doorId, beats, beatCount, rights} (S5)", "saved": "boolean en la notificación: el destinatario tiene una copia activa del beat, desde cualquier vía", "actions": ["PLAY", "SAVE si rights = LISTEN_DOWNLOAD"] },
+      "COPY_SAVED": { "subject": "{beatId, name, actors:[UserCard]≤3} agrupado", "actions": [] },
+      "PACK_ACTIVITY": { "subject": "{doorId, packName, opens, downloads, actors:[UserCard]≤3} agrupado [interfaz Ola 3]", "actions": [] }
+    },
+    "visibility": "Se omiten los avisos cuyo actor el usuario no puede ver (bloqueo en cualquier sentido, cuenta borrada) y esos actores salen de actors. Un tipo que la Web no conoce se ignora en la Web."
+  },
+  "endpoints": [
+    { "method": "GET", "path": "/inbox/summary", "headers": "If-None-Match", "response": "200 {unread≤99, pendingRequests≤99, version} + ETag W/\"v<version>.<unread>.<pendingRequests>\" | 304 sin cuerpo", "errors": [] },
+    { "method": "GET", "path": "/inbox", "query": { "before": "seq (cursor next)", "limit": "1..50 (30)" }, "response": "200 {items:[Notification], next:string|null}", "errors": ["400 INPUT_INVALID"] },
+    { "method": "POST", "path": "/inbox/read", "body": "{throughSeq}", "response": "200 {unread, version}", "errors": ["400 INPUT_INVALID"] },
+    { "method": "DELETE", "path": "/inbox/:seq", "response": "204 (también si no existe)", "errors": ["400 INPUT_INVALID"] },
+    { "method": "GET", "path": "/friends", "query": { "after": "cursor", "limit": "1..100 (50)", "q": "texto (≤64)" }, "response": "200 {items:[{user:UserCard, since}], next}", "errors": ["400 INPUT_INVALID"] },
+    { "method": "GET", "path": "/friends/requests", "query": { "direction": "in|out", "after": "cursor", "limit": "1..50 (50)" }, "response": "200 {items:[{requestId, user:UserCard, createdAt}], next}", "errors": ["400 INPUT_INVALID"], "notes": "out incluye las rechazadas en sombra (el remitente las sigue viendo pendientes)." },
+    { "method": "POST", "path": "/friends/requests", "idempotencyKey": true, "body": "{userId}", "response": "201 {requestId, state:'PENDING', replay} | 200 {state:'ACCEPTED', since, replay} (solicitud cruzada)", "errors": ["400 INPUT_INVALID", "403 ACCOUNT_NOT_VERIFIED", "404 USER_NOT_FOUND", "409 ALREADY_FRIENDS", "409 FRIEND_LIMIT", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED", "429 RATE_LIMITED"] },
+    { "method": "POST", "path": "/friends/requests/:id/accept", "idempotencyKey": true, "response": "200 {friend:{user:UserCard, since}, replay}", "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 FRIEND_LIMIT", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED"] },
+    { "method": "POST", "path": "/friends/requests/:id/decline", "idempotencyKey": true, "response": "200 {state:'DECLINED', replay}", "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED"], "notes": "En silencio: el remitente sigue viendo PENDING." },
+    { "method": "POST", "path": "/friends/requests/:id/cancel", "idempotencyKey": true, "response": "200 {state:'CANCELED', replay}", "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED"] },
+    { "method": "DELETE", "path": "/friends/:userId", "response": "204", "errors": ["400 INPUT_INVALID"], "notes": "Deshacer la amistad, en silencio e idempotente." },
+    { "method": "GET", "path": "/relationship/:userId", "response": "200 {relationship:'SELF'|'NONE'|'FRIEND'|'OUTGOING'|'INCOMING'|'BLOCKED', requestId?}", "errors": ["400 INPUT_INVALID", "404 USER_NOT_FOUND"], "notes": "Solo la relación propia; 404 si el otro me bloqueó." },
+    { "method": "GET", "path": "/blocks", "response": "200 {items:[{user:UserCard, since}]}", "errors": [] },
+    { "method": "POST", "path": "/blocks", "body": "{userId}", "response": "200 {blocked:true}", "errors": ["400 INPUT_INVALID", "404 USER_NOT_FOUND"], "notes": "Idempotente. Borra la amistad, cancela las solicitudes pendientes y quita sus avisos del Inbox de quien bloquea." },
+    { "method": "DELETE", "path": "/blocks/:userId", "response": "204", "errors": ["400 INPUT_INVALID"] },
+    { "method": "GET", "path": "/people", "query": { "filter": "everyone|friends (everyone)", "q": "≥2 caracteres", "after": "cursor", "limit": "1..60 (60)" }, "response": "200 {items:[{user:UserCard, relationship, status:{text, expiresAt}|null, counts:{friends}}], next}", "errors": ["400 INPUT_INVALID", "429 RATE_LIMITED"], "notes": "everyone = perfiles descubribles [interfaz Ola 4]; sin ese directorio, vacío. counts.beats llega con la Ola 4." },
+    { "method": "PUT", "path": "/me/status", "body": "{text:string(1..16)|null}", "response": "200 {status:{text, expiresAt}|null}", "errors": ["400 INPUT_INVALID"], "notes": "Caduca a las 24 h; null lo borra." }
+  ]
+}

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { decideAccess, DOOR_KINDS, REASONS, DoorInputError } = require('../catalog/doors');
 
 const KINDS = ['PROFILE', 'LINK', 'PACK', 'INBOX', 'COWORK', 'PURCHASE'];
-const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE']); // the only doors whose download does not need the beat's flag
+const SKIPS_BEAT_FLAG = new Set(['COWORK', 'PURCHASE', 'PACK']); // the doors whose download does not need the beat's flag
 const RESTRICTED_ONLY = new Set(['PURCHASE', 'COWORK', 'INBOX']); // given to listed people only
 const NEEDS_TOKEN = new Set(['PACK', 'LINK']); // shared by link: closed unless the viewer came with the link's token
 const PROFILE_SCOPED = new Set(['PROFILE']); // covers the owner's profile-visible beats; every other kind covers its own items
@@ -22,7 +22,7 @@ const PURPOSES = ['LISTEN', 'DOWNLOAD'];
 
 const beat = (over = {}) => ({ ownerId: OWNER, beatId: 'b-1', state: 'ACTIVE', profileVisible: false, downloadable: false, ...over });
 const door = (over = {}) => ({ doorId: 'door-a', ownerId: OWNER, kind: 'PACK', mode: 'OPEN', rights: 'LISTEN', state: 'ACTIVE',
-  startsAt: null, expiresAt: null, memberMatch: false, coversBeat: true, tokenMatch: true, ...over });
+  startsAt: null, expiresAt: null, memberMatch: false, coversBeat: true, tokenMatch: true, friendMatch: true, ...over });
 const member = (over = {}) => door({ mode: 'RESTRICTED', memberMatch: true, ...over });
 const decide = (over = {}) => decideAccess({ viewerId: null, beat: beat(), doors: [], purpose: 'LISTEN', now: NOW, ...over });
 const plain = (r) => ({ ...r, via: r.via && typeof r.via === 'object' ? { ...r.via } : r.via });
@@ -96,12 +96,13 @@ test('a trashed, purging or purged beat is never reachable, not through any door
   }
 });
 
-test('Cowork and purchase download without the beat flag; every other kind needs it; none downloads without door rights', () => {
+test('Cowork, purchase and pack download without the beat flag; link, inbox and profile need it; none downloads without door rights', () => {
   const ROWS = [ // kind, door rights, beat downloadable → download
     ['COWORK', 'LISTEN_DOWNLOAD', false, true], ['PURCHASE', 'LISTEN_DOWNLOAD', false, true],
-    ['INBOX', 'LISTEN_DOWNLOAD', false, false], ['PACK', 'LISTEN_DOWNLOAD', false, false],
-    ['LINK', 'LISTEN_DOWNLOAD', false, false], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
-    ['PACK', 'LISTEN_DOWNLOAD', true, true], ['COWORK', 'LISTEN', true, false], ['PURCHASE', 'LISTEN', false, false],
+    ['INBOX', 'LISTEN_DOWNLOAD', false, false], ['PACK', 'LISTEN_DOWNLOAD', false, true],
+    ['LINK', 'LISTEN_DOWNLOAD', false, false], ['LINK', 'LISTEN_DOWNLOAD', true, true], ['PROFILE', 'LISTEN_DOWNLOAD', false, false],
+    ['INBOX', 'LISTEN_DOWNLOAD', true, true], ['COWORK', 'LISTEN', true, false], ['PURCHASE', 'LISTEN', false, false],
+    ['PACK', 'LISTEN', true, false], ['LINK', 'LISTEN', true, false],
   ];
   for (const [kind, rights, downloadable, expected] of ROWS) {
     const r = decide({ viewerId: 'u-member', beat: beat({ downloadable, profileVisible: true }), purpose: 'DOWNLOAD',
@@ -133,9 +134,9 @@ test('no doors: only the owner gets in', () => {
   }
 });
 
-test('door life: revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
+test('door life: paused (Ola 3), revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
   const ROWS = [
-    [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
+    [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ state: 'PAUSED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
     [{ startsAt: NOW + 1 }, null, false], [{ startsAt: NOW }, null, true], [{ startsAt: new Date(NOW - 1) }, null, true],
     [{ expiresAt: NOW }, null, false], [{ expiresAt: NOW + 1 }, null, true], [{ expiresAt: new Date(NOW - 60_000) }, null, false],
     [{ startsAt: NOW - 10, expiresAt: NOW + 10 }, null, true],
@@ -145,6 +146,22 @@ test('door life: revoked, time window [startsAt, expiresAt), not covering, no to
   for (const [over, viewerId, listen] of ROWS) {
     assert.equal(decide({ viewerId, doors: [door(over)] }).listen, listen, JSON.stringify({ over, viewerId }));
   }
+});
+
+test('a PAUSED pack or link never serves, to anyone who came with its token, for any purpose; turned on again it serves as before; the owner is not affected', () => {
+  for (const kind of NEEDS_TOKEN) for (const rights of ['LISTEN', 'LISTEN_DOWNLOAD']) for (const purpose of PURPOSES) for (const [who, viewer] of Object.entries(VIEWERS)) {
+    const b = beat({ downloadable: true, profileVisible: true });
+    const paused = plain(decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, rights, state: 'PAUSED', memberMatch: viewer.memberMatch })], purpose }));
+    const label = JSON.stringify({ kind, rights, purpose, who });
+    if (who === 'owner') { assert.equal(paused.allowed, true, label); continue; }
+    assert.deepEqual(paused, { allowed: false, listen: false, download: false, via: null, reason: REASONS.NO_DOOR }, label);
+    const on = decide({ viewerId: viewer.viewerId, beat: b, doors: [door({ kind, rights, memberMatch: viewer.memberMatch })], purpose });
+    assert.equal(on.allowed, purpose === 'LISTEN' || rights === 'LISTEN_DOWNLOAD', label);
+  }
+  // a paused door next to a usable one does not block it
+  const both = [door({ doorId: 'door-a', kind: 'PACK', state: 'PAUSED', rights: 'LISTEN_DOWNLOAD' }), door({ doorId: 'door-b', kind: 'LINK' })];
+  assert.deepEqual(plain(decide({ doors: both })).via, { doorId: 'door-b', kind: 'LINK' });
+  assert.equal(decide({ doors: both, purpose: 'DOWNLOAD' }).allowed, false);
 });
 
 test('several doors: fixed priority by kind, then lowest doorId; listen and download may name different doors; order-free', () => {
@@ -166,7 +183,7 @@ test('several doors: fixed priority by kind, then lowest doorId; listen and down
 });
 
 test('a new kind is a table row, not code', () => {
-  const gift = { priority: 5, downloadOverridesBeat: true, scope: 'ITEMS', restrictedOnly: true, needsToken: false };
+  const gift = { requiresFriend: false, priority: 5, downloadOverridesBeat: true, scope: 'ITEMS', restrictedOnly: true, needsToken: false };
   const kinds = new Map([...Object.entries(DOOR_KINDS), ['GIFT', gift]]);
   const doors = [member({ doorId: 'door-gift', kind: 'GIFT', rights: 'LISTEN_DOWNLOAD' }),
     member({ doorId: 'door-purchase', kind: 'PURCHASE', rights: 'LISTEN_DOWNLOAD' })];
@@ -194,7 +211,7 @@ test('invalid facts throw DoorInputError (never a verdict), even when the beat i
     ['open cowork door', { doors: [door({ kind: 'COWORK' })] }, 'doors[0].mode'],
     ['open inbox door', { doors: [door({ kind: 'INBOX' })] }, 'doors[0].mode'],
     ['unknown rights', { doors: [door({ rights: 'DOWNLOAD' })] }, 'doors[0].rights'],
-    ['unknown door state', { doors: [door({ state: 'PAUSED' })] }, 'doors[0].state'],
+    ['unknown door state', { doors: [door({ state: 'OFF' })] }, 'doors[0].state'],
     ['restricted door without memberMatch', { doors: [door({ mode: 'RESTRICTED', memberMatch: undefined })] }, 'doors[0].memberMatch'],
     ['memberMatch as a string', { doors: [door({ mode: 'RESTRICTED', memberMatch: 'true' })] }, 'doors[0].memberMatch'],
     ['items door without coversBeat', { doors: [door({ coversBeat: undefined })] }, 'doors[0].coversBeat'],
@@ -231,12 +248,16 @@ test('invalid facts throw DoorInputError (never a verdict), even when the beat i
   assert.throws(() => decide({ viewerId: OWNER, doors: [door({ rights: 'ALL' })] }), isDoorError('doors[0].rights'));
 });
 
-test('the migrations seed access_door_kinds with exactly the rows of DOOR_KINDS', () => {
+test('the migrations seed (and later update) access_door_kinds with exactly the rows of DOOR_KINDS', () => {
   const { listMigrations } = require('../postgres-migrations');
   const literal = (v) => (v === 'true' ? true : v === 'false' ? false : /^'.*'$/.test(v) ? v.slice(1, -1) : Number(v));
   const camel = (column) => column.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
   const seeded = {};
   for (const { sql } of listMigrations()) {
+    for (const [, column, value] of sql.matchAll(/ALTER TABLE access_door_kinds ADD COLUMN (\w+) \w+ NOT NULL DEFAULT ([^ ;]+)/g)) {
+      for (const row of Object.values(seeded)) row[camel(column)] = literal(value);
+    }
+    for (const [, column, value, kind] of sql.matchAll(/UPDATE access_door_kinds SET (\w+) = ([^ ]+) WHERE kind = '([^']+)';/g)) seeded[kind][camel(column)] = literal(value);
     for (const [, columnList, values] of sql.matchAll(/INSERT INTO access_door_kinds\s*\(([^)]*)\)\s*VALUES([^;]*);/g)) {
       const columns = columnList.split(',').map((c) => c.trim());
       for (const [, tuple] of values.matchAll(/\(([^)]*)\)/g)) {
@@ -245,6 +266,43 @@ test('the migrations seed access_door_kinds with exactly the rows of DOOR_KINDS'
         seeded[kind] = Object.fromEntries(Object.entries(row).map(([column, v]) => [camel(column), v]));
       }
     }
+    for (const [, column, value, kinds] of sql.matchAll(/UPDATE access_door_kinds SET (\w+) = ([^ ]+) WHERE kind IN \(([^)]*)\);/g)) {
+      for (const kind of kinds.split(',').map((k) => literal(k.trim()))) {
+        assert.ok(Object.hasOwn(seeded, kind), `kind ${kind} is seeded before it is updated`);
+        seeded[kind][camel(column)] = literal(value);
+      }
+    }
   }
   assert.deepEqual(seeded, DOOR_KINDS);
+});
+
+test('INBOX requires live friendship for listening and downloading, even for a member', () => {
+  const inbox = member({ kind: 'INBOX', rights: 'LISTEN_DOWNLOAD' });
+  for (const viewerId of [null, 'friend', OWNER]) for (const downloadable of [false, true]) {
+    for (const friendMatch of [true, false, true]) for (const purpose of ['LISTEN', 'DOWNLOAD']) {
+      const result = decide({ viewerId, beat: beat({ downloadable }), doors: [{ ...inbox, friendMatch }], purpose });
+      const listen = viewerId === OWNER || (viewerId === 'friend' && friendMatch);
+      const download = viewerId === OWNER || (listen && downloadable);
+      assert.equal(result.listen, listen);
+      assert.equal(result.download, download);
+      assert.equal(result.allowed, purpose === 'LISTEN' ? listen : download);
+    }
+  }
+  assert.throws(() => decide({ doors: [{ ...inbox, friendMatch: undefined }] }), isDoorError('doors[0].friendMatch'));
+});
+
+test('PROFILE follows public visibility and the beat download switch', () => {
+  assert.equal(DOOR_KINDS.PROFILE.downloadOverridesBeat, false);
+  const profile = door({ kind: 'PROFILE', rights: 'LISTEN_DOWNLOAD' });
+  for (const [profileVisible, downloadable, listen, download] of [
+    [true, true, true, true], [true, false, true, false], [false, true, false, false], [false, false, false, false],
+  ]) {
+    const target = { viewerId: 'guest', beat: beat({ profileVisible, downloadable }), doors: [profile] };
+    assert.equal(decide(target).allowed, listen);
+    assert.equal(decide({ ...target, purpose: 'DOWNLOAD' }).allowed, download);
+  }
+  for (const patch of [{ state: 'PAUSED' }, { rights: 'LISTEN' }]) {
+    assert.equal(decide({ purpose: 'DOWNLOAD', beat: beat({ profileVisible: true, downloadable: true }),
+      doors: [{ ...profile, ...patch }] }).allowed, false);
+  }
 });

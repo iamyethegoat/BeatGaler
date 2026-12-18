@@ -4,7 +4,11 @@ import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 // «Download» de una BeatCard de la Gallery POSTGRES (MP3 / WAV / PROJECT / todo): lista los archivos actuales del beat y los baja por el
 // cliente de medios del catálogo (concesión + partes + verificación de tamaño/hash) guardándolos con el navegador. Copias independientes.
 import type { CatalogBeatFile } from "./catalogCommandsApi";
-import { buildBeatGalerId3Tag, readBlobAsArrayBuffer, type BeatGalerMp3Metadata, type Mp3Artwork } from "../../audio/mp3Metadata";
+import { readBlobAsArrayBuffer, withBeatGalerId3, type Mp3TagSource } from "../../audio/mp3Metadata";
+import { saveBlobWithBrowser } from "../../../lib/saveBlob";
+
+// La Gallery guarda con el mismo enlace de descarga que la página de un enlace compartido (src/lib/saveBlob.ts).
+export { saveBlobWithBrowser };
 
 export type DownloadKind = "MP3" | "WAV" | "PROJECT" | "ALL";
 const ROLE_OF: Record<Exclude<DownloadKind, "ALL">, string> = { MP3: "MASTER", WAV: "WAV", PROJECT: "PROJECT" };
@@ -24,18 +28,8 @@ export function safeDownloadName(file: CatalogBeatFile, beatName: string): strin
 
 export type DownloadResult = { status: "done"; saved: string[] } | { status: "empty" } | { status: "failed"; saved: string[]; message: string };
 
-/** Metadatos ID3 del MP3 descargado (E82): salen de PostgreSQL (nombre, BPM, tonalidad, tags, rating) y de la portada vigente, igual que la descarga legacy. */
-export interface Mp3TagSource { metadata: BeatGalerMp3Metadata; artwork?: () => Promise<Mp3Artwork | null> }
-
-/** El MP3 de la nube se guarda sin ID3 (stripId3MetadataForCloud); al descargar se antepone un ID3v2.3 nuevo. Un MP3 que ya trae ID3 no se toca. */
-export async function withBeatGalerId3(blob: Blob, source: Mp3TagSource): Promise<Blob> {
-  const head = new Uint8Array(await readBlobAsArrayBuffer(blob.slice(0, 3)));
-  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) return blob;
-  let artwork: Mp3Artwork | null = null;
-  try { artwork = (await source.artwork?.()) ?? null; } catch { artwork = null; } // sin portada legible el MP3 se descarga igualmente con el resto de tags
-  const tag = buildBeatGalerId3Tag(source.metadata, artwork);
-  return new Blob([tag as unknown as BlobPart, blob], { type: blob.type || "audio/mpeg" });
-}
+// Metadatos ID3 del MP3 descargado (E82): salen de PostgreSQL (nombre, BPM, tonalidad, tags, rating), de la portada vigente (withBeatGalerId3) y,
+// como autor (TPE1), del nombre público actual del dueño con sesión (Ola 3).
 
 export async function downloadBeatFiles({ files, kind, beatName, download, save, mp3Tags }: {
   files: CatalogBeatFile[]; kind: DownloadKind; beatName: string;
@@ -50,13 +44,6 @@ export async function downloadBeatFiles({ files, kind, beatName, download, save,
   }
   return { status: "done", saved };
 }
-
-export function saveBlobWithBrowser(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob); const a = document.createElement("a");
-  a.href = url; a.download = filename; a.style.display = "none"; document.body.appendChild(a); a.click(); a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 
 interface GalleryDownloadFiles {
   beat: Beat;
@@ -75,6 +62,8 @@ export interface GalleryDownloadsPorts {
   rejectOfflineMutation(action: string): boolean;
   setNotice(value: Notice | null): void;
   save: typeof saveBlobWithBrowser;
+  /** El nombre público del dueño con sesión, autor del MP3; si falla, el MP3 se baja sin autor. */
+  ownerName(): Promise<string | null>;
 }
 
 /** Almacén observable de las descargas de la Gallery: la UI solo se suscribe (useSyncExternalStore). `ports` se lee en cada uso (puertos vivos del render). */
@@ -94,20 +83,21 @@ export function createGalleryDownloadsStore(ports: () => GalleryDownloadsPorts) 
   }
 
   function downloadKind(kind: DownloadKind) {
-    const { media, setNotice, save } = ports();
+    const { media, setNotice, save, ownerName } = ports();
     if (!snap.cloudFiles || snap.downloadBusy) return;
     set({ downloadBusy: kind });
     const { beat, files } = snap.cloudFiles;
     const artFile = files.find((file) => file.role === "ARTWORK" && file.current && file.status !== "DELETED");
     const { name, bpm, key, tags, rating } = beat;
-    const mp3Tags = {
-      metadata: { name, bpm, key, tags, rating },
-      artwork: artFile ? async () => {
-        const { blob } = await media.downloadFile(artFile.fileId);
-        return { mimeType: blob.type || artFile.mime || "image/png", bytes: await readBlobAsArrayBuffer(blob) };
-      } : undefined,
-    };
-    void downloadBeatFiles({ files, kind, beatName: name, download: (id) => media.downloadFile(id), save, mp3Tags }).then((result) => {
+    const artwork = artFile ? async () => {
+      const { blob } = await media.downloadFile(artFile.fileId);
+      return { mimeType: blob.type || artFile.mime || "image/png", bytes: await readBlobAsArrayBuffer(blob) };
+    } : undefined;
+    const start = (artist: string | null) => downloadBeatFiles({ files, kind, beatName: name, download: (id) => media.downloadFile(id), save,
+      mp3Tags: { metadata: { name, artist, bpm, key, tags, rating }, artwork } });
+    // Solo un MP3 lleva autor: los demás tipos empiezan sin esperar a nadie.
+    const run = kind === "MP3" || kind === "ALL" ? ownerName().catch(() => null).then(start) : start(null);
+    void run.then((result) => {
       if (result.status === "done") {
         set({ downloaded: new Set(snap.downloaded).add(kind) });
         setNotice(successNotice(result.saved.length > 1 ? `${result.saved.length} files downloaded.` : `"${result.saved[0]}" downloaded.`));

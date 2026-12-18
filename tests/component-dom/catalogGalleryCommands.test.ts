@@ -105,7 +105,7 @@ it("bloquea la apertura de descargas offline y aplica ID3 con la portada actual 
   const save = vi.fn();
   const setNotice = vi.fn();
   const rejectOfflineMutation = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-  const download = createGalleryDownloadsStore(() => ({ mutations: { listBeatFiles }, media: { downloadFile }, setNotice, rejectOfflineMutation, save }));
+  const download = createGalleryDownloadsStore(() => ({ mutations: { listBeatFiles }, media: { downloadFile }, setNotice, rejectOfflineMutation, save, ownerName: async () => "purp" }));
   const busy: Array<string | null> = [];
   download.subscribe(() => { const b = download.getSnapshot().downloadBusy; if (busy.at(-1) !== b) busy.push(b); });
   download.openDownloads(beat);
@@ -137,7 +137,7 @@ it("envía ordinal y query global, mantiene tagsOp del lote y refresca un renomb
   selection.toggleSelection(beat, true);
   expect(store.toggle).toHaveBeenCalledExactlyOnceWith(dto.id, { shiftKey: true, ordinal: 42, query });
   selection.applyBulkUpdate({ tags: ["nuevo"], rating: 0 }, { tagsMode: "add" });
-  expect(store.startBulk).toHaveBeenCalledExactlyOnceWith("BULK_PATCH", { rating: 0 }, { op: "add", tags: ["nuevo"] });
+  expect(store.startBulk).toHaveBeenCalledExactlyOnceWith("BULK_PATCH", { rating: 0 }, { op: "add", tags: ["nuevo"] }, undefined);
   selection.handleRemoveBulk();
   expect(store.startBulk).toHaveBeenLastCalledWith("BULK_TRASH");
   selection.confirmTagRename();

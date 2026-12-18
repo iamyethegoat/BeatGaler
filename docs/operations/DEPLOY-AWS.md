@@ -94,12 +94,13 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_CATALOG_JOURNAL_DIR` (eliminación física) | — | **no configurado** (deshabilitada a propósito) |
 | Pool de bots | Bot20 `managed:false` | Bot01–Bot79 gestionados por MANAGER (`getManagedBotToken`) |
 | `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
+| `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
 
 ## Cajones compartidos (Ola 2)
 
 - Ninguna cuenta crea grupo propio: las bibliotecas guardan sus archivos cifrados en cajones compartidos. `BEATGALER_VAULT_CREATION` y la línea `vault-creation=` del arranque ya no existen.
 - Los cajones y la pertenencia de sus bots los prepara el operador con `cloud-server/operator/drawers-cli.js` (MASTER, fuera del Cloud). Sin un cajón OPEN y al menos un bot elegible, el alta de biblioteca, la sesión Direct, los tickets y el MAIN responden `503 DRAWERS_NOT_READY`; `/readyz` no lo muestra.
-- El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off`.
+- El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off share=on|off` (`share`: la API pública `/share/v1`, que pide puertas y Direct B).
 
 ### Preparar producción (M2): bots y cajones
 
@@ -121,6 +122,8 @@ aws ssm send-command --region us-east-2 --instance-ids i-0f42024c9a80e7f65 --doc
 7. `drawers status`: cada TRANSPORT con `eligible: true` y cada cajón con `missing: []`. Desde ahí el alta, la sesión Direct y los tickets dejan de responder `503 DRAWERS_NOT_READY`.
 
 Retirar un bot: `drawers retire-bot --bot BotNN --reason "…"`, después `--apply --confirm BotNN`. Deja de ser elegible, sale de los cajones en SQL (REMOVED) y queda en `audit_events`; no borra historia. Sus arriendos vivos pasan a otro bot en la siguiente renovación. En Telegram sigue como admin hasta que MASTER lo quite (el monitor lo enseña en `unknownAdmins`).
+
+Cambiar el papel de un bot de la familia: `drawers set-role --bot BotNN --role TRANSPORT|VISITOR --reason "…"`, después `--apply --confirm BotNN`; luego `add-bots` con el papel nuevo. Solo SQL y `audit_events`: sus miembros de cajón pasan a REMOVED (sin cuarentena); se niega si el bot está en cuarentena o tiene arriendos vivos. El admin viejo sigue en Telegram hasta que MASTER lo quite (el monitor lo enseña en `unknownAdmins`).
 
 ## Restauración de PostgreSQL
 

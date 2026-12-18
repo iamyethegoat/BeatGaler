@@ -23,6 +23,8 @@ const beats = Array.from({length:24},(_,i)=>({
   image_base64:getProceduralBeatBackgroundDataUrl(`visual-${i}`),color:"#0c0c0c",color2:"#0c0c0c",needs_resolution:false,
   has_wav:false,has_stems:false,has_samples:false,samples_path:null,has_flp:false,has_als:false,stems_path:null,flp_path:null,als_path:null,
   other_files:[],has_loop:false,loop_path:null,cloud_status:"CLOUD_ONLY",
+  // copies.tsx: the tenth beat is a saved copy of someone else's.
+  ...(i===9&&new URLSearchParams(window.location.search).has("copy")?{copy:{}}:{}),
 })) as Beat[];
 const noop=()=>{};
 if (new URLSearchParams(window.location.search).has("noWebgl")) {

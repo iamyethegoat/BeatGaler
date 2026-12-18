@@ -3,6 +3,7 @@
 // cifra al enviar y descifra al leer en la página, con el mismo contrato que el puerto real. Aquí el «Telegram» es un fetch simulado.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLabDirectPort } from "../../src/features/library/catalog/catalogLabDirectPort";
+import * as webSession from "../../src/features/auth/webSession";
 import { P, plainBytes, sealedPart, sha256Hex } from "../helpers/bge1Fixture";
 
 function labTelegram() {
@@ -21,7 +22,34 @@ function labTelegram() {
   return { messages, posts };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("suelta el arriendo con keepalive al salir y abre uno nuevo si la página vuelve", async () => {
+  const browser = new EventTarget();
+  vi.stubGlobal("window", browser);
+  vi.spyOn(webSession, "getBeatGalerAuthToken").mockReturnValue("test-token");
+  vi.spyOn(webSession, "getResolvedCloudApiBase").mockReturnValue("https://test.invalid");
+  let reservations = 0;
+  const stops: { sessionId: string; keepalive?: boolean }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (input.endsWith("/stop")) {
+      stops.push({ sessionId: body.sessionId, keepalive: init.keepalive });
+      return Response.json({ released: true });
+    }
+    return Response.json({ session_id: body.sessionId ?? `s${++reservations}`, transport_id: "fake" });
+  }));
+  const port = createLabDirectPort("https://test.invalid");
+  try {
+    for (let i = 1; i <= 10; i++) {
+      expect(await port.ready()).toBe(true);
+      expect(port.lease()?.sessionId).toBe(`s${i}`);
+      browser.dispatchEvent(new Event("pagehide"));
+      expect(port.lease()).toBeNull();
+    }
+    expect(stops).toEqual(Array.from({ length: 10 }, (_, index) => ({ sessionId: `s${index + 1}`, keepalive: true })));
+  } finally { await port.close(); }
+});
 
 describe("createLabDirectPort (BGE1)", () => {
   it("envía la parte cifrada (lo que guarda el LAB es lo declarado) y lee rangos en claro; el hash es el de lo cifrado y solo de la parte completa", async () => {

@@ -9,7 +9,15 @@ const catalogPurge = require('./catalog/purge');
 const { createFileDeletionJournal } = require('./catalog-deletion-journal');
 const catalogGateway = require('./catalog-gateway-runtime');
 const { getCatalogTelegramTransport } = require('./catalog-telegram-transport');
-const { writeDrawerFor, recordStored } = require('./catalog/drawers');
+const { writeDrawerFor, recordStored, createDrawers } = require('./catalog/drawers');
+const { createVisitorDirect } = require('./catalog/visitor-direct');
+const { createLibraryTx, API_TIMEOUT_MS } = require('./catalog/library-tx');
+const { insertDoorInTx } = require('./catalog/door-store');
+const { createProfiles, resolveHandle } = require('./catalog/profiles');
+const { createFolders } = require('./catalog/folders');
+const { createPublicGallery } = require('./catalog/public-gallery');
+const { createModeration } = require('./catalog/moderation');
+const { createProfileImages } = require('./catalog/profile-images');
 
 // Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
 const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
@@ -32,6 +40,23 @@ function configurePurge(config, gateway, journalDir) {
   } : null);
 }
 
+// Ola 4: perfiles, carpetas, galería pública, denuncias y foto de perfil. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
+// null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
+function assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway }) {
+  if (!doors) return null;
+  const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
+  const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
+  const handles = { resolveHandle };
+  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer });
+  return Object.freeze({
+    profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
+    folders: createFolders({ libraryTx: tx('folders') }),
+    gallery, sessions: doors.sharePublic?.sessionsFor(gallery.visitorDoor),
+    moderation: createModeration({ pool, libraryTx: reader, profiles: handles, doorStore: doors.doorStore }),
+    images: createProfileImages({ pool, authority, gateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, profiles: handles }),
+  });
+}
+
 // Monitor de membresía de los cajones: una pasada cada 10 min, cada una con su propia sesión MASTER acotada (cerrojo MASTER, abre, revisa,
 // cierra). Si la pasada agota su plazo (`signal`), se cierra MASTER: sus llamadas pendientes fallan y el cerrojo se suelta.
 function membershipMonitorOperator({ pool, log }) {
@@ -50,7 +75,8 @@ function membershipMonitorOperator({ pool, log }) {
 }
 
 // keyring: el anillo de claves del servidor (server.js lo resuelve una vez con resolveSecretEnvelopeKeyring). Obligatorio con la autoridad.
-async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null }) {
+// ownerNameOf: userId → nombre público | null (identity-authority.publicName); la página pública de packs y enlaces lo muestra.
+async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null, ownerNameOf }) {
   const { pool, config: catalogConfig } = ctx;
   const { directEnabled: directFlag, journalDir, reusedBotRiskAccepted, directPrewarmBots: maxBots } = catalogConfig;
   const catalogPlayback = require('./catalog/playback');
@@ -93,35 +119,51 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     throw new Error('STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.');
   }
   // Ola 2: los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
-  const drawers = directFlag && authority ? require('./catalog/drawers').createDrawers({ pool, log: console.warn }) : null;
+  const drawers = directFlag && authority ? createDrawers({ pool, log: console.warn }) : null;
   // E75: el gateway solo comprueba el mensaje publicado por el navegador.
   const prefixPacks = catalogPrefixPacks.buildPrefixPacks(catalogConfig.prefixPacksEnabled && authority ? {
     pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
   } : null);
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
   const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null);
+  // La sesión del bot y el vínculo con la clave temporal del navegador: los mismos para dueños (TRANSPORT) y visitantes (VISITOR).
+  const sessionSource = ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId });
+  const bindBuilder = (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata);
   const direct = catalogDirect.buildCatalogDirect(drawers && operations ? {
-    pool, authority, operations, drawers,
-    resolveProjectAccess: accessRuntime.projectAccess,
-    sessionSource: ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId }),
-    bindBuilder: (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata),
-    log: console.warn,
+    pool, authority, operations, drawers, resolveProjectAccess: accessRuntime.projectAccess, sessionSource, bindBuilder, log: console.warn,
   } : null);
-  // Puertas de acceso compartido: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
-  const doors = require('./catalog/shared-media').buildDoors({ enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys });
+  // Ola 3: los visitantes sin cuenta de un pack o enlace arriendan bots VISITOR (solo leen los cajones); solo con puertas y Direct B.
+  const visitorDirect = catalogConfig.doorsEnabled && drawers
+    ? createVisitorDirect({ drawers: createDrawers({ pool, principal: 'VISITOR', log: console.warn }), sessionSource, bindBuilder, log: console.warn })
+    : null;
+  // Puertas de acceso compartido (Ola 2) y packs y enlaces (Ola 3): solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
+  const doors = require('./catalog/shared-media').buildDoors({
+    enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, ownerNameOf, log: console.warn,
+  });
+  // Ola 5: amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
+  // El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
+  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool, profiles: require('./catalog/social-profiles'), ...(doors?.doorStore && { doorStore: doors.doorStore }) }) : null;
+  const copies = social ? require('./catalog/saved-copies').createSavedCopies({ pool, authority, fileKeys, resolveAccess: accessRuntime.catalogAccess, inbox: social.inbox }) : null;
+  const stopInboxSweep = social
+    ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
+    : null;
+  const publicSide = assemblePublicSide({ pool, authority, doors, queries, fileKeys, drawers, gateway: mediaGateway });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
     ? require('./drawer-operator').startMembershipMonitor({ operator: membershipMonitorOperator({ pool, log: monitorLog }), log: monitorLog })
     : null;
 
-  // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz.
+  // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz. Ola 3: después, los bots VISITOR (con la misma bandera; 0
+  // apaga los dos), para que ningún visitante pague el login del bot.
   if (direct && maxBots > 0) {
-    const timer = setTimeout(() => { direct.prewarm({ maxBots }).catch(() => {}); }, 3000);
+    const timer = setTimeout(() => {
+      direct.prewarm({ maxBots }).catch(() => {}).then(() => visitorDirect?.prewarm()).catch(() => {});
+    }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, stopMembershipMonitor };
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'}`);
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, stopMembershipMonitor, stopInboxSweep };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
@@ -150,4 +192,4 @@ async function assembleWorkerCatalog({ ctx, env }) {
   return { worker, gatewayRuntime, mediaGateway };
 }
 
-module.exports = { assembleServerCatalog, assembleWorkerCatalog };
+module.exports = { assembleServerCatalog, assembleWorkerCatalog, assemblePublicSide };

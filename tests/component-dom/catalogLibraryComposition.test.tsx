@@ -13,6 +13,7 @@ import type { LibraryComposition } from "../../src/features/library/catalog/cata
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { platform } from "../../src/platform";
+import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let roots: Root[] = [];
@@ -74,28 +75,6 @@ describe("useLibraryComposition", () => {
   });
 });
 
-// jsdom no implementa layout ni medios: polyfills mínimos para montar el shell aprobado (la cabecera usa matchMedia/ResizeObserver; las portadas, canvas; el motor de audio usa HTMLMediaElement).
-function installDomPolyfills() {
-  if (typeof window.matchMedia !== "function") (window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({ matches: false, media: q, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } });
-  if (typeof (globalThis as { ResizeObserver?: unknown }).ResizeObserver === "undefined") (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  if (typeof (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver === "undefined") (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class { constructor(private cb: (entries: unknown[]) => void) {} observe(el: Element) { this.cb([{ target: el, isIntersecting: true, intersectionRatio: 1 }]); } unobserve() {} disconnect() {} takeRecords() { return []; } };
-  const canvas = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
-  // Contexto 2D inerte: cualquier método es no-op; las lecturas de píxeles devuelven buffers vacíos del tamaño pedido.
-  const image = (w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(1, w | 0) * Math.max(1, h | 0) * 4), width: w | 0, height: h | 0 });
-  canvas.getContext = () => new Proxy({}, { get(_t, key) {
-    if (key === "measureText") return () => ({ width: 0 });
-    if (key === "createLinearGradient" || key === "createRadialGradient" || key === "createPattern") return () => ({ addColorStop() {} });
-    if (key === "createImageData" || key === "getImageData") return (a: number | { width: number; height: number }, b?: number, c?: number, d?: number) => (typeof a === "object" ? image(a.width, a.height) : image(c ?? a, d ?? (b ?? 1)));
-    if (key === "canvas") return document.createElement("canvas");
-    if (typeof key === "string") return () => undefined;
-    return undefined;
-  }, set() { return true; } });
-  (HTMLCanvasElement.prototype as unknown as { toDataURL: unknown }).toDataURL = () => "data:image/png;base64,";
-  const media = HTMLMediaElement.prototype as unknown as { play: unknown; pause: unknown; load: unknown };
-  media.play = () => Promise.resolve(); media.pause = () => {}; media.load = () => {};
-  const url = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
-  if (!url.createObjectURL) { url.createObjectURL = () => `blob:fake/${Math.random().toString(36).slice(2)}`; url.revokeObjectURL = () => {}; }
-}
 
 describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () => {
   async function mountCatalog(count: number, viewportHeightFallback = 800) {
@@ -176,10 +155,10 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     expect(status.getAttribute("data-selection-count")).toBe("1"); expect(status.getAttribute("data-selection-status")).toBe("active");
     const dock = el.querySelector('[role="toolbar"][aria-label="Selection"]')!;
     expect(dock.textContent).toContain("1 selected"); expect(dock.querySelector("[data-selection-count]")?.getAttribute("data-selection-status")).toBe("active");
-    // dock aprobado: orden de acciones; lo que el producto aún no tiene aparece apagado
+    // El dock conserva el orden de las acciones y omite carpetas sin esa capacidad.
     const dockButtons = [...dock.querySelectorAll("button")];
-    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Add to folder", "Quick Pack", "Edit metadata", "Download", "Move to Trash"]);
-    expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, true, false, true, false]);
+    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit metadata", "Download", "Move to Trash"]);
+    expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, false, true, false]);
     // aviso condicional r4 al cambiar filtros
     await act(async () => { await services.interaction.onFiltersChanged({ filters: { state: "ACTIVE", q: "Beat 1", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "rating", revision: server.revision() }); }); await flush(2);
     expect(el.querySelector(".bg-catalog-notice")?.textContent).toContain("Selection cleared because the filters changed");

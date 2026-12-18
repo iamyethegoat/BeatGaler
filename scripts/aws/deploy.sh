@@ -46,3 +46,10 @@ aws ssm get-command-invocation --region $REGION --command-id "$CID" --instance-i
 echo "== public checks"
 curl -fsS https://api.beatgaler.com/readyz; echo
 [ "$(curl -fsS https://beatgaler.com/.well-known/source-sha.txt | tr -d '[:space:]')" = "$SHA" ] && echo "WEB_SOURCE_SHA_OK $SHA"
+# A shared link serves the light page with its own headers, and its script arrives compressed.
+SHARE=$(curl -fsS -D - https://beatgaler.com/p/x)
+SHARE_JS=$(grep -m1 -oE '/assets/share-[A-Za-z0-9_-]+\.js' <<<"$SHARE" || true)
+SHARE_GZ=$([ -n "$SHARE_JS" ] && curl -fsS -H 'Accept-Encoding: gzip' -D - -o /dev/null "https://beatgaler.com$SHARE_JS" || true)
+grep -qi '^x-robots-tag: noindex, nofollow' <<<"$SHARE" && grep -qi '^referrer-policy: no-referrer' <<<"$SHARE" \
+  && grep -qi '^content-encoding: gzip' <<<"$SHARE_GZ" && echo "WEB_SHARE_OK $SHARE_JS" \
+  || { echo "CHECK FAILED: /p/ does not serve share.html with its headers, or its script without gzip" >&2; exit 10; }
