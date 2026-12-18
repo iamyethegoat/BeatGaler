@@ -104,3 +104,41 @@ test('downgrade only changes existing limits, history and cowork have no plan qu
   }
   assert.deepEqual(limits, [5000, 100, 20]);
 });
+
+const { createHistoryMedia } = require('../../catalog/history-media');
+const { createCursorSigner } = require('../../catalog/cursor');
+
+test('private history validates complete multipart ciphertext, owner key and scoped pagination', async () => {
+  const part = { size_bytes:'20', plain_size:'4', object_id:'obj', object_status:'PRESENT',
+    document_id:'33', chat_id:'-1', message_id:'7' };
+  const parts = [{ ...part, part_index:0 }, { ...part, part_index:1, message_id:'8' }];
+  const file = { file_id:'f', beat_id:'b', beat_state:'ACTIVE', slot_key:'MASTER', status:'RETIRED', size_bytes:'40' };
+  const key = { state:'ACTIVE', key_id:'key' };
+  const archived = { history_id:historyId, beat_version:'7', archived_at:new Date(), actor:null, changed_json:'{"fields":[],"slots":[]}' };
+  const client = { query: async sql => {
+    if (sql.includes('FROM catalog_beats')) return { rows:[{ version:'8' }] };
+    if (sql.includes('FROM catalog_beat_history')) return { rows:[archived, { ...archived, beat_version:'6' }] };
+    if (sql.includes('FROM catalog_history_files')) return { rows:[file] };
+    if (sql.includes('FROM catalog_file_parts')) return { rows:parts };
+    if (sql.includes('FROM catalog_file_keys')) return { rows:[key] };
+    throw Error(sql);
+  } };
+  const raw = Buffer.alloc(32, 42);
+  const libraryTx = { read:(uid, fn) => fn({ uid, client, ctx:{ active_generation_id:'g', authority_epoch:'1' } }) };
+  const cursorSigner = createCursorSigner({ keys:[{ kid:'k', secret:Buffer.alloc(32, 1) }] });
+  const api = createHistoryMedia({ media: require('../../catalog/media'), libraryTx, catalogConfig:{ historyEnabled:true }, cursorSigner,
+    fileKeys:{ unwrapKeyRow:() => raw } });
+  const input = { ...request, slotKey:'MASTER' };
+  await assert.rejects(createHistoryMedia({}).issueHistoryAccess(input), { status:404 });
+  const first = await api.listHistory({ ...request, limit:1 });
+  assert.equal(first.items.length, 1);
+  await assert.rejects(api.listHistory({ ...request, userId:'other', cursor:first.next }), { status:400 });
+  const dto = await api.issueHistoryAccess(input);
+  assert.equal(dto.encryption.parts.length, 2);
+  assert.equal(dto.plainSize, 8);
+  assert.deepEqual(raw, Buffer.alloc(32));
+  const denied = () => assert.rejects(api.issueHistoryAccess(input), { code:'HISTORY_FILE_UNAVAILABLE' });
+  key.state='DESTROYED'; await denied(); key.state='ACTIVE';
+  parts[1].document_id=null; await denied(); parts[1].document_id='33';
+  parts[1].part_index=2; await denied(); parts.pop(); await denied();
+});

@@ -124,10 +124,11 @@ async function installKeysAtCommit(client, { userId, operationId, generationId, 
 
 // La clave del archivo: la propia o, si no tiene, la de su retención (copia guardada) con scheme y plain_sha256 de la clave del autor.
 // `holder` es null en la propia; en una retención, `state` es el de la retención (la clave del autor puede estar DESTROYED).
-async function loadFileKey(queryable, { userId, generationId, fileId } = {}) {
+async function loadFileKey(queryable, { userId, generationId, fileId, ownOnly = false } = {}) {
   const params = [userId, generationId, fileId];
   const own = (await keyQuery(queryable, `SELECT key_id::text AS key_id, scheme, wrapped_key, kek_version, plain_sha256, state
     FROM catalog_file_keys WHERE user_id = $1 AND generation_id = $2 AND file_id = $3`, params)).rows[0];
+  if (!own && ownOnly) return null;
   const k = own || (await keyQuery(queryable, `SELECT h.key_id::text AS key_id, k.scheme, h.wrapped_key, h.kek_version, k.plain_sha256, h.state, h.reason
     FROM catalog_key_holds h JOIN catalog_file_keys k ON k.key_id = h.key_id
     WHERE h.holder_user_id = $1 AND h.holder_generation_id = $2 AND h.holder_file_id = $3`, params)).rows[0];

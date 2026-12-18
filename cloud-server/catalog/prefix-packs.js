@@ -49,7 +49,15 @@ const CANDIDATES_SQL = `SELECT cf.file_id, k.plain_sha256 AS file_sha256, s.plai
   ORDER BY cf.file_id`;
 const MAIN_SQL = `SELECT pack_id, seq::text AS seq, chat_id, message_id::text AS message_id, document_id, size_bytes::text AS size_bytes, sha256,
     key_id::text AS key_id, scheme, wrapped_key, kek_version, plain_size::text AS plain_size
-  FROM catalog_prefix_packs WHERE user_id = $1 AND generation_id = $2 AND status = 'PUBLISHED' AND key_id IS NOT NULL`;
+  FROM catalog_prefix_packs WHERE user_id = $1 AND generation_id = $2 AND status = 'PUBLISHED' AND key_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT FROM catalog_prefix_pack_entries e JOIN catalog_history_files h
+        ON h.user_id=e.user_id AND h.generation_id=$2 AND h.file_id=e.file_id
+      WHERE e.user_id=$1 AND e.pack_id=catalog_prefix_packs.pack_id AND NOT EXISTS (
+        SELECT FROM catalog_current_files c JOIN catalog_beats b USING(user_id,generation_id,beat_id)
+        WHERE c.user_id=$1 AND c.generation_id=$2 AND c.file_id=e.file_id AND c.slot_key='MASTER' AND b.state='ACTIVE'
+      )
+    )`;
 const ENTRIES_SQL = `SELECT file_id, file_sha256, file_size::text AS file_size, prefix_sha256, byte_offset::text AS byte_offset, byte_length
   FROM catalog_prefix_pack_entries WHERE user_id = $1 AND pack_id = $2`;
 const prefixLength = (c, prefixBytes) => Math.min(prefixBytes, Number(c.part0_size), Number(c.file_size));

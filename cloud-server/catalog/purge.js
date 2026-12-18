@@ -59,7 +59,7 @@ async function crossUserLiveRefs(queryable, { userId, chatId, messageId } = {}) 
       JOIN catalog_part_locations l ON l.user_id = o.user_id AND l.object_id = o.object_id
       JOIN catalog_file_versions fv ON fv.user_id = l.user_id AND fv.generation_id = l.generation_id AND fv.file_id = l.file_id
     WHERE o.provider = 'telegram' AND o.chat_id = $2 AND o.message_id = $3::bigint AND o.user_id <> $1
-      AND (fv.status NOT IN ('DELETED', 'RETIRED') OR (fv.status = 'RETIRED' AND fv.retained_until > now()))`, [userId, String(chatId), String(messageId)])).rows[0].n;
+      AND (catalog_has_history_ref(l.user_id,l.generation_id,l.file_id) OR fv.status NOT IN ('DELETED', 'RETIRED') OR (fv.status = 'RETIRED' AND fv.retained_until > now()))`, [userId, String(chatId), String(messageId)])).rows[0].n;
 }
 function evaluateObjectBlock({ otherLiveRefs = 0, retainedUntilFuture = false, restoreHold = false, cleanupEnabled = true } = {}) {
   if (otherLiveRefs > 0) return 'SHARED_OBJECT';
@@ -117,6 +117,10 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
 
   // ---------- catálogo: un beat sale definitivamente de la biblioteca (TRASH, o PURGING de antes de E81) → PURGED ----------
   async function purgeFromCatalog(client, uid, gen, beatId, purgeId, fromState, revision, objectsTotal, publish) {
+    const ids = [uid, gen, beatId];
+    await client.query("UPDATE catalog_cowork SET state='CLOSED', closed_at=now(), reason='PURGE', closed_by=$1, version=version+1 WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3 AND state<>'CLOSED'", ids);
+    await client.query('DELETE FROM catalog_history_files WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
+    await client.query('DELETE FROM catalog_beat_history WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
     const facetsBefore = await facets.snapshotGroups(client, uid, gen, [beatId]);
     await client.query("UPDATE catalog_beats SET state = 'PURGED', version = version + 1, updated_at = now() WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3", [uid, gen, beatId]);
     await client.query("UPDATE catalog_file_versions SET status = 'DELETED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status <> 'DELETED'", [uid, gen, beatId]);
@@ -286,8 +290,13 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
   }
   // Bloqueos (bajo lock de biblioteca y luego objeto): referencias vivas de otros beats u otra generación protegida, retención vigente, flags.
   async function blockReasonFor(client, uid, gen, po, flags) {
+    // READ COMMITTED: check references in a fresh statement after acquiring the physical lock.
+    await client.query('SELECT catalog_lock_message($1,$2)', [po.chat_id, po.message_id]);
+    const barrier = await client.query(`SELECT FROM catalog_media_objects WHERE chat_id=$1 AND message_id=$2
+      AND user_id<>$3 AND status IN ('DELETING','DELETED') LIMIT 1`, [po.chat_id, po.message_id, uid]);
+    if (barrier.rows.length) return 'SHARED_OBJECT';
     const others = (await client.query(`SELECT count(*)::int AS n FROM catalog_part_locations l JOIN catalog_file_versions fv ON fv.user_id = l.user_id AND fv.generation_id = l.generation_id AND fv.file_id = l.file_id
-        WHERE l.user_id = $1 AND l.object_id = $2 AND fv.beat_id <> $3 AND fv.status NOT IN ('DELETED', 'RETIRED')`, [uid, po.object_id, po.beat_id])).rows[0].n;
+        WHERE l.user_id = $1 AND l.object_id = $2 AND (catalog_has_history_ref(l.user_id,l.generation_id,l.file_id) OR ((fv.beat_id <> $3 OR fv.generation_id <> $4) AND fv.status NOT IN ('DELETED', 'RETIRED')))`, [uid, po.object_id, po.beat_id, gen])).rows[0].n;
     const retained = (await client.query(`SELECT count(*)::int AS n FROM catalog_part_locations l JOIN catalog_file_versions fv ON fv.user_id = l.user_id AND fv.generation_id = l.generation_id AND fv.file_id = l.file_id
         WHERE l.user_id = $1 AND l.object_id = $2 AND fv.beat_id <> $3 AND fv.status = 'RETIRED' AND fv.retained_until IS NOT NULL AND fv.retained_until > now()`, [uid, po.object_id, po.beat_id])).rows[0].n;
     const otherGenRefs = (await client.query(`SELECT count(*)::int AS n FROM catalog_part_locations l JOIN catalog_generations g ON g.user_id = l.user_id AND g.generation_id = l.generation_id
@@ -324,7 +333,7 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
       const p = (await client.query(PURGE_SQL, [uid, purgeId])).rows[0]; if (!p) throw notFound('purge');
       const po = await nextObject(client, uid, purgeId);
       if (!po) return { none: true, status: p.status };
-      const obj = (await client.query('SELECT status, deletion_generation FROM catalog_media_objects WHERE user_id = $1 AND object_id = $2 FOR UPDATE', [uid, po.object_id])).rows[0];
+      const obj = (await client.query('SELECT status, deletion_generation, chat_id, message_id::text FROM catalog_media_objects WHERE user_id = $1 AND object_id = $2 FOR UPDATE', [uid, po.object_id])).rows[0];
       const set = (status, reason, extra = '') => client.query(`UPDATE catalog_purge_objects SET status = $4, block_reason = $5${extra} WHERE user_id = $1 AND purge_id = $2 AND object_id = $3`, [uid, purgeId, po.object_id, status, reason]);
       // (la FK de catalog_purge_objects garantiza la fila física) ya borrado por otra purga → confirmado sin otra llamada
       if (obj.status === 'DELETED') {
@@ -335,6 +344,10 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
       // un intento anterior pudo llegar a Telegram (incierto, o reinicio tras el journal): solo se consulta, nunca se reenvía a ciegas
       if (po.status !== 'PENDING') return { none: false, reconcile: true, po: { ...po, generation: obj.deletion_generation || p.generation_id }, uid };
       if (po.attempts >= OBJECT_MAX_ATTEMPTS) { await set('BLOCKED', PARKED_REASON); metrics.objectsUncertain++; return { none: false, outcome: 'UNCERTAIN', reason: 'MAX_ATTEMPTS', objectId: po.object_id }; }
+      if (obj.chat_id !== po.chat_id || obj.message_id !== po.message_id) {
+        await set('BLOCKED', 'PENDING_OPERATION');
+        return { none: false, outcome: 'DEFERRED', reason: 'PENDING_OPERATION', objectId: po.object_id };
+      }
       const reason = await blockReasonFor(client, uid, p.generation_id, po, await libFlags(client, uid));
       if (reason && KEPT_REASONS.includes(reason)) { await set('BLOCKED', reason); metrics.objectsKept++; return { none: false, outcome: 'KEPT', reason, objectId: po.object_id }; }
       const defer = async (why) => { await set('BLOCKED', why); metrics.objectsDeferred++; return { none: false, outcome: 'DEFERRED', reason: why, objectId: po.object_id }; };
@@ -442,6 +455,8 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid: u, enqueue }) => {
       const flags = await libFlags(client, u);
       if (!flags.cleanup_enabled) throw new CatalogQueryError('CLEANUP_DISABLED', 409, 'cleanup is not enabled for this library (owner approval, T24)', {});
+      if ((await client.query("SELECT 1 FROM catalog_restore_runs WHERE status <> 'RECONCILED' LIMIT 1")).rows.length)
+        throw new CatalogQueryError('RESTORE_HOLD_PENDING', 409, 'restore verification pending', {});
       const unresolved = [];
       for (const e of entries) {
         const o = (await client.query('SELECT status FROM catalog_media_objects WHERE user_id = $1 AND object_id = $2', [u, e.objectId])).rows[0];
