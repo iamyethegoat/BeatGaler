@@ -87,7 +87,7 @@ function PackTitle({ title, onRename, editing }: { title: string; onRename: (tit
 export const packMenu = (on: boolean): MenuItem[] => [
   { id: "copy", label: "Copy link", icon: "link" },
   { id: "edit", label: "Edit", icon: "edit" },
-  { id: "link", label: on ? "Turn off link" : "Turn on link" },
+  on ? { id: "link", label: "Turn off link", icon: "lock" } : { id: "link", label: "Turn on link", icon: "globe" },
   { id: "s", kind: "separator" },
   { id: "delete", label: "Delete pack", icon: "trash", danger: true },
 ];

@@ -40,7 +40,7 @@ const count = (n: number | undefined, name: string) => (n === undefined ? [] : [
 export const packActivityLine = ({ plays, downloads, saves }: Pick<PackSummary, "plays" | "downloads" | "saves">) =>
   [...count(plays, "play"), ...count(downloads, "download"), ...count(saves, "save")].join(" · ");
 
-/** A pack's pile: its first beat on top, as in Studio. Beats without a cover yet are left out. */
+/** A pack's pile: its first beat on top, as in Studio. Beats whose cover is still on its way are left out. */
 export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => string | null) =>
   [...beatIds].reverse().map((id) => coverOf(id)).filter((cover): cover is string => Boolean(cover))
     .map((cover, index) => <img key={index} src={cover} alt="" draggable={false} />);
