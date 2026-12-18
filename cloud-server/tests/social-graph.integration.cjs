@@ -44,7 +44,7 @@ async function befriend(a, b) {
 test.before(async () => { await applyMigrations(pool); });
 test.after(async () => { await pool.end(); });
 
-test('S1: an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX only', async () => {
+test('S1: an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX and COWORK only', async () => {
   const [a, b] = [await user(), await user()].sort();
   await sqlRejects(pool.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2)', [b, a]), '23514');
   await pool.query(`INSERT INTO social_friend_requests(request_id, from_user_id, to_user_id) VALUES ($1, $2, $3)`, [`fr-${crypto.randomUUID()}`, a, b]);
@@ -55,7 +55,7 @@ test('S1: an ordered pair, one PENDING request per pair, the block trigger and r
   await sqlRejects(pool.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2)', [a, b]), 'BGN04');
   await pool.query(`DELETE FROM social_friend_requests WHERE from_user_id = $1`, [a]);
   await sqlRejects(pool.query(`INSERT INTO social_friend_requests(request_id, from_user_id, to_user_id) VALUES ($1, $2, $3)`, [`fr-${crypto.randomUUID()}`, a, b]), 'BGN04');
-  assert.deepEqual((await pool.query('SELECT kind FROM access_door_kinds WHERE requires_friend ORDER BY kind')).rows.map((r) => r.kind), ['INBOX']);
+  assert.deepEqual((await pool.query('SELECT kind FROM access_door_kinds WHERE requires_friend ORDER BY kind')).rows.map((r) => r.kind), ['COWORK', 'INBOX'], 'Ola 6: collaborating also needs a friendship');
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'social_follows'`)).rows[0].n, 0, 'no followers');
 });
 
