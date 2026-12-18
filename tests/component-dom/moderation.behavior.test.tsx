@@ -3,7 +3,6 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppealObject, ModerationNotice } from "../../src/features/moderation/ModerationNotice";
-import ReportPage, { readReportTarget } from "../../src/features/moderation/ReportPage";
 import { ReportObject } from "../../src/features/moderation/ReportObject";
 import { createReportApi, type ModerationHold } from "../../src/features/moderation/reportApi";
 import { useOwnerModeration } from "../../src/features/moderation/useOwnerModeration";
@@ -64,6 +63,7 @@ describe("visitor reports", () => {
     fill("Link 1", "http://example.invalid/license");
     await click(button("Submit"));
     expect(fetch).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Use a shorter link starting with https://.");
     fill("Link 1", "https://example.invalid/license");
     fill("Details", "My original recording");
     await click(button("Submit"));
@@ -88,20 +88,6 @@ describe("visitor reports", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("report limit");
     expect(fetch.mock.calls[0][1]?.headers).toEqual(fetch.mock.calls[1][1]?.headers);
     expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({ reason: "SPAM", evidence: [], sworn: false });
-  });
-});
-
-describe("report page (/report)", () => {
-  it("reads the target from the fragment only", () => {
-    expect(readReportTarget("#door=opaque%20token&beat=001")).toEqual({ kind: "BEAT", doorToken: "opaque token", beatId: "001" });
-    expect(readReportTarget("#door=only")).toBeNull();
-    expect(readReportTarget("")).toBeNull();
-  });
-  it("mounts the report object for the fragment (anonymous: asks to log in)", async () => {
-    window.history.replaceState(null, "", "/report#door=opaque-visitor-token-1&beat=001");
-    mount(<ReportPage />);
-    expect(host.querySelector('[aria-label="Log in to report"]')).not.toBeNull();
-    window.history.replaceState(null, "", "/");
   });
 });
 

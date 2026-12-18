@@ -55,9 +55,12 @@ const noContent = { status: 204 };
 // Notification = {seq, kind, actor, count, unread, createdAt, updatedAt, subject, actions}; null when its actor is not visible.
 function presentNotice({ actorUserId, subject, ...notice }, cards) {
   if (actorUserId !== null && !cards.has(actorUserId)) return null;
-  const { actorIds, ...shown } = subject;
+  // Old received notices can contain retired fields. Only expose the current subject.
+  const { actorIds, ...fields } = subject;
+  const { ownerId, doorId, beats, beatCount } = fields;
+  const shown = notice.kind === 'BEAT_RECEIVED' ? { ownerId, doorId, beats, beatCount } : fields;
   if (Array.isArray(actorIds)) shown.actors = actorIds.filter((id) => cards.has(id)).map((id) => cards.get(id));
-  return { ...notice, actor: actorUserId === null ? null : cards.get(actorUserId), subject: shown, actions: noticeActions(notice.kind, subject) };
+  return { ...notice, actor: actorUserId === null ? null : cards.get(actorUserId), subject: shown, actions: noticeActions(notice.kind) };
 }
 
 // [method, path under /social/v1, (req, res, userId) → {status?, body?}]. The manifest lists exactly these.

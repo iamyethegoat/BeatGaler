@@ -43,7 +43,7 @@ function sharesServer(inner: typeof fetch = async () => json(404, {}), { sharedB
       const expiresAt = body!.expires === "never" ? null : new Date(created + term * 86_400_000).toISOString();
       const summary: PackSummary = { packId: `door-00000000-0000-4000-8000-${String(state.packs.length + 1).padStart(12, "0")}`, title: String(body!.title), state: "ON", createdAt: new Date(created).toISOString(), expiresAt, plays: 0, beatCount: ids.length, coverBeatIds: ids.slice(0, 3), path: "/p/PACKTOKEN0000000000000", version: "1" };
       state.packs.unshift(summary); state.sharedBeatIds.push(...ids);
-      return json(201, { pack: { ...summary, allowDownloads: body!.allowDownloads, beats: [] }, replay: false });
+      return json(201, { pack: { ...summary, beats: [] }, replay: false });
     }
     const beatId = decodeURIComponent(path.split("/")[4]);
     state.sharedBeatIds.push(beatId);
@@ -79,7 +79,7 @@ async function mountGallery({ sharing, sharedBeatIds = [] as string[] }: { shari
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
   const shares = sharesServer(catalog.fetchImpl, { sharedBeatIds });
   const services = createCatalogServices({ api: createCatalogFakeApi({ n: 6 }) as never, accountId: "u1", fetchImpl: shares.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
-    context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true, beatDownload: true } : {} } });
+    context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true } : {} } });
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
   const select = async (id: string) => {
@@ -127,7 +127,7 @@ describe("Coming soon follows the server's sharing capability", () => {
 });
 
 describe("Quick Pack object", () => {
-  it("from a card menu: sends name, beat, downloads and expiry with the write headers, then shows the link with Copy and Open page", async () => {
+  it("from a card menu: sends name, beat and expiry with the write headers, then shows the link with Copy and Open page", async () => {
     const g = await mountGallery({ sharing: true });
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     g.openCardMenu("g2");
@@ -137,13 +137,12 @@ describe("Quick Pack object", () => {
     expect(name.value).toBe("Quick Pack");
     expect(form.querySelector(".bg-row-remove")).toBeNull(); // the last beat cannot be taken out
     type(name, "Late night");
-    press(form.querySelector('[role="switch"][aria-label="Allow downloads"]')!);
     press(byText("30 days", form));
     press(byText("Create link", form));
     await flush();
     const [create] = g.shares.of("/packs");
     expect(create.method).toBe("POST");
-    expect(create.body).toEqual({ title: "Late night", beatIds: ["g2"], allowDownloads: false, expires: "30d" });
+    expect(create.body).toEqual({ title: "Late night", beatIds: ["g2"], expires: "30d" });
     expect(create.headers).toMatchObject({ "X-Catalog-Era": "e1", "X-Catalog-Epoch": "1", "X-BeatGaler-CSRF": "c", "Content-Type": "application/json" });
     expect(create.headers["Idempotency-Key"]).toBeTruthy();
     const done = dialog("Late night")!;
@@ -177,7 +176,7 @@ describe("Quick Pack object", () => {
     press(form.querySelectorAll(".bg-row-remove")[1]);
     press(byText("Create link", form));
     await flush();
-    expect(g.shares.of("/packs")[0].body).toMatchObject({ beatIds: [order[0], order[2]], allowDownloads: true, expires: "7d" });
+    expect(g.shares.of("/packs")[0].body).toMatchObject({ beatIds: [order[0], order[2]], expires: "7d" });
     press(dialog("Quick Pack")!.querySelector(".bg-object-close")!);
 
     press(byText("Select All", g.el));
@@ -234,27 +233,6 @@ describe("Copy link and the yellow dot", () => {
     await flush();
     expect(g.shares.of("/beats/g5/link").length).toBe(1);
     expect(clipboard).toHaveBeenLastCalledWith(`${window.location.origin}/l/LINK-g5`);
-    await g.teardown();
-  });
-
-  it("Allow download edits the beat with If-Match before and after Copy link", async () => {
-    const g = await mountGallery({ sharing: true });
-    press(g.el.querySelector('[data-beat-card-id="g4"] .bg-card-title')!);
-    const allow = document.querySelector<HTMLElement>('[data-beat-object="g4"] [role="switch"][aria-label="Allow download"]')!;
-    expect(allow.getAttribute("aria-checked")).toBe("false");
-    press(allow);
-    await flush();
-    expect(allow.getAttribute("aria-checked")).toBe("true");
-    press(document.querySelector('[data-beat-object="g4"] button[aria-label="Copy link"]')!);
-    await flush();
-    expect(g.shares.of("/beats/g4/link")[0].body).toEqual({});
-    press(allow);
-    await flush();
-    expect(allow.getAttribute("aria-checked")).toBe("false");
-    expect(g.shares.of("/beats/g4")).toMatchObject([true, false].map(downloadable => ({
-      method: "PATCH", body: { sharing: { downloadable } }, headers: { "If-Match": expect.any(String) },
-    })));
-    expect(g.shares.of("/links/door-link-g4")).toEqual([]);
     await g.teardown();
   });
 

@@ -3,9 +3,9 @@
 // decision D8). It is checked while it is written and can change once every 30 days.
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, GlassObject, Icon } from "../../design-system/components";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { profileRefusalOf, type MyProfile, type MyProfileApi, type MyProfileRead } from "./myProfileApi";
-import type { ProfileImageUpload } from "./profileImageUpload";
+import { Soon } from "../comingSoon";
 import "../../components/objects.css";
 import "./profile.css";
 
@@ -17,10 +17,9 @@ const LINE_MAX = 80;
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 type Check = { handle: string; result: "free" | "taken" | "shape" };
 
-export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onConnectX, onClose, photos, onPhotoSaved }: {
+export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onConnectX, onClose }: {
   api: MyProfileApi; read: MyProfileRead; /** The account signs in with X: its @ may be its X username. */ xConnected: boolean;
   onSaved: (profile: MyProfile, etag?: string) => void; /** The profile changed somewhere else: it has to be read again. */ onStale: () => void;
-  photos?: ProfileImageUpload | null; onPhotoSaved?: () => void;
   /** Absent, the invitation to connect X is not shown. */ onConnectX?: () => void; onClose: () => void;
 }) {
   const { profile } = read;
@@ -29,14 +28,8 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
   const [line, setLine] = useState(profile?.line ?? "");
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showPictureNotice, setShowPictureNotice] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<Blob | null>(null);
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const [photoWait, setPhotoWait] = useState(false);
-  const [photoProblem, setPhotoProblem] = useState<string | null>(null);
-  const photoInput = useRef<HTMLInputElement>(null);
-  const photoUpload = useRef<AbortController | null>(null);
   // A retry of the same save repeats its key.
   const attempt = useRef<{ body: string; key: string } | null>(null);
 
@@ -46,44 +39,6 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
   const locked = Boolean(coolingUntil || profile?.held);
   const shaped = HANDLE.test(clean) && !clean.includes("..") && (xConnected || FOUR_NUMBERS.test(clean));
   const known = check?.handle === clean ? check.result : null;
-  const imageId = profile?.image?.imageId;
-
-  useEffect(() => {
-    if (!photos || !imageId || photoUpload.current) return;
-    const abort = new AbortController();
-    void photos.load(abort.signal).then((blob) => {
-      if (!abort.signal.aborted && !photoUpload.current) setPhoto(blob);
-    }, () => {});
-    return () => abort.abort();
-  }, [photos, imageId]);
-  useEffect(() => () => photoUpload.current?.abort(), []);
-  useEffect(() => {
-    if (!photo) return;
-    const url = URL.createObjectURL(photo);
-    setPhotoUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
-
-  async function changePhoto(file: File) {
-    if (!photos || photoUpload.current || busy) return;
-    const abort = new AbortController();
-    photoUpload.current = abort;
-    setPhotoBusy(true);
-    setPhotoProblem(null);
-    try {
-      const { preview } = await photos.upload(file, { signal: abort.signal, onWait: (ms) => setPhotoWait(ms > 0) });
-      if (!abort.signal.aborted) {
-        setPhoto(preview);
-        onPhotoSaved?.();
-      }
-    } catch {
-      if (!abort.signal.aborted) setPhotoProblem("Couldn't change your photo. Try again.");
-    } finally {
-      photoUpload.current = null;
-      if (!abort.signal.aborted) { setPhotoBusy(false); setPhotoWait(false); }
-    }
-  }
-
   useEffect(() => {
     if (!changed || !shaped) return;
     const abort = new AbortController();
@@ -106,7 +61,7 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
     : { text: "Checking…" };
   const nextLine = line.trim();
   const lineChanged = nextLine !== (profile?.line ?? "");
-  const canSave = !busy && !photoBusy && !badShape && known !== "taken" && (!profile || changed || lineChanged);
+  const canSave = !busy && !badShape && known !== "taken" && (!profile || changed || lineChanged);
 
   const save = async () => {
     const patch = { ...(changed || !profile ? { handle: clean } : {}), ...(lineChanged ? { line: nextLine } : {}) };
@@ -131,18 +86,12 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
 
   return (
     <GlassObject size="small" title="Edit profile" onClose={onClose}>
-      <div className="bgp-face">{photoUrl ? <img src={photoUrl} alt="Profile photo" /> : <span aria-hidden="true">{current.slice(0, 1)}</span>}</div>
+      <div className="bgp-face"><span aria-hidden="true">{current.slice(0, 1)}</span></div>
       <div className="bgp-center">
-        <Button variant="ghost" disabled={!photos || busy || photoBusy} onClick={() => photoInput.current?.click()}>
-          {photoWait ? "Waiting to retry…" : photoBusy ? "Uploading…" : photos ? "Change photo" : "Change photo · Coming soon"}
-        </Button>
-        <input ref={photoInput} type="file" hidden accept="image/*" aria-label="Choose profile photo" onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (file) void changePhoto(file);
-        }} />
+        <Soon open={showPictureNotice}>
+          <Button variant="ghost" aria-expanded={showPictureNotice} onClick={() => setShowPictureNotice(open => !open)}>Edit profile picture</Button>
+        </Soon>
       </div>
-      {photoProblem && <p className="bgo-note" role="alert">{photoProblem}</p>}
       <div className="bgp-stack">
         <span className="bgp-label">Profile link</span>
         <label className="bg-field bgp-link">

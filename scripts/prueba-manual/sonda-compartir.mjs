@@ -3,7 +3,7 @@
 //  - La entrada real (`share.html`, `/p/<token>`, `/l/<token>`) contra un doble de `/share/v1`: el esqueleto (la respuesta no llega) y el enlace
 //    que no está (404 uniforme).
 //  - La página con contenido (`SharePackPage`) sobre un doble de los archivos del enlace: portadas de una carpeta (--portadas; sin ella, el fondo
-//    propio de cada beat) y audio de los MP3 de ejemplo del repo (dev-beats). Estados: listo, sonando, ocupado, con y sin descargas.
+//    propio de cada beat) y audio de los MP3 de ejemplo del repo (dev-beats). Estados: listo, sonando y ocupado.
 // Chrome emulado NO es un teléfono: no reproduce Safari, ManagedMediaSource, el tacto, la barra del navegador ni la red móvil. Eso solo lo
 // confirma un teléfono real (puerta G-SHARE).
 //
@@ -33,11 +33,11 @@ const DEMO = [
 ];
 const coverOf = (n) => values.portadas && ['jpg', 'png', 'webp', 'avif'].map((ext) => path.join(values.portadas, `cover-${String(n).padStart(2, '0')}.${ext}`)).find((file) => fs.existsSync(file));
 const MP3S = fs.readdirSync(path.join(ROOT, 'dev-beats')).map((dir) => path.join(ROOT, 'dev-beats', dir, `${dir}.mp3`)).filter((file) => fs.existsSync(file));
-const beat = ([beatId, name, bpm, key, n], downloads) => ({ beatId, name, bpm, key, color: null, color2: null, hasArtwork: !!coverOf(n),
-  files: downloads ? [{ slot: 'MASTER', filename: `${name}.mp3`, mime: 'audio/mpeg', plainSize: fs.statSync(MP3S[n % MP3S.length]).size }] : [] });
-const pageOf = (kind, downloads) => kind === 'pack'
-  ? { kind: 'PACK', title: 'Dark pack', ownerName: 'purp', expiresAt: null, downloads, beats: DEMO.map((d) => beat(d, downloads)) }
-  : { kind: 'LINK', title: 'Kairo', ownerName: 'purp', expiresAt: null, downloads, beats: [beat(DEMO[1], downloads)] };
+const beat = ([beatId, name, bpm, key, n]) => ({ beatId, name, bpm, key, color: null, color2: null, hasArtwork: !!coverOf(n),
+  files: [{ slot: 'MASTER', filename: `${name}.mp3`, mime: 'audio/mpeg', plainSize: fs.statSync(MP3S[n % MP3S.length]).size }] });
+const pageOf = (kind) => kind === 'pack'
+  ? { kind: 'PACK', title: 'Dark pack', ownerName: 'purp', expiresAt: null, beats: DEMO.map(beat) }
+  : { kind: 'LINK', title: 'Kairo', ownerName: 'purp', expiresAt: null, beats: [beat(DEMO[1])] };
 
 const TOKEN_SLOW = 'SondaSlowAbCdEfGhIjKlM';
 const TOKEN_GONE = 'SondaGoneAbCdEfGhIjKlM';
@@ -88,7 +88,7 @@ const sonda = {
       }
       if (url.pathname === '/__sonda/compartir') {
         const kind = url.searchParams.get('kind') === 'link' ? 'link' : 'pack';
-        const page = pageOf(kind, url.searchParams.get('downloads') === 'on');
+        const page = pageOf(kind);
         const html = await server.transformIndexHtml(req.url, harness(url.searchParams.get('state') ?? 'ready', page));
         res.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
         return;
@@ -117,10 +117,10 @@ const { chromedriver, chromeBinary } = localChromeOptions();
 
 const SHOTS = [
   ['pack-loading', `/p/${TOKEN_SLOW}`], ['link-loading', `/l/${TOKEN_SLOW}`], ['pack-unavailable', `/p/${TOKEN_GONE}`],
-  ['pack-ready', '/__sonda/compartir?kind=pack&downloads=on'], ['pack-ready-sin-descarga', '/__sonda/compartir?kind=pack&downloads=off'],
-  ['pack-playing', '/__sonda/compartir?kind=pack&downloads=on', 'play'], ['pack-busy', '/__sonda/compartir?kind=pack&downloads=on&state=busy', 'play'],
-  ['link-ready', '/__sonda/compartir?kind=link&downloads=off'], ['link-ready-con-descarga', '/__sonda/compartir?kind=link&downloads=on'],
-  ['link-playing', '/__sonda/compartir?kind=link&downloads=off', 'play'],
+  ['pack-ready', '/__sonda/compartir?kind=pack'],
+  ['pack-playing', '/__sonda/compartir?kind=pack', 'play'], ['pack-busy', '/__sonda/compartir?kind=pack&state=busy', 'play'],
+  ['link-ready', '/__sonda/compartir?kind=link'],
+  ['link-playing', '/__sonda/compartir?kind=link', 'play'],
 ];
 const DEVICES = [
   // Un teléfono no pinta barra de desplazamiento: sin ella, el ancho útil es el del teléfono.

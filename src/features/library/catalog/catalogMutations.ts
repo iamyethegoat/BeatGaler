@@ -6,7 +6,7 @@
 //  - Purge ("vaciar la papelera"): job server-side (PURGE → T15 → estado `pending`, nunca éxito ficticio).
 //  - Referencias de operación por cuenta persistidas (sin tokens ni secretos) para consultar el resultado tras recargar; un checkpoint
 //    en memoria nunca marca una subida como exitosa.
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { Beat } from "../../../types";
 import type { BeatAssets, GalerCloudObjectRef } from "../../../domain/beat";
 import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
@@ -90,7 +90,6 @@ export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDet
     stems_path: null, flp_path: null, als_path: null, other_files: [], color: d.color ?? "#666666", color2: d.color2 ?? "#999999", has_loop: false, loop_path: null,
     cloud_status: "SYNCED", telegram_file_id: assets.master?.object_id ?? null, telegram_message_id: null, offline_available: false, assets,
     ...(d.visibility && { visibility: d.visibility }),
-    ...(d.downloadable && { downloadable: true }),
     ...(d.copy ? { copy: "source" in d.copy ? { source: d.copy.source } : {} } : {}),
   };
 }
@@ -144,7 +143,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   }
 
   // ---- metadata-only → PATCH; 409 → conflicto tipado (sin PATCH automático) ----
-  async function patchBeat({ beatId, expectedVersion, patch, sharing, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing | { downloadable: boolean }; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
+  async function patchBeat({ beatId, expectedVersion, patch, sharing, idempotencyKey = newKey(), etag = null }: { beatId: string; expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing; idempotencyKey?: string; etag?: string | null }): Promise<PatchOutcome & { idempotencyKey: string }> {
     if (!sharing && Object.keys(patch ?? {}).length === 0) return { status: "ok", beat: null, revision: "", noop: true, operationId: "", replay: false, idempotencyKey };
     try {
       const r = await commands.patchBeat(beatId, { expectedVersion, patch, sharing, idempotencyKey, ifMatch: etag }, options.signal);

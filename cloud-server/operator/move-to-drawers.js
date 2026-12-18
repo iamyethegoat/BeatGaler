@@ -27,15 +27,16 @@ const { writeDrawerFor, recordStored } = require('../catalog/drawers');
 const { sharedTx } = require('../catalog/library-tx');
 const { loadAccessRow } = require('../catalog/media');
 const { storedDocumentFor } = require('../catalog/transport-gateway');
+const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 
 const HELP = `move-to-drawers — traslado de una sola vez de los archivos en claro a los cajones cifrados (Ola 2, T1)
 
 Uso:
-  node cloud-server/operator/move-to-drawers.js --database-url <url> [--user <id>] [--rate <envíos/s>] [--apply]
+  node cloud-server/operator/move-to-drawers.js --database-url-env <NOMBRE> [--user <id>] [--rate <envíos/s>] [--apply [--confirm <objetivo>]]
 
-La URL de PostgreSQL se pasa SIEMPRE con --database-url. Sin --user recorre todas las bibliotecas. Sin --apply es un simulacro: cuenta los
-archivos, descarga con MASTER los que hay que mover y comprueba su sha en claro contra PostgreSQL, sin escribir nada. Con --apply enseña el
-plan y hay que escribir el objetivo (el id de usuario, o "all").
+--database-url-env lee la URL de PostgreSQL de la variable indicada. Sin --user recorre todas las bibliotecas. Sin --apply es un simulacro:
+cuenta los archivos, descarga con MASTER los que hay que mover y comprueba su sha en claro contra PostgreSQL, sin escribir nada. Con --apply
+hay que escribir el objetivo exacto (el id de usuario, o "all") en la terminal o indicarlo con --confirm.
 Por archivo: descargar del grupo privado, comprobar el sha, clave nueva, REPLACE, enviar con MASTER al cajón, recibo, volver a descargar y
 verificar, commit. Un envío incierto se busca en el cajón antes de cualquier reenvío. Al terminar una biblioteca, su chat CURRENT pasa a
 RETIRED, sube su época y sus MAIN sin clave pasan a SUPERSEDED. Repetirla retoma lo pendiente sin duplicar. Nunca borra grupos ni mensajes.
@@ -54,7 +55,7 @@ const RECONCILE_DELAY_MS = 5_000; // margen para que un envío con la respuesta 
 const MAX_FLOOD_WAIT_MS = 120_000; // una espera de flood mayor detiene la ejecución: se repite más tarde
 const DEFAULT_RATE = 1;
 const MAX_RATE = 10;
-const FLAGS = new Set(['user', 'rate', 'apply', 'help']);
+const FLAGS = new Set(['user', 'rate', 'apply', 'confirm', 'help']);
 const NATIVE = Object.freeze({ nativeEnabled: true, accountDeletionRequested: false });
 const OPEN_STATUSES = new Set(['PREPARED', 'TRANSFERRING', 'VERIFYING', 'READY', 'RECONCILE']);
 // Sin MASTER (o con MASTER en manos de otro proceso), sin permiso en el cajón o sin cajones no se puede seguir con ningún archivo: la ejecución se detiene.
@@ -431,7 +432,8 @@ function createMoveToDrawersCli({ pool, openMaster, loadKeyring, confirm, loadCi
       const plan = await createMover(base).plan({ userId, verifyBytes: false });
       if (plan.blockers.length) throw stop('STOP-DATA', 'MOVE_BLOCKED', 'nothing was moved: resolve the blockers first', { blockers: plan.blockers });
       const fileKeys = createFileKeys({ keyring: await loadKeyring() }); // antes de preguntar: sin anillo no se pide confirmación
-      if (!(await confirm({ target, plan }))) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was moved: the operator did not confirm "${target}"`);
+      const given = flags.confirm;
+      if (!(given === undefined ? await confirm({ target, plan }) : given === target)) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was moved: the operator did not confirm "${target}"`);
       // REPLACE no consulta la cuota: resolveAccess solo existe por el constructor.
       const operations = createCatalogOperations({ pool, authority, resolveAccess: async () => ({ maxBeats: null }), drawers: { writeDrawerFor, recordStored }, fileKeys });
       const report = await createMover({ ...base, operations, fileKeys }).apply({ userId });
@@ -489,25 +491,27 @@ async function main(argv) {
     process.stdout.write(`${HELP}\n`);
     return argv.length ? 0 : 2;
   }
-  const at = argv.indexOf('--database-url');
-  if (at < 0 || !argv[at + 1] || String(argv[at + 1]).startsWith('--')) {
-    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> explicitly; inherited environment variables are ignored', exit_code: 2 })}\n`);
+  const db = argv.includes('--database-url') ? null : databaseUrlArg(argv);
+  if (!db) {
+    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url-env <NAME> explicitly; DATABASE_URL is never taken by default', exit_code: 2 })}\n`);
     return 2;
   }
   const { Pool } = require('pg');
   const { resolveSecretEnvelopeKeyring } = require('../secret-envelope-provider');
   // Una conexión la ocupa el cerrojo MASTER mientras dura la sesión; las otras dos, el traslado.
-  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 3, application_name: 'beatgaler-move-to-drawers' });
+  const pool = new Pool({ connectionString: db.url, ssl: operatorSsl(), max: 3, application_name: 'beatgaler-move-to-drawers' });
   pool.on('error', () => {});
-  const log = (event, fields) => process.stderr.write(`${JSON.stringify({ event, ...fields })}\n`);
+  const encodedUrl = JSON.stringify(db.url).slice(1, -1);
+  const serialize = (value, indent) => JSON.stringify(value, null, indent).replaceAll(encodedUrl, '<redacted>');
+  const log = (event, fields) => process.stderr.write(`${serialize({ event, ...fields })}\n`);
   const cli = createMoveToDrawersCli({ pool, openMaster: () => openMasterSession({ pool }), loadKeyring: () => resolveSecretEnvelopeKeyring(getRuntimeEnv()), confirm: confirmOnTerminal, log });
   try {
-    const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
-    process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);
+    const out = await cli.run(db.rest);
+    process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : serialize(out.result, 2)}\n`);
     return out.exitCode;
   } catch (error) {
     const described = cli.describeError(error);
-    process.stderr.write(`${JSON.stringify(described)}\n`); // nunca incluye la URL, claves ni credenciales
+    process.stderr.write(`${serialize(described)}\n`); // nunca incluye la URL, claves ni credenciales
     return described.exit_code;
   } finally {
     await pool.end().catch(() => {});
@@ -515,8 +519,8 @@ async function main(argv) {
 }
 
 if (require.main === module) {
-  main(process.argv.slice(2)).then((code) => process.exit(code), (error) => {
-    process.stderr.write(`${JSON.stringify({ stop: 'ERROR', code: 'UNEXPECTED', message: String(error && error.message ? error.message : error), exit_code: 4 })}\n`);
+  main(process.argv.slice(2)).then((code) => process.exit(code), () => {
+    process.stderr.write(`${JSON.stringify({ stop: 'ERROR', code: 'UNEXPECTED', message: 'unexpected CLI failure', exit_code: 4 })}\n`);
     process.exit(4);
   });
 }

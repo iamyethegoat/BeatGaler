@@ -19,7 +19,7 @@ const scopeSql = `FROM catalog_cowork c
   JOIN catalog_beats b ON b.user_id=c.user_id AND b.generation_id=c.generation_id
   WHERE c.user_id=$1 AND c.guest_id=$2 AND c.grant_id=$3 AND c.state='ACTIVE'
     AND l.authority='POSTGRES'
-    AND d.kind='COWORK' AND d.mode='RESTRICTED' AND d.rights='LISTEN_DOWNLOAD' AND d.state='ACTIVE'
+    AND d.kind='COWORK' AND d.mode='RESTRICTED' AND d.state='ACTIVE'
     AND d.token_hash IS NULL AND d.starts_at IS NULL AND d.expires_at IS NULL AND m.state='ACTIVE'
     AND NOT EXISTS (SELECT FROM access_door_members x WHERE x.owner_user_id=c.user_id AND x.door_id=c.door_id
       AND x.state='ACTIVE' AND x.member_user_id IS DISTINCT FROM c.guest_id)
@@ -56,7 +56,7 @@ async function requireCoworkEditInTx({ client, uid, ctx }, { doorStore, lockUser
   const facts = await doorStore.loadFacts(client, { ownerId: uid, viewerId: actorId, grantId, beatId });
   const door = facts.doors[0];
   if (!facts.beat || facts.doors.length !== 1 || door.kind !== 'COWORK' || door.grantId !== grantId || door.generationId !== ctx.generation_id ||
-      !decideAccess({ ...facts, viewerId: actorId, purpose: 'DOWNLOAD', now: Date.now() }).allowed) throw notFound('cowork');
+      !decideAccess({ ...facts, viewerId: actorId, now: Date.now() }).allowed) throw notFound('cowork');
   if (grantVersion !== door.grantVersion) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'grant changed', {});
   return door;
 }

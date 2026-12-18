@@ -264,7 +264,7 @@ test('0054: the door kind decides what a door may be; owner, id and kind are fix
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM access_door_kinds')).rows[0].n, 6, 'seeded (catalog-doors.test.cjs compares the rows with DOOR_KINDS)');
   const doorId = (n) => `door-00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
   const token = (n) => crypto.createHash('sha256').update(`token-${n}`).digest('hex');
-  const door = (n, kind, mode, tokenHash = null) => one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ('u1', $1, $2, $3, 'LISTEN', $4, $5)",
+  const door = (n, kind, mode, tokenHash = null) => one(pool, "INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ('u1', $1, $2, $3, $4, $5)",
     [doorId(n), kind, mode, tokenHash, tokenHash && 1]); // 0060: un token nombra la versión de su clave
   assert.equal(await door(1, 'NOPE', 'OPEN'), '23503', 'unknown kind');
   for (const kind of ['PURCHASE', 'COWORK', 'INBOX']) assert.equal(await door(1, kind, 'OPEN', token(1)), 'BGN04', `${kind} admits only members`);

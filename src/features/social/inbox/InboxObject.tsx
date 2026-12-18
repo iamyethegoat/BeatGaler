@@ -110,6 +110,8 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     return <>
       {acquire && <Button size={36} variant={save ? "primary" : "normal"}
         onClick={() => void player.play(row.seq, ownerId, beatId)}>{player.active === row.seq ? "Stop" : "Play"}</Button>}
+      {acquire && <Button size={36} variant="bare" icon="download" label={'Download ' + (row.beatName || "beat")}
+        onClick={() => void player.download(row.seq, ownerId, beatId, row.beatName ?? "", () => setNotice(errorNotice("Couldn't download this beat. Try again.")))} />}
       {save && <Button size={36} icon={state === "saved" ? "check" : undefined} disabled={Boolean(state)} onClick={async () => {
         if (saving.current.has(key)) return;
         saving.current.add(key);

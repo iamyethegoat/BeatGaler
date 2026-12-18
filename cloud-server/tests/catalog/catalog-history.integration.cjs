@@ -37,7 +37,7 @@ test('0083 populated upgrade keeps data, isolates grants and permanently closes 
     await assert.rejects(pool.query(invite.replace("'g'", "'other'")), { code: '23503' });
     await assert.rejects(pool.query("UPDATE catalog_cowork SET state='ACTIVE',version=2,accepted_at=now(),door_id='missing'"), { code: 'BGN04' });
     const door = 'door-00000000-0000-4000-8000-000000000001';
-    await pool.query("INSERT INTO access_doors(owner_user_id,door_id,kind,mode,rights) VALUES('a',$1,'COWORK','RESTRICTED','LISTEN_DOWNLOAD')", [door]);
+    await pool.query("INSERT INTO access_doors(owner_user_id,door_id,kind,mode) VALUES('a',$1,'COWORK','RESTRICTED')", [door]);
     await pool.query("INSERT INTO access_door_members(owner_user_id,door_id,member_user_id) VALUES ('a',$1,'b')", [door]);
     await pool.query("UPDATE catalog_cowork SET state='ACTIVE',version=2,accepted_at=now(),door_id=$1", [door]);
     for (const plan of ['highest_paid','paid_entry','free']) {

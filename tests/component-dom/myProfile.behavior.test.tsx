@@ -59,7 +59,6 @@ describe("Edit profile", () => {
     expect(o.el.textContent).toContain("beatgaler.com/");
     expect(o.link().value).toBe("purp4821");
     expect(o.hint().textContent).toBe("Your link today");
-    expect(byText("Change photo · Coming soon", o.el)!.disabled).toBe(true);
     expect(o.el.querySelector<HTMLInputElement>('input[aria-label="Line"]')!.value).toBe("Producer · Mexico City");
     expect(o.note()).toBe("You can change your @ once every 30 days.");
     expect(o.save().disabled).toBe(true);
@@ -176,6 +175,16 @@ describe("Edit profile", () => {
     await flush(6);
     expect(digits.hint().dataset.tone).toBe("bad");
     expect(digits.save().disabled).toBe(true);
+  });
+
+  it("opens the Coming soon notice and offers no file picker", () => {
+    const o = mountObject();
+    expect(o.el.querySelector('input[type="file"]')).toBeNull();
+    const picture = byText("Edit profile picture", o.el);
+    press(picture);
+    expect(o.el.querySelector('[role="status"]')?.textContent).toBe("Coming soon");
+    press(picture);
+    expect(o.el.querySelector('[role="status"]')).toBeNull();
   });
 
   it("409 VERSION_CONFLICT asks for the profile again", async () => {

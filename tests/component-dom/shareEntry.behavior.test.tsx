@@ -15,7 +15,7 @@ import { FakeAudio, savedFiles, sessionDouble } from "../helpers/shareDoubles";
 const TOKEN = "AbCdEfGhIjKlMnOpQrSt-_";
 const OPEN: ShareOpen = {
   page: {
-    kind: "PACK", title: "Summer pack", ownerName: "purp", expiresAt: null, downloads: false,
+    kind: "PACK", title: "Summer pack", ownerName: "purp", expiresAt: null,
     beats: [
       { beatId: "b1", name: "Night Drive", bpm: 140, key: "A minor", color: null, color2: null, hasArtwork: false, files: [] },
       { beatId: "b2", name: "Low Tide", bpm: 90, key: null, color: null, color2: null, hasArtwork: true, files: [] },

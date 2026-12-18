@@ -181,7 +181,6 @@ const BEAT_TAGS = "(SELECT coalesce(array_agg(t.label ORDER BY t.position), '{}'
 // Ola 4: visibilidad (sin fila de compartir: PRIVATE) y `shared` (alguna puerta ACTIVE y vigente nombra el beat: el punto amarillo). Las filas
 // de access_door_beats son siempre de puertas de alcance ITEMS.
 const BEAT_SHARING = `coalesce((SELECT s.privacy FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id), 'PRIVATE') AS visibility,
-  EXISTS (SELECT 1 FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id AND s.downloadable) AS downloadable,
   EXISTS (SELECT 1 FROM access_door_beats db JOIN access_doors d ON d.owner_user_id = db.owner_user_id AND d.door_id = db.door_id
     WHERE db.owner_user_id = b.user_id AND db.beat_id = b.beat_id AND d.state = 'ACTIVE'
       AND (d.starts_at IS NULL OR d.starts_at <= now()) AND (d.expires_at IS NULL OR d.expires_at > now())) AS shared`;
@@ -216,7 +215,7 @@ function itemDto(row) {
     artwork: ref(slot('ARTWORK')), playback: ref(slot('MASTER')),
     hasArtwork: row.has_artwork === true || slot('ARTWORK') !== null, hasWav: files.some((f) => f.role === 'WAV'), hasStems: files.some((f) => f.role === 'STEMS'),
     hasProject: slot('PROJECT') !== null, fileCount: files.length,
-    ...(row.downloadable && { downloadable: true }), visibility: row.visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE', shared: row.shared === true, price: null, // price: Ola 7
+    visibility: row.visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE', shared: row.shared === true, price: null, // price: Ola 7
     // Ola 5: un beat que es copia guardada (solo lectura de archivos, nunca compartible); el detalle añade su procedencia.
     copy: row.copy_saved_at ? { savedAt: new Date(row.copy_saved_at).toISOString() } : null,
   };

@@ -25,7 +25,7 @@ const { FOLDER_ID_RE } = require('./queries');
 const { TAG_MAX } = require('./metadata-rules');
 const { normalizeHandle, isReserved } = require('./handle-rules');
 const { resolveHandle } = require('./profiles');
-const { publicBeatSql, publicFolderSql, publicProfileSql } = require('./public-visibility');
+const { publicBeatSql, publicFolderSql, visibleProfileSql } = require('./public-visibility');
 
 const LIMITS = Object.freeze({ PAGE: 60, PAGE_MAX: 120, ACCESS_MAX: 48, MASTER_MAX: 2, TAGS: 30, COVERS: 3 });
 const ACCESS_SLOTS = new Set(['ARTWORK', 'MASTER']);
@@ -39,14 +39,13 @@ const cursorInvalid = (reason) => new CatalogQueryError('CURSOR_INVALID', 400, '
 // $1 = dueño, $2 = profile_id resuelto. Vacío si el perfil dejó de verse entre la resolución y la instantánea.
 const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
     (u.username_source = 'x' AND lower(u.username) = p.handle) AS x_verified,
-    (SELECT i.image_id FROM catalog_profile_images i WHERE i.user_id = p.user_id AND i.status = 'PUBLISHED') AS image_id,
     (SELECT count(*) FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = p.user_id)::int AS public_beats,
     (SELECT count(*) FROM catalog_folders f WHERE f.user_id = p.user_id AND ${publicFolderSql('f')})::int AS public_folders
-  FROM catalog_public_profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1 AND p.profile_id = $2 AND ${publicProfileSql('p')}`;
+  FROM catalog_public_profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1 AND p.profile_id = $2 AND ${visibleProfileSql('p')}`;
 
 // Beats que salen del dueño $1. El llamador añade condiciones con sus parámetros.
 const BEATS_FROM = `FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = $1`;
-const BEAT_COLUMNS = `s.beat_id, s.downloadable, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.rating_display AS rating, b.color, b.color2, ${BEAT_TAGS},
+const BEAT_COLUMNS = `s.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.rating_display AS rating, b.color, b.color2, ${BEAT_TAGS},
   (SELECT fv.revision::text FROM catalog_current_files cf
      JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
      WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK') AS artwork_revision,
@@ -60,11 +59,11 @@ const FOLDER_SQL = `SELECT f.folder_id, f.name,
   FROM catalog_folders f WHERE f.user_id = $1 AND ${publicFolderSql('f')}`;
 
 const profileDto = (r) => ({
-  handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [], image: r.image_id ? { imageId: r.image_id } : null,
+  handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [],
   xVerified: r.x_verified === true, publicBeats: r.public_beats, publicFolders: r.public_folders,
 });
 const beatDto = (r, handle) => ({
-  beatId: r.beat_id, downloadable: r.downloadable === true, name: r.name, bpm: r.bpm, key: r.key, rating: r.rating, tags: r.tags || [], color: r.color, color2: r.color2,
+  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, rating: r.rating, tags: r.tags || [], color: r.color, color2: r.color2,
   artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // price: Ola 7
   owner: { handle },
 });
@@ -259,7 +258,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner } = {}
 
   function visitorDoor({ handle, viewerId }) {
     return open(handle, async ({ client, uid, profile }) => {
-      if (uid === viewerId) throw hidden();
+      if (uid === viewerId || profile.public_beats === 0) throw hidden();
       const { rows } = await client.query(`SELECT d.door_id FROM catalog_public_profiles p
         JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id
         WHERE p.user_id = $1 AND p.profile_id = $2 AND d.kind = 'PROFILE' AND d.state = 'ACTIVE'

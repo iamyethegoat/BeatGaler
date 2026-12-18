@@ -3,17 +3,15 @@ import type { PublicBeat } from "./publicProfileApi";
 
 export interface VisitorActions {
   signedIn: boolean;
-  canDownload?: (beat: PublicBeat) => boolean;
   onDownload?: (beat: PublicBeat) => Promise<void>;
-  canSaveCopy?: (beat: PublicBeat) => boolean;
   onSaveCopy?: (beat: PublicBeat) => Promise<void>;
   onPlay?: (beat: PublicBeat) => void;
   onReport?: (beat: PublicBeat) => void;
 }
 
 export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isOwner: boolean) {
-  const { signedIn, onSaveCopy, canSaveCopy } = actions;
-  if (isOwner || !signedIn || !onSaveCopy || !canSaveCopy?.(beat)) return undefined;
+  const { signedIn, onSaveCopy } = actions;
+  if (isOwner || !signedIn || !onSaveCopy) return undefined;
   return () => onSaveCopy(beat);
 }
 

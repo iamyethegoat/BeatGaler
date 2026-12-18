@@ -9,35 +9,31 @@
 //  - A door is usable when it is ACTIVE (never PAUSED or REVOKED), inside its window [startsAt, expiresAt), covers the beat (kind scope PROFILE_PUBLIC:
 //    beat.profileVisible; scope ITEMS: coversBeat), was reached with its token when its kind needs one (tokenMatch), and the viewer
 //    passes it (OPEN, or RESTRICTED with a member match; an anonymous viewer is never a member).
-//  - listen = any usable door. download = any usable door with rights LISTEN_DOWNLOAD and (beat.downloadable or the kind overrides the
-//    beat flag). Privacy (beat or folder) only feeds beat.profileVisible: a PRIVATE beat inside an OPEN pack is reachable.
 
-const kindRow = (priority, downloadOverridesBeat, scope, restrictedOnly, needsToken, requiresFriend = false) =>
-  Object.freeze({ priority, downloadOverridesBeat, scope, restrictedOnly, needsToken, requiresFriend });
+const kindRow = (priority, scope, restrictedOnly, needsToken, requiresFriend = false) =>
+  Object.freeze({ priority, scope, restrictedOnly, needsToken, requiresFriend });
 
-// One row per door kind; mirrors access_door_kinds (migrations 0054, 0060 and 0082, checked by a test).
-//   priority: the door `via` names when several qualify (lower first). downloadOverridesBeat: download skips the beat's flag.
+// One row per door kind; mirrors access_door_kinds (migrations through 0084, checked by a test).
+//   priority: the door `via` names when several qualify (lower first).
 //   scope: what the door covers. restrictedOnly: the door can only be RESTRICTED. needsToken: usable only when reached by its token.
 //   requiresFriend: membership also requires a current friendship between owner and viewer.
 const DOOR_KINDS = Object.freeze({
-  PURCHASE: kindRow(10, true, 'ITEMS', true, false),
-  COWORK: kindRow(20, true, 'ITEMS', true, false, true),
-  INBOX: kindRow(30, false, 'ITEMS', true, false, true),
-  PACK: kindRow(40, true, 'ITEMS', false, true), // 0060: only the pack has its own download switch
-  LINK: kindRow(50, false, 'ITEMS', false, true),
-  PROFILE: kindRow(60, false, 'PROFILE_PUBLIC', false, false),
+  PURCHASE: kindRow(10, 'ITEMS', true, false),
+  COWORK: kindRow(20, 'ITEMS', true, false, true),
+  INBOX: kindRow(30, 'ITEMS', true, false, true),
+  PACK: kindRow(40, 'ITEMS', false, true),
+  LINK: kindRow(50, 'ITEMS', false, true),
+  PROFILE: kindRow(60, 'PROFILE_PUBLIC', false, false),
 });
 
 const BEAT_STATES = new Set(['ACTIVE', 'TRASH', 'PURGING', 'PURGED']);
 const DOOR_MODES = new Set(['OPEN', 'RESTRICTED']);
-const DOOR_RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_SCOPES = new Set(['ITEMS', 'PROFILE_PUBLIC']);
 const DOOR_STATES = new Set(['ACTIVE', 'PAUSED', 'REVOKED']); // PAUSED (Ola 3): a pack or link turned off; like REVOKED, it never serves
-const PURPOSES = new Set(['LISTEN', 'DOWNLOAD']);
 
 // Why the verdict came out as it did. For logs and metrics only: the client sees 404 for every deny.
 const REASONS = Object.freeze({
-  OWNER: 'OWNER', DOOR: 'DOOR', BEAT_NOT_ACTIVE: 'BEAT_NOT_ACTIVE', NO_DOOR: 'NO_DOOR', DOWNLOAD_NOT_ALLOWED: 'DOWNLOAD_NOT_ALLOWED',
+  OWNER: 'OWNER', DOOR: 'DOOR', BEAT_NOT_ACTIVE: 'BEAT_NOT_ACTIVE', NO_DOOR: 'NO_DOOR',
 });
 
 // A caller bug (facts built wrong), not a client error: the catalog router answers 500 for it without detail.
@@ -84,8 +80,8 @@ function kindOf(lookup, kind, field) {
   const row = typeof kind === 'string' ? lookup(kind) : undefined;
   if (row === undefined) fail(field, `unknown kind ${describe(kind)}`);
   if (!row || !Number.isSafeInteger(row.priority) || !DOOR_SCOPES.has(row.scope)
-    || ![row.downloadOverridesBeat, row.restrictedOnly, row.needsToken, row.requiresFriend].every((v) => typeof v === 'boolean')) {
-    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean downloadOverridesBeat, restrictedOnly, needsToken, requiresFriend');
+    || ![row.restrictedOnly, row.needsToken, row.requiresFriend].every((v) => typeof v === 'boolean')) {
+    fail(`kinds.${kind}`, 'needs priority (integer), scope (ITEMS | PROFILE_PUBLIC) and boolean restrictedOnly, needsToken, requiresFriend');
   }
   return row;
 }
@@ -98,7 +94,6 @@ function readDoor(door, at, lookup, ownerId) {
   const kind = kindOf(lookup, door.kind, `${at}.kind`);
   const mode = oneOf(DOOR_MODES, door.mode, `${at}.mode`);
   if (kind.restrictedOnly && mode !== 'RESTRICTED') fail(`${at}.mode`, `${door.kind} doors are always RESTRICTED`);
-  oneOf(DOOR_RIGHTS, door.rights, `${at}.rights`);
   oneOf(DOOR_STATES, door.state, `${at}.state`);
   boolIf(mode === 'RESTRICTED', door.memberMatch, `${at}.memberMatch`);
   boolIf(kind.scope === 'ITEMS', door.coversBeat, `${at}.coversBeat`);
@@ -124,27 +119,18 @@ function preferred(current, candidate) {
   return d < 0 || (d === 0 && candidate.door.doorId < current.door.doorId) ? candidate : current;
 }
 
-function verdict(purpose, listen, download, via, reason) {
-  const allowed = purpose === 'DOWNLOAD' ? download : listen;
-  return Object.freeze({ allowed, listen, download, via: allowed ? via : null, reason });
+function verdict(allowed, via, reason) {
+  return Object.freeze({ allowed, via, reason });
 }
 
-// decideAccess({ viewerId, beat, doors, kinds?, purpose, now })
-//   viewerId  string | null (anonymous)
-//   beat      { ownerId, state, profileVisible, downloadable }
-//   doors     [{ doorId, ownerId, kind, mode, rights, state, startsAt, expiresAt, memberMatch, coversBeat, tokenMatch, friendMatch }], the doors
-//             that may reach the beat, one per doorId. memberMatch / coversBeat / tokenMatch / friendMatch are required where they decide the door.
-//   purpose   'LISTEN' | 'DOWNLOAD';  now  Date | epoch ms
-// → frozen { allowed, listen, download, via: 'OWNER' | { doorId, kind } | null, reason }   (via is null whenever allowed is false)
-function decideAccess({ viewerId, beat, doors, kinds, purpose, now } = {}) {
+// One usable door grants both playback and download. Privacy only controls profile visibility.
+function decideAccess({ viewerId, beat, doors, kinds, now } = {}) {
   // Every fact is checked before deciding, so a malformed row throws whatever the outcome would have been.
   if (viewerId !== null && !isId(viewerId)) fail('viewerId', 'must be null (anonymous) or a non-empty string');
   if (!beat || typeof beat !== 'object') fail('beat', 'must be an object');
   if (!isId(beat.ownerId)) fail('beat.ownerId', 'must be a non-empty string');
   oneOf(BEAT_STATES, beat.state, 'beat.state');
   bool(beat.profileVisible, 'beat.profileVisible');
-  bool(beat.downloadable, 'beat.downloadable');
-  oneOf(PURPOSES, purpose, 'purpose');
   const at = instant(now, 'now', false);
   if (!Array.isArray(doors)) fail('doors', 'must be an array');
   const lookup = kindLookup(kinds);
@@ -157,20 +143,15 @@ function decideAccess({ viewerId, beat, doors, kinds, purpose, now } = {}) {
     facts.push(fact);
   }
 
-  if (beat.state !== 'ACTIVE') return verdict(purpose, false, false, null, REASONS.BEAT_NOT_ACTIVE);
-  if (viewerId === beat.ownerId) return verdict(purpose, true, true, 'OWNER', REASONS.OWNER);
+  if (beat.state !== 'ACTIVE') return verdict(false, null, REASONS.BEAT_NOT_ACTIVE);
+  if (viewerId === beat.ownerId) return verdict(true, 'OWNER', REASONS.OWNER);
 
-  let listenVia = null;
-  let downloadVia = null;
+  let chosen = null;
   for (const fact of facts) {
-    if (!usable(fact, viewerId, beat, at)) continue;
-    listenVia = preferred(listenVia, fact);
-    if (fact.door.rights === 'LISTEN_DOWNLOAD' && (beat.downloadable || fact.kind.downloadOverridesBeat)) downloadVia = preferred(downloadVia, fact);
+    if (usable(fact, viewerId, beat, at)) chosen = preferred(chosen, fact);
   }
-  const chosen = purpose === 'DOWNLOAD' ? downloadVia : listenVia;
-  const via = chosen ? Object.freeze({ doorId: chosen.door.doorId, kind: chosen.door.kind }) : null;
-  const reason = chosen ? REASONS.DOOR : listenVia ? REASONS.DOWNLOAD_NOT_ALLOWED : REASONS.NO_DOOR;
-  return verdict(purpose, listenVia !== null, downloadVia !== null, via, reason);
+  if (!chosen) return verdict(false, null, REASONS.NO_DOOR);
+  return verdict(true, Object.freeze({ doorId: chosen.door.doorId, kind: chosen.door.kind }), REASONS.DOOR);
 }
 
 module.exports = { DOOR_KINDS, REASONS, DoorInputError, decideAccess };

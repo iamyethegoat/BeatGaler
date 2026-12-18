@@ -1,13 +1,13 @@
+import { useContextMenu } from "../../../design-system/useContextMenu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon } from "../../../design-system/components";
 import { setTagColor } from "../../../lib/tagColors";
 type GalleryTag = string;
 
 type Filter = "include" | "exclude";
 type Spring = { x: number; velocity: number };
-const LONG_PRESS_DELAY = 550;
 /** Size of the tag's menu (system menu: 240 wide), to keep it inside the window. */
 const MENU_WIDTH = 240, MENU_HEIGHT = 160;
 const PALETTE = [
@@ -41,9 +41,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   const springs = useRef(new Map<GalleryTag, Spring>());
   const frame = useRef<number | null>(null);
   const lastFrame = useRef(0);
-  const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pointerOrigin = useRef<{ x: number; y: number } | null>(null);
-  const suppressClick = useRef<{ tag: GalleryTag; time: number } | null>(null);
+  const menu = useContextMenu();
   const preserveScroll = useRef<number | null>(null);
   // T16/V09: `tags` también es dependencia; en la rama POSTGRES llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
   // Alphabetical, whatever the case; the chosen ones go first, in the same order.
@@ -53,11 +51,6 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   }, [filters, tags]);
   const orderKey = ordered.join("|");
 
-  const clearLongPress = () => {
-    if (longPress.current !== null) clearTimeout(longPress.current);
-    longPress.current = null;
-    pointerOrigin.current = null;
-  };
   const saveLayout = () => {
     // Reordering a selected tag must not jump the horizontal viewport.
     preserveScroll.current = scrollerRef.current?.scrollLeft ?? null;
@@ -180,13 +173,11 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   }, []);
 
   useEffect(() => () => {
-    clearLongPress();
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     itemRefs.current.forEach(node => { node.style.transform = ""; });
   }, []);
 
   const openPalette = (name: GalleryTag) => {
-    clearLongPress();
     const rect = buttonRefs.current.get(name)?.getBoundingClientRect();
     if (!rect) return;
     setPalettePosition({
@@ -195,24 +186,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
     });
     setEditingTag(name);
   };
-  const beginLongPress = (name: GalleryTag, event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse") return;
-    clearLongPress();
-    pointerOrigin.current = { x: event.clientX, y: event.clientY };
-    longPress.current = setTimeout(() => {
-      suppressClick.current = { tag: name, time: Date.now() };
-      openPalette(name);
-    }, LONG_PRESS_DELAY);
-  };
-  const moveLongPress = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const origin = pointerOrigin.current;
-    if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 9)
-      clearLongPress();
-  };
   const activate = (name: GalleryTag, exclude = false) => {
-    const suppress = suppressClick.current;
-    suppressClick.current = null;
-    if (suppress?.tag === name && Date.now() - suppress.time < 1800) return;
     saveLayout();
     onCycleTag(name, exclude);
   };
@@ -260,12 +234,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
                 aria-label={name + ": " + state + ". Click to include or clear; Alt+click to exclude or clear; right-click, long-press or Shift+F10 to change color."}
                 title="Click: include/clear · Alt+click: exclude/clear · Right-click: color"
                 onClick={event => activate(name, event.altKey)}
-                onContextMenu={event => { event.preventDefault(); openPalette(name); }}
-                onPointerDown={event => beginLongPress(name, event)}
-                onPointerMove={moveLongPress}
-                onPointerUp={clearLongPress}
-                onPointerCancel={clearLongPress}
-                onPointerLeave={clearLongPress}
+                {...menu(() => openPalette(name))}
                 onKeyDown={event => {
                   if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
                     event.preventDefault();

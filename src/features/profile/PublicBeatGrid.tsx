@@ -4,8 +4,9 @@ import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuI
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
-export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
+export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
+  prepare?: (beat: PublicBeat) => void;
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
@@ -13,6 +14,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
   onCopyLink: (beat: PublicBeat) => void;
   onAction: (action: () => Promise<void>) => void;
 }) {
+  const first = beats[0];
+  useEffect(() => { if (first) prepare?.(first); }, [first, prepare]);
   useEffect(() => {
     if (!loadCover) return;
     for (const folder of folders) folder.coverBeatIds.forEach(loadCover);
@@ -28,7 +31,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
         { id: "details", label: "Details", icon: "grid" },
         { id: "link", label: "Copy link", icon: "link" },
       ];
-      if (actions.canDownload?.(beat) && actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
+      if (actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
       const save = visitorSaveAction(actions, beat, isOwner);
       if (save) {
         items.push({ id: "save", label: "Save a copy", icon: "plus" });
@@ -45,7 +48,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, actions, isOwner, co
       }
       return <article className="bg-card" key={beat.beatId}>
         <button type="button" className="bg-card-cover" aria-label={`Play ${beat.name}`} disabled={!actions.onPlay}
-          style={{ backgroundColor: beat.color ?? undefined }} onClick={() => actions.onPlay?.(beat)}>
+          style={{ backgroundColor: beat.color ?? undefined }} onPointerEnter={() => prepare?.(beat)} onFocus={() => prepare?.(beat)} onClick={() => actions.onPlay?.(beat)}>
           {cover && <img src={cover} alt="" draggable={false} />}
           <Icon name="play" />
         </button>

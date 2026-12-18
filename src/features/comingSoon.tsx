@@ -23,7 +23,7 @@ export const soonUnless = (on: boolean, item: Item): MenuItem => (on ? item : { 
 /** A menu entry of a feature: while the feature is off it carries the note and cannot be chosen. */
 export const soonItem = (feature: SoonFeature, item: Item): MenuItem => soonUnless(!COMING_SOON[feature], item);
 
-/** A control of a feature that is still off: the note shows under the pointer. */
-export function Soon({ children }: { children: ReactNode }) {
-  return <span className="bgs-soon" data-note={SOON_NOTE}>{children}</span>;
+/** A control of a feature that is still off. Interactive controls can open the note explicitly. */
+export function Soon({ children, open }: { children: ReactNode; open?: boolean }) {
+  return <span className="bgs-soon" data-note={open === undefined ? SOON_NOTE : undefined}>{children}{open && <span className="bgs-soon-note" role="status">{SOON_NOTE}</span>}</span>;
 }

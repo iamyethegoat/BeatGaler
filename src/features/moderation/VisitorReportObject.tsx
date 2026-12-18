@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { hasPossibleWebSession, readWebCsrfToken } from "../auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
+import { readWebCsrfToken } from "../../lib/webCsrfToken";
 import { ReportObject, type ReportSubject } from "./ReportObject";
 import { createReportApi, type ReportTarget } from "./reportApi";
 

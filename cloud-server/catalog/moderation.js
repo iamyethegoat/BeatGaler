@@ -140,7 +140,7 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
         if (target.kind === 'BEAT') {
           const facts = await doorStore.loadFacts(client, { ownerId: uid, beatId: target.beatId, viewerId: reporterId, doorTokenHash });
           if (!facts.beat) return null;
-          const verdict = decideAccess({ viewerId: reporterId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: 'LISTEN', now: now() });
+          const verdict = decideAccess({ viewerId: reporterId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, now: now() });
           if (!verdict.allowed) return null;
           const b = (await client.query(BEAT_SNAPSHOT_SQL, [uid, gen, target.beatId])).rows[0];
           if (!b) return null;

@@ -8,6 +8,8 @@
 # CLI de cajones y bots (cloud-server/operator/drawers-cli.js) con el pool, MANAGER y MASTER del Cloud; la URL de PostgreSQL le llega
 # por nombre de variable (nunca en la línea de órdenes). Simulación sin --apply. Con el Cloud en marcha: el cerrojo MASTER los turna.
 #   sudo -u ec2-user /usr/local/bin/beatgaler-start native <comando> [opciones]   (CLI nativa, p. ej. allow-bots; igual de explícita)
+#   sudo -u ec2-user /usr/local/bin/beatgaler-start move [--user <id>] [--apply --confirm <destino>]
+# T1 exige que tanto Cloud como el worker estén parados.
 # NO contiene secretos: los lee de archivos del host (root/ec2-user, 0600/0640) y de AWS Secrets Manager.
 #   /etc/beatgaler-direct.env       Telegram API (app de producción) + token MANAGER + flags Direct legacy
 #   /etc/beatgaler-production.env   entorno de producción (rutas runtime, billing, alertas, SES, registro)
@@ -17,13 +19,20 @@
 ROLE="${1:-cloud}"
 # El cierre de sesiones exige el Cloud parado: su memoria y su archivo de estado desharían el cierre. Solo sigue con
 # el servicio inactivo o fallido; cualquier otro estado (activo, arrancando, recargando, desconocido) lo detiene.
-if [ "$ROLE" = close-sessions ]; then
-  command -v systemctl >/dev/null 2>&1 || { echo "STOP: systemctl not found; cannot check that beatgaler-cloud is stopped" >&2; exit 2; }
-  CLOUD_STATE="$(systemctl is-active beatgaler-cloud 2>/dev/null || true)"
-  case "$CLOUD_STATE" in
+require_stopped() {
+  local service="$1" state
+  command -v systemctl >/dev/null 2>&1 || { echo "STOP: systemctl not found; cannot check that $service is stopped" >&2; exit 2; }
+  state="$(systemctl is-active "$service" 2>/dev/null || true)"
+  case "$state" in
     inactive|failed) ;;
-    *) echo "STOP: beatgaler-cloud is not stopped (state: ${CLOUD_STATE:-unknown}); run 'systemctl stop beatgaler-cloud' first" >&2; exit 2 ;;
+    *) echo "STOP: $service is not stopped (state: ${state:-unknown}); run 'systemctl stop $service' first" >&2; exit 2 ;;
   esac
+}
+if [ "$ROLE" = close-sessions ] || [ "$ROLE" = move ]; then
+  require_stopped beatgaler-cloud
+fi
+if [ "$ROLE" = move ]; then
+  require_stopped beatgaler-catalog-worker
 fi
 RELEASES=/home/ec2-user/BeatGaler-releases
 RELEASE="$(readlink -f "$RELEASES/current")"
@@ -79,7 +88,7 @@ export BEATGALER_POSTGRES_SSL_MODE="require"
 export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 
 # El cierre de sesiones y las CLI de operador se lanzan fuera de systemd, sin LoadCredential: no la necesitan.
-case "$ROLE" in close-sessions|drawers|native) ;; *)
+case "$ROLE" in close-sessions|drawers|native|move) ;; *)
   [ -f "${CREDENTIALS_DIRECTORY:-}/catalog-runtime-db.env" ] || { echo "STOP: catalog runtime credential absent" >&2; exit 2; }
   set -a; source "$CREDENTIALS_DIRECTORY/catalog-runtime-db.env"; set +a ;;
 esac
@@ -103,7 +112,9 @@ case "$ROLE" in
     export BEATGALER_CATALOG_WORKER_POLL_MS=1000
     exec node cloud-server/catalog-worker.js ;;
   close-sessions) exec node cloud-server/scripts/close-all-sessions.cjs "${@:2}" ;;
-  drawers) exec node cloud-server/operator/drawers-cli.js --database-url-env DATABASE_URL "${@:2}" ;;
-  native) exec node cloud-server/scripts/catalog-native.cjs --database-url-env DATABASE_URL "${@:2}" ;;
-  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>" >&2; exit 64 ;;
+  drawers) OPERATOR=cloud-server/operator/drawers-cli.js ;;
+  native) OPERATOR=cloud-server/scripts/catalog-native.cjs ;;
+  move) OPERATOR=cloud-server/operator/move-to-drawers.js ;;
+  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]" >&2; exit 64 ;;
 esac
+exec node "$OPERATOR" --database-url-env DATABASE_URL "${@:2}"

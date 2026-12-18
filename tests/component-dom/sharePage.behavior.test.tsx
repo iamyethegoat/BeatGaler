@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Ola 3 · W5: la página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
-// Play y una fila suenan dentro del toque; descargas solo de lo permitido, con el dueño como autor (ID3); «Download all» en un ZIP con sus
+// Play y una fila suenan dentro del toque; descarga de cada beat, con el dueño como autor (ID3); «Download all» en un ZIP con sus
 // nombres; ocupado → aviso y reintento; ningún texto nombra al proveedor. A 390 y 1440 px de ancho: la misma página, otra hoja de estilo.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,16 +8,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton } from "../../src/share/SharePackPage";
-import type { SharePage } from "../../src/share/shareApi";
+import { createShareApi, type SharePage } from "../../src/share/shareApi";
 import { beat, mp3File, savedFiles, sessionDouble } from "../helpers/shareDoubles";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const PACK: SharePage = {
-  kind: "PACK", title: "Dark pack", ownerName: "purp", expiresAt: null, downloads: true,
+  kind: "PACK", title: "Dark pack", ownerName: "purp", expiresAt: null,
   beats: [beat("b1", "Vanta", { hasArtwork: true, files: mp3File() }), beat("b2", "Kairo", { bpm: 144, key: "G minor", files: mp3File() }), beat("b3", "Fable", { bpm: null, key: null })],
 };
-const LINK: SharePage = { kind: "LINK", title: "Kairo", ownerName: "purp", expiresAt: null, downloads: false, beats: [beat("b2", "Kairo", { bpm: 144, key: "G minor" })] };
+const LINK: SharePage = { kind: "LINK", title: "Kairo", ownerName: "purp", expiresAt: null, beats: [beat("b2", "Kairo", { bpm: 144, key: "G minor" })] };
 
 let host: HTMLDivElement;
 let root: Root | null = null;
@@ -37,6 +37,7 @@ async function show(page: SharePage, width = 390) {
   return double;
 }
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === label) as HTMLButtonElement | undefined;
+const control = (title: string) => host.querySelector<HTMLButtonElement>(`.bg-playbar button[title="${title}"]`)!;
 const rows = () => [...host.querySelectorAll(".bg-list > .bg-row")] as HTMLElement[];
 const bytes = async (blob: Blob) => new Uint8Array(await readBlobAsArrayBuffer(blob));
 const utf16 = (text: string) => [...text].flatMap((c) => [c.charCodeAt(0), 0]);
@@ -84,9 +85,59 @@ describe.each([390, 1440])("visitor's pack page at %ipx", (width) => {
 });
 
 describe("visitor's page", () => {
-  it("offers a download only for the beats whose MP3 the owner allows, writes the owner as the MP3's author and counts it", async () => {
+  it.each([LINK, { ...PACK, beats: PACK.beats.slice(0, 1) }])("keeps the single-beat controls visible and disabled for $kind", async page => {
+    await show(page);
+    act(() => button("Play")!.click());
+    await vi.waitFor(async () => {
+      await settle();
+      for (const title of ["Queue", "Volume", "More", "Shuffle", "Repeat", "Previous", "Next"]) expect(control(title)?.disabled).toBe(true);
+    });
+  });
+
+  it("plays the pack queue with next, previous, shuffle and both repeat modes", async () => {
+    const { audio } = await show(PACK);
+    act(() => button("Play")!.click());
+    await vi.waitFor(async () => { await settle(); expect(control("Queue")).not.toBeNull(); });
+    const current = () => rows().findIndex(row => row.getAttribute("aria-current") === "true");
+    const press = (title: string) => act(() => control(title).click());
+    press("Next");
+    expect(current()).toBe(1);
+    press("Previous");
+    expect(current()).toBe(0);
+    press("Queue");
+    const queue = () => [...host.querySelectorAll<HTMLButtonElement>(".bg-playbar-queue button")];
+    expect(queue().map(item => item.querySelector("b")?.textContent)).toEqual(["Vanta", "Kairo", "Fable"]);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    press("Shuffle");
+    expect(queue().map(item => item.querySelector("b")?.textContent)).toEqual(["Vanta", "Fable", "Kairo"]);
+    press("Next");
+    expect(current()).toBe(2);
+    act(() => queue()[2].click());
+    expect(current()).toBe(1);
+    press("Repeat");
+    press("Next");
+    expect(current()).toBe(0);
+    await settle();
+    press("Repeat");
+    const plays = audio.plays.length;
+    act(() => { audio.currentTime = 2; audio.dispatchEvent(new Event("ended")); });
+    expect(current()).toBe(0);
+    expect(audio.currentTime).toBe(0);
+    expect(audio.plays).toHaveLength(plays + 1);
+    press("Volume");
+    const slider = host.querySelector<HTMLInputElement>('[aria-label="Volume level"]')!;
+    expect(slider).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0.4");
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(audio.volume).toBe(0.4);
+  });
+
+  it("offers a download for each beat, writes the owner as the MP3's author and counts it", async () => {
     const { downloaded } = await show(PACK);
-    expect(rows().map((row) => !!row.querySelector('[aria-label^="Download"]'))).toEqual([true, true, false]);
+    expect(rows().map((row) => !!row.querySelector('[aria-label^="Download"]'))).toEqual([true, true, true]);
     act(() => button("Download Vanta")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Vanta.mp3"]);
@@ -98,19 +149,14 @@ describe("visitor's page", () => {
     expect(contains(tagged, utf16("Vanta"))).toBe(true);
   });
 
-  it("without downloads allowed there is no download at all", async () => {
-    await show({ ...PACK, downloads: false });
-    expect(host.querySelector('[aria-label^="Download"]')).toBeNull();
-  });
-
-  it("Download all saves <title>.zip with every allowed MP3 in order, each tagged and counted once", async () => {
+  it("Download all saves <title>.zip with every MP3 in order, each tagged and counted once", async () => {
     const { downloaded } = await show(PACK);
     act(() => button("Download all")!.click());
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Dark pack.zip"]);
-    expect(downloaded.mock.calls).toEqual([["b1"], ["b2"]]);
+    expect(downloaded.mock.calls).toEqual([["b1"], ["b2"], ["b3"]]);
     const entries = zipEntries(await bytes(saved[0].blob));
-    expect(entries.map((entry) => entry.name)).toEqual(["Vanta.mp3", "Kairo.mp3"]);
+    expect(entries.map((entry) => entry.name)).toEqual(["Vanta.mp3", "Kairo.mp3", "Fable.mp3"]);
     for (const entry of entries) expect(String.fromCharCode(...entry.data.slice(0, 3))).toBe("ID3");
     expect(button("Download all")!.disabled).toBe(false);
   });
@@ -149,17 +195,16 @@ describe("visitor's page", () => {
     expect(played).toHaveBeenCalledExactlyOnceWith("b1");
   });
 
-  it("a beat's link: its cover, name, owner · BPM · key and Play; Download only if the owner turned it on", async () => {
+  it("a beat's link: its cover, name, owner · BPM · key and Play; Download", async () => {
     const { audio } = await show(LINK, 1440);
     expect(host.querySelector(".sm-cover")).not.toBeNull();
     expect(host.querySelector("h1")?.textContent).toBe("Kairo");
     expect(host.querySelector(".sm-head > p")?.textContent).toBe("purp · 144 BPM · Gm");
-    expect(button("Download")).toBeUndefined();
+    act(() => button("Download")!.click());
+    await settle();
+    expect(saved.map(file => file.filename)).toEqual(["Kairo.mp3"]);
     act(() => button("Play")!.click());
     expect(audio.plays).toHaveLength(1);
-    act(() => root?.unmount()); root = null;
-    await show({ ...LINK, downloads: true, beats: [{ ...LINK.beats[0], files: mp3File() }] });
-    expect(button("Download")).toBeDefined();
   });
 
   it("brand on top: BeatGaler leads to the Landing, with Log in and Sign up", async () => {
@@ -180,51 +225,40 @@ describe("visitor's page", () => {
     for (const text of texts) expect(text).not.toMatch(/telegram/i);
   });
 
-  it("Report opens the main Web in another tab with the door and the beat in the fragment, and loads no moderation code", async () => {
+  it.each([PACK, LINK])("reports from an overlay without navigating for $kind", async page => {
+    const { session } = sessionDouble(page);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ reportId: "rp-fake", state: "OPEN" }, { status: 201 }));
+    const { reportContent: submit } = createShareApi({ token: "fake-door", visitor: "fake-visitor", fetchImpl });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const cover = `blob:${location.origin}/public-cover`;
-    for (const [page, expected] of [[PACK, ["b1", "b2", "b3"]], [LINK, ["b2"]]] as const) {
-      act(() => root?.unmount()); root = null; open.mockClear();
-      const double = await show(page);
-      double.session.report = { doorToken: "door token/1" };
-      double.media.artworkUrl.mockResolvedValue(cover);
-      act(() => root?.unmount()); root = createRoot(host);
-      act(() => root!.render(<SharePackPage session={double.session} />));
-      await settle();
-      const reports = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Report");
-      expect(reports).toHaveLength(expected.length);
-      act(() => reports[0].click());
-      expect(open).toHaveBeenCalledTimes(1);
-      const [target, tab, options] = open.mock.calls[0];
-      const url = new URL(target!, location.origin);
-      expect(url.origin + url.pathname + url.search).toBe(`${location.origin}/report`);
-      expect(Object.fromEntries(new URLSearchParams(url.hash.slice(1)))).toEqual({
-        door: "door token/1", beat: expected[0], title: page.beats[0].name, by: page.ownerName,
-        ...(page.beats[0].hasArtwork && { cover }),
-      });
-      expect([tab, options]).toEqual(["_blank", "noopener,noreferrer"]);
-    }
-  });
-
-  it("hands off the artwork request when Report is opened before the cover loads", () => {
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { session, media } = sessionDouble({ ...LINK, beats: [{ ...LINK.beats[0], hasArtwork: true }] });
-    media.artworkUrl.mockReturnValue(new Promise(() => {}));
-    act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "door-token" } }} />); });
-    const report = [...host.querySelectorAll("button")].find(button => button.textContent === "Report");
-    act(() => report!.click());
-    const target = new URL(open.mock.calls[0][0]!, location.origin);
-    expect(new URLSearchParams(target.hash.slice(1)).get("artwork")).toBe("1");
+    act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "fake-door", submit } }} />); });
+    await settle();
+    if (page.kind === "PACK") act(() => button("More options for Vanta")!.click());
+    act(() => button("Report")!.click());
+    await vi.waitFor(async () => { await settle(); expect(host.querySelector('[aria-label="Report"]')).not.toBeNull(); });
+    const sworn = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    act(() => sworn.click());
+    act(() => button("Submit")!.click());
+    await settle();
+    expect(fetchImpl).toHaveBeenCalledWith("/beatgaler-api/catalog/v1/public/reports", expect.objectContaining({ credentials: "same-origin" }));
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({ target: { kind: "BEAT", doorToken: "fake-door", beatId: page.beats[0].beatId },
+      reason: "COPYRIGHT", sworn: true, evidence: [], details: "" });
+    expect(open).not.toHaveBeenCalled();
+    expect(host.querySelector("h1")?.textContent).toBe(page.title);
   });
 });
 
-it.each(["PACK", "LINK"] as const)("opens a separate save prompt only for downloadable beats in %s", async kind => {
+it.each(["PACK", "LINK"] as const)("opens a separate save prompt in %s", async kind => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { session } = sessionDouble({ ...PACK, kind, ownerId: "share:opaque", beats: kind === "PACK" ? PACK.beats : [PACK.beats[0]] });
   act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "a_b-c" } }} />); });
   await settle();
-  const saves = [...host.querySelectorAll("button")].filter(b => b.textContent === "Save a copy");
-  expect(saves).toHaveLength(kind === "PACK" ? 2 : 1);
-  act(() => saves[0].click());
+  if (kind === "PACK") {
+    expect(button("Save a copy")).toBeUndefined();
+    act(() => button("More options for Fable")!.click());
+    expect(button("Save a copy")).toBeDefined();
+    act(() => button("More options for Fable")!.click());
+    act(() => button("More options for Vanta")!.click());
+  }
+  act(() => button("Save a copy")!.click());
   expect(open).toHaveBeenCalledWith("/save#door=a_b-c&owner=share%3Aopaque&beat=b1", "_blank", "noopener,noreferrer");
 });

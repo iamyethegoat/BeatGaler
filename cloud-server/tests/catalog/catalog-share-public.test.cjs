@@ -40,7 +40,6 @@ const MIN = 60_000;
 function accessRow(beatId, slotKey) {
   return {
     ownerId: OWNER, generationId: 'g-1', fileId: `f-${beatId}-${slotKey}`, beatId, role: slotKey, slotKey, revision: '3', filename: `${beatId}.mp3`, mime: 'audio/mpeg',
-    purpose: media.purposeOf(slotKey),
     parts: [{ part_index: 0, size_bytes: String(CIPHER.length), plain_size: String(VECTOR.length), sha256: sha(CIPHER), object_id: 'o-1', verification_level: 'PROVIDER',
       object_status: 'PRESENT', chat_id: '-1009000000001', message_id: '77', document_id: '555' }],
     key: { keyId: KEY_ID, scheme: 'BGE1', wrappedKey: WRAPPED.wrappedKey, kekVersion: WRAPPED.kekVersion, plainSha256: sha(VECTOR), state: 'ACTIVE' },
@@ -51,14 +50,14 @@ function accessRow(beatId, slotKey) {
 // Una biblioteca del dueño de mentira: puertas y beats en memoria y un cliente que responde a cada sentencia de share-public y shared-media.
 function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
   const beats = {
-    b1: { state: 'ACTIVE', name: 'First', hasArtwork: true, downloadable: false },
-    b2: { state: 'TRASH', name: 'Trashed', hasArtwork: true, downloadable: false },
-    b3: { state: 'ACTIVE', name: 'Third', hasArtwork: false, downloadable: false },
-    b9: { state: 'ACTIVE', name: 'Elsewhere', hasArtwork: true, downloadable: false },
+    b1: { state: 'ACTIVE', name: 'First', hasArtwork: true },
+    b2: { state: 'TRASH', name: 'Trashed', hasArtwork: true },
+    b3: { state: 'ACTIVE', name: 'Third', hasArtwork: false },
+    b9: { state: 'ACTIVE', name: 'Elsewhere', hasArtwork: true },
   };
   const doors = {
-    [DOOR]: { kind: 'PACK', rights: 'LISTEN', state: 'ACTIVE', expiresAt: null, title: 'Night Pack', tokenHash: sha(TOKEN), beats: ['b3', 'b2', 'b1'] },
-    [LINK_DOOR]: { kind: 'LINK', rights: 'LISTEN', state: 'ACTIVE', expiresAt: null, title: null, tokenHash: sha(LINK_TOKEN), beats: ['b1'] },
+    [DOOR]: { kind: 'PACK', state: 'ACTIVE', expiresAt: null, title: 'Night Pack', tokenHash: sha(TOKEN), beats: ['b3', 'b2', 'b1'] },
+    [LINK_DOOR]: { kind: 'LINK', state: 'ACTIVE', expiresAt: null, title: null, tokenHash: sha(LINK_TOKEN), beats: ['b1'] },
   };
   const stats = {};
   const rows = {};
@@ -75,17 +74,17 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
       }
       if (sql.includes('p.title')) { // share-public: la puerta viva
         const d = doors[params[1]];
-        return { rows: d && live(d) ? [{ kind: d.kind, rights: d.rights, expires_at: d.expiresAt && new Date(d.expiresAt), overrides: d.kind === 'PACK', title: d.title }] : [] };
+        return { rows: d && live(d) ? [{ kind: d.kind, expires_at: d.expiresAt && new Date(d.expiresAt), title: d.title }] : [] };
       }
       if (sql.includes('LEFT JOIN LATERAL')) { // beats ACTIVE de la puerta, en orden
         return { rows: doors[params[1]].beats.filter((id) => beats[id].state === 'ACTIVE').map((id) => ({
           beat_id: id, name: beats[id].name, bpm: '140', key: 'Am', color: '#123456', color2: '', has_artwork: beats[id].hasArtwork,
-          downloadable: beats[id].downloadable, filename: `${id}.mp3`, mime: 'audio/mpeg', plain_size: String(VECTOR.length) })) };
+          filename: `${id}.mp3`, mime: 'audio/mpeg', plain_size: String(VECTOR.length) })) };
       }
       if (sql.includes('FROM catalog_public_profiles')) return { rows: state.handle ? [{ handle: state.handle }] : [] }; // el @ del perfil del dueño
-      if (sql.includes('AND db.beat_id = $3')) { // played/downloaded: el beat en la puerta y si se descarga
+      if (sql.includes('AND db.beat_id = $3')) { // played/downloaded: beat activo en la puerta
         const d = doors[params[1]]; const id = params[2];
-        return { rows: d && d.beats.includes(id) && beats[id] && beats[id].state === 'ACTIVE' ? [{ downloadable: beats[id].downloadable }] : [] };
+        return { rows: d && d.beats.includes(id) && beats[id] && beats[id].state === 'ACTIVE' ? [{ }] : [] };
       }
       if (sql.startsWith('INSERT INTO access_door_stats')) {
         const column = /^INSERT INTO access_door_stats\(owner_user_id, door_id, (\w+)/.exec(sql)[1];
@@ -130,8 +129,8 @@ function world({ clock = { t: T0 }, limits = null, busy = null } = {}) {
       if (!b) return { beat: null, doors: [], kinds: DOOR_KINDS };
       const reached = Object.entries(doors).filter(([, d]) => d.tokenHash === doorTokenHash);
       return {
-        beat: { ownerId, state: b.state, profileVisible: false, downloadable: b.downloadable },
-        doors: reached.map(([id, d]) => ({ doorId: id, ownerId, kind: d.kind, mode: 'OPEN', rights: d.rights, state: d.state, startsAt: null,
+        beat: { ownerId, state: b.state, profileVisible: false },
+        doors: reached.map(([id, d]) => ({ doorId: id, ownerId, kind: d.kind, mode: 'OPEN', state: d.state, startsAt: null,
           expiresAt: d.expiresAt, coversBeat: d.beats.includes(beatId), memberMatch: false, tokenMatch: true })),
         kinds: DOOR_KINDS,
       };
@@ -184,8 +183,8 @@ test('(1) open: the page of a PACK without user or door ids, only ACTIVE beats i
   const out = await w.share.open({ token: TOKEN, visitor: VISITOR, ip: '203.0.113.9' });
   assert.deepEqual(Object.keys(out).sort(), ['page', 'prefetch', 'session']);
   assert.deepEqual(out.page.beats.map((b) => b.beatId), ['b3', 'b1'], 'ACTIVE only, in the door order');
-  assert.deepEqual([out.page.kind, out.page.title, out.page.ownerName, out.page.expiresAt, out.page.downloads], ['PACK', 'Night Pack', 'purp', null, false]);
-  assert.deepEqual(out.page.beats[0], { beatId: 'b3', name: 'Third', bpm: '140', key: 'Am', color: '#123456', color2: '', hasArtwork: false, files: [] });
+  assert.deepEqual([out.page.kind, out.page.title, out.page.ownerName, out.page.expiresAt], ['PACK', 'Night Pack', 'purp', null]);
+  assert.deepEqual(out.page.beats[0], { beatId: 'b3', name: 'Third', bpm: '140', key: 'Am', color: '#123456', color2: '', hasArtwork: false, files: [{ slot: 'MASTER', filename: 'b3.mp3', mime: 'audio/mpeg', plainSize: VECTOR.length }] });
   // prefetch: MASTER of the first beat (private: no sharing row) + ARTWORK of those with artwork
   assert.deepEqual(out.prefetch.map((i) => [i.beatId, i.slot]), [['b3', 'MASTER'], ['b1', 'ARTWORK']]);
   assert.equal(out.prefetch[0].access.cacheKey, `${KEY_ID}:3`);
@@ -198,19 +197,13 @@ test('(1) open: the page of a PACK without user or door ids, only ACTIVE beats i
   assert.notEqual(reserve.originHash, sha('203.0.113.9'));
   assert.deepEqual(w.state.resolved, [sha(TOKEN)], 'only the hash reaches the door store');
 
-  // LINK: the title is the beat name; downloads only with LISTEN_DOWNLOAD and then only MASTER (D2)
-  w.doors[LINK_DOOR].rights = 'LISTEN_DOWNLOAD';
   const openLink = () => w.share.open({ token: LINK_TOKEN, visitor: VISITOR, ip: '203.0.113.9' });
-  assert.equal((await openLink()).page.downloads, false);
-  w.beats.b1.downloadable = true;
   const link = await openLink();
-  assert.deepEqual([link.page.kind, link.page.title, link.page.downloads], ['LINK', 'First', true]);
+  assert.deepEqual([link.page.kind, link.page.title], ['LINK', 'First']);
   assert.match(link.page.ownerId, /^share:[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(link.page).includes(OWNER), false);
   assert.deepEqual(link.page.beats[0].files, [{ slot: 'MASTER', filename: 'b1.mp3', mime: 'audio/mpeg', plainSize: VECTOR.length }]);
 
-  w.beats.b1.downloadable = false;
-  assert.deepEqual((await openLink()).page.beats[0].files, []);
 
   // no lease free: the page still opens, with session null and a retry time
   const busy = world({ busy: new CatalogQueryError('SHARE_BUSY', 503, 'busy', { reason: 'DOOR_CAP', retryAfterMs: 2500 }) });
@@ -255,7 +248,6 @@ test('(2) the 404 is identical byte for byte for every hidden case, and the flag
 
 test('(3) access: MASTER gives a key that decrypts the test vector; a beat outside the door is null; PROJECT and FILES:n are always null', async () => {
   const w = world();
-  w.doors[DOOR].rights = 'LISTEN_DOWNLOAD'; // even with downloads on, only the MP3 (D2)
   const s = await serve(w.share);
   try {
     const items = [{ beatId: 'b1', slot: 'MASTER' }, { beatId: 'b9', slot: 'MASTER' }, { beatId: 'b1', slot: 'PROJECT' }, { beatId: 'b1', slot: 'FILES:0' }, { beatId: 'b1', slot: 'ARTWORK' }];
@@ -381,14 +373,12 @@ test('(7) played: one per visitor, beat and 30 min; another visitor counts; the 
   } finally { await s.close(); }
 });
 
-test('(7b) downloaded: counted only where the door lets the beat download; one per visitor, beat and 30 min; apart from plays', async () => {
+test('(7b) downloaded: counted only for beats in the door; one per visitor, beat and 30 min; apart from plays', async () => {
   const clock = { t: T0 };
   const w = world({ clock });
   const s = await serve(w.share);
   try {
     const download = (beatId = 'b1', visitor = VISITOR) => s.post('/share/v1/downloaded', { token: TOKEN, visitor, beatId });
-    assert.deepEqual((await download()).body, { counted: false }, 'a LISTEN door does not download');
-    w.doors[DOOR].rights = 'LISTEN_DOWNLOAD';
     assert.deepEqual((await download()).body, { counted: true });
     assert.deepEqual((await download()).body, { counted: false }, 'the same visitor and beat within 30 min');
     assert.deepEqual((await download('b1', VISITOR2)).body, { counted: true }, 'another visitor');

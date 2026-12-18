@@ -1,24 +1,10 @@
 import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
 
-export const REASONS = [
-  ["COPYRIGHT", "Copyright"], ["IMPERSONATION", "Impersonation"], ["SEXUAL", "Sexual content"],
-  ["HATE_OR_HARASSMENT", "Hate or harassment"], ["VIOLENCE", "Violence"], ["SPAM", "Spam"], ["OTHER", "Other"],
-] as const;
-export type ReportReason = typeof REASONS[number][0];
-export type ReportTarget =
-  | { kind: "BEAT"; beatId: string; handle: string }
-  | { kind: "BEAT"; beatId: string; doorToken: string }
-  | { kind: "FOLDER"; folderId: string; handle: string }
-  | { kind: "PROFILE"; handle: string };
-export type Evidence = { url: string; note?: string };
-export interface ReportInput {
-  target: ReportTarget;
-  reason: ReportReason;
-  details: string;
-  evidence: Evidence[];
-  sworn: boolean;
-}
+import type { Evidence, ReportInput, ReportReason, ReportTarget } from "./reportForm";
+export { evidenceFrom, REASONS } from "./reportForm";
+export type { Evidence, ReportInput, ReportReason, ReportTarget } from "./reportForm";
+
 export interface AppealResult { appealId: string; state: "OPEN" | "UPHELD" | "REJECTED" }
 export interface ModerationHold {
   holdId: string;
@@ -61,19 +47,3 @@ export function createReportApi(options: CatalogHttpOptions & { headers?: () => 
   });
 }
 export type ReportApi = ReturnType<typeof createReportApi>;
-
-export function evidenceFrom(links: readonly string[]): Evidence[] | null {
-  const evidence: Evidence[] = [];
-  for (const value of links) {
-    const url = value.trim();
-    if (!url) continue;
-    try {
-      const parsed = new URL(url);
-      if (url.length > 2048 || parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
-      evidence.push({ url: parsed.href });
-    } catch {
-      return null;
-    }
-  }
-  return new TextEncoder().encode(JSON.stringify(evidence.map(({ url }) => ({ url, note: "" })))).length <= 4096 ? evidence : null;
-}

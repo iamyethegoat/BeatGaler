@@ -15,7 +15,7 @@ const manifest = require('../social/api-manifest.json');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 
 const SESSION_HASH = 'a'.repeat(64);
-const card = (id) => ({ userId: id, handle: `h-${id}`, displayName: `d-${id}`, avatar: null });
+const card = (id) => ({ userId: id, handle: `h-${id}`, displayName: `d-${id}` });
 
 // Recording doubles of graph and inbox: each call is kept as [name, ...args]; `fail` makes the next call of that name throw.
 function doubles() {
@@ -34,7 +34,7 @@ function doubles() {
         { seq: 9, kind: 'FRIEND_REQUEST', actorUserId: 'u-ok', count: 1, unread: true, createdAt: 't', updatedAt: 't', subject: { requestId: 'fr-1' } },
         { seq: 8, kind: 'FRIEND_ACCEPTED', actorUserId: 'u-hidden', count: 1, unread: true, createdAt: 't', updatedAt: 't', subject: {} },
         { seq: 7, kind: 'COPY_SAVED', actorUserId: null, count: 3, unread: false, createdAt: 't', updatedAt: 't', subject: { beatId: 'b1', actorIds: ['u-hidden', 'u-ok'] } },
-        { seq: 6, kind: 'BEAT_RECEIVED', actorUserId: 'u-ok', count: 1, unread: false, createdAt: 't', updatedAt: 't', subject: { doorId: 'd', rights: 'LISTEN_DOWNLOAD' } },
+        { seq: 6, kind: 'BEAT_RECEIVED', actorUserId: 'u-ok', count: 1, unread: false, createdAt: 't', updatedAt: 't', subject: { doorId: 'd' } },
       ],
       next: '6',
     }),

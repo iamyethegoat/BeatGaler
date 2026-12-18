@@ -104,17 +104,17 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const upgradable = canUpgrade(scope.settings.plans.current);
   // Ola 4: las carpetas (pilas delante de la rejilla, carpeta abierta, «Add to folder») y el perfil del dueño, solo si el servidor los anuncia.
   const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0;
-  const profile = useMyProfile({ api: services.profile ?? null, photos: services.profileImages, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
+  const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
   const openProfile = useMemo(() => {
     const owner = profile.current;
-    return owner && !owner.held && (owner.publicBeats > 0 || owner.publicFolders > 0)
+    return owner && !owner.held
       ? () => window.location.assign(publicProfilePath({ handle: owner.handle }))
       : profile.edit;
   }, [profile.current, profile.edit]);
-  const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility" | "downloadable">) => {
+  const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility">) => {
     setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, ...change } } : open);
   }, [setDrawer]);
-  const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, beatDownload: services.beatDownload === true, mutations: services.mutations, profile,
+  const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, mutations: services.mutations, profile,
     rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation, onSaved: onSharingSaved });
   const moderation = useOwnerModeration({
     accountId,
@@ -166,7 +166,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
-      {packs.header || <GalleryChrome scope={chromeScope} photos={services.profileImages} />}
+      {packs.header || <GalleryChrome scope={chromeScope} />}
       {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
@@ -226,7 +226,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onSaveVisibility={scope.connectionState === "online" ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} onSaveDownload={scope.connectionState === "online" ? visibility.saveDownload : undefined} />
+          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}

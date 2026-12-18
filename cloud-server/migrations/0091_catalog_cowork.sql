@@ -45,7 +45,7 @@ BEGIN
   IF NEW.state='ACTIVE' AND (NEW.expires_at<=now() OR NOT EXISTS (SELECT FROM access_doors d
       JOIN access_door_members m USING(owner_user_id,door_id)
       WHERE d.owner_user_id=NEW.user_id AND d.door_id=NEW.door_id AND d.kind='COWORK'
-        AND d.mode='RESTRICTED' AND d.rights='LISTEN_DOWNLOAD' AND d.state='ACTIVE'
+        AND d.mode='RESTRICTED' AND d.state='ACTIVE'
         AND m.state='ACTIVE' AND m.member_user_id=NEW.guest_id)) THEN
     RAISE EXCEPTION 'invalid cowork door' USING ERRCODE='BGN04';
   END IF;

@@ -1,3 +1,4 @@
+import { useContextMenu } from "../../design-system/useContextMenu";
 // The Quick Packs row above the Gallery, ported from Studio (Visual.tsx `.vx-packs`, approved p22): the owner's live packs
 // (on and off; an expired one is gone, D5), each a pile of 64 with its title and the link's state beside the yellow link
 // symbol. As in p25/p29 it sits above the header's veil, so the veil never darkens it, and it has its own barrier: with
@@ -44,7 +45,7 @@ export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => 
   [...beatIds].reverse().map((id) => coverOf(id)).filter((cover): cover is string => Boolean(cover))
     .map((cover, index) => <img key={index} src={cover} alt="" draggable={false} />);
 
-export function PacksRow({ packs, coverOf, onOpen }: { packs: readonly PackSummary[]; coverOf: (beatId: string) => string | null; onOpen: (packId: string) => void }) {
+export function PacksRow({ packs, coverOf, onOpen, onMenu }: { packs: readonly PackSummary[]; coverOf: (beatId: string) => string | null; onOpen: (packId: string) => void; onMenu: (pack: PackSummary, x: number, y: number) => void }) {
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = row.current;
@@ -59,11 +60,12 @@ export function PacksRow({ packs, coverOf, onOpen }: { packs: readonly PackSumma
     scroller.addEventListener("scroll", fade, { passive: true });
     return () => scroller.removeEventListener("scroll", fade);
   }, []);
+  const menu = useContextMenu();
   return (
     <div ref={row} className="bgs-packs" aria-label="Quick Packs">
       <div className="bgs-packs-row">
         {packs.map((pack) => (
-          <button type="button" key={pack.packId} data-pack={pack.packId} onClick={() => onOpen(pack.packId)}>
+          <button type="button" key={pack.packId} data-pack={pack.packId} onClick={() => onOpen(pack.packId)} {...menu((x, y) => onMenu(pack, x, y))}>
             <span className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</span>
             <span><b>{pack.title}</b><small><Icon name="link" />{packRowNote(pack)}</small></span>
           </button>

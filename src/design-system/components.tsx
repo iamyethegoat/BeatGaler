@@ -1,3 +1,5 @@
+import { useContextMenu } from "./useContextMenu";
+import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
 // One component per function. Looks come from system.css; here is only structure and behaviour.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -162,6 +164,30 @@ export function MenuButton({ items, onPick, label, align = "left", stay, childre
   );
 }
 
+/** A system menu positioned at a contextual anchor above scroll containers. */
+export function PointerMenu({ point, items, label, onPick, onClose }: {
+  point: { x: number; y: number }; items: readonly MenuItem[]; label: string; onPick: (id: string) => void; onClose: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => { if (!host.current?.contains(event.target as Node)) onClose(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("scroll", onClose, true);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", onClose, true);
+    };
+  }, [onClose]);
+  return createPortal(<div ref={host} className="bg-root" style={{ position: "fixed", zIndex: 230,
+    left: Math.max(8, Math.min(point.x, window.innerWidth - 248)),
+    top: Math.max(8, Math.min(point.y, window.innerHeight - items.length * 44 - 24)) }}>
+    <Menu pop autoFocus label={label} items={items} onPick={id => { onClose(); onPick(id); }} />
+  </div>, document.body);
+}
+
 /* Glass object: everything that opens. Three widths; an optional veil of the cover's colour (never in the Publisher). */
 export function GlassObject({ size = "medium", title, labelledBy, tint, onClose, children, style }: {
   size?: "small" | "medium" | "large"; title?: string; /** Id of the heading that names the object, when it draws its own instead of `title`. */ labelledBy?: string;
@@ -268,8 +294,9 @@ export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(
 
 /* Folders and Quick Packs: the beat card with a pile of covers. */
 export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
+  const menu = useContextMenu();
   return (
-    <article className="bg-card" onContextMenu={onContext ? (event) => { event.preventDefault(); onContext(event.clientX, event.clientY); } : undefined}>
+    <article className="bg-card" {...menu(onContext)}>
       <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
         {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
       </button>

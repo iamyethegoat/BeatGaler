@@ -19,9 +19,6 @@ const CAPTION_PREFIX = 'catalog:v1';
 const CAPTION_RE = /^catalog:v1 op=([A-Za-z0-9_-]{1,80}) part=([A-Za-z0-9._:-]{1,64})$/;
 // E75: marcador del documento MAIN de prefijos. Lo envía el NAVEGADOR por Direct B; el gateway solo lo comprueba (verifyMessage), nunca lo envía.
 const PACK_CAPTION_RE = /^catalog:v1 pack=(pk-[A-Za-z0-9_-]{1,60})$/;
-// Ola 4: marcador de la foto de perfil (S7), por el mismo camino que el MAIN.
-const IMAGE_CAPTION_RE = /^catalog:v1 image=(pi-[0-9a-f-]{36})$/;
-function imageCaptionFor(imageId) { const c = `${CAPTION_PREFIX} image=${imageId}`; if (!IMAGE_CAPTION_RE.test(c)) throw new GatewayError('IMAGE_ID_INVALID', 'invalid image id', { transient: false, effectPossible: false, classification: { kind: 'PERMANENT', effectPossible: false } }); return c; }
 function packCaptionFor(packId) { const c = `${CAPTION_PREFIX} pack=${packId}`; if (!PACK_CAPTION_RE.test(c)) throw new GatewayError('PACK_ID_INVALID', 'invalid pack id', { transient: false, effectPossible: false, classification: { kind: 'PERMANENT', effectPossible: false } }); return c; }
 
 const SDK_CONTRACT = Object.freeze({
@@ -199,7 +196,7 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
 
   // Verificación del proveedor independiente del recibo (C7.4–C7.5). sha256 remoto no se calcula aquí (bytes no descargados). Comprueba el
   // chat, el documento del recibo (si se da) y la marca del pie; el tamaño lo devuelve y lo compara recordVerification con el declarado.
-  async function verifyMessage({ chatId, messageId, senderId: expectedSenderRaw = sid, documentId = null, operationId = null, partKey = null, packId = null, imageId = null } = {}) {
+  async function verifyMessage({ chatId, messageId, senderId: expectedSenderRaw = sid, documentId = null, operationId = null, partKey = null, packId = null } = {}) {
     const expectedSender = expectedOf(expectedSenderRaw);
     const { peer, channel } = await resolvePeer(chatId);
     metrics.verifies++;
@@ -211,14 +208,13 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
     if (d.chatId != null && d.chatId !== String(chatId)) throw new GatewayError('PROVIDER_CHAT_MISMATCH', 'the message is not in the expected chat', { transient: false, status: 409 });
     // D12: sin remitente (publicación de canal) no se compara; el remitente sale del arriendo en SQL y la identidad, de la marca del pie.
     if (expectedSender != null && d.senderId != null && d.senderId !== String(expectedSender)) throw new GatewayError('PROVIDER_SENDER_MISMATCH', 'the message was not sent by the expected bot', { transient: false, status: 409 });
-    if (d.senderId == null && (operationId == null || partKey == null) && packId == null && imageId == null) throw new GatewayError('PROVIDER_MARKER_REQUIRED', 'a message without sender is only verified against its catalog marker', { transient: false, status: 409 });
+    if (d.senderId == null && (operationId == null || partKey == null) && packId == null) throw new GatewayError('PROVIDER_MARKER_REQUIRED', 'a message without sender is only verified against its catalog marker', { transient: false, status: 409 });
     if (documentId != null && d.documentId !== String(documentId)) throw new GatewayError('PROVIDER_DOCUMENT_MISMATCH', 'the message carries another document than the receipt', { transient: false, status: 409 });
     // E70 (Direct B): con identidad de operación, el mensaje DEBE llevar el marcador catalog:v1 de ESA parte. Un recibo del navegador no puede
     // apuntar a otro mensaje del mismo bot y tamaño (de otra operación o de un duplicado ajeno); sin identidad solo vale un mensaje con remitente.
     if (operationId != null && partKey != null && d.caption.trim() !== captionFor({ operationId, partKey })) throw new GatewayError('PROVIDER_CAPTION_MISMATCH', 'the message does not carry the catalog marker of this operation part', { transient: false, status: 409 });
     // E75: un MAIN de prefijos publicado por el navegador DEBE llevar el marcador de ESE paquete (solo metadatos; nunca se descargan sus bytes).
     if (packId != null && d.caption.trim() !== packCaptionFor(packId)) throw new GatewayError('PROVIDER_CAPTION_MISMATCH', 'the message does not carry the catalog marker of this prefix pack', { transient: false, status: 409 });
-    if (imageId != null && d.caption.trim() !== imageCaptionFor(imageId)) throw new GatewayError('PROVIDER_CAPTION_MISMATCH', 'the message does not carry the catalog marker of this profile image', { transient: false, status: 409 });
     return { size: d.size, sha256: null, provider: 'telegram', messageId: d.messageId, documentId: d.documentId, fileName: d.fileName };
   }
 
@@ -265,7 +261,7 @@ function createTelegramGateway({ client, sdk, senderId, botId = null, resolvePee
 
 module.exports = Object.freeze({
   GatewayError, SDK_CONTRACT, RESEND_POLICY, ERROR_TABLE, CAPTION_PREFIX,
-  newRandomId, randomIdToLong, longToText, toInt, captionFor, storedDocumentFor, STORED_MIME, parseCaption, packCaptionFor, PACK_CAPTION_RE, imageCaptionFor, IMAGE_CAPTION_RE,
+  newRandomId, randomIdToLong, longToText, toInt, captionFor, storedDocumentFor, STORED_MIME, parseCaption, packCaptionFor, PACK_CAPTION_RE,
   buildSearch, buildGetMessages, classifyError,
   describeMessage, matchCandidates, reconcileDecision, receiptFromUpdates,
   createTelegramGateway,

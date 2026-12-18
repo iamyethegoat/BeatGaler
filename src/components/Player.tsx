@@ -27,6 +27,8 @@ import "./player.css";
 // The playbar: the approved capsule of Studio's Gallery 2 (glass that refracts the covers behind it) on the real
 // playback wiring. It exists only while a beat is loaded; every colour and size lives in player.css.
 
+type PlaybarAction = Extract<MenuItem, { kind?: "item" }> & { run: () => void };
+
 interface Props {
   beat: Beat;
   playing: boolean;
@@ -49,19 +51,20 @@ interface Props {
   onCycleRepeat: () => void;
   onToggleQueue: () => void;
   onPlayQueueIndex: (index: number) => void;
-  onAddBeat: () => void;
-  onDetail: (beat: Beat) => void;
-  onEdit: (beat: Beat) => void;
-  onDelete: (beat: Beat) => void;
-  onAddToQueue: (beat: Beat) => void;
+  controlsDisabled?: boolean;
+  menuActions?: readonly PlaybarAction[];
+  onAddBeat?: () => void;
+  onDetail?: (beat: Beat) => void;
+  onEdit?: (beat: Beat) => void;
+  onDelete?: (beat: Beat) => void;
+  onAddToQueue?: (beat: Beat) => void;
 }
 
 /** The current beat's actions, opened from "More": the system's menu, anchored over the playbar. */
-function ContextMenu({ anchor, onEdit, onDetail, onAddToQueue, onDelete, onClose }: {
+function ContextMenu({ anchor, actions, onClose }: {
   anchor: { right: number; top: number };
-  onEdit: () => void; onDetail: () => void;
-  onAddToQueue: () => void;
-  onDelete: () => void; onClose: () => void;
+  actions: readonly PlaybarAction[];
+  onClose: () => void;
 }) {
   React.useEffect(() => {
     const onAnyClick = () => onClose();
@@ -81,21 +84,14 @@ function ContextMenu({ anchor, onEdit, onDetail, onAddToQueue, onDelete, onClose
     };
   }, []);
 
-  const actions: Record<string, () => void> = { edit: onEdit, detail: onDetail, queue: onAddToQueue, remove: onDelete };
-  const items: MenuItem[] = [
-    { id: "edit", label: "Edit metadata", icon: "edit" },
-    { id: "detail", label: "View detail", icon: "grid" },
-    { id: "queue", label: "Add to queue", icon: "plus" },
-    { id: "remove", label: "Remove from library", icon: "trash", danger: true },
-  ];
   // The system's menu: 240px wide, 44px rows, 8px padding. It opens upwards from the button, inside the window.
-  const height = 16 + 44 * items.length;
+  const height = 16 + 44 * actions.length;
   const left = Math.max(8, Math.min(anchor.right - 240, window.innerWidth - 248));
   const top = Math.max(8, anchor.top - height - 8);
 
   return ReactDOM.createPortal(
     <div className="bg-root bg-playbar-menu" style={{ left, top }} onClick={e => e.stopPropagation()}>
-      <Menu pop label="Current beat" items={items} onPick={(id) => { actions[id]?.(); onClose(); }} />
+      <Menu pop label="Current beat" items={actions} onPick={(id) => { actions.find(action => action.id === id)?.run(); onClose(); }} />
     </div>,
     document.body
   );
@@ -253,6 +249,8 @@ export default function Player({
   onCycleRepeat,
   onToggleQueue,
   onPlayQueueIndex,
+  controlsDisabled = false,
+  menuActions,
   onAddBeat,
   onDetail,
   onEdit,
@@ -362,29 +360,35 @@ export default function Player({
   // padding or volume geometry as the window gets smaller.
   const isNarrow = narrowSeekLayout;
   const queueOpen = showQueue && canShowQueue;
+  const actions = menuActions ?? [
+    { id: "edit", label: "Edit metadata", icon: "edit", run: () => onEdit?.(beat) },
+    { id: "detail", label: "View detail", icon: "grid", run: () => onDetail?.(beat) },
+    { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
+    { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },
+  ] satisfies PlaybarAction[];
 
   return (
     <div className="bg-root bg-playbar-frame">
     <div ref={rootRef} className="bg-playbar" data-layout={isNarrow ? "narrow" : "wide"}>
       <PlaybarMaterial hostRef={rootRef} />
       <div className="bg-playbar-transport">
-        <button type="button" className="bg-playbar-btn" data-tone="mode" aria-pressed={shuffleEnabled} onClick={onToggleShuffle} title="Shuffle">
+        <button type="button" className="bg-playbar-btn" data-tone="mode" aria-pressed={shuffleEnabled} disabled={controlsDisabled} onClick={onToggleShuffle} title="Shuffle">
           <ShuffleIcon active={shuffleEnabled} />
         </button>
 
         <div>
-          <button type="button" className="bg-playbar-btn" data-tone="step" onClick={onPrev} title="Previous">
+          <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onPrev} title="Previous">
             <Symbol src={backwardFillPng} size={23} />
           </button>
           <button type="button" className="bg-playbar-btn" data-tone="toggle" onClick={onToggle} title={playerToggleTitle(playing)}>
             <Symbol src={playing ? pauseFillPng : playFillPng} size={26} />
           </button>
-          <button type="button" className="bg-playbar-btn" data-tone="step" onClick={onNext} title="Next">
+          <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onNext} title="Next">
             <Symbol src={forwardFillPng} size={23} />
           </button>
         </div>
 
-        <button type="button" className="bg-playbar-btn" data-tone="mode" aria-pressed={repeatMode !== "off"} onClick={onCycleRepeat} title="Repeat">
+        <button type="button" className="bg-playbar-btn" data-tone="mode" aria-pressed={repeatMode !== "off"} disabled={controlsDisabled} onClick={onCycleRepeat} title="Repeat">
           <RepeatIcon mode={repeatMode} />
         </button>
       </div>
@@ -405,6 +409,7 @@ export default function Player({
               type="button"
               className="bg-playbar-btn"
               data-tone="more"
+              disabled={controlsDisabled || actions.length === 0}
               ref={moreButtonRef}
               onClick={(e) => {
                 e.stopPropagation();
@@ -427,7 +432,7 @@ export default function Player({
       {/* RIGHT: Auxiliary Controls */}
       <div className="bg-playbar-aux">
         {/* The way to add a beat while something plays: green, so it is seen. */}
-        <button type="button" className="bg-playbar-btn" data-tone="add" onClick={onAddBeat} title="Add beat">
+        <button type="button" className="bg-playbar-btn" data-tone="add" disabled={!onAddBeat} onClick={onAddBeat} title="Add beat">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         </button>
         <button
@@ -435,6 +440,7 @@ export default function Player({
           className="bg-playbar-btn"
           data-tone="mode"
           aria-pressed={queueOpen}
+          disabled={controlsDisabled}
           ref={queueButtonRef}
           onClick={() => {
             setShowVolume(false);
@@ -452,6 +458,7 @@ export default function Player({
         <div className="bg-playbar-volume">
           <button
             type="button"
+            disabled={controlsDisabled}
             ref={volumeButtonRef}
             className="bg-playbar-volume-button"
             aria-expanded={showVolume}
@@ -499,10 +506,7 @@ export default function Player({
       {menu && (
         <ContextMenu
           anchor={menu}
-          onEdit={() => onEdit(beat)}
-          onDetail={() => onDetail(beat)}
-          onAddToQueue={() => onAddToQueue(beat)}
-          onDelete={() => onDelete(beat)}
+          actions={actions}
           onClose={() => setMenu(null)}
         />
       )}

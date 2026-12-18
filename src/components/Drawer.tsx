@@ -11,7 +11,7 @@ import { Artwork } from "./ui";
 import ImageCropModal from "./ImageCropModal";
 import { ObjectLayer } from "./ObjectLayer";
 import { TagField } from "./TagField";
-import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars, Switch } from "../design-system/components";
+import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } from "../design-system/components";
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
 import { userAvatar } from "../features/social/userAvatar";
 import { appConfirm } from "../lib/dialog";
@@ -68,7 +68,6 @@ interface Props {
   onPublish?: (beat: Beat) => void;
   /** Present where the server shares: Copy link makes (or turns on) the beat's link and copies it. Absent, "Coming soon". */
   onCopyLink?: (beat: Beat) => void;
-  onSaveDownload?: (beat: Beat, downloadable: boolean) => Promise<boolean>;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -114,7 +113,7 @@ function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullab
   </div>;
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, onSaveDownload }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -491,7 +490,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <h2 id="bgo-beat-title">{data.name}</h2>
                 <Stars value={data.rating} />
                 {/* Until the detail says where it came from, the line keeps its place. */}
-                {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle, avatar: null })} alt="" />}
+                {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle })} alt="" />}
                   {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
@@ -525,11 +524,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                   })}
                 </List>
                 {isEdit && !copy && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
-                {!isEdit && !copy && onSaveDownload && (
-                  <List style={{ marginTop: 12 }}>
-                    <Row hover={false} title="Allow download" note="For this beat’s link, public profile and friend shares" end={<Switch label="Allow download" checked={!!beat.downloadable} onChange={allow => void onSaveDownload(beat, allow)} />} />
-                  </List>
-                )}
               </>}
 
               {errorLine}

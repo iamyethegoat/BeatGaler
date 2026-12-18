@@ -6,7 +6,7 @@ const { CatalogQueryError, inputInvalid } = require('./cursor');
 const HISTORY_PAGE = Object.freeze({ default: 20, max: 50 });
 const COWORK = Object.freeze({
   states: Object.freeze(['PENDING', 'ACTIVE', 'CLOSED']),
-  inviteDays: 7, mode: 'RESTRICTED', rights: 'LISTEN_DOWNLOAD', requiresFriend: true,
+  inviteDays: 7, mode: 'RESTRICTED', requiresFriend: true,
   editable: Object.freeze(PATCH_FIELDS.filter((field) => field !== 'rating')),
   current: Object.freeze(['LISTEN', 'DOWNLOAD', 'SAVE_COPY', 'PATCH', 'REPLACE']),
 });

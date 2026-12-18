@@ -4,7 +4,7 @@
 
 ## Topología de producción
 
-- EC2 `i-0053e156e4646e799` (`galer-cloud-prod`, us-east-2), nginx + `beatgaler-cloud.service` + `beatgaler-catalog-worker.service`.
+- EC2 `i-0f42024c9a80e7f65` (`galer-cloud-prod`, us-east-2), nginx + `beatgaler-cloud.service` + `beatgaler-catalog-worker.service`.
 - RDS PostgreSQL 18 `galer-cloud-prod`; credenciales en Secrets Manager (`beatgaler/prod/postgres`).
 - Salida a Internet del Cloud para medición: con `BEATGALER_DEPLOYMENT_ENV=production`, cada compra confirmada envía un evento a `eu.i.posthog.com` (`billing-purchase-analytics.js`). Si no llega, el cobro y el acceso no cambian.
 - Cloud: `/home/ec2-user/BeatGaler-releases/<sha12>/` (inmutable, `RELEASE_SHA`), activa = symlink `current`.
@@ -92,7 +92,7 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED` | — | true (bots reutilizados sin rotar; **no** es G2 PASS) |
 | `BEATGALER_CATALOG_DIRECT_PREWARM_BOTS` | 3 (por defecto) | 1 |
 | `BEATGALER_CATALOG_JOURNAL_DIR` (eliminación física) | — | **no configurado** (deshabilitada a propósito) |
-| Pool de bots | Bot20 `managed:false` | Bot01–03 gestionados por MANAGER (`getManagedBotToken`) |
+| Pool de bots | Bot20 `managed:false` | Bot01–Bot79 gestionados por MANAGER (`getManagedBotToken`) |
 | `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
 | `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
 
@@ -109,7 +109,7 @@ Tras desplegar el SHA de la Ola 2. Todo en la instancia como `ec2-user` con `bea
 Por SSM (cada orden, primero sin `--apply`; leer la salida con `aws ssm get-command-invocation --instance-id … --command-id …`):
 
 ```bash
-aws ssm send-command --region us-east-2 --instance-ids i-0053e156e4646e799 --document-name AWS-RunShellScript \
+aws ssm send-command --region us-east-2 --instance-ids i-0f42024c9a80e7f65 --document-name AWS-RunShellScript \
   --parameters 'commands=["sudo -u ec2-user /usr/local/bin/beatgaler-start drawers status"]'
 ```
 

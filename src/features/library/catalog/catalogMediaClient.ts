@@ -276,19 +276,20 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return streamGrant(a, note, signal, () => acquire(fileId, consumer, { signal }));
   }
 
-  // A new grant on every Play, even if this browser still has the audio in memory.
-  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal) {
+  // A new grant on every play or download, even if this browser still has the audio in memory.
+  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal, complete = false) {
     assertAccount();
-    const note = notePlay();
+    const note = complete ? null : notePlay();
     const path = `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/MASTER/access`;
     const wire = (await request<MediaAccessWire>("POST", path, { signal, body: {} })).json!;
     const a = { ...wire, encryption: await importMediaEncryption(wire.encryption) };
     if (a.plainSize !== a.encryption.parts.reduce((n, p) => n + p.plainSize, 0)) throw keyMissing("PLAIN_SIZE");
-    return streamGrant(a, note, signal, async () => {
+    const full = async () => {
       const { blob } = await readFile(a, null, signal, "audio");
       const url = createURL(blob);
       return { url, cacheKey: a.cacheKey, bytes: blob.size, release: () => revokeURL(url) };
-    });
+    };
+    return note ? streamGrant(a, note, signal, full) : full();
   }
 
   async function streamGrant(a: MediaAccess, note: ReturnType<typeof notePlay>, signal: AbortSignal | undefined,

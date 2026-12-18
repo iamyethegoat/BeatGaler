@@ -11,7 +11,7 @@
 // tamaños y SHA-256, más el SHA-256 en claro de cada parte de subida; el Worker de transporte compara cada parte antes de cifrarla y no sube
 // nada si el contenido no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca
 // entra en un error ni en un log.
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";

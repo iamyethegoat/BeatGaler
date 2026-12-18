@@ -93,7 +93,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
       let updated;
       if (op === 'accept') {
         await checkTarget(graph, client, uid, ctx.generation_id, guest, row.beat_id, row.folder_id);
-        const door = await insertDoorInTx(client, uid, { kind: 'COWORK', mode: COWORK.mode, rights: COWORK.rights,
+        const door = await insertDoorInTx(client, uid, { kind: 'COWORK', mode: COWORK.mode,
           beatIds: row.beat_id ? [row.beat_id] : [] });
         await client.query('INSERT INTO access_door_members(owner_user_id,door_id,member_user_id) VALUES ($1,$2,$3)',
           [uid, door.doorId, guest]);

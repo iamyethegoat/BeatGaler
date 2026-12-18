@@ -1,7 +1,7 @@
 /* The visitor's page (Ola 3 · W5): ported as it is from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a,
    brand on top) and, from 900px, the pack page of Gallery2 Visual (.vx-pack). Layout only: pile, rows, buttons and playbar are the
    design system's and the app's own pieces. */
-.sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: hidden; padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
+.sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: clip; padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
 /* With the playbar, the end of the list stays above it. */
 .sm[data-started] { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 
@@ -37,14 +37,8 @@
 /* Where the page sits in the middle of the screen (a beat's link, the missing link), it keeps to the top edge. */
 .sm:is([data-kind="link"], .sm-gone) > .sm-brand { position: absolute; left: 12px; right: 12px; margin: 0; top: calc(12px + env(safe-area-inset-top)); }
 
-/* The app's playbar (Gallery2's) in its approved narrow layout, fixed above the home indicator. A visitor has no library, queue or
-   beat menu, and a phone sets the volume with its own buttons: those controls stay out, the rest is untouched. */
-.sm .bg-playbar-btn:is([data-tone="mode"], [data-tone="more"], [data-tone="add"]), .sm .bg-playbar-volume { display: none; }
-@media (max-width: 760px) {
-  .sm .bg-playbar-frame { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; max-width: none; transform: none;
-    padding-top: 0; overflow: visible; pointer-events: auto; }
-  .sm .bg-playbar { min-width: 0; }
-}
+.sm-row-actions { display: flex; align-items: center; flex: none; margin-inline-start: auto; }
+.sm-row-actions [aria-haspopup="menu"] > .bg-icon { rotate: 90deg; }
 
 /* Notices: the system's toast, allowed to take two lines on a phone. */
 .sm-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px;

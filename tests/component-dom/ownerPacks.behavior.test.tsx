@@ -32,7 +32,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
   const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
     coverBeatIds: pack.beats.slice(0, 3), path: `/p/TOKEN-${pack.packId.slice(-1)}`, version: String(pack.version) });
-  const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, allowDownloads: true, createdAt: "2026-12-16T00:00:00Z",
+  const full = (pack: FakePack) => ({ ...summary(pack), state: pack.expiresAt && Date.parse(pack.expiresAt) <= Date.now() ? "EXPIRED" : pack.state, createdAt: "2026-12-16T00:00:00Z",
     beats: pack.beats.map((beatId, position) => { const beat = beats.get(beatId)!; return { beatId, position, name: beat.name, bpm: pack.meta?.[beatId]?.bpm ?? beat.bpm, key: pack.meta?.[beatId]?.key ?? beat.key, color: null, color2: null, hasArtwork: false }; }) });
   const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(input)).pathname.replace(/^\/api/, "");
@@ -111,9 +111,26 @@ async function mountGallery({ packs = packsOf(), sharing = true }: { packs?: Fak
 }
 
 describe("the Quick Packs row", () => {
+  it("a right click on a pack opens the same Pack options as the «···» of its page", async () => {
+    const g = await mountGallery();
+    const pack = g.row()!.querySelector("button[data-pack]")!;
+    const context = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 });
+    act(() => pack.dispatchEvent(context));
+    expect(context.defaultPrevented).toBe(true);
+    const labels = () => [...document.querySelectorAll('[aria-label="Pack options"] [role="menuitem"]')].map(item => item.textContent);
+    const fromContext = labels();
+    expect(fromContext).toEqual(["Copy link", "Edit", "Turn off link", "Delete pack"]);
+    press(menuItem("Edit"));
+    await flush();
+    expect(g.page()?.querySelector('[aria-label="Pack name"]')).not.toBeNull();
+    press(g.page()!.querySelector('button[aria-label="More options"]'));
+    expect(labels()).toEqual(fromContext);
+    await g.teardown();
+  });
+
   it("shows the packs on and off with their notes, never an expired one, and steps aside for a search or a tag", async () => {
     const g = await mountGallery();
-    const items = buttons(g.row()!).map((b) => [b.querySelector("b")!.textContent, b.querySelector("small")!.textContent]);
+    const items = [...g.row()!.querySelectorAll("button[data-pack]")].map((b) => [b.querySelector("b")!.textContent, b.querySelector("small")!.textContent]);
     expect(items).toEqual([["Dark pack", "Link on · 7 days left"], ["For nine", "Link off"], ["Rage ideas", "Link on · never expires"]]);
     expect(g.row()!.querySelectorAll("small > .bg-icon").length).toBe(3); // the yellow link symbol
     // The row comes before the grid, inside the same scroller.
@@ -176,7 +193,7 @@ describe("the owner's page of a pack", () => {
     expect(g.page()).toBeNull();
     expect(g.host.querySelector(".bg-catalog-track")).not.toBeNull();
     // The row was read again after the change: the new title is there.
-    expect(buttons(g.row()!).map((b) => b.querySelector("b")!.textContent)).toContain("Late night");
+    expect([...g.row()!.querySelectorAll("button[data-pack]")].map((b) => b.querySelector("b")!.textContent)).toContain("Late night");
     await g.teardown();
   });
 
@@ -240,18 +257,16 @@ describe("the owner's page of a pack", () => {
     expect(g.server.of(`/packs/${id(3)}/delete`)).toMatchObject([{ method: "POST", body: {}, headers: { "If-Match": '"3"' } }]);
     expect(g.page()).toBeNull();
     expect(notice()).toContain("Quick Pack deleted");
-    expect(buttons(g.row()!).map((b) => b.querySelector("b")!.textContent)).toEqual(["Dark pack", "For nine"]);
+    expect([...g.row()!.querySelectorAll("button[data-pack]")].map((b) => b.querySelector("b")!.textContent)).toEqual(["Dark pack", "For nine"]);
     await g.teardown();
   });
 
-  it("View as visitor opens the page the link opens; Copy link copies it", async () => {
+  it("the pack opens from Gallery and Copy link copies it without a visitor button", async () => {
     const g = await mountGallery();
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const clipboard = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText: clipboard }, configurable: true });
     await g.openPack("Dark pack");
-    press(byText("View as visitor", g.host));
-    expect(open).toHaveBeenCalledWith(`${window.location.origin}/p/TOKEN-1`, "_blank", "noopener");
+    expect(byText("View as visitor", g.host)).toBeUndefined();
     press(g.page()!.querySelector('button[aria-label="Copy link"]'));
     await flush(2);
     expect(clipboard).toHaveBeenCalledWith(`${window.location.origin}/p/TOKEN-1`);

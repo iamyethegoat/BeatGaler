@@ -2,8 +2,7 @@
 // Ola 2 · acceso compartido (DISENO-OLA2 §5; contrato §2.4, S6b): un visitante lee un archivo del beat de OTRO usuario a través de una puerta.
 //  - Una sola lectura en la instantánea del DUEÑO (libraryTx.read(ownerId)), con su cuarentena: los hechos de puertas (door-store) y la fila de
 //    acceso del archivo (media.loadAccessRow, la misma del dueño) salen de esa misma lectura. Sobre esos hechos decide la regla única
-//    (doors.decideAccess) con el propósito que fija el slot (D5): MASTER y ARTWORK escuchan; PROJECT y FILES:n descargan. La descarga respeta
-//    downloadOverridesBeat de cada tipo de puerta (tabla access_door_kinds).
+//    doors.decideAccess para todos los archivos del beat.
 //  - Sin enumeración: cualquier ausencia o denegación (beat, archivo, puerta, biblioteca o cuarentena del dueño) responde 404 NOT_FOUND.
 //  - La clave del archivo se desenvuelve después del COMMIT y solo si se concede; nunca va a logs ni a errores. El token de la puerta se
 //    reduce a su sha256 antes de tocar SQL y no se registra.
@@ -42,8 +41,8 @@ const TOKEN_DOOR_SQL = `SELECT d.door_id FROM access_doors d JOIN access_door_ki
   WHERE d.owner_user_id = $1 AND d.token_hash = $2 AND d.state = 'ACTIVE'
     AND (d.starts_at IS NULL OR d.starts_at <= $3::timestamptz) AND (d.expires_at IS NULL OR d.expires_at > $3::timestamptz)`;
 
-function slotPurpose(slotKey) {
-  try { return mediaModule.purposeOf(slotKey); } catch { return null; }
+function validSlot(slotKey) {
+  try { return mediaModule.validateSlot(slotKey); } catch { return null; }
 }
 
 function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = mediaModule, now = () => new Date() } = {}) {
@@ -58,7 +57,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     if (viewerId !== null && !isText(viewerId)) throw inputInvalid('VIEWER_ID');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
-    if (!slotPurpose(slotKey)) throw inputInvalid('SLOT_KEY');
+    if (!validSlot(slotKey)) throw inputInvalid('SLOT_KEY');
     if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX)) throw inputInvalid('DOOR_TOKEN');
     if (viewerId === ownerId) throw deny('OWNER_PATH'); // D4
     if (!fileKeys) throw noKeyring();
@@ -87,7 +86,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     if (viewerId !== null && !isText(viewerId)) throw inputInvalid('VIEWER_ID');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (doorToken !== null && !isToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
-    if (!Array.isArray(items) || items.length > MANY_MAX || !items.every((i) => i && isText(i.beatId) && slotPurpose(i.slotKey))) throw inputInvalid('ITEMS', { max: MANY_MAX });
+    if (!Array.isArray(items) || items.length > MANY_MAX || !items.every((i) => i && isText(i.beatId) && validSlot(i.slotKey))) throw inputInvalid('ITEMS', { max: MANY_MAX });
     if (viewerId === ownerId) throw deny('OWNER_PATH');
     if (!fileKeys) throw noKeyring();
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
@@ -121,7 +120,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   // Por qué no se concede (o null). La regla es pura: corre sobre los hechos de la instantánea ya cerrada, así un hecho mal formado llega al
   // router como 500 y no como SQL. Un archivo que no se puede servir (ACCESS_DENIED) se niega como cualquier otra cosa.
   function refusal(viewerId, facts, row, at = now()) {
-    const verdict = decideAccess({ viewerId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: row.purpose, now: at });
+    const verdict = decideAccess({ viewerId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, now: at });
     if (!verdict.allowed) return verdict.reason;
     return row.problem && row.problem.code === 'ACCESS_DENIED' ? row.problem.reason : null;
   }

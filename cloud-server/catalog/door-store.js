@@ -33,16 +33,15 @@ const HASH_RE = /^[0-9a-f]{64}$/;
 const KIND_RE = /^[A-Z][A-Z_]{0,31}$/;
 const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const MODES = new Set(['OPEN', 'RESTRICTED']);
-const RIGHTS = new Set(['LISTEN', 'LISTEN_DOWNLOAD']);
 const DOOR_BEATS_MAX = 500;
 const FACTS_MANY_MAX = 48;
 const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK']);
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
-const KINDS_SQL = 'SELECT kind, priority, download_overrides_beat, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds';
-// Estado de los beats ($2) en la generación activa, su fila de compartir (sin fila: PRIVATE y no descargable) y si sale en público.
+const KINDS_SQL = 'SELECT kind, priority, scope, restricted_only, needs_token, requires_friend FROM access_door_kinds';
+// Estado de los beats ($2) en la generación activa, su fila de compartir (sin fila: PRIVATE) y si sale en público.
 // Un beat retirado no sale: para las puertas no existe.
-const BEATS_SQL = `SELECT b.beat_id, b.state, coalesce(s.downloadable, false) AS downloadable,
+const BEATS_SQL = `SELECT b.beat_id, b.state,
     coalesce(s.beat_id IS NOT NULL AND ${publicBeatSql('b', 's')}, false) AS profile_visible
   FROM catalog_libraries l
   JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = ANY($2::text[])
@@ -57,7 +56,7 @@ const DOORS_SQL = `WITH ids AS (SELECT DISTINCT unnest($2::text[]) AS beat_id),
       JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id JOIN access_door_kinds k ON k.kind = d.kind AND k.scope = 'PROFILE_PUBLIC'
       WHERE p.user_id = $1
     UNION SELECT ids.beat_id, d.door_id FROM ids CROSS JOIN access_doors d WHERE d.owner_user_id = $1 AND d.token_hash = $4)
-  SELECT reach.beat_id, d.door_id, d.kind, d.mode, d.rights, d.state, d.starts_at, d.expires_at,
+  SELECT reach.beat_id, d.door_id, d.kind, d.mode, d.state, d.starts_at, d.expires_at,
     EXISTS (SELECT 1 FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND db.beat_id = reach.beat_id) AS covers_beat,
     ($3::text IS NOT NULL AND EXISTS (SELECT 1 FROM social_friendships f
       WHERE f.user_a = least($1, $3) AND f.user_b = greatest($1, $3))) AS friend_match,
@@ -67,23 +66,23 @@ const DOORS_SQL = `WITH ids AS (SELECT DISTINCT unnest($2::text[]) AS beat_id),
   FROM reach JOIN access_doors d ON d.owner_user_id = $1 AND d.door_id = reach.door_id
   WHERE d.kind <> 'COWORK'
   ORDER BY reach.beat_id, d.door_id`;
-const COWORK_SQL = `SELECT b.beat_id, d.door_id, d.kind, d.mode, d.rights, d.state, d.starts_at, d.expires_at,
+const COWORK_SQL = `SELECT b.beat_id, d.door_id, d.kind, d.mode, d.state, d.starts_at, d.expires_at,
   c.grant_id, c.version::text AS grant_version, c.generation_id,
   true AS covers_beat, true AS friend_match, true AS member_match, false AS token_match
   ${cowork.scopeSql} AND b.beat_id=ANY($4::text[])`;
-const DOOR_COLUMNS = `door_id, kind, mode, rights, state, version::text AS version, token_kek_version, starts_at, expires_at, created_at, revoked_at`;
+const DOOR_COLUMNS = `door_id, kind, mode, state, version::text AS version, token_kek_version, starts_at, expires_at, created_at, revoked_at`;
 
 // access_door_kinds → Map(kind → fila con la forma de doors.DOOR_KINDS). Sin caché aquí: el almacén la guarda para todo el proceso.
 async function loadDoorKinds(queryable) {
   const rows = (await queryable.query(KINDS_SQL)).rows;
   return new Map(rows.map((r) => [r.kind, Object.freeze({
-    priority: r.priority, downloadOverridesBeat: r.download_overrides_beat, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend,
+    priority: r.priority, scope: r.scope, restrictedOnly: r.restricted_only, needsToken: r.needs_token, requiresFriend: r.requires_friend,
   })]));
 }
 
 const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 const doorDto = (r) => ({
-  doorId: r.door_id, kind: r.kind, mode: r.mode, rights: r.rights, state: r.state, version: r.version,
+  doorId: r.door_id, kind: r.kind, mode: r.mode, state: r.state, version: r.version,
   startsAt: iso(r.starts_at), expiresAt: iso(r.expires_at), createdAt: iso(r.created_at), revokedAt: iso(r.revoked_at),
 });
 
@@ -113,12 +112,12 @@ async function assertActiveBeats(client, uid, beatIds) {
 // Crea una puerta (y sus beats, en orden) en la transacción del llamador, sin idempotencia ni revisión propias: la fila queda escrita antes
 // de volver. Un beat ausente o fuera de ACTIVE → 404. Las reglas de cada tipo las impone el trigger de 0054 (BGN04 → 409). → doorDto
 // expiresAt (ISO) o expiresInDays (la fecha la pone SQL: now() + días). tokenHash y kekVersion solo para los tipos con token.
-async function insertDoorInTx(client, uid, { doorId = `door-${crypto.randomUUID()}`, kind, mode, rights, beatIds = [], startsAt = null, expiresAt = null,
+async function insertDoorInTx(client, uid, { doorId = `door-${crypto.randomUUID()}`, kind, mode, beatIds = [], startsAt = null, expiresAt = null,
   expiresInDays = null, tokenHash = null, kekVersion = null } = {}) {
   if (beatIds.length) await assertActiveBeats(client, uid, beatIds);
-  const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version, starts_at, expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, coalesce($9::timestamptz, now() + make_interval(days => $10::int))) RETURNING ${DOOR_COLUMNS}`,
-  [uid, doorId, kind, mode, rights, tokenHash, kekVersion, startsAt, expiresAt, expiresInDays])).rows[0];
+  const door = (await client.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version, starts_at, expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, coalesce($8::timestamptz, now() + make_interval(days => $9::int))) RETURNING ${DOOR_COLUMNS}`,
+  [uid, doorId, kind, mode, tokenHash, kekVersion, startsAt, expiresAt, expiresInDays])).rows[0];
   if (beatIds.length) {
     await client.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position)
       SELECT $1, $2, b.beat_id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(beat_id, ord)`, [uid, doorId, beatIds]);
@@ -198,7 +197,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   }
 
   // ---------- hechos para decideAccess (en la lectura del dueño) ----------
-  // beatIds (1..48, distintos o no) → Map(beatId → { beat: { ownerId, state, profileVisible, downloadable } | null, doors, kinds }), en dos
+  // beatIds (1..48, distintos o no) → Map(beatId → { beat: { ownerId, state, profileVisible } | null, doors, kinds }), en dos
   // consultas. beat null: no existe en la generación activa o tiene retirada BEAT. profileVisible: sale en el perfil público (publicBeatSql).
   async function loadFactsMany(client, { ownerId, beatIds, viewerId = null, doorTokenHash = null, grantId = null } = {}) {
     if (!isText(ownerId) || !Array.isArray(beatIds) || beatIds.length < 1 || beatIds.length > FACTS_MANY_MAX || !beatIds.every((b) => isText(b))
@@ -215,7 +214,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
       for (const r of (await client.query(...query)).rows) {
         doors.get(r.beat_id).push({
           ...(r.grant_id && { grantId: r.grant_id, grantVersion: r.grant_version, generationId: r.generation_id }),
-          doorId: r.door_id, ownerId, kind: r.kind, mode: r.mode, rights: r.rights, state: r.state, startsAt: r.starts_at, expiresAt: r.expires_at,
+          doorId: r.door_id, ownerId, kind: r.kind, mode: r.mode, state: r.state, startsAt: r.starts_at, expiresAt: r.expires_at,
           friendMatch: r.friend_match, coversBeat: r.covers_beat, memberMatch: r.member_match, tokenMatch: r.token_match,
         });
       }
@@ -223,7 +222,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
     return new Map(ids.map((id) => {
       const b = beats.get(id);
       return [id, b
-        ? { beat: { ownerId, state: b.state, profileVisible: b.profile_visible === true, downloadable: b.downloadable === true }, doors: doors.get(id), kinds }
+        ? { beat: { ownerId, state: b.state, profileVisible: b.profile_visible === true }, doors: doors.get(id), kinds }
         : { beat: null, doors: [], kinds }];
     }));
   }
@@ -237,18 +236,17 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   // beatIds: los beats ACTIVE que abre una puerta de alcance ITEMS, en orden (vacío para PROFILE_PUBLIC). PACK y LINK no se crean aquí
   // (400 KIND_MANAGED): son de share-store, con su título, sus límites de plan y su enlace. Si otro tipo pidiera token, el servidor lo deriva
   // (door-tokens), guarda su sha256 y la versión de la clave, y lo devuelve solo en la respuesta que crea la puerta.
-  async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, rights, beatIds = [], memberUserIds = [], inTx = null, startsAt = null, expiresAt = null } = {}) {
+  async function createDoor({ userId, era, epoch, idempotencyKey, kind, mode, beatIds = [], memberUserIds = [], inTx = null, startsAt = null, expiresAt = null } = {}) {
     if (typeof kind !== 'string' || !KIND_RE.test(kind)) throw inputInvalid('KIND');
     if (MANAGED_KINDS.has(kind)) throw inputInvalid('KIND_MANAGED');
     if (!MODES.has(mode)) throw inputInvalid('MODE');
-    if (!RIGHTS.has(rights)) throw inputInvalid('RIGHTS');
     if (!Array.isArray(beatIds) || beatIds.length > DOOR_BEATS_MAX || !beatIds.every((b) => isText(b)) || new Set(beatIds).size !== beatIds.length) throw inputInvalid('BEAT_IDS', { max: DOOR_BEATS_MAX });
     if (!Array.isArray(memberUserIds) || memberUserIds.length > 50 || !memberUserIds.every(id => isText(id) && id !== userId)
       || new Set(memberUserIds).size !== memberUserIds.length) throw inputInvalid('MEMBER_USER_IDS');
     const starts = instantOf(startsAt, 'STARTS_AT');
     const expires = instantOf(expiresAt, 'EXPIRES_AT');
     if (expires !== null && (Date.parse(expires) <= new Date(now()).getTime() || (starts !== null && Date.parse(expires) <= Date.parse(starts)))) throw inputInvalid('EXPIRES_AT');
-    const request = { kind, mode, rights, beatIds, startsAt: starts, expiresAt: expires };
+    const request = { kind, mode, beatIds, startsAt: starts, expiresAt: expires };
     if (memberUserIds.length) request.memberUserIds = memberUserIds;
     let issued = null;
     const out = await command('createDoor', { userId, era, epoch, idempotencyKey }, request, async (client, uid) => {
@@ -260,7 +258,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
         if (!tokens) throw new Error('createDoorStore requires door tokens for a kind that needs a token');
         issued = tokens.tokenFor({ ownerId: uid, doorId });
       }
-      const door = await insertDoor(client, uid, { doorId, kind, mode, rights, token: issued, startsAt: starts, expiresAt: expires, beatIds });
+      const door = await insertDoor(client, uid, { doorId, kind, mode, token: issued, startsAt: starts, expiresAt: expires, beatIds });
       if (memberUserIds.length) await client.query(`INSERT INTO access_door_members(owner_user_id, door_id, member_user_id)
         SELECT $1, $2, unnest($3::text[])`, [uid, doorId, memberUserIds]);
       if (inTx) await inTx(client, uid, door);

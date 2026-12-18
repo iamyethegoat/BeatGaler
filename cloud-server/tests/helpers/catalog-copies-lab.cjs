@@ -88,14 +88,13 @@ async function seedBeat(pool, m, lib, name) {
   assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
   return op.beatId;
 }
-const sharing = (pool, lib, beatId, privacy, downloadable) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, $3, $4)
-  ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, downloadable = EXCLUDED.downloadable, version = catalog_beat_sharing.version + 1`, [lib.userId, beatId, privacy, downloadable]);
-const openDoor = (m, lib, beatId, over) => m.doorStore.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', beatIds: [beatId], ...over });
+const sharing = (pool, lib, beatId, privacy) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, $3)
+  ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, version = catalog_beat_sharing.version + 1`, [lib.userId, beatId, privacy]);
+const openDoor = (m, lib, beatId, over) => m.doorStore.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', beatIds: [beatId], ...over });
 // Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
-// Un beat tiene un solo enlace: pedirlo otra vez con allowDownload cambia su descarga sin cambiar el token.
 const tokenOf = (share) => share.path.split('/').pop();
 const linkFor = async (m, lib, beatId) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId }); return { ...link, doorToken: tokenOf(link) }; };
-const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, allowDownloads: true, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };
+const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };
 const currentFile = async (pool, uid, beatId, slot) => (await pool.query('SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = $3', [uid, beatId, slot])).rows[0].file_id;
 
 module.exports = { prepareLab, auth, modules, nativeLibrary, hdrOf, drain, seedBeat, sharing, openDoor, tokenOf, linkFor, packFor, currentFile, key, sha };

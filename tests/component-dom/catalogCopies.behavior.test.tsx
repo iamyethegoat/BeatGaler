@@ -14,7 +14,7 @@ vi.mock("../../src/platform", () => ({
 import Drawer from "../../src/components/Drawer";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
 import { createGalleryBeatEditor } from "../../src/features/library/catalog/catalogBeatEditor";
-import { canSaveCopy, createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
+import { createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
 import { beatFromCatalogDetail } from "../../src/features/library/catalog/catalogMutations";
 import { errorNotice, successNotice } from "../../src/lib/notice";
 import { createCopiesFake } from "../helpers/copiesFake";
@@ -22,7 +22,7 @@ import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarnes
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const haze = { ownerId: "u-sol", beatId: "b-haze", download: true };
+const haze = { ownerId: "u-sol", beatId: "b-haze" };
 const dto: CatalogBeatDto = {
   id: "b-copy-1", version: "1", state: "ACTIVE", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 3, color: null, color2: null,
   artwork: null, playback: { fileId: "f-mp3", revision: "1" }, hasArtwork: false, hasWav: true, hasStems: false, hasProject: false, fileCount: 2,
@@ -34,7 +34,7 @@ function keys() { let n = 0; return () => `key-${++n}`; }
 
 describe("saving a copy (POST /catalog/v1/copies)", () => {
   it("sends the shared beat with CSRF, era, epoch and an Idempotency-Key; the door's token only when there is one", async () => {
-    const fake = createCopiesFake({ shared: [haze, { ownerId: "u-sol", beatId: "b-link", download: true, doorToken: "t".repeat(24) }] });
+    const fake = createCopiesFake({ shared: [haze, { ownerId: "u-sol", beatId: "b-link", doorToken: "t".repeat(24) }] });
     const copies = createCatalogCopies({ commands: fake.commands, newKey: keys() });
     expect(await copies.save(haze)).toEqual({ status: "saved", beatId: "b-copy-1" });
     expect(await copies.save({ ownerId: "u-sol", beatId: "b-link", doorToken: "t".repeat(24) })).toEqual({ status: "saved", beatId: "b-copy-2" });
@@ -56,11 +56,11 @@ describe("saving a copy (POST /catalog/v1/copies)", () => {
   });
 
   it("reads each refusal of Galer Cloud: the limit of the plan, a beat that changed, and one 404 for everything not shared", async () => {
-    const fake = createCopiesFake({ maxCopies: 1, shared: [haze, { ownerId: "u-sol", beatId: "b-two", download: true }, { ownerId: "u-sol", beatId: "b-listen", download: false }, { ownerId: "u-me", beatId: "b-mine", download: true }] });
+    const fake = createCopiesFake({ maxCopies: 1, shared: [haze, { ownerId: "u-sol", beatId: "b-two" }, { ownerId: "u-me", beatId: "b-mine" }] });
     const copies = createCatalogCopies({ commands: fake.commands, newKey: keys() });
     await copies.save(haze);
     expect(await copies.save({ ownerId: "u-sol", beatId: "b-two" })).toEqual({ status: "limit", max: 1 });
-    for (const beatId of ["b-listen", "b-nowhere"]) expect(await copies.save({ ownerId: "u-sol", beatId })).toEqual({ status: "gone" });
+    for (const beatId of ["b-nowhere"]) expect(await copies.save({ ownerId: "u-sol", beatId })).toEqual({ status: "gone" });
     expect(await copies.save({ ownerId: "u-me", beatId: "b-mine" })).toEqual({ status: "gone" });
     fake.state.maxCopies = 20;
     fake.state.shared[1].changing = true;
@@ -70,7 +70,7 @@ describe("saving a copy (POST /catalog/v1/copies)", () => {
   });
 
   it("a key that Galer Cloud holds for another request is dropped: the next attempt works", async () => {
-    const fake = createCopiesFake({ shared: [haze, { ownerId: "u-sol", beatId: "b-two", download: true }] });
+    const fake = createCopiesFake({ shared: [haze, { ownerId: "u-sol", beatId: "b-two" }] });
     const copies = createCatalogCopies({ commands: fake.commands, newKey: (() => { const all = ["same", "same", "fresh"]; return () => all.shift()!; })() });
     await copies.save(haze);
     const clash = await copies.save({ ownerId: "u-sol", beatId: "b-two" });
@@ -78,15 +78,8 @@ describe("saving a copy (POST /catalog/v1/copies)", () => {
     expect(await copies.save({ ownerId: "u-sol", beatId: "b-two" })).toEqual({ status: "saved", beatId: "b-copy-2" });
   });
 
-  it("\"Save a copy\" is offered only where the beat can be downloaded, to a signed-in person who is not its owner", () => {
-    expect(canSaveCopy({ ownerId: "u-sol", download: true }, "u-me")).toBe(true);
-    expect(canSaveCopy({ ownerId: "u-sol", download: false }, "u-me")).toBe(false);
-    expect(canSaveCopy({ ownerId: "u-sol", download: true }, null)).toBe(false);
-    expect(canSaveCopy({ ownerId: "u-me", download: true }, "u-me")).toBe(false);
-  });
-
   it("the action says what happened: saved shows it in the Gallery, saved before opens that copy, the limit names the number", async () => {
-    const fake = createCopiesFake({ maxCopies: 1, shared: [haze, { ownerId: "u-sol", beatId: "b-two", download: true }] });
+    const fake = createCopiesFake({ maxCopies: 1, shared: [haze, { ownerId: "u-sol", beatId: "b-two" }] });
     const ports = { setNotice: vi.fn(), refresh: vi.fn(), openCopy: vi.fn() };
     const save = createSaveCopyAction({ copies: createCatalogCopies({ commands: fake.commands }), ...ports });
     await save(haze);

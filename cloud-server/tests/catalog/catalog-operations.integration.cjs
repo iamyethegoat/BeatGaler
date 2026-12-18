@@ -474,7 +474,7 @@ test('Ola 6: archive once per commit, protect references, restore all slots and 
   assert.equal((await history.restore({ ...request, idempotencyKey: key(), historyId: previous.history_id, ifMatch: '"4"' })).version, '5');
   assert.deepEqual(await slots(), current);
   assert.equal((await pool.query('SELECT has_artwork FROM catalog_beats')).rows[0].has_artwork, true);
-  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '5', sharing: { downloadable: true } });
+  await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '5', sharing: { privacy: 'PUBLIC' } });
   assert.equal(await count(), 4);
   await cmd.patchBeat({ ...hdr, beatId, idempotencyKey: key(), expectedVersion: '6', patch: { artwork: null } });
   assert.deepEqual((await slots()).map((r) => r.slot_key), ['MASTER']);

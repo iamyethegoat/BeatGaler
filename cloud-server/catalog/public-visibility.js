@@ -5,8 +5,7 @@
 //    una carpeta, la carpeta no tiene retirada FOLDER activa (una carpeta retirada no sale en el perfil, y sus beats tampoco); y el perfil del
 //    dueño existe y no tiene retirada PROFILE activa. Sin fila de compartir: PRIVATE.
 //  - Una carpeta sale si es PUBLIC, no tiene retirada FOLDER y tiene al menos un beat que sale (una carpeta pública vacía no sale).
-//  - Un perfil sale si no tiene retirada PROFILE y tiene al menos un beat que sale (D11: todas las cuentas tienen perfil, pero solo se ve
-//    desde fuera si tiene algo público; una carpeta que sale tiene un beat que sale).
+//  - Un perfil existente se ve por su enlace salvo retirada. El descubrimiento requiere al menos un beat público.
 // Fragmentos SQL sobre alias del llamador; los alias internos llevan el prefijo pv_ para no chocar con los suyos. Sin parámetros: todo se
 // ata a las columnas del dueño de la fila, así ninguna consulta puede pasar otra generación u otro dueño por error.
 
@@ -37,11 +36,12 @@ function publicFolderSql(f = 'f') {
     WHERE pv_fs.owner_user_id = ${f}.user_id AND pv_fs.folder_id = ${f}.folder_id))`;
 }
 
-// Perfil `p` (catalog_public_profiles) que se ve desde fuera.
+const visibleProfileSql = (p = 'p') => `NOT ${heldSql('PROFILE', `${alias(p)}.user_id`, `${p}.profile_id`)}`;
+
+// Perfil que aparece en el descubrimiento.
 function publicProfileSql(p = 'p') {
-  alias(p);
-  return `(NOT ${heldSql('PROFILE', `${p}.user_id`, `${p}.profile_id`)}
+  return `(${visibleProfileSql(p)}
   AND EXISTS (SELECT 1 FROM catalog_beat_sharing pv_ps JOIN catalog_beats pv_pb ON ${beatOn('pv_pb', 'pv_ps')} WHERE pv_ps.owner_user_id = ${p}.user_id))`;
 }
 
-module.exports = { publicBeatSql, publicFolderSql, publicProfileSql, heldSql };
+module.exports = { publicBeatSql, publicFolderSql, publicProfileSql, visibleProfileSql, heldSql };

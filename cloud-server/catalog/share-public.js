@@ -6,7 +6,7 @@
 //  - Un token de forma inválida, desconocido, de una puerta apagada, caducada o revocada, de un dueño en cuarentena o sin biblioteca: el mismo
 //    404 NOT_FOUND. Más de notFound.max fallos 404 de un origen en la ventana → 429 RATE_LIMITED durante blockMs.
 //  - El dueño se resuelve por el hash del token (door-store.resolveToken) y todo lo demás ocurre en su instantánea, con su cuarentena.
-//  - Decisiones del propietario (§9): solo se descarga el MP3. `files` lleva solo MASTER y solo si la puerta permite descargar; en `access`
+//  - Decisiones del propietario (§9): solo se descarga el MP3. `files` lleva solo MASTER; en `access`
 //    solo se piden MASTER y ARTWORK, y PROJECT o FILES:n son null siempre.
 //  - Las respuestas no llevan id de usuario ni de puerta; la cacheKey del público no lleva el dueño (shared-media).
 
@@ -33,7 +33,7 @@ const rateLimited = (retryAfterMs) => new CatalogQueryError('RATE_LIMITED', 429,
 const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 
 // La puerta viva del token (no PAUSED ni REVOKED, dentro de su ventana y de un tipo con token), con lo que necesita la página.
-const DOOR_SQL = `SELECT d.kind, d.rights, d.expires_at, k.download_overrides_beat AS overrides, p.title
+const DOOR_SQL = `SELECT d.kind, d.expires_at, p.title
   FROM access_doors d JOIN access_door_kinds k ON k.kind = d.kind AND k.needs_token
   LEFT JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   WHERE d.owner_user_id = $1 AND d.door_id = $2 AND d.state = 'ACTIVE'
@@ -42,10 +42,9 @@ const DOOR_SQL = `SELECT d.kind, d.rights, d.expires_at, k.download_overrides_be
 const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2,
     (b.has_artwork OR EXISTS (SELECT 1 FROM catalog_current_files a WHERE a.user_id = b.user_id AND a.generation_id = b.generation_id
       AND a.beat_id = b.beat_id AND a.slot_key = 'ARTWORK')) AS has_artwork,
-    coalesce(s.downloadable, false) AS downloadable, m.filename, m.mime, m.plain_size
+    m.filename, m.mime, m.plain_size
   FROM access_door_beats db
   JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $3 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
-  LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
   LEFT JOIN LATERAL (SELECT fv.filename, fv.mime,
       (SELECT CASE WHEN count(*) > 0 AND count(*) = count(p.plain_size) THEN sum(p.plain_size) END FROM catalog_file_parts p
         WHERE p.user_id = fv.user_id AND p.generation_id = fv.generation_id AND p.file_id = fv.file_id)::text AS plain_size
@@ -53,10 +52,9 @@ const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bp
     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'MASTER' AND fv.status = 'VERIFIED') m ON true
   WHERE db.owner_user_id = $1 AND db.door_id = $2 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}
   ORDER BY db.position, db.beat_id LIMIT ${BEATS_MAX}`;
-// El beat está en la puerta, ACTIVE y sin retirada; `downloadable` dice si su MASTER se descarga por ella (como `files` de la página).
-const MEMBER_SQL = `SELECT coalesce(s.downloadable, false) AS downloadable FROM access_door_beats db
+// El beat está en la puerta, ACTIVE y sin retirada.
+const MEMBER_SQL = `SELECT 1 FROM access_door_beats db
   JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $4 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
-  LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
   WHERE db.owner_user_id = $1 AND db.door_id = $2 AND db.beat_id = $3 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}`;
 // Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas. Los guardados llegan con la Ola 5.
 const COUNT_SQL = Object.freeze({
@@ -153,7 +151,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
       Promise.resolve().then(() => handle || ownerNameOf(ref.ownerId)).catch(() => null),
       sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: wanted }),
     ]);
-    const out = { page: { ...page, ...(page.downloads && { ownerId: shareOwnerRef(tokenHashOf(token), ref.ownerId) }), ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
+    const out = { page: { ...page, ownerId: shareOwnerRef(tokenHashOf(token), ref.ownerId), ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
       prefetch: prefetch.filter((i) => i.access).map((i) => ({ beatId: i.beatId, slot: i.slotKey, access: i.access })) };
     if (session.error) {
       // Sin arriendo la página se ve igual; el cliente vuelve a pedir la sesión pasado sessionRetryAfterMs.
@@ -167,17 +165,16 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   });
 
   function pageOf(door, rows) {
-    const downloadsOn = door.rights === 'LISTEN_DOWNLOAD';
     const beats = rows.map((r) => {
-      const download = downloadsOn && (door.overrides === true || r.downloadable === true) && r.filename && r.plain_size !== null;
+      const hasMasterInfo = r.filename && r.plain_size !== null;
       return {
         beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, color: r.color, color2: r.color2, hasArtwork: r.has_artwork === true,
-        files: download ? [{ slot: 'MASTER', filename: r.filename, mime: r.mime, plainSize: Number(r.plain_size) }] : [],
+        files: hasMasterInfo ? [{ slot: 'MASTER', filename: r.filename, mime: r.mime, plainSize: Number(r.plain_size) }] : [],
       };
     });
     return {
       kind: door.kind, title: door.kind === 'PACK' ? door.title : beats[0].name, expiresAt: iso(door.expires_at),
-      downloads: beats.some((b) => b.files.length > 0), beats,
+      beats,
     };
   }
 
@@ -228,8 +225,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   });
 
   // ---------- POST /share/v1/played y /share/v1/downloaded {token, visitor, beatId} ----------
-  // Cuenta una reproducción (o una descarga) del beat en la puerta: una por visitante, beat y playedMs. La precarga de open no cuenta; una
-  // descarga solo cuenta si la puerta deja descargar ese beat.
+  // Cuenta una reproducción (o una descarga) del beat en la puerta: una por visitante, beat y playedMs. La precarga de open no cuenta.
   const counter = (column) => op(async ({ token, visitor, beatId }) => {
     const visitorHash = visitorHashOf(visitor);
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
@@ -238,10 +234,9 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     let first = false;
     try {
       return await asOwner('deriveWrite', ref.ownerId, async ({ client, uid, ctx }) => {
-        const door = await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
+        await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
         const member = (await client.query(MEMBER_SQL, [uid, ref.doorId, beatId, ctx.active_generation_id])).rows[0];
         if (!member) throw hidden();
-        if (column === 'downloads' && !(door.rights === 'LISTEN_DOWNLOAD' && (door.overrides === true || member.downloadable === true))) return { counted: false };
         first = lim.once(seenKey);
         if (first) await client.query(COUNT_SQL[column], column === 'plays' ? [uid, ref.doorId, new Date(now())] : [uid, ref.doorId]);
         return { counted: first };

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { createShareApi, isShareNotFound, parseSharePath } from "./shareApi";
 import { createShareMedia } from "./shareMedia";
 import { createShareTransport, type ShareTransportRuntime } from "./shareTransport";
+import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton, type ShareSession } from "./SharePackPage";
 
 type ShareView = { state: "loading" } | { state: "ready"; session: ShareSession } | { state: "missing" } | { state: "failed" };
@@ -24,7 +25,9 @@ export function startSharePage(container: HTMLElement, { pathname, prewarm, conn
     );
   }
   const root = createRoot(container);
-  root.render(<ShareApp opening={opening} kind={target?.kind === "LINK" ? "link" : "pack"} />);
+  root.render(<ShareErrorBoundary fallback={(error) => <main className="sm bg-root" role="alert"><p>Something went wrong on this page. Reload to try again.</p><pre>{error}</pre></main>}>
+    <ShareApp opening={opening} kind={target?.kind === "LINK" ? "link" : "pack"} />
+  </ShareErrorBoundary>);
   return root;
 }
 
@@ -48,7 +51,7 @@ export async function connectShare({ token, runtime, audio, fetchImpl }: {
   transport.adopt(open);
   return {
     page: open.page,
-    report: { doorToken: token },
+    report: { doorToken: token, submit: api.reportContent },
     media: createShareMedia({ api, transport, prefetch: open.prefetch }),
     audio,
     played: beatId => { void api.played(beatId).catch(() => {}); },

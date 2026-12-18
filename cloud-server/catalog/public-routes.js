@@ -1,16 +1,14 @@
 'use strict';
-// Ola 4 · S8 — HTTP de perfiles, carpetas, foto, denuncias y galería pública (DISENO-OLA4 §2.8 y §4). Solo glue HTTP: lo monta
+// Ola 4 · S8 — HTTP de perfiles, carpetas, denuncias y galería pública (DISENO-OLA4 §2.8 y §4). Solo glue HTTP: lo monta
 // routes.createCatalogRouter en su mismo router, bajo /catalog/v1 y con `Cache-Control: no-store`.
 // Todo tras BEATGALER_DOORS_ENABLED: sin `publicSide` (bandera apagada) cada ruta responde 404 NOT_FOUND.
 //  Con sesión (las órdenes llevan Idempotency-Key, X-Catalog-Era y X-Catalog-Epoch; sin ellas → 428):
-//   - GET|PUT /me/profile (If-Match `W/"p-<v>"` o `If-None-Match: *`; ETag), GET /me/profile/handle-check?handle= (20/min por cuenta),
-//     GET /me/profile/image/access (la foto del dueño, también con el perfil sin publicar).
+//   - GET|PUT /me/profile (If-Match `W/"p-<v>"` o `If-None-Match: *`; ETag), GET /me/profile/handle-check?handle= (20/min por cuenta).
 //   - GET|POST /folders, PATCH /folders/:folderId y POST /folders/:folderId/delete (If-Match `W/"f-<v>"`), POST /folders/:folderId/items y
 //     /items/remove.
-//   - POST /profile-images, /profile-images/:imageId/publish y /cancel (el camino del MAIN: el Cloud no ve los bytes).
 //   - GET /moderation, POST /moderation/reports/:reportId/appeal y POST /public/reports (Idempotency-Key).
-//  Con sesión opcional (/public/profiles/:handle…): perfil, beats, beat, tags, carpetas, carpeta, beats de carpeta, acceso en lote y acceso a
-//  la foto. Límite de peticiones en memoria por cuenta o por origen (PUBLIC_LIMITS; con sesión, el doble) → 429 RATE_LIMITED con Retry-After.
+//  Con sesión opcional (/public/profiles/:handle…): perfil, beats, beat, tags, carpetas, carpeta, beats de carpeta y acceso en lote.
+//  Límite de peticiones en memoria por cuenta o por origen (PUBLIC_LIMITS; con sesión, el doble) → 429 RATE_LIMITED con Retry-After.
 //  Toda negativa de una ruta pública responde el mismo 404, byte a byte (sin enumeración).
 // La sesión opcional pasa por el resolutor de sesión: una cookie caducada recibe su 401 y se borra; el cliente repite sin sesión.
 
@@ -46,8 +44,8 @@ function folderVersion(req, fallback) {
   return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1').replace(/^f-/, '');
 }
 
-// publicSide: { profiles, folders, gallery, moderation, images, limits? } (catalog-assembly.assemblePublicSide) o null.
-// handle, writeHeaders, eraHeaders, body y respondError son los del router del catálogo; getActor(req) → la sesión resuelta o null.
+// publicSide: { profiles, folders, gallery, moderation, limits? } (catalog-assembly.assemblePublicSide) o null.
+// handle, writeHeaders, body y respondError son los del router del catálogo; getActor(req) → la sesión resuelta o null.
 function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, writeHeaders, eraHeaders, body, respondError, log = () => {} }) {
   const pub = publicSide;
   const limits = pub ? pub.limits || createPublicLimits() : null;
@@ -78,7 +76,6 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
     take('handleCheck', `u:${userId}`);
     return { body: await pub.profiles.checkHandle({ userId, handle: req.query.handle }) };
   }));
-  router.get(`${prefix}/me/profile/image/access`, signed(async (_req, _res, userId) => ({ status: 201, body: await pub.images.access({ userId }) })));
 
   const folderBody = (res, r) => { if (r.folder) res.setHeader('ETag', etagOf('f', r.folder.version)); return r; };
   router.get(`${prefix}/folders`, signed(async (_req, _res, userId) => ({ body: await pub.folders.list({ userId }) })));
@@ -98,17 +95,6 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
     folderId: req.params.folderId, beatIds: body(req).beatIds })) })));
   router.post(`${prefix}/folders/:folderId/items/remove`, signed(async (req, res, userId) => ({ body: folderBody(res, await pub.folders.removeItems({ userId, ...writeHeaders(req),
     folderId: req.params.folderId, beatIds: body(req).beatIds })) })));
-
-  // Foto de perfil: identidad del envío y clave envuelta antes del efecto (C7.8); el ticket se ata al arriendo de esta sesión web.
-  router.post(`${prefix}/profile-images`, signed(async (req, _res, userId, actor) => {
-    const b = body(req);
-    return { status: 201, body: await pub.images.begin({ userId, webSessionHash: actor.sessionHash, sessionId: b.sessionId ?? null, ...eraHeaders(req),
-      plainSize: b.plainSize, sizeBytes: b.sizeBytes, sha256: b.sha256, keyId: b.keyId, key: b.key }) };
-  }));
-  router.post(`${prefix}/profile-images/:imageId/publish`, signed(async (req, _res, userId) => ({ body: await pub.images.publish({ userId, ...eraHeaders(req),
-    imageId: req.params.imageId, receipt: body(req).receipt }) })));
-  router.post(`${prefix}/profile-images/:imageId/cancel`, signed(async (req, _res, userId) => ({ body: await pub.images.cancel({ userId, ...eraHeaders(req),
-    imageId: req.params.imageId, code: body(req).code ?? null }) })));
 
   // Denuncias: las retiradas del dueño y su apelación; denunciar pide sesión (D3) y solo alcanza lo que quien denuncia ve.
   router.get(`${prefix}/moderation`, signed(async (_req, _res, userId) => ({ body: await pub.moderation.mine({ userId }) })));
@@ -164,7 +150,6 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
     }));
   }
   router.post(`${profilePath}/access`, visitor('access', async (req, viewerId) => ({ status: 201, body: await pub.gallery.access({ ...at(req), viewerId, items: body(req).items }) }), itemCount));
-  router.get(`${profilePath}/image/access`, visitor('access', async (req) => ({ status: 201, body: await pub.images.publicAccess(at(req)) }), () => 1));
 }
 
 module.exports = { PUBLIC_LIMITS, NOT_FOUND_BODY, createPublicLimits, mountPublicSide };
