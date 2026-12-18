@@ -2,6 +2,7 @@
 // catalog (GET /catalog/v1/beats/:id) and its cover decrypted by the catalog's media client, a few at a time. A read
 // that fails is asked again the next time the list changes.
 import { useEffect, useRef, useState } from "react";
+import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogApi";
 
 const AT_ONCE = 4;
@@ -38,6 +39,10 @@ export function useBeatCovers(ids: readonly string[], ports: {
   }, [key]);
   return {
     dtoOf: (beatId: string) => known.get(beatId)?.dto ?? null,
-    coverOf: (beatId: string) => known.get(beatId)?.cover ?? null,
+    /** Its picture; a beat without one gets its generated background, as in the Gallery and the folders' piles. Null while unknown. */
+    coverOf: (beatId: string) => {
+      const beat = known.get(beatId);
+      return beat ? beat.cover ?? (beat.dto.artwork ? null : getProceduralBeatBackgroundDataUrl(beatId)) : null;
+    },
   };
 }

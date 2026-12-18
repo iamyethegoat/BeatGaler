@@ -7,7 +7,7 @@ import { FloatingNotice } from "../../components/FloatingNotice";
 import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
-import { PublicBeatGrid } from "./PublicBeatGrid";
+import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
 import { useVisitorMedia } from "./useVisitorMedia";
@@ -235,11 +235,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {empty && <p className="o45-empty" role="status">No public beats yet</p>}
       {!beat && !empty && <BeatPages key={tag ?? ""} api={api} route={canonicalRoute} tag={tag}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} prepare={media?.prepare} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
-      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
+      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)}
         notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
         onDownload={visitor.onDownload ? () => {
           void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));

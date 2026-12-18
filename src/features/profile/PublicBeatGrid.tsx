@@ -4,9 +4,15 @@ import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuI
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
-export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
+/** A beat's cover: its picture once loaded; without one, the beat's own generated background (as in the Gallery). */
+export function publicCover(beat: PublicBeat, coverOf?: (beatId: string) => string | undefined) {
+  return coverOf?.(beat.beatId) ?? (beat.artwork ? undefined : getProceduralBeatBackgroundDataUrl(beat.beatId) ?? undefined);
+}
+
+export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
   prepare?: (beat: PublicBeat) => void;
+  /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string;
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
@@ -34,7 +40,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, is
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={[...folder.coverBeatIds].reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
-      const cover = coverOf?.(beat.beatId);
+      const cover = publicCover(beat, coverOf);
+      const playing = playingId === beat.beatId;
       const { names, dots } = packTags(beat.tags, {});
       const items: MenuItem[] = [
         { id: "details", label: "Details", icon: "grid" },
@@ -55,12 +62,12 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, actions, is
         if (id === "download" && actions.onDownload) onAction(() => actions.onDownload!(beat));
         if (id === "report") actions.onReport?.(beat);
       }
-      return <article className="bg-card" key={beat.beatId}>
-        <button type="button" className="bg-card-cover" aria-label={`Play ${beat.name}`} disabled={!actions.onPlay}
+      return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined}>
+        <button type="button" className="bg-card-cover" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay}
           style={{ backgroundColor: beat.color ?? undefined }} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
           onFocus={() => rest(beat)} onBlur={cancelRest} onClick={() => actions.onPlay?.(beat)}>
           {cover && <img src={cover} alt="" draggable={false} />}
-          <Icon name="play" />
+          <Icon name={playing ? "pause" : "play"} />
         </button>
         <div className="bg-card-name">
           <button className="public-beat-title" type="button" onClick={() => onDetails(beat)}>{beat.name}</button>

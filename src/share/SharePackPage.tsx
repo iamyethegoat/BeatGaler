@@ -17,6 +17,7 @@ import { saveBlobWithBrowser } from "../lib/saveBlob";
 import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
 import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
+import { useVisitorLogin } from "../features/moderation/useVisitorLogin";
 import type { ShareBeat, SharePage } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
@@ -59,12 +60,15 @@ const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 const noteOf = (beat: ShareBeat) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
 const isPhone = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
-/** BeatGaler on the visitor's page: its green box and name lead to the Landing; Log in and Sign up open the app's entry. */
+/** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
+ *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */
 function ShareBrand() {
+  const { signedIn } = useVisitorLogin();
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">
       <a className="sm-brand-home" href="/" aria-label="BeatGaler home">beat galer</a>
-      <span className="sm-brand-entry"><a className="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a className="bg-btn" data-size="36" href="/signup">Sign up</a></span>
+      <span className="sm-brand-entry">{signedIn ? <a className="bg-btn" data-size="36" href="/gallery">Open Gallery</a> : <>
+        <a className="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a className="bg-btn" data-size="36" href="/signup">Sign up</a></>}</span>
     </nav>
   );
 }
