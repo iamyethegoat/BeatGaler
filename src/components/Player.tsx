@@ -362,7 +362,7 @@ export default function Player({
   const isNarrow = narrowSeekLayout;
   const queueOpen = showQueue && canShowQueue;
   const actions = menuActions ?? [
-    { id: "edit", label: "Edit metadata", icon: "edit", run: () => onEdit?.(beat) },
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit?.(beat) },
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail?.(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },

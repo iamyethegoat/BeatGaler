@@ -41,6 +41,7 @@ import { InboxLayer } from "../../social/inbox/InboxObject";
 import { AccountMenu } from "../shell/HeaderMenus";
 import { useCatalogBeatVisibility } from "./catalogBeatVisibility";
 import { useGalleryFolders } from "./useGalleryFolders";
+import { useOwnerBeatEdit } from "./useOwnerBeatEdit";
 import { publicProfilePath } from "../../profile/publicProfileApi";
 import { useMyProfile } from "../../profile/useMyProfile";
 import { useOwnerModeration } from "../../moderation/useOwnerModeration";
@@ -150,6 +151,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
     openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, onBack: folders.inFolder ? leaveFolder : undefined,
   }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder]);
+  // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
+  const ownerEdit = useOwnerBeatEdit({ services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy, pauseGallery: chromeScope.pauseGallery,
+    refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null) });
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
@@ -226,7 +230,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onSaveVisibility={scope.connectionState === "online" ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} />
+          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} {...ownerEdit} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}

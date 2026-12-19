@@ -5,6 +5,7 @@
 /* Layer: the system's scrim, stacked per kind, and able to scroll when an object is taller than the window. */
 .bgo-layer > .bg-scrim { z-index: 300; overflow-y: auto; padding: 24px 0; place-items: safe center; }
 .bgo-layer[data-kind="add"] > .bg-scrim { z-index: 400; }
+.bgo-layer[data-kind="over"] > .bg-scrim { z-index: 500; }
 .bgo-layer[data-kind="rename"] > .bg-scrim { z-index: 10020; }
 .bgo-layer[data-kind="dialog"] > .bg-scrim { z-index: 20000; }
 .bgo-layer[data-kind="download"] > .bg-scrim { z-index: 20060; }
@@ -117,3 +118,18 @@ button.bg-row:focus-visible { outline: 2px solid var(--bg-ring); outline-offset:
 .bgo-drop small { display: block; font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
 @keyframes bgo-rise { from { opacity: 0; transform: translateX(-50%) translateY(10px); } }
 button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
+
+/* Ola 6 · Edit: a section's own label, the version history under the fields (Studio: ola6.css .o6-*), and the conflict window. */
+.bgo-label { display: block; font-size: 14px; font-weight: 600; color: var(--bg-text-1); margin: 4px 12px 8px; }
+.bgo-history { margin-top: 28px; }
+.bgo-history-open { padding: 4px 8px 12px 60px; }
+.bgo-history-data { font-size: 12px; font-weight: 500; color: var(--bg-text-3); margin: 2px 0 6px; }
+.bgo-history-file { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 13px; }
+.bgo-history-file > b { width: 56px; font-weight: 600; flex: none; }
+.bgo-history-file > span { flex: 1; min-width: 0; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgo-history-restore { margin-top: 10px; }
+.bgo-history-seek { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 12px; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
+.bgo-history-seek > i { flex: 1; height: 4px; border-radius: 2px; background: var(--bg-fill-2); overflow: hidden; }
+.bgo-history-seek > i > i { display: block; height: 100%; border-radius: 2px; background: var(--bg-text-1); }
+.bgo-history-empty { text-align: center; color: var(--bg-text-3); padding: 36px 24px; line-height: 1.5; }
+.bgo-history-empty > b { display: block; color: var(--bg-text-1); font-size: 17px; margin-bottom: 6px; }

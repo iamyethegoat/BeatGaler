@@ -482,7 +482,7 @@ describe("beat visibility", () => {
     await g.select("g0");
     await g.select("g4");
     const dock = document.querySelector('[role="toolbar"][aria-label="Selection"]')!;
-    press(byText("Edit metadata", dock));
+    press(byText("Edit", dock));
     const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
     expect(byText("Save")?.disabled).toBe(true);
     press(byText("Public", group));
