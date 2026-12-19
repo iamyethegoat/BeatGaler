@@ -47,7 +47,8 @@ case "${1:-}" in
   start)
     shift; [ $# -gt 0 ] || { echo "usage: server.sh start <orden> [opciones]" >&2; exit 64; }
     for a in "$@"; do [[ "$a" =~ $SAFE_ARG ]] || { echo "STOP: argumento no permitido: $a" >&2; exit 64; }; done
-    run "sudo -u ec2-user /usr/local/bin/beatgaler-start $*" ;;
+    # Igual que el servicio: usuario ec2-user y la credencial del catálogo por LoadCredential (la misma que lee beatgaler-cloud).
+    run "set -e; cred=\$(systemctl show -p LoadCredential --value beatgaler-cloud | tr ' ' '\\n' | grep -m1 '^catalog-runtime-db.env:' || true); [ -n \"\$cred\" ] || cred=catalog-runtime-db.env:/etc/beatgaler/catalog-runtime-db.env; sudo systemd-run --quiet --wait --pipe --collect --uid=ec2-user --gid=ec2-user -p \"LoadCredential=\$cred\" /usr/local/bin/beatgaler-start $*" ;;
   backup)
     # Mismo nombre que los despliegues anteriores (galer-cloud-prod-pre-<sha>), más la hora para no chocar.
     snap="$DB-pre-$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M)"
