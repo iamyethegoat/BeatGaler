@@ -91,6 +91,7 @@ export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDet
     cloud_status: "SYNCED", telegram_file_id: assets.master?.object_id ?? null, telegram_message_id: null, offline_available: false, assets,
     ...(d.visibility && { visibility: d.visibility }),
     ...(d.copy ? { copy: "source" in d.copy ? { source: d.copy.source } : {} } : {}),
+    ...(d.owner ? { sharedBy: { userId: d.owner.userId, handle: d.owner.handle, displayName: d.owner.displayName || d.owner.handle } } : {}),
   };
 }
 

@@ -12,6 +12,7 @@ import { useSyncExternalStore } from "react";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../../lib/notice";
 import { sleep as wait, trimOldest } from "../../../lib/async";
 import { querySetQueryOf } from "./catalogQueryIdentity";
+import { isSharedKey } from "./catalogSharedItems";
 import { CatalogApiError, type CatalogApi, type CatalogFacetsPage, type CatalogQueryFilters, type CatalogSort, type CatalogState } from "./catalogApi";
 import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
 
@@ -89,6 +90,8 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
 
   // ---- conjuntos READY (preparación visible; una por cuenta) ----
   async function ensureReadySet(query: InteractionQuery, gen: number): Promise<{ setId: string; memberCount: number }> {
+    // Ola 6: the sets are only mine; the «Shared» view selects nothing (it would select my beats with the same search and tags).
+    if (query.filters.shared) throw new CatalogApiError(409, "SHARED_NOT_SELECTABLE", "Shared beats can't be selected.", {});
     const created = await commands.createQuerySet(querySetQueryOf(query.filters, query.sort), { id: consumerId, kind: "SELECTION" });
     assertAccount(gen);
     let setState = created; const started = now();
@@ -145,6 +148,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
    *  With Shift it selects from the anchor (the last card clicked without Shift) to this one, in the order of the Gallery;
    *  `residentIds` are the cards on screen, whose marks are read again after a range. */
   function toggle(beatId: string, { shiftKey = false, ordinal = null, query, residentIds }: { shiftKey?: boolean; ordinal?: number | null; query: InteractionQuery; residentIds?: () => string[] }): Promise<void> {
+    if (isSharedKey(beatId)) return Promise.resolve(); // Ola 6: a friend's beat is not in my selection
     const gen = generation; currentQuery = query;
     const before = snapshot.selection;
     const range = shiftKey && before.anchor && before.anchor.beatId !== beatId ? before.anchor : null; // el ancla permanece fija hasta un clic sin Shift (semántica Windows conservada)
@@ -201,12 +205,13 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   async function refreshFlags(residentIds: string[]): Promise<void> {
     const gen = generation; const s = snapshot.selection;
     if (!s.selectionId || s.status === "none" || s.status === "preparing") return;
-    const sel = await commands.getSelection(s.selectionId, residentIds.slice(0, 240)); assertAccount(gen);
+    const mine = residentIds.filter((id) => !isSharedKey(id));
+    const sel = await commands.getSelection(s.selectionId, mine.slice(0, 240)); assertAccount(gen);
     const flags: Record<string, boolean> = {};
-    for (const id of residentIds) flags[id] = sel.flags?.[id] ?? sel.defaultSelected; // acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
+    for (const id of mine) flags[id] = sel.flags?.[id] ?? sel.defaultSelected; // acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
     setSelection({ flags, count: sel.count, status: sel.stale || sel.status === "CONFLICT" ? "conflict" : s.status === "frozen" ? "frozen" : "active", selectionVersion: sel.selectionVersion });
   }
-  const isSelected = (beatId: string): boolean => (snapshot.selection.status === "none" ? false : snapshot.selection.flags[beatId] ?? snapshot.selection.defaultSelected);
+  const isSelected = (beatId: string): boolean => (snapshot.selection.status === "none" || isSharedKey(beatId) ? false : snapshot.selection.flags[beatId] ?? snapshot.selection.defaultSelected);
 
   // ---- bulk desde Drawer (operación durable sobre la selección congelada) ----
   async function pollBulk(operationId: string, gen: number): Promise<BulkState> {
