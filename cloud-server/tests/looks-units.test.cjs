@@ -124,15 +124,10 @@ test('seasons (0113): una pieza por mes que solo se gana entrando ese mes; las r
   bad([{ month: '2026-12', item: 'sticker-zzz' }], /bad piece sticker-zzz/); // premio por invitar
 });
 
-test('0113: una sola medida para el avance y para regalar; las metas se dan al subir, al leer /me y en el relleno', () => {
+test('0113: una sola medida para el avance y para regalar, y la regla de todas las metas cumplidas (la prueba de conducta está en looks.integration)', () => {
   const sql = listMigrations().find((m) => m.version === '0113').sql;
   for (const fn of ['look_metric', 'look_reach_due', 'look_season_grant']) assert.match(sql, new RegExp(`CREATE FUNCTION ${fn}\\(`));
-  const ops = fs.readFileSync(require.resolve('../catalog/operations'), 'utf8');
-  assert.match(ops, /look_reach_due\(\$1\)/);
-  assert.doesNotMatch(ops, /'FIRST_BEAT'/, 'ninguna meta escrita a mano en el catálogo');
-  const looksJs = fs.readFileSync(require.resolve('../looks/looks'), 'utf8');
-  assert.match(looksJs, /look_reach_due\(\$1\) AS due, look_season_grant\(\$1\)/);
-  assert.doesNotMatch(looksJs, /catalog_transfer_operations/, 'el avance no cuenta con otra medida');
+  assert.match(sql, /CREATE OR REPLACE FUNCTION look_invite_rewards/);
 });
 
 test('la fórmula: el tono base queda igual; el oscuro tiene menos luz y el claro más, con el mismo tono de color', () => {
