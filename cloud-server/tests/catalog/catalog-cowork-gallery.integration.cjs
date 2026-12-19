@@ -194,6 +194,52 @@ test('galería mixta: keyset estable sobre la unión en todos los órdenes, en l
   assert.deepEqual(paged.keys, one);
 }));
 
+test('sueltos (loose=true, la galería por defecto con carpetas): mis beats sin carpeta y todo lo compartido, con keyset, totales y edge=last', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, a, b, q } = w;
+  const off = queries.createCatalogQueries({ pool, authority: w.m.a, catalogConfig: OFF, cursorKeys: KEYS, resolveAccess: w.resolveAccess });
+  const plain = queries.createCatalogQueries({ pool, authority: w.m.a, cursorKeys: KEYS });
+  await folderOf(pool, me, ['m1', 'm2']); // dos míos en una carpeta: fuera de sueltos
+  const shared = [`${a.userId}/a1`, `${a.userId}/a2`, `${a.userId}/a3`, `${a.userId}/a4`, `${b.userId}/same-id`];
+  const looseMine = ['me/m3', 'me/m4', 'me/m5', 'me/m6', 'me/m7', 'me/same-id'];
+  for (const sort of ['rating', 'name', 'manual', 'bpm']) {
+    for (const order of ['asc', 'desc']) {
+      const one = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '240', includeTotal: 'true' } });
+      const all = one.items.map(shareKey);
+      // a1–a3 están en una carpeta de A, no mía: siguen saliendo; m1 y m2 (en mi carpeta), no.
+      assert.deepEqual([...all].sort(), [...looseMine, ...shared].sort(), `${sort} ${order}`);
+      assert.deepEqual([one.totalMatched, one.totalShared, one.totalLibrary], [11, 5, 8]);
+      const { keys, pages } = await walk(q, me.userId, { loose: 'true', sort, order, limit: '3' });
+      assert.deepEqual(keys, all, `${sort} ${order}: páginas = una página`);
+      assert.deepEqual(pages.map((p) => p.startOrdinal), [0, 3, 6, 9]);
+      assert.equal(pages[0].totalMatched, null, 'sueltos es un filtro: sin includeTotal, sin total (como sin Cowork)');
+      const back = []; let p = pages.at(-1);
+      for (;;) { back.unshift(...p.items.map(shareKey)); if (!p.previousCursor) break; p = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '3', cursor: p.previousCursor } }); }
+      assert.deepEqual(back, all, `${sort} ${order}: hacia atrás`);
+      const last = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '3', edge: 'last' } });
+      assert.deepEqual([last.items.map(shareKey), last.startOrdinal, last.nextCursor], [all.slice(-3), 8, null]);
+      // El mismo orden que la galería entera, quitando lo que está en mis carpetas.
+      const whole = (await q.listBeats({ userId: me.userId, query: { sort, order, limit: '240' } })).items.map(shareKey);
+      assert.deepEqual(all, whole.filter((k) => k !== 'me/m1' && k !== 'me/m2'));
+    }
+  }
+  // q y tags sobre las dos ramas; loose nunca mira las carpetas del dueño.
+  const trap = await q.listBeats({ userId: me.userId, query: { loose: 'true', includeTag: 'trap', includeTotal: 'true' } });
+  assert.deepEqual([trap.items.map(shareKey).sort(), trap.totalMatched], [['me/m6', `${a.userId}/a1`].sort(), 2]);
+  const alpha = await q.listBeats({ userId: me.userId, query: { loose: 'true', q: 'alpha', includeTotal: 'true', sort: 'name' } });
+  assert.deepEqual([alpha.items.map(shareKey).sort(), alpha.totalMatched], [['me/m7', 'me/same-id', `${a.userId}/a1`, `${a.userId}/a4`, `${b.userId}/same-id`].sort(), 5]);
+  // Un cursor de sueltos de antes de la galería mixta es viejo (409).
+  const old = await plain.listBeats({ userId: me.userId, query: { loose: 'true', limit: '2' } });
+  await assert.rejects(q.listBeats({ userId: me.userId, query: { loose: 'true', limit: '2', cursor: old.nextCursor } }), { code: 'CURSOR_STALE', status: 409 });
+  // Bandera apagada: sueltos byte a byte como siempre (solo lo mío).
+  for (const query of [{ loose: 'true' }, { loose: 'true', sort: 'name', limit: '2', includeTotal: 'true' }, { loose: 'true', edge: 'last', limit: '2' }]) {
+    const x = await off.listBeats({ userId: me.userId, query }); const y = await plain.listBeats({ userId: me.userId, query });
+    assert.equal(JSON.stringify(x), JSON.stringify(y), JSON.stringify(query));
+    assert.equal(JSON.stringify(x).includes('"owner"'), false);
+  }
+  await assert.rejects(q.listBeats({ userId: me.userId, query: { loose: 'true', shared: 'only' } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
+}));
+
 test('shared=only, facetas y SHARED: lo compartido solo, contadores sumados y la pseudo-faceta fija', () => withDb(async (pool) => {
   const { me, a, b, q } = await world(pool);
   const only = await q.listBeats({ userId: me.userId, query: { shared: 'only', sort: 'name', limit: '240' } });

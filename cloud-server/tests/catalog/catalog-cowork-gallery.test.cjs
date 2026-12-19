@@ -48,10 +48,14 @@ test('parseListRequest: shared solo existe con Cowork; sin él, la petición y s
   const only = queries.parseListRequest({ q: 'x', shared: 'only' }, { cowork: true });
   assert.deepEqual([only.mix, only.shared], [true, 'only']);
   assert.notEqual(only.filterHash, on.filterHash, 'shared=only liga el cursor');
-  for (const q of [{ state: 'TRASH' }, { loose: 'true' }, { visibility: 'PRIVATE' }, { folder: `fo-${crypto.randomUUID()}` }]) {
+  for (const q of [{ state: 'TRASH' }, { visibility: 'PRIVATE' }, { folder: `fo-${crypto.randomUUID()}` }]) {
     assert.equal(queries.parseListRequest(q, { cowork: true }).mix, false, JSON.stringify(q));
     assert.throws(() => queries.parseListRequest({ ...q, shared: 'only' }, { cowork: true }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
   }
+  // Sueltos (la galería por defecto con carpetas) también mezcla: lo compartido no está en ninguna carpeta mía. shared=only, sin loose.
+  const loose = queries.parseListRequest({ loose: 'true' }, { cowork: true });
+  assert.deepEqual([loose.mix, loose.loose, loose.filterHash], [true, true, queries.parseListRequest({ loose: 'true' }).filterHash]);
+  assert.throws(() => queries.parseListRequest({ loose: 'true', shared: 'only' }, { cowork: true }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
   assert.throws(() => queries.parseListRequest({ shared: 'ONLY' }, { cowork: true }), (e) => e.detail.reason === 'ENUM');
   assert.throws(() => queries.parseListRequest({ shared: ['only', 'only'] }, { cowork: true }), (e) => e.detail.reason === 'REPEATED_SCALAR');
 });
@@ -61,8 +65,9 @@ test('bandera apagada (o sin resolveAccess): mismas sentencias y mismo cable que
     const pool = fakePool({ owners: ['u9'], rows: [OWN(1)] });
     const q = make(pool, opts);
     const list = await q.listBeats({ userId: 'u1', query: { shared: 'only', limit: '1' } });
+    const loose = await q.listBeats({ userId: 'u1', query: { loose: 'true', limit: '1' } });
     const facets = await q.listFacets({ userId: 'u1' });
-    return { wire: JSON.stringify([list, facets]), sql: pool.statements.map((s) => s.sql) };
+    return { wire: JSON.stringify([list, loose, facets]), sql: pool.statements.map((s) => s.sql) };
   };
   const base = await run({});
   for (const opts of [{ catalogConfig: { ...ON, coworkEnabled: false }, resolveAccess: async () => ({}) }, { catalogConfig: ON }]) {
@@ -121,6 +126,28 @@ test('Cowork con permisos: unión por keyset, fila compartida decorada sin puntu
   // Las facetas suman lo compartido.
   await q.listFacets({ userId: 'u1' });
   assert.ok(pool.statements.some((s) => /WITH sh AS[\s\S]*FROM merged f/.test(s.sql)));
+});
+
+test('sueltos (loose=true, la galería por defecto con carpetas) también mezcla: loose filtra mi rama, nunca la compartida', async () => {
+  const pool = fakePool({ owners: ['u9'], rows: [OWN(1), SHARED(2)], sharedCount: '1' });
+  const q = make(pool, { catalogConfig: ON, resolveAccess: async () => ({}) });
+  const page = await q.listBeats({ userId: 'u1', query: { loose: 'true', limit: '5' } });
+  const union = lastList(pool);
+  const pick = union.sql.slice(union.sql.indexOf('pick AS ('));
+  const ownBranch = pick.slice(0, pick.indexOf('FROM sh b'));
+  const sharedBranch = pick.slice(pick.indexOf('FROM sh b'), pick.indexOf(' LIMIT ', pick.indexOf('FROM sh b')));
+  assert.match(ownBranch, /NOT EXISTS \(SELECT 1 FROM catalog_beat_sharing s WHERE s\.owner_user_id = b\.user_id AND s\.beat_id = b\.beat_id AND s\.folder_id IS NOT NULL\)/);
+  assert.equal(/catalog_beat_sharing/.test(sharedBranch), false, 'lo compartido no está en ninguna carpeta mía');
+  assert.deepEqual(page.items.map((i) => [i.id, i.owner?.userId ?? null]), [['b1', null], ['s2', 'u9']]);
+  // Sueltos es un filtro de lo mío: sin includeTotal no hay total (como sin Cowork); con él, mis sueltos contados más lo compartido.
+  assert.deepEqual([page.totalShared, page.totalMatched], [1, null]);
+  const payload = JSON.parse(Buffer.from(page.resumeCursor.split('.')[0], 'base64url').toString('utf8'));
+  assert.equal(payload.mix, true);
+  const counted = await q.listBeats({ userId: 'u1', query: { loose: 'true', includeTotal: 'true' } });
+  const ownCount = pool.statements.filter((s) => /^SELECT count\(\*\)::text AS n FROM catalog_beats b WHERE/.test(s.sql)).at(-1);
+  assert.match(ownCount.sql, /s\.folder_id IS NOT NULL/);
+  assert.equal(pool.statements.some((s) => /^WITH sh AS MATERIALIZED[\s\S]*SELECT count\(\*\)::text AS n FROM sh b/.test(s.sql)), false, 'sin q ni tags, lo compartido ya está contado');
+  assert.equal(counted.totalShared, 1);
 });
 
 test('ownOperator: (tupla, yo) frente a (frontera, dueño) con el dueño constante', () => {
