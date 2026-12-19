@@ -27,7 +27,7 @@ interface Props {
   selectedCount: number;
   selectMode: boolean;
   onPlay: (beat: Beat) => void;
-  onDetail: (beat: Beat) => void;
+  /** Edit: the menu's first entry and the click on the name (the owner's decision, 2026-12-19: there is no separate detail view here). */
   onEdit: (beat: Beat) => void;
   onDelete: (beat: Beat) => void;
   onAddToQueue: (beat: Beat) => void;
@@ -128,7 +128,7 @@ export default React.memo(BeatCard);
 
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
-  onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
+  onPlay, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
   shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
   onKeepCopy, onLeave, onRate,
 }: Props) {
@@ -240,38 +240,41 @@ function BeatCard({
     setRating({ base: beat.rating, value: stars });
     void Promise.resolve(onRate(beat, stars)).catch(() => setRating(null));
   } : undefined;
+  // The order of the menus (owner's decision, 2026-12-19): Edit first, then the beat's link and the other ways to send it, then where it
+  // lives (folder, public), then the file and the queue, and removing it last, apart. No «View detail»: Edit is the beat's window.
   const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
-    // Ola 6: only the owner shares, moves or removes it; a collaborator plays, downloads every file, keeps a copy, edits it or leaves (and
+    // Ola 6: only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
     // rates it for themselves, on the card's stars).
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     ...(onKeepCopy ? [{ id: "copy", label: "Save a copy", icon: "plus", run: () => onKeepCopy(beat) } as const] : []),
-    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     ...(onLeave ? [{ kind: "separator", id: "s" } as const, { id: "leave", label: "Leave", icon: "out", danger: true, run: () => onLeave(beat) } as const] : []),
   ] : bulkMenu ? [
-    ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
+    { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
     { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
     ...(onBulkSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: onBulkSend } as const] : []),
-    { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
-    ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
+    ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
     { id: "download", label: "Download", icon: "download", soon: "bulkDownload" },
+    ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove all", icon: "trash", danger: true, run: onBulkDelete },
   ] : [
-    { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
-    // A saved copy of someone else's beat is never shared: no pack, no public, no YouTube.
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
+    // A saved copy of someone else's beat is never shared: no link, no pack, no public, no YouTube.
+    ...(onCopyLink && !beat.copy ? [{ id: "link", label: "Copy link", icon: "link", run: () => onCopyLink(beat) } as const] : []),
     ...(onSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: () => onSend(beat) } as const] : []),
+    // One beat starts the pick of a Quick Pack (a pack has two or more): this one is selected and the owner adds the rest.
     ...(beat.copy ? [] : [{ id: "pack", label: "Quick Pack", icon: "pack", ...(onQuickPack ? { run: () => onQuickPack(beat) } : { soon: "quickPacks" as const }) } as const]),
+    { kind: "separator", id: "s-share" },
     ...(onAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: () => onAddToFolder(beat) } as const] : []),
     ...(onRemoveFromFolder ? [{ id: "unfolder", label: "Remove from folder", icon: "folder", run: () => onRemoveFromFolder(beat) } as const] : []),
     ...(onVisibility && !beat.copy ? [beat.visibility === "PUBLIC"
       ? { id: "private", label: "Make private", icon: "lock", run: () => onVisibility(beat, "PRIVATE") } as const
       : { id: "public", label: "Make public", icon: "globe", run: () => onVisibility(beat, "PUBLIC") } as const] : []),
-    ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
-    ...(onCopyLink && !beat.copy ? [{ id: "link", label: "Copy link", icon: "link", run: () => onCopyLink(beat) } as const] : []),
-    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },
+    ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete(beat) },
   ];
@@ -361,7 +364,7 @@ function BeatCard({
         {showPublic ? <Dot tone="public" /> : shared && <Dot tone="shared" />}
         <button type="button" className="bg-card-title bg-beat-detail" title={beat.name}
           // While selecting, the whole card selects: the click goes on to the card.
-          onClick={e => { if (selectMode) return; e.stopPropagation(); if (interactive) onDetail(beat); }}>{beat.name}</button>
+          onClick={e => { if (selectMode) return; e.stopPropagation(); if (interactive) onEdit(beat); }}>{beat.name}</button>
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>
       </div>
       <div className="bg-card-line">

@@ -125,7 +125,7 @@ describe("the menus", () => {
   const beat = (patch: Partial<Beat> = {}) => ({ id: "b-1", name: "Haze", bpm: "84", key: "A", tags: [], rating: 0, ...patch }) as unknown as Beat;
   const noop = () => {};
   const menuOf = async (props: { beat: Beat }) => {
-    await render(<BeatCard {...props} playing={false} selected={false} selectedCount={0} selectMode={false} onPlay={noop} onDetail={noop} onEdit={noop}
+    await render(<BeatCard {...props} playing={false} selected={false} selectedCount={0} selectMode={false} onPlay={noop} onEdit={noop}
       onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onBulkEdit={noop} onBulkDelete={noop} onToggleSelect={noop} />);
     await click(button(`More options for ${props.beat.name}`));
     return Array.from(document.querySelectorAll(".bg-card-menu button")).map((b) => b.textContent?.trim());
@@ -133,7 +133,7 @@ describe("the menus", () => {
 
   it("a beat's menu never invites (only folders are shared, owner's decision 19-dic-2026)", async () => {
     const own = await menuOf({ beat: beat() });
-    expect(own).toEqual(expect.arrayContaining(["View detail", "Edit", "Download"]));
+    expect(own).toEqual(expect.arrayContaining(["Edit", "Download"]));
     expect(own).not.toContain("Invite to collaborate");
   });
 

@@ -188,14 +188,15 @@ it("the «Shared» tag is fixed and green, counts the shared beats and shows onl
   await g.teardown();
 });
 
-it("a shared card's menu is Play, Download, Save a copy, Edit and Leave; mine keeps its own", async () => {
+it("a shared card's menu is Edit, Play, Download, Save a copy and Leave; mine keeps its own", async () => {
   const g = await mountGallery();
   press(g.card(THEIR_G1)!.querySelector(".bg-card-more"));
-  expect(menuLabels()).toEqual(["Play", "Download", "Save a copy", "Edit", "Leave"]);
+  expect(menuLabels()).toEqual(["Edit", "Play", "Download", "Save a copy", "Leave"]);
   act(() => { window.dispatchEvent(new Event("beatcard:close-menus")); });
   press(g.card("g1")!.querySelector(".bg-card-more"));
   const own = menuLabels();
-  expect(own).toEqual(expect.arrayContaining(["View detail", "Download", "Edit", "Add to queue", "Remove from library"]));
+  expect(own).toEqual(expect.arrayContaining(["Download", "Edit", "Add to queue", "Remove from library"]));
+  expect(own[0]).toBe("Edit");
   expect(own).not.toContain("Leave");
   expect(own).not.toContain("Save a copy");
   await g.teardown();

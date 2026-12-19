@@ -71,5 +71,5 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
       }} />
   </ObjectLayer>;
 
-  return { save: enabled ? save : undefined, fromMenu: enabled ? fromMenu : undefined, layer };
+  return { fromMenu: enabled ? fromMenu : undefined, layer };
 }

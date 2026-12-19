@@ -457,18 +457,11 @@ describe("beat visibility", () => {
     await g.teardown();
   });
 
-  it("the beat object stages changes and translates a folder refusal on Save", async () => {
+  it("Make public from the menu of a beat inside a folder translates the folder's refusal", async () => {
     const g = await mountGallery();
     await g.openFolder("Late nights");
     g.openCardMenu("g1");
-    press(menuItem("View detail"));
-    const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
-    expect(byText("Save")).toBeUndefined();
-    press(byText("Public", group));
-    expect(g.changes).toEqual([]);
-    press(byText("Private", group));
-    expect(byText("Save")).toBeUndefined();
-    press(byText("Public", group));
+    press(menuItem("Make public"));
     press(byText("Save"));
     await flush();
     expect(g.changes).toHaveLength(1);
@@ -503,8 +496,7 @@ describe("beat visibility", () => {
     expect(g.piles()[1].textContent).not.toContain("Public");
     g.openCardMenu("g0");
     expect(menuItem("Make public")).toBeUndefined();
-    press(menuItem("View detail"));
-    expect(document.querySelector('[role="group"][aria-label="Visibility"]')).toBeNull();
+    expect(menuItem("View detail")).toBeUndefined();
     await g.teardown();
   });
 });

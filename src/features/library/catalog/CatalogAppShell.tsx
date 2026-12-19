@@ -104,7 +104,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const planName = scope.settings.plans.current?.label ?? null;
   const packRoute = usePackRoute();
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
-    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open });
+    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open,
+    select: (beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); } });
   // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
   useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
@@ -161,7 +162,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const moderation = useOwnerModeration({
     accountId,
     api: services.moderation,
-    beat: drawer?.mode === "detail" ? drawer.beat : undefined,
+    // Its notice shows in Edit, where the owner opens a beat (a copy or a friend's beat is never held as mine).
+    beat: drawer && !drawer.beat.copy && !sharedOpen ? drawer.beat : undefined,
     getBeat: useMemo(() => async (id: string) => {
       const beat = await services.mutations.getBeat(id);
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
@@ -295,10 +297,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          onSaveVisibility={scope.connectionState === "online" && !sharedOpen ? visibility.save : undefined} bulkVisibility={services.visibility}
-          // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
+          bulkVisibility={services.visibility}
+          // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink}
+          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
           {...(sharedOpen ? { ...ownerEdit, ...shared.editOf(drawer.beat.id), owned: false } : ownerEdit)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
@@ -309,7 +311,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
           onAddBeat={openAdd}
-          onDetail={(shared.routed ?? actions).onDetail} onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
+          onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>

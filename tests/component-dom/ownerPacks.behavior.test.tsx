@@ -60,7 +60,8 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
     if (action === "/delete") { pack.deleted = true; return json(200, { packId: pack.packId, deleted: true }); }
     if (action === "/beats/remove") {
       const remove = body!.remove as string[];
-      if (pack.beats.every((beatId) => remove.includes(beatId))) return json(409, { error: "Empty", code: "PACK_EMPTY", detail: {} });
+      const kept = pack.beats.filter((beatId) => !remove.includes(beatId)).length;
+      if (kept < 2) return json(409, { error: "Too small", code: "PACK_TOO_SMALL", detail: { min: 2, count: kept } });
       pack.beats = pack.beats.filter((beatId) => !remove.includes(beatId));
     } else if (action === "/beats") {
       for (const beatId of body!.add as string[]) if (!pack.beats.includes(beatId)) pack.beats.push(beatId);
@@ -221,7 +222,7 @@ describe("the owner's page of a pack", () => {
     await g.teardown();
   });
 
-  it("takes a beat out with its X; the last one stays, with a notice", async () => {
+  it("takes a beat out with its X while more than two are left; with two (or an older pack of one) there is no X", async () => {
     const packs = packsOf();
     const g = await mountGallery({ packs });
     await g.openPack("Dark pack");
@@ -229,14 +230,13 @@ describe("the owner's page of a pack", () => {
     await flush();
     expect(g.server.of(`/packs/${id(1)}/beats/remove`)).toMatchObject([{ method: "POST", body: { remove: ["g2"] }, headers: { "If-Match": '"3"' } }]);
     expect(g.rows()).toEqual(["Beat 0", "Beat 4"]);
+    expect(g.page()!.querySelector(".bg-row-remove")).toBeNull();
     press(g.host.querySelector('button[aria-label="Back"]'));
     await flush();
 
     await g.openPack("For nine");
-    press(g.page()!.querySelector(".bg-row-remove"));
-    await flush();
-    expect(notice()).toContain("A Quick Pack keeps at least one beat.");
     expect(g.rows()).toEqual(["Beat 1"]);
+    expect(g.page()!.querySelector(".bg-row-remove")).toBeNull();
     await g.teardown();
   });
 
@@ -344,13 +344,17 @@ describe("the Quick Pack object (fixes over W4a)", () => {
   it("Open page opens the owner's page; a link that never expires says so", async () => {
     const g = await mountGallery({ packs: [] });
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    press(g.host.querySelector('[data-beat-card-id="g2"] .bg-card-more'));
-    press(menuItem("Quick Pack"));
+    const { filters, sort } = g.services.store.getSnapshot();
+    for (const beatId of ["g2", "g4"]) {
+      await act(async () => { await g.services.interaction.toggle(beatId, { shiftKey: false, ordinal: Number(beatId.slice(1)), query: { filters, sort, revision: g.catalog.revision() } }); });
+      await flush(4);
+    }
+    press(byText("Quick Pack", g.host.querySelector('[role="toolbar"][aria-label="Selection"]')!));
     const form = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick Pack"]')!;
     press(byText("Never", form));
     press(byText("Create link", form));
     await flush();
-    expect(g.server.of("/packs")).toMatchObject([{ method: "POST", body: { beatIds: ["g2"], expires: "never" } }]);
+    expect(g.server.of("/packs")).toMatchObject([{ method: "POST", body: { beatIds: ["g2", "g4"], expires: "never" } }]);
     const done = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick Pack"]')!;
     expect(done.textContent).toContain("Link ready · never expires.");
     press(byText("Open page", done));

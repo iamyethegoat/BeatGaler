@@ -3,7 +3,7 @@
 // share-store sobre door-store.doorCommands, door-tokens con un anillo de prueba, los límites del plan Free de plan-definitions
 // (access-runtime.catalogLimits) y la selección de commands. Beats sembrados en SQL (sin archivos: aquí no se lee ningún byte).
 // Cubre las pruebas S2 de DISENO-OLA3 §6: límites atómicos, caducado/borrado/apagado al contar, idempotencia, If-Match, rutas estables y
-// token fuera de result_json, un enlace por beat, pack desde una selección, PACK_EMPTY, pack ajeno y el resumen (sharedBeatIds). Etiqueta
+// token fuera de result_json, un enlace por beat, pack desde una selección, PACK_TOO_SMALL, pack ajeno y el resumen (sharedBeatIds). Etiqueta
 // FAKE: sin proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -128,7 +128,7 @@ test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borra
   assert.equal((await s.summary({ userId: A.userId })).packs.length, 4, 'what the higher plan made keeps working');
 }));
 
-test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_EMPTY', () => withDb(async (pool) => {
+test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_TOO_SMALL', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 6);
   await seedBeats(pool, B, 1);
@@ -177,10 +177,13 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.deepEqual([added.version, added.beats.map((b) => [b.beatId, b.position])], ['3', [[beats[2], 0], [beats[0], 1], [beats[1], 2], [beats[5], 3], [beats[4], 4]]]);
   await rejects(s.addPackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: pack.packId, expectedVersion: '3', beatIds: ['b-missing'] }), 'NOT_FOUND');
 
-  // (9) quitar hasta el último
-  const removed = (await s.removePackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: pack.packId, expectedVersion: '3', beatIds: [beats[2], beats[0], beats[1], beats[5], 'b-not-there'] })).pack;
-  assert.deepEqual([removed.version, removed.beats.map((b) => b.beatId)], ['4', [beats[4]]]);
-  await rejects(s.removePackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: pack.packId, expectedVersion: '4', beatIds: [beats[4]] }), 'PACK_EMPTY', (e) => e.status === 409);
+  // (9) quitar hasta dejar dos: nunca menos (un pack es de 2 o más beats; uno solo va por su enlace)
+  const removed = (await s.removePackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: pack.packId, expectedVersion: '3', beatIds: [beats[2], beats[0], beats[1], 'b-not-there'] })).pack;
+  assert.deepEqual([removed.version, removed.beats.map((b) => b.beatId)], ['4', [beats[5], beats[4]]]);
+  await rejects(s.removePackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: pack.packId, expectedVersion: '4', beatIds: [beats[4]] }), 'PACK_TOO_SMALL',
+    (e) => e.status === 409 && e.detail.min === 2 && e.detail.count === 1);
+  await rejects(s.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'One', beatIds: [beats[3]], expires: '7d' }), 'PACK_TOO_SMALL', (e) => e.detail.count === 1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1 AND kind = 'PACK'", [A.userId])).rows[0].n, 1, 'a refused pack leaves no door');
 
   // (10) pack ajeno (y un enlace que no es pack) → 404 sin distinguir
   const asB = { ...hdrOf(B), idempotencyKey: key(), packId: pack.packId, expectedVersion: '4' };
@@ -268,9 +271,9 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   const hdr = hdrOf(A);
   const pack = async (ids) => (await s.createPack({ ...hdr, idempotencyKey: key(), title: 'P', beatIds: ids, expires: '7d' })).pack;
   const on = await pack([beats[0], beats[1]]);
-  const off = await pack([beats[2]]);
+  const off = await pack([beats[2], beats[6]]);
   await s.updatePack({ ...hdr, idempotencyKey: key(), packId: off.packId, expectedVersion: off.version, linkOn: false });
-  const expired = await pack([beats[3]]);
+  const expired = await pack([beats[3], beats[6]]);
   await pool.query("UPDATE access_doors SET expires_at = now() - interval '1 second' WHERE door_id = $1", [expired.packId]);
   await s.linkForBeat({ ...hdr, idempotencyKey: key(), beatId: beats[4] });
   const l5 = (await s.linkForBeat({ ...hdr, idempotencyKey: key(), beatId: beats[5] })).link;
@@ -280,7 +283,7 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
 
   const sum = await s.summary({ userId: A.userId });
   assert.deepEqual(sum.sharedBeatIds, [beats[0], beats[4]]);
-  assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 1, [beats[2]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
+  assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 2, [beats[2], beats[6]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
   assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'createdAt', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
   assert.ok(!Number.isNaN(Date.parse(sum.packs[0].createdAt)), 'the summary carries the creation date the pack days are counted from');
   assert.deepEqual(sum.links.map((l) => [l.beatId, l.state]), [[beats[4], 'ON'], [beats[5], 'OFF']]);

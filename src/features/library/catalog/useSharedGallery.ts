@@ -49,7 +49,7 @@ interface Ports {
   services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
   scrollerRef: RefObject<HTMLElement | null>;
   filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; /** The open shared folder. */ sharedFolderGrant: string | null; clearTagFilters(): void; setSearch(q: string): void };
-  actions: { onDetail(beat: Beat): void; onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
+  actions: { onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
     onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; /** Beats and tags again (the «Shared» count too). */ refreshShared(): void; notify(notice: Notice | null): void };
   setDrawer(open: { beat: Beat; mode: "detail" | "edit" } | null): void;
 }
@@ -149,7 +149,6 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
   });
 
   const routed = useStableActions({
-    onDetail: (beat: Beat) => (isSharedKey(beat.id) ? handlers.edit(beat) : actions.onDetail(beat)),
     onEdit: (beat: Beat) => (isSharedKey(beat.id) ? handlers.edit(beat) : actions.onEdit(beat)),
     onDelete: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.leave(beat) : actions.onDelete(beat)),
     onCloudFiles: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.download(beat) : actions.onCloudFiles(beat)),
@@ -196,7 +195,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     enabled: true as const,
     sharedTag,
     /** The card props of a friend's beat (undefined for mine). */
-    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave, onRate: handlers.rate } : undefined),
+    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave, onRate: handlers.rate } : undefined),
     /** The same choice wherever a beat can be either (Playbar, Drawer). */
     routed,
     /** What Edit takes for the shared beat open in the Drawer: its grant's save (my stars included) and conflict window B. */
