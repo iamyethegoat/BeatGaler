@@ -50,7 +50,9 @@ test('crear el perfil sortea un fondo y una silueta totalmente al azar entre los
     assert.equal(me.equipped.HAT, 'hat-beta');
     assert.deepEqual(me.items.map((it) => it.source).sort(), ['STARTER', 'STARTER', 'WELCOME']);
     assert.equal(me.newCount, 3);
-    assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 0, 1, ['ears-light', 'ears-dark']]]);
+    assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 0, 1, ['ears-light', 'ears-dark']],
+      ['INVITE_1', 0, 1, ['sil-oro']], ['INVITE_3', 0, 3, ['bg-aurora']]]);
+    assert.match(me.invite.code, /^[a-z2-9]{8}$/);
   }
   assert.ok(seenBg.size > 15, `al azar: ${seenBg.size} fondos distintos en 40 cuentas`);
 });
@@ -111,7 +113,7 @@ test('el primer beat regala los audífonos y se pueden poner; a lo sumo 2 acceso
   assert.equal((await looks.me(id)).items.length, 2, 'las piezas llegan aunque aún no haya creado su perfil');
   let me = await looks.start(id);
   assert.deepEqual(me.items.filter((it) => it.source === 'MILESTONE').map((it) => it.id).sort(), ['ears-dark', 'ears-light']);
-  assert.deepEqual(me.locked, []);
+  assert.ok(!me.locked.some((m) => m.milestoneId === 'FIRST_BEAT'));
   const r = await looks.equip(id, { version: me.version, changes: { EARS: 'ears-dark' } });
   assert.deepEqual(r.layers.map((l) => l.slot), ['BACKGROUND', 'SILHOUETTE', 'HAT', 'EARS'], 'los audífonos van sobre el gorro');
   // Un tercer accesorio no cabe (piezas de prueba en otras zonas).
@@ -175,7 +177,7 @@ test('el relleno pone al día las cuentas de antes: Beta Hat a quien ya creó su
   assert.ok(first.welcome >= 1 && first.milestones >= 2, JSON.stringify(first));
   const v = await looks.me(veteran);
   assert.equal(v.equipped.HAT, 'hat-beta', 'el Beta Hat se pone si el lugar está libre');
-  assert.deepEqual(v.locked, [], 'ya tenía un beat: tiene los audífonos');
+  assert.ok(!v.locked.some((m) => m.milestoneId === 'FIRST_BEAT'), 'ya tenía un beat: tiene los audífonos');
   assert.equal((await looks.me(early)).created, false, 'el relleno no crea la foto de nadie');
   assert.deepEqual(await inTx((client) => backfillInTx(client)), { welcome: 0, milestones: 0 }, 'idempotente');
 });
@@ -204,4 +206,31 @@ test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin
   assert.deepEqual(out[a].layers.map((l) => l.slot), ['BACKGROUND', 'SILHOUETTE', 'HAT']);
   assert.equal(out[a].layers[2].asset.src, '/looks/hat-beta.svg');
   await rejectsCode(looks.looksOf(Array.from({ length: 61 }, (_, i) => `u${i}`)), 'USER_IDS');
+});
+
+test('invitaciones: cuentan cuando la cuenta invitada crea su perfil; 1 da la silueta Oro y 3 el fondo Aurora; nada de trampas', async () => {
+  const host = await created();
+  const { code } = (await looks.me(host)).invite;
+  const guests = [await user(), await user(), await user()];
+  assert.deepEqual(await looks.claimInvite(guests[0], code.toUpperCase()), { claimed: true });
+  assert.deepEqual(await looks.claimInvite(guests[0], code), { claimed: false }, 'una por cuenta');
+  await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
+  await rejectsCode(looks.claimInvite(guests[1], 'zzzzzzzz'), 'INVITE_NOT_FOUND');
+  const old = await user();
+  await pool.query("UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1", [old]);
+  await rejectsCode(looks.claimInvite(old, code), 'INVITE_NOT_VALID');
+  await rejectsCode(looks.claimInvite(await created(), code), 'INVITE_NOT_VALID');
+  assert.equal((await looks.me(host)).invite.joined, 0, 'reclamar no cuenta todavía');
+  await looks.start(guests[0]);
+  let me = await looks.me(host);
+  assert.equal(me.invite.joined, 1);
+  assert.ok(me.items.some((it) => it.id === 'sil-oro' && it.source === 'MILESTONE'));
+  for (const g of guests.slice(1)) { await looks.claimInvite(g, code); await looks.start(g); }
+  me = await looks.me(host);
+  assert.equal(me.invite.joined, 3);
+  assert.ok(me.items.some((it) => it.id === 'bg-aurora'));
+  assert.deepEqual(me.locked, [{ milestoneId: 'FIRST_BEAT', metric: 'BEATS_UPLOADED', target: 1, progress: 0, items: me.locked[0].items }]);
+  assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'sin meta de pago en el catálogo todavía');
+  assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'idempotente');
+  assert.equal((await looks.me(host)).invite.paid, 1);
 });

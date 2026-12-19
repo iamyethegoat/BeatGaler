@@ -370,7 +370,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   // Ola 8: la foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
   assert.equal(r.services.looks, null);
   r = await run({ BEATGALER_LOOKS_ENABLED: 'true' });
-  assert.deepEqual(Object.keys(r.services.looks).sort(), ['createCodeInTx', 'equip', 'giftInTx', 'looksOf', 'markSeen', 'me', 'redeem', 'start']);
+  assert.deepEqual(Object.keys(r.services.looks).sort(), ['claimInvite', 'createCodeInTx', 'equip', 'giftInTx', 'looksOf', 'markSeen', 'me', 'redeem', 'start']);
   assert.match(r.log, / looks=on$/);
 
   // El worker instala las operaciones delegadas: también recibe las piezas de Cowork con las banderas encendidas, y ninguna sin ellas.

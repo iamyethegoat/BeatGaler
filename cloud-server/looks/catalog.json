@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.looks-catalog",
   "version": 2,
-  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar).",
+  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar). Invitaciones: INVITE_1 (silueta Oro) e INVITE_3 (fondo Aurora) son provisionales; INVITE_10 e INVITE_PAID_1 se agregan cuando exista su pieza dibujada.",
   "colors": {
     "starter": true,
     "formula": {
@@ -106,6 +106,31 @@
   },
   "items": [
     {
+      "id": "sil-oro",
+      "slot": "SILHOUETTE",
+      "name": "Oro",
+      "asset": {
+        "kind": "COLOR",
+        "color": "#D4AF37"
+      },
+      "sort": 900
+    },
+    {
+      "id": "bg-aurora",
+      "slot": "BACKGROUND",
+      "name": "Aurora",
+      "asset": {
+        "kind": "GRADIENT",
+        "angle": 135,
+        "stops": [
+          "#5FCCFF",
+          "#B66DEF",
+          "#FF3399"
+        ]
+      },
+      "sort": 900
+    },
+    {
       "id": "hat-beta",
       "slot": "HAT",
       "name": "Beta Hat",
@@ -147,6 +172,24 @@
         "ears-dark"
       ],
       "sort": 1
+    },
+    {
+      "id": "INVITE_1",
+      "metric": "INVITES_JOINED",
+      "target": 1,
+      "items": [
+        "sil-oro"
+      ],
+      "sort": 10
+    },
+    {
+      "id": "INVITE_3",
+      "metric": "INVITES_JOINED",
+      "target": 3,
+      "items": [
+        "bg-aurora"
+      ],
+      "sort": 11
     }
   ]
 }

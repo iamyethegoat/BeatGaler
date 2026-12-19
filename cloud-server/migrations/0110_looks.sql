@@ -54,7 +54,7 @@ CREATE TABLE look_items (
 -- Metas: al cumplirse, sus piezas se regalan (la primera: subir el primer beat → audífonos claros y oscuros).
 CREATE TABLE look_milestones (
   id text PRIMARY KEY CHECK (id ~ '^[A-Z][A-Z0-9_]{1,31}$'),
-  metric text NOT NULL CHECK (metric IN ('BEATS_UPLOADED')),
+  metric text NOT NULL CHECK (metric IN ('BEATS_UPLOADED', 'INVITES_JOINED', 'INVITES_PAID')),
   target integer NOT NULL CHECK (target > 0),
   state text NOT NULL DEFAULT 'ACTIVE' CHECK (state IN ('ACTIVE', 'RETIRED')),
   sort integer NOT NULL DEFAULT 0
@@ -125,6 +125,25 @@ CREATE TABLE look_code_redemptions (
   PRIMARY KEY (code_hash, user_id)
 );
 
+-- Links de invitación (decisión del dueño, 19-dic): cada cuenta tiene un código; quien entra con él y crea su perfil cuenta para su
+-- invitador (INVITES_JOINED), y si después paga un plan, también INVITES_PAID. Una invitación por cuenta invitada, nunca a sí mismo, y
+-- solo una cuenta nueva (creada hace menos de 14 días y sin perfil todavía) puede reclamarla: así no se invita a cuentas que ya existían.
+CREATE TABLE look_invite_codes (
+  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[a-z2-9]{8}$'),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE look_invites (
+  invitee_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  inviter_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  claimed_at timestamptz NOT NULL DEFAULT now(),
+  joined_at timestamptz, -- creó su perfil: cuenta
+  paid_at timestamptz,   -- pagó un plan: cuenta otra vez
+  CHECK (invitee_id <> inviter_id),
+  CHECK (paid_at IS NULL OR joined_at IS NOT NULL)
+);
+CREATE INDEX look_invites_inviter_idx ON look_invites(inviter_id);
+
 -- Regala una pieza ACTIVE (idempotente). → true si es nueva para la cuenta. Sube la versión de su foto si ya existe.
 CREATE FUNCTION look_grant(p_user text, p_item text, p_source text, p_ref text) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE added boolean;
@@ -162,6 +181,28 @@ BEGIN
     INSERT INTO look_profile_slots(user_id, slot, item_id) VALUES (p_user, w.slot, w.id) ON CONFLICT DO NOTHING;
   END LOOP;
   RETURN true;
+END $$;
+
+-- Las metas de invitación que el invitador ya cumplió, después de que una invitación cuenta. → piezas nuevas.
+CREATE FUNCTION look_invite_rewards(p_inviter text) RETURNS integer LANGUAGE plpgsql AS $$
+DECLARE n integer := 0; m record; joined integer; paid integer;
+BEGIN
+  SELECT count(*) FILTER (WHERE joined_at IS NOT NULL), count(*) FILTER (WHERE paid_at IS NOT NULL) INTO joined, paid
+    FROM look_invites WHERE inviter_id = p_inviter;
+  FOR m IN SELECT id FROM look_milestones WHERE state = 'ACTIVE'
+    AND ((metric = 'INVITES_JOINED' AND target <= joined) OR (metric = 'INVITES_PAID' AND target <= paid)) ORDER BY sort, id LOOP
+    n := n + look_reach(p_inviter, m.id);
+  END LOOP;
+  RETURN n;
+END $$;
+
+-- La cuenta invitada pagó un plan (lo llama la facturación; idempotente). → piezas nuevas para su invitador.
+CREATE FUNCTION look_invite_paid(p_invitee text) RETURNS integer LANGUAGE plpgsql AS $$
+DECLARE who text;
+BEGIN
+  UPDATE look_invites SET paid_at = now() WHERE invitee_id = p_invitee AND joined_at IS NOT NULL AND paid_at IS NULL RETURNING inviter_id INTO who;
+  IF who IS NULL THEN RETURN 0; END IF;
+  RETURN look_invite_rewards(who);
 END $$;
 
 -- Una meta cumplida: regala sus piezas (idempotente). → cuántas piezas nuevas. Sin la meta en el catálogo, 0.

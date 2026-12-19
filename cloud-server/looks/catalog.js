@@ -22,7 +22,7 @@ const KEY_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const MILESTONE_RE = /^[A-Z][A-Z0-9_]{1,31}$/;
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 const SRC_RE = /^\/looks\/[a-z0-9][a-z0-9-]{0,63}\.(svg|webp)$/;
-const METRICS = new Set(['BEATS_UPLOADED']);
+const METRICS = new Set(['BEATS_UPLOADED', 'INVITES_JOINED', 'INVITES_PAID']);
 
 // ---------- color: sRGB <-> OKLCH (Björn Ottosson) ----------
 const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);

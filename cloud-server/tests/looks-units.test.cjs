@@ -15,14 +15,16 @@ const doc = () => JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8'));
 
 test('el catálogo del repositorio: 48 tonos (16 colores base x oscuro, suyo, claro), cada uno fondo y silueta, todos en el sorteo', () => {
   const { items, milestones } = loadCatalog();
-  const bgs = items.filter((i) => i.slot === 'BACKGROUND');
-  const sils = items.filter((i) => i.slot === 'SILHOUETTE');
+  const bgs = items.filter((i) => i.slot === 'BACKGROUND' && i.tone);
+  const sils = items.filter((i) => i.slot === 'SILHOUETTE' && i.tone);
   assert.equal(bgs.length, 48); assert.equal(sils.length, 48);
   assert.ok([...bgs, ...sils].every((i) => i.starter && i.tone && i.id === `${i.slot === 'BACKGROUND' ? 'bg' : 'sil'}-${i.tone}`));
   assert.deepEqual(bgs.map((i) => i.tone), sils.map((i) => i.tone));
   assert.equal(new Set(bgs.map((i) => i.tone)).size, 48);
   assert.deepEqual(items.filter((i) => i.welcome).map((i) => i.id), ['hat-beta'], 'el Beta Hat es la pieza de bienvenida (hasta el fin de V2)');
-  assert.deepEqual(milestones.map((m) => [m.id, m.metric, m.target, m.items]), [['FIRST_BEAT', 'BEATS_UPLOADED', 1, ['ears-light', 'ears-dark']]]);
+  assert.deepEqual(milestones.map((m) => [m.id, m.metric, m.target, m.items]), [['FIRST_BEAT', 'BEATS_UPLOADED', 1, ['ears-light', 'ears-dark']],
+    ['INVITE_1', 'INVITES_JOINED', 1, ['sil-oro']], ['INVITE_3', 'INVITES_JOINED', 3, ['bg-aurora']]]);
+  assert.ok(!items.find((i) => i.id === 'sil-oro').starter, 'las recompensas no entran al sorteo');
   for (const id of ['hat-beta', 'ears-light', 'ears-dark']) {
     const src = JSON.parse(items.find((i) => i.id === id).assetJson).src;
     assert.ok(fs.existsSync(`${__dirname}/../../public${src}`), `${src} existe en public/`);

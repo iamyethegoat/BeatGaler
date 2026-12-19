@@ -51,6 +51,7 @@ function looksRoutes(looks) {
       return { body: await looks.equip(userId, { version, changes }) };
     }],
     ['post', '/me/seen', async (_req, _res, userId) => ({ body: await looks.markSeen(userId) })],
+    ['post', '/me/invite', async (req, _res, userId) => ({ body: await looks.claimInvite(userId, body(req).code) })],
     ['post', '/me/redeem', async (req, _res, userId) => ({ body: await looks.redeem(userId, body(req).code) })],
     ['get', '/users', async (req, _res) => {
       const raw = req.query.ids;
