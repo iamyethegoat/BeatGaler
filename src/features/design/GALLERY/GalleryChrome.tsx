@@ -1,6 +1,6 @@
 // The Gallery header (approved desktop design): Places · tags · search · sort · Select · account, floating over the
 // gallery, with the veil that comes in when the gallery scrolls under it.
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
 import { Button } from "../../../design-system/components";
@@ -12,12 +12,16 @@ import { useSocialView } from "../../social/socialView";
 import type { SortKey } from "../../library/librarySelectors";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
+// The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).
 import "../shared/tokens.css";
 import "./gallery.css";
 import "./product-gallery.css";
 import "../../../design-system/tokens.css";
 import "../../../design-system/system.css";
 import "../../library/shell/shell.css";
+import { GalleryHeader } from "../../library/shell/GalleryHeader";
+
+export { GalleryHeader };
 
 export interface GalleryChromeScope {
   acquireInbox?: import("../../social/inbox/useInboxPlayer").AcquireInbox;
@@ -58,36 +62,6 @@ export interface GalleryChromeScope {
   onBack?: () => void;
   /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
   sharedTag?: FixedTag | null;
-}
-
-/** The veil is fully in after this much scroll, so at rest nothing is covered. */
-const VEIL_SCROLL = 46;
-
-/** The floating header of a gallery page and its veil. It is fixed over the page's scroller (`[data-library-scroll]`): it
- *  leaves out the scroller's own scrollbar (so header and grid stay in line) and the veil follows the scroller's position.
- *  Both are CSS variables on the page, read by shell.css. The controls are the children. */
-export function GalleryHeader({ children }: { children: ReactNode }) {
-  const chromeRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const page = chromeRef.current?.parentElement;
-    const scroller = page?.querySelector<HTMLElement>("[data-library-scroll]");
-    if (!page || !scroller) return;
-    const bar = () => page.style.setProperty("--bgs-scrollbar", `${Math.max(0, scroller.offsetWidth - scroller.clientWidth)}px`);
-    const veil = () => page.style.setProperty("--bgs-veil", String(Math.min(1, scroller.scrollTop / VEIL_SCROLL)));
-    bar(); veil();
-    window.addEventListener("resize", bar);
-    scroller.addEventListener("scroll", veil, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(bar) : null;
-    observer?.observe(scroller);
-    return () => {
-      window.removeEventListener("resize", bar); scroller.removeEventListener("scroll", veil); observer?.disconnect();
-      page.style.removeProperty("--bgs-scrollbar"); page.style.removeProperty("--bgs-veil");
-    };
-  }, []);
-  return <div ref={chromeRef} className="bg-gallery-chrome">
-    <div className="bgs-veil" aria-hidden="true" />
-    <header className="bgs-header"><div className="bgs-header-row">{children}</div></header>
-  </div>;
 }
 
 /** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
