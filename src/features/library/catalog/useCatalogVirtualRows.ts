@@ -72,20 +72,34 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
   const rangeRef = useRef(range); // último rango pintado: el scroll solo vuelve a renderizar cuando cambian las filas visibles
   rangeRef.current = range;
 
-  // Medición: un ResizeObserver sobre scroller/track/tarjeta patrón.
+  // Medición: un ResizeObserver sobre scroller/track/tarjeta patrón. Se monta una vez; cuando la tarjeta patrón cambia (otra fila arriba)
+  // solo se cambia lo observado. Antes se rehacía en cada cambio de filas: un getComputedStyle + getBoundingClientRect justo después de
+  // tocar el DOM (layout forzado de toda la Gallery) y un ResizeObserver nuevo, cuya primera llamada volvía a medir.
+  const observer = useRef<{ ro: ResizeObserver | null; sample: HTMLElement | null; measure: () => void } | null>(null);
   useLayoutEffect(() => {
     const doMeasure = () => {
       const m = o.measure ? o.measure() : defaultMeasure(scrollerRef.current, trackRef.current, sampleCardRef?.current ?? null);
       setMeasured((prev) => (JSON.stringify(prev) === JSON.stringify(m) ? prev : m));
     };
     doMeasure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => doMeasure());
-    if (scrollerRef.current) ro.observe(scrollerRef.current);
-    if (trackRef.current) ro.observe(trackRef.current);
-    if (sampleCardRef?.current) ro.observe(sampleCardRef.current);
-    return () => ro.disconnect();
-  }, [scrollerRef, trackRef, sampleCardRef, o.measure, tick]);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => doMeasure());
+    if (ro && scrollerRef.current) ro.observe(scrollerRef.current);
+    if (ro && trackRef.current) ro.observe(trackRef.current);
+    const sample = sampleCardRef?.current ?? null;
+    if (ro && sample) ro.observe(sample);
+    observer.current = { ro, sample, measure: doMeasure };
+    return () => { ro?.disconnect(); observer.current = null; };
+  }, [scrollerRef, trackRef, sampleCardRef, o.measure]);
+  useLayoutEffect(() => {
+    const current = observer.current;
+    const sample = sampleCardRef?.current ?? null;
+    if (!current || current.sample === sample) return;
+    if (current.sample) current.ro?.unobserve(current.sample);
+    current.sample = sample;
+    if (!sample) return;
+    // Con ResizeObserver, su primera llamada al observar ya mide; sin él (fixtures), se mide aquí.
+    if (current.ro) current.ro.observe(sample); else current.measure();
+  }, [tick, sampleCardRef, snapshot.firstOrdinal, snapshot.queryGeneration]);
 
   // Compensación de ancla antes de paint cuando cambian origen/columnas/filas (prepend, evict, resize).
   const key = `${snapshot.queryGeneration}|${geometry.columns}|${snapshot.firstOrdinal}|${snapshot.endOrdinal}|${geometry.rowHeight}|${geometry.rowGap}|${lead}`;
