@@ -16,7 +16,7 @@ const MOVE_PX = 8;
 const EDGE_PX = 80;
 const EDGE_SPEED = 18;
 
-export type BeatDropKind = "folder" | "pack";
+type BeatDropKind = "folder" | "pack";
 export interface BeatDropTarget { kind: BeatDropKind; id: string }
 
 export interface BeatDragPorts {
