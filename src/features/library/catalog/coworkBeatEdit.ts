@@ -1,6 +1,6 @@
 // Ola 6 · Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
 // `expectedVersion`). Same conflict window as the owner's own beats (EditConflict.tsx); the version history comes through the grant
-// (useOwnerBeatEdit `shared`, no restore). Metadata: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key
+// (useOwnerBeatEdit `shared`, restore included). Metadata: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key
 // repeated on a retry (catalogCoworkApi). The stars are MINE (owner's decision, 2026-12-19: everyone rates for themselves): they never go
 // in the PATCH; a change of them is my own rateBeat, after the rest is saved, and the owner's rating never changes. Files and a new
 // cover: the same REPLACE as the owner's, on the grant (/cowork/:grantId/operations, my own Direct session) through `files.replaceFor`; removing the cover goes in the PATCH. Without

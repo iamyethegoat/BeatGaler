@@ -186,7 +186,8 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       return beat?.slots.some((s) => s.slotKey === slotKey) ? json(201, await access({ kind: "cowork", ownerId: g.ownerId, beatId: beat.beatId, slotKey })) : notFound();
     }
     if (action === "beats" && method === "GET") return json(200, { ...head, ...page(reachable.map(dto), cursor, limit, (b) => b.beatId) });
-    // The beat's history through the grant: the same answers as the owner's, never a restore (only the owner restores).
+    // The beat's history through the grant: the same answers as the owner's; a restore is an order on the grant (owner's era/epoch,
+    // If-Match, grantVersion) that brings back everything but the owner's rating (history.DELEGATED_KEEPS), with me as its author.
     const seen = /^beats\/([^/]+)\/history(?:\/([^/]+))?(\/.*)?$/.exec(action);
     if (seen) {
       const beat = reachable.find((b) => b.beatId === decodeURIComponent(seen[1]));
@@ -202,7 +203,17 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
         const slotKey = decodeURIComponent(file[1]);
         return snap.files.some((f) => f.slotKey === slotKey) ? json(201, await access({ kind: "history", ownerId: g.ownerId, beatId: beat.beatId, slotKey, historyId: snap.historyId })) : notFound();
       }
-      return notFound();
+      if (method !== "POST" || seen[3] !== "/restore") return notFound();
+      return once(g.ownerId, () => {
+        const stale = ifMatch(beat.version); if (stale) return stale;
+        if (body?.grantVersion !== String(g.version)) return refuse(409, "VERSION_CONFLICT", { grant: true });
+        const { rating: _theirs, ...saved } = snap.metadata;
+        const metadata: Json = { ...saved, ...(beat.metadata.rating !== undefined && { rating: beat.metadata.rating }), ...(body?.keepCurrentName === true && { name: beat.metadata.name }) };
+        const fields = [...new Set([...Object.keys(metadata), ...Object.keys(beat.metadata)])].filter((k) => JSON.stringify(metadata[k]) !== JSON.stringify(beat.metadata[k])).sort();
+        beat.history = [...(beat.history ?? []), { historyId: historyId(state.nextHistory++), version: beat.version, actor: beat.currentActor ?? null, archivedAt: "2026-12-19T00:00:00.000Z", changed: { fields, slots: [] }, metadata: beat.metadata, files: beat.slots }];
+        Object.assign(beat, { metadata, version: beat.version + 1, currentActor: viewerId });
+        return { result: { beatId: beat.beatId, version: String(beat.version), revision: String(++state.revision), changed: { fields, slots: [] } }, etag: beat.version };
+      });
     }
     // My own stars on the owner's beat: an absolute value, nothing of the owner's changes.
     const stars = /^beats\/([^/]+)\/rating$/.exec(action);

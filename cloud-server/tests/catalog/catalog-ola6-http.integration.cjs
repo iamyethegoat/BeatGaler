@@ -3,8 +3,9 @@
 // catálogo sobre los servicios que arma catalog-assembly.assembleOla6 con las puertas reales (shared-media.buildDoors) y el Inbox real.
 // Las peticiones entran a la aplicación Express en el mismo proceso, sin socket (la política de red de la suite solo deja PostgreSQL).
 // Recorrido: el dueño invita a un amigo → el amigo acepta → lee el beat (ETag) y lo edita con If-Match → una edición con la versión
-// vieja falla sin mezclar → el dueño ve el historial con el colaborador como autor → el colaborador lo ve por su permiso (sin restaurar)
-// y pone sus propias estrellas (decisión del propietario, 19-dic-2026) → el dueño restaura → el beat vuelve al estado archivado.
+// vieja falla sin mezclar → el dueño ve el historial con el colaborador como autor → el colaborador lo ve por su permiso y pone sus propias
+// estrellas (decisión del propietario, 19-dic-2026) → el dueño restaura → el beat vuelve al estado archivado. Segundo recorrido: el
+// colaborador también restaura por su permiso (decisión del propietario, 19-dic-2026), salvo la puntuación del dueño.
 // Subidas sembradas como el navegador (Direct B sobre el Telegram FAKE). Etiqueta FAKE: sin proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +19,7 @@ const lab = require('../helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const queries = require('../../catalog/queries.js');
+const commands = require('../../catalog/commands.js');
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { assembleOla6 } = require('../../catalog-assembly.js');
 const { createInbox } = require('../../social/inbox.js');
@@ -48,9 +50,8 @@ async function withDb(fn) {
 }
 
 // El Cloud del catálogo con todo real salvo la sesión (el token es el id del usuario) y el plan (sin límites comerciales).
-function cloud(pool, m) {
+function cloud(pool, m, { resolveAccess = async () => catalogLimits(null) } = {}) {
   const keyring = testKeyring();
-  const resolveAccess = async () => catalogLimits(null);
   const doors = buildDoors({ catalogConfig, enabled: true, pool, authority: m.a, fileKeys: m.fileKeys, keyring, resolveAccess });
   const social = { inbox: createInbox({ pool }) };
   const { history, cowork } = assembleOla6({ pool, authority: m.a, catalogConfig, fileKeys: m.fileKeys, keyring, queries: m.q, doors, social, resolveAccess });
@@ -180,9 +181,7 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
     assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND'], `${method} ${p2}: someone else gets the same 404`);
   }
   assert.equal((await call('GET', `/cowork/${grantId}/beats/nope/history`, { as: guest.userId })).status, 404, 'a beat out of the grant');
-  // Restaurar sigue siendo solo del dueño: no hay ruta por el permiso, y la del dueño abre la biblioteca de la sesión (la del colaborador).
-  const byGrant = await call('POST', `${hist}/${snapshot.historyId}/restore`, { as: guest.userId, lib: ownerLib, headers: { 'if-match': `"${edited}"` }, body: {} });
-  assert.equal(byGrant.status, 501, 'there is no restore through a grant');
+  // La ruta de restaurar del dueño abre la biblioteca de la sesión (la del colaborador): nunca restaura el beat del dueño.
   const asGuestOwnerRoute = await call('POST', `/beats/${beatPath}/history/${snapshot.historyId}/restore`, { as: guest.userId, lib: guest, headers: { 'if-match': `"${edited}"` }, body: {} });
   assert.equal(asGuestOwnerRoute.status, 404);
   assert.equal(ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body.version, edited, 'nothing restored');
@@ -221,4 +220,108 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   assert.equal((await call('GET', hist, { as: guest.userId })).status, 404, 'nor its history');
   assert.equal((await rate(guest.userId, 3)).status, 404);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_personal_ratings')).rows[0].n, 0, 'closing the grant took the collaborator stars');
+}));
+
+// Decisión del propietario (2026-12-19): «si tiene permisos de editar, ¿por qué no tendría permisos de restaurar?». El colaborador restaura
+// por su permiso con el mismo camino delegado que su PATCH; el estado archivado vuelve entero salvo la puntuación del dueño.
+test('Ola 6 por HTTP: el colaborador restaura por su permiso (todo salvo la puntuación del dueño; mismas negativas que su PATCH)', () => withDb(async (pool) => {
+  const owner = await lab.nativeLibrary(pool);
+  const guest = await lab.nativeLibrary(pool);
+  const guest2 = await lab.nativeLibrary(pool);
+  const stranger = await lab.nativeLibrary(pool);
+  const m = lab.modules(pool);
+  const beatId = await lab.seedBeat(pool, m, owner, 'Night');
+  const outId = await lab.seedBeat(pool, m, owner, 'Outside');
+  for (const friend of [guest, guest2]) {
+    await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES (least($1::text,$2::text),greatest($1::text,$2::text))', [owner.userId, friend.userId]);
+  }
+  let planOn = true;
+  const call = cloud(pool, m, { resolveAccess: async () => (planOn ? catalogLimits(null) : null) });
+  // El dueño edita con el historial encendido (cada cambio archiva el estado saliente, como en el Cloud).
+  const ownerCmd = commands.createCatalogCommands({ pool, authority: m.a, catalogConfig: { historyEnabled: true } });
+  const enc = encodeURIComponent;
+  const versionOf = async (id) => ok(await call('GET', `/beats/${enc(id)}`, { as: owner.userId })).body.version;
+  const ownerPatch = async (id, patch) => {
+    await ownerCmd.patchBeat({ ...lab.hdrOf(owner), idempotencyKey: lab.key(), beatId: id, expectedVersion: await versionOf(id), patch });
+    return versionOf(id);
+  };
+
+  const folderId = `fo-${crypto.randomUUID()}`;
+  await pool.query('INSERT INTO catalog_folders(user_id, folder_id, name) VALUES ($1, $2, $3)', [owner.userId, folderId, 'Night folder']);
+  await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, folder_id) VALUES ($1, $2, 'PRIVATE', $3)", [owner.userId, beatId, folderId]);
+  const grantOf = async (friend) => {
+    const { grantId } = ok(await call('POST', '/cowork/invites', { as: owner.userId, lib: owner, body: { friendId: friend.userId, folderId } }), 201).body;
+    ok(await call('POST', `/cowork/${grantId}/accept`, { as: friend.userId, lib: owner, headers: { 'if-match': '"1"' } }));
+    return grantId;
+  };
+  const grantId = await grantOf(guest);
+  const grant2 = await grantOf(guest2);
+  const beatPath = enc(beatId);
+
+  // El dueño puntúa (2), el colaborador cambia nombre y tags, el dueño puntúa otra vez (5); fuera de la carpeta, otro beat con historial.
+  const rated2 = await ownerPatch(beatId, { rating: 2 });
+  ok(await call('PATCH', `/cowork/${grantId}/beats/${beatPath}`, { as: guest.userId, lib: owner, headers: { 'if-match': `"${rated2}"` },
+    body: { grantVersion: '2', patch: { name: 'Night (guest)', tags: ['night'] } } }));
+  const edited = await versionOf(beatId);
+  const rated5 = await ownerPatch(beatId, { rating: 5 });
+  await ownerPatch(outId, { name: 'Outside 2' });
+  const hist = `/cowork/${grantId}/beats/${beatPath}/history`;
+  const seen = ok(await call('GET', hist, { as: guest.userId })).body;
+  assert.equal(seen.currentVersion, rated5);
+  const target = seen.items.find((i) => i.version === rated2);
+  assert.ok(target, 'the state the collaborator edited is in the history');
+  const targetDetail = ok(await call('GET', `${hist}/${target.historyId}`, { as: guest.userId })).body;
+  assert.deepEqual([targetDetail.metadata.name, targetDetail.metadata.tags, targetDetail.metadata.rating], ['Night', ['drill'], 2]);
+  const [outSnapshot] = ok(await call('GET', `/beats/${enc(outId)}/history`, { as: owner.userId })).body.items;
+  const sharingRow = () => pool.query('SELECT privacy, folder_id, version::text FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = $2', [owner.userId, beatId]).then((r) => r.rows);
+  const sharingBefore = await sharingRow();
+
+  const restore = (as, { historyId = target.historyId, beat = beatPath, grant = grantId, ifMatch = `"${rated5}"`, grantVersion = '2', key = null, body = {} } = {}) =>
+    call('POST', `/cowork/${grant}/beats/${beat}/history/${historyId}/restore`, { as, lib: owner,
+      headers: { 'if-match': ifMatch, ...(key ? { 'idempotency-key': key } : {}) }, body: { grantVersion, ...body, userId: owner.userId, actorId: owner.userId } });
+  const refused = async (r, why) => assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND'], why);
+
+  // ----- negativas: nada cambia -----
+  const stale = await restore(guest.userId, { ifMatch: `"${edited}"` });
+  assert.deepEqual([stale.status, stale.body.code, stale.body.detail.current_version], [409, 'VERSION_CONFLICT', rated5], 'If-Match of an older version');
+  const oldGrant = await restore(guest.userId, { grantVersion: '1' });
+  assert.deepEqual([oldGrant.status, oldGrant.body.code], [409, 'VERSION_CONFLICT'], 'the grant changed');
+  await refused(await restore(stranger.userId), 'someone else');
+  await refused(await restore(guest.userId, { beat: enc(outId), historyId: outSnapshot.historyId, ifMatch: `"${await versionOf(outId)}"` }), 'a beat out of the grant');
+  await refused(await restore(guest.userId, { historyId: outSnapshot.historyId }), 'a version of another beat');
+  planOn = false;
+  await refused(await restore(guest.userId), "the owner's plan is gone (never revealed as such)");
+  planOn = true;
+  assert.equal(await versionOf(beatId), rated5, 'nothing restored by a refusal');
+
+  // ----- el colaborador restaura: versión nueva, todo el estado salvo la puntuación del dueño -----
+  const done = ok(await restore(guest.userId, { key: 'cw-restore-1' }));
+  const after = String(BigInt(rated5) + 1n);
+  assert.deepEqual([done.body.version, done.body.replay, done.headers.get('etag')], [after, false, `"${after}"`]);
+  assert.deepEqual(done.body.changed, { fields: ['name', 'tags'], slots: [] }, 'the owner rating is not part of it');
+  const beat = ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body;
+  assert.deepEqual([beat.name, beat.tags, beat.rating, beat.version], ['Night', ['drill'], 5, after], 'restored, with the owner rating kept');
+  assert.deepEqual(await sharingRow(), sharingBefore, 'sharing, visibility and folder untouched');
+  // La misma orden otra vez: el mismo resultado, sin otra versión. La misma clave con otra orden: 409.
+  const replay = ok(await restore(guest.userId, { key: 'cw-restore-1' }));
+  assert.deepEqual([replay.body.version, replay.body.replay], [after, true]);
+  assert.equal(await versionOf(beatId), after);
+  const mismatch = await restore(guest.userId, { key: 'cw-restore-1', body: { keepCurrentName: true } });
+  assert.deepEqual([mismatch.status, mismatch.body.code], [409, 'IDEMPOTENCY_MISMATCH']);
+
+  // ----- el historial y la auditoría nombran al colaborador -----
+  const ownerView = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId })).body;
+  assert.deepEqual([ownerView.currentVersion, ownerView.currentActor], [after, guest.userId], 'the owner sees who restored');
+  assert.deepEqual([ownerView.items[0].version, ownerView.items[0].actor], [rated5, owner.userId], 'the replaced version stays, by its author');
+  assert.equal(ok(await call('GET', hist, { as: guest.userId })).body.currentActor, guest.userId);
+  const audit = (await pool.query(`SELECT actor_id, action, restored_from::text FROM catalog_edit_audit WHERE user_id = $1 AND beat_id = $2
+    ORDER BY to_version DESC LIMIT 1`, [owner.userId, beatId])).rows[0];
+  assert.deepEqual(audit, { actor_id: guest.userId, action: 'RESTORE', restored_from: target.historyId });
+
+  // ----- un permiso cerrado o sin amistad: el mismo 404 -----
+  ok(await call('POST', `/cowork/${grantId}/leave`, { as: guest.userId, lib: owner, headers: { 'if-match': '"2"' } }));
+  await refused(await restore(guest.userId, { ifMatch: `"${after}"` }), 'a closed grant');
+  await pool.query('DELETE FROM social_friendships WHERE user_a = least($1::text,$2::text) AND user_b = greatest($1::text,$2::text)', [owner.userId, guest2.userId]);
+  await refused(await restore(guest2.userId, { grant: grant2, ifMatch: `"${after}"` }), 'no longer friends');
+  assert.equal(await versionOf(beatId), after);
 }));

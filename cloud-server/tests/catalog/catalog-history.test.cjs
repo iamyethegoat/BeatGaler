@@ -59,7 +59,7 @@ function fake({ intact = true, fail = false, occupied = false } = {}) {
   } };
   const libraryTx = { mutate: (uid, headers, apply) => apply({ uid, client, ctx: { generation_id: 'g' },
     publish: async (msg) => { if (msg.events) events.push(...msg.events); return { revision: '42' }; } }) };
-  return { events, writes, reads, api: createHistory({ catalogConfig: { historyEnabled: true }, libraryTx }) };
+  return { events, writes, reads, client, api: createHistory({ catalogConfig: { historyEnabled: true }, libraryTx }) };
 }
 
 test('restore keeps current name on request, preserves order and publishes once', async () => {
@@ -76,6 +76,43 @@ test('restore keeps current name on request, preserves order and publishes once'
   const [update] = writes.filter((w) => w.sql.startsWith('UPDATE catalog_beats'));
   assert.deepEqual(JSON.parse(update.args[12]), { name: 'live', rating: 3, sort_order: 4 });
   assert.equal(update.args[11], false);
+});
+
+// Decisión del propietario (2026-12-19): el colaborador también restaura. El mismo restoreInTx, salvo la puntuación del dueño
+// (DELEGATED_KEEPS), con el colaborador como actor de la auditoría.
+test('delegated restore: the whole state but the owner rating, with the collaborator as the audited actor', async () => {
+  const { restoreInTx, DELEGATED_KEEPS } = require('../../catalog/history');
+  assert.deepEqual(DELEGATED_KEEPS, ['rating']);
+  const { client, writes, events } = fake();
+  const tx = { client, uid: 'owner', ctx: { generation_id: 'g', revision: '41' }, publish: async (msg) => { if (msg.events) events.push(...msg.events); return { revision: '42' }; } };
+  const result = await restoreInTx(tx, { beatId: 'b', historyId, version: '8', keepCurrentName: false, actor: 'guest', delegated: true });
+  assert.deepEqual(result.changed, { fields: ['name'], slots: ['ARTWORK', 'MASTER'] }, 'the rating is not part of it');
+  const [update] = writes.filter((w) => w.sql.startsWith('UPDATE catalog_beats'));
+  assert.deepEqual(JSON.parse(update.args[12]), { name: 'prior', rating: 1, sort_order: 4 }, 'name restored, owner rating and the rest kept');
+  const [archive] = writes.filter((w) => w.sql.startsWith('WITH snapshots'));
+  assert.deepEqual([archive.args[0], archive.args[3], archive.args[4], archive.args[6]], ['owner', 'RESTORE', 'guest', historyId], 'audited as the collaborator');
+  assert.equal(events[0].payload.cause, 'RESTORE');
+  // The owner's own restore (no actor) still restores the rating and audits the owner.
+  const own = fake();
+  await restoreInTx({ ...tx, client: own.client }, { beatId: 'b', historyId, version: '8', keepCurrentName: false });
+  assert.deepEqual(JSON.parse(own.writes.find((w) => w.sql.startsWith('UPDATE catalog_beats')).args[12]), { name: 'prior', rating: 3, sort_order: 4 });
+  assert.equal(own.writes.find((w) => w.sql.startsWith('WITH snapshots')).args[4], 'owner');
+});
+
+test('collaborator restore: flags off 404 before anything, inputs validated before any SQL', async () => {
+  const { createCoworkEdits } = require('../../catalog/cowork-edits');
+  const pool = { query: async () => assert.fail('no SQL') };
+  const libraryTx = { mutate: async () => assert.fail('no transaction') };
+  const valid = { userId: 'guest', era: 'era', epoch: '1', idempotencyKey: 'k', grantId: '00000000-0000-4000-8000-0000000000a1', grantVersion: '2', beatId: 'b', historyId, ifMatch: '"8"' };
+  for (const catalogConfig of [{}, { historyEnabled: true }, { coworkEnabled: true }]) {
+    await assert.rejects(createCoworkEdits({ pool, libraryTx, catalogConfig }).restoreVersion(valid), { status: 404 });
+  }
+  const edits = createCoworkEdits({ pool, libraryTx, catalogConfig: { historyEnabled: true, coworkEnabled: true } });
+  for (const [change, reason] of [[{ historyId: 'nope' }, 'HISTORY_ID'], [{ beatId: '' }, 'BEAT_ID'], [{ grantVersion: '0' }, 'GRANT_VERSION'],
+    [{ keepCurrentName: false }, 'RESTORE'], [{ ifMatch: 'W/"8"' }, 'IF_MATCH_MISMATCH'], [{ idempotencyKey: '' }, 'IDEMPOTENCY_KEY'], [{ actorId: 'owner' }, 'COWORK_RESTORE']]) {
+    await assert.rejects(edits.restoreVersion({ ...valid, ...change }), (e) => e.status === 400 && e.detail.reason === reason, reason);
+  }
+  await assert.rejects(edits.restoreVersion({ ...valid, ifMatch: null }), { status: 428 });
 });
 
 test('conflict and unavailable part fail before writing, failed projection never publishes', async () => {

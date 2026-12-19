@@ -27,7 +27,7 @@ const GUEST_SCOPE_SQL = `SELECT 1 ${scopeSql} AND b.beat_id=$4`;
 // Sin `guest`: el historial del dueño, sobre su biblioteca (la sesión la elige). Con `guest` ({pool, resolveAccess}; decisión del propietario
 // 2026-12-19): el mismo historial leído por un colaborador con un permiso Cowork ACTIVE que cubre el beat (cowork-access.scopeSql: amistad,
 // plan del dueño, generación, beat ACTIVE, carpeta), en la instantánea del dueño. Toda entrada lleva `grantId`; el dueño sale del permiso,
-// nunca de la petición. Cualquier negativa es el mismo 404 que el resto de Cowork. Restaurar no existe aquí (solo el dueño, history.js).
+// nunca de la petición. Cualquier negativa es el mismo 404 que el resto de Cowork. Restaurar no está aquí: el del dueño es history.js; el del colaborador, cowork-edits.restoreVersion.
 function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, media, guest = null }) {
   async function read(input, detail, fn) {
     const { userId, beatId, epoch, historyId } = input;

@@ -10,8 +10,8 @@
 //  - patchBeat(target, beatId, …) / fileAccess(target, beatId, slotKey) → edit the owner's beat; read one of its files.
 //  - rateBeat(target, beatId, rating)           → my own stars on it (owner's decision, 19-dic-2026: everyone rates for themselves; the
 //    owner's rating never changes and the owner never sees mine). The reads give mine back as `myRating`.
-//  - history(target)                            → the beat's version history through the grant (list, get, fileAccess): I see and download
-//    earlier versions; restoring stays the owner's (there is no restore here).
+//  - history(target)                            → the beat's version history through the grant (list, get, fileAccess, restore): I see,
+//    download and restore earlier versions (owner's decision, 2026-12-19: who edits also restores; the owner's rating stays as it is).
 //  Files of the owner's beat: createCatalogTransfer({…, target}) runs the same REPLACE on the grant (give createCatalogMutations its own
 //  account key, e.g. `${account}:cowork:${grantId}`, so its pending operations never mix with the owner's); media.acquireGranted/grantedFile
 //  read with `(signal) => fileAccess(target, beatId, slotKey, signal)`; saveCopy({ownerId, beatId, grantId}) keeps a copy.
@@ -24,7 +24,7 @@
 import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "./catalogHttp";
 import { assertBeatNameWithinLimit, type CatalogMetadataPatch, type CatalogWriteHeaders } from "./catalogCommandsApi";
 import type { MediaAccessWire } from "./catalogMediaClient";
-import type { HistoryDetail, HistoryPage } from "./catalogHistoryApi";
+import type { HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
 
 export type CoworkSide = "mine" | "received";
 export type CoworkState = "PENDING" | "ACTIVE" | "CLOSED";
@@ -124,8 +124,9 @@ export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: 
     /** My own stars on the owner's beat (0 clears them). Setting the same value again gives the same answer. */
     rateBeat: (target: Pick<CoworkTarget, "grantId">, beatId: string, rating: number, signal?: AbortSignal) =>
       request<{ beatId: string; ownerId: string; rating: number }>("PATCH", `/cowork/${enc(target.grantId)}/beats/${enc(beatId)}/rating`, { body: { rating }, signal }),
-    /** The beat's version history through the grant, as BeatHistory reads it (no restore: only the owner restores). */
-    history: (target: Pick<CoworkTarget, "grantId" | "epoch">) => {
+    /** The beat's version history through the grant, as BeatHistory reads it. `restore` is an order on the grant like patchBeat: the
+     *  owner's era/epoch, the grant's version, If-Match of the beat's current version and a key repeated on a retry. */
+    history: (target: Pick<CoworkTarget, "grantId" | "grantVersion" | "era" | "epoch">) => {
       const of = (beatId: string, historyId?: string) => `/cowork/${enc(target.grantId)}/beats/${enc(beatId)}/history${historyId ? `/${enc(historyId)}` : ""}`;
       const epoch = { "X-Catalog-Epoch": target.epoch };
       return Object.freeze({
@@ -136,6 +137,9 @@ export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: 
         get: (beatId: string, historyId: string, signal?: AbortSignal) => request<HistoryDetail>("GET", of(beatId, historyId), { signal, headers: epoch }),
         fileAccess: (beatId: string, historyId: string, slotKey: string, signal?: AbortSignal) =>
           request<MediaAccessWire>("POST", `${of(beatId, historyId)}/files/${enc(slotKey)}/access`, { body: {}, signal, headers: epoch }),
+        restore: (beatId: string, historyId: string, { currentVersion, idempotencyKey, keepCurrentName = false }: { currentVersion: string; idempotencyKey: string; keepCurrentName?: boolean }, signal?: AbortSignal) =>
+          request<HistoryRestoreResult>("POST", `${of(beatId, historyId)}/restore`, { body: { grantVersion: target.grantVersion, ...(keepCurrentName && { keepCurrentName: true }) },
+            write: { era: target.era, epoch: target.epoch, idempotencyKey, ifMatch: `"${currentVersion}"` }, signal }),
       });
     },
     /** A read grant for one current file of the owner's beat (any slot), checked again on every call. */

@@ -49,7 +49,14 @@ async function archiveCurrentInTx(client, { uid, gen, changes, action, actor = u
   }
 }
 
-async function restoreInTx({ client, ctx, uid, publish }, { beatId, historyId, version, keepCurrentName }) {
+// Lo que una restauración del colaborador deja como está (decisión del propietario, 2026-12-19: el colaborador también restaura). El dueño
+// restaura el estado archivado entero (los PATCH_FIELDS y los archivos); el colaborador, lo mismo salvo la puntuación del dueño, que no es suya
+// (sus estrellas son personales, 0094). Compartir/visibilidad, carpeta, precio/venta y estadísticas nunca forman parte de una instantánea:
+// ninguna restauración los toca.
+const DELEGATED_KEEPS = Object.freeze(['rating']);
+
+// `actor`: quien restaura (el dueño, o el colaborador por su permiso: entonces `delegated` y la auditoría lo nombra a él).
+async function restoreInTx({ client, ctx, uid, publish }, { beatId, historyId, version, keepCurrentName, actor = uid, delegated = false }) {
   const gen = ctx.generation_id;
   const ids = [uid, gen, beatId, historyId];
   const row = (await client.query(`SELECT b.beat_id,b.legacy_json,b.version::text,h.metadata_json
@@ -63,6 +70,7 @@ async function restoreInTx({ client, ctx, uid, publish }, { beatId, historyId, v
   const saved = JSON.parse(row.metadata_json);
   for (const f of PATCH_FIELDS) {
     if (keepCurrentName && f === 'name') continue;
+    if (delegated && DELEGATED_KEEPS.includes(f)) continue;
     if (Object.hasOwn(saved, f)) after[key(f)] = saved[f];
     else delete after[key(f)];
   }
@@ -93,7 +101,7 @@ async function restoreInTx({ client, ctx, uid, publish }, { beatId, historyId, v
   const { changed } = entry;
   if (!slots.length && !changed.fields.length) return { beatId, version, revision: ctx.revision, changed };
 
-  await archiveCurrentInTx(client, { uid, gen, changes: [entry], action: 'RESTORE', restoredFrom: historyId });
+  await archiveCurrentInTx(client, { uid, gen, changes: [entry], action: 'RESTORE', actor, restoredFrom: historyId });
   if (slots.length) {
     const targets = rows.filter((r) => r.target).map((r) => r.target);
     const displaced = rows.filter((r) => r.old && !targets.includes(r.old)).map((r) => r.old);
@@ -129,4 +137,4 @@ function createHistory({ libraryTx, catalogConfig }) {
   } };
 }
 
-module.exports = { change, archiveCurrentInTx, createHistory };
+module.exports = { change, archiveCurrentInTx, createHistory, restoreInTx, DELEGATED_KEEPS };

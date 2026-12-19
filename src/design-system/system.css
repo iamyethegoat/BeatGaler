@@ -147,8 +147,12 @@ a.bg-btn { text-decoration: none; }
 .bg-card-more:hover { color: var(--bg-text-1); background: var(--bg-fill-1); }
 .bg-card-line { display: flex; align-items: center; height: 18px; margin-top: 1px; }
 .bg-stars { display: inline-flex; align-items: center; gap: 2px; color: #fff; }
-.bg-stars > svg { width: 11px; height: 11px; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; opacity: .88; }
-.bg-stars > svg[data-off] { opacity: .18; }
+.bg-stars svg { width: 11px; height: 11px; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; opacity: .88; }
+.bg-stars svg[data-off] { opacity: .18; }
+/* Clickable stars (a shared beat's card: my own rating) look exactly the same. */
+.bg-stars > button { display: inline-flex; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bg-stars > button:hover > svg[data-off] { opacity: .4; }
+.bg-stars > button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 1px; border-radius: 2px; }
 .bg-card-meta { margin-left: auto; font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
 .bg-card-price { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--bg-green); }
 .bg-card-tags { display: flex; align-items: center; gap: 5px; margin-top: 6px; height: 20px; }

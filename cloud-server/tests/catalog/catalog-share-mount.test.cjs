@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S5 — montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
-// y el contrato de los dos manifiestos (catalog/api-manifest.json v22 y catalog/share-api-manifest.json v2) contra las rutas montadas.
+// y el contrato de los dos manifiestos (catalog/api-manifest.json v25 y catalog/share-api-manifest.json v2) contra las rutas montadas.
 // Servidor en 127.0.0.1 (política loopback); sin DB ni Telegram. El montaje antes del resolutor de sesión lo prueba
 // tests/share-mount-composition.test.cjs sobre el Cloud compuesto.
 const test = require('node:test');
@@ -136,7 +136,7 @@ test('/context announces capabilities.sharing only with the owner store and the 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
 test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 24, '/catalog/v1']);
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 25, '/catalog/v1']);
   const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();

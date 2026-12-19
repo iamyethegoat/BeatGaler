@@ -304,7 +304,7 @@ describe("version history inside Edit", () => {
     expect(g.ola6.calls).toEqual([]);
   });
 
-  it("a collaborator sees it too (owner's decision, 19-dic), read through the grant; listening and downloading, never «Restore this version»", async () => {
+  it("a collaborator sees it too (owner's decision, 19-dic), read through the grant; listening and downloading", async () => {
     const c = await mountCollaborator();
     expect(history()!.querySelector("button")!.textContent).toBe("Version history · 2 versionsLast change Yesterday, 9:40 PM · Mika›");
     expect(c.server.calls.filter((call) => call.path.includes("/history")).map((call) => call.path)).toEqual([`/cowork/${grantId(1)}/beats/b-haze/history`]);
@@ -314,13 +314,48 @@ describe("version history inside Edit", () => {
     await press(rowOf("Yesterday, 9:40 PM", window));
     const opened = window.querySelector(".bgo-history-open")!;
     expect(opened.textContent).toContain("haze_v6.mp3");
-    expect(byText("Restore this version", window)).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Restore");
     await press(byLabel("Download this MP3", opened));
     expect(c.server.calls.at(-1)).toMatchObject({ method: "POST", path: `/cowork/${grantId(1)}/beats/b-haze/history/${historyId(6)}/files/MASTER/access` });
     expect(c.grantedFile).toHaveBeenCalledOnce();
     await press(byLabel("Listen to the Yesterday, 9:40 PM version", window));
     expect(c.acquireGranted).toHaveBeenCalledOnce();
+    expect(c.server.calls.some((call) => call.path.endsWith("/restore"))).toBe(false);
+  });
+
+  it("and restores it (owner's decision, 19-dic: who edits also restores): the same confirmation, through the grant, the owner's rating kept", async () => {
+    const c = await mountCollaborator();
+    const window = await openHistory();
+    await press(rowOf("Yesterday, 9:40 PM", window));
+    await press(byText("Restore this version", window));
+    const confirm = dialog("Restore this version?")!;
+    expect(confirm).not.toBeNull();
+    expect(confirm.textContent).toContain("Haze goes back to that version: its name, BPM, key, tags and colours, and the files and cover it had.");
+    expect(confirm.textContent).not.toMatch(/rating/i);
+    expect(confirm.textContent).toContain("Everyone it's shared with will hear this version.");
+    expect(confirm.textContent).toContain("The current version stays in the history, so you can come back to it.");
+    expect(c.server.calls.some((call) => call.path.endsWith("/restore"))).toBe(false);
+    await press(byText("Restore", confirm));
+    const restore = c.server.calls.filter((call) => call.path.endsWith("/restore"));
+    expect(restore).toHaveLength(1);
+    expect(restore[0]).toMatchObject({ method: "POST", path: `/cowork/${grantId(1)}/beats/b-haze/history/${historyId(6)}/restore`,
+      headers: { "if-match": '"7"', "x-catalog-era": LIB.era, "x-catalog-epoch": LIB.epoch }, body: { grantVersion: "2" } });
+    expect(restore[0].headers["idempotency-key"]).toBeTruthy();
+    expect(c.onRestored).toHaveBeenCalledOnce();
+    const owner = c.server.state.ownerBeats[0];
+    expect([owner.version, owner.metadata.bpm, owner.metadata.rating, owner.currentActor]).toEqual([8, "80", 4, "u-me"]);
+    expect(owner.myRating).toBe(2);
+  });
+
+  it("with unsaved changes in Edit, a collaborator is warned before the restore confirmation too", async () => {
+    const c = await mountCollaborator();
+    type(bpmInput(), "90");
+    const window = await openHistory();
+    await press(rowOf("Yesterday, 9:40 PM", window));
+    await press(byText("Restore this version", window));
+    expect(appDialog()!.textContent).toContain("Edit has changes you haven't saved. Restoring an earlier version discards them.");
+    expect(dialog("Restore this version?")).toBeNull();
+    await press(byText("Discard and continue", appDialog()!));
+    expect(dialog("Restore this version?")).not.toBeNull();
     expect(c.server.calls.some((call) => call.path.endsWith("/restore"))).toBe(false);
   });
 });
@@ -472,14 +507,15 @@ async function mountCollaborator() {
   const grantedFile = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { blob: new Blob(["mp3"]), mime: "audio/mpeg" }; });
   const names: Record<string, string> = { "u-mika": "Mika", "u-owner": "Owner" };
   const historyApi = cowork.history(read); // one per open Edit, as useSharedGallery keeps it
-  const renderHistory = ({ beat: b }: { beat: Beat; dirty: boolean }) => <BeatHistory beat={b} dirty={false} api={historyApi} media={{ acquireGranted, grantedFile }} viewerId="u-me" nameOf={async (id) => names[id] ?? null} />;
+  const onRestored = vi.fn();
+  const renderHistory = ({ beat: b, dirty }: { beat: Beat; dirty: boolean }) => <BeatHistory beat={b} dirty={dirty} shared api={historyApi} media={{ acquireGranted, grantedFile }} viewerId="u-me" nameOf={async (id) => names[id] ?? null} onRestored={onRestored} />;
   const onClose = vi.fn();
   mount(<Drawer beat={beat} mode="edit" owned={false} onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} renderHistory={renderHistory} />);
   await flush();
   /** The owner saves first: Haze's name changes and its version moves on. */
   const ownerSaves = () => { const b = server.state.ownerBeats[0]; b.metadata.name = "Haze (owner)"; b.version++; };
   const patches = () => server.calls.filter((c) => c.method === "PATCH" && !c.path.endsWith("/rating")); // the beat's, not my stars
-  return { server, onClose, ownerSaves, patches, acquireGranted, grantedFile };
+  return { server, onClose, ownerSaves, patches, acquireGranted, grantedFile, onRestored };
 }
 
 describe("conflict B on a collaborator's edit through a grant", () => {

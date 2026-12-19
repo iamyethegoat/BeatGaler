@@ -2,8 +2,9 @@
 // Download, Save a copy, Edit, Leave) and what each entry does through its grant, and the «Open» of an accepted invite (`reveal`, from
 // useCoworkOpen). Edit is the owner's Edit window (owner's decision, 2026-12-19: exactly the same, without the price), saving through the
 // grant (coworkBeatEdit: conflict window B, files and cover by the grant's REPLACE), with MY stars (personal: never the owner's) and the
-// beat's version history read through the grant (`historyOf`; no restore). Mine keep every action as it was: without Cowork (`services.sharedItems` null) this hook returns
-// nothing and the Gallery is the one of before.
+// beat's version history through the grant (`historyOf`), restore included (owner's decision, 2026-12-19: who edits also restores). The
+// card's stars are MY rating too, set right there through the grant (`rate`). Mine keep every action as it was: without Cowork
+// (`services.sharedItems` null) this hook returns nothing and the Gallery is the one of before.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Beat } from "../../../types";
 import type { WebDrawerSave } from "../../../components/Drawer";
@@ -33,6 +34,7 @@ function historyThrough(api: SharedHistory, ownerBeatId: string): SharedHistory 
     list: (_key, page, signal) => api.list(ownerBeatId, page, signal),
     get: (_key, historyId, signal) => api.get(ownerBeatId, historyId, signal),
     fileAccess: (_key, historyId, slotKey, signal) => api.fileAccess(ownerBeatId, historyId, slotKey, signal),
+    restore: (_key, historyId, input, signal) => api.restore(ownerBeatId, historyId, input, signal),
   });
 }
 
@@ -40,8 +42,8 @@ function historyThrough(api: SharedHistory, ownerBeatId: string): SharedHistory 
 export interface RevealShared { grantId: string; beatId?: string | null }
 /** What Edit takes for the open shared beat (Drawer props). */
 type SharedEdit = { onWebSave: WebDrawerSave; conflict?: ReturnType<typeof createCoworkBeatEdit>["conflict"]; expectedVersion?: string };
-/** The open shared beat's version history, through its grant (no restore). */
-type SharedHistory = Pick<CatalogHistoryApi, "list" | "get" | "fileAccess">;
+/** The open shared beat's version history, through its grant (restore included: the owner's rating stays as it is). */
+type SharedHistory = Pick<CatalogHistoryApi, "list" | "get" | "fileAccess" | "restore">;
 
 interface Ports {
   services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
@@ -84,6 +86,16 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
       };
       setEditing({ key: beat.id, edit: { ...edit, onWebSave }, history: services.history ? historyThrough(cowork.history(coworkTarget(read)), ref.beatId) : null });
       setDrawer({ beat: withCoworkMetadata(beat, read.beat), mode: "edit" });
+    },
+    /** My own stars on a friend's beat, from its card (0 clears them). The owner's rating never changes. */
+    async rate(beat: Beat, stars: number) {
+      const ref = refOf(beat); if (!ref || !cowork) { gone(); throw new Error(NO_LONGER); }
+      if (actions.rejectOfflineMutation("Rating")) throw new Error("offline");
+      try { await cowork.rateBeat({ grantId: ref.grantId }, ref.beatId, stars); } catch (error) {
+        actions.notify(errorNotice(isCatalogApiError(error) && error.status === 404 ? NO_LONGER : "Couldn't save your stars. Try again."));
+        throw error;
+      }
+      actions.refreshAfterMutation();
     },
     saveCopy(beat: Beat) {
       const ref = refOf(beat); if (!ref) { gone(); return; }
@@ -184,7 +196,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     enabled: true as const,
     sharedTag,
     /** The card props of a friend's beat (undefined for mine). */
-    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave } : undefined),
+    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave, onRate: handlers.rate } : undefined),
     /** The same choice wherever a beat can be either (Playbar, Drawer). */
     routed,
     /** What Edit takes for the shared beat open in the Drawer: its grant's save (my stars included) and conflict window B. */

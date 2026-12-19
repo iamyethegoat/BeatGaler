@@ -267,9 +267,15 @@ export const Chip = ({ children, small, color }: { children: ReactNode; small?: 
 export type Visibility = "private" | "shared" | "public";
 /** Green = public. Yellow = other people can see it (cowork, Quick Pack). Private beats carry no dot. */
 export const Dot = ({ tone }: { tone: Visibility }) => <i className="bg-dot" data-tone={tone} role="img" aria-label={tone === "public" ? "Public" : tone === "shared" ? "Shared" : "Private"} />;
-export function Stars({ value }: { value: number }) {
+const STAR_PATH = "M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z";
+/** The five stars. With `onRate` each star is a button (same look): a click gives that many stars, a click on the current one clears them. */
+export function Stars({ value, onRate }: { value: number; onRate?: (stars: number) => void }) {
   const full = Math.max(0, Math.min(5, Math.round(value)));
-  return <span className="bg-stars" role="img" aria-label={`${full} of 5 stars`}>{[0, 1, 2, 3, 4].map((index) => <svg key={index} viewBox="0 0 24 24" data-off={index >= full ? "" : undefined} aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z" /></svg>)}</span>;
+  const star = (index: number) => <svg key={index} viewBox="0 0 24 24" data-off={index >= full ? "" : undefined} aria-hidden="true"><path d={STAR_PATH} /></svg>;
+  if (!onRate) return <span className="bg-stars" role="img" aria-label={`${full} of 5 stars`}>{[0, 1, 2, 3, 4].map(star)}</span>;
+  return <span className="bg-stars" role="group" aria-label={`Your rating: ${full} of 5 stars`}>{[0, 1, 2, 3, 4].map((index) => (
+    <button key={index} type="button" aria-label={index + 1 === full ? `Clear your ${full}-star rating` : `Rate ${index + 1} of 5 stars`} aria-pressed={index < full}
+      onClick={(event) => { event.stopPropagation(); onRate(index + 1 === full ? 0 : index + 1); }}>{star(index)}</button>))}</span>;
 }
 
 /* Tags of a card never get cut: the ones that fit show their name, the rest become a dot — of the tag's colour if it has one. */

@@ -1,8 +1,8 @@
 // Ola 6 · version history inside Edit (owner's decision, 2026-12-19: option 1, under the cover): one compact row in Edit's left column,
 // «Version history · last change · N versions ›», where Galer Cloud announces `capabilities.history`; Edit's height doesn't grow with
-// the versions. On the owner's own beats, and (owner's decision, 2026-12-19) on a collaborator's shared beat, read through the grant:
-// the same row and window, listen, details, files and downloads; without `api.restore` there is no «Restore this version» (only the
-// owner restores). The row opens the history in its own window over Edit: the
+// the versions. On the owner's own beats, and (owner's decisions, 2026-12-19) on a collaborator's shared beat, through the grant: the
+// same row and window, listen, details, files, downloads and «Restore this version» (`shared`: the confirmation says the owner's rating
+// stays; without `api.restore` nothing offers to restore). The row opens the history in its own window over Edit: the
 // current version on top, then each earlier state: when, who made it and what changed. ▶ listens to that state apart from the Playbar (the queue and the beat stay as they are); a row opens its details
 // and files, each with its download, and «Restore this version», which asks first (and, with unsaved changes in Edit, warns before that).
 // What a row says changed: the server keeps on each earlier state what the NEXT edit changed (cloud-server/catalog/history.js), so a
@@ -20,7 +20,7 @@ import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, His
 import type { CatalogMediaClient, MediaGrant, MediaLease } from "./catalogMediaClient";
 
 export interface BeatHistoryPorts {
-  /** Without `restore` (a collaborator's read through the grant) nothing offers to restore. */
+  /** Without `restore` nothing offers to restore. */
   api: Pick<CatalogHistoryApi, "list" | "get" | "fileAccess"> & Partial<Pick<CatalogHistoryApi, "restore">>;
   media: Pick<CatalogMediaClient, "acquireGranted" | "grantedFile">;
   /** The signed-in account: its own states read «You». */
@@ -34,6 +34,8 @@ export interface BeatHistoryPorts {
   /** The beat now holds the restored state (a new version): refresh what shows it. */
   onRestored?: (beatId: string, result: HistoryRestoreResult) => void;
   newKey?: () => string;
+  /** A friend's beat, through a grant: a restore keeps the owner's rating, and says so. */
+  shared?: boolean;
 }
 
 type Entry = HistoryPage["items"][number];
@@ -100,7 +102,7 @@ function useVersionPlayer(media: BeatHistoryPorts["media"], pauseGallery: (() =>
   return { playing, toggle, stop: () => { stop.current(); stop.current = () => {}; setPlaying(null); } };
 }
 
-export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
+export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey, shared = false }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [reads, setReads] = useState(0);
@@ -264,12 +266,12 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
           </GlassObject>
         </OverLayer>
       )}
-      {confirm && <RestoreConfirm beat={beat} detail={confirm} who={who(confirm.actor)} busy={restoring} onCancel={() => setConfirm(null)} onRestore={() => void restore(confirm)} />}
+      {confirm && <RestoreConfirm beat={beat} detail={confirm} who={who(confirm.actor)} shared={shared} busy={restoring} onCancel={() => setConfirm(null)} onRestore={() => void restore(confirm)} />}
     </section>
   );
 }
 
-function RestoreConfirm({ beat, detail, who, busy, onCancel, onRestore }: { beat: Beat; detail: HistoryDetail; who: string | null; busy: boolean; onCancel: () => void; onRestore: () => void }) {
+function RestoreConfirm({ beat, detail, who, shared, busy, onCancel, onRestore }: { beat: Beat; detail: HistoryDetail; who: string | null; shared: boolean; busy: boolean; onCancel: () => void; onRestore: () => void }) {
   const m = detail.metadata;
   const when = whenLabel(detail.archivedAt);
   return (
@@ -277,9 +279,15 @@ function RestoreConfirm({ beat, detail, who, busy, onCancel, onRestore }: { beat
       <GlassObject size="small" title="Restore this version?" onClose={busy ? undefined : onCancel}>
         <List style={{ marginBottom: 14 }}><Row hover={false} title={when} note={[who, metaText(m)].filter(Boolean).join(" · ")} /></List>
         {/* What a restore brings back (cloud-server/catalog/history.js restoreInTx): every field of that state (name, BPM, key, tags,
-            rating, colours, cover crop) and the files it had, the cover included. */}
-        <p className="bgo-text"><b>{beat.name}</b> goes back to that version: its name, BPM, key, tags, rating and colours, and the files and cover it had.</p>
-        <p className="bgo-text">Your links and your profile will play this version.</p>
+            rating, colours, cover crop) and the files it had, the cover included. Through a grant, all of it but the owner's rating
+            (history.DELEGATED_KEEPS): the collaborator's stars are their own. */}
+        {shared ? <>
+          <p className="bgo-text"><b>{beat.name}</b> goes back to that version: its name, BPM, key, tags and colours, and the files and cover it had.</p>
+          <p className="bgo-text">Everyone it's shared with will hear this version.</p>
+        </> : <>
+          <p className="bgo-text"><b>{beat.name}</b> goes back to that version: its name, BPM, key, tags, rating and colours, and the files and cover it had.</p>
+          <p className="bgo-text">Your links and your profile will play this version.</p>
+        </>}
         <p className="bgo-text">The current version stays in the history, so you can come back to it.</p>
         <div className="bgo-pair"><Button size={48} disabled={busy} onClick={onCancel}>Cancel</Button><Button variant="primary" size={48} disabled={busy} onClick={onRestore}>{busy ? "Restoring…" : "Restore"}</Button></div>
       </GlassObject>

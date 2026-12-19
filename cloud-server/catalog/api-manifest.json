@@ -1,6 +1,6 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 24,
+  "version": 25,
   "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
   "date": "2026-12-19",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
@@ -1782,7 +1782,7 @@
         "404 NOT_FOUND",
         "409 CATALOG_EPOCH_STALE"
       ],
-      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El mismo historial que GET /beats/:id/history del dueño; su cursor vale solo para ese colaborador y ese permiso. Restaurar sigue siendo solo del dueño: no hay ruta de restaurar por un permiso."
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El mismo historial que GET /beats/:id/history del dueño; su cursor vale solo para ese colaborador y ese permiso. Restaurar por el permiso: POST /cowork/:grantId/beats/:beatId/history/:historyId/restore."
     },
     {
       "status": "delivered",
@@ -1813,6 +1813,27 @@
         "503 FILE_KEY_UNAVAILABLE"
       ],
       "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Escuchar y descargar una versión anterior."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId/restore",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión actual>\" (fuerte, decimal)",
+      "body": "{grantVersion, keepCurrentName?: true}",
+      "response": "200 {beatId, version, revision, changed{fields[], slots[]}, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID|BEAT_ID|GRANT_VERSION|RESTORE|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (beat o permiso; detail.current_version del beat)",
+        "409 NAME_TAKEN (reintentar con keepCurrentName)",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_ERA_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19: «si tiene permisos de editar, ¿por qué no tendría permisos de restaurar?»): el dueño sale del permiso recibido, nunca de la petición; el mismo camino delegado que su PATCH (versión del permiso, alcance, amistad, plan del dueño, beat ACTIVE; mismos cerrojos e idempotencia por actor). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. La restauración del dueño (instala la instantánea como una versión nueva y archiva la saliente) salvo la puntuación del dueño, que se queda como está; compartición, visibilidad, carpeta, precio/venta y estadísticas nunca forman parte de una instantánea. Auditoría e historial nombran al colaborador."
     },
     {
       "status": "delivered",

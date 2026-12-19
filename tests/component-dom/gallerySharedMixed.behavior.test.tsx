@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): only folders are shared. A folder shared with me sits next to mine
 // with its owner's face and opens to its beats; in the plain Gallery (with folders) its beats never show loose. Searching, filtering by
-// tags or the fixed green «Shared» tag (not removable, renamable or recolourable) show them among mine with the owner's face and never my
-// stars; their menu is Play, Download, Save a copy, Edit and Leave (with «Leave <name>?»); what they reach goes through the grant. Without
+// tags or the fixed green «Shared» tag (not removable, renamable or recolourable) show them among mine with MY own stars (owner's decision,
+// 19-dic: everyone rates for themselves, right on the card) and the owner's face after them; their menu is Play, Download, Save a copy, Edit and Leave (with «Leave <name>?»); what they reach goes through the grant. Without
 // Cowork the Gallery is the one of before. GET /beats is a double that mixes like cowork-gallery.js; the grant routes are ola6FakeServer.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -64,7 +64,8 @@ async function mountGallery({ cowork = true, sharedBeats = true, folders = false
   const list = api.listBeats; const facets = api.facets;
   const requests: CatalogListRequest[] = [];
   // GET /beats as cowork-gallery.js answers it: with Cowork, mine (owner:null) and what my ACTIVE grants reach, mixed; shared=only → only those.
-  const theirs = (grant?: string) => ola6.state.grants.filter((g) => g.state === "ACTIVE" && (!grant || g.grantId === grant)).flatMap((g) => g.beatIds.map((id) => wire(id, g, id === "g1" ? "Their g1" : "Night")));
+  const myStars = (id: string) => (ola6.state.ownerBeats.find((b) => b.beatId === id)?.myRating ?? null) as never; // my personal rating, as the server sends it
+  const theirs = (grant?: string) => ola6.state.grants.filter((g) => g.state === "ACTIVE" && (!grant || g.grantId === grant)).flatMap((g) => g.beatIds.map((id) => ({ ...wire(id, g, id === "g1" ? "Their g1" : "Night"), rating: myStars(id) })));
   api.listBeats = async (req, signal) => {
     requests.push(req);
     const { shared, grant, ...rest } = req;
@@ -122,16 +123,41 @@ it("a friend's beat with the same id as one of mine gets its own card: the Galle
   await g.teardown();
 });
 
-it("only a shared card shows its owner's face, and never stars (only the owner rates)", async () => {
+it("a shared card shows MY stars like my own cards, then its owner's face, small, on the same line; only the shared card has a face", async () => {
   const g = await mountGallery();
-  const face = g.card(THEIR_G1)!.querySelector<HTMLImageElement>(".bg-card-owner");
+  const line = g.card(THEIR_G1)!.querySelector<HTMLElement>(".bg-card-line")!;
+  const face = line.querySelector<HTMLImageElement>(".bg-card-owner");
   expect(face?.getAttribute("alt")).toBe("Shared by Maya");
   expect(face?.getAttribute("title")).toBe("Shared by @maya");
-  expect(g.card(THEIR_G1)!.querySelector(".bg-stars")).toBeNull();
+  const stars = line.querySelector<HTMLElement>(".bg-stars")!;
+  expect(stars.getAttribute("aria-label")).toBe("Your rating: 0 of 5 stars");
+  expect([...line.children].indexOf(stars)).toBeLessThan([...line.children].indexOf(face!)); // stars first, then the face
+  expect(stars.querySelectorAll("svg")).toHaveLength(5);
   for (const id of ["g0", "g1", "g2"]) {
     expect(g.card(id)!.querySelector(".bg-card-owner")).toBeNull();
-    expect(g.card(id)!.querySelector(".bg-stars")).not.toBeNull();
+    expect(g.card(id)!.querySelector(".bg-stars")!.getAttribute("role")).toBe("img"); // mine: the same stars, as before
+    expect(g.card(id)!.querySelectorAll(".bg-stars button")).toHaveLength(0);
   }
+  await g.teardown();
+});
+
+it("clicking a shared card's stars rates it for me only, through its grant; clicking the same star again clears them", async () => {
+  const g = await mountGallery();
+  const stars = () => g.card(THEIR_G1)!.querySelector<HTMLElement>(".bg-stars")!;
+  press(stars().querySelector('button[aria-label="Rate 4 of 5 stars"]'));
+  expect(stars().getAttribute("aria-label")).toBe("Your rating: 4 of 5 stars"); // at once
+  await wait(50);
+  const rated = g.ola6.calls.filter((c) => c.path.endsWith("/rating"));
+  expect(rated).toEqual([expect.objectContaining({ method: "PATCH", path: `/cowork/${G1}/beats/g1/rating`, body: { rating: 4 } })]);
+  expect(g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.metadata).toEqual({ name: "Their g1" }); // nothing of the owner's
+  expect(g.ownCalls.some((c) => c.startsWith("PATCH"))).toBe(false); // never my library
+  expect(stars().getAttribute("aria-label")).toBe("Your rating: 4 of 5 stars"); // the Gallery read it back
+  expect(stars().querySelectorAll("svg:not([data-off])")).toHaveLength(4);
+  expect(g.card(THEIR_G1)!.dataset.selected).toBeUndefined();
+  press(stars().querySelector('button[aria-label="Clear your 4-star rating"]'));
+  await wait(50);
+  expect(g.ola6.calls.filter((c) => c.path.endsWith("/rating")).at(-1)!.body).toEqual({ rating: 0 });
+  expect(stars().getAttribute("aria-label")).toBe("Your rating: 0 of 5 stars");
   await g.teardown();
 });
 

@@ -57,6 +57,8 @@ interface Props {
   /** Ola 6: a friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
   onKeepCopy?: (beat: Beat) => void;
   onLeave?: (beat: Beat) => void;
+  /** Ola 6 · a friend's beat: MY own stars on it (owner's decision, 2026-12-19: everyone rates for themselves). Without it, they only show. */
+  onRate?: (beat: Beat, stars: number) => Promise<void> | void;
 }
 
 /**
@@ -126,7 +128,7 @@ function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
   shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
-  onKeepCopy, onLeave,
+  onKeepCopy, onLeave, onRate,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -229,8 +231,16 @@ function BeatCard({
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
   const owner = beat.sharedBy;
+  // My stars on a friend's beat show at once; if saving them fails they go back to what the Gallery has.
+  const [rating, setRating] = useState<{ base: number; value: number } | null>(null);
+  const shownRating = rating && rating.base === beat.rating ? rating.value : beat.rating;
+  const rate = onRate && interactive && !selectMode ? (stars: number) => {
+    setRating({ base: beat.rating, value: stars });
+    void Promise.resolve(onRate(beat, stars)).catch(() => setRating(null));
+  } : undefined;
   const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
-    // Ola 6: only the owner rates, shares, moves or removes it; a collaborator plays, downloads every file, keeps a copy, edits it or leaves.
+    // Ola 6: only the owner shares, moves or removes it; a collaborator plays, downloads every file, keeps a copy, edits it or leaves (and
+    // rates it for themselves, on the card's stars).
     { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     ...(onKeepCopy ? [{ id: "copy", label: "Save a copy", icon: "plus", run: () => onKeepCopy(beat) } as const] : []),
@@ -353,9 +363,8 @@ function BeatCard({
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>
       </div>
       <div className="bg-card-line">
-        {owner
-          ? <OwnerFace className="bg-card-owner" owner={owner} />
-          : <Stars value={beat.rating} />}
+        <Stars value={owner ? shownRating : beat.rating} onRate={owner ? rate : undefined} />
+        {owner && <OwnerFace className="bg-card-owner" owner={owner} />}
         {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>

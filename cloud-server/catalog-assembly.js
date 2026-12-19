@@ -64,7 +64,7 @@ function assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queri
     tokens: require('./catalog/door-tokens').createDoorTokens({ keyring }) });
   const edits = require('./catalog/cowork-edits').createCoworkEdits({ ...ports, doorStore: doors.doorStore, lockUsers: graph.lockUsers });
   const reads = require('./catalog/cowork-reads').createCoworkReads({ ...ports, cursorSigner: queries.signer });
-  // Decisión del propietario (2026-12-19): el colaborador ve el historial del beat (sin restaurar) y pone sus propias estrellas.
+  // Decisiones del propietario (2026-12-19): el colaborador ve el historial del beat (lo restaura por cowork.edits) y pone sus propias estrellas.
   const guestHistory = require('./catalog/history-media').createHistoryMedia({ libraryTx: historyTx, catalogConfig, cursorSigner: queries.signer, fileKeys,
     media: require('./catalog/media'), guest: { pool, resolveAccess } });
   const ratings = require('./catalog/cowork-ratings').createCoworkRatings(ports);
