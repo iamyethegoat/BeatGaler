@@ -34,7 +34,8 @@ function coworkOperationPorts(config, catalogConfig) {
 
 // fileKeys: claves de archivo envueltas con el anillo del servidor; null en el worker (sin anillo: crear operaciones → 503).
 function configureCatalogServices(config, catalogConfig, fileKeys) {
-  const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig } : null);
+  // Ola 6: con Cowork, la galería mixta resuelve el plan de cada dueño que me compartió algo (sin bandera no se usa).
+  const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess } : null);
   const commands = catalogCommands.buildCatalogCommands(config ? { ...config, catalogConfig } : null);
   // T09: la cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
   const operations = catalogOperations.buildCatalogOperations(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys,

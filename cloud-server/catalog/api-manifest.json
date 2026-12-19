@@ -1,8 +1,8 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 21,
+  "version": 22,
   "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
-  "date": "2026-12-18",
+  "date": "2026-12-19",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
   "auth": "Cloud bearer existente (server-side). El tenant es users.id; installationId/chatId/vault del cliente nunca eligen propietario.",
@@ -228,11 +228,13 @@
         "limit": "1..240 (100)",
         "includeTotal": "true|false",
         "cursor": "token propio",
-        "edge": "last"
+        "edge": "last",
+        "shared": "only (Ola 6, solo con Cowork; sin la bandera se ignora): solo lo compartido conmigo. Solo en state=ACTIVE sin folder/loose/visibility → si no, 400 INPUT_INVALID reason SHARED_SCOPE"
       },
-      "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor}",
-      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null}",
+      "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor, totalShared?}",
+      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null, owner?, grant?}",
       "copy": "Ola 5: null en un beat propio; en una copia guardada, {savedAt}. La copia es de solo lectura: sin REPLACE, sin puertas y sin compartir.",
+      "cowork": "Ola 6 · galería mixta (BEATGALER_COWORK_ENABLED con historial; apagada → ni shared, ni owner/grant, ni totalShared: respuesta idéntica). En la vista ACTIVE sin folder/loose/visibility, los beats de mis permisos Cowork ACTIVE (beat o carpeta, incluida lo que se le añada después; amistad, sin bloqueo, plan y biblioteca del dueño vigentes, beat ACTIVE y no copia) salen mezclados con los míos con el mismo orden, q y tags. Cada item lleva owner:null y grant:null si es mío; si es compartido, owner{userId, handle, displayName} (datos públicos; handle = el de su perfil público o su nombre de usuario; no hay avatar en el servidor) y grant{grantId, grantVersion, era, epoch} (lo que piden PATCH/REPLACE de /cowork/:grantId/beats/:beatId: grantVersion en el cuerpo, era y época del DUEÑO en las cabeceras, version del item en If-Match \"<version>\"). Un compartido trae rating null (nunca la puntuación del dueño; en sort=rating cuenta como sin puntuar), shared false y copy null; id es el beatId del dueño y puede coincidir con uno mío: la identidad de un item es (owner?.userId, id). totalLibrary sigue siendo mi biblioteca (cuota); totalShared = compartidos visibles; totalMatched = la unión filtrada. La tupla del cursor añade el dueño (COLLATE C) como último desempate; un cursor de antes/después de encender la galería → 409 CURSOR_STALE. Las vistas de papelera, carpeta, sueltos y visibilidad, los conjuntos de consulta y /navigation/legacy siguen siendo solo míos.",
       "errors": [
         "400 INPUT_INVALID",
         "400 CURSOR_INVALID",
@@ -298,8 +300,9 @@
         "limit": "1..240 (240)",
         "cursor": "token kind=facets"
       },
-      "response": "{items[{key, label, count, representativeBeatId}], startOrdinal, totalFacets, nextCursor|null, revision, epoch, authorityEra}",
-      "order": "count DESC, label (ICU und), key (binario)"
+      "response": "{items[{key, label, count, representativeBeatId}], startOrdinal, totalFacets, nextCursor|null, revision, epoch, authorityEra, sharedFacet?}",
+      "order": "count DESC, label (ICU und), key (binario)",
+      "cowork": "Ola 6 · galería mixta (solo con Cowork; apagada → sin sharedFacet). En scope=ACTIVE los contadores suman los tags de los beats compartidos conmigo (mi etiqueta y representante se conservan; una clave solo compartida toma la del compartido); sharedFacet = {key:'SHARED', label:'Shared', count, fixed:true}: la pseudo-faceta fija del tag bar (no se quita ni se renombra), con count = compartidos visibles (también 0) y filtro shared=only en /beats. En scope=TRASH, sharedFacet null."
     },
     {
       "method": "GET",
@@ -310,7 +313,8 @@
         "key": "repetible (norm_key)",
         "scope": "ACTIVE|TRASH"
       },
-      "response": "{items[], missing[], revision}"
+      "response": "{items[], missing[], revision}",
+      "cowork": "Ola 6: con Cowork y scope=ACTIVE, los contadores incluyen los beats compartidos conmigo, como en /facets."
     },
     {
       "method": "POST",

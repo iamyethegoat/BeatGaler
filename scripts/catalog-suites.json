@@ -147,6 +147,16 @@
           "kind": "node-test"
         },
         {
+          "id": "ola6-cowork-gallery-unit",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-cowork-gallery.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "t06-catalog-routes",
           "cmd": [
             "node",
@@ -475,6 +485,18 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-ola6-http.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola6-cowork-gallery-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-cowork-gallery.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 600000
