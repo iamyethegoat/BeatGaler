@@ -4,7 +4,7 @@
 // --database-url-env <NOMBRE> (en producción, «beatgaler-start native»); DATABASE_URL nunca se toma por defecto (CLAUDE.md §7).
 const path = require('path');
 const { createNativeCli, HELP } = require('../catalog/native-cli.js');
-const { databaseUrlArg } = require('../operator/database-url-arg.js');
+const { databaseUrlArg, operatorSsl } = require('../operator/database-url-arg.js');
 
 async function main(argv) {
   if (!argv.length || argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
@@ -18,7 +18,7 @@ async function main(argv) {
   }
   const { url, rest } = db;
   const { Pool } = require(path.join(__dirname, '..', 'node_modules', 'pg'));
-  const pool = new Pool({ connectionString: url, max: 2, application_name: 'beatgaler-catalog-native-cli' });
+  const pool = new Pool({ connectionString: url, ssl: operatorSsl(), max: 2, application_name: 'beatgaler-catalog-native-cli' });
   pool.on('error', () => {});
   const cli = createNativeCli({ pool });
   try {
