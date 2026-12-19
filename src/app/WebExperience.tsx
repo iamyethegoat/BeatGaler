@@ -11,6 +11,7 @@ const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const SavePage = lazy(() => import("../features/profile/SavePage"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
+const CollabPage = lazy(() => import("../features/social/cowork/CollabPage"));
 
 // Las rutas propias de la Web. El primer segmento de cada una nunca puede ser el @ de un perfil público: una prueba compara esta tabla con
 // las palabras reservadas del Cloud (cloud-server/catalog/handle-rules.js), así una ruta nueva sin reservar hace fallar CI.
@@ -22,6 +23,7 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
   "/gallery": () => <AuthenticatedPage initialPhase="login" />,
   "/login": () => <AuthenticatedPage initialPhase="login" />,
   "/save": () => <SavePage />,
+  "/collab": () => <CollabPage />,
   "/signup": () => <AuthenticatedPage initialPhase="register" />,
 };
 

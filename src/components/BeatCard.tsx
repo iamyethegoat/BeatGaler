@@ -45,6 +45,8 @@ interface Props {
    *  Absent, Quick Pack is "Coming soon" and Copy link is not in the menu. */
   onSend?: (beat: Beat) => void;
   onBulkSend?: () => void;
+  /** Ola 6: present where the server has Cowork and the beat is mine: «Invite to collaborate» opens its window. */
+  onInvite?: (beat: Beat) => void;
   onQuickPack?: (beat: Beat) => void;
   onBulkQuickPack?: () => void;
   onCopyLink?: (beat: Beat) => void;
@@ -121,7 +123,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
-  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
+  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onInvite, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -236,6 +238,7 @@ function BeatCard({
     { id: "detail", label: "View detail", icon: "grid", run: () => onDetail(beat) },
     // A saved copy of someone else's beat is never shared: no pack, no public, no YouTube.
     ...(onSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: () => onSend(beat) } as const] : []),
+    ...(onInvite && !beat.copy ? [{ id: "invite", label: "Invite to collaborate", icon: "user", run: () => onInvite(beat) } as const] : []),
     ...(beat.copy ? [] : [{ id: "pack", label: "Quick Pack", icon: "pack", ...(onQuickPack ? { run: () => onQuickPack(beat) } : { soon: "quickPacks" as const }) } as const]),
     ...(onAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: () => onAddToFolder(beat) } as const] : []),
     ...(onRemoveFromFolder ? [{ id: "unfolder", label: "Remove from folder", icon: "folder", run: () => onRemoveFromFolder(beat) } as const] : []),

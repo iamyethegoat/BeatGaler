@@ -61,7 +61,7 @@ function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
 
 type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
 
-export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat }: {
+export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite }: {
   api: CatalogFoldersApi | null; /** The open folder (the query's `folder`). */ folderId: string | null; open: (folderId: string | null) => void;
   /** A search or a tag is on: the piles step aside. */ filtering: boolean;
   selection: { count: number; beats: readonly Beat[]; finish: () => void };
@@ -71,6 +71,8 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   /** The library's revision: a change in the library may be a change in a folder. */ revision: string | null;
   notify: (notice: Notice) => void; /** The beats in the grid changed (a beat entered or left a folder, or changed visibility). */ refreshLibrary: () => void;
   loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; folderOfBeat: (beatId: string) => Promise<string | null>;
+  /** Ola 6, where the server has Cowork: «Invite to collaborate» in the folder's menu (with its first cover). */
+  onInvite?: (folder: CatalogFolder, cover: string | null) => void;
 }) {
   const [folders, setFolders] = useState<CatalogFolder[] | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
@@ -182,6 +184,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const { handle } = profile;
   const menuFor = (target: CatalogFolder): MenuItem[] => [
     { id: "rename", label: "Rename", icon: "edit" },
+    ...(onInvite ? [{ id: "invite", label: "Invite to collaborate", icon: "user" as const }] : []),
     ...(visibility && (handle || target.visibility === "PUBLIC") ? [target.visibility === "PUBLIC"
       ? { id: "visibility", label: "Make private", icon: "lock" as const } : { id: "visibility", label: "Make public", icon: "globe" as const }] : []),
     ...(visibility && target.visibility === "PUBLIC" && handle ? [{ id: "copy", label: "Copy link", icon: "link" as const }] : []),
@@ -193,6 +196,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
       if (folderId !== target.folderId) open(target.folderId);
     } else if (id === "visibility") setVisibility(target, target.visibility === "PUBLIC" ? "PRIVATE" : "PUBLIC");
     else if (id === "copy" && handle) copyLink(target, handle);
+    else if (id === "invite") onInvite?.(target, covers.urlOf(target.covers[0]));
     else if (id === "delete") void remove(target);
   };
   const menuFolder = context && folders?.find(item => item.folderId === context.id);

@@ -1,0 +1,8 @@
+/* Ola 6 · Cowork — what a collaborator will be able to do (Studio ola6.css .o6-can), on the system's tokens. */
+.bgc-can { margin: 14px 12px 4px; }
+.bgc-can > span { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.bgc-can > ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--bg-text-2); }
+.bgc-can li { display: flex; align-items: flex-start; gap: 8px; line-height: 1.35; }
+.bgc-can li > .bg-icon { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--bg-text-3); }
+.bgc-can li > b { color: var(--bg-text-1); font-weight: 600; }
+.bgc-alert { margin: 10px 12px 0; font-size: 13px; color: var(--bg-red); }

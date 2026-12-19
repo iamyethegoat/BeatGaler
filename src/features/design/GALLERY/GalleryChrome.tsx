@@ -24,6 +24,8 @@ export interface GalleryChromeScope {
   inboxFile?: import("../../social/inbox/useInboxPlayer").InboxFile;
   onSaveCopy?: (target: import("../../library/catalog/catalogCommandsApi").CatalogCopyTarget) => Promise<import("../../library/catalog/catalogCopies").SaveCopyResult>;
   pauseGallery?: () => void;
+  /** Ola 6: answers Cowork invitations in the Inbox; null without the server's cowork capability. */
+  cowork?: import("../../library/catalog/catalogCoworkApi").CatalogCoworkApi | null;
   includedTags: ReadonlySet<string>;
   excludedTags: ReadonlySet<string>;
   allTags: readonly string[];
@@ -108,6 +110,6 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     </GalleryHeader>
     {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
     {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
-    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} />
+    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} />
   </>;
 }
