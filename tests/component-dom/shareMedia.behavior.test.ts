@@ -132,4 +132,62 @@ describe("share media (Ola 3 W2)", () => {
     media.close();
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:cover-1");
   });
+
+  it("takes a cover this browser already holds (the owner's own) without reading it again, and reads the rest", async () => {
+    const own = file("b1", "ARTWORK", [P], { seed: 5 });
+    const other = file("b2", "ARTWORK", [P], { seed: 6 });
+    other.access.encryption!.parts[0].messageId = 200; // its own message, so the double can tell them apart
+    const transport = transportFor([own, other]);
+    const created: Blob[] = [];
+    const localArtwork = vi.fn(async (wanted: { beatId: string; fileId: string; revision: string; plainSize: number }) =>
+      wanted.beatId === "b1" ? new Blob([own.plain as BlobPart]) : null);
+    const media = createShareMedia({
+      api: { access: async () => ({ items: [] }) }, transport, prefetch: [item(own), item(other)], localArtwork,
+      createObjectURL: blob => { created.push(blob); return `blob:cover-${created.length}`; },
+    });
+    await Promise.all([media.artworkUrl("b1"), media.artworkUrl("b2")]);
+    // It is asked by the grant's own file and revision: nothing else picks the copy.
+    expect(localArtwork).toHaveBeenCalledWith(expect.objectContaining({ beatId: "b1", fileId: "f-b1-ARTWORK", revision: "1", plainSize: P }));
+    expect(transport.read).toHaveBeenCalledTimes(1); // only b2 goes to Telegram
+    expect(transport.read.mock.calls[0][0].messageId).toBe(other.access.encryption!.parts[0].messageId);
+    const shown = await Promise.all(created.map(async blob => new Uint8Array(await readBlobAsArrayBuffer(blob))));
+    expect(shown.some(bytes => sameBytes(bytes, own.plain))).toBe(true); // the cover shown is the local copy's bytes
+    // A local copy that fails is the same as none: the cover is read.
+    const failing = createShareMedia({ api: { access: async () => ({ items: [] }) }, transport, prefetch: [item(own)],
+      localArtwork: async () => { throw new Error("storage gone"); }, createObjectURL: () => "blob:x" });
+    await expect(failing.artworkUrl("b1")).resolves.toBe("blob:x");
+    expect(transport.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("artworkIdle waits for the covers asked for (also those asked later in the same turn) and never longer than its cap", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      const cover = file("b1", "ARTWORK", [P]);
+      const slow = { read: vi.fn(() => new Promise<never>((_, reject) => { finish = () => reject(new Error("gone")); })) };
+      const media = createShareMedia({ api: { access: async () => ({ items: [] }) }, transport: slow, prefetch: [item(cover)], createObjectURL: () => "blob:x" });
+      let idle = false;
+      void media.artworkIdle(1_500).then(() => { idle = true; });
+      void media.artworkUrl("b1").catch(() => {}); // asked after the wait began, in the same turn
+      await vi.advanceTimersByTimeAsync(10);
+      expect(idle).toBe(false);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(idle).toBe(true);
+
+      // Nothing asked: it goes on at once. A cover that never ends: the cap.
+      let free = false;
+      void media.artworkIdle(1_500).then(() => { free = true; });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(free).toBe(true);
+      const stuck = createShareMedia({ api: { access: () => new Promise(() => {}) }, transport: slow });
+      let capped = false;
+      void stuck.artworkUrl("b9");
+      void stuck.artworkIdle(1_500).then(() => { capped = true; });
+      await vi.advanceTimersByTimeAsync(1_499);
+      expect(capped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(capped).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
 });

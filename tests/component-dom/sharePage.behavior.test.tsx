@@ -316,3 +316,51 @@ it.each(["PACK", "LINK"] as const)("opens a separate save prompt in %s", async k
   act(() => button("Save a copy")!.click());
   expect(open).toHaveBeenCalledWith("/save#door=a_b-c&owner=share%3Aopaque&beat=b1", "_blank", "noopener,noreferrer");
 });
+
+// Owner (2026-12-19): «opening a shared Quick Pack it looks without covers». The pile showed 3 random beats of the whole pack while only the
+// first 3 covers were asked at once: a long pack's pile waited for rows far below. And the first beat's audio head went ahead of the covers.
+describe("a long Quick Pack: covers first", () => {
+  const LONG: SharePage = { kind: "PACK", title: "Long pack", ownerName: "purp", expiresAt: null,
+    beats: Array.from({ length: 20 }, (_, i) => beat(`b${i + 1}`, `Beat ${i + 1}`, { hasArtwork: true, files: mp3File() })) };
+  /** Rows never come into view (a long list on a phone): only what the page asks at once is asked. */
+  class OffScreen { observe() {} disconnect() {} }
+
+  it("the pile's three covers are the first ones asked, and they are shown without scrolling", async () => {
+    vi.stubGlobal("IntersectionObserver", OffScreen);
+    const { media } = await show(LONG);
+    const pile = [...host.querySelectorAll<HTMLImageElement>(".bg-pile img")];
+    expect(pile).toHaveLength(3);
+    expect(pile.every((img) => img.src.startsWith("blob:art-"))).toBe(true);
+    const shown = pile.map((img) => img.src.replace("blob:art-", ""));
+    expect(media.artworkUrl.mock.calls.slice(0, 3).map(([id]) => id).sort()).toEqual([...shown].sort());
+    // Among the first 12 with a cover: the ones whose grant came with `open`.
+    expect(shown.every((id) => Number(id.slice(1)) <= 12)).toBe(true);
+  });
+
+  it("the first beat's head is read only after the covers on screen, and a tap before that plays at once", async () => {
+    vi.stubGlobal("IntersectionObserver", OffScreen);
+    window.innerWidth = 390;
+    const double = sessionDouble(LONG);
+    let coversIn!: () => void;
+    double.media.artworkIdle.mockImplementation(() => new Promise<void>((resolve) => { coversIn = resolve; }));
+    act(() => { root = createRoot(host); root.render(<SharePackPage session={double.session} />); });
+    await settle();
+    const masters = () => double.media.access.mock.calls.filter(([, slot]) => slot === "MASTER");
+    expect(double.media.artworkIdle).toHaveBeenCalledWith(1_500);
+    expect(double.media.artworkUrl.mock.invocationCallOrder[0]).toBeLessThan(double.media.artworkIdle.mock.invocationCallOrder[0]);
+    expect(masters()).toHaveLength(0); // nothing of the audio yet
+    act(() => coversIn());
+    await settle();
+    expect(masters().map(([id]) => id)).toEqual(["b1"]);
+
+    // A tap never waits for the covers.
+    act(() => root?.unmount()); root = null;
+    const early = sessionDouble(LONG);
+    early.media.artworkIdle.mockImplementation(() => new Promise<void>(() => {}));
+    act(() => { root = createRoot(host); root.render(<SharePackPage session={early.session} />); });
+    await settle();
+    act(() => button("Play")!.click());
+    expect(early.audio.plays).toHaveLength(1);
+    expect(early.media.access).toHaveBeenCalledWith("b1", "MASTER", expect.anything());
+  });
+});

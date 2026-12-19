@@ -22,6 +22,9 @@ export interface ArtworkCache {
   get(key: string): Promise<Blob | null>;
   /** Guarda la portada vigente del beat y borra sus entradas anteriores. Devuelve false si no se guardó (demasiado grande o sin almacenamiento). */
   put(input: { key: string; account: string; beatId: string; blob: Blob }): Promise<boolean>;
+  /** El perfil público del dueño: la portada guardada de su beat solo si es exactamente ese archivo y revisión, con ese tamaño (la concesión
+   *  pública no trae la época). Solo lee: nunca guarda ni borra la entrada de la Gallery. */
+  findFile(input: { account: string; beatId: string; fileId: string; revision: string; size: number }): Promise<Blob | null>;
   /** Portada reemplazada o desvinculada: nada de ese beat sobrevive en disco. */
   dropBeat(account: string, beatId: string): Promise<void>;
   /** Settings (E80): uso de la cuenta en este dispositivo y borrado de todas sus portadas locales (nunca toca Telegram). */
@@ -106,6 +109,14 @@ export function createArtworkCache(options: { maxBytes?: number; maxEntryBytes?:
     metrics.evictions += await evictLeastRecentlyUsed(idx.entries(), { totalBytes: () => metrics.bytes, maxBytes, protectKey: key, evict: (k) => forget(idx, k) });
     return true;
   }
+  async function findFile({ account, beatId, fileId, revision, size }: { account: string; beatId: string; fileId: string; revision: string; size: number }): Promise<Blob | null> {
+    if (!account || !beatId || !fileId || !revision) return null;
+    const idx = await loadIndex();
+    // Clave = cuenta | época | archivo | revisión (catalogMediaClient.loadArtwork); el archivo y la revisión van al final.
+    const tail = `|${fileId}|${revision}`;
+    const e = [...idx.values()].find((m) => m.account === account && m.beatId === beatId && m.size === size && m.key.startsWith(`${account}|`) && m.key.endsWith(tail));
+    return e ? get(e.key) : null;
+  }
   async function dropBeat(account: string, beatId: string): Promise<void> {
     const idx = await loadIndex();
     for (const e of [...idx.values()]) if (e.account === account && e.beatId === beatId) await forget(idx, e.key);
@@ -119,5 +130,5 @@ export function createArtworkCache(options: { maxBytes?: number; maxEntryBytes?:
     const idx = await loadIndex();
     for (const e of [...idx.values()]) if (e.account === account) await forget(idx, e.key);
   }
-  return { get, put, dropBeat, usage, dropAccount, metrics };
+  return { get, put, findFile, dropBeat, usage, dropAccount, metrics };
 }

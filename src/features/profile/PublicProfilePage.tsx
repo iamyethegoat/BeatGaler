@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { publicCopy } from "./publicCopy";
 import { Button, Field, MenuButton } from "../../design-system/components";
@@ -129,11 +129,14 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [person, setPerson] = useState<PersonItem>();
   const [sending, setSending] = useState(false);
   const [report, setReport] = useState<{ target: ReportTarget; subject: ReportSubject }>();
+  // The restored session: who is signed in here (null without one). With the server's `isOwner`, it says whose covers this browser holds.
+  const session = useRef<Promise<string | null> | null>(null);
   useEffect(() => {
     if (actions || !hasPossibleWebSession()) return;
     let active = true;
-    void import("../auth/webSession").then(({ restoreBeatGalerSession }) => restoreBeatGalerSession())
-      .then(account => { if (active) setSignedIn(!!account); }).catch(() => {});
+    const restored = import("../auth/webSession").then(({ restoreBeatGalerSession }) => restoreBeatGalerSession());
+    session.current = restored.then(account => account?.id ?? null, () => null);
+    void restored.then(account => { if (active) setSignedIn(!!account); }).catch(() => {});
     return () => { active = false; };
   }, [actions]);
   const { handle, folderId, beatId } = route;
@@ -176,11 +179,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const visitorPerson = person?.user.handle === socialHandle ? person : undefined;
   const sendContext = useProfileSend(visitorPerson?.relationship === "FRIEND");
   const openBeat = details ?? data?.beat;
-  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice);
+  const isOwner = data?.viewer.isOwner === true;
+  const ownerAccount = useCallback(() => (isOwner ? session.current : null), [isOwner]);
+  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, ownerAccount);
   const coverOf = suppliedCover ?? media?.coverOf;
   useEffect(() => {
     if (openBeat) {
-      media?.prepare(openBeat);
+      media?.prepareLater(openBeat);
       if (openBeat.artwork) media?.loadCover(openBeat.beatId);
     }
     if (report?.target.kind === "BEAT") media?.loadCover(report.target.beatId);
@@ -264,7 +269,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {!beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
         emptyText={!folder && query ? `No beats match “${query}”` : undefined}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}

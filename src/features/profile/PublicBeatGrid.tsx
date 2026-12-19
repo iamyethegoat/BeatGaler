@@ -10,9 +10,10 @@ export function publicCover(beat: PublicBeat, coverOf?: (beatId: string) => stri
   return coverOf?.(beat.beatId) ?? (beat.artwork ? undefined : getProceduralBeatBackgroundDataUrl(beat.beatId) ?? undefined);
 }
 
-export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
+export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirst = prepare, playingId, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
   prepare?: (beat: PublicBeat) => void;
+  /** The first beat, prepared without a gesture: after the covers (useVisitorMedia.prepareLater). */ prepareFirst?: (beat: PublicBeat) => void;
   /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string;
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
@@ -22,9 +23,9 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, 
   onAction: (action: () => Promise<void>) => void;
 }) {
   const first = beats[0];
-  useEffect(() => { if (first) prepare?.(first); }, [first, prepare]);
-  // Preparing asks for an access (the same per-minute limit as the covers): only the first beat at once; the rest when pressed, or after
-  // a short rest of the pointer or focus on its cover, never for every card the pointer crosses.
+  useEffect(() => { if (first) prepareFirst?.(first); }, [first, prepareFirst]);
+  // Preparing asks for an access (the same per-minute limit as the covers): only the first beat by itself, after the covers; the rest when
+  // pressed, or after a short rest of the pointer or focus on its cover, never for every card the pointer crosses.
   const resting = useRef<number | undefined>(undefined);
   const cancelRest = () => window.clearTimeout(resting.current);
   const rest = (beat: PublicBeat) => {
