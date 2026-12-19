@@ -9,7 +9,7 @@ import { CatalogApiError } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
-import { packActivityLine, packStatusLine, pileOf } from "./PacksRow";
+import { packActivityLine, packStatusLine, pileOf, packCoverIds } from "./PacksRow";
 import type { Pack, PackSummary, SharesApi } from "./sharesApi";
 import "./packs.css";
 
@@ -111,7 +111,7 @@ export function PackPage({ view, editRequest, onMenu, coverOf, playingId, onPlay
   return (
     <div ref={host} className="bgs-pack" data-pack={pack.packId}>
       <aside>
-        <div className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</div>
+        <div className="bg-pile">{pileOf(packCoverIds(pack), coverOf)}</div>
         <PackTitle key={pack.packId + editRequest} title={pack.title} editing={editRequest > 0} onRename={(title) => { void view.rename(title); }} />
         <p className="bgs-pack-activity">{packActivityLine(pack)}</p>
         <p>{pack.beatCount} beat{pack.beatCount === 1 ? "" : "s"}</p>

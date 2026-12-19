@@ -85,7 +85,7 @@ const SHARED_FOLDERS_SQL = `SELECT g.grant_id::text AS grant_id, g.grant_version
                (SELECT json_build_object('fileId', cf.file_id, 'revision', fv.revision::text) FROM catalog_current_files cf
                   JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
                   WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK') AS artwork
-             ${SHARED_FOLDER_BEATS} ORDER BY b.manual_rank, b.beat_id COLLATE "C" LIMIT 3) c) AS covers,
+             ${SHARED_FOLDER_BEATS} ORDER BY b.manual_rank, b.beat_id COLLATE "C" LIMIT 12) c) AS covers, -- candidatas: el cliente elige 3 al azar
     ${ownerCardSql('ou', 'op')} AS owner_card
   FROM (${guestGrantsSql('$1', '$2')}) g
   JOIN catalog_folders f ON f.user_id = g.owner_id AND f.folder_id = g.grant_folder_id AND ${availableFolder}

@@ -134,7 +134,7 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
   const profilePath = `${prefix}/public/profiles/:handle`;
   const at = (req) => ({ handle: req.params.handle });
   router.get(profilePath, visitor('profile', async (req, viewerId) => ({ body: await pub.gallery.profile({ ...at(req), viewerId }) })));
-  router.get(`${profilePath}/beats`, visitor('list', async (req) => ({ body: await pub.gallery.beats({ ...at(req), cursor: req.query.cursor, limit: req.query.limit, tag: req.query.tag }) })));
+  router.get(`${profilePath}/beats`, visitor('list', async (req) => ({ body: await pub.gallery.beats({ ...at(req), cursor: req.query.cursor, limit: req.query.limit, tag: req.query.tag, q: req.query.q }) })));
   router.get(`${profilePath}/beats/:beatId`, visitor('profile', async (req) => ({ body: await pub.gallery.beat({ ...at(req), beatId: req.params.beatId }) })));
   router.get(`${profilePath}/tags`, visitor('tags', async (req) => ({ body: await pub.gallery.tags(at(req)) })));
   router.get(`${profilePath}/folders`, visitor('list', async (req) => ({ body: await pub.gallery.folders(at(req)) })));

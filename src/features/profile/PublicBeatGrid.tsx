@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuItem } from "../../design-system/components";
+import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
+import { pickCoverIds } from "../../design-system/pileCovers";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
@@ -33,12 +34,12 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, 
   useEffect(() => cancelRest, []);
   useEffect(() => {
     if (!loadCover) return;
-    for (const folder of folders) folder.coverBeatIds.forEach(loadCover);
+    for (const folder of folders) pickCoverIds(folder.coverBeatIds, folder.folderId).forEach(loadCover);
     for (const beat of beats) if (beat.artwork) loadCover(beat.beatId);
   }, [beats, folders, loadCover]);
   return <div className="o45-m-grid">
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
-      covers={[...folder.coverBeatIds].reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
+      covers={pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
       const cover = publicCover(beat, coverOf);
       const playing = playingId === beat.beatId;
@@ -77,8 +78,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, 
           </MenuButton>
         </div>
         <div className="bg-card-line">
-          {typeof beat.rating === "number" && Number.isFinite(beat.rating) ? <Stars value={beat.rating} /> :
-            <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>}
+          {/* No stars: they are personal and never shown on anything public (owner's decision, 2026-12-19). */}
+          <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>
         </div>
         <div className="bg-card-tags" aria-label={beat.tags.join(", ")}>
           {names.map(tag => <Chip small key={tag}>{tag.toLowerCase()}</Chip>)}

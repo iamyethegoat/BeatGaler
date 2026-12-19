@@ -93,7 +93,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
       beatId: b.beat_id, position: b.position, name: b.name, bpm: b.bpm, key: b.key, color: b.color || null, color2: b.color2 || null, hasArtwork: b.has_artwork === true,
     }));
     return {
-      ...summaryDto({ ...r, beat_count: beats.length, cover_beat_ids: beats.slice(0, 3).map((b) => b.beatId) }),
+      ...summaryDto({ ...r, beat_count: beats.length, cover_beat_ids: beats.slice(0, 12).map((b) => b.beatId) }),
       state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', beats,
     };
   }
@@ -121,7 +121,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
       const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title, ${STATS_COLUMNS},
           (SELECT count(*)::int FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}) AS beat_count,
           ARRAY(SELECT db.beat_id FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}
-            ORDER BY db.position NULLS LAST, db.beat_id LIMIT 3) AS cover_beat_ids
+            ORDER BY db.position NULLS LAST, db.beat_id LIMIT 12) AS cover_beat_ids
         FROM access_doors d JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
         LEFT JOIN access_door_stats st ON st.owner_user_id = d.owner_user_id AND st.door_id = d.door_id
         WHERE d.owner_user_id = $1 AND ${LIVE_PACK} ORDER BY d.created_at DESC, d.door_id`, [uid])).rows.map(summaryDto);

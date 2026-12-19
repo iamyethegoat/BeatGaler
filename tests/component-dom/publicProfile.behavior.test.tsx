@@ -32,6 +32,8 @@ function server() {
     if (pathname === prefix + "/folders") return json({ items: [folder], nextCursor: null });
     if (pathname === prefix + "/tags") return json({ tags: [{ label: "Dark", count: 3 }] });
     if (pathname === prefix + "/beats") {
+      if (searchParams.get("q") === "moon") return json({ items: [inside], nextCursor: null });
+      if (searchParams.get("q")) return json({ items: [], nextCursor: null });
       if (searchParams.get("tag") === "Dark") return json({ items: [loose, inside, second], nextCursor: null });
       if (searchParams.get("cursor") === "loose-next") return json({ items: [loose, second], nextCursor: null });
       return json({ items: [loose], nextCursor: "loose-next" });
@@ -112,15 +114,36 @@ describe("public profile", () => {
     await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("mika"));
   });
 
-  it("renders ratings from the catalog without treating missing ratings as zero", async () => {
+  it("searches the profile's public beats, folders included, and says when nothing matches", async () => {
+    const fetch = server();
+    vi.stubGlobal("fetch", fetch);
+    await open("/mika");
+    await vi.waitFor(async () => { await act(async () => {}); expect(host.textContent).toContain("City lights"); });
+    await click("Search beats");
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Search beats"]')!;
+    expect(input).not.toBeNull();
+    const type = async (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => { setter.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    };
+    await type("moon");
+    await vi.waitFor(async () => { await act(async () => {}); expect(host.textContent).toContain("Moonlight"); });
+    expect(host.textContent).not.toContain("City lights");
+    expect(host.textContent).not.toContain("Late nights"); // the folder pile steps aside while searching
+    expect(fetch.mock.calls.some(([url]) => new URL(String(url), "https://x.invalid").searchParams.get("q") === "moon")).toBe(true);
+    await type("zzz");
+    await vi.waitFor(async () => { await act(async () => {}); expect(host.textContent).toContain("No beats match “zzz”"); });
+  });
+
+  it("never shows stars on a public page, even if a rating arrives: they are personal", async () => {
     vi.stubGlobal("fetch", server());
     await open("/mika");
     await vi.waitFor(async () => {
       await act(async () => {});
-      expect(host.querySelector('[aria-label="4 of 5 stars"]')).not.toBeNull();
+      expect(host.querySelector(".bg-card")).not.toBeNull();
     });
     await click("Load more");
-    expect(host.querySelectorAll(".bg-stars")).toHaveLength(1);
+    expect(host.querySelectorAll(".bg-stars")).toHaveLength(0);
   });
 
   function signedIn() {

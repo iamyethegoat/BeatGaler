@@ -5,6 +5,7 @@ import { useContextMenu } from "../../design-system/useContextMenu";
 // the first pixels of scroll it fades out, before it reaches the header's buttons, and stops taking clicks.
 import { useEffect, useRef } from "react";
 import { Icon } from "../../design-system/components";
+import { pickCoverIds } from "../../design-system/pileCovers";
 import type { PackSummary } from "./sharesApi";
 import "./packs.css";
 
@@ -40,7 +41,9 @@ const count = (n: number | undefined, name: string) => (n === undefined ? [] : [
 export const packActivityLine = ({ plays, downloads, saves }: Pick<PackSummary, "plays" | "downloads" | "saves">) =>
   [...count(plays, "play"), ...count(downloads, "download"), ...count(saves, "save")].join(" · ");
 
-/** A pack's pile: its first beat on top, as in Studio. Beats whose cover is still on its way are left out. */
+/** A pack's covers: 3 of its candidates, at random for this page load (the first one on top). */
+export const packCoverIds = (pack: { packId: string; coverBeatIds: readonly string[] }) => pickCoverIds(pack.coverBeatIds, pack.packId);
+/** A pile: the first beat on top, as in Studio. Beats whose cover is still on its way are left out. */
 export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => string | null) =>
   [...beatIds].reverse().map((id) => coverOf(id)).filter((cover): cover is string => Boolean(cover))
     .map((cover, index) => <img key={index} src={cover} alt="" draggable={false} />);
@@ -66,7 +69,7 @@ export function PacksRow({ packs, coverOf, onOpen, onMenu }: { packs: readonly P
       <div className="bgs-packs-row">
         {packs.map((pack) => (
           <button type="button" key={pack.packId} data-pack={pack.packId} onClick={() => onOpen(pack.packId)} {...menu((x, y) => onMenu(pack, x, y))}>
-            <span className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</span>
+            <span className="bg-pile">{pileOf(packCoverIds(pack), coverOf)}</span>
             <span><b>{pack.title}</b><small><Icon name="link" />{packRowNote(pack)}</small></span>
           </button>
         ))}
