@@ -6,6 +6,7 @@
 #   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native inspect …, looks sync …, drawers status …
 # Requiere AWS CLI con sesión válida, como scripts/aws/deploy.sh. Cada orden espera su resultado y lo imprime.
 set -euo pipefail
+command -v aws >/dev/null || { echo "STOP: no encuentro aws. Ábrelo desde Git Bash (no el bash de WSL): & 'C:\\Program Files\\Git\\bin\\bash.exe' scripts/aws/server.sh env" >&2; exit 5; }
 cd "$(git rev-parse --show-toplevel)"
 REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; FILE=/etc/beatgaler-production.env
 # Lo que `env` enseña: banderas y destinos de avisos, nunca claves ni URLs con credenciales.
@@ -16,7 +17,9 @@ SAFE_ARG='^[A-Za-z0-9@._+:/=-]{1,200}$'
 run() { # $1 = comando bash para la instancia
   # Ruta relativa, como deploy.sh: el aws de Windows no entiende /tmp de Git Bash.
   mkdir -p tmp; local tmp="tmp/aws-server-$$.json"
-  node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],JSON.stringify({commands:[process.argv[1]],executionTimeout:["1800"]}))' "$1" "$tmp"
+  # JSON en bash puro (sin node): los comandos no llevan saltos de línea; se escapan \ y ".
+  local c=${1//\\/\\\\}; c=${c//\"/\\\"}
+  printf '{"commands":["%s"],"executionTimeout":["1800"]}' "$c" > "$tmp"
   local cid; cid=$(aws ssm send-command --region $REGION --instance-ids $INSTANCE --document-name AWS-RunShellScript --comment "server.sh" \
     --parameters "file://$tmp" --query Command.CommandId --output text)
   rm -f "$tmp"
