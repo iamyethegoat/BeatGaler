@@ -124,7 +124,21 @@ test('the manifest lists exactly these Ola 6 routes', () => {
   const norm = (p) => p.split('?')[0].replace(G, ':grantId').replace(H, ':historyId').replace('/top-1', '/:id').replace('/parts/m0', '/parts/:partKey')
     .replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
   assert.deepEqual(ROUTES.map(([m, p]) => `${m} ${norm(p)}`).sort(), listed);
-  assert.equal(catalogManifest.version, 21);
+  assert.equal(catalogManifest.version, 22);
+});
+
+test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
+  const of = (method, path) => catalogManifest.endpoints.find((e) => e.method === method && e.path === path);
+  const beats = of('GET', '/beats');
+  assert.match(beats.query.shared, /^only/);
+  assert.match(beats.query.shared, /SHARED_SCOPE/);
+  assert.match(beats.item, /owner\?, grant\?}$/);
+  assert.match(beats.response, /totalShared\?}$/);
+  for (const field of ['owner{userId, handle, displayName}', 'grant{grantId, grantVersion, era, epoch}', 'rating null', 'CURSOR_STALE', 'idéntica']) assert.ok(beats.cowork.includes(field), field);
+  const facets = of('GET', '/facets');
+  assert.match(facets.response, /sharedFacet\?}$/);
+  assert.ok(facets.cowork.includes("{key:'SHARED', label:'Shared', count, fixed:true}"));
+  assert.ok(of('GET', '/facets/active').cowork);
 });
 
 test('flags off: every Ola 6 route answers 404 NOT_FOUND before headers or body, and /context announces neither', async () => {

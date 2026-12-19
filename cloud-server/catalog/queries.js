@@ -16,6 +16,9 @@ const { CatalogQueryError, inputInvalid, notFound, createCursorSigner, keysFromE
 const { createLibraryTx, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS } = require('./library-tx');
 const { SEARCH_TEXT_SEP, QUERY_BEAT_COLUMNS, itemDto } = require('./beat-projection');
 const { publicProfileSql } = require('./public-visibility');
+const { requireUserId } = require('./contract');
+const { enabled: coworkEnabled } = require('./cowork-access');
+const gallery = require('./cowork-gallery');
 
 const LIMIT_DEFAULT = 100;
 const LIMIT_MAX = 240;
@@ -36,6 +39,7 @@ const SORTS = Object.freeze(['manual', 'rating', 'name', 'bpm']);
 const ORDERS = Object.freeze(['asc', 'desc']);
 const INCLUDE_MODES = Object.freeze(['any', 'all']);
 const VISIBILITIES = Object.freeze(['PUBLIC', 'PRIVATE']);
+const SHARED_MODES = Object.freeze(['only']);
 const FOLDER_ID_RE = /^fo-[0-9a-f-]{36}$/;
 const LIMITS = Object.freeze({ LIMIT_DEFAULT, LIMIT_MAX, FILES_LIMIT_MAX, FACETS_LIMIT_MAX, QUERY_SET_BATCH_MAX, Q_MAX_BYTES, PAGE_MAX_BYTES, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS, LEGACY_OFFSET_MAX, LEGACY_BLOCK });
 
@@ -101,6 +105,7 @@ function scopeOf(f) {
   if (f.folder) s.folder = f.folder;
   if (f.loose) s.loose = true;
   if (f.visibility) s.visibility = f.visibility;
+  if (f.shared) s.shared = f.shared;
   return s;
 }
 function filterHashOf(f) {
@@ -112,7 +117,9 @@ function canonicalQ(raw) {
   if (Buffer.byteLength(q, 'utf8') > Q_MAX_BYTES) throw inputInvalid('QUERY_TOO_LARGE', { max_bytes: Q_MAX_BYTES });
   return q;
 }
-function parseListRequest(query = {}) {
+// cowork (Ola 6, solo con la bandera): la galería mixta. `mix` = la vista ACTIVE sin carpeta, sueltos ni visibilidad (filtros que solo
+// hablan de lo mío) incluye lo compartido conmigo; shared=only deja solo eso. Sin cowork, `shared` se ignora como antes.
+function parseListRequest(query = {}, { cowork = false } = {}) {
   const state = parseEnum(scalar(query, 'state'), STATES, 'ACTIVE', 'state');
   const sort = parseEnum(scalar(query, 'sort'), SORTS, 'rating', 'sort');
   const order = parseEnum(scalar(query, 'order'), ORDERS, 'asc', 'order');
@@ -134,8 +141,11 @@ function parseListRequest(query = {}) {
   const loose = parseBool(scalar(query, 'loose'), 'loose');
   if (folder && loose) throw inputInvalid('FOLDER_AND_LOOSE');
   const visibility = parseEnum(scalar(query, 'visibility'), VISIBILITIES, null, 'visibility');
-  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags, folder, loose, visibility });
-  return Object.freeze({ ...filters, sort, order, limit, includeTotal, cursor: cursor || null, edge: edge || null, filterHash: filterHashOf(filters) });
+  const mix = cowork && state === 'ACTIVE' && !folder && !loose && !visibility;
+  const shared = cowork ? parseEnum(scalar(query, 'shared'), SHARED_MODES, null, 'shared') : null;
+  if (shared && !mix) throw inputInvalid('SHARED_SCOPE');
+  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags, folder, loose, visibility, ...(shared ? { shared } : {}) });
+  return Object.freeze({ ...filters, sort, order, limit, includeTotal, cursor: cursor || null, edge: edge || null, filterHash: filterHashOf(filters), ...(cowork ? { mix } : {}) });
 }
 
 // ---------- SQL ----------
@@ -210,15 +220,38 @@ function filterSql(f, params, mode = f.q ? (searchMode(f.q) === 'GRAMS' ? 'FIELD
   return parts.length ? ' AND ' + parts.join(' AND ') : '';
 }
 function tupleRow(sort) { return `ROW(${TUPLES[sort].join(', ')})`; }
-function boundaryRow(sort, params, tuple) {
+function boundaryRefs(sort, params, tuple) {
   const casts = TUPLE_CASTS[sort];
   if (!Array.isArray(tuple) || tuple.length !== casts.length || tuple.some((v) => typeof v !== 'string')) throw new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason: 'BOUNDARY_SHAPE' });
-  const refs = tuple.map((v, i) => { params.push(v); return `$${params.length}::${casts[i]}${casts[i] === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : casts[i] === 'text' ? ` COLLATE ${NAME_COLLATION}` : ''}`; });
-  return `ROW(${refs.join(', ')})`;
+  return tuple.map((v, i) => { params.push(v); return `$${params.length}::${casts[i]}${casts[i] === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : casts[i] === 'text' ? ` COLLATE ${NAME_COLLATION}` : ''}`; });
 }
+function boundaryRow(sort, params, tuple) { return `ROW(${boundaryRefs(sort, params, tuple).join(', ')})`; }
 function orderBy(sort, desc) { return TUPLES[sort].map((c) => `${c}${desc ? ' DESC' : ''}`).join(', '); }
 function tupleOf(row, sort) { return TUPLE_TEXT[sort].map((_, i) => row[`k${i}`]); }
 function tupleSelect(sort) { return TUPLE_TEXT[sort].map((c, i) => `${c} AS k${i}`).join(', '); }
+
+// ---------- Ola 6 · galería mixta: la tupla de una fila compartida y la unión de las dos ramas ----------
+// Lo compartido nunca ordena por puntuación (ni la mía ni la del dueño): cuenta como sin puntuar (255 - 0). El desempate final es el dueño
+// (COLLATE "C"), así (tupla, dueño) es un orden total estricto entre bibliotecas y los cursores no repiten ni saltan filas.
+const RATING_KEY = '(255 - b.rating_display)';
+const SHARED_TUPLES = Object.freeze(Object.fromEntries(Object.entries(TUPLES).map(([k, cols]) => [k, cols.map((c) => (c === RATING_KEY ? '255::int' : c))])));
+const SHARED_TEXT = Object.freeze(Object.fromEntries(Object.entries(TUPLE_TEXT).map(([k, cols]) => [k, cols.map((c) => (c === `${RATING_KEY}::text` ? "'255'" : c))])));
+const OWNER_KEY = 'COLLATE "C"';
+const collationOf = (expr) => { const m = / COLLATE (\S+)$/.exec(expr); return m ? ` COLLATE ${m[1]}` : ''; };
+// Columnas de una rama: claves de la fila, del permiso, de orden tipadas (s*) y de cursor (k*).
+function branchKeys(sort, tuples, text) { return `${tuples[sort].map((c, i) => `${c} AS s${i}`).join(', ')}, ${text[sort].map((c, i) => `${c} AS k${i}`).join(', ')}`; }
+function unionOrder(alias, sort, desc) {
+  const d = desc ? ' DESC' : '';
+  return [...TUPLES[sort].map((c, i) => `${alias}.s${i}${collationOf(c)}${d}`), `${alias}.ko ${OWNER_KEY}${d}`].join(', ');
+}
+// (tupla, uid) OP (frontera, dueño) en la rama de mis beats, donde el dueño es constante: se reduce a la tupla sola con el operador
+// ajustado y conserva el índice ordenado de siempre.
+function ownOperator(after, inclusive, uid, boundaryOwner) {
+  const c = Math.sign(Buffer.compare(Buffer.from(uid, 'utf8'), Buffer.from(boundaryOwner, 'utf8')));
+  if (after) return (inclusive ? c >= 0 : c > 0) ? '>=' : '>';
+  return (inclusive ? c <= 0 : c < 0) ? '<=' : '<';
+}
+const sharedSearchMode = (q) => (!q ? null : searchMode(q) === 'FIELDS' ? 'FIELDS' : 'TRGM');
 
 function contextDto(lib) {
   return {
@@ -228,18 +261,24 @@ function contextDto(lib) {
   };
 }
 
-function createCatalogQueries({ pool = null, authority = null, env, catalogConfig, cursorKeys = null, now = () => Date.now(), randomUUID = () => crypto.randomUUID() } = {}) {
+function createCatalogQueries({ pool = null, authority = null, env, catalogConfig, cursorKeys = null, resolveAccess = null, now = () => Date.now(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!authority || typeof authority.availability !== 'function') throw new Error('createCatalogQueries requires the catalog authority');
   let keyring = { keys: cursorKeys, source: 'explicit' };
   if (!cursorKeys) keyring = catalogConfig ? keysFromConfig(catalogConfig.cursorKeys) : keysFromEnv(env);
   const signer = createCursorSigner({ keys: keyring.keys });
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'queries', readDeadlineMs: API_TIMEOUT_MS });
+  // Ola 6: galería mixta solo con Cowork encendido y el plan de los dueños resoluble (sin resolveAccess, lo de siempre).
+  const mixOn = coworkEnabled(catalogConfig) && typeof resolveAccess === 'function';
+  async function loadOwners(userId) {
+    const uid = requireUserId(userId);
+    try { return await gallery.sharedOwners(pool, uid, resolveAccess); } catch (error) { throw libraryTx.translateError(error); }
+  }
 
   // ---------- cursor ↔ contexto ----------
   function cursorBase(lib, uid, req) {
     return { kind: 'beats', tenantId: uid, vaultId: lib.vault_id, generationId: lib.active_generation_id, era: lib.authority_era, epoch: lib.authority_epoch,
-      revision: lib.revision, searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, filterHash: req.filterHash, sort: req.sort, order: req.order, limit: req.limit };
+      revision: lib.revision, searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, filterHash: req.filterHash, sort: req.sort, order: req.order, limit: req.limit, ...(req.mix ? { mix: true } : {}) };
   }
   function verifyCursor(token, lib, uid, req, kind = 'beats') {
     const { payload } = signer.verify(token);
@@ -255,6 +294,8 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
       || payload.epoch !== lib.authority_epoch || payload.revision !== lib.revision || payload.searchProfile !== SEARCH_PROFILE || payload.sortProfile !== SORT_PROFILE) {
       throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', { current_revision: lib.revision });
     }
+    // Ola 6: un cursor de antes de encender (o apagar) la galería mixta tiene otra tupla: viejo, no inválido.
+    if ((payload.mix === true) !== (req.mix === true)) throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', { current_revision: lib.revision });
     if (!['forward', 'backward', 'first'].includes(payload.direction)) throw bad('DIRECTION');
     if (payload.direction !== 'first' && (!payload.boundary || typeof payload.boundary.inclusive !== 'boolean')) throw bad('BOUNDARY');
     if (!Number.isSafeInteger(payload.startOrdinal) || payload.startOrdinal < 0) throw bad('ORDINAL');
@@ -264,7 +305,8 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
 
   // ---------- GET /catalog/v1/beats ----------
   async function listBeats({ userId, query = {}, request = null } = {}) {
-    const req = request || parseListRequest(query);
+    const req = request || parseListRequest(query, { cowork: mixOn });
+    if (req.mix) return listMixed(userId, req);
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const hasFilters = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0 || Boolean(req.folder || req.loose || req.visibility);
       // Una carpeta ajena o inexistente es 404, no una lista vacía.
@@ -322,6 +364,112 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         context: contextDto(lib), cursors: { next: nextCursor, previous: previousCursor, resume: resumeCursor }, hasNext, hasPrev };
     }).then((r) => finishPage(r));
   }
+  // ---------- GET /catalog/v1/beats en la galería mixta (Ola 6) ----------
+  // Una sola consulta por keyset: mis beats (su índice ordenado, LIMIT+1) UNION ALL los compartidos conmigo (acotados por los permisos,
+  // LIMIT+1), la unión elige LIMIT+1 claves y solo esas filas se proyectan. Tupla = la del sort + dueño. totalLibrary sigue siendo mi
+  // biblioteca; totalShared, lo compartido visible; totalMatched, la unión filtrada.
+  async function listMixed(userId, req) {
+    const owners = await loadOwners(userId);
+    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
+      const gen = lib.active_generation_id;
+      const mine = req.shared !== 'only';
+      const theirs = owners.length > 0;
+      const filtered = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0;
+      const cur = req.cursor ? verifyCursor(req.cursor, lib, uid, req) : null;
+      const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
+      const plan = mine && req.q ? await planSearch(client, uid, gen, req.state, req.q) : { mode: null, n: null };
+      // Cada sentencia lleva solo los parámetros que nombra. Mis beats: $1 yo, $2 generación, $3 estado. Lo compartido: $1 yo y los dueños.
+      const ownWhere = (params) => `b.user_id = $1 AND b.generation_id = $2 AND b.state = $3${filterSql(req, params, plan.mode)}`;
+      const sharedSet = (params) => { params.push(owners); return gallery.sharedSetSql(`$${params.length}`); };
+
+      const mirrored = req.order === 'desc';
+      const reversed = direction === 'last' || Boolean(cur && cur.direction === 'backward');
+      const desc = reversed !== mirrored;
+      const n = req.limit + 1;
+      const params = mine ? [uid, gen, req.state] : [uid];
+      let ownKeyset = ''; let sharedKeyset = '';
+      if (cur && cur.direction !== 'first') {
+        const after = (cur.direction === 'forward') !== mirrored;
+        const tuple = cur.boundary.tuple;
+        if (!Array.isArray(tuple) || tuple.length < 2 || typeof tuple.at(-1) !== 'string') throw new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason: 'BOUNDARY_SHAPE' });
+        const refs = boundaryRefs(req.sort, params, tuple.slice(0, -1));
+        const owner = tuple.at(-1);
+        if (mine) ownKeyset = ` AND ${tupleRow(req.sort)} ${ownOperator(after, cur.boundary.inclusive, uid, owner)} ROW(${refs.join(', ')})`;
+        if (theirs) {
+          params.push(owner);
+          sharedKeyset = ` AND ROW(${SHARED_TUPLES[req.sort].join(', ')}, b.user_id ${OWNER_KEY}) ${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''} ROW(${refs.join(', ')}, $${params.length}::text ${OWNER_KEY})`;
+        }
+      }
+      let rows = [];
+      let totalShared = 0;
+      if (!theirs && mine) {
+        rows = (await client.query(`SELECT ${QUERY_BEAT_COLUMNS}, ${tupleSelect(req.sort)}, b.user_id AS ko FROM catalog_beats b WHERE ${ownWhere(params)}${ownKeyset}
+          ORDER BY ${orderBy(req.sort, desc)} LIMIT ${n}`, params)).rows;
+      } else if (theirs) {
+        // Una sentencia: el conjunto compartido se calcula una vez (MATERIALIZED) y da la página y totalShared; sin página, una fila vacía.
+        const branches = [];
+        if (mine) {
+          branches.push(`(SELECT b.user_id AS ko, b.generation_id AS kg, b.beat_id AS kb, NULL::uuid AS grant_id, NULL::text AS grant_version, NULL::text AS owner_era,
+            NULL::text AS owner_epoch, ${branchKeys(req.sort, TUPLES, TUPLE_TEXT)} FROM catalog_beats b WHERE ${ownWhere(params)}${ownKeyset}
+            ORDER BY ${orderBy(req.sort, desc)} LIMIT ${n})`);
+        }
+        const set = sharedSet(params);
+        const d = desc ? ' DESC' : '';
+        branches.push(`(SELECT b.user_id AS ko, b.generation_id AS kg, b.beat_id AS kb, b.grant_id, b.grant_version, b.era AS owner_era, b.epoch AS owner_epoch,
+            ${branchKeys(req.sort, SHARED_TUPLES, SHARED_TEXT)} FROM sh b
+            WHERE TRUE${filterSql(req, params, sharedSearchMode(req.q))}${sharedKeyset}
+            ORDER BY ${[...SHARED_TUPLES[req.sort], `b.user_id ${OWNER_KEY}`].map((c) => `${c}${d}`).join(', ')} LIMIT ${n})`);
+        const all = (await client.query(`WITH sh AS MATERIALIZED (${set}),
+            pick AS (SELECT * FROM (${branches.join(' UNION ALL ')}) u ORDER BY ${unionOrder('u', req.sort, desc)} LIMIT ${n})
+          SELECT tot.shared_total, ${QUERY_BEAT_COLUMNS}, ${TUPLE_TEXT[req.sort].map((_, i) => `pick.k${i}`).join(', ')}, pick.ko, pick.grant_id::text AS grant_id,
+            pick.grant_version, pick.owner_era, pick.owner_epoch, ${gallery.OWNER_CARD_SQL}
+          FROM (SELECT count(*)::text AS shared_total FROM sh) tot LEFT JOIN (pick
+            JOIN catalog_beats b ON b.user_id = pick.ko AND b.generation_id = pick.kg AND b.beat_id = pick.kb
+            ${gallery.OWNER_JOIN_SQL}) ON true
+          ORDER BY ${unionOrder('pick', req.sort, desc)}`, params)).rows;
+        totalShared = Number(all[0].shared_total);
+        rows = all.filter((r) => r.id !== null);
+      }
+      let total = null;
+      if (!filtered) total = (mine ? Number(lib.active_count) : 0) + totalShared;
+      else if (req.includeTotal || direction === 'last') {
+        const count = async (p, build) => { const sql = build(p); return Number((await client.query(sql, p)).rows[0].n); };
+        let own = 0;
+        if (mine && plan.n !== null && req.includeTags.length === 0 && req.excludeTags.length === 0) own = plan.n;
+        else if (mine) own = await count([uid, gen, req.state], (p) => `SELECT count(*)::text AS n FROM catalog_beats b WHERE ${ownWhere(p)}`);
+        const theirsMatched = theirs ? await count([uid], (p) => `WITH sh AS MATERIALIZED (${sharedSet(p)}) SELECT count(*)::text AS n FROM sh b WHERE TRUE${filterSql(req, p, sharedSearchMode(req.q))}`) : 0;
+        total = own + theirsMatched;
+      } else if (cur && cur.totalMatched !== null) total = cur.totalMatched;
+
+      const extra = rows.length > req.limit;
+      let page = rows.slice(0, req.limit);
+      if (reversed) page = page.reverse();
+
+      let startOrdinal;
+      if (direction === 'first') startOrdinal = 0;
+      else if (direction === 'last') startOrdinal = Math.max(0, total - page.length);
+      else startOrdinal = cur.startOrdinal;
+      const hasNext = direction === 'last' ? false : cur && cur.direction === 'backward' ? true : extra;
+      const hasPrev = startOrdinal > 0;
+
+      const base = { ...cursorBase(lib, uid, req), totalMatched: total };
+      const items = page.map((row) => gallery.decorate(itemDto(row), row));
+      const keyOf = (row) => [...tupleOf(row, req.sort), row.ko];
+      const firstTuple = page.length ? keyOf(page[0]) : null;
+      const lastTuple = page.length ? keyOf(page[page.length - 1]) : null;
+      const nextCursor = hasNext && lastTuple ? { ...base, direction: 'forward', boundary: { tuple: lastTuple, inclusive: false }, startOrdinal: startOrdinal + page.length } : null;
+      let previousCursor = null;
+      if (hasPrev && firstTuple) {
+        previousCursor = startOrdinal < req.limit
+          ? { ...base, direction: 'first', boundary: null, startOrdinal: 0 }
+          : { ...base, direction: 'backward', boundary: { tuple: firstTuple, inclusive: false }, startOrdinal: startOrdinal - req.limit };
+      }
+      const resumeCursor = firstTuple ? { ...base, direction: 'forward', boundary: { tuple: firstTuple, inclusive: true }, startOrdinal } : { ...base, direction: 'first', boundary: null, startOrdinal: 0 };
+      return { items, startOrdinal, totalMatched: total, totalLibrary: Number(lib.active_count), totalShared,
+        context: contextDto(lib), cursors: { next: nextCursor, previous: previousCursor, resume: resumeCursor }, hasNext, hasPrev };
+    }).then((r) => finishPage(r));
+  }
+
   // Firma fuera de la transacción y acota el tamaño serializado (2 MiB → 413 CATALOG_PAGE_TOO_LARGE).
   function finishPage(r) {
     const body = {
@@ -331,6 +479,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
       resumeCursor: signer.sign(r.cursors.resume),
     };
     if (r.resolution) Object.assign(body, { resolution: r.resolution, resolvedOffset: r.resolvedOffset, requestedOffset: r.requestedOffset, anchorOrdinal: r.startOrdinal });
+    if (r.totalShared !== undefined) body.totalShared = r.totalShared; // Ola 6: solo en la galería mixta
     const bytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
     if (bytes > PAGE_MAX_BYTES) throw new CatalogQueryError('CATALOG_PAGE_TOO_LARGE', 413, 'serialized page exceeds 2 MiB', { bytes, max_bytes: PAGE_MAX_BYTES });
     return body;
@@ -449,38 +598,55 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
     return Object.freeze({ scope, limit, cursor, q });
   }
   const facetDto = (f) => ({ key: f.norm_key, label: f.rep_label, count: Number(f.beat_count), representativeBeatId: f.rep_beat_id });
+  // Ola 6 (galería mixta, ACTIVE): los contadores suman los tags de lo compartido conmigo (merged) y la respuesta añade la pseudo-faceta
+  // fija SHARED (cuántos beats compartidos veo; su filtro es shared=only en /beats). Sin permisos, el camino de siempre más SHARED = 0.
   async function listFacets({ userId, query = {} } = {}) {
-    const req = parseFacetsRequest(query);
+    const parsed = parseFacetsRequest(query);
+    const mix = mixOn && parsed.scope === 'ACTIVE';
+    const req = mix ? { ...parsed, mix } : parsed;
+    const owners = mix ? await loadOwners(userId) : [];
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const params = [uid, lib.active_generation_id, req.scope];
-      let where = 'f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.beat_count > 0';
+      const merged = owners.length ? (params.push(owners), gallery.mergedFacetsSql(`$${params.length}`)) : null;
+      let where = merged ? 'TRUE' : 'f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.beat_count > 0';
       if (req.q) { params.push(likePattern(req.q)); where += ` AND f.norm_key COLLATE "C" LIKE $${params.length} ESCAPE '\\'`; }
       let cur = null;
       if (req.cursor) {
-        cur = verifyCursor(req.cursor, lib, uid, { scope: req.scope, limit: req.limit }, 'facets');
+        cur = verifyCursor(req.cursor, lib, uid, { scope: req.scope, limit: req.limit, mix: req.mix }, 'facets');
         if (cur.q !== req.q) throw new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason: 'REQUEST_MISMATCH' });
         const [c, l, k] = cur.boundary.tuple;
         params.push(c, l, k);
         const n = params.length;
         where += ` AND (f.beat_count < $${n - 2}::bigint OR (f.beat_count = $${n - 2}::bigint AND ROW(f.rep_label COLLATE ${NAME_COLLATION}, f.norm_key COLLATE "C") > ROW($${n - 1}::text COLLATE ${NAME_COLLATION}, $${n}::text COLLATE "C")))`;
       }
-      const rows = (await client.query(`SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM catalog_facets f WHERE ${where}
+      const rows = (await client.query(`${merged ? `${merged} ` : ''}SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM ${merged ? 'merged' : 'catalog_facets'} f WHERE ${where}
         ORDER BY f.beat_count DESC, f.rep_label COLLATE ${NAME_COLLATION} ASC, f.norm_key COLLATE "C" ASC LIMIT ${req.limit + 1}`, params)).rows;
       const page = rows.slice(0, req.limit);
-      const totalFacets = Number((await client.query('SELECT count(*)::text AS n FROM catalog_facets f WHERE f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.beat_count > 0', [uid, lib.active_generation_id, req.scope])).rows[0].n);
+      const totalFacets = Number((merged
+        ? await client.query(`${merged} SELECT count(*)::text AS n FROM merged`, params.slice(0, 4))
+        : await client.query('SELECT count(*)::text AS n FROM catalog_facets f WHERE f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.beat_count > 0', [uid, lib.active_generation_id, req.scope])).rows[0].n);
       const startOrdinal = cur ? cur.startOrdinal : 0;
       const base = { kind: 'facets', tenantId: uid, vaultId: lib.vault_id, generationId: lib.active_generation_id, era: lib.authority_era, epoch: lib.authority_epoch, revision: lib.revision,
-        searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, scope: req.scope, q: req.q, limit: req.limit, totalMatched: totalFacets };
+        searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, scope: req.scope, q: req.q, limit: req.limit, totalMatched: totalFacets, ...(req.mix ? { mix: true } : {}) };
       const last = page[page.length - 1];
-      return { items: page.map(facetDto), startOrdinal, totalFacets, revision: lib.revision, epoch: lib.authority_epoch, authorityEra: lib.authority_era,
+      const out = { items: page.map(facetDto), startOrdinal, totalFacets, revision: lib.revision, epoch: lib.authority_epoch, authorityEra: lib.authority_era,
         nextCursor: rows.length > req.limit ? signer.sign({ ...base, direction: 'forward', boundary: { tuple: [last.beat_count, last.rep_label, last.norm_key], inclusive: false }, startOrdinal: startOrdinal + page.length }) : null };
+      if (mixOn) {
+        const shared = owners.length ? Number((await client.query(`SELECT count(*)::text AS n ${gallery.sharedFromSql('$2')}`, [uid, owners])).rows[0].n) : 0;
+        out.sharedFacet = mix ? gallery.sharedFacetDto(shared) : null;
+      }
+      return out;
     });
   }
   async function activeFacets({ userId, keys = [] } = {}, scope = 'ACTIVE') {
     if (!Array.isArray(keys) || keys.length > FACETS_LIMIT_MAX || keys.some((k) => typeof k !== 'string')) throw inputInvalid('FACET_KEYS');
     if (!STATES.includes(scope)) throw inputInvalid('ENUM', { param: 'scope' });
+    const owners = mixOn && scope === 'ACTIVE' ? await loadOwners(userId) : [];
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
-      const rows = (await client.query('SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM catalog_facets f WHERE f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.norm_key = ANY($4::text[])', [uid, lib.active_generation_id, scope, [...new Set(keys)]])).rows;
+      const rows = (owners.length
+        ? await client.query(`${gallery.mergedFacetsSql('$4')} SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM merged f WHERE f.norm_key = ANY($5::text[])`,
+          [uid, lib.active_generation_id, scope, owners, [...new Set(keys)]])
+        : await client.query('SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM catalog_facets f WHERE f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.norm_key = ANY($4::text[])', [uid, lib.active_generation_id, scope, [...new Set(keys)]])).rows;
       return { items: rows.map(facetDto), missing: keys.filter((k) => !rows.some((r) => r.norm_key === k)), revision: lib.revision };
     });
   }
@@ -617,5 +783,5 @@ function buildCatalogQueries(options = null) {
 }
 
 module.exports = {
-  LIMITS, NAME_COLLATION, SORTS, ORDERS, TUPLES, FOLDER_ID_RE, parseListRequest, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, createCatalogQueries, buildCatalogQueries,
+  LIMITS, NAME_COLLATION, SORTS, ORDERS, TUPLES, FOLDER_ID_RE, parseListRequest, likePattern, searchMode, planSearch, GRAM_GIN_MAX, filterSql, ownOperator, createCatalogQueries, buildCatalogQueries,
 };
