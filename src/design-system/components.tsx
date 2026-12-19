@@ -35,6 +35,7 @@ const ICONS = {
   pack: <><rect x="3" y="6" width="14" height="10.500" rx="2" /><path d="M6.500 6V4.500a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V6M3 10.500h14" /></>,
   out: <path d="M8 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3M12.500 6.500 16 10l-3.500 3.500M16 10H8" />,
   card: <><rect x="2.500" y="4.500" width="15" height="11" rx="2.200" /><path d="M2.500 8.500h15" /></>,
+  gift: <><rect x="3.500" y="9" width="13" height="7.500" rx="1.500" /><rect x="2.500" y="6" width="15" height="3" rx="1" /><path d="M10 6v10.500M10 6c-.9-2.400-3.800-3.100-4.200-1.500C5.400 6.100 8 6 10 6zm0 0c.9-2.400 3.800-3.100 4.200-1.500.4 1.600-2.200 1.500-4.200 1.500z" /></>,
   image: <><rect x="3" y="3.500" width="14" height="13" rx="2.200" /><circle cx="7.500" cy="8" r="1.400" /><path d="M3.500 14.500l4-4 3 3 2.500-2.500 3.500 3.500" /></>,
   back: <path d="M12.500 4.500 7 10l5.500 5.500" />,
   more: <><circle cx="4.500" cy="10" r="1.200" fill="currentColor" /><circle cx="10" cy="10" r="1.200" fill="currentColor" /><circle cx="15.500" cy="10" r="1.200" fill="currentColor" /></>,

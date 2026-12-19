@@ -12,7 +12,6 @@ export interface PublicProfile {
   look?: { layers: LookLayer[] } | null;
 }
 export interface PublicBeat {
-  rating?: number;
   beatId: string;
   name: string;
   bpm: number | null;
@@ -70,9 +69,10 @@ export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fe
     folders: (handle: string, signal: AbortSignal) => request<Page<PublicFolder>>(handle, "/folders", signal),
     folder: (handle: string, id: string, signal: AbortSignal) => request<{ folder: PublicFolder }>(handle, folderPath(id), signal),
     beat: (handle: string, id: string, signal: AbortSignal) => request<{ beat: PublicBeat }>(handle, `/beats/${encodeURIComponent(id)}`, signal),
-    beats(handle: string, scope: { folderId?: string; tag?: string; cursor?: string }, signal: AbortSignal) {
+    beats(handle: string, scope: { folderId?: string; tag?: string; q?: string; cursor?: string }, signal: AbortSignal) {
       const query = new URLSearchParams({ limit: "60" });
       if (scope.tag) query.set("tag", scope.tag);
+      if (scope.q) query.set("q", scope.q);
       if (scope.cursor) query.set("cursor", scope.cursor);
       return request<Page<PublicBeat>>(handle, `${scope.folderId ? folderPath(scope.folderId) : ""}/beats?${query}`, signal);
     },

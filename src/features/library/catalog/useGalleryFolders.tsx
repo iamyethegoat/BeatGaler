@@ -7,6 +7,10 @@ import { PointerMenu, type MenuItem } from "../../../design-system/components";
 // Without the server's folders capability (`api` null) there is none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PileCard } from "../../../design-system/components";
+import { pickCovers } from "../../../design-system/pileCovers";
+
+/** The pile's covers (3 of the candidates, at random for this page load); the first one is on top. */
+const pileOfFolder = (folder: CatalogFolder) => pickCovers(folder.covers, folder.folderId, (cover) => cover.beatId);
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
@@ -55,8 +59,9 @@ function useFolderCovers(loadArtwork: (ref: CatalogFileRef, beatId: string) => P
 /** A folder in the grid: the beat card with a pile of its first covers (its first beat on top). */
 function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
   onMenu: (x: number, y: number) => void; folder: CatalogFolder; showVisibility: boolean; want: (covers: readonly CoverRef[]) => void; urlOf: (cover: CoverRef | undefined) => string | null; onOpen: () => void }) {
-  useEffect(() => { want(folder.covers); }, [folder.covers, want]);
-  return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...folder.covers].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} onContext={onMenu} />;
+  const pile = useMemo(() => pileOfFolder(folder), [folder]);
+  useEffect(() => { want(pile); }, [pile, want]);
+  return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...pile].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} onContext={onMenu} />;
 }
 
 type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
@@ -107,7 +112,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
 
   // The picker shows each folder's first cover.
   const { want } = covers;
-  useEffect(() => { if (picking && folders) want(folders.flatMap((item) => item.covers.slice(0, 1))); }, [picking, folders, want]);
+  useEffect(() => { if (picking && folders) want(folders.flatMap((item) => pileOfFolder(item).slice(0, 1))); }, [picking, folders, want]);
 
   const folder = folderId ? folders?.find((item) => item.folderId === folderId) ?? null : null;
   // The open folder is not there any more (deleted in another window): back to the Gallery.
@@ -198,7 +203,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
       if (folderId !== target.folderId) open(target.folderId);
     } else if (id === "visibility") setVisibility(target, target.visibility === "PUBLIC" ? "PRIVATE" : "PUBLIC");
     else if (id === "copy" && handle) copyLink(target, handle);
-    else if (id === "invite") onInvite?.(target, covers.urlOf(target.covers[0]));
+    else if (id === "invite") onInvite?.(target, covers.urlOf(pileOfFolder(target)[0]));
     else if (id === "delete") void remove(target);
   };
   const menuFolder = context && folders?.find(item => item.folderId === context.id);
@@ -212,7 +217,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const piles = api && folders && !folderId && !filtering ? folders : [];
   const layer: ReactNode = api && (picking ? (
     <ObjectLayer kind="share" onClose={() => setPicking(null)}>
-      <FolderPickerObject showVisibility={visibility} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={(item) => covers.urlOf(item.covers[0])}
+      <FolderPickerObject showVisibility={visibility} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={(item) => covers.urlOf(pileOfFolder(item)[0])}
         onAdd={(target) => { void run((a, idempotencyKey) => a.addItems(target.folderId, ids(), { idempotencyKey }), () => placed(target.name), addRefusal); }}
         onCreate={(name) => { void run((a, idempotencyKey) => a.create({ name, beatIds: ids(), idempotencyKey }), () => placed(name), addRefusal); }}
         onClose={() => setPicking(null)} />

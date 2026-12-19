@@ -95,3 +95,5 @@
 }
 /* The beat menu sits in a span inside .bg-card-name, which clips its children: let only the menu host overflow (vuelta 2). */
 .o45-m .bg-card-name > span:has(> .bg-card-more) { margin-left: auto; overflow: visible; }
+.o45-search { display: inline-flex; }
+.o45-search > .bg-field { width: 220px; }

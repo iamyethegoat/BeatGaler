@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { publicCopy } from "./publicCopy";
-import { Button, MenuButton } from "../../design-system/components";
+import { Button, Field, MenuButton } from "../../design-system/components";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
 import { successNotice, type Notice } from "../../lib/notice";
@@ -32,8 +32,25 @@ function RequestFailed({ onRetry }: { onRetry: () => void }) {
   return <div role="alert"><p>Couldn't load this page.</p><Button onClick={onRetry}>Try again</Button></div>;
 }
 
-function BeatPages({ api, route, tag, grid, onUnavailable }: {
-  api: PublicProfileApi; route: PublicProfileRoute; tag?: string;
+// The profile's search, as in the Gallery: a button that turns into the field; with text it stays open, empty it closes on a click outside
+// or Escape.
+function ProfileSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const filtering = value.trim() !== "";
+  const [open, setOpen] = useState(filtering);
+  const field = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open || filtering) return;
+    const outside = (event: PointerEvent) => { if (!field.current?.contains(event.target as Node)) setOpen(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", outside); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", key); };
+  }, [open, filtering]);
+  return open ? <span ref={field} className="o45-search"><Field label="Search beats" icon="search" pill float clearable autoFocus placeholder="Search" value={value} onChange={onChange} /></span>
+    : <Button float icon="search" label="Search beats" onClick={() => setOpen(true)} />;
+}
+
+function BeatPages({ api, route, tag, q, grid, onUnavailable, emptyText }: {
+  api: PublicProfileApi; route: PublicProfileRoute; tag?: string; q?: string; emptyText?: string;
   onUnavailable: () => void;
   grid: (beats: PublicBeat[]) => React.ReactNode;
 }) {
@@ -55,7 +72,7 @@ function BeatPages({ api, route, tag, grid, onUnavailable }: {
     pending.current = request;
     setLoading(true);
     setError(undefined);
-    void api.beats(route.handle, { folderId: route.folderId, tag, cursor: cursor ?? undefined }, request.signal).then(page => {
+    void api.beats(route.handle, { folderId: route.folderId, tag, q, cursor: cursor ?? undefined }, request.signal).then(page => {
       if (request.signal.aborted) return;
       setBeats(previous => {
         const known = new Set(previous.map(beat => beat.beatId));
@@ -86,6 +103,7 @@ function BeatPages({ api, route, tag, grid, onUnavailable }: {
 
   return <>
     {grid(beats)}
+    {emptyText && cursor === null && !beats.length && !error && <p className="o45-empty" role="status">{emptyText}</p>}
     {loading && <p role="status">Loading beats…</p>}
     {error ? <RequestFailed onRetry={load} /> : cursor && !loading && <button ref={sentinel} className="bg-btn" type="button" onClick={load}>Load more</button>}
   </>;
@@ -98,6 +116,10 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [state, setState] = useState<{ data?: ProfileData; error?: unknown }>({});
   const [attempt, setAttempt] = useState(0);
   const [tag, setTag] = useState<string>();
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  // The grid follows the field a moment after typing stops, so each key does not start a new page.
+  useEffect(() => { const t = setTimeout(() => setQuery(search.trim()), 250); return () => clearTimeout(t); }, [search]);
   const [details, setDetails] = useState<PublicBeat | null>(null);
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Notice | null>(null);
@@ -211,6 +233,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} /> : <span />}
       <div>
+        {!folder && !beat && !empty && <ProfileSearch value={search} onChange={setSearch} />}
         <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
         {!beat && !data.viewer.isOwner && <MenuButton items={[{ id: "report", label: "Report" }]} label="Page actions" align="right" onPick={reportPage}>
           {(open, toggle) => <Button float icon="more" label={folder ? "Folder actions" : "Profile actions"}
@@ -238,9 +261,10 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         {data.tags.map(label => <button type="button" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
       </nav>}
       {empty && <p className="o45-empty" role="status">No public beats yet</p>}
-      {!beat && !empty && <BeatPages key={tag ?? ""} api={api} route={canonicalRoute} tag={tag}
+      {!beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
+        emptyText={!folder && query ? `No beats match “${query}”` : undefined}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
