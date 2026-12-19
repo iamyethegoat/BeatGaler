@@ -106,7 +106,8 @@
       "HISTORY_FILE_UNAVAILABLE",
       "NAME_TAKEN",
       "NOT_FRIENDS",
-      "COWORK_EXISTS"
+      "COWORK_EXISTS",
+      "LOOK_PROFILE_REQUIRED"
     ],
     "410": [
       "LEGACY_CLIENT_UNSUPPORTED",
@@ -187,7 +188,7 @@
       "status": "delivered",
       "task": "T05/T06",
       "response": "{authority, user_id, vault_id, authority_era, authority_epoch, revision, generation_id, generation_origin, migration_state, counts, restore_hold, cleanup_enabled, capabilities, limits}",
-      "capabilities": "{read, provision, mutate, operations, direct, prefixPacks, social}: social = amigos, Inbox y copias guardadas montados (BEATGALER_SOCIAL_ENABLED y BEATGALER_DOORS_ENABLED); con él responden /social/v1 y POST /copies.",
+      "capabilities": "{read, provision, mutate, operations, direct, prefixPacks, social, looks}: social = amigos, Inbox y copias guardadas montados (BEATGALER_SOCIAL_ENABLED y BEATGALER_DOORS_ENABLED); con él responden /social/v1 y POST /copies. looks (Ola 8) = la foto de perfil montada (BEATGALER_LOOKS_ENABLED): responde /looks/v1, hacer público algo exige haber creado el perfil (409 LOOK_PROFILE_REQUIRED) y el perfil público lleva look.",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_RESET_REQUIRED",
@@ -384,7 +385,8 @@
         "409 LIBRARY_FROZEN",
         "413 PAYLOAD_TOO_LARGE",
         "428 PRECONDITION_REQUIRED",
-        "409 FOLDER_CONTROLS_VISIBILITY (el beat está en una carpeta: detail folderId)"
+        "409 FOLDER_CONTROLS_VISIBILITY (el beat está en una carpeta: detail folderId)",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: pasar a PUBLIC sin haber creado el perfil)"
       ],
       "notes": "tags deben llegar normalizados (trim+lower, 40 chars, <=30, sin duplicados); el servidor no limpia en silencio. No-op = sin versión ni revisión nuevas."
     },
@@ -441,7 +443,7 @@
       "path": "/operations",
       "status": "delivered",
       "task": "T07 (BULK_*|TAG_RENAME) + T09 (IMPORT|REPLACE) + T15 (PURGE → 202 purge durable) + Ola 4 (sharing en BULK_PATCH)",
-      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?, sharing?{privacy PRIVATE|PUBLIC} (solo BULK_PATCH, con las puertas; un beat en una carpeta queda NOT_EXECUTED FOLDER_CONTROLS_VISIBILITY)} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
+      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?, sharing?{privacy PRIVATE|PUBLIC} (solo BULK_PATCH, con las puertas; un beat en una carpeta queda NOT_EXECUTED FOLDER_CONTROLS_VISIBILITY; Ola 8: PUBLIC sin perfil creado → 409 LOOK_PROFILE_REQUIRED)} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
       "response": "201|200 operation; transfer: {operationId top-…, kind, status PREPARED, beatId (servidor), parts[{partKey, dispatchState, declaredSize…}], reservation{expiresAt, maxUntil}, progress} | purge: 202 {operationId op-purge-…, status ENUMERATING, scope, baseRevision, progress{total, purged, blocked, pending, objects}, items[], durable true}",
       "errors": [
         "409 QUOTA_EXCEEDED (active+trash+purging+pending ≥ max_beats)",
@@ -1230,6 +1232,7 @@
         "409 FOLDER_NAME_TAKEN",
         "409 VERSION_CONFLICT",
         "409 IDEMPOTENCY_MISMATCH",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: PUBLIC sin haber creado el perfil)",
         "428 PRECONDITION_REQUIRED"
       ],
       "notes": "visibility cambia la de todos sus beats en la misma sentencia; PUBLIC crea el perfil si aún no existe."
@@ -1261,6 +1264,7 @@
         "400 INPUT_INVALID (reason FOLDER|BEAT_IDS)",
         "404 NOT_FOUND (la carpeta, o un beat ausente o fuera de ACTIVE)",
         "409 IDEMPOTENCY_MISMATCH",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: la carpeta es PUBLIC y la cuenta no creó su perfil)",
         "428 PRECONDITION_REQUIRED"
       ],
       "notes": "Sin If-Match: es una operación de conjunto. Un beat que estaba en otra carpeta se mueve y toma la visibilidad de esta."
@@ -1334,7 +1338,7 @@
       "path": "/public/profiles/:handle",
       "session": "optional",
       "response": "200 {profile: PublicProfile, viewer{isOwner}}",
-      "notes": "PublicProfile = {handle, line, colors, xVerified, publicBeats, publicFolders}. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
+      "notes": "PublicProfile = {handle, line, colors, xVerified, publicBeats, publicFolders, look?}. look (solo con BEATGALER_LOOKS_ENABLED) = {layers:[Layer]} | null: la foto del dueño, las mismas capas que GET /looks/v1/users; con la bandera, el perfil de quien aún no creó su perfil («Create profile») responde el mismo 404. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
       "errors": [
         "404 NOT_FOUND",
         "429 RATE_LIMITED"

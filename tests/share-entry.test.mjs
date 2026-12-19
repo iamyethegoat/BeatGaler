@@ -30,7 +30,8 @@ test('the dev server opens /p/* and /l/* with share.html, painted skeleton inclu
     assert.match(html, /<meta name="robots" content="noindex, nofollow"/);
     assert.match(html, /<meta name="referrer" content="no-referrer"/);
   }
-  for (const path of ['/', '/gallery', '/pricing']) {
+  // Ola 8: an invite link (/i/<@>) opens the app, also with a dot in the @.
+  for (const path of ['/', '/gallery', '/pricing', '/i/goat_host', '/i/goat.beats']) {
     const html = await (await fetch(origin + path)).text();
     assert.match(html, /src="\/src\/main\.tsx"/, path);
   }

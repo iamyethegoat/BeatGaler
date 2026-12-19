@@ -1,6 +1,6 @@
 {
   "schema": "beatgaler.looks-api-manifest",
-  "version": 1,
+  "version": 2,
   "task": "Ola8/fase1",
   "date": "2026-12-19",
   "note": "Manifiesto de /looks/v1: la foto de perfil por capas (DISENO-OLA8). La lista de endpoints es exactamente la de looks/routes.js (lo comprueba looks-routes.test.cjs).",
@@ -11,9 +11,10 @@
     "cacheControl": "no-store",
     "error": "{error, code, detail}",
     "rateLimited": "429 RATE_LIMITED con Retry-After (segundos) y detail.retryAfterMs",
-    "Layer": "{slot, itemId, asset}; asset = {kind:'COLOR',color} | {kind:'GRADIENT',angle,stops} | {kind:'SVG'|'IMAGE',src,front?} | {kind:'TILT',degrees}. Las capas vienen en orden de dibujo, de atrás hacia adelante, sobre el marco de 1024.",
+    "Layer": "{slot, itemId, asset}; asset = {kind:'COLOR',color} | {kind:'GRADIENT',angle,stops} | {kind:'SVG'|'IMAGE',src,front?,tint?} | {kind:'TILT',degrees}. Las capas vienen en orden de dibujo, de atrás hacia adelante, sobre el marco de 1024. tint:'HEAD' (solo SVG): el fill=\"currentColor\" del SVG se pinta con lo de la cabeza (el color de la silueta puesta).",
     "Item": "{id, slot, layer, name, asset}",
-    "slots": "BACKGROUND, SILHOUETTE, HEAD, NECK, EYES, HAT, EARS, STICKER, BORDER, TILT (orden de dibujo). Pestañas: Background, Silhouette, Head, Hat, Accessories (NECK, EYES, EARS; a lo sumo 2), Extras (STICKER, BORDER, TILT)."
+    "slots": "BACKGROUND, SILHOUETTE, HEAD, NECK, EYES, HAT, EARS, STICKER, BORDER, TILT (orden de dibujo). Pestañas: Background, Silhouette, Head, Hat, Accessories (NECK, EYES, EARS; a lo sumo 2), Extras (STICKER, BORDER, TILT).",
+    "InviteTier": "{target, item:Item, owned}"
   },
   "limits": {
     "usersPerLookup": 60,
@@ -23,9 +24,9 @@
     {
       "method": "GET",
       "path": "/me",
-      "response": "{created, setup:NONE|STARTED|DONE, invite:{handle|null, joined, paid}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
-      "etag": "W/\"v{version}\"; If-None-Match → 304",
-      "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual."
+      "response": "{created, setup:NONE|STARTED|DONE, invite:{handle|null, joined, paid, month:'AAAA-MM', joinedThisMonth, resetsAt (ISO, inicio del mes siguiente en UTC), tiers:[InviteTier]}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]} | {milestoneId:'INVITE_<target>', metric:'INVITES_MONTH', target, progress, resetsAt, items:[Item]}], newCount}",
+      "etag": "W/\"v{version}-{resumen del cuerpo}\"; If-None-Match → 304 (cambia también con el conteo del mes y el cambio de mes)",
+      "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual. Invitaciones (dueño, 19-dic): el conteo es del mes en curso (UTC) y se reinicia el día 1; los premios de 1, 3 y 10 invitaciones rotan cada mes (looks/catalog.json → invites). locked lista los premios de este mes que aún no tienes."
     },
     {
       "method": "POST",
@@ -83,10 +84,10 @@
       "path": "/me/invite",
       "body": "{handle}",
       "response": "{claimed}",
-      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y cuenta cuando la invitada crea su perfil. Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días) sin perfil todavía; una por cuenta.",
+      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y CUENTA YA (dueño, 19-dic: basta con crear la cuenta), en el mes en curso; el invitador recibe al momento los premios de este mes que alcanzó (una vez por meta y mes; lo ganado se queda). Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días); una por cuenta; nunca a ti mismo.",
       "errors": [
         "404 INVITE_NOT_FOUND (ese @ no existe)",
-        "409 INVITE_NOT_VALID (es tu propio @, la cuenta ya tiene perfil o no es nueva)",
+        "409 INVITE_NOT_VALID (es tu propio @ o la cuenta no es nueva)",
         "429 RATE_LIMITED"
       ]
     }

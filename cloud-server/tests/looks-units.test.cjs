@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { CATALOG_FILE, DRAW_ORDER, SLOTS, contrast, parseCatalog, loadCatalog, luminance, paletteTones, hexToOklch } = require('../looks/catalog');
+const { CATALOG_FILE, DRAW_ORDER, SLOTS, contrast, parseCatalog, loadCatalog, luminance, paletteTones, hexToOklch, validAsset, monthIndex, rotationPick } = require('../looks/catalog');
 const { normalizeCode, codeHash, newCode } = require('../looks/looks');
 const { looksRoutes } = require('../looks/routes');
 const { readCatalogConfig } = require('../catalog/config');
@@ -22,13 +22,88 @@ test('el catálogo del repositorio: 48 tonos (16 colores base x oscuro, suyo, cl
   assert.deepEqual(bgs.map((i) => i.tone), sils.map((i) => i.tone));
   assert.equal(new Set(bgs.map((i) => i.tone)).size, 48);
   assert.deepEqual(items.filter((i) => i.welcome).map((i) => i.id), ['hat-beta'], 'el Beta Hat es la pieza de bienvenida (hasta el fin de V2)');
-  assert.deepEqual(milestones.map((m) => [m.id, m.metric, m.target, m.items]), [['FIRST_BEAT', 'BEATS_UPLOADED', 1, ['ears-light', 'ears-dark']],
-    ['INVITE_1', 'INVITES_JOINED', 1, ['sil-oro']], ['INVITE_3', 'INVITES_JOINED', 3, ['bg-aurora']]]);
+  assert.deepEqual(milestones.map((m) => [m.id, m.metric, m.target, m.items]), [['FIRST_BEAT', 'BEATS_UPLOADED', 1, ['ears-light', 'ears-dark']]],
+    'las metas de invitar ya no son de siempre: rotan por mes (invites)');
   assert.ok(!items.find((i) => i.id === 'sil-oro').starter, 'las recompensas no entran al sorteo');
-  for (const id of ['hat-beta', 'ears-light', 'ears-dark']) {
-    const src = JSON.parse(items.find((i) => i.id === id).assetJson).src;
-    assert.ok(fs.existsSync(`${__dirname}/../../public${src}`), `${src} existe en public/`);
+  for (const it of items.filter((i) => ['SVG', 'IMAGE'].includes(JSON.parse(i.assetJson).kind))) {
+    const src = JSON.parse(it.assetJson).src;
+    assert.ok(fs.existsSync(`${PUBLIC}${src}`), `${src} existe en public/`);
   }
+});
+
+const PUBLIC = `${__dirname}/../../public`;
+// Las piezas del dueño (19-dic): plantillas de piezas-plantillas.json, {HEAD} → currentColor (tint HEAD) y {C} → su color fijo.
+const NEW_PIECES = [
+  ['hat-spikes', 'HAT', 'Spiky hair', true], ['hat-horns', 'HAT', 'Horns', true],
+  ['hat-dreads-black', 'HAT', 'Dreads (black)', true], ['hat-dreads-brown', 'HAT', 'Dreads (brown)', true],
+  ['hat-dreads-blonde', 'HAT', 'Dreads (blonde)', true], ['hat-dreads-red', 'HAT', 'Dreads (red)', true],
+  ['head-mask', 'HEAD', 'Hockey mask', true], ['head-clock', 'HEAD', 'Clock', false], ['sticker-zzz', 'STICKER', 'Zzz', true],
+  ['top-dragon-red', 'BORDER', 'Dragon (red)', false], ['top-dragon-green', 'BORDER', 'Dragon (green)', false], ['top-dragon-purple', 'BORDER', 'Dragon (purple)', false],
+];
+const FIXED = { 'hat-dreads-black': '#141414', 'hat-dreads-brown': '#5A3519', 'hat-dreads-blonde': '#E8C46A', 'hat-dreads-red': '#B3261E', 'head-mask': '#FDFDCE',
+  'head-clock': '#8C939A', 'sticker-zzz': '#2250BE', 'top-dragon-red': '#C8102E', 'top-dragon-green': '#49A248', 'top-dragon-purple': '#7A2CB8' };
+
+test('las piezas nuevas: su lugar, su nombre, tint HEAD donde toman el color de la cabeza; nunca manos ni brazos', () => {
+  const { items } = loadCatalog();
+  for (const [id, slot, name, tint] of NEW_PIECES) {
+    const it = items.find((i) => i.id === id);
+    assert.ok(it, id);
+    assert.deepEqual([it.slot, it.name, it.starter, it.welcome], [slot, name, false, false], id);
+    assert.deepEqual(JSON.parse(it.assetJson), { kind: 'SVG', src: `/looks/${id}.svg`, ...(tint ? { tint: 'HEAD' } : {}) }, id);
+  }
+  assert.ok(!items.some((i) => /hand|mano|arm|finger|dedo|rock/.test(i.id)), 'las manos quedaron fuera (decisión del dueño)');
+  assert.ok(!fs.readdirSync(`${PUBLIC}/looks`).some((f) => /hand|mano|dedo|rock/.test(f)));
+});
+
+test('los SVG de public/looks: marco 1024, sin scripts, metadatos, c2pa ni comentarios; currentColor solo en las piezas con tint', () => {
+  const { items } = loadCatalog();
+  const tinted = new Set(items.filter((i) => JSON.parse(i.assetJson).tint === 'HEAD').map((i) => JSON.parse(i.assetJson).src));
+  for (const src of new Set(items.map((i) => JSON.parse(i.assetJson).src).filter(Boolean))) {
+    const svg = fs.readFileSync(`${PUBLIC}${src}`, 'utf8');
+    assert.match(svg, /^<svg [^>]*viewBox="0 0 1024 1024"[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*>/, src);
+    assert.ok(svg.trimEnd().endsWith('</svg>'), src);
+    assert.doesNotMatch(svg, /<script|<metadata|c2pa|<!--|\son[a-z]+=|javascript:|<foreignObject|href="http/i, src);
+    assert.equal(/currentColor/.test(svg), tinted.has(src), `${src}: currentColor ⇔ tint HEAD`);
+    assert.doesNotMatch(svg, /\{(HEAD|BODY|C)\}/, `${src}: sin marcadores de plantilla`);
+  }
+  for (const [id, hex] of Object.entries(FIXED)) assert.ok(fs.readFileSync(`${PUBLIC}/looks/${id}.svg`, 'utf8').includes(hex), `${id} lleva ${hex}`);
+  const mask = fs.readFileSync(`${PUBLIC}/looks/head-mask.svg`, 'utf8');
+  assert.ok(!/#ce0c0a|#000000/i.test(mask), 'la máscara es de un solo color (sin los detalles rojos ni negros)');
+});
+
+test('invites: rotación mensual de 1, 3 y 10 desde 2026-12 en el orden del dueño; el mes N da pool[N % largo]', () => {
+  const { invites } = loadCatalog();
+  assert.deepEqual(invites, { epoch: '2026-12', tiers: [
+    { target: 1, items: ['sticker-zzz', 'head-clock', 'sil-oro', 'head-mask'] },
+    { target: 3, items: ['hat-spikes', 'hat-dreads-black', 'hat-horns', 'bg-aurora', 'hat-dreads-brown', 'hat-dreads-blonde', 'hat-dreads-red'] },
+    { target: 10, items: ['top-dragon-red', 'top-dragon-green', 'top-dragon-purple'] },
+  ] });
+  const at = (iso) => monthIndex('2026-12', new Date(iso));
+  assert.deepEqual([at('2026-12-01T00:00:00Z'), at('2026-12-31T23:59:59Z'), at('2027-01-01T00:00:00Z'), at('2027-12-15T00:00:00Z'), at('2026-11-30T00:00:00Z')], [0, 0, 1, 12, -1]);
+  const pick = (target, iso) => rotationPick(invites.tiers.find((t) => t.target === target).items, at(iso));
+  assert.deepEqual([pick(1, '2026-12-19T00:00:00Z'), pick(3, '2026-12-19T00:00:00Z'), pick(10, '2026-12-19T00:00:00Z')], ['sticker-zzz', 'hat-spikes', 'top-dragon-red'], 'diciembre 2026 = el primero');
+  assert.deepEqual([pick(1, '2027-01-02T00:00:00Z'), pick(1, '2027-04-02T00:00:00Z'), pick(10, '2027-03-02T00:00:00Z')], ['head-clock', 'sticker-zzz', 'top-dragon-red'], 'da la vuelta');
+  assert.equal(pick(1, '2026-11-02T00:00:00Z'), 'head-mask', 'antes de epoch también');
+});
+
+test('las reglas de invites y de tint rechazan lo que rompería los premios', () => {
+  const bad = (mutate, re) => { const d = doc(); mutate(d); assert.throws(() => parseCatalog(d), re); };
+  bad((d) => { d.invites.epoch = '2026-13'; }, /bad epoch/);
+  bad((d) => { d.invites.extra = 1; }, /needs epoch and tiers/);
+  bad((d) => { d.invites.tiers = {}; }, /bad tiers/);
+  bad((d) => { d.invites.tiers['0'] = ['sil-oro']; }, /bad tier 0/);
+  bad((d) => { d.invites.tiers['1'] = []; }, /distinct pieces/);
+  bad((d) => { d.invites.tiers['1'] = ['sil-oro', 'sil-oro']; }, /distinct pieces/);
+  bad((d) => { d.invites.tiers['1'] = ['missing']; }, /bad piece missing/);
+  bad((d) => { d.invites.tiers['1'] = ['bg-rosa']; }, /bad piece bg-rosa/); // del sorteo
+  bad((d) => { d.invites.tiers['1'] = ['hat-beta']; }, /bad piece hat-beta/); // de bienvenida
+  bad((d) => { d.items.find((i) => i.id === 'head-clock').retired = true; }, /bad piece head-clock/);
+  const d = doc(); delete d.invites;
+  assert.equal(parseCatalog(d).invites, null, 'sin la sección: sin premios del mes');
+  assert.equal(validAsset('HAT', { kind: 'SVG', src: '/looks/a.svg', tint: 'HEAD' }), true);
+  assert.equal(validAsset('HAT', { kind: 'SVG', src: '/looks/a.svg', tint: 'BODY' }), false);
+  assert.equal(validAsset('HAT', { kind: 'IMAGE', src: '/looks/a.webp', tint: 'HEAD' }), false);
+  assert.equal(validAsset('HAT', { kind: 'SVG', src: '/looks/a.svg', tint: 'HEAD', x: 1 }), false);
 });
 
 test('la fórmula: el tono base queda igual; el oscuro tiene menos luz y el claro más, con el mismo tono de color', () => {
@@ -75,6 +150,13 @@ test('contraste WCAG: blanco sobre negro 21:1', () => {
   assert.equal(Math.round(contrast(luminance('#FFFFFF'), luminance('#000000'))), 21);
   assert.deepEqual(DRAW_ORDER.slice(0, 2), ['BACKGROUND', 'SILHOUETTE']);
   assert.deepEqual([...new Set(Object.values(SLOTS))].sort(), ['ACCESSORY', 'BACKGROUND', 'EXTRA', 'HAT', 'HEAD', 'SILHOUETTE']);
+});
+
+test('0111: la rotación de invitaciones es un esquema aparte, sin tocar 0110', () => {
+  const sql = listMigrations().find((m) => m.version === '0111').sql;
+  assert.match(sql, /CREATE TABLE look_invite_tiers/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION look_invite_rewards/);
+  assert.equal(listMigrations().at(-1).version, '0111');
 });
 
 test('el orden de dibujo y los lugares son los de la migración 0110', () => {

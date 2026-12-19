@@ -7,6 +7,7 @@ const { CatalogQueryError } = require('../catalog/cursor');
 const { loadCatalog, CATALOG_FILE } = require('../looks/catalog');
 const { createLooks, syncCatalogInTx, backfillInTx } = require('../looks/looks');
 const { createInbox } = require('../social/inbox');
+const { countLaunch, launchInTx } = require('../looks/launch');
 
 const HELP = `looks-cli — piezas de la foto de perfil (Ola 8)
 
@@ -26,7 +27,12 @@ Comandos:
                                                  persona la sortea al tocar «Create profile». Confirmar: backfill
   gift <userId> <itemId> [--note "…"]            Regala una pieza y avisa en su Inbox. Confirmar: el userId
   code <itemId> --uses <n> [--expires <fecha ISO>] [--note "…"]
-                                                 Crea un código para una pieza; el código se muestra una sola vez. Confirmar: el itemId`;
+                                                 Crea un código para una pieza; el código se muestra una sola vez. Confirmar: el itemId
+  launch                                         Lanzamiento (solo con el sí del dueño): sin --apply SOLO CUENTA (no escribe nada) perfiles
+                                                 públicos, carpetas y beats públicos. Con --apply, en una transacción, las carpetas y beats
+                                                 públicos de las cuentas sin perfil creado pasan a privados (cada cuenta los vuelve a
+                                                 publicar tras «Create profile»). Los perfiles públicos no se borran: su página queda oculta
+                                                 hasta «Create profile». Ver docs/operations/looks-launch.md. Confirmar: launch`;
 
 const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
 const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
@@ -81,12 +87,20 @@ function createLooksCli({ pool, confirm }) {
     const parsed = parseArgs(argv);
     const [command, ...rest] = parsed._;
     if (parsed.flags.help || command === 'help') return { exitCode: 0, result: { help: HELP } };
-    if (!command) throw usage('a command is required (items | sync | backfill | gift | code | --help)');
+    if (!command) throw usage('a command is required (items | sync | backfill | gift | code | launch | --help)');
     if (command === 'items') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       const items = (await pool.query(`SELECT i.id, i.slot, i.name, i.state, i.starter, i.welcome,
         (SELECT count(*)::int FROM look_user_items u WHERE u.item_id = i.id) AS owners FROM look_items i ORDER BY i.slot, i.sort, i.id`)).rows;
       return { exitCode: 0, result: { command, mode: 'read-only', items } };
+    }
+    // launch: la simulación solo cuenta (SELECT, sin tocar filas); --apply cambia todo en una transacción tras confirmar.
+    if (command === 'launch') {
+      if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
+      const plan = await countLaunch(pool);
+      if (parsed.flags.apply !== true) return { exitCode: 0, result: { command, mode: 'dry-run', plan, apply_hint: 'repeat with --apply to make public beats and folders private' } };
+      if (!(await confirm({ command, target: 'launch', plan }))) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', 'nothing was changed: the operator did not confirm "launch"');
+      return { exitCode: 0, result: { command, mode: 'apply', result: await inTx(pool, true, (client) => launchInTx(client)) } };
     }
     const spec = COMMANDS[command];
     if (!spec) throw usage(`unknown command "${command}"`);

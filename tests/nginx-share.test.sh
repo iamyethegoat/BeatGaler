@@ -93,6 +93,14 @@ for path in /gallery /index.html /assets/app.js /share.html; do
   has "$response" 'referrer-policy: ' "$path"
 done
 grep -q 'app page' <<<"$(get "https://beatgaler.com:$https_port/gallery")" || fail '/gallery does not serve the app'
+# Ola 8: an invite link opens the app with the app page's headers, also for a @ with a dot.
+for path in /i/goat_host /i/goat.beats; do
+  response="$(get "https://beatgaler.com:$https_port$path")"
+  has "$response" 'HTTP/[0-9.]* 200' "$path"
+  grep -q 'app page' <<<"$response" || fail "$path does not serve the app"
+  has "$response" 'x-frame-options: SAMEORIGIN' "$path"
+  has "$response" 'cache-control: no-cache' "$path"
+done
 has "$(get "https://beatgaler.com:$https_port/gallery")" 'referrer-policy: strict-origin-when-cross-origin' '/gallery'
 for file in app.js app.css data.json mod.wasm; do
   has "$(get -o /dev/null -H 'Accept-Encoding: gzip' "https://beatgaler.com:$https_port/assets/$file")" 'content-encoding: gzip' "/assets/$file"

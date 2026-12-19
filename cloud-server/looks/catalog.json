@@ -1,7 +1,7 @@
 {
   "schema": "beatgaler.looks-catalog",
-  "version": 2,
-  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar). Invitaciones: INVITE_1 (silueta Oro) e INVITE_3 (fondo Aurora) son provisionales; INVITE_10 e INVITE_PAID_1 se agregan cuando exista su pieza dibujada.",
+  "version": 3,
+  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar). Piezas SVG con tint HEAD: su fill=\"currentColor\" se pinta con lo de la cabeza (la silueta). invites (dueño, 19-dic): una invitación cuenta en cuanto la cuenta invitada se crea y reclama el link; el conteo se reinicia cada mes (UTC) y los premios rotan: el mes N desde epoch da tiers[meta][N % largo]. Lo ganado se queda para siempre.",
   "colors": {
     "starter": true,
     "formula": {
@@ -160,6 +160,134 @@
         "src": "/looks/ears-dark.svg"
       },
       "sort": 2
+    },
+    {
+      "id": "hat-spikes",
+      "slot": "HAT",
+      "name": "Spiky hair",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-spikes.svg",
+        "tint": "HEAD"
+      },
+      "sort": 10
+    },
+    {
+      "id": "hat-horns",
+      "slot": "HAT",
+      "name": "Horns",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-horns.svg",
+        "tint": "HEAD"
+      },
+      "sort": 11
+    },
+    {
+      "id": "hat-dreads-black",
+      "slot": "HAT",
+      "name": "Dreads (black)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-dreads-black.svg",
+        "tint": "HEAD"
+      },
+      "sort": 12
+    },
+    {
+      "id": "hat-dreads-brown",
+      "slot": "HAT",
+      "name": "Dreads (brown)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-dreads-brown.svg",
+        "tint": "HEAD"
+      },
+      "sort": 13
+    },
+    {
+      "id": "hat-dreads-blonde",
+      "slot": "HAT",
+      "name": "Dreads (blonde)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-dreads-blonde.svg",
+        "tint": "HEAD"
+      },
+      "sort": 14
+    },
+    {
+      "id": "hat-dreads-red",
+      "slot": "HAT",
+      "name": "Dreads (red)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-dreads-red.svg",
+        "tint": "HEAD"
+      },
+      "sort": 15
+    },
+    {
+      "id": "head-mask",
+      "slot": "HEAD",
+      "name": "Hockey mask",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/head-mask.svg",
+        "tint": "HEAD"
+      },
+      "sort": 1
+    },
+    {
+      "id": "head-clock",
+      "slot": "HEAD",
+      "name": "Clock",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/head-clock.svg"
+      },
+      "sort": 2
+    },
+    {
+      "id": "sticker-zzz",
+      "slot": "STICKER",
+      "name": "Zzz",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/sticker-zzz.svg",
+        "tint": "HEAD"
+      },
+      "sort": 1
+    },
+    {
+      "id": "top-dragon-red",
+      "slot": "BORDER",
+      "name": "Dragon (red)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/top-dragon-red.svg"
+      },
+      "sort": 1
+    },
+    {
+      "id": "top-dragon-green",
+      "slot": "BORDER",
+      "name": "Dragon (green)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/top-dragon-green.svg"
+      },
+      "sort": 2
+    },
+    {
+      "id": "top-dragon-purple",
+      "slot": "BORDER",
+      "name": "Dragon (purple)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/top-dragon-purple.svg"
+      },
+      "sort": 3
     }
   ],
   "milestones": [
@@ -172,24 +300,31 @@
         "ears-dark"
       ],
       "sort": 1
-    },
-    {
-      "id": "INVITE_1",
-      "metric": "INVITES_JOINED",
-      "target": 1,
-      "items": [
-        "sil-oro"
-      ],
-      "sort": 10
-    },
-    {
-      "id": "INVITE_3",
-      "metric": "INVITES_JOINED",
-      "target": 3,
-      "items": [
-        "bg-aurora"
-      ],
-      "sort": 11
     }
-  ]
+  ],
+  "invites": {
+    "epoch": "2026-12",
+    "tiers": {
+      "1": [
+        "sticker-zzz",
+        "head-clock",
+        "sil-oro",
+        "head-mask"
+      ],
+      "3": [
+        "hat-spikes",
+        "hat-dreads-black",
+        "hat-horns",
+        "bg-aurora",
+        "hat-dreads-brown",
+        "hat-dreads-blonde",
+        "hat-dreads-red"
+      ],
+      "10": [
+        "top-dragon-red",
+        "top-dragon-green",
+        "top-dragon-purple"
+      ]
+    }
+  }
 }

@@ -3,9 +3,10 @@
 // Solo pegamento: la sesión que aceptó el resolvedor (cookie + CSRF, como /catalog/v1 y /social/v1), delegación a looks.js y errores estables.
 //  - BEATGALER_LOOKS_ENABLED apagada (o sin PostgreSQL) → toda ruta responde 404 NOT_FOUND.
 //  - Cache-Control: no-store; todo error es {error, code, detail}; 429 RATE_LIMITED lleva Retry-After (segundos).
-//  - GET /me lleva ETag W/"v{version}": If-None-Match responde 304 mientras nada cambió.
+//  - GET /me lleva ETag W/"v{version}-{resumen}": If-None-Match responde 304 mientras nada cambió.
 //  - Las escrituras son idempotentes por naturaleza (PUT con la versión vista; seen y redeem no repiten efectos).
 
+const crypto = require('crypto');
 const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError, inputInvalid } = require('../catalog/cursor');
@@ -41,7 +42,8 @@ function looksRoutes(looks) {
   return [
     ['get', '/me', async (req, res, userId) => {
       const me = await looks.me(userId);
-      const etag = `W/"v${me.version}"`;
+      // La versión más un resumen del cuerpo: el conteo del mes y el cambio de mes también cambian el ETag sin subir la versión.
+      const etag = `W/"v${me.version}-${crypto.createHash('sha256').update(JSON.stringify(me)).digest('hex').slice(0, 16)}"`;
       res.setHeader('ETag', etag);
       return req.get('if-none-match') === etag ? { status: 304 } : { body: me };
     }],

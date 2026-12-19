@@ -3,7 +3,8 @@
 // crea para este archivo (DATABASE_URL). Sin red ni proveedor.
 // Cubre: sin perfil creado no hay foto; crear el perfil sortea fondo y silueta al azar entre los 48 tonos y pone el Beta Hat, una vez; equipar solo lo propio y de su lugar, sin quitar fondo ni silueta, a lo sumo 2
 // accesorios y con la versión vista; la meta del primer beat; los códigos (una vez por cuenta, usos, vencidos); el regalo con su aviso
-// LOOK_GIFT; el relleno de las cuentas de antes; la carga que retira lo que ya no está; las fotos de otras cuentas.
+// LOOK_GIFT; el relleno de las cuentas de antes; la carga que retira lo que ya no está; las fotos de otras cuentas; las invitaciones
+// (cuentan al reclamar el link, por mes en UTC, con premios que rotan cada mes: 0111).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -11,7 +12,7 @@ const { Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { sharedTx } = require('../catalog/library-tx');
 const { createInbox } = require('../social/inbox');
-const { loadCatalog, parseCatalog, CATALOG_FILE } = require('../looks/catalog');
+const { loadCatalog, parseCatalog, CATALOG_FILE, monthIndex, rotationPick } = require('../looks/catalog');
 const { createLooks, syncCatalogInTx, backfillInTx } = require('../looks/looks');
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -28,6 +29,12 @@ async function user() {
   return id;
 }
 const rejectsCode = (promise, code) => assert.rejects(promise, (e) => e.code === code || e.detail?.reason === code);
+// La pieza de cada meta este mes según el archivo (la misma cuenta que look_invite_picks en SQL).
+const picks = (at = new Date()) => {
+  const { invites } = loadCatalog();
+  return Object.fromEntries(invites.tiers.map((t) => [t.target, rotationPick(t.items, monthIndex(invites.epoch, at))]));
+};
+const monthNow = () => new Date().toISOString().slice(0, 7);
 
 let early;
 test.before(async () => {
@@ -50,9 +57,12 @@ test('crear el perfil sortea un fondo y una silueta totalmente al azar entre los
     assert.equal(me.equipped.HAT, 'hat-beta');
     assert.deepEqual(me.items.map((it) => it.source).sort(), ['STARTER', 'STARTER', 'WELCOME']);
     assert.equal(me.newCount, 3);
-    assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 0, 1, ['ears-light', 'ears-dark']],
-      ['INVITE_1', 0, 1, ['sil-oro']], ['INVITE_3', 0, 3, ['bg-aurora']]]);
+    const p = picks();
+    assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.metric, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 'BEATS_UPLOADED', 0, 1, ['ears-light', 'ears-dark']],
+      ['INVITE_1', 'INVITES_MONTH', 0, 1, [p[1]]], ['INVITE_3', 'INVITES_MONTH', 0, 3, [p[3]]], ['INVITE_10', 'INVITES_MONTH', 0, 10, [p[10]]]]);
     assert.equal(me.invite.handle, null, 'sin perfil público todavía, no hay link');
+    assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth, me.invite.month], [0, 0, monthNow()]);
+    assert.deepEqual(me.invite.tiers.map((t) => [t.target, t.item.id, t.owned]), [[1, p[1], false], [3, p[3], false], [10, p[10], false]]);
   }
   assert.ok(seenBg.size > 15, `al azar: ${seenBg.size} fondos distintos en 40 cuentas`);
 });
@@ -213,7 +223,7 @@ test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin
   await rejectsCode(looks.looksOf(Array.from({ length: 61 }, (_, i) => `u${i}`)), 'USER_IDS');
 });
 
-test('invitaciones por @: cuentan cuando la cuenta invitada crea su perfil; 1 da la silueta Oro y 3 el fondo Aurora; nada de trampas', async () => {
+test('invitaciones por @: cuentan en cuanto la cuenta invitada reclama el link; los premios de 1 y 3 de este mes llegan al momento; nada de trampas', async () => {
   const host = await created();
   // El link es el @ del perfil público (Ola 4).
   const doorId = `door-${crypto.randomUUID()}`;
@@ -223,8 +233,17 @@ test('invitaciones por @: cuentan cuando la cuenta invitada crea su perfil; 1 da
   await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [host, `pf-${crypto.randomUUID()}`, 'goat_host', doorId]);
   const code = (await looks.me(host)).invite.handle;
   assert.equal(code, 'goat_host');
-  const guests = [await user(), await user(), await user()];
+  const p = picks();
+  const guests = [await user(), await user(), await created()]; // una cuenta nueva que ya creó su perfil también cuenta
+  const v0 = (await looks.me(host)).version;
   assert.deepEqual(await looks.claimInvite(guests[0], `@${code.toUpperCase()}`), { claimed: true });
+  let me = await looks.me(host);
+  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [1, 1], 'cuenta al reclamar, sin esperar a «Create profile»');
+  assert.ok(BigInt(me.version) > BigInt(v0), 'el ETag de /me cambia con el conteo');
+  const won = me.items.find((it) => it.id === p[1]);
+  assert.equal(won.source, 'MILESTONE');
+  assert.equal((await pool.query('SELECT source_ref FROM look_user_items WHERE user_id = $1 AND item_id = $2', [host, p[1]])).rows[0].source_ref, `INVITE_1_${monthNow()}`);
+  assert.deepEqual(me.invite.tiers.map((t) => [t.target, t.owned]), [[1, true], [3, false], [10, false]]);
   assert.deepEqual(await looks.claimInvite(guests[0], code), { claimed: false }, 'una por cuenta');
   await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
   await rejectsCode(looks.claimInvite(guests[1], 'nobody_here'), 'INVITE_NOT_FOUND');
@@ -232,26 +251,62 @@ test('invitaciones por @: cuentan cuando la cuenta invitada crea su perfil; 1 da
   const old = await user();
   await pool.query("UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1", [old]);
   await rejectsCode(looks.claimInvite(old, code), 'INVITE_NOT_VALID');
-  await rejectsCode(looks.claimInvite(await created(), code), 'INVITE_NOT_VALID');
-  assert.equal((await looks.me(host)).invite.joined, 0, 'reclamar no cuenta todavía');
-  await looks.start(guests[0]);
-  let me = await looks.me(host);
-  assert.equal(me.invite.joined, 1);
-  assert.ok(me.items.some((it) => it.id === 'sil-oro' && it.source === 'MILESTONE'));
-  for (const g of guests.slice(1)) { await looks.claimInvite(g, code); await looks.start(g); }
+  assert.equal((await looks.me(host)).invite.joined, 1, 'los rechazos no cuentan');
+  for (const g of guests.slice(1)) assert.deepEqual(await looks.claimInvite(g, code), { claimed: true });
   me = await looks.me(host);
-  assert.equal(me.invite.joined, 3);
-  assert.ok(me.items.some((it) => it.id === 'bg-aurora'));
-  assert.deepEqual(me.locked, [{ milestoneId: 'FIRST_BEAT', metric: 'BEATS_UPLOADED', target: 1, progress: 0, items: me.locked[0].items }]);
+  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 3]);
+  assert.ok(me.items.some((it) => it.id === p[3] && it.source === 'MILESTONE'));
+  assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.metric, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 'BEATS_UPLOADED', 0, 1, ['ears-light', 'ears-dark']],
+    ['INVITE_10', 'INVITES_MONTH', 3, 10, [p[10]]]]);
+  const nextMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString();
+  assert.equal(me.locked[1].resetsAt, nextMonth);
+  assert.equal(me.invite.resetsAt, nextMonth);
+  assert.equal((await pool.query('SELECT look_invite_rewards($1) AS n', [host])).rows[0].n, 0, 'idempotente: una vez por meta y mes');
   assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'sin meta de pago en el catálogo todavía');
   assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'idempotente');
   assert.equal((await looks.me(host)).invite.paid, 1);
+  // Crear su perfil después no vuelve a contar.
+  await looks.start(guests[0]);
+  assert.equal((await looks.me(host)).invite.joined, 3);
+});
+
+test('el conteo se reinicia cada mes (UTC) y los premios rotan; lo ganado se queda', async () => {
+  const host = (await pool.query("SELECT user_id FROM catalog_public_profiles WHERE handle = 'goat_host'")).rows[0].user_id;
+  const before = (await looks.me(host)).items.map((it) => it.id);
+  // Las 3 invitaciones pasan al mes anterior y la rotación avanza un mes (epoch un mes antes).
+  await pool.query("UPDATE look_invites SET joined_at = look_month_start(now()) - interval '1 day' WHERE inviter_id = $1", [host]);
+  await pool.query("UPDATE look_invite_settings SET epoch = (epoch - interval '1 month')::date");
+  const { invites } = loadCatalog();
+  const next = Object.fromEntries(invites.tiers.map((t) => [t.target, rotationPick(t.items, monthIndex(invites.epoch, new Date()) + 1)]));
+  let me = await looks.me(host);
+  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 0], 'el mes nuevo empieza en 0');
+  assert.deepEqual(me.invite.tiers.map((t) => t.item.id), [next[1], next[3], next[10]], 'las piezas del mes rotan');
+  assert.ok(before.every((id) => me.items.some((it) => it.id === id)), 'nadie pierde lo ganado');
+  assert.deepEqual(await looks.claimInvite(await user(), 'goat_host'), { claimed: true });
+  me = await looks.me(host);
+  assert.equal(me.invite.joinedThisMonth, 1);
+  assert.ok(me.items.some((it) => it.id === next[1]), 'el premio de 1 de este mes');
+  // Antes de epoch, o muchos meses después, la rotación da la vuelta igual en SQL y en el archivo.
+  for (const epoch of ['2020-01-01', '2031-07-01']) {
+    await pool.query('UPDATE look_invite_settings SET epoch = $1::date', [epoch]);
+    const sql = Object.fromEntries((await pool.query('SELECT target, item_id FROM look_invite_picks(now())')).rows.map((r) => [r.target, r.item_id]));
+    const js = Object.fromEntries(invites.tiers.map((t) => [t.target, rotationPick(t.items, monthIndex(epoch.slice(0, 7), new Date()))]));
+    assert.deepEqual(sql, js, epoch);
+  }
+  // Cargar el catálogo deja la rotación como dice el archivo; sin la sección, no hay premios del mes.
+  const summary = await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  assert.deepEqual(summary.invites, { epoch: '2026-12', tiers: { 1: 4, 3: 7, 10: 3 } });
+  const none = await inTx((client) => syncCatalogInTx(client, { ...loadCatalog(), invites: null }));
+  assert.equal(none.invites, null);
+  me = await looks.me(host);
+  assert.deepEqual([me.invite.tiers, me.locked.filter((m) => m.metric === 'INVITES_MONTH')], [[], []]);
+  await inTx((client) => syncCatalogInTx(client, loadCatalog()));
 });
 
 test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir', async () => {
   const host = (await pool.query("SELECT user_id FROM catalog_public_profiles WHERE handle = 'goat_host'")).rows[0].user_id;
   await pool.query("UPDATE catalog_public_profiles SET handle = 'goat_new' WHERE user_id = $1", [host]);
-  assert.equal((await looks.me(host)).invite.joined, 3);
+  assert.equal((await looks.me(host)).invite.joined, 4, 'las 3 del mes pasado y 1 de este');
   await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
   assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true });
 });

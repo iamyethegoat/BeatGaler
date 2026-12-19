@@ -147,7 +147,8 @@ async function archiveEdits(client, input) {
 }
 
 // The caller owns the library lock, validates the patch, and authorizes any delegated actor.
-async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, set, share = null, archive, actor = uid }) {
+// lookGate (Ola 8, inyectada: looks/public-gate.js): con la foto de perfil encendida, pasar a PUBLIC exige haber creado el perfil (409 LOOK_PROFILE_REQUIRED).
+async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, set, share = null, archive, actor = uid, lookGate = null }) {
   const gen = ctx.generation_id;
   const { artwork, ...docSet } = set;
   const removeArtwork = artwork === null;
@@ -166,6 +167,7 @@ async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, 
   const shared = share ? await writeSharing(client, uid, beatId, share) : { status: 'SAME' };
   if (shared.status === 'FOLDER') throw folderControls(shared.folderId);
   const sharingChanged = shared.status === 'CHANGED';
+  if (sharingChanged && share.privacy === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid);
   const profile = sharingChanged && share.privacy === 'PUBLIC' ? await profileCreated(client, uid) : null;
   const changedDoc = docChanged(before, after);
   if (!changedDoc && !artworkSlot && !sharingChanged) return { noop: true, version: row.version, revision: ctx.revision };
@@ -196,7 +198,8 @@ async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, 
 }
 
 // ---------- transacción de mutación ----------
-function createCatalogCommands({ pool = null, authority = null, catalogConfig = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
+// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.lookGateOf; la arma catalog-assembly) o null (sin esa regla).
+function createCatalogCommands({ pool = null, authority = null, catalogConfig = null, lookGate = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogCommands requires the catalog authority');
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'commands' });
@@ -244,7 +247,7 @@ function createCatalogCommands({ pool = null, authority = null, catalogConfig = 
       const { client, ctx, uid } = tx;
       const replay = await idempotency(client, uid, idempotencyKey, hash);
       if (replay) return { ...replay.result, replay: true, operationId: replay.operationId };
-      const { noop, revision, eventSeq, profile } = await patchBeatInTx(tx, { beatId, set: v.set, share, expected, archive });
+      const { noop, revision, eventSeq, profile } = await patchBeatInTx(tx, { beatId, set: v.set, share, expected, archive, lookGate });
       const beat = await beatDto(client, uid, ctx.generation_id, beatId, { withSharing: Boolean(share) });
       const result = { noop, beat, revision, ...(noop ? {} : { eventSeq }), ...(profile ? { profile } : {}) };
       const operationId = await recordOperation(client, uid, ctx, { kind: 'PATCH', key: idempotencyKey, hash, payload, result });
@@ -508,6 +511,7 @@ function createCatalogCommands({ pool = null, authority = null, catalogConfig = 
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {
       const replay = await idempotency(client, uid, idempotencyKey, hash);
       if (replay) { const o = (await client.query(OP_SQL, [uid, replay.operationId])).rows[0]; return opDto(o, { replay: true }); }
+      if (share?.privacy === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid);
       let extra = { expectedRevision: ctx.revision };
       if (kind === 'TAG_RENAME') {
         const total = (await client.query(`SELECT count(*)::text AS n FROM catalog_beat_tag_groups g JOIN catalog_beats b USING (user_id, generation_id, beat_id)
@@ -594,11 +598,14 @@ function createCatalogCommands({ pool = null, authority = null, catalogConfig = 
       const facetsBefore = await facets.snapshotGroups(client, uid, gen, ids);
       const edits = [];
       const stateOnly = new Set(); // trash/restore: los grupos NO se reescriben (FK ON UPDATE CASCADE propaga state/manual_rank)
+      // Ola 8: una operación que publica, creada antes de encender la foto de perfil, no publica sin perfil.
+      const publicBlocked = o.kind === 'BULK_PATCH' && payload.sharing?.privacy === 'PUBLIC' && lookGate !== null && !(await lookGate.hasInTx(client, uid));
       for (const it of items) {
         if (!it.row) { notExecuted++; continue; }
         const row = it.row; const doc = JSON.parse(row.legacy_json);
         if (o.kind === 'BULK_PATCH') {
           if (row.state !== 'ACTIVE') { it.result = 'NOT_EXECUTED'; it.detail = `STATE_${row.state}`; notExecuted++; continue; }
+          if (publicBlocked) { it.result = 'NOT_EXECUTED'; it.detail = lookGate.code; notExecuted++; continue; }
           let after = payload.patch && Object.keys(payload.patch).length ? applyPatchToDoc(doc, payload.patch) : doc;
           if (payload.tagsOp) after = (payload.tagsOp.op === 'add' ? addTagsToDoc(after, payload.tagsOp.tags) : removeTagsFromDoc(after, payload.tagsOp.tags)) ?? after;
           const shared = payload.sharing ? await writeSharing(client, uid, row.beat_id, payload.sharing) : { status: 'SAME' };

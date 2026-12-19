@@ -4,7 +4,8 @@
 //  - colors: los colores base del dueño y la fórmula (OKLCH) que da a cada uno un tono más oscuro y otro más claro; cada tono es un fondo
 //    (bg-<tono>) y una silueta (sil-<tono>). overrides cambia un tono suelto a mano. La cuenta guarda el id, nunca el color, así que
 //    cambiar la fórmula o un color cambia todas las fotos que lo usan.
-//  - items: las piezas dibujadas (SVG o imagen): gorros, audífonos, stickers...
+//  - items: las piezas dibujadas (SVG o imagen): gorros, audífonos, stickers... Un SVG con tint HEAD toma el color de la cabeza.
+//  - invites: la rotación mensual de premios por invitar (parseInvites).
 
 const fs = require('fs');
 const path = require('path');
@@ -23,6 +24,10 @@ const MILESTONE_RE = /^[A-Z][A-Z0-9_]{1,31}$/;
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 const SRC_RE = /^\/looks\/[a-z0-9][a-z0-9-]{0,63}\.(svg|webp)$/;
 const METRICS = new Set(['BEATS_UPLOADED', 'INVITES_JOINED', 'INVITES_PAID']);
+// tint HEAD: el SVG pinta su fill="currentColor" con lo de la cabeza (la silueta puesta), así el pelo o la cara siempre coinciden.
+const TINTS = new Set(['HEAD']);
+const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const TIER_RE = /^[1-9][0-9]{0,2}$/;
 
 // ---------- color: sRGB <-> OKLCH (Björn Ottosson) ----------
 const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -101,13 +106,42 @@ function validAsset(slot, a) {
     case 'GRADIENT': return keys === 'angle,kind,stops' && Number.isInteger(a.angle) && a.angle >= 0 && a.angle < 360
       && Array.isArray(a.stops) && a.stops.length >= 2 && a.stops.length <= 4 && a.stops.every((s) => HEX_RE.test(s));
     case 'SVG': case 'IMAGE':
-      return (keys === 'kind,src' || (slot === 'BACKGROUND' && keys === 'front,kind,src' && SRC_RE.test(a.front))) && SRC_RE.test(a.src);
+      return (keys === 'kind,src' || (slot === 'BACKGROUND' && keys === 'front,kind,src' && SRC_RE.test(a.front))
+        || (a.kind === 'SVG' && keys === 'kind,src,tint' && TINTS.has(a.tint))) && SRC_RE.test(a.src);
     case 'TILT': return slot === 'TILT' && keys === 'degrees,kind' && [-90, -45, -12, 12, 45, 90, 180].includes(a.degrees);
     default: return false;
   }
 }
 
-// → { items:[{id, slot, name, assetJson, tone, starter, welcome, retired, sort}], milestones:[{id, metric, target, sort, retired, items}] }
+// Premios por invitar (dueño, 19-dic): el conteo es del mes (UTC) y las piezas rotan. invites: {epoch:'AAAA-MM', tiers:{'<meta>': [ids]}};
+// el mes N desde epoch da a cada meta la pieza tiers[meta][N % largo]. → {epoch, tiers:[{target, items}]} | null (sin la sección).
+function parseInvites(raw, seen, fail) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).sort().join(',') !== 'epoch,tiers') fail('invites needs epoch and tiers');
+  if (!MONTH_RE.test(raw.epoch)) fail('invites: bad epoch (YYYY-MM)');
+  if (!raw.tiers || typeof raw.tiers !== 'object' || Array.isArray(raw.tiers) || !Object.keys(raw.tiers).length) fail('invites: bad tiers');
+  const tiers = Object.entries(raw.tiers).map(([key, pool]) => {
+    if (!TIER_RE.test(key)) fail(`invites: bad tier ${key}`);
+    if (!Array.isArray(pool) || !pool.length || new Set(pool).size !== pool.length) fail(`invites: tier ${key} needs distinct pieces`);
+    for (const id of pool) {
+      const it = seen.get(id);
+      if (!it || it.retired || it.starter || it.welcome) fail(`invites: tier ${key}: bad piece ${id}`);
+    }
+    return { target: Number(key), items: [...pool] };
+  }).sort((a, b) => a.target - b.target);
+  return { epoch: raw.epoch, tiers };
+}
+
+// Meses enteros entre epoch ('AAAA-MM') y la fecha (UTC). Negativo antes de epoch.
+function monthIndex(epoch, at = new Date()) {
+  const [, y, m] = MONTH_RE.exec(epoch);
+  return (at.getUTCFullYear() - Number(y)) * 12 + at.getUTCMonth() - (Number(m) - 1);
+}
+// La pieza de una meta en ese mes: la rotación sigue también hacia atrás (índice siempre positivo).
+const rotationPick = (pool, index) => pool[((index % pool.length) + pool.length) % pool.length];
+
+// → { items:[{id, slot, name, assetJson, tone, starter, welcome, retired, sort}], milestones:[{id, metric, target, sort, retired, items}],
+//     invites: {epoch, tiers:[{target, items}]} | null }
 // o lanza TypeError con la primera regla rota.
 function parseCatalog(doc) {
   const fail = (msg) => { throw new TypeError(`looks catalog: ${msg}`); };
@@ -146,9 +180,10 @@ function parseCatalog(doc) {
     mids.add(m.id);
     return { id: m.id, metric: m.metric, target: m.target, sort: Number.isInteger(m.sort) ? m.sort : 0, retired: m.retired === true, items: [...new Set(m.items)] };
   });
-  return { items, milestones };
+  return { items, milestones, invites: parseInvites(doc.invites, seen, fail) };
 }
 
 const loadCatalog = (file = CATALOG_FILE) => parseCatalog(JSON.parse(fs.readFileSync(file, 'utf8')));
 
-module.exports = { CATALOG_FILE, SLOTS, DRAW_ORDER, REQUIRED_SLOTS, luminance, contrast, hexToOklch, oklchToHex, paletteTones, validAsset, parseCatalog, loadCatalog };
+module.exports = { CATALOG_FILE, SLOTS, DRAW_ORDER, REQUIRED_SLOTS, luminance, contrast, hexToOklch, oklchToHex, paletteTones, validAsset, parseCatalog, loadCatalog,
+  monthIndex, rotationPick };

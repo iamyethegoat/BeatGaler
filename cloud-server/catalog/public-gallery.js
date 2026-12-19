@@ -105,7 +105,9 @@ function accessItemsOf(raw) {
   return raw.map(({ beatId, slotKey }) => ({ beatId, slotKey }));
 }
 
-function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner } = {}) {
+// looks (Ola 8, con BEATGALER_LOOKS_ENABLED): { looksInTx, hasInTx }. El perfil lleva la foto del dueño (look: {layers} | null) y, como nada
+// sale en público sin «Create profile» (decisión del dueño, 19-dic), el perfil de quien aún no la creó responde el mismo 404. null: como antes.
+function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createPublicGallery requires the pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createPublicGallery requires the library transaction');
   if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function') throw new Error('createPublicGallery requires sharedMedia.issueSharedAccessMany');
@@ -121,7 +123,8 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner } = {}
     try {
       out = await libraryTx.read(who.ownerId, async ({ client, uid }) => {
         const profile = (await client.query(PROFILE_SQL, [uid, who.profileId])).rows[0];
-        return profile ? { value: await fn({ client, uid, profile }) } : null;
+        if (!profile || (looks && !(await looks.hasInTx(client, uid)))) return null;
+        return { value: await fn({ client, uid, profile }) };
       });
     } catch (error) {
       // Lo que diga de la biblioteca del dueño (sin aprovisionar, a reiniciar, en cuarentena) tampoco se distingue de «no existe».
@@ -167,7 +170,10 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner } = {}
 
   // ---------- GET /public/profiles/:handle ----------
   async function profile({ handle, viewerId = null } = {}) {
-    return open(handle, async ({ uid, profile: r }) => ({ profile: profileDto(r), viewer: { isOwner: viewerId !== null && viewerId === uid } }));
+    return open(handle, async ({ client, uid, profile: r }) => ({
+      profile: { ...profileDto(r), ...(looks && { look: (await looks.looksInTx(client, [uid]))[uid] ?? null }) },
+      viewer: { isOwner: viewerId !== null && viewerId === uid },
+    }));
   }
 
   // ---------- GET /public/profiles/:handle/beats?cursor&limit&tag ----------

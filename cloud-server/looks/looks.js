@@ -6,6 +6,7 @@
 //  - Una pieza puesta es tuya y de su lugar (FKs de 0110); el fondo y la silueta no se quitan; a lo sumo 2 accesorios (trigger 0110).
 //  - version es el ETag de /me: sube con cada cambio de lo puesto o de la colección (look_grant).
 //  - El Inbox se inyecta (gift); este módulo no importa social/.
+//  - Invitaciones (dueño, 19-dic; 0111): cuentan al reclamar el link; el conteo es del mes (UTC) y los premios de 1, 3 y 10 rotan cada mes.
 
 const crypto = require('crypto');
 const { sharedTx } = require('../catalog/library-tx');
@@ -16,7 +17,7 @@ const USERS_MAX = 60;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I
 const CODE_RE = /^[A-Z2-9]{6,24}$/;
 const { normalizeHandle } = require('../catalog/handle-rules');
-const INVITE_WINDOW_DAYS = 14; // solo una cuenta creada hace menos de esto, y sin perfil todavía, puede reclamar una invitación
+const INVITE_WINDOW_DAYS = 14; // solo una cuenta creada hace menos de esto puede reclamar una invitación
 const isUserId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 256;
 const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 const conflict = (code, message, detail = {}) => new CatalogQueryError(code, 409, message, detail);
@@ -42,6 +43,19 @@ const layersOf = (rows) => rows
 
 const EQUIPPED_SQL = `SELECT p.user_id, p.slot, i.id, i.asset_json FROM look_profile_slots p JOIN look_items i ON i.id = p.item_id
   WHERE p.user_id = ANY($1::text[])`;
+// Las fotos de esas cuentas con el cliente que se pase (pool o la transacción del llamador, p. ej. la página pública del perfil).
+// → { [userId]: {layers} }; una cuenta sin foto no aparece.
+async function looksInTx(queryable, userIds) {
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return {};
+  const rows = (await queryable.query(EQUIPPED_SQL, [ids])).rows;
+  const out = {};
+  for (const id of ids) {
+    const mine = rows.filter((r) => r.user_id === id);
+    if (mine.length) out[id] = { layers: layersOf(mine) };
+  }
+  return out;
+}
 const OWNED_SQL = `SELECT i.id, i.slot, i.name, i.asset_json, u.source, u.granted_at, u.seen_at FROM look_user_items u JOIN look_items i ON i.id = u.item_id
   WHERE u.user_id = $1 ORDER BY i.slot, i.sort, i.id`;
 // Las metas que aún te dan algo, con sus piezas que te faltan y tu avance.
@@ -56,6 +70,16 @@ const METRIC_SQL = {
   BEATS_UPLOADED: `SELECT count(*)::int AS n FROM (SELECT 1 FROM catalog_transfer_operations WHERE user_id = $1 AND kind = 'IMPORT'
     AND status = 'COMMITTED' LIMIT $2) x`,
 };
+// Tus invitaciones (de siempre y del mes en curso, UTC) y el mes. Un agregado sin GROUP BY: siempre una fila.
+const INVITES_SQL = `SELECT (SELECT handle FROM catalog_public_profiles WHERE user_id = $1) AS handle,
+    count(*) FILTER (WHERE joined_at IS NOT NULL)::int AS joined, count(*) FILTER (WHERE paid_at IS NOT NULL)::int AS paid,
+    count(*) FILTER (WHERE joined_at >= look_month_start(now()))::int AS joined_month,
+    to_char(look_month_start(now()) AT TIME ZONE 'UTC', 'YYYY-MM') AS month, look_month_start(now()) + interval '1 month' AS resets_at
+  FROM look_invites WHERE inviter_id = $1`;
+// Los premios de este mes (0111 look_invite_picks) y si ya los tienes.
+const INVITE_TIERS_SQL = `SELECT p.target, i.id, i.slot, i.name, i.asset_json,
+    EXISTS (SELECT 1 FROM look_user_items u WHERE u.user_id = $1 AND u.item_id = i.id) AS owned
+  FROM look_invite_picks(now()) p JOIN look_items i ON i.id = p.item_id AND i.state = 'ACTIVE' ORDER BY p.target`;
 
 function createLooks({ pool, inbox = null, limits = null } = {}) {
   const tx = (fn) => sharedTx(pool, 'looks', fn);
@@ -76,11 +100,16 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       const progress = sql ? (await client.query(sql, [userId, m.target])).rows[0].n : 0;
       locked.push({ ...m, progress });
     }
+    // Invitaciones del mes: los premios de este mes que aún no tienes también son candados (se reinician el día 1, UTC).
+    const inv = (await client.query(INVITES_SQL, [userId])).rows[0];
+    const resetsAt = iso(inv.resets_at);
+    const tiers = (await client.query(INVITE_TIERS_SQL, [userId])).rows.map((r) => ({ target: r.target, item: piece(r), owned: r.owned }));
+    for (const t of tiers) {
+      if (!t.owned) locked.push({ milestoneId: `INVITE_${t.target}`, metric: 'INVITES_MONTH', target: t.target, progress: Math.min(inv.joined_month, t.target), resetsAt, items: [t.item] });
+    }
     // Tu link de invitación y cuántas cuentan (solo con perfil creado: se ve en Edit profile, junto a los candados).
     // El link es tu @ (handle de tu perfil público); sin @ todavía, handle null y la Web no muestra el link.
-    const invite = profile ? (await client.query(`SELECT (SELECT handle FROM catalog_public_profiles WHERE user_id = $1) AS handle,
-      (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.joined_at IS NOT NULL)::int AS joined,
-      (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.paid_at IS NOT NULL)::int AS paid`, [userId])).rows[0] : null;
+    const invite = profile ? { handle: inv.handle, joined: inv.joined, paid: inv.paid, month: inv.month, joinedThisMonth: inv.joined_month, resetsAt, tiers } : null;
     // Sin perfil, la versión es 0 más las piezas que ya tiene, para que el ETag cambie cuando llega una.
     return {
       invite,
@@ -103,12 +132,8 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
   async function start(userId) {
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
     return tx(async (client) => {
+      // La invitación con la que entraste ya contó al reclamarla (0111), no aquí.
       const started = (await client.query('SELECT look_start($1) AS s', [userId])).rows[0].s;
-      if (started) {
-        // Si entraste invitado, tu invitación cuenta ahora (y tu invitador recibe lo que ya cumplió).
-        const inviter = (await client.query('UPDATE look_invites SET joined_at = now() WHERE invitee_id = $1 AND joined_at IS NULL RETURNING inviter_id', [userId])).rows[0];
-        if (inviter) await client.query('SELECT look_invite_rewards($1)', [inviter.inviter_id]);
-      }
       const me = await readMe(client, userId);
       if (!me.created) throw conflict('LOOKS_NOT_READY', 'there are no starter colours yet');
       return { started, ...me };
@@ -192,8 +217,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     });
   }
 
-  // Entraste con el link de alguien (su @): guarda la invitación por su id; cuenta cuando creas tu perfil. Solo una cuenta nueva (menos de 14 días) y sin
-  // perfil todavía; una por cuenta; nunca a ti mismo. Un código que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
+  // Entraste con el link de alguien (su @): guarda la invitación por su id y cuenta ya (dueño, 19-dic: basta con crear la cuenta), en el mes
+  // en curso; tu invitador recibe al momento los premios de este mes que alcanzó. Solo una cuenta nueva (menos de 14 días), una por cuenta,
+  // nunca a ti mismo. Un @ que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
   async function claimInvite(userId, rawCode) { // rawCode: el @ del link
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
     if (limits) await limits.consume('lookCode', userId);
@@ -203,9 +229,11 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       const inviter = (await client.query('SELECT user_id FROM catalog_public_profiles WHERE handle = $1', [handle])).rows[0];
       if (!inviter) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
       const fresh = (await client.query(`SELECT 1 FROM users u WHERE u.id = $1 AND u.provisional_id IS NULL
-        AND u.created_at > now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM look_profiles p WHERE p.user_id = u.id)`, [userId, INVITE_WINDOW_DAYS])).rows[0];
+        AND u.created_at > now() - make_interval(days => $2)`, [userId, INVITE_WINDOW_DAYS])).rows[0];
       if (inviter.user_id === userId || !fresh) throw conflict('INVITE_NOT_VALID', 'this account cannot use an invite');
-      const claimed = (await client.query('INSERT INTO look_invites(invitee_id, inviter_id) VALUES ($1, $2) ON CONFLICT (invitee_id) DO NOTHING', [userId, inviter.user_id])).rowCount === 1;
+      const claimed = (await client.query(`INSERT INTO look_invites(invitee_id, inviter_id, joined_at) VALUES ($1, $2, now())
+        ON CONFLICT (invitee_id) DO NOTHING`, [userId, inviter.user_id])).rowCount === 1;
+      if (claimed) await client.query('SELECT look_invite_rewards($1)', [inviter.user_id]);
       return { claimed };
     });
   }
@@ -214,15 +242,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
   // → { [userId]: {layers} }; una cuenta sin foto no aparece (la Web dibuja la inicial).
   async function looksOf(userIds) {
     if (!Array.isArray(userIds) || userIds.length > USERS_MAX || !userIds.every(isUserId)) throw inputInvalid('USER_IDS', { max: USERS_MAX });
-    const ids = [...new Set(userIds)];
-    if (!ids.length) return {};
-    const rows = (await pool.query(EQUIPPED_SQL, [ids])).rows;
-    const out = {};
-    for (const id of ids) {
-      const mine = rows.filter((r) => r.user_id === id);
-      if (mine.length) out[id] = { layers: layersOf(mine) };
-    }
-    return out;
+    return looksInTx(pool, userIds);
   }
 
   // ---------- órdenes del dueño de BeatGaler (operator/looks-cli.js), cada una en la transacción que pasa la CLI ----------
@@ -254,9 +274,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 
 // ---------- carga del catálogo y relleno (operator/looks-cli.js, en la transacción de la CLI) ----------
 
-// Deja look_items y las metas como dice el catálogo (looks/catalog.js parseCatalog). Una pieza que ya no está en el archivo queda RETIRED
-// (quien la tiene la conserva). → resumen {added, updated, retired, milestones}.
-async function syncCatalogInTx(client, { items, milestones }) {
+// Deja look_items, las metas y la rotación de invitaciones como dice el catálogo (looks/catalog.js parseCatalog). Una pieza que ya no está
+// en el archivo queda RETIRED (quien la tiene la conserva). → resumen {added, updated, retired, milestones, invites}.
+async function syncCatalogInTx(client, { items, milestones, invites = null }) {
   const before = new Map((await client.query('SELECT id, slot, name, asset_json, tone, starter, welcome, state, sort FROM look_items')).rows.map((r) => [r.id, r]));
   const summary = { added: [], updated: [], retired: [], milestones: milestones.map((m) => m.id) };
   for (const it of items) {
@@ -285,6 +305,16 @@ async function syncCatalogInTx(client, { items, milestones }) {
     for (const itemId of m.items) await client.query('INSERT INTO look_milestone_items(milestone_id, item_id) VALUES ($1, $2)', [m.id, itemId]);
   }
   await client.query("UPDATE look_milestones SET state = 'RETIRED' WHERE NOT (id = ANY($1::text[]))", [milestones.map((m) => m.id)]);
+  // La rotación de premios por invitar (0111): se reemplaza entera. Sin la sección, no hay premios del mes.
+  await client.query('DELETE FROM look_invite_tiers');
+  if (invites) {
+    await client.query(`INSERT INTO look_invite_settings(singleton, epoch) VALUES (true, $1::date)
+      ON CONFLICT (singleton) DO UPDATE SET epoch = EXCLUDED.epoch`, [`${invites.epoch}-01`]);
+    for (const t of invites.tiers) {
+      for (const [pos, itemId] of t.items.entries()) await client.query('INSERT INTO look_invite_tiers(target, pos, item_id) VALUES ($1, $2, $3)', [t.target, pos, itemId]);
+    }
+  } else await client.query('DELETE FROM look_invite_settings');
+  summary.invites = invites ? { epoch: invites.epoch, tiers: Object.fromEntries(invites.tiers.map((t) => [t.target, t.items.length])) } : null;
   return summary;
 }
 
@@ -306,4 +336,4 @@ async function backfillInTx(client) {
   return { welcome, milestones };
 }
 
-module.exports = { createLooks, syncCatalogInTx, backfillInTx, normalizeCode, codeHash, newCode, USERS_MAX, INVITE_WINDOW_DAYS };
+module.exports = { createLooks, syncCatalogInTx, backfillInTx, looksInTx, normalizeCode, codeHash, newCode, USERS_MAX, INVITE_WINDOW_DAYS };
