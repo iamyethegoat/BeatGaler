@@ -46,6 +46,7 @@ function looksRoutes(looks) {
       return req.get('if-none-match') === etag ? { status: 304 } : { body: me };
     }],
     ['post', '/me/start', async (_req, _res, userId) => ({ body: await looks.start(userId) })],
+    ['post', '/me/finish', async (_req, _res, userId) => ({ body: await looks.finish(userId) })],
     ['put', '/me', async (req, _res, userId) => {
       const { version, changes } = body(req);
       return { body: await looks.equip(userId, { version, changes }) };

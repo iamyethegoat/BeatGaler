@@ -23,7 +23,7 @@
     {
       "method": "GET",
       "path": "/me",
-      "response": "{created, invite:{handle|null, joined, paid}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
+      "response": "{created, setup:NONE|STARTED|DONE, invite:{handle|null, joined, paid}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
       "etag": "W/\"v{version}\"; If-None-Match → 304",
       "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual."
     },
@@ -34,6 +34,15 @@
       "note": "«Create profile»: sortea la foto (fondo y silueta al azar entre los 48 tonos, nunca del mismo tono) y pone las piezas de bienvenida. Una sola vez: repetirlo devuelve la misma foto con started false.",
       "errors": [
         "409 LOOKS_NOT_READY (el catálogo aún no tiene colores)"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/me/finish",
+      "response": "{setup:'DONE'}",
+      "note": "Terminó la ventana de «Create profile». La ventana no se cierra, pero todo se guarda en cuanto pasa: con setup STARTED la Web retoma donde se quedó, con la misma foto.",
+      "errors": [
+        "404 NOT_FOUND (aún no hay foto)"
       ]
     },
     {

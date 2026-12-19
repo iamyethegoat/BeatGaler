@@ -62,7 +62,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 
   // Tu foto, tu colección y lo que puedes desbloquear. Sin perfil creado: created false, sin capas; la colección y las metas igual.
   async function readMe(client, userId) {
-    const profile = (await client.query('SELECT version::text AS version FROM look_profiles WHERE user_id = $1', [userId])).rows[0];
+    const profile = (await client.query('SELECT version::text AS version, finished_at FROM look_profiles WHERE user_id = $1', [userId])).rows[0];
     const equippedRows = profile ? (await client.query(EQUIPPED_SQL, [[userId]])).rows : [];
     const items = (await client.query(OWNED_SQL, [userId])).rows.map((r) => ({ ...piece(r), source: r.source, grantedAt: iso(r.granted_at), isNew: r.seen_at === null }));
     const byMilestone = new Map();
@@ -85,6 +85,8 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     return {
       invite,
       created: Boolean(profile),
+      // NONE: aún no toca «Create profile»; STARTED: ya tiene su foto pero no terminó la ventana (la Web retoma ahí); DONE.
+      setup: !profile ? 'NONE' : profile.finished_at ? 'DONE' : 'STARTED',
       version: profile ? profile.version : `0.${items.length}`,
       layers: layersOf(equippedRows),
       equipped: Object.fromEntries(equippedRows.map((r) => [r.slot, r.id])),
@@ -110,6 +112,16 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       const me = await readMe(client, userId);
       if (!me.created) throw conflict('LOOKS_NOT_READY', 'there are no starter colours yet');
       return { started, ...me };
+    });
+  }
+
+  // Terminó la ventana de «Create profile» (idempotente). Sin perfil: 404.
+  async function finish(userId) {
+    if (!isUserId(userId)) throw inputInvalid('USER_ID');
+    return tx(async (client) => {
+      const r = await client.query('UPDATE look_profiles SET finished_at = coalesce(finished_at, now()) WHERE user_id = $1 RETURNING finished_at', [userId]);
+      if (!r.rowCount) throw notFound('look');
+      return { setup: 'DONE' };
     });
   }
 
@@ -237,7 +249,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     return { code };
   }
 
-  return Object.freeze({ me, start, equip, markSeen, redeem, claimInvite, looksOf, giftInTx, createCodeInTx });
+  return Object.freeze({ me, start, finish, equip, markSeen, redeem, claimInvite, looksOf, giftInTx, createCodeInTx });
 }
 
 // ---------- carga del catálogo y relleno (operator/looks-cli.js, en la transacción de la CLI) ----------

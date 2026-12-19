@@ -81,9 +81,12 @@ CREATE INDEX look_user_items_item_idx ON look_user_items(item_id);
 INSERT INTO social_notification_kinds(kind, retention_days, grouped, introduced_in) VALUES ('LOOK_GIFT', 90, false, '0110');
 
 -- La foto de cada cuenta: version es su ETag (sube con cada cambio de lo puesto o de la colección).
+-- finished_at: terminó la ventana de «Create profile» (dueño, 19-dic: la ventana no se cierra, pero todo se guarda en cuanto pasa; si se
+-- va a medias, al volver retoma donde se quedó con la misma foto y el mismo Beta Hat, sin volver a sortear).
 CREATE TABLE look_profiles (
   user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+  finished_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );

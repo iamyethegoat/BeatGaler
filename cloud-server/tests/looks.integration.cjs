@@ -80,6 +80,11 @@ test('sin crear el perfil no hay foto; crearlo la sortea una sola vez', async ()
   const first = await looks.start(id);
   const again = await looks.start(id);
   assert.deepEqual([first.started, again.started], [true, false]);
+  assert.deepEqual([before.setup, first.setup], ['NONE', 'STARTED'], 'si cierra a medias, retoma con la misma foto');
+  assert.deepEqual(await looks.finish(id), { setup: 'DONE' });
+  assert.deepEqual(await looks.finish(id), { setup: 'DONE' });
+  assert.equal((await looks.me(id)).setup, 'DONE');
+  await rejectsCode(looks.finish(await user()), 'NOT_FOUND');
   assert.deepEqual(again.equipped, first.equipped);
   assert.equal((await looks.me(id)).created, true);
   // Una cuenta provisional tampoco tiene foto al terminar su registro: la crea cuando quiere.
