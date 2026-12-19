@@ -319,12 +319,12 @@ export function SharePackPage({ session }: { session: ShareSession }) {
               return <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={noteOf(beat)}
                 current={started && state.index === index} onClick={() => playAt(index)}
                 end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
+                  {mp3Of(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
                   {actions.length > 0 && <MenuButton items={actions} label={`Actions for ${beat.name}`} align="right"
                     onPick={id => actions.find(action => action.id === id)?.run()}>
                     {(open, toggle) => <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`}
                       aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
                   </MenuButton>}
-                  {mp3Of(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
                 </div>} />;
             })}
           </List>
