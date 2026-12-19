@@ -102,6 +102,15 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
     prevKey.current = key;
   }, [key, originRow, geometry, lead, scrollerRef, snapshot.firstOrdinal, snapshot.endOrdinal, snapshot.queryGeneration]);
 
+  // A new query whose first block replaces the previous query's cards (catalogQueryStore `previous`) starts at its top, as it did when
+  // the Gallery went empty in between; before paint, so the swap and the jump are one frame.
+  const wasPrevious = useRef(false);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (wasPrevious.current && !snapshot.previous && scroller && scroller.scrollTop > 0) { anchorRef.current = null; scroller.scrollTop = 0; }
+    wasPrevious.current = snapshot.previous;
+  }, [snapshot.previous, scrollerRef]);
+
   // Scroll pasivo + rAF: recalcular rango, capturar ancla y avisar al store (protección + prefetch).
   const onScroll = () => {
     if (rafRef.current !== null) return;

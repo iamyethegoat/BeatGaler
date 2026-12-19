@@ -6,7 +6,9 @@
   --bgs-top: 16px;
   height: 100vh; height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
 }
-.bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; padding-top: 92px; padding-bottom: 190px; }
+/* The scrollbar's place is always kept (scrollbar-gutter): a Gallery that grows or shrinks past one screen (a sort, a filter, the first
+   load) never makes the page, centred on it, move sideways when the bar comes or goes. */
+.bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; scrollbar-gutter: stable; padding-top: 92px; padding-bottom: 190px; }
 
 /* The top veil: what scrolls under the header blurs and sinks into the page's colour, fading out downwards.
    At rest it is not there; it comes in with the first 46px of scroll (its opacity, written on it by GalleryHeader; a page whose header
