@@ -161,8 +161,9 @@ describe("Inbox invitations", () => {
     social.state.inbox = [invitation()];
     const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants });
     const onClose = vi.fn();
-    const node = <InboxObject api={social.api} cowork={cowork ? coworkOf(wrap ? wrap(server.fetchImpl) : server.fetchImpl) : null} onClose={onClose} />;
-    return { social, server, onClose, node };
+    const onCoworkAccepted = vi.fn();
+    const node = <InboxObject api={social.api} cowork={cowork ? coworkOf(wrap ? wrap(server.fetchImpl) : server.fetchImpl) : null} onClose={onClose} onCoworkAccepted={onCoworkAccepted} />;
+    return { social, server, onClose, onCoworkAccepted, node };
   }
 
   it("shows who invited me to what; Accept answers the grant with the owner's context and its If-Match; Open goes to the Gallery", async () => {
@@ -177,6 +178,7 @@ describe("Inbox invitations", () => {
     expect(rowWith("collaborating")?.textContent).toContain("You're collaborating on Haze");
     expect(rowWith("collaborating")?.textContent).toContain("With mika · In your gallery");
     expect(text()).toContain("Added to your gallery");
+    expect(t.onCoworkAccepted).toHaveBeenCalledTimes(1); // the Gallery asks again now, without Open or a reload
     expect(text()).not.toContain("Shared with me");
     const opened: CoworkOpenRequest[] = [];
     const listen = (event: Event) => opened.push((event as CustomEvent<CoworkOpenRequest>).detail);
@@ -195,6 +197,7 @@ describe("Inbox invitations", () => {
     await click(button("Decline"));
     expect(t.server.calls.find((c) => c.path === `/cowork/${grantId(1)}/decline`)?.headers["if-match"]).toBe('"1"');
     expect(rowWith("invited you to")).toBeFalsy();
+    expect(t.onCoworkAccepted).not.toHaveBeenCalled();
   });
 
   it("a grant that changed meanwhile (409) is read again and answered once more with its new version", async () => {
@@ -228,8 +231,8 @@ describe("Inbox invitations", () => {
 
 describe("the /collab page", () => {
   const link = (patch: Partial<FakeGrant> = {}): FakeGrant => ({ grantId: grantId(4), ownerId: "u-mika", guestId: null, state: "PENDING", version: 1, target: "FOLDER", targetId: "fo-tape", name: "Tape room", beatIds: [], token: "tok-good", ...patch });
-  const page = async (grants: FakeGrant[], token: string) => {
-    const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants });
+  const page = async (grants: FakeGrant[], token: string, friends: string[] = []) => {
+    const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants, friends });
     const go = vi.fn();
     await render(<CollabPrompt api={coworkOf(server.fetchImpl)} token={token} go={go} />);
     return { server, go };
@@ -246,6 +249,13 @@ describe("the /collab page", () => {
     expect(accept.headers).toMatchObject({ "x-catalog-era": "era-owner", "x-catalog-epoch": "7" });
     expect(t.server.calls.every((c) => !c.query.includes("tok-good"))).toBe(true);
     expect(t.go).toHaveBeenCalledWith(`/gallery#cowork=${grantId(4)}`);
+  });
+
+  it("already friends: it doesn't say accepting makes us friends", async () => {
+    await page([link()], "tok-good", ["u-mika"]);
+    expect(text()).toContain("mika invited you to Tape room");
+    expect(text()).not.toContain("makes you and mika friends");
+    expect(text()).toContain("It stays in mika's library and shows up in your gallery.");
   });
 
   it("an unknown, used or expired link and an empty one are the same neutral state", async () => {

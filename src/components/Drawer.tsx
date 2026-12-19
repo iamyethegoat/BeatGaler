@@ -76,7 +76,7 @@ interface Props {
   conflict?: EditConflictPort;
   /** Ola 6 · Edit: the owner's version history, drawn under the fields. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
   renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
-  /** Ola 6: false on someone else's beat (shared through Cowork): only its owner rates, so Edit and the detail show no stars. */
+  /** Ola 6: false on someone else's beat (shared through Cowork): only its owner rates and sells, so Edit and the detail show no stars, visibility or price. */
   rateable?: boolean;
 }
 
@@ -89,6 +89,8 @@ const nothing = () => {};
 
 const TAGS_MODES: readonly { value: TagsMode; label: string }[] = [{ value: "add", label: "Add" }, { value: "replace", label: "Replace" }, { value: "remove", label: "Remove" }];
 const TAGS_MODE_TITLE: Record<TagsMode, string> = { add: "Add tags", replace: "Replace tags", remove: "Remove tags" };
+/** A file that is there but whose name Galer Cloud didn't give: what it is, in the Download window's words. */
+const FILE_PRESENT = { MASTER: "Master audio", WAV: "Original high-quality audio", PROJECT: "Project archive" } as const;
 const FILE_SLOTS: readonly { kind: PlatformBeatEditSlotKind & PlatformImportSlotKind; title: string }[] = [{ kind: "MASTER", title: "MP3" }, { kind: "WAV", title: "WAV" }, { kind: "PROJECT", title: "Project" }];
 const STAR_PATH = "M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z";
 
@@ -566,7 +568,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 {notice}
               </>}
 
-              {!reviewInfo && !copy && (
+              {/* Visibility and price are the owner's: a beat shared with me (not `rateable`) has neither. */}
+              {!reviewInfo && !copy && rateable && (
                 <div className="bgo-line">
                   {!isEdit && onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
                   {soon("prices", <PriceField value={0} onChange={nothing} />)}
@@ -589,7 +592,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                     const queued = pendingWebEdit[kind];
                     const current = kind === "MASTER" ? data.assets?.master : kind === "WAV" ? data.assets?.wav : data.assets?.project;
                     if (copy && !current) return null; // a copy lists the files it came with
-                    return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (kind === "MASTER" ? "Cloud MASTER" : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
+                    return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (current ? FILE_PRESENT[kind] : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
                   })}
                 </List>
                 {isEdit && !copy && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}

@@ -147,7 +147,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     onBulkEdit: () => { const item = snapshot.blocks.flatMap((b) => b.items)[0]; const first = residentSelectedBeats()[0] ?? (item && toBeat(item)); if (first) setDrawer({ beat: first, mode: "edit" }); },
     onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey),
     onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,
-    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, refreshAfterMutation, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
+    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, refreshAfterMutation, refreshShared: querySession.refreshShared, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
     handleDisconnectTelegramAccount: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
     openUpgrade: () => openPlans("upgrade_button"), togglePause, toggleQueue: () => setShowQueue((v) => !v),
     rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); }, notify: setNotice,

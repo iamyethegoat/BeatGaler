@@ -17,6 +17,8 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { grantId, historyId, ola6Server, type FakeOwnBeat } from "../helpers/ola6FakeServer";
+import { userAvatar } from "../../src/features/social/userAvatar";
+import type { MyProfileApi } from "../../src/features/profile/myProfileApi";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = () => "https://cloud.invalid/api";
@@ -73,7 +75,7 @@ function beatOneHistory(states = true): FakeOwnBeat {
 }
 
 /** The signed-in Gallery of u1 (beats g0…g3), with `capabilities.history` or without it. */
-async function mountGallery({ capability = true, states = true } = {}) {
+async function mountGallery({ capability = true, states = true, currentActor = undefined as string | undefined, handle = undefined as string | undefined } = {}) {
   const catalog = createCatalogFakeCommands({ beats: beatsOf() });
   const patches: Array<{ expectedVersion: string; patch: Record<string, unknown> }> = [];
   let otherSavesFirst = false;
@@ -87,14 +89,15 @@ async function mountGallery({ capability = true, states = true } = {}) {
     }
     return catalog.fetchImpl(input, init);
   };
-  const ola6 = ola6Server(catalogFetch, { viewerId: "u1", libraries: { u1: LIB }, beats: [beatOneHistory(states)] });
+  const ola6 = ola6Server(catalogFetch, { viewerId: "u1", libraries: { u1: LIB }, beats: [{ ...beatOneHistory(states), currentActor }] });
   const api = createCatalogFakeApi({ n: 4, generate: (i) => ({ ...beatsOf()[i], version: "1", manualRank: i * 1000 }) as never });
   const real = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola6.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: LIB.era, authority_epoch: LIB.epoch, capabilities: capability ? { history: true } : {} } });
   // An earlier version's file is read with the grant Galer Cloud gives for it (the doubles' grant has no key, so the bytes are stood in).
   const acquireGranted = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { url: "blob:earlier", cacheKey: "k", bytes: 3, release: vi.fn() }; });
   const grantedFile = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { blob: new Blob(["mp3"]), mime: "audio/mpeg" }; });
-  const services: CatalogServices = { ...real, media: { ...real.media, acquireGranted, grantedFile } };
+  const profile = handle ? { getMine: async () => ({ profile: null, suggestion: handle }) } as unknown as MyProfileApi : real.profile;
+  const services: CatalogServices = { ...real, profile, media: { ...real.media, acquireGranted, grantedFile } };
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: LIB.era, authority_epoch: LIB.epoch, revision: "1" }} viewportHeightFallback={800} /></div>);
   teardown = () => act(async () => { await real.teardown(); });
   await flush(10);
@@ -135,6 +138,17 @@ describe("version history inside Edit", () => {
     expect(g.ola6.calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 
+  it("the current version says who made it, and my rows wear my own initial, not a generic one", async () => {
+    const g = await mountGallery({ currentActor: "u1", handle: "purp1234" });
+    await g.openEdit("g1");
+    const section = history()!;
+    expect(rows(section)[0]).toEqual(["Beat 1", "You · 101 BPM · cm · BPM and tags changed"]);
+    const mine = userAvatar({ userId: "u1", handle: "purp1234", displayName: "purp1234" });
+    expect(rowOf("Beat 1", section)!.querySelector("img")?.getAttribute("src")).toBe(mine);
+    expect(rowOf("Yesterday, 9:40 PM", section)!.querySelector("img")?.getAttribute("src")).toBe(mine);
+    expect(mine).not.toBe(userAvatar({ userId: "u1", handle: "You", displayName: "You" }));
+  });
+
   it("plays an earlier state apart from the Playbar: its own grant, no queue, the beat untouched", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
@@ -173,7 +187,7 @@ describe("version history inside Edit", () => {
     await press(byText("Restore this version"));
     const confirm = dialog("Restore this version?")!;
     expect(confirm).not.toBeNull();
-    expect(confirm.textContent).toContain("Beat 1 goes back to how it was then: the files and cover it had, and its BPM, key and tags.");
+    expect(confirm.textContent).toContain("Beat 1 goes back to that version: its name, BPM, key, tags, rating and colours, and the files and cover it had.");
     expect(confirm.textContent).toContain("Your links and your profile will play this version.");
     expect(confirm.textContent).toContain("The current version stays in the history, so you can come back to it.");
     await press(byText("Cancel", confirm));

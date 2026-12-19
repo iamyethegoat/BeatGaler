@@ -1512,7 +1512,7 @@
       "path": "/beats/:id/history",
       "headers": "X-Catalog-Epoch (opcional)",
       "query": "cursor, limit (1..50, por defecto 20)",
-      "response": "200 {currentVersion, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\" (la que pide restaurar)",
+      "response": "200 {currentVersion, currentActor|null, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\" (la que pide restaurar)",
       "errors": [
         "400 INPUT_INVALID (reason BEAT_ID|LIMIT|CURSOR_SCOPE)",
         "400 CURSOR_INVALID",
@@ -1625,7 +1625,7 @@
       "method": "POST",
       "path": "/cowork/links/preview",
       "body": "{token}",
-      "response": "200 {state, target, name, ownerId, owner {userId, handle, displayName}, era, epoch, expiresAt, grantId|null}",
+      "response": "200 {state, target, name, ownerId, owner {userId, handle, displayName}, era, epoch, expiresAt, grantId|null, alreadyFriends}",
       "errors": [
         "404 NOT_FOUND (desconocido, usado por otra cuenta, vencido, cancelado, propio, bloqueo o destino no disponible)"
       ],

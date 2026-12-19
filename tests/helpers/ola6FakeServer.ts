@@ -12,7 +12,7 @@ type Json = Record<string, unknown>;
 export interface FakeLibrary { era: string; epoch: string }
 export interface FakeSnapshot { historyId: string; version: number; actor: string | null; archivedAt: string; changed: HistoryChanged; metadata: Json; files: HistoryFile[] }
 /** One of the viewer's own beats, with its earlier states (newest first or not: they are sorted). */
-export interface FakeOwnBeat { beatId: string; version: number; metadata: Json; files: HistoryFile[]; history: FakeSnapshot[] }
+export interface FakeOwnBeat { beatId: string; version: number; metadata: Json; files: HistoryFile[]; history: FakeSnapshot[]; /** Who made the current version. */ currentActor?: string | null }
 /** `beatIds`: what the grant reaches (a beat grant: its beat; a folder grant: the folder's beats now). `token`: an invite link's. */
 export interface FakeGrant { grantId: string; ownerId: string; guestId: string | null; state: CoworkState; version: number; target: "BEAT" | "FOLDER"; targetId: string; name: string; beatIds: string[]; token?: string }
 export interface FakeOwnerBeat { ownerId: string; beatId: string; version: number; metadata: Json; slots: CoworkBeat["slots"] }
@@ -92,7 +92,7 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       if (method === "GET" && headers["x-catalog-epoch"] && headers["x-catalog-epoch"] !== library(viewerId).epoch) return refuse(409, "CATALOG_EPOCH_STALE");
       const snapshots = [...beat.history].sort((a, b) => b.version - a.version);
       const summary = ({ historyId, version, actor, archivedAt, changed }: FakeSnapshot) => ({ historyId, version: String(version), actor, archivedAt, changed });
-      if (!m[2]) return method === "GET" ? json(200, { currentVersion: String(beat.version), ...page(snapshots.map(summary), cursor, limit, (s) => s.historyId) }, { ETag: `"${beat.version}"` }) : notFound();
+      if (!m[2]) return method === "GET" ? json(200, { currentVersion: String(beat.version), currentActor: beat.currentActor ?? null, ...page(snapshots.map(summary), cursor, limit, (s) => s.historyId) }, { ETag: `"${beat.version}"` }) : notFound();
       const snap = snapshots.find((s) => s.historyId === decodeURIComponent(m![2]));
       if (!snap) return notFound();
       if (method === "GET" && !m[3]) return json(200, { ...summary(snap), metadata: snap.metadata, files: snap.files });
@@ -109,7 +109,7 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
         const fields = [...new Set([...Object.keys(metadata), ...Object.keys(beat.metadata)])].filter((k) => JSON.stringify(metadata[k]) !== JSON.stringify(beat.metadata[k])).sort();
         const slots = [...new Set([...snap.files, ...beat.files].map((f) => f.slotKey))].filter((k) => JSON.stringify(snap.files.find((f) => f.slotKey === k)) !== JSON.stringify(beat.files.find((f) => f.slotKey === k))).sort();
         beat.history.push({ historyId: historyId(state.nextHistory++), version: beat.version, actor: viewerId, archivedAt: "2026-12-19T00:00:00.000Z", changed: { fields, slots }, metadata: beat.metadata, files: beat.files });
-        Object.assign(beat, { metadata, files: [...snap.files], version: beat.version + 1 });
+        Object.assign(beat, { metadata, files: [...snap.files], version: beat.version + 1, currentActor: viewerId });
         return { result: { beatId: beat.beatId, version: String(beat.version), revision: String(++state.revision), changed: { fields, slots } }, etag: beat.version };
       });
     }
@@ -141,7 +141,7 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       const g = state.grants.find((x) => x.token !== undefined && x.token === body?.token && x.ownerId !== viewerId
         && ((x.state === "PENDING" && x.guestId === null) || (x.state === "ACTIVE" && x.guestId === viewerId)));
       if (!g) return notFound();
-      if (path.endsWith("/preview")) return json(200, { state: g.state, target: g.target, name: g.name, ownerId: g.ownerId, owner: { userId: g.ownerId, handle: g.ownerId.replace(/^u-/, ""), displayName: g.ownerId.replace(/^u-/, "") }, ...library(g.ownerId), expiresAt: "2026-12-26T00:00:00.000Z", grantId: g.state === "ACTIVE" ? g.grantId : null });
+      if (path.endsWith("/preview")) return json(200, { state: g.state, target: g.target, name: g.name, ownerId: g.ownerId, owner: { userId: g.ownerId, handle: g.ownerId.replace(/^u-/, ""), displayName: g.ownerId.replace(/^u-/, "") }, ...library(g.ownerId), expiresAt: "2026-12-26T00:00:00.000Z", grantId: g.state === "ACTIVE" ? g.grantId : null, alreadyFriends: state.friends.includes(g.ownerId) });
       return once(g.ownerId, () => {
         if (g.state === "PENDING") { Object.assign(g, { state: "ACTIVE", guestId: viewerId, version: g.version + 1 }); if (!state.friends.includes(g.ownerId)) state.friends.push(g.ownerId); }
         return { result: result(g) };

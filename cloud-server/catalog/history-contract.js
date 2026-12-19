@@ -27,7 +27,7 @@ function expectedVersion(ifMatch, bodyVersion) {
 
 /** @typedef {{fields:string[],slots:string[]}} Changed
  * @typedef {{historyId:string,version:string,changed:Changed,actor:string|null,archivedAt:string}} HistorySummary
- * @typedef {{currentVersion:string,items:HistorySummary[],next:string|null}} HistoryList
+ * @typedef {{currentVersion:string,currentActor:string|null,items:HistorySummary[],next:string|null}} HistoryList
  * @typedef {HistorySummary & {metadata:object,files:{slotKey:string,role:string,filename:string|null}[]}} HistoryDetail
  * @typedef {{slotKey:string}} AccessRequest
  * @typedef {{keepCurrentName?:true}} RestoreBody

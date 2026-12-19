@@ -155,10 +155,12 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
     return link;
   }
 
-  // → { state, target, name, ownerId, owner{userId,handle,displayName}, era, epoch, expiresAt, grantId } (grantId only once it is the caller's own active grant)
+  // → { state, target, name, ownerId, owner{userId,handle,displayName}, era, epoch, expiresAt, grantId, alreadyFriends } (grantId only once it is
+  // the caller's own active grant; alreadyFriends: the caller and the owner are friends already, so accepting doesn't make them friends)
   async function previewLink({ userId, token }) {
     const { grantId, expiresAt, ...link } = await linkOf(userId, token);
-    return { ...link, expiresAt: expiresAt.toISOString(), grantId: link.state === 'ACTIVE' ? grantId : null };
+    const alreadyFriends = await graph.areFriends(pool, userId, link.ownerId);
+    return { ...link, expiresAt: expiresAt.toISOString(), grantId: link.state === 'ACTIVE' ? grantId : null, alreadyFriends };
   }
 
   // The first acceptance wins: the two become friends and the grant becomes ACTIVE in one transaction.

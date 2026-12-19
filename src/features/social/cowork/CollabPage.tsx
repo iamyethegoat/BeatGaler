@@ -83,7 +83,8 @@ export function CollabPrompt({ api: given, token = tokenOf(window.location.hash)
       <Button className="bgo-wide" variant="primary" size={48} disabled={busy} onClick={() => void accept(preview)}>
         {preview.grantId ? "Open in your gallery" : busy ? "Accepting…" : "Accept"}
       </Button>
-      <p className="bgo-note">{preview.grantId ? "You're already collaborating on it." : `Accepting makes you and ${ownerName} friends. It stays in ${ownerName}'s library and shows up in your gallery.`}</p>
+      <p className="bgo-note">{preview.grantId ? "You're already collaborating on it."
+        : `${preview.alreadyFriends ? "" : `Accepting makes you and ${ownerName} friends. `}It stays in ${ownerName}'s library and shows up in your gallery.`}</p>
     </GlassObject>
   );
 }

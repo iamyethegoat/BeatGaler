@@ -170,7 +170,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     clearTagFilters, sharedTag: shared.sharedTag,
   }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder, clearTagFilters, shared.sharedTag]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
-  const ownerEdit = useOwnerBeatEdit({ services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy && !sharedOpen, pauseGallery: chromeScope.pauseGallery,
+  const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy && !sharedOpen, pauseGallery: chromeScope.pauseGallery,
     refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null) });
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
@@ -193,7 +193,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}
-      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} />}
+      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} onCoworkAccepted={actions.refreshShared} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />

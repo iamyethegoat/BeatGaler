@@ -774,7 +774,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   // 2) Before accepting: the minimum to decide. Every refusal is the same 404.
   const { owner: card, ...preview } = await cw.previewLink({ userId: C.userId, token });
   assert.deepEqual(preview, { state: 'PENDING', ownerId: A.userId, era: String(A.era), epoch: String(A.epoch),
-    target: 'BEAT', name: 'Open session', expiresAt: link.expiresAt, grantId: null });
+    target: 'BEAT', name: 'Open session', expiresAt: link.expiresAt, grantId: null, alreadyFriends: false });
   assert.deepEqual(Object.keys(card).sort(), ['displayName', 'handle', 'userId']);
   assert.equal(card.userId, A.userId, 'the preview names its owner, no more than a card');
   await gone(C, newToken(), 'unknown token');
@@ -825,6 +825,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   assert.deepEqual(await accept(winner, token, { idempotencyKey: winKey[winner.userId] }), { ...won, replay: true });
   assert.deepEqual(await accept(winner, token), won);
   assert.equal((await cw.previewLink({ userId: winner.userId, token })).grantId, link.grantId);
+  assert.equal((await cw.previewLink({ userId: winner.userId, token })).alreadyFriends, true, 'accepting made them friends');
   await gone(loser, token, 'used link');
   await gone(D, token, 'used link, blocked');
   // Replaying the first request describes the link as it is now: no path to copy once someone used it.

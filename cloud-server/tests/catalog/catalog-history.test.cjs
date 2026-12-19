@@ -122,6 +122,7 @@ test('private history validates complete multipart ciphertext, owner key and sco
   const archived = { history_id:historyId, beat_version:'7', archived_at:new Date(), actor:null, changed_json:'{"fields":[],"slots":[]}' };
   const client = { query: async sql => {
     if (sql.includes('FROM catalog_beats')) return { rows:[{ version:'8' }] };
+    if (sql.includes('FROM catalog_edit_audit')) return { rows:[{ actor:'guest' }] };
     if (sql.includes('FROM catalog_beat_history')) return { rows:[archived, { ...archived, beat_version:'6' }] };
     if (sql.includes('FROM catalog_history_files')) return { rows:[file] };
     if (sql.includes('FROM catalog_file_parts')) return { rows:parts };
@@ -137,6 +138,7 @@ test('private history validates complete multipart ciphertext, owner key and sco
   await assert.rejects(createHistoryMedia({}).issueHistoryAccess(input), { status:404 });
   const first = await api.listHistory({ ...request, limit:1 });
   assert.equal(first.items.length, 1);
+  assert.equal(first.currentActor, 'guest', 'who made the version shown as Current');
   await assert.rejects(api.listHistory({ ...request, userId:'other', cursor:first.next }), { status:400 });
   const dto = await api.issueHistoryAccess(input);
   assert.equal(dto.encryption.parts.length, 2);

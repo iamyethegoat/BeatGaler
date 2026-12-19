@@ -30,8 +30,9 @@ function friendNames(): (userId: string) => Promise<string | null> {
   };
 }
 
-export function useOwnerBeatEdit({ services, accountId, editing, pauseGallery, refresh, notify, close }: {
+export function useOwnerBeatEdit({ services, accountId, viewerName = null, editing, pauseGallery, refresh, notify, close }: {
   services: CatalogServices; accountId: string;
+  /** My @ (my own face on my rows of the history); null while unknown. */ viewerName?: string | null;
   /** Whether the open Edit is one of the owner's own beats (never a saved copy, never a shared beat). */
   editing: boolean;
   pauseGallery?: () => void; refresh: () => void; notify: (notice: Notice) => void; close: () => void;
@@ -47,8 +48,8 @@ export function useOwnerBeatEdit({ services, accountId, editing, pauseGallery, r
   }), [mutations, media, history]);
   const nameOf = useMemo(() => (cowork ? friendNames() : undefined), [cowork]);
   const renderHistory = useMemo(() => history ? ({ beat, dirty }: { beat: Beat; dirty: boolean }) => (
-    <BeatHistory key={beat.id} beat={beat} dirty={dirty} api={history} media={media} viewerId={accountId} nameOf={nameOf} pauseGallery={pauseGallery}
+    <BeatHistory key={beat.id} beat={beat} dirty={dirty} api={history} media={media} viewerId={accountId} viewerName={viewerName} nameOf={nameOf} pauseGallery={pauseGallery}
       onRestored={() => { refresh(); close(); notify(successNotice("Restored. The version it replaced is in the history.")); }} />
-  ) : undefined, [history, media, accountId, nameOf, pauseGallery, refresh, close, notify]);
+  ) : undefined, [history, media, accountId, viewerName, nameOf, pauseGallery, refresh, close, notify]);
   return editing ? { conflict, renderHistory } : {};
 }

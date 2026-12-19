@@ -162,6 +162,7 @@ it("a shared card's menu is Play, Download, Save a copy, Edit and Leave; mine ke
 
 it("Leave asks «Leave <name>?» with Cancel and a red Leave, leaves the grant with the owner's era and removes its beats", async () => {
   const g = await mountGallery();
+  expect(g.sharedTag()!.dataset.count).toBe("2");
   const leave = async () => { press(g.card(THEIR_S2)!.querySelector(".bg-card-more")); press(menuItem("Leave")); await flush(6); };
   await leave();
   const dialog = () => document.querySelector<HTMLElement>("[data-beatgaler-dialog]");
@@ -180,6 +181,7 @@ it("Leave asks «Leave <name>?» with Cancel and a red Leave, leaves the grant w
   expect(g.ola6.state.grants.find((x) => x.grantId === G2)!.state).toBe("CLOSED");
   expect(g.cards()).not.toContain(THEIR_S2);
   expect(g.cards()).toEqual(expect.arrayContaining(["g1", THEIR_G1]));
+  expect(g.sharedTag()!.dataset.count).toBe("1"); // the «Shared» count is asked for again (my library's revision didn't move)
   await g.teardown();
 });
 
@@ -202,6 +204,9 @@ it("Edit on a friend's beat is Edit without stars or history: read through its g
   expect(name.value).toBe("Their g1 (renamed)"); // what Edit saves on is what it shows
   const object = document.querySelector("[data-beat-object]")!;
   expect(object.querySelector('[aria-label="Rating"]')).toBeNull(); // only the owner rates
+  expect(object.querySelector('input[placeholder="Set price"]')).toBeNull(); // and only the owner sells
+  expect(object.textContent).not.toContain("Cloud MASTER");
+  expect(object.textContent).toContain("Master audio"); // the MP3 is there, named as the Download window names it
   expect(document.querySelector('section[aria-label="Version history"]')).toBeNull(); // the owner's alone
   expect(g.ola6.calls.some((c) => c.path.includes("/history"))).toBe(false);
   const type = (value: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value); act(() => { name.dispatchEvent(new Event("input", { bubbles: true })); }); };
@@ -226,6 +231,7 @@ it("Edit on a friend's beat is Edit without stars or history: read through its g
   // Mine keep their stars in Edit.
   press(g.card("g1")!.querySelector(".bg-card-more")); press(menuItem("Edit")); await flush(8);
   expect(document.querySelector('[data-beat-object] [aria-label="Rating"]')).not.toBeNull();
+  expect(document.querySelector('[data-beat-object] input[placeholder="Set price"]')).not.toBeNull();
   await g.teardown();
 });
 

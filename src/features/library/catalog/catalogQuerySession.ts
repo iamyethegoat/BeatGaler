@@ -275,9 +275,16 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, {
     }
 
     const { setSort, refreshAfterMutation, reloadLibrary } = query;
+    // Ola 6: a shared beat accepted or left changes the Gallery but not my library's revision, so its tags («Shared» included) are asked
+    // for again now, not only when the revision moves.
+    const refreshShared = () => {
+      refreshAfterMutation();
+      cancelFacets?.();
+      cancelFacets = query.loadFacets(store.getSnapshot(), (next) => { facets = next; emit(); });
+    };
     const openFolder = (folder: string | null) => query.openFolder(folder, previous?.fallbackRevision ?? "");
     const setSharedOnly = (on: boolean) => query.setSharedOnly(on, previous?.fallbackRevision ?? "");
-    return { subscribe, getSnapshot, commit, setSort, openFolder, setSharedOnly, refreshAfterMutation, reloadLibrary };
+    return { subscribe, getSnapshot, commit, setSort, openFolder, setSharedOnly, refreshAfterMutation, refreshShared, reloadLibrary };
   }
 
   function dispose(): void {

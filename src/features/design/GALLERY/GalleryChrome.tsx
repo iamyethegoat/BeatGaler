@@ -26,6 +26,8 @@ export interface GalleryChromeScope {
   pauseGallery?: () => void;
   /** Ola 6: answers Cowork invitations in the Inbox; null without the server's cowork capability. */
   cowork?: import("../../library/catalog/catalogCoworkApi").CatalogCoworkApi | null;
+  /** Asks the Gallery again for its beats and tags (an invitation accepted in the Inbox). */
+  refreshShared?: () => void;
   includedTags: ReadonlySet<string>;
   excludedTags: ReadonlySet<string>;
   allTags: readonly string[];
@@ -112,6 +114,6 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     </GalleryHeader>
     {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
     {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
-    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} />
+    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} onCoworkAccepted={scope.refreshShared} />
   </>;
 }

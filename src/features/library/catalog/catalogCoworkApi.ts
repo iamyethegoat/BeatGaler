@@ -30,7 +30,8 @@ export interface CoworkGrantResult { grantId: string; state: CoworkState; versio
 /** `path` null on a repeat once the link was accepted, cancelled or expired: there is nothing to copy any more. */
 export interface CoworkInviteLink extends CoworkGrantResult { expiresAt: string; path: string | null }
 /** `grantId` only once it is the caller's own active grant. `owner`: the owner's card (public handle or username). */
-export interface CoworkLinkPreview { state: "PENDING" | "ACTIVE"; target: "BEAT" | "FOLDER"; name: string; ownerId: string; owner?: { userId: string; handle: string; displayName: string } | null; era: string; epoch: string; expiresAt: string; grantId: string | null }
+export interface CoworkLinkPreview { state: "PENDING" | "ACTIVE"; target: "BEAT" | "FOLDER"; name: string; ownerId: string; owner?: { userId: string; handle: string; displayName: string } | null; era: string; epoch: string; expiresAt: string; grantId: string | null;
+  /** The signed-in viewer and the owner are friends already (accepting doesn't make them friends). Absent from older servers. */ alreadyFriends?: boolean }
 /** What a collaborator may change: everything but the rating (only the owner rates). */
 export type CoworkPatch = Omit<CatalogMetadataPatch, "rating">;
 export interface CoworkBeat { beatId: string; version: string; etag: string; metadata: Omit<CoworkPatch, "artwork">; slots: Array<{ slotKey: string; role: string; filename: string | null }> }

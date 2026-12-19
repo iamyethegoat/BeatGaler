@@ -346,7 +346,10 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   assert.equal(steps.length, 0, 'no refusal opened a transaction');
 
   assert.deepEqual(await cw.previewLink({ userId: 'guest', token }),
-    { state: 'PENDING', ownerId: OWNER, era: '1', epoch: '1', target: 'BEAT', name: 'Haze', expiresAt: link.expires_at.toISOString(), grantId: null });
+    { state: 'PENDING', ownerId: OWNER, era: '1', epoch: '1', target: 'BEAT', name: 'Haze', expiresAt: link.expires_at.toISOString(), grantId: null, alreadyFriends: false });
+  friends = true;
+  assert.equal((await cw.previewLink({ userId: 'guest', token })).alreadyFriends, true, 'accepting would not make them friends: they are');
+  friends = false;
 
   // Someone who already collaborates there keeps that grant; an invitation pending for them is the one accepted. The link stays open.
   other = { user_id: OWNER, generation_id: 'g', grant_id: 'other-grant', guest_id: 'guest', beat_id: 'beat', state: 'ACTIVE', version: '2' };

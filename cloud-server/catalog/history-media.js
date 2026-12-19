@@ -12,6 +12,12 @@ const summary = r => ({
   historyId: r.history_id, version: r.beat_version, actor: r.actor,
   archivedAt: r.archived_at.toISOString(), changed: JSON.parse(r.changed_json),
 });
+// Quién hizo la versión vigente: el último efecto de edición que llegó hasta ella (la misma regla que da su autor a cada estado archivado).
+const CURRENT_ACTOR = `SELECT CASE WHEN EXISTS (SELECT FROM users u WHERE u.id=a.actor_id)
+    AND NOT EXISTS (SELECT FROM account_tombstones t WHERE t.user_id=a.actor_id)
+    THEN a.actor_id END AS actor FROM catalog_edit_audit a
+  WHERE a.user_id=$1 AND a.generation_id=$2 AND a.beat_id=$3 AND a.to_version<=$4::bigint
+  ORDER BY a.to_version DESC LIMIT 1`;
 const unavailable = () => new CatalogQueryError('HISTORY_FILE_UNAVAILABLE', 409, 'history file unavailable', {});
 
 function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, media }) {
@@ -46,7 +52,8 @@ function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, 
         ORDER BY beat_version DESC LIMIT $5`, [...ids, page?.before ?? null, limit + 1]);
       const items = rows.slice(0, limit).map(summary);
       const next = rows.length > limit ? cursorSigner.sign({ scope, before: items.at(-1).version }) : null;
-      return { currentVersion, items, next };
+      const currentActor = (await client.query(CURRENT_ACTOR, [...ids, currentVersion])).rows[0]?.actor ?? null;
+      return { currentVersion, currentActor, items, next };
     });
   }
 

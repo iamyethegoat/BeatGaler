@@ -34,7 +34,7 @@ interface Ports {
   scrollerRef: RefObject<HTMLElement | null>;
   filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; clearTagFilters(): void; setSearch(q: string): void };
   actions: { onDetail(beat: Beat): void; onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
-    onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; notify(notice: Notice | null): void };
+    onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; /** Beats and tags again (the «Shared» count too). */ refreshShared(): void; notify(notice: Notice | null): void };
   setDrawer(open: { beat: Beat; mode: "detail" | "edit" } | null): void;
 }
 
@@ -118,7 +118,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
         if (!(isCatalogApiError(error) && error.status === 404)) { actions.notify(errorNotice(`Couldn't leave ${name}. Try again.`)); return; }
       }
       for (const block of services.store.getSnapshot().blocks) for (const item of block.items) if (item.grant?.grantId === ref.grantId) services.playback.confirmTrash(item.id);
-      actions.refreshAfterMutation();
+      actions.refreshShared();
     },
   });
 

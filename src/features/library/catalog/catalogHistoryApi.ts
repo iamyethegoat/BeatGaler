@@ -1,6 +1,6 @@
 // Ola 6 · W1 — client of a beat's version history (/catalog/v1/beats/:id/history; ADR-0009, api-manifest v21). Only the owner, on
 // their own library: the session picks it. Surface for the UI slices:
-//  - list(beatId, {cursor, limit})            → {currentVersion, items, next}: newest first; versions may skip numbers.
+//  - list(beatId, {cursor, limit})            → {currentVersion, currentActor, items, next}: newest first; versions may skip numbers.
 //  - get(beatId, historyId)                   → one earlier state: its metadata and the files it had.
 //  - fileAccess(beatId, historyId, slotKey)   → a read grant for one file of that state (give it to media.acquireGranted/grantedFile).
 //  - restore(beatId, historyId, {currentVersion, idempotencyKey, keepCurrentName?}) → the beat's new version. 409 NAME_TAKEN: ask
@@ -17,7 +17,8 @@ import type { MediaAccessWire } from "./catalogMediaClient";
 export interface HistoryChanged { fields: string[]; slots: string[] }
 /** `actor`: who made that state, or null when that account is gone. */
 interface HistoryEntry { historyId: string; version: string; actor: string | null; archivedAt: string; changed: HistoryChanged }
-export interface HistoryPage { currentVersion: string; items: HistoryEntry[]; next: string | null }
+/** `currentActor`: who made the current version, null when unknown (never edited since history began, or that account is gone). */
+export interface HistoryPage { currentVersion: string; currentActor?: string | null; items: HistoryEntry[]; next: string | null }
 export interface HistoryFile { slotKey: string; role: string; filename: string | null }
 export interface HistoryDetail extends HistoryEntry { metadata: Omit<CatalogMetadataPatch, "artwork">; files: HistoryFile[] }
 export interface HistoryRestoreResult { beatId: string; version: string; revision: string; changed: HistoryChanged; replay: boolean }

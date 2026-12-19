@@ -134,6 +134,7 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   const history = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId }));
   assert.equal(history.headers.get('etag'), `"${edited}"`);
   assert.equal(history.body.currentVersion, edited);
+  assert.equal(history.body.currentActor, guest.userId, 'the Current row names who made it');
   const [snapshot] = history.body.items;
   assert.deepEqual([history.body.items.length, snapshot.version, snapshot.changed.fields.sort()], [1, start, ['name', 'tags']]);
   assert.equal((await call('GET', `/beats/${beatPath}/history`, { as: guest.userId })).status, 404, 'history is the owner\'s');
@@ -152,6 +153,7 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   const again = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId })).body;
   assert.deepEqual(again.items.map((i) => i.version), [edited, start], 'the restore archived the collaborator version too');
   assert.equal(again.items[0].actor, guest.userId);
+  assert.equal(again.currentActor, owner.userId, 'after the restore, the owner made the current version');
 
   // ----- el dueño retira el permiso: el colaborador ya no lee ni edita -----
   ok(await call('POST', `/cowork/${grantId}/revoke`, { as: owner.userId, lib: owner, headers: { 'if-match': '"2"' } }));

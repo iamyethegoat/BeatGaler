@@ -21,6 +21,8 @@ export interface BeatHistoryPorts {
   media: Pick<CatalogMediaClient, "acquireGranted" | "grantedFile">;
   /** The signed-in account: its own states read «You». */
   viewerId: string;
+  /** The signed-in account's own name (its @), for its own face on its rows; without it, «You». */
+  viewerName?: string | null;
   /** Another account's public name (a collaborator), when it can be found. */
   nameOf?: (userId: string) => Promise<string | null>;
   /** Pauses the Playbar before an earlier version plays. */
@@ -94,7 +96,7 @@ function useVersionPlayer(media: BeatHistoryPorts["media"], pauseGallery: (() =>
   return { playing, toggle, stop: () => { stop.current(); stop.current = () => {}; setPlaying(null); } };
 }
 
-export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
+export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [reads, setReads] = useState(0);
@@ -121,7 +123,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGa
   useEffect(() => { const controller = new AbortController(); alive.current = controller; return () => controller.abort(); }, []);
   useEffect(() => {
     if (!page || !nameOf) return;
-    for (const actor of page.items.map((item) => item.actor)) {
+    for (const actor of [page.currentActor ?? null, ...page.items.map((item) => item.actor)]) {
       if (actor === null || actor === viewerId || asked.current.has(actor)) continue;
       asked.current.add(actor);
       void nameOf(actor).then((name) => { if (name && !alive.current.signal.aborted) setNames((all) => ({ ...all, [actor]: name })); }, () => {});
@@ -188,7 +190,11 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGa
     const what = older ? describeChange(older.changed) : !page?.next ? "First version" : "";
     return [who(items[index].actor), what].filter(Boolean).join(" · ");
   };
-  const face = (actor: string | null) => { const name = who(actor); return name ? userAvatar({ userId: actor ?? "", handle: name, displayName: name }) : null; };
+  // My own rows wear my own face (my @'s initial), as friends see it on my beats; the label stays «You».
+  const face = (actor: string | null) => {
+    const name = actor === viewerId ? viewerName?.replace(/^@/, "") || who(actor) : who(actor);
+    return name ? userAvatar({ userId: actor ?? "", handle: name, displayName: name }) : null;
+  };
   const playing = player.playing;
   const opened = (entry: Entry) => {
     const detail = details[entry.historyId];
@@ -215,7 +221,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGa
         : !page ? <p className="bgo-note" data-align="left">Loading…</p>
         : items.length === 0 ? <List><div className="bgo-history-empty"><b>No earlier versions yet</b>They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.</div></List>
         : <List>
-          <Row hover={false} title={beat.name} note={[beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
+          <Row hover={false} image={face(page.currentActor ?? null)} round title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
           {items.map((entry, index) => {
             const when = whenLabel(entry.archivedAt);
             const known = details[entry.historyId];
@@ -239,19 +245,14 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGa
 
 function RestoreConfirm({ beat, detail, who, busy, onCancel, onRestore }: { beat: Beat; detail: HistoryDetail; who: string | null; busy: boolean; onCancel: () => void; onRestore: () => void }) {
   const m = detail.metadata;
-  const differs = [
-    m.name !== undefined && m.name !== beat.name ? "name" : "",
-    (m.bpm ?? "") !== beat.bpm ? "BPM" : "",
-    (m.key ?? "") !== beat.key ? "key" : "",
-    JSON.stringify(m.tags ?? []) !== JSON.stringify(beat.tags) ? "tags" : "",
-    m.rating !== undefined && m.rating !== beat.rating ? "rating" : "",
-  ].filter(Boolean);
   const when = whenLabel(detail.archivedAt);
   return (
     <OverLayer onClose={busy ? () => {} : onCancel}>
       <GlassObject size="small" title="Restore this version?" onClose={busy ? undefined : onCancel}>
         <List style={{ marginBottom: 14 }}><Row hover={false} title={when} note={[who, metaText(m)].filter(Boolean).join(" · ")} /></List>
-        <p className="bgo-text"><b>{beat.name}</b> goes back to how it was then: the files and cover it had{differs.length ? `, and its ${and(differs)}` : ""}.</p>
+        {/* What a restore brings back (cloud-server/catalog/history.js restoreInTx): every field of that state (name, BPM, key, tags,
+            rating, colours, cover crop) and the files it had, the cover included. */}
+        <p className="bgo-text"><b>{beat.name}</b> goes back to that version: its name, BPM, key, tags, rating and colours, and the files and cover it had.</p>
         <p className="bgo-text">Your links and your profile will play this version.</p>
         <p className="bgo-text">The current version stays in the history, so you can come back to it.</p>
         <div className="bgo-pair"><Button size={48} disabled={busy} onClick={onCancel}>Cancel</Button><Button variant="primary" size={48} disabled={busy} onClick={onRestore}>{busy ? "Restoring…" : "Restore"}</Button></div>

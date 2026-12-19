@@ -40,9 +40,11 @@ type InboxPorts = {
   onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
   /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
   /** Ola 6: answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
+  /** Ola 6: an invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
+  onCoworkAccepted?: () => void;
 };
 
-export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, cowork = null, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
+export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, cowork = null, onCoworkAccepted, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
   /** Friends are on in Galer Cloud; off: only `notices`. */ social?: boolean; api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
@@ -96,7 +98,7 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
     try {
       const outcome = await invitations.answer(row.cowork, row.seq, action);
       if (outcome === "declined") take(row.seq);
-      if (outcome === "accepted") setNotice(successNotice("Added to your gallery"));
+      if (outcome === "accepted") { setNotice(successNotice("Added to your gallery")); onCoworkAccepted?.(); }
       changed.current?.();
     } catch (error) { setNotice(errorNotice(coworkErrorText(error))); }
     finally { setBusy(null); }
@@ -172,12 +174,12 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
         <List style={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
           {notices}
           {rows.map((row) => invitations.accepted.has(row.seq) ? (
-            <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
+            <Row key={row.seq} wrap image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
               note={`With ${row.actor ? row.actor.displayName || row.actor.handle : "your friend"} · In your gallery`} end={<Button size={36} onClick={() => open(row.seq)}>Open</Button>}
               // Accepting already took the invitation out of the Inbox in Galer Cloud: removing it here is only local.
               onRemove={() => { take(row.seq); }} />
           ) : (
-            <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (
