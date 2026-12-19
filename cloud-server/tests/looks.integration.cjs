@@ -52,7 +52,7 @@ test('crear el perfil sortea un fondo y una silueta totalmente al azar entre los
     assert.equal(me.newCount, 3);
     assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 0, 1, ['ears-light', 'ears-dark']],
       ['INVITE_1', 0, 1, ['sil-oro']], ['INVITE_3', 0, 3, ['bg-aurora']]]);
-    assert.match(me.invite.code, /^[a-z2-9]{8}$/);
+    assert.equal(me.invite.handle, null, 'sin perfil público todavía, no hay link');
   }
   assert.ok(seenBg.size > 15, `al azar: ${seenBg.size} fondos distintos en 40 cuentas`);
 });
@@ -208,14 +208,22 @@ test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin
   await rejectsCode(looks.looksOf(Array.from({ length: 61 }, (_, i) => `u${i}`)), 'USER_IDS');
 });
 
-test('invitaciones: cuentan cuando la cuenta invitada crea su perfil; 1 da la silueta Oro y 3 el fondo Aurora; nada de trampas', async () => {
+test('invitaciones por @: cuentan cuando la cuenta invitada crea su perfil; 1 da la silueta Oro y 3 el fondo Aurora; nada de trampas', async () => {
   const host = await created();
-  const { code } = (await looks.me(host)).invite;
+  // El link es el @ del perfil público (Ola 4).
+  const doorId = `door-${crypto.randomUUID()}`;
+  await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, '-1010')", [`v-${host}`, host]);
+  await pool.query('INSERT INTO catalog_libraries(user_id, vault_id) VALUES ($1, $2)', [host, `v-${host}`]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [host, doorId]);
+  await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [host, `pf-${crypto.randomUUID()}`, 'goat_host', doorId]);
+  const code = (await looks.me(host)).invite.handle;
+  assert.equal(code, 'goat_host');
   const guests = [await user(), await user(), await user()];
-  assert.deepEqual(await looks.claimInvite(guests[0], code.toUpperCase()), { claimed: true });
+  assert.deepEqual(await looks.claimInvite(guests[0], `@${code.toUpperCase()}`), { claimed: true });
   assert.deepEqual(await looks.claimInvite(guests[0], code), { claimed: false }, 'una por cuenta');
   await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
-  await rejectsCode(looks.claimInvite(guests[1], 'zzzzzzzz'), 'INVITE_NOT_FOUND');
+  await rejectsCode(looks.claimInvite(guests[1], 'nobody_here'), 'INVITE_NOT_FOUND');
+  await rejectsCode(looks.claimInvite(guests[1], '!!'), 'INVITE_NOT_FOUND');
   const old = await user();
   await pool.query("UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1", [old]);
   await rejectsCode(looks.claimInvite(old, code), 'INVITE_NOT_VALID');
@@ -233,4 +241,12 @@ test('invitaciones: cuentan cuando la cuenta invitada crea su perfil; 1 da la si
   assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'sin meta de pago en el catálogo todavía');
   assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'idempotente');
   assert.equal((await looks.me(host)).invite.paid, 1);
+});
+
+test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir', async () => {
+  const host = (await pool.query("SELECT user_id FROM catalog_public_profiles WHERE handle = 'goat_host'")).rows[0].user_id;
+  await pool.query("UPDATE catalog_public_profiles SET handle = 'goat_new' WHERE user_id = $1", [host]);
+  assert.equal((await looks.me(host)).invite.joined, 3);
+  await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
+  assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true });
 });

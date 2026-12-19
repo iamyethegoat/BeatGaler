@@ -125,14 +125,11 @@ CREATE TABLE look_code_redemptions (
   PRIMARY KEY (code_hash, user_id)
 );
 
--- Links de invitación (decisión del dueño, 19-dic): cada cuenta tiene un código; quien entra con él y crea su perfil cuenta para su
--- invitador (INVITES_JOINED), y si después paga un plan, también INVITES_PAID. Una invitación por cuenta invitada, nunca a sí mismo, y
--- solo una cuenta nueva (creada hace menos de 14 días y sin perfil todavía) puede reclamarla: así no se invita a cuentas que ya existían.
-CREATE TABLE look_invite_codes (
-  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  code text NOT NULL UNIQUE CHECK (code ~ '^[a-z2-9]{8}$'),
-  created_at timestamptz NOT NULL DEFAULT now()
-);
+-- Links de invitación (decisión del dueño, 19-dic): el link es tu @ (beatgaler.com/i/<@>, el handle de catalog_public_profiles), pero la
+-- invitación se guarda por id de cuenta: si cambias tu @, lo ya contado sigue siendo tuyo y el link viejo deja de servir (así nadie que
+-- tome después ese @ se queda con tus invitaciones). Quien entra con tu link y crea su perfil cuenta (INVITES_JOINED), y si después paga
+-- un plan, también INVITES_PAID. Una invitación por cuenta invitada, nunca a sí mismo, y solo una cuenta nueva (creada hace menos de 14
+-- días y sin perfil todavía) puede reclamarla: así no se invita a cuentas que ya existían.
 CREATE TABLE look_invites (
   invitee_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   inviter_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

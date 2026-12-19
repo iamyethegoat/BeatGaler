@@ -23,7 +23,7 @@
     {
       "method": "GET",
       "path": "/me",
-      "response": "{created, invite:{code, joined, paid}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
+      "response": "{created, invite:{handle|null, joined, paid}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
       "etag": "W/\"v{version}\"; If-None-Match → 304",
       "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual."
     },
@@ -72,12 +72,12 @@
     {
       "method": "POST",
       "path": "/me/invite",
-      "body": "{code}",
+      "body": "{handle}",
       "response": "{claimed}",
-      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<code>): la invitación cuenta para su invitador cuando crea su perfil. Solo cuentas nuevas (menos de 14 días) sin perfil todavía; una por cuenta.",
+      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y cuenta cuando la invitada crea su perfil. Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días) sin perfil todavía; una por cuenta.",
       "errors": [
-        "404 INVITE_NOT_FOUND",
-        "409 INVITE_NOT_VALID (es tu propio código, la cuenta ya tiene perfil o no es nueva)",
+        "404 INVITE_NOT_FOUND (ese @ no existe)",
+        "409 INVITE_NOT_VALID (es tu propio @, la cuenta ya tiene perfil o no es nueva)",
         "429 RATE_LIMITED"
       ]
     }

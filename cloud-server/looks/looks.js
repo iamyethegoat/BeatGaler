@@ -15,8 +15,7 @@ const { SLOTS, DRAW_ORDER, REQUIRED_SLOTS } = require('./catalog');
 const USERS_MAX = 60;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I
 const CODE_RE = /^[A-Z2-9]{6,24}$/;
-const INVITE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-const INVITE_RE = /^[a-z2-9]{8}$/;
+const { normalizeHandle } = require('../catalog/handle-rules');
 const INVITE_WINDOW_DAYS = 14; // solo una cuenta creada hace menos de esto, y sin perfil todavía, puede reclamar una invitación
 const isUserId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 256;
 const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
@@ -29,9 +28,6 @@ function normalizeCode(raw) {
   return CODE_RE.test(code) ? code : null;
 }
 const codeHash = (code) => crypto.createHash('sha256').update(`bg-look-code:${code}`).digest('hex');
-function newInviteCode() {
-  return [...crypto.randomBytes(8)].map((b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length]).join('');
-}
 function newCode(length = 10) {
   const bytes = crypto.randomBytes(length);
   let out = '';
@@ -81,8 +77,10 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       locked.push({ ...m, progress });
     }
     // Tu link de invitación y cuántas cuentan (solo con perfil creado: se ve en Edit profile, junto a los candados).
-    const invite = profile ? (await client.query(`SELECT c.code, (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.joined_at IS NOT NULL)::int AS joined,
-      (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.paid_at IS NOT NULL)::int AS paid FROM look_invite_codes c WHERE c.user_id = $1`, [userId])).rows[0] || null : null;
+    // El link es tu @ (handle de tu perfil público); sin @ todavía, handle null y la Web no muestra el link.
+    const invite = profile ? (await client.query(`SELECT (SELECT handle FROM catalog_public_profiles WHERE user_id = $1) AS handle,
+      (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.joined_at IS NOT NULL)::int AS joined,
+      (SELECT count(*) FROM look_invites i WHERE i.inviter_id = $1 AND i.paid_at IS NOT NULL)::int AS paid`, [userId])).rows[0] : null;
     // Sin perfil, la versión es 0 más las piezas que ya tiene, para que el ETag cambie cuando llega una.
     return {
       invite,
@@ -105,11 +103,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     return tx(async (client) => {
       const started = (await client.query('SELECT look_start($1) AS s', [userId])).rows[0].s;
       if (started) {
-        // Tu propio link, y si entraste invitado, tu invitación cuenta ahora (y tu invitador recibe lo que ya cumplió).
-        for (let i = 0; i < 5; i++) {
-          const r = await client.query('INSERT INTO look_invite_codes(user_id, code) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, newInviteCode()]);
-          if (r.rowCount || (await client.query('SELECT 1 FROM look_invite_codes WHERE user_id = $1', [userId])).rowCount) break;
-        }
+        // Si entraste invitado, tu invitación cuenta ahora (y tu invitador recibe lo que ya cumplió).
         const inviter = (await client.query('UPDATE look_invites SET joined_at = now() WHERE invitee_id = $1 AND joined_at IS NULL RETURNING inviter_id', [userId])).rows[0];
         if (inviter) await client.query('SELECT look_invite_rewards($1)', [inviter.inviter_id]);
       }
@@ -186,15 +180,15 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     });
   }
 
-  // Entraste con el link de alguien: guarda la invitación; cuenta cuando creas tu perfil. Solo una cuenta nueva (menos de 14 días) y sin
+  // Entraste con el link de alguien (su @): guarda la invitación por su id; cuenta cuando creas tu perfil. Solo una cuenta nueva (menos de 14 días) y sin
   // perfil todavía; una por cuenta; nunca a ti mismo. Un código que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
-  async function claimInvite(userId, rawCode) {
+  async function claimInvite(userId, rawCode) { // rawCode: el @ del link
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
     if (limits) await limits.consume('lookCode', userId);
-    const code = typeof rawCode === 'string' ? rawCode.trim().toLowerCase() : '';
-    if (!INVITE_RE.test(code)) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
+    const handle = typeof rawCode === 'string' ? normalizeHandle(rawCode.trim().replace(/^@/, '')) : null;
+    if (!handle) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
     return tx(async (client) => {
-      const inviter = (await client.query('SELECT user_id FROM look_invite_codes WHERE code = $1', [code])).rows[0];
+      const inviter = (await client.query('SELECT user_id FROM catalog_public_profiles WHERE handle = $1', [handle])).rows[0];
       if (!inviter) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
       const fresh = (await client.query(`SELECT 1 FROM users u WHERE u.id = $1 AND u.provisional_id IS NULL
         AND u.created_at > now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM look_profiles p WHERE p.user_id = u.id)`, [userId, INVITE_WINDOW_DAYS])).rows[0];
@@ -300,4 +294,4 @@ async function backfillInTx(client) {
   return { welcome, milestones };
 }
 
-module.exports = { createLooks, syncCatalogInTx, backfillInTx, normalizeCode, codeHash, newCode, newInviteCode, USERS_MAX, INVITE_WINDOW_DAYS };
+module.exports = { createLooks, syncCatalogInTx, backfillInTx, normalizeCode, codeHash, newCode, USERS_MAX, INVITE_WINDOW_DAYS };
