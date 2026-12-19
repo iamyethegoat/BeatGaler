@@ -8,7 +8,7 @@ const { cipherSizeOf } = require('../../catalog/file-keys.js');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '8ccca08344309de5e8758b5ff4527eabdac6bbe4e4c6d7e77cd5898b41b6f208' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '97a6429ff1c0b510e20881f94613dc0de81d60af68d64e21ac09f21db528de54' },
     { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '942f01565abe0befaa900223a35b01b30c49e18e95adee345a3489e0b99e5f05' },
     { kind: 'REPLACE', metadata: null, version: '2', golden: 'b1317950beb2b17c908c971326b4c79cce3c6c69735372eadb46a4a04fff5c28' },
   ];
@@ -47,6 +47,7 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
       assert.equal(response.operation.result.version, version);
       // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2. Ola 5: la cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
       // Ola 6 S9: la lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
+      // Ola 8: IMPORT añade una sola sentencia, SELECT look_reach($1, 'FIRST_BEAT') con el dueño (sin ella la huella es la anterior, 8ccca083…).
       assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
     });
   }

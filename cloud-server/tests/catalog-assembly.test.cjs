@@ -121,7 +121,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.equal(f.input('publishGateway'), null);
   assert.equal(f.input('direct'), null);
   assert.equal(services.social, null, 'sin BEATGALER_SOCIAL_ENABLED no hay amigos ni Inbox');
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off history=off cowork=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=off doors=off share=off social=off history=off cowork=off looks=off');
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
@@ -150,7 +150,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(typeof f.input('monitor').operator.monitorOnce, 'function');
   assert.equal(services.drawers, f.drawers);
   assert.equal(services.stopMembershipMonitor, f.stopMonitor);
-  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off history=off cowork=off');
+  assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off history=off cowork=off looks=off');
 });
 
 test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
@@ -194,7 +194,7 @@ test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL
     assert.deepEqual(wired, { pool: f.pool, authority: f.authority, fileKeys: f.fileKeys, inbox: f.social.inbox }, 'guardar una copia recibe el Inbox social por inyección');
     assert.deepEqual(await resolveAccess('user-2'), f.limits, 'el límite de copias sale de la misma cuota de Access');
     assert.equal(f.input('sweep').inbox, f.social.inbox);
-    assert.match(f.input('log'), / doors=off share=off social=on history=off cowork=off$/);
+    assert.match(f.input('log'), / doors=off share=off social=on history=off cowork=off looks=off$/);
   }
   const off = fixture(t, { cutoverAuthority: 'json' });
   assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');
@@ -342,13 +342,13 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   // Todo apagado: ni historial ni Cowork, y las operaciones no reciben piezas de Cowork.
   let r = await run({});
   assert.deepEqual([r.services.history, r.services.cowork, r.operations.cowork], [null, null, null]);
-  assert.match(r.log, / history=off cowork=off$/);
+  assert.match(r.log, / history=off cowork=off looks=off$/);
 
   // Solo el historial: sus cuatro órdenes del dueño; Cowork sigue apagado aunque estén las puertas y los amigos.
   r = await run({ BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' });
   assert.deepEqual(Object.keys(r.services.history).sort(), ['getHistory', 'issueHistoryAccess', 'listHistory', 'restore']);
   assert.deepEqual([r.services.cowork, r.operations.cowork], [null, null]);
-  assert.match(r.log, / history=on cowork=off$/);
+  assert.match(r.log, / history=on cowork=off looks=off$/);
 
   // La bandera de Cowork sin amigos (o sin historial) no enciende nada: config.js ya la apaga.
   for (const env of [{ ...COWORK_ENV, BEATGALER_SOCIAL_ENABLED: 'false' }, { ...COWORK_ENV, BEATGALER_HISTORY_ENABLED: 'false' }]) {
@@ -365,7 +365,13 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   assert.equal(typeof r.operations.cowork.doorStore.loadFacts, 'function');
   assert.equal(r.operations.cowork.lockUsers, require('../social/graph').lockUsers);
   assert.equal(f.input('doors').catalogConfig.coworkEnabled, true);
-  assert.match(r.log, / history=on cowork=on$/);
+  assert.match(r.log, / history=on cowork=on looks=off$/);
+
+  // Ola 8: la foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
+  assert.equal(r.services.looks, null);
+  r = await run({ BEATGALER_LOOKS_ENABLED: 'true' });
+  assert.deepEqual(Object.keys(r.services.looks).sort(), ['createCodeInTx', 'equip', 'giftInTx', 'looksOf', 'markSeen', 'me', 'redeem']);
+  assert.match(r.log, / looks=on$/);
 
   // El worker instala las operaciones delegadas: también recibe las piezas de Cowork con las banderas encendidas, y ninguna sin ellas.
   for (const [env, on] of [[COWORK_ENV, true], [{}, false]]) {

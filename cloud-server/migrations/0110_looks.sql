@@ -1,0 +1,186 @@
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+-- Ola 8 · fase 1 (DISENO-OLA8 §§3-6, §14.2): la foto de perfil por capas. Aditiva e inerte: sin piezas en look_items nadie recibe nada,
+-- y sin BEATGALER_LOOKS_ENABLED /looks/v1 responde 404. Las piezas y la paleta son DATOS (looks/catalog.json, cargados con
+-- operator/looks-cli.js sync), no esquema: cambiar la paleta no necesita otra migración.
+--  - Nunca una foto real: cada capa es un color, un degradado o un SVG de BeatGaler sobre la silueta (marco 1024).
+--  - Al crear la cuenta: un fondo y un color de silueta al azar que se distingan (contraste >= 1.8:1), y las piezas de bienvenida
+--    (el Beta Hat hasta el fin de V2), puestas. Nada se elige libremente: lo demás se regala (metas, códigos, regalos, temporadas).
+--  - Una pieza puesta tiene que ser tuya (FK a look_user_items) y de su lugar (FK a look_items(id, slot)).
+
+-- Las 6 pestañas aprobadas (19-dic) y los lugares de cada una; `draw` es el orden de dibujo, de atrás hacia adelante.
+CREATE TABLE look_slots (
+  slot text PRIMARY KEY CHECK (slot ~ '^[A-Z]{2,16}$'),
+  layer text NOT NULL CHECK (layer IN ('BACKGROUND', 'SILHOUETTE', 'HEAD', 'HAT', 'ACCESSORY', 'EXTRA')),
+  draw smallint NOT NULL UNIQUE CHECK (draw BETWEEN 1 AND 99),
+  required boolean NOT NULL
+);
+INSERT INTO look_slots(slot, layer, draw, required) VALUES
+  ('BACKGROUND', 'BACKGROUND', 10, true),
+  ('SILHOUETTE', 'SILHOUETTE', 20, true),
+  ('HEAD', 'HEAD', 30, false),
+  ('NECK', 'ACCESSORY', 40, false),
+  ('EYES', 'ACCESSORY', 50, false),
+  ('HAT', 'HAT', 60, false),
+  ('EARS', 'ACCESSORY', 70, false),
+  ('STICKER', 'EXTRA', 80, false),
+  ('BORDER', 'EXTRA', 90, false),
+  ('TILT', 'EXTRA', 95, false);
+
+-- El catálogo de piezas. asset_json: {kind:'COLOR',color} | {kind:'GRADIENT',angle,stops} | {kind:'SVG',src} | {kind:'IMAGE',src} |
+-- {kind:'TILT',degrees}; un fondo puede traer front (la parte que pasa por delante de la cabeza). lum: luminancia relativa (0..1) de los
+-- colores de inicio, para el contraste del sorteo. starter: entra en el sorteo al crear la cuenta. welcome: se regala y se pone al crearla
+-- (Beta Hat hasta el fin de V2). RETIRED: ya no se regala ni se sortea; quien la tiene la conserva.
+CREATE TABLE look_items (
+  id text PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9-]{1,47}$'),
+  slot text NOT NULL REFERENCES look_slots(slot),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+  asset_json text NOT NULL CHECK (octet_length(asset_json) BETWEEN 2 AND 2048),
+  lum real CHECK (lum BETWEEN 0 AND 1),
+  starter boolean NOT NULL DEFAULT false,
+  welcome boolean NOT NULL DEFAULT false,
+  state text NOT NULL DEFAULT 'ACTIVE' CHECK (state IN ('ACTIVE', 'RETIRED')),
+  sort integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (id, slot),
+  CHECK (NOT starter OR (slot IN ('BACKGROUND', 'SILHOUETTE') AND lum IS NOT NULL)),
+  CHECK (NOT (starter AND welcome))
+);
+
+-- Metas: al cumplirse, sus piezas se regalan (la primera: subir el primer beat → audífonos claros y oscuros).
+CREATE TABLE look_milestones (
+  id text PRIMARY KEY CHECK (id ~ '^[A-Z][A-Z0-9_]{1,31}$'),
+  metric text NOT NULL CHECK (metric IN ('BEATS_UPLOADED')),
+  target integer NOT NULL CHECK (target > 0),
+  state text NOT NULL DEFAULT 'ACTIVE' CHECK (state IN ('ACTIVE', 'RETIRED')),
+  sort integer NOT NULL DEFAULT 0
+);
+CREATE TABLE look_milestone_items (
+  milestone_id text NOT NULL REFERENCES look_milestones(id) ON DELETE CASCADE,
+  item_id text NOT NULL REFERENCES look_items(id),
+  PRIMARY KEY (milestone_id, item_id)
+);
+
+-- La colección de cada cuenta. seen_at NULL: pieza nueva que la cuenta aún no vio (el punto en su foto).
+CREATE TABLE look_user_items (
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id text NOT NULL REFERENCES look_items(id),
+  source text NOT NULL CHECK (source IN ('STARTER', 'WELCOME', 'MILESTONE', 'GIFT', 'CODE', 'SEASON')),
+  source_ref text CHECK (char_length(source_ref) BETWEEN 1 AND 128),
+  granted_at timestamptz NOT NULL DEFAULT now(),
+  seen_at timestamptz,
+  PRIMARY KEY (user_id, item_id)
+);
+CREATE INDEX look_user_items_item_idx ON look_user_items(item_id);
+
+-- Aviso en el Inbox cuando el dueño de BeatGaler te regala una pieza (regalo directo; las metas y los códigos no avisan, se ven en la foto).
+INSERT INTO social_notification_kinds(kind, retention_days, grouped, introduced_in) VALUES ('LOOK_GIFT', 90, false, '0110');
+
+-- La foto de cada cuenta: version es su ETag (sube con cada cambio de lo puesto o de la colección).
+CREATE TABLE look_profiles (
+  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE look_profile_slots (
+  user_id text NOT NULL REFERENCES look_profiles(user_id) ON DELETE CASCADE,
+  slot text NOT NULL REFERENCES look_slots(slot),
+  item_id text NOT NULL,
+  PRIMARY KEY (user_id, slot),
+  FOREIGN KEY (item_id, slot) REFERENCES look_items(id, slot),
+  FOREIGN KEY (user_id, item_id) REFERENCES look_user_items(user_id, item_id) ON DELETE CASCADE
+);
+
+-- A lo sumo 2 accesorios puestos a la vez (uno por zona ya lo da la clave). El fondo y la silueta no se quitan (lo comprueba el servicio).
+CREATE FUNCTION look_accessory_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (SELECT count(*) FROM look_profile_slots p JOIN look_slots s USING (slot) WHERE p.user_id = NEW.user_id AND s.layer = 'ACCESSORY') > 2 THEN
+    RAISE EXCEPTION 'CATALOG_NATIVE_RULE: at most 2 accessories' USING ERRCODE = 'BGN04', DETAIL = 'user_id=' || NEW.user_id;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER look_accessory_guard AFTER INSERT OR UPDATE ON look_profile_slots DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION look_accessory_guard();
+
+-- Códigos del dueño: solo se guarda el hash (sha256 hex del código normalizado). uses <= max_uses; una vez por cuenta.
+CREATE TABLE look_codes (
+  code_hash text PRIMARY KEY CHECK (code_hash ~ '^[0-9a-f]{64}$'),
+  item_id text NOT NULL REFERENCES look_items(id),
+  max_uses integer NOT NULL CHECK (max_uses > 0),
+  uses integer NOT NULL DEFAULT 0 CHECK (uses >= 0),
+  expires_at timestamptz,
+  note text CHECK (char_length(note) <= 200),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (uses <= max_uses)
+);
+CREATE TABLE look_code_redemptions (
+  code_hash text NOT NULL REFERENCES look_codes(code_hash) ON DELETE CASCADE,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  redeemed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (code_hash, user_id)
+);
+
+-- Regala una pieza ACTIVE (idempotente). → true si es nueva para la cuenta. Sube la versión de su foto si ya existe.
+CREATE FUNCTION look_grant(p_user text, p_item text, p_source text, p_ref text) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE added boolean;
+BEGIN
+  INSERT INTO look_user_items(user_id, item_id, source, source_ref)
+    SELECT p_user, i.id, p_source, p_ref FROM look_items i WHERE i.id = p_item AND i.state = 'ACTIVE'
+    ON CONFLICT (user_id, item_id) DO NOTHING;
+  added := FOUND;
+  IF added THEN UPDATE look_profiles SET version = version + 1, updated_at = now() WHERE user_id = p_user; END IF;
+  RETURN added;
+END $$;
+
+-- La foto de inicio, una vez por cuenta (idempotente): un fondo y una silueta al azar con contraste >= 1.8:1, y las piezas de
+-- bienvenida puestas. Sin colores de inicio en el catálogo no hace nada (la carga del catálogo y el relleno la crean después).
+-- → true si la creó ahora.
+CREATE FUNCTION look_start(p_user text) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE bg look_items; sil look_items; w record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM look_profiles WHERE user_id = p_user) THEN RETURN false; END IF;
+  SELECT b.* INTO bg FROM look_items b WHERE b.starter AND b.state = 'ACTIVE' AND b.slot = 'BACKGROUND'
+    AND EXISTS (SELECT 1 FROM look_items s WHERE s.starter AND s.state = 'ACTIVE' AND s.slot = 'SILHOUETTE'
+      AND (greatest(s.lum, b.lum) + 0.05) / (least(s.lum, b.lum) + 0.05) >= 1.8)
+    ORDER BY random() LIMIT 1;
+  IF NOT FOUND THEN RETURN false; END IF;
+  SELECT s.* INTO sil FROM look_items s WHERE s.starter AND s.state = 'ACTIVE' AND s.slot = 'SILHOUETTE'
+    AND (greatest(s.lum, bg.lum) + 0.05) / (least(s.lum, bg.lum) + 0.05) >= 1.8
+    ORDER BY random() LIMIT 1;
+  INSERT INTO look_profiles(user_id) VALUES (p_user) ON CONFLICT (user_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN false; END IF; -- otra transacción la creó primero
+  INSERT INTO look_user_items(user_id, item_id, source) VALUES (p_user, bg.id, 'STARTER'), (p_user, sil.id, 'STARTER') ON CONFLICT DO NOTHING;
+  INSERT INTO look_profile_slots(user_id, slot, item_id) VALUES (p_user, 'BACKGROUND', bg.id), (p_user, 'SILHOUETTE', sil.id);
+  FOR w IN SELECT id, slot FROM look_items WHERE welcome AND state = 'ACTIVE' ORDER BY sort, id LOOP
+    INSERT INTO look_user_items(user_id, item_id, source) VALUES (p_user, w.id, 'WELCOME') ON CONFLICT DO NOTHING;
+    INSERT INTO look_profile_slots(user_id, slot, item_id) VALUES (p_user, w.slot, w.id) ON CONFLICT DO NOTHING;
+  END LOOP;
+  RETURN true;
+END $$;
+
+-- Una meta cumplida: regala sus piezas (idempotente). → cuántas piezas nuevas. Sin la meta en el catálogo, 0.
+CREATE FUNCTION look_reach(p_user text, p_milestone text) RETURNS integer LANGUAGE plpgsql AS $$
+DECLARE n integer := 0; it record;
+BEGIN
+  FOR it IN SELECT mi.item_id FROM look_milestone_items mi JOIN look_milestones m ON m.id = mi.milestone_id
+    WHERE m.id = p_milestone AND m.state = 'ACTIVE' ORDER BY mi.item_id LOOP
+    IF look_grant(p_user, it.item_id, 'MILESTONE', p_milestone) THEN n := n + 1; END IF;
+  END LOOP;
+  RETURN n;
+END $$;
+
+-- La cuenta queda terminada (provisional_id pasa a NULL, correo u OAuth) o nace terminada: su foto de inicio en la misma transacción.
+CREATE FUNCTION look_user_finished() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM look_start(NEW.id);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER look_user_finished AFTER UPDATE OF provisional_id ON users
+  FOR EACH ROW WHEN (OLD.provisional_id IS NOT NULL AND NEW.provisional_id IS NULL) EXECUTE FUNCTION look_user_finished();
+CREATE TRIGGER look_user_born AFTER INSERT ON users
+  FOR EACH ROW WHEN (NEW.provisional_id IS NULL) EXECUTE FUNCTION look_user_finished();
+
+COMMIT;
