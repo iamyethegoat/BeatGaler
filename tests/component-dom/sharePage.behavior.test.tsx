@@ -74,6 +74,15 @@ describe.each([390, 1440])("visitor's pack page at %ipx", (width) => {
     expect(button("Pause")).toBeDefined();
   });
 
+  it("each row puts its download first and the ⋮ menu at the far end", async () => {
+    const { session } = sessionDouble(PACK);
+    act(() => { root = createRoot(host); root.render(<SharePackPage session={{ ...session, report: { doorToken: "fake-door", submit: vi.fn() } }} />); });
+    await settle();
+    const labels = (row: HTMLElement) => [...row.querySelectorAll(".sm-row-actions button")].map((b) => b.getAttribute("aria-label"));
+    expect(labels(rows()[0])).toEqual(["Download Vanta", "More options for Vanta"]);
+    expect(labels(rows()[2])).toEqual(["More options for Fable"]); // no MP3 ready: only the menu, still at the end
+  });
+
   it("tapping a row plays that beat", async () => {
     const { audio, media } = await show(PACK, width);
     act(() => rows()[1].click());
