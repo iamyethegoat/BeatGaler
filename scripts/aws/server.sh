@@ -4,11 +4,12 @@
 #   bash scripts/aws/server.sh set CLAVE=valor [...]       escribe o cambia esas claves (solo BEATGALER_*; sin secretos)
 #   bash scripts/aws/server.sh restart                     reinicia Cloud y worker (leen las banderas al arrancar)
 #   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native inspect …, looks sync …, drawers status …
+#   bash scripts/aws/server.sh backup                      snapshot manual de RDS galer-cloud-prod (antes de cada deploy); espera a que esté lista
 # Requiere AWS CLI con sesión válida, como scripts/aws/deploy.sh. Cada orden espera su resultado y lo imprime.
 set -euo pipefail
 command -v aws >/dev/null || { echo "STOP: no encuentro aws. Ábrelo desde Git Bash (no el bash de WSL): & 'C:\\Program Files\\Git\\bin\\bash.exe' scripts/aws/server.sh env" >&2; exit 5; }
 cd "$(git rev-parse --show-toplevel)"
-REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; FILE=/etc/beatgaler-production.env
+REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; FILE=/etc/beatgaler-production.env; DB=galer-cloud-prod
 # Lo que `env` enseña: banderas y destinos de avisos, nunca claves ni URLs con credenciales.
 SHOWN='^(export )?BEATGALER_([A-Z0-9_]+_ENABLED|MODERATION_ALERT_TO|MAIL_PROVIDER)='
 SAFE_VALUE='^[A-Za-z0-9@._+:/-]{0,200}$'
@@ -47,5 +48,12 @@ case "${1:-}" in
     shift; [ $# -gt 0 ] || { echo "usage: server.sh start <orden> [opciones]" >&2; exit 64; }
     for a in "$@"; do [[ "$a" =~ $SAFE_ARG ]] || { echo "STOP: argumento no permitido: $a" >&2; exit 64; }; done
     run "sudo -u ec2-user /usr/local/bin/beatgaler-start $*" ;;
-  *) sed -n 2,7p "$0"; exit 64 ;;
+  backup)
+    # Mismo nombre que los despliegues anteriores (galer-cloud-prod-pre-<sha>), más la hora para no chocar.
+    snap="$DB-pre-$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M)"
+    aws rds create-db-snapshot --region $REGION --db-instance-identifier $DB --db-snapshot-identifier "$snap" --query DBSnapshot.Status --output text
+    echo "esperando $snap (unos minutos)…"
+    aws rds wait db-snapshot-available --region $REGION --db-snapshot-identifier "$snap"
+    aws rds describe-db-snapshots --region $REGION --db-snapshot-identifier "$snap" --query "DBSnapshots[0].[DBSnapshotIdentifier,Status,SnapshotCreateTime]" --output text ;;
+  *) sed -n 2,8p "$0"; exit 64 ;;
 esac
