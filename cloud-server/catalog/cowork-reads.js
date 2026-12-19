@@ -3,13 +3,15 @@
 // autoriza sus ediciones (cowork-access.scopeSql). Dan lo que el colaborador necesita para editar: la versión del beat (ETag fuerte "N",
 // la que piden If-Match del PATCH y del REPLACE), la versión del permiso, la era y la época de la biblioteca del dueño y las posiciones
 // actuales (para pedir acceso por /shared/...?grantId). Cualquier negativa es el mismo 404: permiso ajeno, cerrado o pendiente, beat
-// fuera del alcance, biblioteca o plan del dueño no disponibles. Nunca la puntuación del dueño ni campos internos del documento.
+// fuera del alcance, biblioteca o plan del dueño no disponibles. Nunca la puntuación del dueño ni campos internos del documento: la
+// puntuación que lleva cada beat (myRating) es la personal del colaborador (0094).
 
 const { CatalogAuthorityError } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { COWORK, HISTORY_PAGE } = require('./history-contract');
 const { enabled, ownerOf, scopeSql } = require('./cowork-access');
 const { listSharedFolders } = require('./cowork-gallery');
+const { myRatingSql } = require('./cowork-ratings');
 
 const docKey = (field) => (field === 'crop' ? 'image_crop' : field);
 const metadataOf = (legacyJson) => {
@@ -20,10 +22,11 @@ const SLOTS_SQL = `(SELECT coalesce(json_agg(json_build_object('slotKey', cf.slo
     FROM catalog_current_files cf JOIN catalog_file_versions v
       ON v.user_id = cf.user_id AND v.generation_id = cf.generation_id AND v.beat_id = cf.beat_id AND v.file_id = cf.file_id
     WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id) AS slots`;
-const BEAT_SQL = `SELECT b.beat_id, b.version::text AS version, b.legacy_json, ${SLOTS_SQL} ${scopeSql}`;
+const BEAT_SQL = `SELECT b.beat_id, b.version::text AS version, b.legacy_json, ${myRatingSql('$2')} AS my_rating, ${SLOTS_SQL} ${scopeSql}`;
 const GRANT_SQL = `SELECT c.version::text AS version FROM catalog_cowork c
   WHERE c.user_id = $1 AND c.guest_id = $2 AND c.grant_id = $3 AND c.state = 'ACTIVE' AND c.generation_id = $4`;
-const beatDto = (r) => ({ beatId: r.beat_id, version: r.version, etag: `"${r.version}"`, metadata: metadataOf(r.legacy_json), slots: r.slots });
+// myRating: MI puntuación personal del beat (0094; 0 sin estrellas), la que muestran las estrellas de mi Edit. Nunca la del dueño.
+const beatDto = (r) => ({ beatId: r.beat_id, version: r.version, etag: `"${r.version}"`, metadata: metadataOf(r.legacy_json), myRating: Number(r.my_rating), slots: r.slots });
 
 function createCoworkReads({ pool, libraryTx, catalogConfig, resolveAccess, cursorSigner }) {
   if (!enabled(catalogConfig)) return null;

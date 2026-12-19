@@ -19,10 +19,11 @@ export const isSharedKey = (id: string | null | undefined): id is string => type
 export interface SharedBeatRef { key: string; ownerId: string; beatId: string; handle: string; displayName: string; grantId: string; grantVersion: string; era: string; epoch: string; version: string; playbackFileId: string | null; artwork: { fileId: string; revision: string } | null }
 const coworkTargetOf = (ref: SharedBeatRef): CoworkTarget => ({ grantId: ref.grantId, grantVersion: ref.grantVersion, ownerId: ref.ownerId, era: ref.era, epoch: ref.epoch });
 
-/** A shared item as this Gallery keeps it: its key as `id`, no rating (only the owner rates; the card shows no stars). Mine pass as they are. */
+/** A shared item as this Gallery keeps it: its key as `id` and MY stars on it (the server sends my personal rating, never the owner's;
+ *  an older server sent null: none). Mine pass as they are. */
 export function normalizeMixedItem(item: CatalogBeatDto): CatalogBeatDto {
   if (!item.owner || !item.grant || item.ownerBeatId !== undefined) return item;
-  return { ...item, id: sharedItemKey(item.owner.userId, item.id), ownerBeatId: item.id, rating: 0, shared: false, copy: null };
+  return { ...item, id: sharedItemKey(item.owner.userId, item.id), ownerBeatId: item.id, rating: item.rating ?? 0, shared: false, copy: null };
 }
 function sharedRefOf(item: CatalogBeatDto): SharedBeatRef | null {
   if (!item.owner || !item.grant || item.ownerBeatId === undefined) return null;

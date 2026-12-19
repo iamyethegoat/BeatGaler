@@ -4,13 +4,14 @@
 // pseudo-faceta SHARED da cuántos son. Solo con Cowork encendido (cowork-access.enabled); apagado, queries.js no llama a nada de aquí.
 //  - El alcance es el de cowork-access.guestScopeSql (el mismo predicado que autoriza el permiso) más el plan vigente del dueño, que se
 //    resuelve antes de la transacción (resolveAccess, igual que cowork-reads) y entra como lista de dueños.
-//  - Un beat compartido nunca lleva mi puntuación ni la del dueño (rating null; en el orden por puntuación cuenta como sin puntuar), ni
-//    el punto de compartido del dueño, ni es una copia; no ocupa cuota (los contadores de mi biblioteca no lo ven).
+//  - Un beat compartido nunca lleva la puntuación del dueño: lleva la MÍA, personal (0094, cowork-ratings; 0 sin estrellas), y por ella
+//    ordena sort=rating. Tampoco el punto de compartido del dueño, ni es una copia; no ocupa cuota (los contadores de mi biblioteca no lo ven).
 //  - Todo en SQL, por keyset: cada rama (mis beats por su índice ordenado; los compartidos, acotados por los permisos) da como mucho
 //    LIMIT+1 claves y la unión elige la página. Nunca se cargan bibliotecas en memoria.
 
 const { guestGrantsSql, guestScopeSql, sharedBeatJoinSql, availableBeat, availableFolder } = require('./cowork-access');
 const { publicProfileSql } = require('./public-visibility');
+const { myRatingSql } = require('./cowork-ratings');
 
 const SHARED_KEY = 'SHARED';
 
@@ -26,10 +27,13 @@ async function sharedOwners(pool, guestId, resolveAccess) {
 const sharedFromSql = (owners, grant = null) => `FROM (${guestScopeSql('$1', owners, grant)}) sh ${sharedBeatJoinSql}`;
 
 // El conjunto compartido (CTE MATERIALIZED, base de la página y de totalShared): el permiso de cada fila y las columnas del beat que leen
-// el orden y los filtros, con sus nombres de catalog_beats, para usar el CTE con alias b sin volver a la tabla.
-const SHARED_SET_COLUMNS = ['user_id', 'generation_id', 'beat_id', 'rating_display', 'manual_rank', 'name_display', 'bpm_sort_class', 'bpm_sort',
+// el orden y los filtros, con sus nombres de catalog_beats, para usar el CTE con alias b sin volver a la tabla. Su rating_display es MI
+// puntuación personal del beat (0094; 0 sin estrellas), nunca la del dueño: así sort=rating ordena lo compartido por mis estrellas con la
+// misma tupla que lo mío.
+const SHARED_SET_COLUMNS = ['user_id', 'generation_id', 'beat_id', 'manual_rank', 'name_display', 'bpm_sort_class', 'bpm_sort',
   'name_search', 'key_search', 'bpm_display', 'search_text'];
-const sharedSetSql = (owners, grant = null) => `SELECT sh.grant_id, sh.grant_version, sh.era, sh.epoch, ${SHARED_SET_COLUMNS.map((c) => `b.${c}`).join(', ')} ${sharedFromSql(owners, grant)}`;
+const sharedSetSql = (owners, grant = null) => `SELECT sh.grant_id, sh.grant_version, sh.era, sh.epoch, ${SHARED_SET_COLUMNS.map((c) => `b.${c}`).join(', ')},
+    ${myRatingSql('$1')} AS rating_display ${sharedFromSql(owners, grant)}`;
 
 // Ficha pública del dueño: el handle de su perfil público si lo es, si no su nombre de usuario (como social-profiles.loadUserCards).
 // Nunca correo ni datos privados. Sin foto: la de perfil (catalog_profile_images) no se sirve a nadie todavía («Coming soon»), así que la
@@ -43,7 +47,7 @@ const OWNER_JOIN_SQL = `LEFT JOIN users ou ON pick.grant_id IS NOT NULL AND ou.i
 // (grantId y grantVersion en el cuerpo, era y época de SU biblioteca en las cabeceras, version del beat en If-Match).
 function decorate(dto, row) {
   if (!row.grant_id) return { ...dto, owner: null, grant: null };
-  return { ...dto, rating: null, shared: false, copy: null, owner: row.owner_card,
+  return { ...dto, rating: Number(row.my_rating ?? 0), shared: false, copy: null, owner: row.owner_card,
     grant: { grantId: row.grant_id, grantVersion: row.grant_version, era: row.owner_era, epoch: row.owner_epoch } };
 }
 

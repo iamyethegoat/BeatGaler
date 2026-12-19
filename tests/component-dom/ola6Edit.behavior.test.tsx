@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Ola 6 · «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
-// as one row under the cover that opens its own window, for the owner of the beat only and only where Galer Cloud announces it; and conflict B: when someone else saved
+// as one row under the cover that opens its own window, where Galer Cloud announces it (the owner's; and, owner's decision of 2026-12-19, a
+// collaborator's through the grant, without «Restore this version»); the collaborator's Edit is the same window with MY stars (personal,
+// never the owner's) and no price; and conflict B: when someone else saved
 // first, a window of its own lists my unsaved changes with «See current version» and «Save mine», for the owner's own edit and for a
 // collaborator's edit through a grant. The Gallery runs on the catalog's doubles; history and Cowork routes on tests/helpers/ola6FakeServer.
 import React, { act } from "react";
@@ -10,7 +12,8 @@ import Drawer from "../../src/components/Drawer";
 import { createCatalogServices, type CatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { createCatalogCoworkApi } from "../../src/features/library/catalog/catalogCoworkApi";
-import { createCoworkBeatEdit } from "../../src/features/library/catalog/coworkBeatEdit";
+import { createCoworkBeatEdit, withCoworkMetadata } from "../../src/features/library/catalog/coworkBeatEdit";
+import { BeatHistory } from "../../src/features/library/catalog/BeatHistory";
 import type { MediaGrant } from "../../src/features/library/catalog/catalogMediaClient";
 import type { Beat } from "../../src/types";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
@@ -301,12 +304,24 @@ describe("version history inside Edit", () => {
     expect(g.ola6.calls).toEqual([]);
   });
 
-  it("is the owner's alone: a collaborator editing a shared beat never sees it", async () => {
+  it("a collaborator sees it too (owner's decision, 19-dic), read through the grant; listening and downloading, never «Restore this version»", async () => {
     const c = await mountCollaborator();
-    expect(document.querySelector("[data-beat-object]")).not.toBeNull();
-    expect(history()).toBeNull();
-    expect(document.body.textContent).not.toContain("Version history");
-    expect(c.server.calls.some((call) => call.path.includes("/history"))).toBe(false);
+    expect(history()!.querySelector("button")!.textContent).toBe("Version history · 2 versionsLast change Yesterday, 9:40 PM · Mika›");
+    expect(c.server.calls.filter((call) => call.path.includes("/history")).map((call) => call.path)).toEqual([`/cowork/${grantId(1)}/beats/b-haze/history`]);
+    expect(c.server.calls.some((call) => call.path.startsWith("/beats/"))).toBe(false);
+    const window = await openHistory();
+    expect(window.textContent).toContain("Haze");
+    await press(rowOf("Yesterday, 9:40 PM", window));
+    const opened = window.querySelector(".bgo-history-open")!;
+    expect(opened.textContent).toContain("haze_v6.mp3");
+    expect(byText("Restore this version", window)).toBeUndefined();
+    expect(document.body.textContent).not.toContain("Restore");
+    await press(byLabel("Download this MP3", opened));
+    expect(c.server.calls.at(-1)).toMatchObject({ method: "POST", path: `/cowork/${grantId(1)}/beats/b-haze/history/${historyId(6)}/files/MASTER/access` });
+    expect(c.grantedFile).toHaveBeenCalledOnce();
+    await press(byLabel("Listen to the Yesterday, 9:40 PM version", window));
+    expect(c.acquireGranted).toHaveBeenCalledOnce();
+    expect(c.server.calls.some((call) => call.path.endsWith("/restore"))).toBe(false);
   });
 });
 
@@ -354,10 +369,43 @@ describe("Edit's layout (owner's choice «1a», 19-dic)", () => {
     expect(chosen.map((c) => c.firstElementChild!.textContent)).toEqual(["odd", "t1"]);
   });
 
-  it("a collaborator's Edit has the same line without Price, and no stars", async () => {
+  it("a collaborator's Edit is the same window: BPM and Key take the whole line (no Price, no hole), MY stars, the history row", async () => {
     await mountCollaborator();
     expect(facts()).toEqual(["BPM", "Key"]);
-    expect(document.querySelector("[data-beat-object] .bgo-stars")).toBeNull();
+    expect(document.querySelector("[data-beat-object] .bgo-facts")!.getAttribute("data-cols")).toBe("2");
+    const stars = document.querySelector("[data-beat-object] .bgo-stars")!;
+    expect([...stars.querySelectorAll('button[aria-pressed="true"]')].length).toBe(2); // mine, not the owner's 4
+    expect(history()).not.toBeNull();
+  });
+
+  it("the owner's Edit keeps its three columns", async () => {
+    await (await mountGallery()).openEdit("g1");
+    expect(document.querySelector("[data-beat-object] .bgo-facts")!.hasAttribute("data-cols")).toBe(false);
+  });
+});
+
+describe("personal stars on a shared beat (owner's decision, 19-dic)", () => {
+  it("are mine: changing them saves my own rating through the grant, never the owner's (no PATCH of the beat for them)", async () => {
+    const c = await mountCollaborator();
+    await press(byLabel("4 of 5 stars"));
+    await press(byText("Save changes"));
+    await flush();
+    const rated = c.server.calls.filter((call) => call.path.endsWith("/rating"));
+    expect(rated).toEqual([expect.objectContaining({ method: "PATCH", path: `/cowork/${grantId(1)}/beats/b-haze/rating`, body: { rating: 4 } })]);
+    expect(c.patches()).toEqual([]);
+    expect(c.server.state.ownerBeats[0]).toMatchObject({ version: 7, myRating: 4, metadata: { rating: 4 } });
+    expect(c.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("with other changes: the beat's PATCH carries no rating, then my stars", async () => {
+    const c = await mountCollaborator();
+    type(bpmInput(), "90");
+    await press(byLabel("5 of 5 stars"));
+    await press(byText("Save changes"));
+    await flush();
+    expect(c.patches().map((call) => call.body)).toEqual([{ grantVersion: "2", patch: { bpm: "90" } }]);
+    expect(c.server.calls.filter((call) => call.path.endsWith("/rating")).map((call) => call.body)).toEqual([{ rating: 5 }]);
+    expect(c.server.state.ownerBeats[0]).toMatchObject({ version: 8, myRating: 5, metadata: { bpm: "90", rating: 4 } });
   });
 });
 
@@ -406,23 +454,32 @@ describe("conflict B on the owner's own beat", () => {
   });
 });
 
-/** Drawer on the owner's beat «b-haze» through an active grant, as whoever opens Edit for shared beats mounts it. */
+/** Drawer on the owner's beat «b-haze» through an active grant, as whoever opens Edit for shared beats mounts it (CatalogAppShell: the
+ *  grant's save and conflict window, and the history through the grant). The owner rated it 4; I rated it 2. */
 async function mountCollaborator() {
   const G = grantId(1);
+  const mp3 = (filename: string) => [{ slotKey: "MASTER", role: "MASTER", filename }];
   const server = ola6Server(undefined, { viewerId: "u-me", libraries: { "u-owner": LIB },
     grants: [{ grantId: G, ownerId: "u-owner", guestId: "u-me", state: "ACTIVE", version: 2, target: "BEAT", targetId: "b-haze", name: "Haze", beatIds: ["b-haze"] }],
-    ownerBeats: [{ ownerId: "u-owner", beatId: "b-haze", version: 7, metadata: { name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4 }, slots: [{ slotKey: "MASTER", role: "MASTER", filename: "haze.mp3" }] }] });
+    ownerBeats: [{ ownerId: "u-owner", beatId: "b-haze", version: 7, metadata: { name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4 }, slots: mp3("haze.mp3"), myRating: 2, currentActor: "u-mika",
+      history: [{ historyId: historyId(6), version: 6, actor: "u-owner", archivedAt: local(2026, 11, 18, 21, 40), changed: { fields: ["bpm"], slots: [] }, metadata: { name: "Haze", bpm: "80", key: "A", tags: [] }, files: mp3("haze_v6.mp3") }] }] });
   const cowork = createCatalogCoworkApi({ fetchImpl: server.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-me", epoch: "4" }) });
   const read = await cowork.getBeat(G, "b-haze");
-  const beat = { ...fakeBeats(1)[0], id: "b-haze", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4, folder_path: "", mp3_path: "", playback_path: "", image_base64: null } as unknown as Beat;
+  const shown = { ...fakeBeats(1)[0], id: "b-haze", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 0, folder_path: "", mp3_path: "", playback_path: "", image_base64: null } as unknown as Beat;
+  const beat = withCoworkMetadata(shown, read.beat);
   const edit = createCoworkBeatEdit({ cowork, read, historyKept: true });
+  const acquireGranted = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { url: "blob:earlier", cacheKey: "k", bytes: 3, release: vi.fn() }; });
+  const grantedFile = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { blob: new Blob(["mp3"]), mime: "audio/mpeg" }; });
+  const names: Record<string, string> = { "u-mika": "Mika", "u-owner": "Owner" };
+  const historyApi = cowork.history(read); // one per open Edit, as useSharedGallery keeps it
+  const renderHistory = ({ beat: b }: { beat: Beat; dirty: boolean }) => <BeatHistory beat={b} dirty={false} api={historyApi} media={{ acquireGranted, grantedFile }} viewerId="u-me" nameOf={async (id) => names[id] ?? null} />;
   const onClose = vi.fn();
-  mount(<Drawer beat={beat} mode="edit" rateable={false} onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} />);
+  mount(<Drawer beat={beat} mode="edit" owned={false} onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} renderHistory={renderHistory} />);
   await flush();
   /** The owner saves first: Haze's name changes and its version moves on. */
   const ownerSaves = () => { const b = server.state.ownerBeats[0]; b.metadata.name = "Haze (owner)"; b.version++; };
-  const patches = () => server.calls.filter((c) => c.method === "PATCH");
-  return { server, onClose, ownerSaves, patches };
+  const patches = () => server.calls.filter((c) => c.method === "PATCH" && !c.path.endsWith("/rating")); // the beat's, not my stars
+  return { server, onClose, ownerSaves, patches, acquireGranted, grantedFile };
 }
 
 describe("conflict B on a collaborator's edit through a grant", () => {

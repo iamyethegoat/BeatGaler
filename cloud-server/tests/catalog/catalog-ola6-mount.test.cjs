@@ -63,6 +63,11 @@ const ROUTES = [
   ['GET', `/cowork/${G}/beats`, 'listBeats', null],
   ['GET', `/cowork/${G}/beats/b1`, 'getBeat', null],
   ['PATCH', `/cowork/${G}/beats/b1`, 'patchBeat', 'write'],
+  // Decisión del propietario (2026-12-19): el colaborador lee el historial por su permiso (sin restaurar) y pone sus propias estrellas.
+  ['GET', `/cowork/${G}/beats/b1/history`, 'guestListHistory', null],
+  ['GET', `/cowork/${G}/beats/b1/history/${H}`, 'guestGetHistory', null],
+  ['POST', `/cowork/${G}/beats/b1/history/${H}/files/MASTER/access`, 'guestIssueHistoryAccess', null],
+  ['PATCH', `/cowork/${G}/beats/b1/rating`, 'rateBeat', null],
   ['POST', `/cowork/${G}/operations`, 'createOperation', 'write'],
   ['GET', OP, 'getOperation', 'era'],
   ['POST', `${OP}/cancel`, 'cancelOperation', 'era'],
@@ -104,6 +109,12 @@ function fakes(calls, fail = () => null) {
         listFolders: record('listFolders', { items: [] }),
       },
       edits: { patchBeat: record('patchBeat', { beatId: 'b1', version: '13', revision: '4', noop: false, replay: false }) },
+      history: {
+        listHistory: record('guestListHistory', { currentVersion: '8', items: [], next: null }),
+        getHistory: record('guestGetHistory', { historyId: H, files: [] }),
+        issueHistoryAccess: record('guestIssueHistoryAccess', { fileId: 'f1' }),
+      },
+      ratings: { rateBeat: record('rateBeat', (a) => ({ beatId: a.beatId, ownerId: 'uo', rating: a.rating })) },
     },
     operations: { cowork: {
       createOperation: record('createOperation', { operationId: 'top-1', created: true }),
@@ -124,9 +135,9 @@ function fakes(calls, fail = () => null) {
 test('the manifest lists exactly these Ola 6 routes', () => {
   const listed = catalogManifest.endpoints.filter((e) => e.task.startsWith('Ola 6')).map((e) => `${e.method} ${e.path}`).sort();
   const norm = (p) => p.split('?')[0].replace(G, ':grantId').replace(H, ':historyId').replace('/top-1', '/:id').replace('/parts/m0', '/parts/:partKey')
-    .replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
+    .replace(":grantId/beats/b1", ":grantId/beats/:beatId").replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
   assert.deepEqual(ROUTES.map(([m, p]) => `${m} ${norm(p)}`).sort(), listed);
-  assert.equal(catalogManifest.version, 23);
+  assert.equal(catalogManifest.version, 24);
 });
 
 test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
@@ -136,7 +147,10 @@ test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant
   assert.match(beats.query.shared, /SHARED_SCOPE/);
   assert.match(beats.item, /owner\?, grant\?}$/);
   assert.match(beats.response, /totalShared\?}$/);
-  for (const field of ['owner{userId, handle, displayName}', 'grant{grantId, grantVersion, era, epoch}', 'rating null', 'CURSOR_STALE', 'idéntica']) assert.ok(beats.cowork.includes(field), field);
+  for (const field of ['owner{userId, handle, displayName}', 'grant{grantId, grantVersion, era, epoch}', 'MI puntuación personal', 'nunca la del dueño', 'CURSOR_STALE', 'idéntica']) assert.ok(beats.cowork.includes(field), field);
+  // Decisión del propietario (2026-12-19): el colaborador lee el historial por su permiso y restaurar sigue siendo solo del dueño.
+  assert.ok(!catalogManifest.endpoints.some((e) => e.path.startsWith('/cowork/') && e.path.endsWith('/restore')), 'no restore through a grant');
+  assert.match(of('PATCH', '/cowork/:grantId/beats/:beatId/rating').notes, /nunca cambia la puntuación del dueño/i);
   const facets = of('GET', '/facets');
   assert.match(facets.response, /sharedFacet\?}$/);
   assert.ok(facets.cowork.includes("{key:'SHARED', label:'Shared', count, fixed:true}"));
@@ -249,6 +263,20 @@ test('flags on: every route reaches its service with the session actor; orders n
     assert.deepEqual(inputOf('list'), { userId: 'ua', side: 'mine', limit: 3, cursor: null, grantId: G });
     const beat = await s.call('GET', `/catalog/v1/cowork/${G}/beats/b1`);
     assert.deepEqual([beat.status, beat.headers.get('etag'), beat.headers.get('cache-control')], [200, '"12"', 'no-store']);
+    // The collaborator's history (through the grant: never the owner's routes) and personal stars: the grant and beat from the path, the
+    // rating alone from the body. No restore route exists for a grant.
+    const seen = await s.call('GET', `/catalog/v1/cowork/${G}/beats/b1/history?limit=4&cursor=c2`, { 'x-catalog-epoch': '7' });
+    assert.deepEqual([seen.status, seen.headers.get('etag')], [200, '"8"']);
+    assert.deepEqual(inputOf('guestListHistory'), { userId: 'ua', grantId: G, beatId: 'b1', epoch: '7', limit: 4, cursor: 'c2' });
+    await s.call('GET', `/catalog/v1/cowork/${G}/beats/b1/history/${H}`);
+    assert.deepEqual(inputOf('guestGetHistory'), { userId: 'ua', grantId: G, beatId: 'b1', epoch: null, historyId: H });
+    await s.call('POST', `/catalog/v1/cowork/${G}/beats/b1/history/${H}/files/MASTER/access`, {}, { ...HOSTILE });
+    assert.deepEqual(inputOf('guestIssueHistoryAccess'), { userId: 'ua', grantId: G, beatId: 'b1', epoch: null, historyId: H, slotKey: 'MASTER' });
+    const restoreByGrant = await s.call('POST', `/catalog/v1/cowork/${G}/beats/b1/history/${H}/restore`, { ...W, 'if-match': '"12"' }, {});
+    assert.equal(restoreByGrant.status, 501, 'there is no restore through a grant');
+    const rated = await s.call('PATCH', `/catalog/v1/cowork/${G}/beats/b1/rating`, {}, { ...HOSTILE, rating: 4 });
+    assert.deepEqual([rated.status, rated.body], [200, { beatId: 'b1', ownerId: 'uo', rating: 4 }]);
+    assert.deepEqual(inputOf('rateBeat'), { userId: 'ua', grantId: G, beatId: 'b1', rating: 4 });
     // The collaborator forms of shared access and saved copies.
     const s2 = await serve({ doors: f.doors, copies: f.copies, cowork: f.cowork });
     try {

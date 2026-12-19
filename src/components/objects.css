@@ -158,6 +158,8 @@ button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-stars > button { height: 16px; position: relative; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-stars > button::after { content: ""; position: absolute; inset: -4px 0; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: var(--g) 0 0; }
+/* A beat shared with me has no price (only its owner sells): BPM and Key take the whole line, so its edges stay the owner's. */
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit][data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] > :is(label, .bgo-fact-price) { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] small { font-size: 12px; line-height: 16px; height: 16px; color: var(--bg-text-3); }
 .bgo-fact-price .bg-field[data-price] { border-radius: var(--bg-r-16); padding: 0 14px; }

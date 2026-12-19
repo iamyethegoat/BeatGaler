@@ -74,10 +74,12 @@ interface Props {
   expectedVersion?: string;
   /** Ola 6 · Edit: someone else saved first (409 VERSION_CONFLICT) → the conflict window (EditConflict.tsx). Absent: the error line. */
   conflict?: EditConflictPort;
-  /** Ola 6 · Edit: the owner's version history, a row under the cover that opens its own window. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
+  /** Ola 6 · Edit: the beat's version history, a row under the cover that opens its own window (the owner's, or a collaborator's through
+   *  the grant). `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
   renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
-  /** Ola 6: false on someone else's beat (shared through Cowork): only its owner rates and sells, so Edit and the detail show no stars, visibility or price. */
-  rateable?: boolean;
+  /** Ola 6: false on someone else's beat (shared through Cowork). Owner's decision (2026-12-19): the same Edit, with the stars (MINE, personal)
+   *  and the history; only the price and the visibility are the owner's, so they are not there (BPM and Key take the whole line). */
+  owned?: boolean;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -125,7 +127,7 @@ function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullab
   </div>;
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory, rateable = true }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory, owned = true }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -534,7 +536,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 </div>
               )}
               <input ref={imgRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif" onChange={e => { const file = e.target.files?.[0]; if (file) handleImageFile(file); e.currentTarget.value = ""; }} />
-              {/* The owner's version history: one row under the cover that opens its own window (Edit doesn't grow with the versions). */}
+              {/* The version history: one row under the cover that opens its own window (Edit doesn't grow with the versions). */}
               {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
             </div>
 
@@ -544,8 +546,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
                   <input id="bgo-beat-title" value={data.name} aria-label="Beat name" aria-invalid={duplicateNameError} onChange={e => { setData(d => ({ ...d, name: e.target.value })); if (duplicateNameError) { setDuplicateNameError(false); setError(null); } }} />
                 </label>
-                {rateable && <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />}
-                <div className="bgo-facts" data-edit="">
+                <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />
+                {/* Without the price (a beat shared with me) BPM and Key take the whole line: the grid's edges stay where they are. */}
+                <div className="bgo-facts" data-edit="" data-cols={editLayout && !(owned && !copy) ? "2" : undefined}>
                   <label>
                     <small>BPM</small>
                     <span className="bg-field bgo-fact-field" data-invalid={bpmValidation.valid ? undefined : ""}>
@@ -560,8 +563,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                     </span>
                     {keyValidation.valid === false && <em className="bgo-hint" data-tone="error">{keyValidation.reason}</em>}
                   </label>
-                  {/* The price is the owner's: a beat shared with me (not `rateable`) has none. */}
-                  {editLayout && rateable && !copy && (
+                  {/* The price is the owner's: a beat shared with me (not `owned`) has none. */}
+                  {editLayout && owned && !copy && (
                     <div className="bgo-fact-price">
                       <small>Price</small>
                       {soon("prices", <PriceField value={0} onChange={nothing} />)}
@@ -571,7 +574,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <TagField tags={data.tags} onChange={setTags} text={tagText} onText={setTagText} suggestions={tagSuggestions} />
               </> : <>
                 <h2 id="bgo-beat-title">{data.name}</h2>
-                {rateable && <Stars value={data.rating} />}
+                <Stars value={data.rating} />
                 {/* Until the detail says where it came from, the line keeps its place. */}
                 {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle })} alt="" />}
                   {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
@@ -580,8 +583,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 {notice}
               </>}
 
-              {/* Visibility and price are the owner's: a beat shared with me (not `rateable`) has neither. */}
-              {!isEdit && !copy && rateable && (
+              {/* Visibility and price are the owner's: a beat shared with me (not `owned`) has neither. */}
+              {!isEdit && !copy && owned && (
                 <div className="bgo-line">
                   {onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
                   {soon("prices", <PriceField value={0} onChange={nothing} />)}

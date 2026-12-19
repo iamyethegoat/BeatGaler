@@ -121,6 +121,8 @@ function createCatalogPurge({ pool = null, authority = null, gateway = null, jou
     await client.query("UPDATE catalog_cowork SET state='CLOSED', closed_at=now(), reason='PURGE', closed_by=$1, version=version+1 WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3 AND state<>'CLOSED'", ids);
     await client.query('DELETE FROM catalog_history_files WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
     await client.query('DELETE FROM catalog_beat_history WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
+    // Ola 6 (0094): las estrellas personales de los colaboradores sobre este beat se van con él.
+    await client.query('DELETE FROM catalog_personal_ratings WHERE owner_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
     const facetsBefore = await facets.snapshotGroups(client, uid, gen, [beatId]);
     await client.query("UPDATE catalog_beats SET state = 'PURGED', version = version + 1, updated_at = now() WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3", [uid, gen, beatId]);
     await client.query("UPDATE catalog_file_versions SET status = 'DELETED' WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status <> 'DELETED'", [uid, gen, beatId]);

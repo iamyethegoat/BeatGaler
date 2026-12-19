@@ -2,7 +2,8 @@
 'use strict';
 // Ola 6 · galería mixta: rendimiento de GET /beats con lo compartido frente a hoy (Cowork apagado), sobre una DB efímera del arnés
 // (CATALOG_TEST_ADMIN_URL + CATALOG_TEST_INSTANCE_ID, cloud-server/tests/helpers/catalog-test-db.cjs; nunca el 5432 local).
-// Siembra: yo 5.000 beats; dos amigos con 3.000 beats cada uno y una carpeta de 500 compartida conmigo (permisos reales de cowork.js).
+// Siembra: yo 5.000 beats; dos amigos con 3.000 beats cada uno y una carpeta de 500 compartida conmigo (permisos reales de cowork.js);
+// con 0094, mis estrellas personales en la mitad de lo compartido.
 // Mide p50/p95 (ms) de la primera página y de una página profunda (ordinal ~4.000, por cursores) en sort rating y name, con y sin
 // q/tag, y guarda EXPLAIN (ANALYZE, BUFFERS) de la consulta unida. Uso: node scripts/catalog-bench/cowork-gallery-bench.cjs [--runs 40]
 const crypto = require('crypto');
@@ -88,6 +89,13 @@ async function main() {
       await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES (least($1::text,$2::text),greatest($1::text,$2::text))', [owner.userId, me.userId]);
       const g = await cowork.grants.invite({ userId: owner.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: `b${++k}`, friendId: me.userId, folderId });
       await cowork.grants.accept({ userId: me.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: `b${++k}`, grantId: g.grantId, ifMatch: '"1"' });
+    }
+    // 0094: mis estrellas personales en la mitad de lo compartido (si el esquema las tiene), para medir sort=rating con ellas.
+    if ((await pool.query("SELECT to_regclass('catalog_personal_ratings') IS NOT NULL AS t")).rows[0].t) {
+      await pool.query(`INSERT INTO catalog_personal_ratings(viewer_id, owner_id, generation_id, beat_id, grant_id, rating)
+        SELECT c.guest_id, c.user_id, c.generation_id, s.beat_id, c.grant_id, 1 + abs(hashtext(s.beat_id)) % 5 FROM catalog_cowork c
+        JOIN catalog_beat_sharing s ON s.owner_user_id = c.user_id AND s.folder_id = c.folder_id
+        WHERE c.guest_id = $1 AND c.state = 'ACTIVE' AND abs(hashtext(s.beat_id)) % 2 = 0`, [me.userId]);
     }
     await pool.query('ANALYZE');
     const first = await on.listBeats({ userId: me.userId, query: {} });

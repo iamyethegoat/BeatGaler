@@ -1,4 +1,4 @@
-// Ola 6 · W1 — client of Cowork, collaborating directly on a friend's original (/catalog/v1/cowork; ADR-0009, api-manifest v21).
+// Ola 6 · W1 — client of Cowork, collaborating directly on a friend's original (/catalog/v1/cowork; ADR-0009, api-manifest v24).
 // Surface for the UI slices:
 //  - list(side, {cursor, limit, grantId})       → grants I gave ("mine") or got ("received"), pending ones included.
 //  - invite(friendId, scope) / inviteLink(scope) → the owner invites a friend, or gets the one open link ("/collab#<token>") of a folder
@@ -8,6 +8,10 @@
 //  - accept / decline / leave / revoke / cancel(grant) → answer or close a grant; `grant` is a list item (its id, version, era, epoch).
 //  - listBeats(grantId) / getBeat(grantId, beatId) → the owner's beats under a grant, with what an edit needs (coworkTarget(read)).
 //  - patchBeat(target, beatId, …) / fileAccess(target, beatId, slotKey) → edit the owner's beat; read one of its files.
+//  - rateBeat(target, beatId, rating)           → my own stars on it (owner's decision, 19-dic-2026: everyone rates for themselves; the
+//    owner's rating never changes and the owner never sees mine). The reads give mine back as `myRating`.
+//  - history(target)                            → the beat's version history through the grant (list, get, fileAccess): I see and download
+//    earlier versions; restoring stays the owner's (there is no restore here).
 //  Files of the owner's beat: createCatalogTransfer({…, target}) runs the same REPLACE on the grant (give createCatalogMutations its own
 //  account key, e.g. `${account}:cowork:${grantId}`, so its pending operations never mix with the owner's); media.acquireGranted/grantedFile
 //  read with `(signal) => fileAccess(target, beatId, slotKey, signal)`; saveCopy({ownerId, beatId, grantId}) keeps a copy.
@@ -20,6 +24,7 @@
 import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "./catalogHttp";
 import { assertBeatNameWithinLimit, type CatalogMetadataPatch, type CatalogWriteHeaders } from "./catalogCommandsApi";
 import type { MediaAccessWire } from "./catalogMediaClient";
+import type { HistoryDetail, HistoryPage } from "./catalogHistoryApi";
 
 export type CoworkSide = "mine" | "received";
 export type CoworkState = "PENDING" | "ACTIVE" | "CLOSED";
@@ -34,9 +39,10 @@ export interface CoworkInviteLink extends CoworkGrantResult { expiresAt: string;
 /** `grantId` only once it is the caller's own active grant. `owner`: the owner's card (public handle or username). */
 export interface CoworkLinkPreview { state: "PENDING" | "ACTIVE"; target: "BEAT" | "FOLDER"; name: string; ownerId: string; owner?: { userId: string; handle: string; displayName: string } | null; era: string; epoch: string; expiresAt: string; grantId: string | null;
   /** The signed-in viewer and the owner are friends already (accepting doesn't make them friends). Absent from older servers. */ alreadyFriends?: boolean }
-/** What a collaborator may change: everything but the rating (only the owner rates). */
+/** What a collaborator may change on the owner's beat: everything but the rating (theirs is personal: rateBeat). */
 export type CoworkPatch = Omit<CatalogMetadataPatch, "rating">;
-export interface CoworkBeat { beatId: string; version: string; etag: string; metadata: Omit<CoworkPatch, "artwork">; slots: Array<{ slotKey: string; role: string; filename: string | null }> }
+/** `myRating`: MY stars on it (0 none; never the owner's). Absent from older servers. */
+export interface CoworkBeat { beatId: string; version: string; etag: string; metadata: Omit<CoworkPatch, "artwork">; myRating?: number; slots: Array<{ slotKey: string; role: string; filename: string | null }> }
 /** The grant and the owner's library a read was made in: what every edit on it must name. */
 export interface CoworkGrantHead { grantId: string; grantVersion: string; ownerId: string; era: string; epoch: string }
 export interface CoworkBeatsPage extends CoworkGrantHead { items: CoworkBeat[]; next: string | null }
@@ -58,8 +64,8 @@ interface Write { era: string; epoch: string; idempotencyKey: string; ifMatch?: 
 
 export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, { body, write, signal }: { body?: unknown; write?: Write; signal?: AbortSignal } = {}): Promise<T> {
-    const headers: Record<string, string> = {};
+  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, { body, write, signal, headers: extra }: { body?: unknown; write?: Write; signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<T> {
+    const headers: Record<string, string> = { ...extra };
     if (method !== "GET") {
       const csrf = http.csrf();
       if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
@@ -114,6 +120,23 @@ export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: 
       assertBeatNameWithinLimit(patch.name);
       return request<CoworkPatchResult>("PATCH", `/cowork/${enc(target.grantId)}/beats/${enc(beatId)}`, { body: { grantVersion: target.grantVersion, patch },
         write: { era: target.era, epoch: target.epoch, idempotencyKey, ifMatch: `"${expectedVersion}"` }, signal });
+    },
+    /** My own stars on the owner's beat (0 clears them). Setting the same value again gives the same answer. */
+    rateBeat: (target: Pick<CoworkTarget, "grantId">, beatId: string, rating: number, signal?: AbortSignal) =>
+      request<{ beatId: string; ownerId: string; rating: number }>("PATCH", `/cowork/${enc(target.grantId)}/beats/${enc(beatId)}/rating`, { body: { rating }, signal }),
+    /** The beat's version history through the grant, as BeatHistory reads it (no restore: only the owner restores). */
+    history: (target: Pick<CoworkTarget, "grantId" | "epoch">) => {
+      const of = (beatId: string, historyId?: string) => `/cowork/${enc(target.grantId)}/beats/${enc(beatId)}/history${historyId ? `/${enc(historyId)}` : ""}`;
+      const epoch = { "X-Catalog-Epoch": target.epoch };
+      return Object.freeze({
+        list: (beatId: string, { cursor = null, limit }: { cursor?: string | null; limit?: number } = {}, signal?: AbortSignal) => {
+          const q = query({ cursor, limit });
+          return request<HistoryPage>("GET", `${of(beatId)}${q ? `?${q}` : ""}`, { signal, headers: epoch });
+        },
+        get: (beatId: string, historyId: string, signal?: AbortSignal) => request<HistoryDetail>("GET", of(beatId, historyId), { signal, headers: epoch }),
+        fileAccess: (beatId: string, historyId: string, slotKey: string, signal?: AbortSignal) =>
+          request<MediaAccessWire>("POST", `${of(beatId, historyId)}/files/${enc(slotKey)}/access`, { body: {}, signal, headers: epoch }),
+      });
     },
     /** A read grant for one current file of the owner's beat (any slot), checked again on every call. */
     fileAccess: (target: Pick<CoworkTarget, "ownerId" | "grantId">, beatId: string, slotKey: string, signal?: AbortSignal) =>

@@ -195,7 +195,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     onBack: folders.inFolder ? leaveFolder : sharedFolders.inFolder ? leaveSharedFolder : undefined, clearTagFilters, sharedTag: shared.sharedTag, refreshShared,
   }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
-  const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy && !sharedOpen, pauseGallery: chromeScope.pauseGallery,
+  // A shared beat's Edit is the same window: its save and conflict window come from its grant (shared.editOf), its history through the grant.
+  const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy,
+    shared: sharedOpen && drawer ? shared.historyOf(drawer.beat.id) : null, pauseGallery: chromeScope.pauseGallery,
     refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null) });
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
@@ -279,7 +281,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
           onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink}
-          {...(sharedOpen ? { ...shared.editOf(drawer.beat.id), rateable: false } : ownerEdit)} />
+          {...(sharedOpen ? { ...ownerEdit, ...shared.editOf(drawer.beat.id), owned: false } : ownerEdit)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}

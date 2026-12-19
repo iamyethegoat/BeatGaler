@@ -362,6 +362,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   const { createInbox } = require('../../social/inbox.js');
   const { createCowork } = require('../../catalog/cowork');
   const { createCoworkEdits } = require('../../catalog/cowork-edits');
+  const { createCoworkRatings } = require('../../catalog/cowork-ratings');
   const { createFolders } = require('../../catalog/folders');
   const { createHistory } = require('../../catalog/history');
   const { createHistoryMedia } = require('../../catalog/history-media');
@@ -388,6 +389,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
     return { a, ops, worker, fileKeys, libraryTx,
       cw: createCowork({ ...ports, graph, inbox: createInbox({ pool }) }),
       edits: createCoworkEdits({ ...ports, doorStore, lockUsers: graph.lockUsers }),
+      ratings: createCoworkRatings(ports),
       direct: createCatalogDirect({ pool, authority: a, operations: ops, drawers, resolveProjectAccess: async () => ({ maxBytes: 1000 }) }).cowork };
   };
   const A = await nativeLibrary(src); const V = await nativeLibrary(src); const W = await nativeLibrary(src);
@@ -403,6 +405,8 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   // El colaborador renombra: una instantánea del historial (con el MASTER importado) y su autoría.
   await s.edits.patchBeat({ ...hdrOf(A), userId: V.userId, grantId, grantVersion, beatId, ifMatch: `"${await version(src)}"`, idempotencyKey: key(), patch: { name: 'Renamed' } });
   const [snap] = (await src.query('SELECT history_id FROM catalog_beat_history WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows;
+  // Sus estrellas personales sobre el beat (0094): viajan en la copia como cualquier tabla catalog_*.
+  await s.ratings.rateBeat({ userId: V.userId, grantId, beatId, rating: 4 });
   // Dos REPLACE delegados en vuelo: uno despachado sin recibo (pudo enviarse) y otro verificado y listo para instalar.
   const h = { ...hdrOf(A), userId: V.userId, grantId, ...TEST_SESSION };
   const prepare = async () => {
@@ -423,9 +427,11 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   const store = backupMod.createMemoryBackupStore();
   const made = await bkOf(src).createBackup({ store, backupId: 'bkO6' });
   const names = JSON.parse(store.files.get('bkO6/manifest.json').toString()).tables.map((t) => t.name);
-  const OLA6 = ['catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit', 'catalog_cowork', 'catalog_cowork_requests', 'catalog_cowork_operations'];
+  const OLA6 = ['catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit', 'catalog_cowork', 'catalog_cowork_requests', 'catalog_cowork_operations', 'catalog_personal_ratings'];
   for (const t of OLA6) assert.ok(names.includes(t), `${t} entra en el backup`);
-  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA6.filter((t) => t !== 'catalog_edit_audit').map(async (t) => [t, await tableCount(pool, t)])));
+  assert.equal(JSON.parse(store.files.get('bkO6/manifest.json').toString()).tables.find((t) => t.name === 'catalog_personal_ratings').rows, 1, 'the collaborator stars travel');
+  // La postura del restore cierra todos los permisos y, con ellos, las estrellas personales (0094): se comparan aparte.
+  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA6.filter((t) => !['catalog_edit_audit', 'catalog_personal_ratings'].includes(t)).map(async (t) => [t, await tableCount(pool, t)])));
   const want = await countsOf(src);
   for (const [t, n] of Object.entries(want)) assert.ok(n > 0, `${t} tiene filas que viajar`);
   const auditBefore = await tableCount(src, 'catalog_edit_audit');
@@ -438,6 +444,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
     const audit = async (g) => (await pool.query('SELECT action, actor_id FROM catalog_edit_audit WHERE grant_id = $1 ORDER BY to_version', [g])).rows.map((r) => `${r.action}:${r.actor_id}`);
     assert.deepEqual(await audit(grantId), [`INVITE:${A.userId}`, `ACCEPT:${V.userId}`, 'CLOSE:system']);
     assert.deepEqual(await audit(pending), [`INVITE:${A.userId}`, 'CLOSE:system']);
+    assert.equal(await tableCount(pool, 'catalog_personal_ratings'), 0, 'every grant closed: the collaborator stars are gone with them');
     for (const t of [sent, ready]) assert.deepEqual(await opState(pool, t), { status: 'FAILED', last_error: 'COWORK_CLOSED' });
     // Lo que pudo enviarse va a reconciliación (sin reenvío); nada se instaló.
     const reconcile = (await pool.query("SELECT payload_json FROM catalog_jobs WHERE user_id = $1 AND operation_id = $2 AND kind = 'TRANSFER_RECONCILE'", [A.userId, sent.operationId])).rows;

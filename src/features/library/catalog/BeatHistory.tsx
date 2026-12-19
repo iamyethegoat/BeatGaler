@@ -1,6 +1,8 @@
 // Ola 6 · version history inside Edit (owner's decision, 2026-12-19: option 1, under the cover): one compact row in Edit's left column,
-// «Version history · last change · N versions ›», only on the owner's own beats and only where Galer Cloud announces
-// `capabilities.history`; Edit's height doesn't grow with the versions. The row opens the history in its own window over Edit: the
+// «Version history · last change · N versions ›», where Galer Cloud announces `capabilities.history`; Edit's height doesn't grow with
+// the versions. On the owner's own beats, and (owner's decision, 2026-12-19) on a collaborator's shared beat, read through the grant:
+// the same row and window, listen, details, files and downloads; without `api.restore` there is no «Restore this version» (only the
+// owner restores). The row opens the history in its own window over Edit: the
 // current version on top, then each earlier state: when, who made it and what changed. ▶ listens to that state apart from the Playbar (the queue and the beat stay as they are); a row opens its details
 // and files, each with its download, and «Restore this version», which asks first (and, with unsaved changes in Edit, warns before that).
 // What a row says changed: the server keeps on each earlier state what the NEXT edit changed (cloud-server/catalog/history.js), so a
@@ -18,7 +20,8 @@ import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, His
 import type { CatalogMediaClient, MediaGrant, MediaLease } from "./catalogMediaClient";
 
 export interface BeatHistoryPorts {
-  api: Pick<CatalogHistoryApi, "list" | "get" | "fileAccess" | "restore">;
+  /** Without `restore` (a collaborator's read through the grant) nothing offers to restore. */
+  api: Pick<CatalogHistoryApi, "list" | "get" | "fileAccess"> & Partial<Pick<CatalogHistoryApi, "restore">>;
   media: Pick<CatalogMediaClient, "acquireGranted" | "grantedFile">;
   /** The signed-in account: its own states read «You». */
   viewerId: string;
@@ -29,7 +32,7 @@ export interface BeatHistoryPorts {
   /** Pauses the Playbar before an earlier version plays. */
   pauseGallery?: () => void;
   /** The beat now holds the restored state (a new version): refresh what shows it. */
-  onRestored: (beatId: string, result: HistoryRestoreResult) => void;
+  onRestored?: (beatId: string, result: HistoryRestoreResult) => void;
   newKey?: () => string;
 }
 
@@ -163,7 +166,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
     setConfirm(detail);
   };
   const restore = async (detail: HistoryDetail, keepCurrentName = false) => {
-    if (!page) return;
+    if (!page || !api.restore) return;
     const attempt = `${detail.historyId}|${page.currentVersion}|${keepCurrentName}`;
     const key = keys.current.get(attempt) ?? newKey();
     keys.current.set(attempt, key); // a retry after a lost answer repeats the key
@@ -172,7 +175,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
       const result = await api.restore(beat.id, detail.historyId, { currentVersion: page.currentVersion, idempotencyKey: key, keepCurrentName });
       player.stop();
       setConfirm(null);
-      onRestored(beat.id, result);
+      onRestored?.(beat.id, result);
     } catch (error) {
       const code = error instanceof CatalogApiError ? error.code : null;
       if (code === "NAME_TAKEN" && !keepCurrentName) {
@@ -211,7 +214,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
           return <div className="bgo-history-file" key={file.slotKey}><b>{title}</b><span>{file.filename ?? "—"}</span>
             <Button variant="bare" size={36} icon="download" label={`Download this ${title}`} disabled={downloading !== null} onClick={() => void download(detail, file)} /></div>;
         })}
-        <Button className="bgo-history-restore" disabled={restoring} onClick={() => void askRestore(detail)}>Restore this version</Button>
+        {api.restore && <Button className="bgo-history-restore" disabled={restoring} onClick={() => void askRestore(detail)}>Restore this version</Button>}
       </div>
     );
   };

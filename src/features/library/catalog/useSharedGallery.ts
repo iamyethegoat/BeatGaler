@@ -1,7 +1,8 @@
 // Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): the fixed green «Shared» tag, the menu of a friend's beat (Play,
 // Download, Save a copy, Edit, Leave) and what each entry does through its grant, and the «Open» of an accepted invite (`reveal`, from
-// useCoworkOpen). Edit is the owner's Edit window without stars or history, saving through the grant (coworkBeatEdit: conflict window B,
-// files and cover by the grant's REPLACE). Mine keep every action as it was: without Cowork (`services.sharedItems` null) this hook returns
+// useCoworkOpen). Edit is the owner's Edit window (owner's decision, 2026-12-19: exactly the same, without the price), saving through the
+// grant (coworkBeatEdit: conflict window B, files and cover by the grant's REPLACE), with MY stars (personal: never the owner's) and the
+// beat's version history read through the grant (`historyOf`; no restore). Mine keep every action as it was: without Cowork (`services.sharedItems` null) this hook returns
 // nothing and the Gallery is the one of before.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Beat } from "../../../types";
@@ -10,6 +11,8 @@ import type { FixedTag } from "../../design/GALLERY/TagNavigation";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import type { CatalogCopyTarget } from "./catalogCommandsApi";
 import { createCoworkBeatEdit, withCoworkMetadata } from "./coworkBeatEdit";
+import { coworkTarget } from "./catalogCoworkApi";
+import type { CatalogHistoryApi } from "./catalogHistoryApi";
 import { isSharedKey } from "./catalogSharedItems";
 import { safeDownloadName, saveBlobWithBrowser } from "./catalogDownloads";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../audio/mp3Metadata";
@@ -24,10 +27,21 @@ const SHARED_TAG_COLOR = "var(--bg-green)";
 const SHARED_TAG_LABEL = "Shared";
 const NO_LONGER = "This beat is no longer shared with you.";
 
+/** The history BeatHistory reads for the open shared beat: it asks by the beat's key in my Gallery; the grant answers by the owner's beatId. */
+function historyThrough(api: SharedHistory, ownerBeatId: string): SharedHistory {
+  return Object.freeze({
+    list: (_key, page, signal) => api.list(ownerBeatId, page, signal),
+    get: (_key, historyId, signal) => api.get(ownerBeatId, historyId, signal),
+    fileAccess: (_key, historyId, slotKey, signal) => api.fileAccess(ownerBeatId, historyId, slotKey, signal),
+  });
+}
+
 /** «Open» of an accepted invite: the grant and, when known, the owner's beat it covers. */
 export interface RevealShared { grantId: string; beatId?: string | null }
 /** What Edit takes for the open shared beat (Drawer props). */
 type SharedEdit = { onWebSave: WebDrawerSave; conflict?: ReturnType<typeof createCoworkBeatEdit>["conflict"]; expectedVersion?: string };
+/** The open shared beat's version history, through its grant (no restore). */
+type SharedHistory = Pick<CatalogHistoryApi, "list" | "get" | "fileAccess">;
 
 interface Ports {
   services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
@@ -53,7 +67,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
   };
 
   // The Edit of the shared beat open now: read through its grant when it opens, so it saves on the version it shows.
-  const [editing, setEditing] = useState<{ key: string; edit: SharedEdit } | null>(null);
+  const [editing, setEditing] = useState<{ key: string; edit: SharedEdit; history: SharedHistory | null } | null>(null);
   const handlers = useStableActions({
     async edit(beat: Beat) {
       const ref = refOf(beat); if (!ref || !shared || !cowork) { gone(); return; }
@@ -68,7 +82,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
         try { await edit.onWebSave(request); } catch (error) { throw isCatalogApiError(error) && error.status === 404 ? new Error(NO_LONGER) : error; }
         actions.refreshAfterMutation();
       };
-      setEditing({ key: beat.id, edit: { ...edit, onWebSave } });
+      setEditing({ key: beat.id, edit: { ...edit, onWebSave }, history: services.history ? historyThrough(cowork.history(coworkTarget(read)), ref.beatId) : null });
       setDrawer({ beat: withCoworkMetadata(beat, read.beat), mode: "edit" });
     },
     saveCopy(beat: Beat) {
@@ -165,7 +179,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     ? { label: SHARED_TAG_LABEL, count, color: SHARED_TAG_COLOR, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
     : null, [enabled, folderId, sharedFolderGrant, count, sharedOnly, setSharedOnly]);
 
-  if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };
+  if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, historyOf: () => null, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };
   return {
     enabled: true as const,
     sharedTag,
@@ -173,8 +187,10 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave } : undefined),
     /** The same choice wherever a beat can be either (Playbar, Drawer). */
     routed,
-    /** What Edit takes for the shared beat open in the Drawer: its grant's save, conflict window B, no stars, no history. */
+    /** What Edit takes for the shared beat open in the Drawer: its grant's save (my stars included) and conflict window B. */
     editOf: (key: string): SharedEdit => (editing?.key === key ? editing.edit : { onWebSave: async () => { throw new Error("Open this beat's Edit again from its menu."); } }),
+    /** Its version history through the grant, where Galer Cloud keeps one (null otherwise). */
+    historyOf: (key: string): SharedHistory | null => (editing?.key === key ? editing.history : null),
     /** «Open» of an accepted invite: false without Cowork (the caller shows the whole Gallery then). */
     reveal: showShared,
     refusesDrop(beatId: string) { if (!isSharedKey(beatId)) return false; actions.notify(errorNotice("To change a shared beat, open Edit from its menu.")); return true; },

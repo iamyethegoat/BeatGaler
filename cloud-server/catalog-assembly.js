@@ -44,8 +44,9 @@ function configureCatalogServices(config, catalogConfig, fileKeys) {
 }
 
 // Ola 6 (ADR 0009): historial de versiones (BEATGALER_HISTORY_ENABLED) y Cowork (además BEATGALER_COWORK_ENABLED, que exige historial y
-// amigos). Apagados: null y sus rutas responden 404. El historial es solo del dueño (su sesión elige su biblioteca); Cowork reúne los
-// permisos (invitar, enlace, aceptar, cerrar), las ediciones del colaborador y sus lecturas, todas en la biblioteca del dueño validado.
+// amigos). Apagados: null y sus rutas responden 404. El historial del dueño va por su sesión (su biblioteca); Cowork reúne los permisos
+// (invitar, enlace, aceptar, cerrar), las ediciones del colaborador, sus lecturas, el historial que lee (sin restaurar) y sus estrellas
+// personales, todo en la biblioteca del dueño validado.
 // resolveAccess: la cuota del plan (por defecto access-runtime.catalogAccess; las pruebas de integración inyectan la suya).
 function assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social, resolveAccess = accessRuntime.catalogAccess }) {
   const tx = (variant) => createLibraryTx({ pool, authority, variant });
@@ -63,7 +64,11 @@ function assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queri
     tokens: require('./catalog/door-tokens').createDoorTokens({ keyring }) });
   const edits = require('./catalog/cowork-edits').createCoworkEdits({ ...ports, doorStore: doors.doorStore, lockUsers: graph.lockUsers });
   const reads = require('./catalog/cowork-reads').createCoworkReads({ ...ports, cursorSigner: queries.signer });
-  return { history, cowork: grants && reads ? Object.freeze({ grants, edits, reads }) : null };
+  // Decisión del propietario (2026-12-19): el colaborador ve el historial del beat (sin restaurar) y pone sus propias estrellas.
+  const guestHistory = require('./catalog/history-media').createHistoryMedia({ libraryTx: historyTx, catalogConfig, cursorSigner: queries.signer, fileKeys,
+    media: require('./catalog/media'), guest: { pool, resolveAccess } });
+  const ratings = require('./catalog/cowork-ratings').createCoworkRatings(ports);
+  return { history, cowork: grants && reads ? Object.freeze({ grants, edits, reads, history: guestHistory, ratings }) : null };
 }
 
 function configurePurge(config, gateway, journalDir) {

@@ -127,7 +127,7 @@ const CATALOG_REQUIRED_TABLES = Object.freeze([
   'catalog_public_profiles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
   // Ola 5 (0083): saved copies and their idempotency.
   'catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit',
-  'catalog_cowork', 'catalog_cowork_operations', 'catalog_cowork_requests',
+  'catalog_cowork', 'catalog_cowork_operations', 'catalog_cowork_requests', 'catalog_personal_ratings',
   'catalog_beat_copies', 'catalog_copy_requests',
   // 0084: archive of the dropped download choices, only for the rollback (the app never reads it).
   'catalog_access_0084_archive',

@@ -94,7 +94,8 @@ async function mountGallery({ cowork = true, sharedBeats = true, folders = false
 it("a shared item takes its key once (mine never change); the «Shared» query never carries a folder and keeps its own key", () => {
   const theirs = wire("g1", grants()[0], "Their g1");
   const once = normalizeMixedItem(theirs);
-  expect(once).toMatchObject({ id: THEIR_G1, ownerBeatId: "g1", rating: 0 });
+  expect(once).toMatchObject({ id: THEIR_G1, ownerBeatId: "g1", rating: 0 }); // an older server's null: no stars
+  expect(normalizeMixedItem({ ...theirs, rating: 4 })).toMatchObject({ rating: 4 }); // my personal stars stay (never the owner's)
   expect(normalizeMixedItem(once)).toBe(once);
   const mine = { ...theirs, owner: null, grant: null };
   expect(normalizeMixedItem(mine)).toBe(mine);
@@ -208,20 +209,22 @@ it("a shared beat plays and shows its cover through its grant, never through my 
   await g.teardown();
 });
 
-it("Edit on a friend's beat is Edit without stars or history: read through its grant, saved through it, conflict window B", async () => {
+it("Edit on a friend's beat is the same Edit (owner's decision, 19-dic): MY stars, the history through its grant, no price; saved through it, conflict window B", async () => {
   const g = await mountGallery();
   g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.metadata.name = "Their g1 (renamed)"; // newer than the card
+  g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.myRating = 3; // my own stars on it, read with it
   press(g.card(THEIR_G1)!.querySelector(".bg-card-more")); press(menuItem("Edit")); await flush(8);
   expect(g.ola6.calls.some((c) => c.method === "GET" && c.path === `/cowork/${G1}/beats/g1`)).toBe(true);
   const name = document.querySelector<HTMLInputElement>('input[aria-label="Beat name"]')!;
   expect(name.value).toBe("Their g1 (renamed)"); // what Edit saves on is what it shows
   const object = document.querySelector("[data-beat-object]")!;
-  expect(object.querySelector('[aria-label="Rating"]')).toBeNull(); // only the owner rates
-  expect(object.querySelector('input[placeholder="Set price"]')).toBeNull(); // and only the owner sells
+  expect(object.querySelector('[aria-label="Rating"]')).not.toBeNull(); // my own stars (personal: never the owner's)
+  expect(object.querySelectorAll('[aria-label="Rating"] button[aria-pressed="true"]')).toHaveLength(3); // mine, as the grant's read gives them
+  expect(object.querySelector('input[placeholder="Set price"]')).toBeNull(); // only the owner sells
   expect(object.textContent).not.toContain("Cloud MASTER");
   expect(object.textContent).toContain("Master audio"); // the MP3 is there, named as the Download window names it
-  expect(document.querySelector('section[aria-label="Version history"]')).toBeNull(); // the owner's alone
-  expect(g.ola6.calls.some((c) => c.path.includes("/history"))).toBe(false);
+  expect(document.querySelector('section[aria-label="Version history"]')).not.toBeNull(); // the same row, read through the grant
+  expect(g.ola6.calls.filter((c) => c.path.includes("/history")).map((c) => c.path)).toEqual([`/cowork/${G1}/beats/g1/history`]);
   const type = (value: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value); act(() => { name.dispatchEvent(new Event("input", { bubbles: true })); }); };
   const save = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^(Save changes|Save)$/.test(b.textContent?.trim() ?? ""));
   // The owner saves first: conflict window B, nothing sent again by itself.
@@ -230,7 +233,7 @@ it("Edit on a friend's beat is Edit without stars or history: read through its g
   await act(async () => { save()!.click(); }); await flush(12);
   const clash = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Someone saved first"]');
   expect(clash).not.toBeNull();
-  const patches = () => g.ola6.calls.filter((c) => c.method === "PATCH");
+  const patches = () => g.ola6.calls.filter((c) => c.method === "PATCH" && !c.path.endsWith("/rating"));
   expect(patches()).toHaveLength(1);
   expect(patches()[0].headers["if-match"]).toBe('"3"');
   // «Save mine»: my change on top of the version as it is now, through the grant; never a rating; nothing of mine changes.

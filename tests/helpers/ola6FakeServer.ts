@@ -1,5 +1,5 @@
 // Ola 6 — doubles of the history and Cowork routes of /catalog/v1, as the server answers them (routes.js mountOla6, history-media.js,
-// history.js, cowork.js, cowork-reads.js, cowork-edits.js; api-manifest v21). Every other path goes on to `inner`; the operations of a
+// history.js, cowork.js, cowork-reads.js, cowork-edits.js, cowork-ratings.js; api-manifest v24). Every other path goes on to `inner`; the operations of a
 // grant (/cowork/:grantId/operations…) are checked here (grant, owner's era/epoch, If-Match, grantVersion) and then answered by `inner`
 // as the owner's own /operations (pass createCatalogFakeCommands().fetchImpl to run a whole REPLACE).
 // Rules kept: writes need CSRF, era/epoch of the library they change (409 CATALOG_ERA_MISMATCH / CATALOG_EPOCH_STALE), an
@@ -15,7 +15,9 @@ export interface FakeSnapshot { historyId: string; version: number; actor: strin
 export interface FakeOwnBeat { beatId: string; version: number; metadata: Json; files: HistoryFile[]; history: FakeSnapshot[]; /** Who made the current version. */ currentActor?: string | null }
 /** `beatIds`: what the grant reaches (a beat grant: its beat; a folder grant: the folder's beats now). `token`: an invite link's. */
 export interface FakeGrant { grantId: string; ownerId: string; guestId: string | null; state: CoworkState; version: number; target: "BEAT" | "FOLDER"; targetId: string; name: string; beatIds: string[]; token?: string }
-export interface FakeOwnerBeat { ownerId: string; beatId: string; version: number; metadata: Json; slots: CoworkBeat["slots"] }
+/** `history`: its earlier states, read by the collaborator through the grant (owner's decision, 2026-12-19). `myRating`: the viewer's own
+ *  stars on it (0094; never the owner's `metadata.rating`). */
+export interface FakeOwnerBeat { ownerId: string; beatId: string; version: number; metadata: Json; slots: CoworkBeat["slots"]; history?: FakeSnapshot[]; currentActor?: string | null; myRating?: number }
 type FakeAccess = (read: { kind: "history" | "cowork"; ownerId: string; beatId: string; slotKey: string; historyId?: string }) => unknown | Promise<unknown>;
 type Ola6Call = { method: string; path: string; query: string; headers: Record<string, string>; body: Json | undefined };
 
@@ -177,13 +179,41 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
     if (!g || g.state !== "ACTIVE" || g.guestId !== viewerId) return notFound();
     const head = { grantId: g.grantId, grantVersion: String(g.version), ownerId: g.ownerId, ...library(g.ownerId) };
     const reachable = state.ownerBeats.filter((b) => b.ownerId === g.ownerId && g.beatIds.includes(b.beatId)).sort((a, b) => (a.beatId < b.beatId ? -1 : 1));
-    const dto = (b: FakeOwnerBeat) => ({ beatId: b.beatId, version: String(b.version), etag: `"${b.version}"`, metadata: metaOf(b.metadata), slots: b.slots });
+    const dto = (b: FakeOwnerBeat) => ({ beatId: b.beatId, version: String(b.version), etag: `"${b.version}"`, metadata: metaOf(b.metadata), myRating: b.myRating ?? 0, slots: b.slots });
     if (shared) {
       const beat = reachable.find((b) => b.ownerId === decodeURIComponent(shared[1]) && b.beatId === decodeURIComponent(shared[2]));
       const slotKey = decodeURIComponent(shared[3]);
       return beat?.slots.some((s) => s.slotKey === slotKey) ? json(201, await access({ kind: "cowork", ownerId: g.ownerId, beatId: beat.beatId, slotKey })) : notFound();
     }
     if (action === "beats" && method === "GET") return json(200, { ...head, ...page(reachable.map(dto), cursor, limit, (b) => b.beatId) });
+    // The beat's history through the grant: the same answers as the owner's, never a restore (only the owner restores).
+    const seen = /^beats\/([^/]+)\/history(?:\/([^/]+))?(\/.*)?$/.exec(action);
+    if (seen) {
+      const beat = reachable.find((b) => b.beatId === decodeURIComponent(seen[1]));
+      if (!beat) return notFound();
+      const snapshots = [...(beat.history ?? [])].sort((a, b) => b.version - a.version);
+      const summary = ({ historyId, version, actor, archivedAt, changed }: FakeSnapshot) => ({ historyId, version: String(version), actor, archivedAt, changed });
+      if (!seen[2]) return method === "GET" ? json(200, { currentVersion: String(beat.version), currentActor: beat.currentActor ?? null, ...page(snapshots.map(summary), cursor, limit, (x) => x.historyId) }, { ETag: `"${beat.version}"` }) : notFound();
+      const snap = snapshots.find((x) => x.historyId === decodeURIComponent(seen[2]));
+      if (!snap) return notFound();
+      if (method === "GET" && !seen[3]) return json(200, { ...summary(snap), metadata: snap.metadata, files: snap.files });
+      const file = /^\/files\/([^/]+)\/access$/.exec(seen[3] ?? "");
+      if (method === "POST" && file) {
+        const slotKey = decodeURIComponent(file[1]);
+        return snap.files.some((f) => f.slotKey === slotKey) ? json(201, await access({ kind: "history", ownerId: g.ownerId, beatId: beat.beatId, slotKey, historyId: snap.historyId })) : notFound();
+      }
+      return notFound();
+    }
+    // My own stars on the owner's beat: an absolute value, nothing of the owner's changes.
+    const stars = /^beats\/([^/]+)\/rating$/.exec(action);
+    if (stars && method === "PATCH") {
+      const beat = reachable.find((b) => b.beatId === decodeURIComponent(stars[1]));
+      if (!beat) return notFound();
+      const rating = body?.rating;
+      if (!Number.isInteger(rating) || (rating as number) < 0 || (rating as number) > 255) return refuse(400, "INPUT_INVALID", { reason: "RATING" });
+      beat.myRating = rating as number;
+      return json(200, { beatId: beat.beatId, ownerId: g.ownerId, rating });
+    }
     const beatPath = /^beats\/([^/]+)$/.exec(action);
     if (beatPath) {
       const beat = reachable.find((b) => b.beatId === decodeURIComponent(beatPath[1]));

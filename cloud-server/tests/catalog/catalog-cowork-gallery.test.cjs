@@ -14,7 +14,8 @@ const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_st
   active_count: '2', trash_count: '0', purging_count: '0', pending_count: '0', restore_hold: true, cleanup_enabled: false };
 const OWN = (i) => ({ id: `b${i}`, version: '1', state: 'ACTIVE', name: `Beat ${i}`, bpm: '120', key: 'Cm', rating: 5, color: null, color2: null, has_artwork: false, manual_rank: String(i),
   tags: ['Trap'], files: [], k0: '250', k1: String(i), k2: `b${i}`, ko: 'u1' });
-const SHARED = (i) => ({ ...OWN(i), id: `s${i}`, rating: 4, shared: true, visibility: 'PUBLIC', k0: '255', k2: `s${i}`, ko: 'u9', grant_id: 'g-1', grant_version: '2', owner_era: 'era-9',
+// rating 4 es la del dueño (catalog_beats); my_rating 2 es la personal de quien mira (0094): la que sale y ordena (k0 = 255 - 2).
+const SHARED = (i) => ({ ...OWN(i), id: `s${i}`, rating: 4, my_rating: 2, shared: true, visibility: 'PUBLIC', k0: '253', k2: `s${i}`, ko: 'u9', grant_id: 'g-1', grant_version: '2', owner_era: 'era-9',
   owner_epoch: '3', owner_card: { userId: 'u9', handle: 'nine', displayName: 'nine' } });
 
 function fakePool({ owners = [], rows = [], sharedCount = '0' } = {}) {
@@ -83,7 +84,7 @@ test('Cowork sin permisos: la rama propia de siempre con el dueño en la tupla; 
   assert.match(list.sql, /b\.user_id AS ko FROM catalog_beats b WHERE b\.user_id = \$1/);
   assert.equal(/catalog_cowork|pick/.test(list.sql), false, 'sin dueños no hay rama compartida');
   const payload = JSON.parse(Buffer.from(page.nextCursor.split('.')[0], 'base64url').toString('utf8'));
-  assert.deepEqual([payload.mix, payload.boundary.tuple], [true, ['250', '1', 'b1', 'u1']]);
+  assert.deepEqual([payload.mix, payload.boundary.tuple], [2, ['250', '1', 'b1', 'u1']], 'mix 2: la tupla con las estrellas personales');
   // El cursor siguiente compara la tupla sola con el operador ajustado al dueño constante.
   await q.listBeats({ userId: 'u1', query: { limit: '1', cursor: page.nextCursor } });
   assert.match(lastList(pool).sql, /ROW\(\(255 - b\.rating_display\), b\.manual_rank, b\.beat_id COLLATE "C"\) > ROW\(/);
@@ -91,12 +92,16 @@ test('Cowork sin permisos: la rama propia de siempre con el dueño en la tupla; 
   const old = await plain.listBeats({ userId: 'u1', query: { limit: '1' } });
   await assert.rejects(q.listBeats({ userId: 'u1', query: { limit: '1', cursor: old.nextCursor } }), { code: 'CURSOR_STALE', status: 409 });
   await assert.rejects(plain.listBeats({ userId: 'u1', query: { limit: '1', cursor: page.nextCursor } }), { code: 'CURSOR_STALE', status: 409 });
+  // Un cursor mixto de antes de las estrellas personales (mix: true, lo compartido como 255) es viejo, no inválido.
+  const signer = require('../../catalog/cursor.js').createCursorSigner({ keys: KEYS });
+  const before = signer.sign({ ...payload, mix: true });
+  await assert.rejects(q.listBeats({ userId: 'u1', query: { limit: '1', cursor: before } }), { code: 'CURSOR_STALE', status: 409 });
   const facets = await q.listFacets({ userId: 'u1' });
   assert.deepEqual(facets.sharedFacet, { key: 'SHARED', label: 'Shared', count: 0, fixed: true });
   assert.equal((await q.listFacets({ userId: 'u1', query: { scope: 'TRASH' } })).sharedFacet, null);
 });
 
-test('Cowork con permisos: unión por keyset, fila compartida decorada sin puntuación ni punto del dueño; solo dueños con plan', async () => {
+test('Cowork con permisos: unión por keyset, fila compartida decorada con MI puntuación (nunca la del dueño) y sin su punto; solo dueños con plan', async () => {
   const seen = [];
   const resolveAccess = async (id) => { seen.push(id); if (id === 'u8') throw new Error('plan lookup failed'); return id === 'u9' ? {} : null; };
   const pool = fakePool({ owners: ['u7', 'u8', 'u9'], rows: [OWN(1), SHARED(2)], sharedCount: '1' });
@@ -107,12 +112,16 @@ test('Cowork con permisos: unión por keyset, fila compartida decorada sin puntu
   assert.ok(union.params.some((p) => Array.isArray(p) && p.length === 1 && p[0] === 'u9'), 'sin plan (o sin poder resolverlo) no entra');
   assert.match(union.sql, /UNION ALL/);
   assert.match(union.sql, /c\.guest_id=\$1 AND c\.state='ACTIVE' AND c\.user_id=ANY\(\$4::text\[\]\)/);
-  assert.match(union.sql, /255::int AS s0/, 'lo compartido ordena como sin puntuar');
+  // Lo compartido ordena con la misma tupla que lo mío, sobre MI puntuación personal (0094) y nunca la del dueño.
+  assert.match(union.sql, /\(255 - b\.rating_display\) AS s0[\s\S]*FROM sh b/);
+  assert.match(union.sql, /catalog_personal_ratings pr WHERE pr\.viewer_id = \$1\s+AND pr\.owner_id = b\.user_id[\s\S]*AS rating_display FROM \(SELECT DISTINCT ON/);
+  assert.equal(/255::int/.test(union.sql), false);
+  assert.match(union.sql, /b\.rating_display AS my_rating/);
   assert.deepEqual([page.totalShared, page.totalMatched], [1, 3]);
   const [own, shared] = page.items;
   assert.deepEqual([own.owner, own.grant, own.rating], [null, null, 5]);
   assert.deepEqual({ rating: shared.rating, shared: shared.shared, copy: shared.copy, owner: shared.owner, grant: shared.grant, visibility: shared.visibility },
-    { rating: null, shared: false, copy: null, owner: { userId: 'u9', handle: 'nine', displayName: 'nine' }, grant: { grantId: 'g-1', grantVersion: '2', era: 'era-9', epoch: '3' }, visibility: 'PUBLIC' });
+    { rating: 2, shared: false, copy: null, owner: { userId: 'u9', handle: 'nine', displayName: 'nine' }, grant: { grantId: 'g-1', grantVersion: '2', era: 'era-9', epoch: '3' }, visibility: 'PUBLIC' });
   // shared=only: sin la rama propia ni sus parámetros ($2/$3 sin nombrar romperían el tipado de PostgreSQL).
   await q.listBeats({ userId: 'u1', query: { shared: 'only' } });
   const only = lastList(pool);

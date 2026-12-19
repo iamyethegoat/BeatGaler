@@ -3,7 +3,8 @@
 // catálogo sobre los servicios que arma catalog-assembly.assembleOla6 con las puertas reales (shared-media.buildDoors) y el Inbox real.
 // Las peticiones entran a la aplicación Express en el mismo proceso, sin socket (la política de red de la suite solo deja PostgreSQL).
 // Recorrido: el dueño invita a un amigo → el amigo acepta → lee el beat (ETag) y lo edita con If-Match → una edición con la versión
-// vieja falla sin mezclar → el dueño ve el historial con el colaborador como autor → restaura → el beat vuelve al estado archivado.
+// vieja falla sin mezclar → el dueño ve el historial con el colaborador como autor → el colaborador lo ve por su permiso (sin restaurar)
+// y pone sus propias estrellas (decisión del propietario, 19-dic-2026) → el dueño restaura → el beat vuelve al estado archivado.
 // Subidas sembradas como el navegador (Direct B sobre el Telegram FAKE). Etiqueta FAKE: sin proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -151,16 +152,53 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   const audit = await pool.query('SELECT actor_id FROM catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 ORDER BY to_version', [owner.userId, beatId]);
   assert.deepEqual(audit.rows.map((r) => r.actor_id), [guest.userId], 'the author is the session user, not the body');
 
-  // ----- el dueño ve el historial (el colaborador no tiene ruta a él) -----
+  // ----- el dueño ve el historial -----
   const history = ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId }));
   assert.equal(history.headers.get('etag'), `"${edited}"`);
   assert.equal(history.body.currentVersion, edited);
   assert.equal(history.body.currentActor, guest.userId, 'the Current row names who made it');
   const [snapshot] = history.body.items;
   assert.deepEqual([history.body.items.length, snapshot.version, snapshot.changed.fields.sort()], [1, start, ['name', 'tags']]);
-  assert.equal((await call('GET', `/beats/${beatPath}/history`, { as: guest.userId })).status, 404, 'history is the owner\'s');
   const detail = ok(await call('GET', `/beats/${beatPath}/history/${snapshot.historyId}`, { as: owner.userId })).body;
   assert.deepEqual([detail.metadata.name, detail.metadata.tags], ['Night', ['drill']]);
+
+  // ----- decisión del propietario (2026-12-19): el colaborador ve el historial por su permiso; nunca por las rutas del dueño -----
+  assert.equal((await call('GET', `/beats/${beatPath}/history`, { as: guest.userId })).status, 404, 'never through the owner routes');
+  const hist = `/cowork/${grantId}/beats/${beatPath}/history`;
+  const seen = ok(await call('GET', hist, { as: guest.userId, headers: { 'x-catalog-epoch': owner.epoch } }));
+  assert.deepEqual([seen.headers.get('etag'), seen.body.currentVersion, seen.body.currentActor], [`"${edited}"`, edited, guest.userId]);
+  assert.deepEqual(seen.body.items, history.body.items, 'the same versions the owner sees');
+  assert.deepEqual(ok(await call('GET', `${hist}/${snapshot.historyId}`, { as: guest.userId })).body, detail, 'the same details and files');
+  // Escuchar o descargar una versión anterior: un acceso como cualquier acceso compartido (sin la época ni la revisión del dueño).
+  const access = ok(await call('POST', `${hist}/${snapshot.historyId}/files/MASTER/access`, { as: guest.userId, body: { userId: owner.userId } }), 201).body;
+  assert.equal(access.slotKey, 'MASTER');
+  assert.ok(access.encryption.parts.length >= 1 && access.encryption.key);
+  assert.equal(Object.hasOwn(access, 'epoch') || Object.hasOwn(access, 'revisionLibrary'), false);
+  assert.ok(JSON.parse(access.cacheKey).includes(guest.userId), 'its cache key is the collaborator\'s');
+  for (const [method, p2] of [['GET', hist], ['GET', `${hist}/${snapshot.historyId}`], ['POST', `${hist}/${snapshot.historyId}/files/MASTER/access`]]) {
+    const r = await call(method, p2, { as: stranger.userId, body: method === 'POST' ? {} : undefined });
+    assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND'], `${method} ${p2}: someone else gets the same 404`);
+  }
+  assert.equal((await call('GET', `/cowork/${grantId}/beats/nope/history`, { as: guest.userId })).status, 404, 'a beat out of the grant');
+  // Restaurar sigue siendo solo del dueño: no hay ruta por el permiso, y la del dueño abre la biblioteca de la sesión (la del colaborador).
+  const byGrant = await call('POST', `${hist}/${snapshot.historyId}/restore`, { as: guest.userId, lib: ownerLib, headers: { 'if-match': `"${edited}"` }, body: {} });
+  assert.equal(byGrant.status, 501, 'there is no restore through a grant');
+  const asGuestOwnerRoute = await call('POST', `/beats/${beatPath}/history/${snapshot.historyId}/restore`, { as: guest.userId, lib: guest, headers: { 'if-match': `"${edited}"` }, body: {} });
+  assert.equal(asGuestOwnerRoute.status, 404);
+  assert.equal(ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body.version, edited, 'nothing restored');
+
+  // ----- estrellas personales: las del colaborador son suyas; nunca cambian la puntuación, la versión ni el historial del dueño -----
+  const ownerBeat = ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body;
+  const rate = (as, rating) => call('PATCH', `/cowork/${grantId}/beats/${beatPath}/rating`, { as, body: { rating, userId: owner.userId, ownerId: stranger.userId } });
+  assert.deepEqual(ok(await rate(guest.userId, 4)).body, { beatId, ownerId: owner.userId, rating: 4 });
+  assert.deepEqual(ok(await rate(guest.userId, 4)).body, { beatId, ownerId: owner.userId, rating: 4 }, 'repeating it is the same');
+  assert.deepEqual(ok(await call('GET', `/beats/${beatPath}`, { as: owner.userId })).body, ownerBeat, "the owner's beat is untouched");
+  assert.equal(ok(await call('GET', `/beats/${beatPath}/history`, { as: owner.userId })).body.items.length, 1, 'no new version');
+  assert.equal(ok(await call('GET', `/cowork/${grantId}/beats/${beatPath}`, { as: guest.userId })).body.beat.myRating, 4);
+  assert.equal(ok(await call('GET', `/beats?shared=only&grant=${grantId}`, { as: guest.userId })).body.items[0].rating, 4, 'my gallery shows mine');
+  assert.equal((await rate(stranger.userId, 2)).status, 404);
+  assert.deepEqual([(await rate(guest.userId, 6.5)).status, (await rate(guest.userId, 6.5)).body.detail.reason], [400, 'RATING']);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_personal_ratings WHERE viewer_id = $1', [guest.userId])).rows[0].n, 1);
 
   // ----- el dueño restaura: If-Match con la versión actual; una restauración con la vieja falla -----
   const restore = (ifMatch) => call('POST', `/beats/${beatPath}/history/${snapshot.historyId}/restore`, { as: owner.userId, lib: owner, headers: { 'if-match': ifMatch }, body: {} });
@@ -180,4 +218,7 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   ok(await call('POST', `/cowork/${grantId}/revoke`, { as: owner.userId, lib: owner, headers: { 'if-match': '"2"' } }));
   assert.equal((await call('GET', `/cowork/${grantId}/beats`, { as: guest.userId })).status, 404);
   assert.equal((await edit(`"${after}"`, { name: 'After revoke' })).status, 404);
+  assert.equal((await call('GET', hist, { as: guest.userId })).status, 404, 'nor its history');
+  assert.equal((await rate(guest.userId, 3)).status, 404);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_personal_ratings')).rows[0].n, 0, 'closing the grant took the collaborator stars');
 }));

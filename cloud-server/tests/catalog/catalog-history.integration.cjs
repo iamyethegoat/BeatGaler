@@ -24,7 +24,7 @@ test('0083 populated upgrade keeps data, isolates grants and permanently closes 
         bpm_sort_class,name_display,name_search,key_display,key_search,bpm_display,rating_display)
         VALUES ('a','g','song','ACTIVE',1,'{}',encode(sha256(convert_to('{}','UTF8')),'hex'),2,3,'Song','song','','','',0);
       INSERT INTO social_friendships(user_a,user_b) VALUES ('a','b')`);
-    assert.deepEqual((await applyMigrations(pool)).applied, ['0090','0091','0092','0093']);
+    assert.deepEqual((await applyMigrations(pool)).applied, ['0090','0091','0092','0093','0094']);
     assert.equal((await pool.query('SELECT beat_id FROM catalog_beats')).rows[0].beat_id, 'song');
     assert.equal((await pool.query('SELECT * FROM catalog_beat_history')).rowCount, 0);
     for (const r of (await pool.query('SELECT * FROM access_door_kinds')).rows)

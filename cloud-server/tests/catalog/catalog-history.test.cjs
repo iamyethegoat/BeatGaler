@@ -149,3 +149,86 @@ test('private history validates complete multipart ciphertext, owner key and sco
   parts[1].document_id=null; await denied(); parts[1].document_id='33';
   parts[1].part_index=2; await denied(); parts.pop(); await denied();
 });
+
+// Decisión del propietario (2026-12-19): el colaborador ve el historial (sin restaurar) por su permiso. El dueño sale del permiso, nunca de la
+// petición; el alcance es el de cowork-access.scopeSql; cualquier negativa es el mismo 404 de Cowork; el cursor es suyo y de ese permiso.
+test('guest history: owner from the grant, grant scope in the owner snapshot, the same 404, its own cursor', async () => {
+  const G = '00000000-0000-4000-8000-0000000000a1';
+  const ON = { historyEnabled: true, coworkEnabled: true };
+  const statements = [];
+  let inScope = true;
+  const archived = { history_id: historyId, beat_version: '7', archived_at: new Date(), actor: 'owner', changed_json: '{"fields":["name"],"slots":[]}' };
+  const client = { query: async (sql, params) => {
+    statements.push([sql, params]);
+    if (sql.includes('FROM catalog_cowork c') && sql.includes('b.beat_id=$4')) return { rows: inScope ? [{}] : [], rowCount: inScope ? 1 : 0 };
+    if (sql.includes('FROM catalog_beats')) return { rows: [{ version: '8' }] };
+    if (sql.includes('FROM catalog_edit_audit')) return { rows: [{ actor: 'guest' }] };
+    if (sql.includes('FROM catalog_beat_history')) return { rows: [archived, { ...archived, beat_version: '6' }] };
+    throw Error(sql);
+  } };
+  const opened = [];
+  const libraryTx = { read: (uid, fn) => { opened.push(uid); return fn({ uid, client, ctx: { active_generation_id: 'g', authority_era: 'e', authority_epoch: '1' } }); } };
+  const grantRows = [];
+  const pool = { query: async (sql, params) => { grantRows.push([sql, params]); return { rows: params[0] === G && params[1] === 'guest' ? [{ user_id: 'owner' }] : [] }; } };
+  let plan = {};
+  const cursorSigner = createCursorSigner({ keys: [{ kid: 'k', secret: Buffer.alloc(32, 1) }] });
+  const api = createHistoryMedia({ media: require('../../catalog/media'), libraryTx, catalogConfig: ON, cursorSigner, fileKeys: null,
+    guest: { pool, resolveAccess: async () => plan } });
+  const input = { userId: 'guest', grantId: G, beatId: 'b', epoch: null };
+
+  const page = await api.listHistory({ ...input, limit: 1 });
+  assert.deepEqual([page.currentVersion, page.items.length, opened], ['8', 1, ['owner']], 'read in the OWNER snapshot');
+  assert.match(grantRows[0][0], /FROM catalog_cowork WHERE grant_id=\$1 AND\s+guest_id=\$2/);
+  const scope = statements.find(([sql]) => sql.includes('FROM catalog_cowork c'));
+  assert.deepEqual(scope[1], ['owner', 'guest', G, 'b'], 'the grant scope: owner, collaborator, grant, beat');
+  for (const fact of [/d\.kind='COWORK'/, /social_friendships/, /social_blocks/, /b\.state='ACTIVE'/, /catalog_beat_sharing/]) assert.match(scope[0], fact);
+  // The cursor is the collaborator's and that grant's: the owner's own list can't take it (and the other way round).
+  const owner = createHistoryMedia({ media: require('../../catalog/media'), libraryTx, catalogConfig: ON, cursorSigner });
+  await assert.rejects(owner.listHistory({ userId: 'owner', beatId: 'b', cursor: page.next, limit: 1 }), { status: 400 });
+  // Every refusal is the same 404: another person's grant, no plan, out of scope, a flag off.
+  const same = { status: 404, code: 'NOT_FOUND', message: 'NOT_FOUND: cowork is not accessible' };
+  await assert.rejects(api.listHistory({ ...input, userId: 'other' }), same);
+  plan = null; await assert.rejects(api.getHistory({ ...input, historyId }), same); plan = {};
+  inScope = false; await assert.rejects(api.listHistory(input), same); inScope = true;
+  await assert.rejects(createHistoryMedia({ libraryTx, catalogConfig: { historyEnabled: true }, guest: { pool, resolveAccess: async () => ({}) } }).listHistory(input), same);
+  await assert.rejects(api.listHistory({ ...input, grantId: 'not-a-grant' }), same);
+  // No restore here: the guest variant has none.
+  assert.equal('restore' in api, false);
+});
+
+const { createCoworkRatings, myRatingSql } = require('../../catalog/cowork-ratings');
+test('personal stars: grant-scoped, absolute (idempotent), 0 clears, never the beat; any refusal is the same 404', async () => {
+  const G = '00000000-0000-4000-8000-0000000000a1';
+  const ON = { historyEnabled: true, coworkEnabled: true };
+  assert.equal(createCoworkRatings({ catalogConfig: { historyEnabled: true } }), null, 'without Cowork there is no service');
+  const writes = [];
+  let active = true; let inScope = true;
+  const client = { query: async (sql, params) => {
+    if (/FROM catalog_cowork WHERE grant_id = \$1/.test(sql)) { assert.match(sql, /FOR SHARE/); return { rowCount: active ? 1 : 0, rows: active ? [{}] : [] }; }
+    if (sql.includes('FROM catalog_cowork c')) return { rows: inScope ? [{ generation_id: 'g' }] : [] };
+    writes.push([sql, params]); return { rowCount: 1, rows: [] };
+  } };
+  const opened = [];
+  const libraryTx = { deriveWrite: (uid, fn) => { opened.push(uid); return fn({ uid, client, ctx: { active_generation_id: 'g' } }); } };
+  const pool = { query: async (_sql, params) => ({ rows: params[1] === 'guest' ? [{ user_id: 'owner' }] : [] }) };
+  const ratings = createCoworkRatings({ pool, libraryTx, catalogConfig: ON, resolveAccess: async () => ({}) });
+  const input = { userId: 'guest', grantId: G, beatId: 'b', rating: 4 };
+  assert.deepEqual(await ratings.rateBeat(input), { beatId: 'b', ownerId: 'owner', rating: 4 });
+  assert.deepEqual(await ratings.rateBeat(input), { beatId: 'b', ownerId: 'owner', rating: 4 }, 'repeating it is the same');
+  assert.deepEqual(opened, ['owner', 'owner'], 'a short transaction in the owner library');
+  assert.match(writes[0][0], /^INSERT INTO catalog_personal_ratings/);
+  assert.deepEqual(writes[0][1], ['guest', 'owner', 'g', 'b', G, 4]);
+  for (const [sql] of writes) assert.equal(/catalog_beats|catalog_edit_audit|catalog_beat_history|catalog_events/.test(sql), false, 'never the beat, its history or audit');
+  await ratings.rateBeat({ ...input, rating: 0 });
+  assert.match(writes.at(-1)[0], /^DELETE FROM catalog_personal_ratings WHERE viewer_id = \$1 AND owner_id = \$2/);
+  for (const bad of [{ rating: 6.5 }, { rating: -1 }, { rating: 256 }, { rating: '3' }, { beatId: '' }, { ownerId: 'x' }]) {
+    await assert.rejects(ratings.rateBeat({ ...input, ...bad }), { status: 400 }, JSON.stringify(bad));
+  }
+  const same = { status: 404, code: 'NOT_FOUND' };
+  await assert.rejects(ratings.rateBeat({ ...input, userId: 'other' }), same);
+  active = false; await assert.rejects(ratings.rateBeat(input), same); active = true;
+  inScope = false; await assert.rejects(ratings.rateBeat(input), same); inScope = true;
+  await assert.rejects(createCoworkRatings({ pool, libraryTx, catalogConfig: ON, resolveAccess: async () => null }).rateBeat(input), same);
+  // What the reads join: only the viewer's own row, keyed by the beat's owner.
+  assert.match(myRatingSql('$2'), /pr\.viewer_id = \$2\s+AND pr\.owner_id = b\.user_id AND pr\.generation_id = b\.generation_id AND pr\.beat_id = b\.beat_id/);
+});

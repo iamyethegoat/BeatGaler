@@ -1,8 +1,10 @@
 'use strict';
 
+const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, notFound, inputInvalid } = require('./cursor');
 const { HISTORY_PAGE } = require('./history-contract');
 const { noKeyring } = require('./file-keys');
+const { enabled: coworkEnabled, ownerOf, scopeSql } = require('./cowork-access');
 
 const SUMMARY = `h.history_id,h.beat_version::text,h.changed_json,h.archived_at,
   CASE WHEN EXISTS (SELECT FROM users u WHERE u.id=h.actor_id)
@@ -19,16 +21,27 @@ const CURRENT_ACTOR = `SELECT CASE WHEN EXISTS (SELECT FROM users u WHERE u.id=a
   WHERE a.user_id=$1 AND a.generation_id=$2 AND a.beat_id=$3 AND a.to_version<=$4::bigint
   ORDER BY a.to_version DESC LIMIT 1`;
 const unavailable = () => new CatalogQueryError('HISTORY_FILE_UNAVAILABLE', 409, 'history file unavailable', {});
+// El beat de un permiso del colaborador ($1 dueño, $2 colaborador, $3 permiso, $4 beat): el mismo alcance que sus lecturas y ediciones.
+const GUEST_SCOPE_SQL = `SELECT 1 ${scopeSql} AND b.beat_id=$4`;
 
-function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, media }) {
-  async function read({ userId, beatId, epoch, historyId }, detail, fn) {
+// Sin `guest`: el historial del dueño, sobre su biblioteca (la sesión la elige). Con `guest` ({pool, resolveAccess}; decisión del propietario
+// 2026-12-19): el mismo historial leído por un colaborador con un permiso Cowork ACTIVE que cubre el beat (cowork-access.scopeSql: amistad,
+// plan del dueño, generación, beat ACTIVE, carpeta), en la instantánea del dueño. Toda entrada lleva `grantId`; el dueño sale del permiso,
+// nunca de la petición. Cualquier negativa es el mismo 404 que el resto de Cowork. Restaurar no existe aquí (solo el dueño, history.js).
+function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, media, guest = null }) {
+  async function read(input, detail, fn) {
+    const { userId, beatId, epoch, historyId } = input;
     if (catalogConfig?.historyEnabled !== true) throw notFound('history');
-    if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
+    if (guest && !coworkEnabled(catalogConfig)) throw notFound('cowork');
+    if (typeof beatId !== 'string' || !beatId || beatId.length > 1024) throw inputInvalid('BEAT_ID');
     if (detail && (typeof historyId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(historyId)))
       throw inputInvalid('HISTORY_ID');
-    return libraryTx.read(userId, async ({ client, uid, ctx }) => {
+    const owner = guest ? await ownerOf(guest.pool, catalogConfig, userId, input.grantId, 'received') : userId;
+    if (guest && !await guest.resolveAccess(owner)) throw notFound('cowork');
+    const snapshot = () => libraryTx.read(owner, async ({ client, uid, ctx }) => {
       if (epoch != null && String(epoch) !== ctx.authority_epoch)
         throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'stale library epoch', {});
+      if (guest && !(await client.query(GUEST_SCOPE_SQL, [uid, userId, input.grantId, beatId])).rowCount) throw notFound('cowork');
       const ids = [uid, ctx.active_generation_id, beatId];
       const beat = (await client.query(`SELECT version::text FROM catalog_beats
         WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3 AND state='ACTIVE'
@@ -38,13 +51,22 @@ function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, 
       if (detail) ids.push(historyId);
       return fn(client, ids, ctx, beat.version);
     });
+    if (!guest) return snapshot();
+    try { return await snapshot(); } catch (error) {
+      // Para el colaborador, lo que diga la biblioteca del dueño (sin aprovisionar, a reiniciar) o un estado o beat ausente es «no existe».
+      if ((error instanceof CatalogAuthorityError || error instanceof CatalogQueryError) && error.status === 404) throw notFound('cowork');
+      if (error instanceof CatalogAuthorityError && error.status === 409) throw notFound('cowork');
+      throw error;
+    }
   }
+  // El alcance de un cursor: el beat en la biblioteca del dueño y, para un colaborador, quién lo lee y por qué permiso.
+  const scopeOf = (input, ids, ctx) => JSON.stringify(['history', ...ids, ctx.authority_era, ctx.authority_epoch, ...(guest ? [input.userId, input.grantId] : [])]);
 
   function listHistory(input) {
     return read(input, false, async (client, ids, ctx, currentVersion) => {
       const { limit = HISTORY_PAGE.default, cursor = null } = input;
       if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE.max) throw inputInvalid('LIMIT');
-      const scope = JSON.stringify(['history', ...ids, ctx.authority_era, ctx.authority_epoch]);
+      const scope = scopeOf(input, ids, ctx);
       const page = cursor === null ? null : cursorSigner.verify(cursor).payload;
       if (page && page.scope !== scope) throw inputInvalid('CURSOR_SCOPE');
       const { rows } = await client.query(`SELECT ${SUMMARY} FROM catalog_beat_history h
@@ -81,6 +103,8 @@ function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, 
     let rawKey;
     try {
       rawKey = fileKeys.unwrapKeyRow(row.key, { userId: ids[0] });
+      // Un colaborador la recibe como cualquier acceso compartido (shared-media): sin la época ni la revisión de la biblioteca del dueño.
+      if (guest) return media.toAccessDto(row, { rawKey, cacheKey: JSON.stringify(['history', input.userId, input.grantId, ...ids, row.fileId, row.revision]) });
       return media.toAccessDto(row, { rawKey, epoch: ctx.authority_epoch, revisionLibrary: ctx.revision,
         cacheKey: JSON.stringify(['history', ...ids, ctx.authority_epoch, row.fileId, row.revision]) });
     } catch (error) {

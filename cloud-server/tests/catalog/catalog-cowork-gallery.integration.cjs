@@ -136,7 +136,7 @@ test('galería mixta: lo compartido aparece mezclado, marcado y sin datos privad
   assert.deepEqual(a1.owner, { userId: a.userId, handle: `user${a.userId}`, displayName: `user${a.userId}` });
   assert.equal(a1.grant.grantId, w.grants.a1, 'a1 llega por su permiso de beat (anterior al 19-dic), no por la carpeta');
   assert.deepEqual([a1.grant.grantVersion, a1.grant.era, a1.grant.epoch], ['2', a.era, a.epoch]);
-  assert.deepEqual([a1.rating, a1.shared, a1.copy, a1.tags], [null, false, null, ['trap', 'Lofi']], 'nunca la puntuación del dueño');
+  assert.deepEqual([a1.rating, a1.shared, a1.copy, a1.tags], [0, false, null, ['trap', 'Lofi']], 'nunca la puntuación del dueño (5): la mía, sin estrellas aún');
   assert.equal((await pool.query("SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a1'", [a.userId])).rows[0].v, a1.version, 'If-Match de sus ediciones');
   const mine = page.items.find((i) => i.id === 'm1');
   assert.deepEqual([mine.owner, mine.grant, mine.rating], [null, null, 5]);
@@ -182,7 +182,7 @@ test('galería mixta: keyset estable sobre la unión en todos los órdenes, en l
       }
     }
   }
-  // Por puntuación, lo compartido cuenta como sin puntuar: todo lo mío puntuado va antes.
+  // Por puntuación, lo compartido ordena por MIS estrellas (aún ninguna), nunca las del dueño: todo lo mío puntuado va antes.
   const byRating = (await q.listBeats({ userId: me.userId, query: { limit: '240' } })).items;
   assert.deepEqual(byRating.slice(0, 5).map((i) => [i.id, i.owner]), [['m1', null], ['same-id', null], ['m6', null], ['m3', null], ['m5', null]]);
   assert.ok(byRating.findIndex((i) => i.id === 'a1') > 4, 'a1 (5 estrellas del dueño) no sube');
@@ -312,7 +312,7 @@ test('sueltos (loose=true, la galería por defecto con carpetas) es solo mío: l
   // Al buscar o filtrar por tags (sin loose: las carpetas desaparecen) lo compartido sí sale, mezclado.
   const trap = await q.listBeats({ userId: me.userId, query: { includeTag: 'trap', includeTotal: 'true' } });
   assert.ok(trap.items.some((i) => i.owner), 'con un tag, mezclado');
-  // Con la puntuación, lo compartido va al final: es la única vista mixta donde su orden no es el mío.
+  // Con la puntuación, lo compartido (sin mis estrellas aún) va después de lo mío puntuado: ordena por mis estrellas, nunca las del dueño.
   const byRating = trap.items.map((i) => Boolean(i.owner));
   assert.deepEqual(byRating, [...byRating].sort((x, y) => Number(x) - Number(y)));
 }));
@@ -383,4 +383,100 @@ test('GET /cowork/folders: mis carpetas compartidas con su dueño, recuento y po
   assert.deepEqual((await list()).map((x) => x.grantId), [grants.same]);
   // Otro usuario no ve las mías.
   assert.deepEqual((await cowork.reads.listFolders({ userId: w.stranger.userId })).items, []);
+}));
+
+// ---------- Decisión del propietario (2026-12-19): estrellas personales (0094) ----------
+test('estrellas personales: cada uno las suyas, ordenan lo compartido, el dueño y los demás no las ven; se borran al cerrar el último permiso o al purgar', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, a, b, q, cowork, grants, m } = w;
+  // Otro colaborador en la misma carpeta de A.
+  const other = await lab.nativeLibrary(pool);
+  await befriend(pool, a, other);
+  const theirs = await cowork.grants.invite({ userId: a.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), friendId: other.userId, folderId: w.folder });
+  await cowork.grants.accept({ userId: other.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: theirs.grantId, ifMatch: '"1"' });
+  const rate = (userId, grantId, beatId, rating) => cowork.ratings.rateBeat({ userId, grantId, beatId, rating });
+  const ownerState = async () => ({
+    beats: (await pool.query('SELECT beat_id, rating, rating_display, version::text AS v, legacy_json FROM catalog_beats WHERE user_id = $1 ORDER BY beat_id', [a.userId])).rows,
+    lib: (await pool.query('SELECT revision::text AS r, authority_epoch::text AS e FROM catalog_libraries WHERE user_id = $1', [a.userId])).rows[0],
+    audit: (await pool.query('SELECT count(*)::int AS n FROM catalog_edit_audit WHERE user_id = $1 AND beat_id IS NOT NULL', [a.userId])).rows[0].n,
+    history: (await pool.query('SELECT count(*)::int AS n FROM catalog_beat_history WHERE user_id = $1', [a.userId])).rows[0].n,
+    events: (await pool.query('SELECT count(*)::int AS n FROM catalog_events WHERE user_id = $1', [a.userId])).rows[0].n,
+  });
+  const myRev = async (lib) => (await pool.query('SELECT revision::text AS r FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0].r;
+  const before = await ownerState();
+  const revs = [await myRev(me), await myRev(other)];
+
+  assert.deepEqual(await rate(me.userId, grants.folder, 'a2', 5), { beatId: 'a2', ownerId: a.userId, rating: 5 });
+  await rate(me.userId, grants.folder, 'a3', 1); // el dueño le puso 3
+  await rate(me.userId, grants.folder, 'a3', 1); // repetirla da lo mismo
+  await rate(me.userId, grants.same, 'same-id', 2);
+  await rate(other.userId, theirs.grantId, 'a2', 1);
+  await rate(other.userId, theirs.grantId, 'a1', 4);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_personal_ratings')).rows[0].n, 5);
+
+  // El dueño: ni su puntuación, ni sus beats, ni su versión, historial, auditoría, eventos o revisión cambian; su galería, la de siempre.
+  assert.deepEqual(await ownerState(), before);
+  const ownerView = (await q.listBeats({ userId: a.userId, query: { limit: '240' } })).items;
+  assert.deepEqual(Object.fromEntries(ownerView.map((i) => [i.id, i.rating])), { a1: 5, a2: 0, a3: 3, a4: 0, a5: 1, a6: 0, a7: 0 });
+  assert.equal((await q.listBeats({ userId: a.userId, query: { sort: 'rating', limit: '240' } })).items[0].id, 'a1', 'the owner sorts by the owner stars');
+  // Ni las bibliotecas de quienes puntúan cambian (las estrellas de un compartido no son una edición de nada mío).
+  assert.deepEqual([await myRev(me), await myRev(other)], revs);
+
+  // Cada colaborador ve solo las suyas, en la galería mixta y en la lectura por el permiso (la de Edit).
+  const ratings = async (lib) => Object.fromEntries((await q.listBeats({ userId: lib.userId, query: { shared: 'only', limit: '240' } })).items.map((i) => [`${i.owner.userId === a.userId ? 'A' : 'B'}/${i.id}`, i.rating]));
+  assert.deepEqual(await ratings(me), { 'A/a1': 0, 'A/a2': 5, 'A/a3': 1, 'A/a4': 0, 'B/same-id': 2 });
+  assert.deepEqual(await ratings(other), { 'A/a1': 4, 'A/a2': 1, 'A/a3': 0 });
+  assert.equal((await cowork.reads.getBeat({ userId: me.userId, grantId: grants.folder, beatId: 'a2' })).beat.myRating, 5);
+  assert.equal((await cowork.reads.getBeat({ userId: other.userId, grantId: theirs.grantId, beatId: 'a2' })).beat.myRating, 1);
+  assert.equal((await cowork.reads.getBeat({ userId: me.userId, grantId: grants.folder, beatId: 'a1' })).beat.myRating, 0, 'a1: 5 stars of the owner, 4 of the other, none of mine');
+
+  // sort=rating ordena lo compartido por mis estrellas, mezclado con lo mío por la misma tupla, en las dos direcciones y por páginas.
+  for (const order of ['asc', 'desc']) {
+    const all = (await q.listBeats({ userId: me.userId, query: { sort: 'rating', order, limit: '240' } })).items;
+    const shown = all.map((i) => i.rating);
+    assert.deepEqual(shown, [...shown].sort((x, y) => (order === 'asc' ? y - x : x - y)), `${order}: by the stars I see`);
+    const { keys } = await walk(q, me.userId, { sort: 'rating', order, limit: '2' });
+    assert.deepEqual(keys, all.map(shareKey), `${order}: pages = one page`);
+  }
+  const top = (await q.listBeats({ userId: me.userId, query: { sort: 'rating', limit: '3' } })).items.map(shareKey);
+  assert.ok(top.includes(`${a.userId}/a2`), 'a2 (my 5 stars) rises with my 5-star beats');
+  const onlyTop = (await q.listBeats({ userId: me.userId, query: { shared: 'only', sort: 'rating', limit: '240' } })).items.map((i) => i.id);
+  assert.deepEqual(onlyTop, ['a2', 'same-id', 'a3', 'a1', 'a4'], 'my 5, 2, 1, then the unrated in the owners\' order');
+
+  // Fuera del alcance o ajeno: el mismo 404, sin escribir nada.
+  const same = (e) => e.status === 404 && e.code === 'NOT_FOUND';
+  await assert.rejects(rate(me.userId, grants.folder, 'a5', 3), same, 'a5 is not in the folder');
+  await assert.rejects(rate(me.userId, theirs.grantId, 'a2', 3), same, "someone else's grant");
+  await assert.rejects(rate(w.stranger.userId, grants.folder, 'a2', 3), same);
+  await assert.rejects(rate(a.userId, grants.folder, 'a2', 3), same, 'the owner rates on the beat itself');
+  w.noPlan.add(a.userId);
+  await assert.rejects(rate(me.userId, grants.folder, 'a2', 2), same, 'owner without a plan');
+  w.noPlan.delete(a.userId);
+  await assert.rejects(rate(me.userId, grants.folder, 'a2', 9.5), (e) => e.status === 400);
+  // 0 quita las estrellas.
+  await rate(me.userId, grants.folder, 'a3', 0);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_personal_ratings WHERE viewer_id = $1 AND beat_id = 'a3'", [me.userId])).rows[0].n, 0);
+  await rate(me.userId, grants.folder, 'a3', 1);
+
+  // Limpieza: dejar un permiso conserva mis estrellas de A mientras me quede otro permiso ACTIVE de A (a4, a1); al cerrar el último, se borran.
+  const mine = async (owner) => (await pool.query('SELECT beat_id, rating FROM catalog_personal_ratings WHERE viewer_id = $1 AND owner_id = $2 ORDER BY beat_id', [me.userId, owner.userId])).rows.map((r) => [r.beat_id, r.rating]);
+  await cowork.grants.leave({ userId: me.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: grants.folder, ifMatch: '"2"' });
+  assert.deepEqual(await mine(a), [['a2', 5], ['a3', 1]], 'kept while another grant of A is active (invisible: not in its scope)');
+  assert.equal((await ratings(me))['A/a2'], undefined);
+  await cowork.grants.leave({ userId: me.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: grants.a4, ifMatch: '"2"' });
+  await cowork.grants.revoke({ userId: a.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: grants.a1, ifMatch: '"2"' });
+  assert.deepEqual(await mine(a), [], 'the last grant of A closed: my stars on A are gone');
+  assert.deepEqual(await mine(b), [['same-id', 2]], 'B untouched');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_personal_ratings WHERE viewer_id = $1', [other.userId])).rows[0].n, 2, "the other collaborator's stay");
+  // Romper la amistad cierra el permiso (0091) y con él se van las estrellas.
+  await pool.query('DELETE FROM social_friendships WHERE least(user_a,user_b) = least($1::text,$2::text) AND greatest(user_a,user_b) = greatest($1::text,$2::text)', [b.userId, me.userId]);
+  assert.deepEqual(await mine(b), []);
+  // La purga de un beat borra las estrellas de todos sobre él.
+  const { rows: [v] } = await pool.query("SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a2'", [a.userId]);
+  await m.cmd.trashBeats({ ...lab.hdrOf(a), idempotencyKey: key(), items: [{ beatId: 'a2', expectedVersion: v.v }] });
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_personal_ratings WHERE beat_id = 'a2'")).rows[0].n, 1, 'trash alone keeps them (the beat can come back)');
+  await m.purge.requestPurge({ ...lab.hdrOf(a), idempotencyKey: key(), beatIds: ['a2'] });
+  await lab.drain(m, pool, a, ['PURGE']);
+  assert.equal((await pool.query("SELECT state FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a2'", [a.userId])).rows[0].state, 'PURGED');
+  assert.deepEqual((await pool.query('SELECT beat_id FROM catalog_personal_ratings ORDER BY beat_id')).rows.map((r) => r.beat_id), ['a1'], "only the other collaborator's a1 is left");
 }));

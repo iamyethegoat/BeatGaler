@@ -23,12 +23,15 @@
 //    biblioteca de la sesión un beat compartido que permite descarga → 201 | 200 (repetición) | 404 | 409 ALREADY_SAVED, COPY_LIMIT, SOURCE_CHANGED.
 //  - Perfiles, carpetas, foto, denuncias y galería pública (Ola 4, misma bandera): public-routes.js las monta en este router. Con ellas,
 //    PATCH /beats/:id y BULK_PATCH aceptan `sharing: {privacy}` y /context anuncia capabilities.profile, folders, visibility y reports.
-//  - Historial (Ola 6, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND antes de leer nada): solo el dueño, sobre su biblioteca.
+//  - Historial (Ola 6, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND antes de leer nada): el dueño, sobre su biblioteca (el
+//    colaborador lo lee por su permiso, abajo).
 //    GET /beats/:id/history, GET /beats/:id/history/:historyId, POST /beats/:id/history/:historyId/files/:slotKey/access y
 //    POST /beats/:id/history/:historyId/restore (Idempotency-Key, era/época, If-Match "N", {keepCurrentName?: true}).
 //  - Cowork (Ola 6, además BEATGALER_COWORK_ENABLED; apagada → 404): GET /cowork, GET /cowork/folders (carpetas compartidas conmigo),
 //    invitaciones y enlaces (solo de carpetas desde el 19-dic-2026: uno de beat → 400 SCOPE_FOLDER_ONLY), respuestas y cierres de un
-//    permiso (If-Match "N" del permiso), lecturas y PATCH del colaborador sobre el beat del dueño y sus operaciones REPLACE con Direct B.
+//    permiso (If-Match "N" del permiso), lecturas y PATCH del colaborador sobre el beat del dueño y sus operaciones REPLACE con Direct B,
+//    el historial del beat por el permiso (GET /cowork/:grantId/beats/:beatId/history[/:historyId[/files/:slotKey/access]]; restaurar,
+//    solo el dueño) y sus estrellas personales (PATCH /cowork/:grantId/beats/:beatId/rating {rating}; decisión del propietario, 19-dic-2026).
 //    El actor sale siempre de la sesión; el dueño, del permiso validado. A quien no es el dueño, el plan del dueño nunca se le revela:
 //    PLAN_REQUIRED se responde como el mismo 404. Las órdenes del colaborador llevan la era y la época de la biblioteca del DUEÑO.
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
@@ -423,6 +426,21 @@ function mountOla6(router, { history, cowork, operations, direct, handle }) {
     strongEtag(res, r.beat.version);
     return { body: r };
   }));
+  // El historial del beat leído por el colaborador (decisión del propietario, 2026-12-19): el mismo que ve el dueño, por su permiso; nunca
+  // las rutas del dueño. Restaurar sigue siendo solo del dueño (no hay ruta de restaurar aquí).
+  const historyOf = (req, userId) => ({ userId, grantId: req.params.grantId, beatId: req.params.beatId, epoch: req.get('x-catalog-epoch') ?? null });
+  router.get(`${P}/cowork/:grantId/beats/:beatId/history`, withCowork(async (req, res, userId) => {
+    const r = await asGuest(cowork.history.listHistory({ ...historyOf(req, userId), limit: queryLimit(req), cursor: queryValue(req, 'cursor') ?? null }));
+    strongEtag(res, r.currentVersion);
+    return { body: r };
+  }));
+  router.get(`${P}/cowork/:grantId/beats/:beatId/history/:historyId`, withCowork(async (req, _res, userId) => ({
+    body: await asGuest(cowork.history.getHistory({ ...historyOf(req, userId), historyId: req.params.historyId })) })));
+  router.post(`${P}/cowork/:grantId/beats/:beatId/history/:historyId/files/:slotKey/access`, withCowork(async (req, _res, userId) => ({ status: 201,
+    body: await asGuest(cowork.history.issueHistoryAccess({ ...historyOf(req, userId), historyId: req.params.historyId, slotKey: req.params.slotKey })) })));
+  // Las estrellas personales del colaborador (0094): solo las suyas; nunca cambian la puntuación del dueño ni el beat.
+  router.patch(`${P}/cowork/:grantId/beats/:beatId/rating`, withCowork(async (req, _res, userId) => ({
+    body: await asGuest(cowork.ratings.rateBeat({ userId, grantId: req.params.grantId, beatId: req.params.beatId, rating: body(req).rating })) })));
   router.patch(`${P}/cowork/:grantId/beats/:beatId`, withCowork(async (req, res, userId) => {
     const b = body(req);
     const r = await asGuest(cowork.edits.patchBeat({ userId, ...writeHeaders(req), grantId: req.params.grantId, grantVersion: b.grantVersion, beatId: req.params.beatId,

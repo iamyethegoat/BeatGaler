@@ -1,6 +1,6 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 23,
+  "version": 24,
   "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
   "date": "2026-12-19",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
@@ -235,7 +235,7 @@
       "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor, totalShared?}",
       "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null, owner?, grant?}",
       "copy": "Ola 5: null en un beat propio; en una copia guardada, {savedAt}. La copia es de solo lectura: sin REPLACE, sin puertas y sin compartir.",
-      "cowork": "Ola 6 · galería mixta (BEATGALER_COWORK_ENABLED con historial; apagada → ni shared, ni owner/grant, ni totalShared: respuesta idéntica). En la vista ACTIVE sin folder/loose/visibility, los beats de mis permisos Cowork ACTIVE (beat o carpeta, incluida lo que se le añada después; amistad, sin bloqueo, plan y biblioteca del dueño vigentes, beat ACTIVE y no copia) salen mezclados con los míos con el mismo orden, q y tags. Cada item lleva owner:null y grant:null si es mío; si es compartido, owner{userId, handle, displayName} (datos públicos; handle = el de su perfil público o su nombre de usuario; no hay avatar en el servidor) y grant{grantId, grantVersion, era, epoch} (lo que piden PATCH/REPLACE de /cowork/:grantId/beats/:beatId: grantVersion en el cuerpo, era y época del DUEÑO en las cabeceras, version del item en If-Match \"<version>\"). Un compartido trae rating null (nunca la puntuación del dueño; en sort=rating cuenta como sin puntuar), shared false y copy null; id es el beatId del dueño y puede coincidir con uno mío: la identidad de un item es (owner?.userId, id). totalLibrary sigue siendo mi biblioteca (cuota); totalShared = compartidos visibles; totalMatched = la unión filtrada. La tupla del cursor añade el dueño (COLLATE C) como último desempate; un cursor de antes/después de encender la galería → 409 CURSOR_STALE. Las vistas de papelera, carpeta, sueltos y visibilidad, los conjuntos de consulta y /navigation/legacy siguen siendo solo míos. Decisión del propietario (2026-12-19): solo se colabora en carpetas; la galería por defecto con carpetas (loose=true) no mezcla lo compartido: vive en su carpeta compartida (GET /cowork/folders, abierta con shared=only&grant=) y sale mezclado al buscar, filtrar por tags o con shared=only.",
+      "cowork": "Ola 6 · galería mixta (BEATGALER_COWORK_ENABLED con historial; apagada → ni shared, ni owner/grant, ni totalShared: respuesta idéntica). En la vista ACTIVE sin folder/loose/visibility, los beats de mis permisos Cowork ACTIVE (beat o carpeta, incluida lo que se le añada después; amistad, sin bloqueo, plan y biblioteca del dueño vigentes, beat ACTIVE y no copia) salen mezclados con los míos con el mismo orden, q y tags. Cada item lleva owner:null y grant:null si es mío; si es compartido, owner{userId, handle, displayName} (datos públicos; handle = el de su perfil público o su nombre de usuario; no hay avatar en el servidor) y grant{grantId, grantVersion, era, epoch} (lo que piden PATCH/REPLACE de /cowork/:grantId/beats/:beatId: grantVersion en el cuerpo, era y época del DUEÑO en las cabeceras, version del item en If-Match \"<version>\"). Un compartido trae rating = MI puntuación personal del beat (0094; 0 sin estrellas; nunca la del dueño) y sort=rating lo ordena por ella con la misma tupla que lo mío; shared false y copy null; id es el beatId del dueño y puede coincidir con uno mío: la identidad de un item es (owner?.userId, id). totalLibrary sigue siendo mi biblioteca (cuota); totalShared = compartidos visibles; totalMatched = la unión filtrada. La tupla del cursor añade el dueño (COLLATE C) como último desempate; un cursor de antes/después de encender la galería, o de antes de las estrellas personales (v24), → 409 CURSOR_STALE. Las vistas de papelera, carpeta, sueltos y visibilidad, los conjuntos de consulta y /navigation/legacy siguen siendo solo míos. Decisión del propietario (2026-12-19): solo se colabora en carpetas; la galería por defecto con carpetas (loose=true) no mezcla lo compartido: vive en su carpeta compartida (GET /cowork/folders, abierta con shared=only&grant=) y sale mezclado al buscar, filtrar por tags o con shared=only.",
       "errors": [
         "400 INPUT_INVALID",
         "400 CURSOR_INVALID",
@@ -1748,13 +1748,13 @@
       "method": "GET",
       "path": "/cowork/:grantId/beats",
       "query": "cursor, limit (1..50, por defecto 20)",
-      "response": "200 {grantId, grantVersion, ownerId, era, epoch, items: [{beatId, version, etag \"\\\"<version>\\\"\", metadata{name?, bpm?, key?, tags?, color?, color2?, crop?}, slots: [{slotKey, role, filename}]}], next}",
+      "response": "200 {grantId, grantVersion, ownerId, era, epoch, items: [{beatId, version, etag \"\\\"<version>\\\"\", metadata{name?, bpm?, key?, tags?, color?, color2?, crop?}, myRating, slots: [{slotKey, role, filename}]}], next}",
       "errors": [
         "400 INPUT_INVALID (reason LIMIT|CURSOR|CURSOR_SCOPE)",
         "400 CURSOR_INVALID",
         "404 NOT_FOUND"
       ],
-      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso de carpeta lista su contenido actual. Nunca la puntuación del dueño."
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso de carpeta lista su contenido actual. Nunca la puntuación del dueño: myRating es la personal del colaborador (0094; 0 sin estrellas)."
     },
     {
       "status": "delivered",
@@ -1766,7 +1766,67 @@
         "400 INPUT_INVALID (reason BEAT_ID)",
         "404 NOT_FOUND"
       ],
-      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. beat lleva myRating: la puntuación personal del colaborador (0094; 0 sin estrellas), nunca la del dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId/history",
+      "headers": "X-Catalog-Epoch (opcional; la de la biblioteca del dueño)",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {currentVersion, currentActor|null, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID|LIMIT|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El mismo historial que GET /beats/:id/history del dueño; su cursor vale solo para ese colaborador y ese permiso. Restaurar sigue siendo solo del dueño: no hay ruta de restaurar por un permiso."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "200 {historyId, version, actor|null, archivedAt, changed, metadata, files: [{slotKey, role, filename}]}",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID)",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId/files/:slotKey/access",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "201 acceso como /shared/:ownerId/beats/:beatId/files/:slotKey/access (sin epoch ni revisionLibrary del dueño), también de un archivo ya retirado del beat actual",
+      "errors": [
+        "400 INPUT_INVALID (reason SLOT_KEY)",
+        "404 NOT_FOUND",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 CATALOG_EPOCH_STALE",
+        "503 FILE_KEY_UNAVAILABLE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Escuchar y descargar una versión anterior."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/cowork/:grantId/beats/:beatId/rating",
+      "headers": "X-BeatGaler-CSRF (sesión)",
+      "body": "{rating: 0..255} (0 quita las estrellas)",
+      "response": "200 {beatId, ownerId, rating}",
+      "errors": [
+        "400 INPUT_INVALID (reason RATING|BEAT_ID|COWORK_RATING)",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Estrellas personales (0094): solo de quien las pone y solo las ve esa persona (myRating en las lecturas del permiso y rating de su galería mixta). Valor absoluto, así que repetirla da lo mismo (idempotente sin Idempotency-Key). Nunca cambia la puntuación del dueño, ni la versión del beat, ni su historial o auditoría, ni la revisión de ninguna biblioteca. Al cerrarse el último permiso ACTIVE entre el dueño y esa persona se borran sus estrellas sobre los beats de ese dueño; la purga de un beat borra las de todos sobre él."
     },
     {
       "status": "delivered",

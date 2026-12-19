@@ -238,15 +238,15 @@ function tupleOf(row, sort) { return TUPLE_TEXT[sort].map((_, i) => row[`k${i}`]
 function tupleSelect(sort) { return TUPLE_TEXT[sort].map((c, i) => `${c} AS k${i}`).join(', '); }
 
 // ---------- Ola 6 · galería mixta: la tupla de una fila compartida y la unión de las dos ramas ----------
-// Lo compartido nunca ordena por puntuación (ni la mía ni la del dueño): cuenta como sin puntuar (255 - 0). El desempate final es el dueño
-// (COLLATE "C"), así (tupla, dueño) es un orden total estricto entre bibliotecas y los cursores no repiten ni saltan filas.
-const RATING_KEY = '(255 - b.rating_display)';
-const SHARED_TUPLES = Object.freeze(Object.fromEntries(Object.entries(TUPLES).map(([k, cols]) => [k, cols.map((c) => (c === RATING_KEY ? '255::int' : c))])));
-const SHARED_TEXT = Object.freeze(Object.fromEntries(Object.entries(TUPLE_TEXT).map(([k, cols]) => [k, cols.map((c) => (c === `${RATING_KEY}::text` ? "'255'" : c))])));
+// Una fila compartida ordena con la misma tupla que las mías: en el conjunto compartido (cowork-gallery.sharedSetSql) rating_display es MI
+// puntuación personal del beat (0094), nunca la del dueño. El desempate final es el dueño (COLLATE "C"), así (tupla, dueño) es un orden
+// total estricto entre bibliotecas y los cursores no repiten ni saltan filas. MIX_CURSOR marca la tupla: un cursor mixto de antes de las
+// estrellas personales (mix: true, lo compartido como 255) es viejo (409 CURSOR_STALE), no inválido.
+const MIX_CURSOR = 2;
 const OWNER_KEY = 'COLLATE "C"';
 const collationOf = (expr) => { const m = / COLLATE (\S+)$/.exec(expr); return m ? ` COLLATE ${m[1]}` : ''; };
 // Columnas de una rama: claves de la fila, del permiso, de orden tipadas (s*) y de cursor (k*).
-function branchKeys(sort, tuples, text) { return `${tuples[sort].map((c, i) => `${c} AS s${i}`).join(', ')}, ${text[sort].map((c, i) => `${c} AS k${i}`).join(', ')}`; }
+function branchKeys(sort) { return `${TUPLES[sort].map((c, i) => `${c} AS s${i}`).join(', ')}, ${TUPLE_TEXT[sort].map((c, i) => `${c} AS k${i}`).join(', ')}`; }
 function unionOrder(alias, sort, desc) {
   const d = desc ? ' DESC' : '';
   return [...TUPLES[sort].map((c, i) => `${alias}.s${i}${collationOf(c)}${d}`), `${alias}.ko ${OWNER_KEY}${d}`].join(', ');
@@ -285,7 +285,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   // ---------- cursor ↔ contexto ----------
   function cursorBase(lib, uid, req) {
     return { kind: 'beats', tenantId: uid, vaultId: lib.vault_id, generationId: lib.active_generation_id, era: lib.authority_era, epoch: lib.authority_epoch,
-      revision: lib.revision, searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, filterHash: req.filterHash, sort: req.sort, order: req.order, limit: req.limit, ...(req.mix ? { mix: true } : {}) };
+      revision: lib.revision, searchProfile: SEARCH_PROFILE, sortProfile: SORT_PROFILE, filterHash: req.filterHash, sort: req.sort, order: req.order, limit: req.limit, ...(req.mix ? { mix: MIX_CURSOR } : {}) };
   }
   function verifyCursor(token, lib, uid, req, kind = 'beats') {
     const { payload } = signer.verify(token);
@@ -302,7 +302,8 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
       throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', { current_revision: lib.revision });
     }
     // Ola 6: un cursor de antes de encender (o apagar) la galería mixta tiene otra tupla: viejo, no inválido.
-    if ((payload.mix === true) !== (req.mix === true)) throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', { current_revision: lib.revision });
+    // La lista lleva la versión de su tupla (MIX_CURSOR); las facetas, que no ordenan por puntuación, siguen con mix: true.
+    if ((payload.mix ?? null) !== (req.mix === true ? (kind === 'beats' ? MIX_CURSOR : true) : null)) throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', { current_revision: lib.revision });
     if (!['forward', 'backward', 'first'].includes(payload.direction)) throw bad('DIRECTION');
     if (payload.direction !== 'first' && (!payload.boundary || typeof payload.boundary.inclusive !== 'boolean')) throw bad('BOUNDARY');
     if (!Number.isSafeInteger(payload.startOrdinal) || payload.startOrdinal < 0) throw bad('ORDINAL');
@@ -409,7 +410,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         if (mine) ownKeyset = ` AND ${tupleRow(req.sort)} ${ownOperator(after, cur.boundary.inclusive, uid, owner)} ROW(${refs.join(', ')})`;
         if (theirs) {
           params.push(owner);
-          sharedKeyset = ` AND ROW(${SHARED_TUPLES[req.sort].join(', ')}, b.user_id ${OWNER_KEY}) ${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''} ROW(${refs.join(', ')}, $${params.length}::text ${OWNER_KEY})`;
+          sharedKeyset = ` AND ROW(${TUPLES[req.sort].join(', ')}, b.user_id ${OWNER_KEY}) ${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''} ROW(${refs.join(', ')}, $${params.length}::text ${OWNER_KEY})`;
         }
       }
       let rows = [];
@@ -422,19 +423,19 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         const branches = [];
         if (mine) {
           branches.push(`(SELECT b.user_id AS ko, b.generation_id AS kg, b.beat_id AS kb, NULL::uuid AS grant_id, NULL::text AS grant_version, NULL::text AS owner_era,
-            NULL::text AS owner_epoch, ${branchKeys(req.sort, TUPLES, TUPLE_TEXT)} FROM catalog_beats b WHERE ${ownWhere(params)}${ownKeyset}
+            NULL::text AS owner_epoch, NULL::smallint AS my_rating, ${branchKeys(req.sort)} FROM catalog_beats b WHERE ${ownWhere(params)}${ownKeyset}
             ORDER BY ${orderBy(req.sort, desc)} LIMIT ${n})`);
         }
         const set = sharedSet(params);
         const d = desc ? ' DESC' : '';
         branches.push(`(SELECT b.user_id AS ko, b.generation_id AS kg, b.beat_id AS kb, b.grant_id, b.grant_version, b.era AS owner_era, b.epoch AS owner_epoch,
-            ${branchKeys(req.sort, SHARED_TUPLES, SHARED_TEXT)} FROM sh b
+            b.rating_display AS my_rating, ${branchKeys(req.sort)} FROM sh b
             WHERE TRUE${filterSql(req, params, sharedSearchMode(req.q))}${sharedKeyset}
-            ORDER BY ${[...SHARED_TUPLES[req.sort], `b.user_id ${OWNER_KEY}`].map((c) => `${c}${d}`).join(', ')} LIMIT ${n})`);
+            ORDER BY ${[...TUPLES[req.sort], `b.user_id ${OWNER_KEY}`].map((c) => `${c}${d}`).join(', ')} LIMIT ${n})`);
         const all = (await client.query(`WITH sh AS MATERIALIZED (${set}),
             pick AS (SELECT * FROM (${branches.join(' UNION ALL ')}) u ORDER BY ${unionOrder('u', req.sort, desc)} LIMIT ${n})
           SELECT tot.shared_total, ${QUERY_BEAT_COLUMNS}, ${TUPLE_TEXT[req.sort].map((_, i) => `pick.k${i}`).join(', ')}, pick.ko, pick.grant_id::text AS grant_id,
-            pick.grant_version, pick.owner_era, pick.owner_epoch, ${gallery.OWNER_CARD_SQL}
+            pick.grant_version, pick.owner_era, pick.owner_epoch, pick.my_rating, ${gallery.OWNER_CARD_SQL}
           FROM (SELECT count(*)::text AS shared_total FROM sh) tot LEFT JOIN (pick
             JOIN catalog_beats b ON b.user_id = pick.ko AND b.generation_id = pick.kg AND b.beat_id = pick.kb
             ${gallery.OWNER_JOIN_SQL}) ON true
