@@ -135,8 +135,9 @@ it("a shared card shows MY stars like my own cards, then its owner's face, small
   expect(stars.querySelectorAll("svg")).toHaveLength(5);
   for (const id of ["g0", "g1", "g2"]) {
     expect(g.card(id)!.querySelector(".bg-card-owner")).toBeNull();
-    expect(g.card(id)!.querySelector(".bg-stars")!.getAttribute("role")).toBe("img"); // mine: the same stars, as before
-    expect(g.card(id)!.querySelectorAll(".bg-stars button")).toHaveLength(0);
+    // Mine: the same stars, clickable too (owner's decision, 2026-12-19: they rate my beat; galleryOwnStars.behavior.test.tsx).
+    expect(g.card(id)!.querySelector(".bg-stars")!.getAttribute("role")).toBe("group");
+    expect(g.card(id)!.querySelectorAll(".bg-stars button")).toHaveLength(5);
   }
   await g.teardown();
 });

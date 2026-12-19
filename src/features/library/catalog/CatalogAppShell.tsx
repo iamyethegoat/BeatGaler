@@ -203,7 +203,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
-    // Ola 6: a friend's beat: its own menu (Play, Download, Save a copy, Edit, Leave), the owner's face, no stars and nothing of mine.
+    // Ola 6: a friend's beat: its own menu (Play, Download, Save a copy, Edit, Leave), the owner's face, MY stars and nothing of mine.
     const theirs = shared.cardProps(beat);
     if (theirs) return <CatalogBeatCard {...actions} {...theirs} beat={beat} playbackInteractive={Boolean(item.playback)}
       playing={audio.playingId === beat.id && audio.isPlaying} selected={false} selectedCount={selectedCount} selectMode={selectMode} />;

@@ -149,7 +149,7 @@ a.bg-btn { text-decoration: none; }
 .bg-stars { display: inline-flex; align-items: center; gap: 2px; color: #fff; }
 .bg-stars svg { width: 11px; height: 11px; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; opacity: .88; }
 .bg-stars svg[data-off] { opacity: .18; }
-/* Clickable stars (a shared beat's card: my own rating) look exactly the same. */
+/* Clickable stars (every card of the Gallery: mine rate the beat, a shared one my own stars) look exactly the same. */
 .bg-stars > button { display: inline-flex; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .bg-stars > button:hover > svg[data-off] { opacity: .4; }
 .bg-stars > button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 1px; border-radius: 2px; }

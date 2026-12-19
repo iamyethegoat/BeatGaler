@@ -57,7 +57,9 @@ interface Props {
   /** Ola 6: a friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
   onKeepCopy?: (beat: Beat) => void;
   onLeave?: (beat: Beat) => void;
-  /** Ola 6 · a friend's beat: MY own stars on it (owner's decision, 2026-12-19: everyone rates for themselves). Without it, they only show. */
+  /** Ola 6 · the card's stars (owner's decisions, 2026-12-19): on my beat, its rating (the same write as Edit); on a friend's beat, MY own
+   *  stars on it (everyone rates for themselves). A click gives that many stars, a click on the current one clears them. Without it, they
+   *  only show. */
   onRate?: (beat: Beat, stars: number) => Promise<void> | void;
 }
 
@@ -231,7 +233,7 @@ function BeatCard({
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
   const owner = beat.sharedBy;
-  // My stars on a friend's beat show at once; if saving them fails they go back to what the Gallery has.
+  // The stars show at once; if saving them fails (or the beat changed elsewhere) they go back to what the Gallery has. Selecting, they only show.
   const [rating, setRating] = useState<{ base: number; value: number } | null>(null);
   const shownRating = rating && rating.base === beat.rating ? rating.value : beat.rating;
   const rate = onRate && interactive && !selectMode ? (stars: number) => {
@@ -363,7 +365,7 @@ function BeatCard({
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>
       </div>
       <div className="bg-card-line">
-        <Stars value={owner ? shownRating : beat.rating} onRate={owner ? rate : undefined} />
+        <Stars value={shownRating} onRate={rate} />
         {owner && <OwnerFace className="bg-card-owner" owner={owner} />}
         {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
