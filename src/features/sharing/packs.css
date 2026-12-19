@@ -7,7 +7,13 @@
 .bgs-packs-row { grid-column: 1 / -1; min-width: 0; display: flex; gap: 40px; padding: 14px 0 36px; overflow: hidden; }
 .bgs-packs-row > button { flex: none; display: flex; align-items: center; gap: 16px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .bgs-packs .bg-pile { width: 64px; height: 64px; aspect-ratio: auto; flex: none; }
-.bgs-packs .bg-pile > img { border-radius: 7px; }
+/* Every pile on whole pixels. At rest the browser paints a pile's covers snapped to the pixel grid; while they turn (the hover) it
+   moves them as layers at their exact position, and back. A pile at a fractional x — each label's text width adds its fraction to
+   the piles after it, so the third and fourth packs were — showed that hand-off as a blur and a jump of up to half a pixel at the
+   start and end of the hover. So the covers are 56 px at 4 px (the system's 88% at 6%, rounded: 56.32 at 3.84) and each label
+   ends on a whole pixel (a browser without calc-size keeps its exact width). */
+.bgs-packs .bg-pile > img { border-radius: 7px; inset: 4px; width: 56px; height: 56px; }
+.bgs-packs-row > button > span:last-child { width: calc-size(max-content, round(up, size, 1px)); }
 .bgs-packs b { display: block; font-size: 13px; font-weight: 600; }
 .bgs-packs small { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 12px; color: var(--bg-text-3); }
 .bgs-packs small > .bg-icon { width: 13px; height: 13px; color: var(--bg-yellow); stroke-width: 2; }

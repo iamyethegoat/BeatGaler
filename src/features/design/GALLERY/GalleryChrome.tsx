@@ -64,16 +64,19 @@ export interface GalleryChromeScope {
 const VEIL_SCROLL = 46;
 
 /** The floating header of a gallery page and its veil. It is fixed over the page's scroller (`[data-library-scroll]`): it
- *  leaves out the scroller's own scrollbar (so header and grid stay in line) and the veil follows the scroller's position.
- *  Both are CSS variables on the page, read by shell.css. The controls are the children. */
+ *  leaves out the scroller's own scrollbar (so header and grid stay in line; a CSS variable on the page, read by shell.css, that only
+ *  changes with the window) and the veil follows the scroller's position. The veil's opacity is written on the veil itself, not as
+ *  a variable on the page: a variable is inherited, so every scroll step would restyle the whole Gallery under it. */
 export function GalleryHeader({ children }: { children: ReactNode }) {
   const chromeRef = useRef<HTMLDivElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const page = chromeRef.current?.parentElement;
     const scroller = page?.querySelector<HTMLElement>("[data-library-scroll]");
-    if (!page || !scroller) return;
+    const veilNode = veilRef.current;
+    if (!page || !scroller || !veilNode) return;
     const bar = () => page.style.setProperty("--bgs-scrollbar", `${Math.max(0, scroller.offsetWidth - scroller.clientWidth)}px`);
-    const veil = () => page.style.setProperty("--bgs-veil", String(Math.min(1, scroller.scrollTop / VEIL_SCROLL)));
+    const veil = () => { veilNode.style.opacity = String(Math.min(1, scroller.scrollTop / VEIL_SCROLL)); };
     bar(); veil();
     window.addEventListener("resize", bar);
     scroller.addEventListener("scroll", veil, { passive: true });
@@ -81,11 +84,11 @@ export function GalleryHeader({ children }: { children: ReactNode }) {
     observer?.observe(scroller);
     return () => {
       window.removeEventListener("resize", bar); scroller.removeEventListener("scroll", veil); observer?.disconnect();
-      page.style.removeProperty("--bgs-scrollbar"); page.style.removeProperty("--bgs-veil");
+      page.style.removeProperty("--bgs-scrollbar"); veilNode.style.removeProperty("opacity");
     };
   }, []);
   return <div ref={chromeRef} className="bg-gallery-chrome">
-    <div className="bgs-veil" aria-hidden="true" />
+    <div ref={veilRef} className="bgs-veil" aria-hidden="true" />
     <header className="bgs-header"><div className="bgs-header-row">{children}</div></header>
   </div>;
 }
