@@ -15,18 +15,28 @@ const POLAR_SDK_PACKAGE = '@polar-sh/sdk';
 const POLAR_SDK_VERSION = '1.0.0-alpha.20';
 const POLAR_SDK_ENTRY = '@polar-sh/sdk/2026-04';
 
+// Each offer is a Polar product with one price. The monthly offers are required; a yearly offer is optional and is sold only
+// when both of its identifiers are set (one without the other is a configuration error, never a half-sold offer).
+const REQUIRED_OFFERS = Object.freeze(['paid_entry_monthly_v1', 'highest_paid_monthly_v1']);
+const OPTIONAL_OFFERS = Object.freeze(['paid_entry_annual_v1', 'highest_paid_annual_v1']);
+const OFFER_ENV = Object.freeze({
+  paid_entry_monthly_v1: Object.freeze({ productId: 'PAID_ENTRY_MONTHLY_PRODUCT_ID', priceId: 'PAID_ENTRY_MONTHLY_PRICE_ID' }),
+  highest_paid_monthly_v1: Object.freeze({ productId: 'HIGHEST_PAID_MONTHLY_PRODUCT_ID', priceId: 'HIGHEST_PAID_MONTHLY_PRICE_ID' }),
+  paid_entry_annual_v1: Object.freeze({ productId: 'PAID_ENTRY_ANNUAL_PRODUCT_ID', priceId: 'PAID_ENTRY_ANNUAL_PRICE_ID' }),
+  highest_paid_annual_v1: Object.freeze({ productId: 'HIGHEST_PAID_ANNUAL_PRODUCT_ID', priceId: 'HIGHEST_PAID_ANNUAL_PRICE_ID' }),
+});
 const ENV = Object.freeze({
   accessToken: 'POLAR_SANDBOX_ACCESS_TOKEN',
   webhookSecret: 'POLAR_SANDBOX_WEBHOOK_SECRET',
   organizationId: 'POLAR_SANDBOX_ORGANIZATION_ID',
-  paidEntryProductId: 'POLAR_SANDBOX_PAID_ENTRY_MONTHLY_PRODUCT_ID',
-  paidEntryPriceId: 'POLAR_SANDBOX_PAID_ENTRY_MONTHLY_PRICE_ID',
-  highestPaidProductId: 'POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRODUCT_ID',
-  highestPaidPriceId: 'POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRICE_ID',
 });
 const PRODUCTION_ENV = Object.freeze(Object.fromEntries(
   Object.entries(ENV).map(([key, name]) => [key, name.replace('POLAR_SANDBOX_', 'POLAR_PRODUCTION_')]),
 ));
+/** The environment variable that holds one identifier of one offer: `POLAR_<SANDBOX|PRODUCTION>_<OFFER>_<PRODUCT|PRICE>_ID`. */
+function offerEnvName(environment, offerId, field) {
+  return `POLAR_${environment === POLAR_PRODUCTION_ENVIRONMENT ? 'PRODUCTION' : 'SANDBOX'}_${OFFER_ENV[offerId][field]}`;
+}
 
 class PolarSandboxConfigError extends Error {
   constructor(message, code = 'POLAR_SANDBOX_CONFIG_INVALID') {
@@ -61,12 +71,37 @@ function requiredUrl(value, label) {
   return url.toString();
 }
 
+// Reads the offers' identifiers of one environment. `read(name)` returns the trimmed value or ''.
+function readProviderMappings(environment, read, fail) {
+  const mappings = {};
+  for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
+    const names = { productId: offerEnvName(environment, offerId, 'productId'), priceId: offerEnvName(environment, offerId, 'priceId') };
+    const productId = read(names.productId);
+    const priceId = read(names.priceId);
+    if (!productId && !priceId && OPTIONAL_OFFERS.includes(offerId)) continue;
+    if (!productId) fail(`${names.productId} is required.`, names.productId);
+    if (!priceId) fail(`${names.priceId} is required.`, names.priceId);
+    mappings[offerId] = Object.freeze({ productId, priceId });
+  }
+  // One Polar product or price can stand for one offer only: webhooks find the offer by these identifiers.
+  const seen = new Set();
+  for (const mapping of Object.values(mappings)) {
+    for (const id of [mapping.productId, mapping.priceId]) {
+      if (seen.has(id)) fail('Two offers share a Polar identifier.', null, 'DUPLICATE');
+      seen.add(id);
+    }
+  }
+  return Object.freeze(mappings);
+}
+
 function readPolarSandboxConfig(env = requiredEnv()) {
   if (!env || typeof env !== 'object') {
     throw new PolarSandboxConfigError('Sandbox environment configuration is required.');
   }
-
-  const config = {
+  const providerMappings = readProviderMappings(POLAR_ENVIRONMENT, name => optionalText(env[name]) || '', (message, _name, kind) => {
+    throw new PolarSandboxConfigError(message, kind === 'DUPLICATE' ? 'POLAR_SANDBOX_MAPPING_DUPLICATE' : 'POLAR_SANDBOX_CONFIG_INVALID');
+  });
+  return Object.freeze({
     provider: POLAR_PROVIDER,
     environment: POLAR_ENVIRONMENT,
     apiVersion: POLAR_API_VERSION,
@@ -75,24 +110,7 @@ function readPolarSandboxConfig(env = requiredEnv()) {
     accessToken: requiredText(env[ENV.accessToken], ENV.accessToken),
     webhookSecret: optionalText(env[ENV.webhookSecret]),
     organizationId: optionalText(env[ENV.organizationId]),
-    providerMappings: {
-      paid_entry_monthly_v1: {
-        productId: requiredText(env[ENV.paidEntryProductId], ENV.paidEntryProductId),
-        priceId: requiredText(env[ENV.paidEntryPriceId], ENV.paidEntryPriceId),
-      },
-      highest_paid_monthly_v1: {
-        productId: requiredText(env[ENV.highestPaidProductId], ENV.highestPaidProductId),
-        priceId: requiredText(env[ENV.highestPaidPriceId], ENV.highestPaidPriceId),
-      },
-    },
-  };
-
-  return Object.freeze({
-    ...config,
-    providerMappings: Object.freeze({
-      paid_entry_monthly_v1: Object.freeze({ ...config.providerMappings.paid_entry_monthly_v1 }),
-      highest_paid_monthly_v1: Object.freeze({ ...config.providerMappings.highest_paid_monthly_v1 }),
-    }),
+    providerMappings,
   });
 }
 
@@ -100,22 +118,24 @@ function readPolarProductionConfig(env = requiredEnv()) {
   if (!env || typeof env !== 'object') {
     throw new PolarSandboxConfigError('Production environment configuration is required.', 'POLAR_PRODUCTION_CONFIG_INVALID');
   }
-  const values = {};
-  for (const [key, name] of Object.entries(PRODUCTION_ENV)) {
-    values[key] = optionalText(env[name]);
-    if (!values[key]) {
-      throw new PolarSandboxConfigError(`${name} is required.`, 'POLAR_PRODUCTION_CONFIG_INVALID');
-    }
-    // Polar identifiers are opaque; equality with configured Sandbox values is
-    // the only reliable local cross-environment signal before provider lookup.
-    if (values[key] === optionalText(env[ENV[key]])) {
+  // Polar identifiers are opaque; equality with configured Sandbox values is
+  // the only reliable local cross-environment signal before provider lookup.
+  const read = (name) => {
+    const value = optionalText(env[name]) || '';
+    const sandboxName = name.replace('POLAR_PRODUCTION_', 'POLAR_SANDBOX_');
+    if (value && value === optionalText(env[sandboxName])) {
       throw new PolarSandboxConfigError(`${name} matches the Sandbox configuration.`, 'POLAR_PRODUCTION_SANDBOX_VALUE');
     }
-  }
-  const mappings = {
-    paid_entry_monthly_v1: Object.freeze({ productId: values.paidEntryProductId, priceId: values.paidEntryPriceId }),
-    highest_paid_monthly_v1: Object.freeze({ productId: values.highestPaidProductId, priceId: values.highestPaidPriceId }),
+    return value;
   };
+  const values = {};
+  for (const [key, name] of Object.entries(PRODUCTION_ENV)) {
+    values[key] = read(name);
+    if (!values[key]) throw new PolarSandboxConfigError(`${name} is required.`, 'POLAR_PRODUCTION_CONFIG_INVALID');
+  }
+  const providerMappings = readProviderMappings(POLAR_PRODUCTION_ENVIRONMENT, read, (message, _name, kind) => {
+    throw new PolarSandboxConfigError(message, kind === 'DUPLICATE' ? 'POLAR_PRODUCTION_MAPPING_DUPLICATE' : 'POLAR_PRODUCTION_CONFIG_INVALID');
+  });
   return Object.freeze({
     provider: POLAR_PROVIDER,
     environment: POLAR_PRODUCTION_ENVIRONMENT,
@@ -125,7 +145,7 @@ function readPolarProductionConfig(env = requiredEnv()) {
     accessToken: values.accessToken,
     webhookSecret: values.webhookSecret,
     organizationId: values.organizationId,
-    providerMappings: Object.freeze(mappings),
+    providerMappings,
   });
 }
 
@@ -164,9 +184,10 @@ function assertCatalogEnvironment(catalog, environment, config = null) {
     throw new PolarSandboxConfigError('Polar catalog environment does not match configuration.', 'POLAR_CONFIG_ENVIRONMENT_MISMATCH');
   }
   if (config && environment === POLAR_PRODUCTION_ENVIRONMENT) {
-    for (const offerId of ['paid_entry_monthly_v1', 'highest_paid_monthly_v1']) {
+    for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
       const configured = config.providerMappings?.[offerId];
       const mapped = catalog.offers?.[offerId]?.providerMapping;
+      if (!configured && !mapped && OPTIONAL_OFFERS.includes(offerId)) continue;
       if (!configured || !mapped || configured.productId !== mapped.productId || configured.priceId !== mapped.priceId) {
         throw new PolarSandboxConfigError('Polar catalog mapping does not match configuration.', 'POLAR_CONFIG_MAPPING_MISMATCH');
       }
@@ -473,6 +494,9 @@ module.exports = {
   POLAR_SDK_VERSION,
   POLAR_SDK_ENTRY,
   ENV,
+  REQUIRED_OFFERS,
+  OPTIONAL_OFFERS,
+  offerEnvName,
   PolarSandboxConfigError,
   PolarSandboxAdapterError,
   readPolarSandboxConfig,

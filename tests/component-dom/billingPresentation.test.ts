@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUpgrade, planFeatures, planPrice, planStatus } from "../../src/features/billing/billingPresentation";
+import { canUpgrade, planFeatures, planOffer, planPrice, planPriceParts, planStatus, yearlyAvailable, yearlySaving } from "../../src/features/billing/billingPresentation";
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
 
 const catalog: BeatGalerPlanDefinition[] = [
@@ -31,7 +31,7 @@ describe("server-backed billing presentation", () => {
   });
 
   it("renders Free, Entry and Highest limits, prices and Early Access from the catalog", () => {
-    expect(catalog.map(planPrice)).toEqual(["$0", "USD 6.99 / month", "USD 11.99 / month"]);
+    expect(catalog.map(plan => planPrice(plan))).toEqual(["$0", "USD 6.99 / month", "USD 11.99 / month"]);
     expect(planFeatures(catalog[0])).toEqual(["Up to 20 beats", "New PROJECT uploads unavailable"]);
     expect(planFeatures(catalog[1])).toEqual(["Up to 100 beats", "PROJECT uploads up to 1 GB"]);
     expect(planFeatures(catalog[2])).toEqual(["Unlimited beats", "PROJECT uploads up to 1.9 GB", "Early Access included"]);
@@ -51,5 +51,29 @@ describe("server-backed billing presentation", () => {
     expect(pending.effective_plan_id).toBe("paid_entry");
     expect(planStatus(pending, catalog)).toContain("Scheduled: Studio");
     expect(planStatus(current("free"), catalog)).toEqual([]);
+  });
+
+  it("reads yearly prices next to the monthly ones, and only the monthly one from an older Galer Cloud", () => {
+    const yearly = catalog.map(plan => plan.price?.offer_id ? { ...plan, prices: [plan.price, { amount_minor: plan.price.amount_minor * 10, currency: "usd", interval: "year" as const, offer_id: `${plan.price.offer_id}_year` }] } : plan);
+    expect(yearlyAvailable(catalog)).toBe(false);
+    expect(yearlyAvailable(yearly)).toBe(true);
+    expect(planOffer(catalog[1], "month")?.offer_id).toBe("entry");
+    expect(planOffer(catalog[1], "year")).toBeNull();
+    expect(planOffer(yearly[2], "year")?.offer_id).toBe("highest_year");
+    expect(yearly.map(plan => planPrice(plan, "year"))).toEqual(["$0", "USD 69.90 / year", "USD 119.90 / year"]);
+    expect(planPriceParts(yearly[1], "year")).toEqual({ currency: "USD", amount: "69.90", per: "/ year" });
+    expect(yearly.map(plan => yearlySaving(plan))).toEqual([null, 16, 16]);
+    expect(yearlySaving(catalog[1])).toBeNull();
+  });
+
+  it("says when the plan is billed yearly and when the billing interval changes", () => {
+    const entry = current("paid_entry");
+    const yearly = current("paid_entry", { access: { ...entry.access!, billing: { ...entry.access!.billing, interval: "year" } } });
+    expect(planStatus(yearly, catalog)).toContain("Billed yearly");
+    const toMonthly = current("paid_entry", { access: { ...entry.access!, billing: { ...entry.access!.billing, interval: "year", nextPlanId: "paid_entry", nextInterval: "month", nextPlanEffectiveAt: until } } });
+    expect(planStatus(toMonthly, catalog)).toContain("Scheduled: monthly billing");
+    const toStudioYearly = current("paid_entry", { access: { ...entry.access!, billing: { ...entry.access!.billing, interval: "month", nextPlanId: "highest_paid", nextInterval: "year", nextPlanEffectiveAt: until } } });
+    expect(planStatus(toStudioYearly, catalog)).toContain("Scheduled: Studio, yearly billing");
+    expect(planStatus(current("free", { access: { ...current("free").access!, billing: { ...entry.access!.billing, interval: "year" } } }), catalog)).not.toContain("Billed yearly");
   });
 });

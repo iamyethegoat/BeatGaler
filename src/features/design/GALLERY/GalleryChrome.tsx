@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
 import { Button } from "../../../design-system/components";
 import { GalleryTools } from "../../library/shell/GalleryTools";
-import { AccountMenu, PlacesMenu } from "../../library/shell/HeaderMenus";
+import { PlacesMenu } from "../../library/shell/HeaderMenus";
 import { InboxLayer } from "../../social/inbox/InboxObject";
 import { PeoplePlace } from "../../social/people/PeoplePlace";
 import { useSocialView } from "../../social/socialView";
@@ -44,16 +44,11 @@ export interface GalleryChromeScope {
   finishSelection: () => void;
   toggleSelection: (beat: Beat | null, shiftKey: boolean, displayedBeats: Beat[]) => void;
   displayedBeats: Beat[];
-  setShowSettings: (show: boolean) => void;
-  handleDisconnectTelegramAccount: () => void;
-  /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
-  openUpgrade?: () => void;
+  /** The account's corner (AccountMenu: «Upgrade», the picture and its menu), the same one the pack page shows. */
+  account: ReactNode;
   /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
-  moderationUnread?: number;
   onProfile?: () => void;
-  /** Ola 8: the account's picture in the account button and its menu items. */
-  accountLook?: import("../../library/shell/HeaderMenus").AccountLook | null;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
   /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
@@ -100,11 +95,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   const { place } = useSocialView();
-  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} look={scope.accountLook} onAction={action => {
-    if (action === "upgrade") scope.openUpgrade?.();
-    else if (action === "settings") scope.setShowSettings(true);
-    else void scope.handleDisconnectTelegramAccount();
-  }} />;
+  const { account } = scope;
   return <>
     <GalleryHeader>
       {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu onProfile={scope.onProfile} />}

@@ -3,6 +3,7 @@ import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
+import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { useTagFilterState } from "../helpers/useTagFilterState";
 import { useTagColors, getTagColor } from "../../src/lib/tagColors";
 import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
@@ -23,7 +24,8 @@ function Harness({ topPlan = false }: { topPlan?: boolean }) {
   return <div className="bg-design"><GalleryChrome scope={{...tags, tagColors:colors, allTags:["Trap","drill","Ambient"], search,setSearch,sortBy,sortOrder,setSortBy:(sort,order)=>{setSortBy(sort);setSortOrder(order);},selectMode,
     handleTagClick:(tag:string,event:{altKey:boolean})=>tags.toggleTagFilter(tag,event.altKey?"exclude":"include"),
     toggleSelection:()=>setSelectMode(true),finishSelection:()=>setSelectMode(false), displayedBeats:filtered,
-    openTagRename:actions.rename,setShowSettings:actions.settings,handleDisconnectTelegramAccount:actions.logout,openUpgrade:topPlan?undefined:actions.upgrade}} />
+    openTagRename:actions.rename,
+    account:<AccountMenu onUpgrade={topPlan?undefined:actions.upgrade} onAction={action=>action==="settings"?actions.settings(true):actions.logout()} />}} />
     <output data-results>{filtered.map(beat=>beat.id).join(",")}</output><output data-select>{String(selectMode)}</output></div>;
 }
 async function click(selector:string, options:MouseEventInit={}) { await act(async()=> {host.querySelector(selector)!.dispatchEvent(new MouseEvent("click",{bubbles:true,...options}));}); }
@@ -69,9 +71,13 @@ describe("DESIGN controls connected to product state",()=>{
     for(const label of ["Settings","Log out"]) { await click('[aria-label="Account"]'); await pick(label); }
     expect(actions.settings).toHaveBeenCalledWith(true); expect(actions.logout).toHaveBeenCalledOnce();
   });
-  it("offers Upgrade only below the top plan; the account menu has no Add beat, Reload Library or Help & feedback",async()=>{
-    await click('[aria-label="Account"]'); await pick("Upgrade"); expect(actions.upgrade).toHaveBeenCalledOnce(); expect(actions.settings).not.toHaveBeenCalled();
-    await act(async()=>root.render(<Harness topPlan/>)); await click('[aria-label="Account"]'); expect(item("Upgrade")).toBeUndefined();
+  it("shows Upgrade beside the account only below the top plan; the account menu has no Upgrade, Add beat, Reload Library or Help & feedback",async()=>{
+    // The header's last two controls: Upgrade, then the account button.
+    const corner=()=>Array.from(host.querySelectorAll(".bgs-header-row > *")).slice(-2).map(node=>node.textContent||node.querySelector("button")?.getAttribute("aria-label"));
+    expect(corner()).toEqual(["Upgrade","Account"]);
+    await act(async()=>button("Upgrade")!.click()); expect(actions.upgrade).toHaveBeenCalledOnce(); expect(actions.settings).not.toHaveBeenCalled();
+    await click('[aria-label="Account"]'); expect(item("Upgrade")).toBeUndefined(); expect(item("Settings")).toBeTruthy(); await click('[aria-label="Account"]');
+    await act(async()=>root.render(<Harness topPlan/>)); expect(button("Upgrade")).toBeUndefined(); await click('[aria-label="Account"]'); expect(item("Upgrade")).toBeUndefined();
     for(const label of ["Add beat","Reload Library","Help & feedback"]) expect(item(label)).toBeUndefined();
     expect(item("Settings")).toBeTruthy();
   });

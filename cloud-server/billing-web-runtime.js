@@ -4,18 +4,14 @@ const { getRuntimeEnv, requiredEnv } = require('./runtime-env');
 const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
 const { createCommercialCatalog, getCheckoutReadyOffer } = require('./billing-commercial-catalog');
 const {
+  REQUIRED_OFFERS,
+  OPTIONAL_OFFERS,
   readPolarSandboxConfig,
   readPolarProductionConfig,
   createSandboxCommercialCatalog,
   createProductionCommercialCatalog,
 } = require('./billing-polar-sandbox');
 const { createPolarLifecycleAdapter } = require('./billing-polar-lifecycle-adapter');
-
-const MONTHLY_OFFERS = Object.freeze(['paid_entry_monthly_v1', 'highest_paid_monthly_v1']);
-const OFFER_BY_PLAN = Object.freeze({
-  paid_entry: MONTHLY_OFFERS[0],
-  highest_paid: MONTHLY_OFFERS[1],
-});
 
 class WebBillingUnavailableError extends Error {
   constructor(code = 'WEB_BILLING_UNAVAILABLE') {
@@ -25,9 +21,18 @@ class WebBillingUnavailableError extends Error {
   }
 }
 
-function publicPlanCatalog(catalog) {
+const publicPrice = (offer, currency) => ({
+  amount_minor: offer.amountMinor, currency, interval: offer.interval, offer_id: offer.id,
+});
+
+// `prices`: one entry per interval the plan can be bought with (monthly first). A yearly price shows only once its Polar
+// product is configured and verified. `price` is the monthly one, kept for pages loaded before yearly billing existed.
+function publicPlanCatalog(catalog, sellable) {
   return Object.values(BILLING_V1_ACCESS_CATALOG).map(plan => {
-    const offer = OFFER_BY_PLAN[plan.id] ? catalog.offers[OFFER_BY_PLAN[plan.id]] : null;
+    const offers = [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS].map(id => catalog.offers[id])
+      .filter(offer => offer && offer.planId === plan.id && sellable(offer))
+      .sort((a, b) => (a.interval === 'month' ? 0 : 1) - (b.interval === 'month' ? 0 : 1));
+    const monthly = offers.find(offer => offer.interval === 'month') || null;
     return {
       id: plan.id,
       label: plan.label,
@@ -39,12 +44,9 @@ function publicPlanCatalog(catalog) {
         max_beats: plan.quotas.max_beats,
         max_project_zip_bytes: plan.quotas.max_project_zip_bytes,
       },
-      price: {
-        amount_minor: offer?.amountMinor ?? 0,
-        currency: catalog.currency,
-        interval: offer?.interval ?? null,
-        offer_id: offer?.id ?? null,
-      },
+      price: monthly ? publicPrice(monthly, catalog.currency)
+        : { amount_minor: 0, currency: catalog.currency, interval: null, offer_id: null },
+      prices: offers.map(offer => publicPrice(offer, catalog.currency)),
     };
   });
 }
@@ -69,11 +71,6 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
       const config = environment === 'sandbox' ? readPolarSandboxConfig(env) : readPolarProductionConfig(env);
       const configuredCatalog = environment === 'sandbox'
         ? createSandboxCommercialCatalog(config) : createProductionCommercialCatalog(config);
-      const entry = configuredCatalog.offers.paid_entry_monthly_v1.providerMapping;
-      const highest = configuredCatalog.offers.highest_paid_monthly_v1.providerMapping;
-      if (entry.productId === highest.productId || entry.priceId === highest.priceId) {
-        throw new WebBillingUnavailableError('WEB_BILLING_MAPPING_DUPLICATE');
-      }
       const provider = adapterFactory({ environment, config, catalog: configuredCatalog });
       if (!provider || provider.provider !== 'polar' || provider.environment !== environment ||
           provider.catalog?.providerEnvironment !== environment ||
@@ -81,7 +78,10 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
           typeof provider.createCheckout !== 'function' || typeof provider.getCheckoutOffer !== 'function') {
         throw new WebBillingUnavailableError('WEB_BILLING_PROVIDER_INVALID');
       }
-      for (const offerId of MONTHLY_OFFERS) {
+      // Every configured offer is checked against Polar before anything is sold: a yearly product with the wrong price
+      // stops billing here instead of charging a different amount than the plans screen shows.
+      for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
+        if (!configuredCatalog.offers[offerId]?.providerConfigured) continue;
         const verified = await provider.validateOfferMapping(offerId);
         const expected = getCheckoutReadyOffer(configuredCatalog, offerId);
         if (verified?.offerId !== offerId || verified.productId !== expected.providerMapping.productId ||
@@ -116,10 +116,9 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
 
   return Object.freeze({
     initialize,
-    planCatalog: () => publicPlanCatalog(catalog).map(plan => ({
-      ...plan,
-      checkout_available: ready && Boolean(plan.price.offer_id),
-    })),
+    // Before Polar is verified the monthly prices still show (the public V1 contract), without checkout.
+    planCatalog: () => publicPlanCatalog(catalog, offer => offer.salesEnabled && (ready ? offer.checkoutReady : offer.interval === 'month'))
+      .map(plan => ({ ...plan, checkout_available: ready && plan.prices.length > 0 })),
     status: () => ({ ready, failureCode }),
     // STEP 8 can inject this exact validated adapter into the durable checkout service.
     provider,

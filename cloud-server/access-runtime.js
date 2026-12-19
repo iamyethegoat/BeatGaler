@@ -37,6 +37,7 @@ function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
       endedAt: access.billing.endedAt,
       cancelAtPeriodEnd: access.billing.cancelAtPeriodEnd,
       nextPlanId: access.billing.nextPlanId,
+      interval: access.billing.interval,
       nextInterval: access.billing.nextInterval,
       nextPlanEffectiveAt: access.billing.nextPlanEffectiveAt,
     },

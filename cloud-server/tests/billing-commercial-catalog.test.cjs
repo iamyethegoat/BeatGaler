@@ -11,20 +11,24 @@ const {
   getCheckoutReadyOffer,
 } = require('../billing-commercial-catalog');
 
-test('V1 monthly offers use approved USD prices and annual remains pending', () => {
+test('V1 offers use USD prices: monthly approved, yearly proposed and on sale once mapped', () => {
   assert.equal(BILLING_PROVIDER, 'polar');
   assert.equal(BILLING_CURRENCY, 'usd');
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.amountMinor, 699);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.amountMinor, 1199);
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.salesEnabled, true);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.salesEnabled, true);
-  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.amountMinor, null);
-  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.amountMinor, null);
-  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.salesEnabled, false);
-  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.salesEnabled, false);
+  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.amountMinor, 6999);
+  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.amountMinor, 11999);
+  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.interval, 'year');
+  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.interval, 'year');
+  // A year costs less than twelve months, or the yearly price is pointless.
+  for (const plan of ['paid_entry', 'highest_paid']) {
+    assert.ok(OFFER_DEFINITIONS[`${plan}_annual_v1`].amountMinor < 12 * OFFER_DEFINITIONS[`${plan}_monthly_v1`].amountMinor);
+  }
 });
 
-test('provider mapping is server-side and makes only enabled monthly offers checkout-ready', () => {
+test('provider mapping is server-side: an offer is checkout-ready only once it is mapped', () => {
   const catalog = createCommercialCatalog({
     provider: 'polar',
     environment: 'sandbox',
@@ -38,7 +42,9 @@ test('provider mapping is server-side and makes only enabled monthly offers chec
   assert.equal(catalog.offers.paid_entry_monthly_v1.providerConfigured, true);
   assert.equal(catalog.offers.paid_entry_monthly_v1.checkoutReady, true);
   assert.equal(catalog.offers.paid_entry_annual_v1.providerConfigured, true);
-  assert.equal(catalog.offers.paid_entry_annual_v1.checkoutReady, false);
+  assert.equal(catalog.offers.paid_entry_annual_v1.checkoutReady, true);
+  assert.equal(catalog.offers.highest_paid_annual_v1.providerConfigured, false);
+  assert.equal(catalog.offers.highest_paid_annual_v1.checkoutReady, false);
 });
 
 test('approved offer without provider mapping is not checkout-ready', () => {
@@ -52,18 +58,13 @@ test('approved offer without provider mapping is not checkout-ready', () => {
   );
 });
 
-test('annual offer cannot become sellable merely by configuring provider IDs', () => {
-  const catalog = createCommercialCatalog({
-    environment: 'production',
-    providerMappings: {
-      highest_paid_annual_v1: { productId: 'prod_high_annual_prod', priceId: 'price_high_annual_prod' },
-    },
-  });
-  assert.equal(catalog.offers.highest_paid_annual_v1.providerConfigured, true);
-  assert.equal(catalog.offers.highest_paid_annual_v1.salesEnabled, false);
+test('an unmapped yearly offer cannot be bought', () => {
+  const catalog = createCommercialCatalog({ environment: 'production' });
+  assert.equal(catalog.offers.highest_paid_annual_v1.salesEnabled, true);
+  assert.equal(catalog.offers.highest_paid_annual_v1.checkoutReady, false);
   assert.throws(
     () => getCheckoutReadyOffer(catalog, 'highest_paid_annual_v1'),
-    error => error instanceof BillingCatalogConfigError && error.code === 'BILLING_OFFER_DISABLED',
+    error => error instanceof BillingCatalogConfigError && error.code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED',
   );
 });
 

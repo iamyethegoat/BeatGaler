@@ -104,7 +104,7 @@ describe("owner moderation", () => {
       const moderation = useOwnerModeration({ api, getBeat });
       const { inbox } = useSocialView();
       return <>
-        <AccountMenu canUpgrade={false} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onAction={vi.fn()} />
+        <AccountMenu notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onAction={vi.fn()} />
         {inbox && <InboxObject social={false} notices={moderation.inboxNotices} onClose={socialView.closeInbox} />}
       </>;
     }

@@ -29,11 +29,16 @@ installWebFetchBoundary();
 
 export type OAuthProvider = "google" | "x";
 export type BeatGalerPlanId = "free" | "paid_entry" | "highest_paid";
+export type BeatGalerBillingInterval = "month" | "year";
+export interface BeatGalerPlanPrice { amount_minor: number; currency: string; interval: BeatGalerBillingInterval | null; offer_id: string | null }
 export interface BeatGalerPlanDefinition {
   id: BeatGalerPlanId;
   label: string;
   checkout_available?: boolean;
-  price?: { amount_minor: number; currency: string; interval: "month" | null; offer_id: string | null };
+  /** The monthly price (or a free plan's $0). */
+  price?: BeatGalerPlanPrice;
+  /** Every interval the plan can be bought with, monthly first; a yearly price only where Galer Cloud sells it. */
+  prices?: BeatGalerPlanPrice[];
   entitlements: { upload_project: boolean; early_access: boolean };
   quotas: {
     max_beats: number | null;
@@ -77,7 +82,12 @@ export interface BeatGalerAccount {
       quotas: BeatGalerPlanDefinition["quotas"];
       accessSources: Array<{ type: string; mode: string; planId: BeatGalerPlanId; validUntil: number | null }>;
       nextRecalculationAt: number | null;
-      billing: { paidThrough: number | null; graceUntil: number | null; cancelAtPeriodEnd: boolean; nextPlanId: BeatGalerPlanId | null; nextPlanEffectiveAt: number | null; providerStatus?: string | null; endedAt?: number | null };
+      billing: {
+        paidThrough: number | null; graceUntil: number | null; cancelAtPeriodEnd: boolean; nextPlanId: BeatGalerPlanId | null; nextPlanEffectiveAt: number | null;
+        providerStatus?: string | null; endedAt?: number | null;
+        /** How the subscription is billed now, and how it will be from `nextPlanEffectiveAt`. */
+        interval?: BeatGalerBillingInterval | null; nextInterval?: BeatGalerBillingInterval | null;
+      };
     };
   };
   providers?: {

@@ -1,10 +1,10 @@
 // Plan de la cuenta, catálogo de planes, compra y portal del suscriptor. Una sola copia por galería: la crea el shell y Settings la recibe.
 // La compra vive aquí y no en la pantalla de planes para que cerrarla no interrumpa la confirmación de un pago.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
+import { getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
 import { track } from "../analytics/analytics";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
-import type { CurrentPlan } from "./billingPresentation";
+import { planOffer, type CurrentPlan } from "./billingPresentation";
 import { awaitPaidPlan, openCheckout, plansEntryOnReturn } from "./checkout";
 
 export function usePlans(accountId: string) {
@@ -58,12 +58,13 @@ export function usePlans(accountId: string) {
     if (plan) void refreshPortal();
   }, [refreshCurrent, refreshPortal]);
 
-  const buy = useCallback(async (plan: BeatGalerPlanDefinition) => {
-    if (!plan.price?.offer_id) return;
+  const buy = useCallback(async (plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month") => {
+    const offerId = planOffer(plan, interval)?.offer_id;
+    if (!offerId) return;
     setBuying(plan.id); setError(null);
-    track("checkout_started", { plan: plan.id });
+    track("checkout_started", { plan: plan.id, interval });
     try {
-      if (await openCheckout(accountId, plan.price.offer_id) !== "paid") return;
+      if (await openCheckout(accountId, offerId) !== "paid") return;
       paid.current = (next) => next.effective_plan_id === plan.id;
       await confirmPayment();
     } catch (e) {

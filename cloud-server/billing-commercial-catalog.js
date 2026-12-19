@@ -11,6 +11,8 @@ const BILLING_PROVIDER = 'polar';
 const PROVIDER_ENVIRONMENTS = Object.freeze(['sandbox', 'production']);
 const BILLING_INTERVALS = Object.freeze(['month', 'year']);
 
+// Yearly offers are on sale where their Polar product is configured (billing-polar-sandbox.js): without it they stay
+// unmapped and nobody sees them. Their amount must equal the Polar price, which is checked before the first checkout.
 const OFFER_DEFINITIONS = Object.freeze({
   paid_entry_monthly_v1: Object.freeze({
     id: 'paid_entry_monthly_v1',
@@ -35,18 +37,18 @@ const OFFER_DEFINITIONS = Object.freeze({
     planId: 'paid_entry',
     interval: 'year',
     currency: BILLING_CURRENCY,
-    amountMinor: null,
-    salesEnabled: false,
-    pendingReason: 'ANNUAL_PRICE_AND_LAUNCH_PENDING',
+    amountMinor: 6999,
+    salesEnabled: true,
+    pendingReason: null,
   }),
   highest_paid_annual_v1: Object.freeze({
     id: 'highest_paid_annual_v1',
     planId: 'highest_paid',
     interval: 'year',
     currency: BILLING_CURRENCY,
-    amountMinor: null,
-    salesEnabled: false,
-    pendingReason: 'ANNUAL_PRICE_AND_LAUNCH_PENDING',
+    amountMinor: 11999,
+    salesEnabled: true,
+    pendingReason: null,
   }),
 });
 

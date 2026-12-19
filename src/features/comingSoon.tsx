@@ -11,7 +11,6 @@ export const COMING_SOON = {
   bulkDownload: true,   // selection dock and the menu of several selected cards: Download
   prices: true,         // beat object: the price of a beat
   beatLink: true,       // beat object: Copy link (on with capabilities.sharing; the card menu shows it only then)
-  yearlyBilling: true,  // Settings → Plan: Monthly / Yearly
 };
 export type SoonFeature = keyof typeof COMING_SOON;
 const SOON_NOTE = "Coming soon";

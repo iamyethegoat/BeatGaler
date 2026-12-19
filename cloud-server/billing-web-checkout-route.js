@@ -10,8 +10,9 @@ function checkoutError(res, error) {
     return res.status(503).json({ error: 'Checkout is unavailable.', code: 'BILLING_CHECKOUT_UNAVAILABLE' });
   }
   const code = error.code;
+  // An offer that is not on sale here (unknown, switched off, or a yearly one without its Polar product) is the caller's error.
   const status = code === 'BILLING_CHECKOUT_INVALID_REQUEST' || code === 'BILLING_OFFER_UNKNOWN' ||
-    code === 'BILLING_OFFER_DISABLED' ? 400
+    code === 'BILLING_OFFER_DISABLED' || code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED' ? 400
     : code === 'BILLING_CHECKOUT_REQUEST_CONFLICT' || code === 'BILLING_CHECKOUT_AMBIGUOUS' ||
       code === 'BILLING_CHECKOUT_UNRESOLVED_EXISTS' || code === 'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED' ||
       code === 'BILLING_CHECKOUT_CUSTOMER_OWNERSHIP_MISMATCH' ? 409 : 503;

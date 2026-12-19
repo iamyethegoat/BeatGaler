@@ -19,6 +19,16 @@ function env() {
   };
 }
 
+function yearlyEnv() {
+  return {
+    ...env(),
+    POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry_year',
+    POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRICE_ID: 'price_entry_year',
+    POLAR_SANDBOX_HIGHEST_PAID_ANNUAL_PRODUCT_ID: 'prod_high_year',
+    POLAR_SANDBOX_HIGHEST_PAID_ANNUAL_PRICE_ID: 'price_high_year',
+  };
+}
+
 function fakeAdapter({ catalog }, { mismatch = null, calls = [] } = {}) {
   return {
     provider: 'polar',
@@ -57,7 +67,7 @@ test('Web catalog publishes the exact V1 prices and quotas without provider conf
   assert.throws(() => runtime.provider(), WebBillingUnavailableError);
 });
 
-test('one validated sandbox adapter serves both monthly offers and cannot sell annual or arbitrary product IDs', async () => {
+test('one validated sandbox adapter serves both monthly offers and cannot sell an unmapped yearly offer or arbitrary product IDs', async () => {
   const calls = [];
   let constructions = 0;
   const runtime = createWebBillingRuntime({
@@ -70,15 +80,49 @@ test('one validated sandbox adapter serves both monthly offers and cannot sell a
   assert.strictEqual(runtime.provider(), runtime.provider());
   assert.equal(runtime.getCheckoutOffer('paid_entry_monthly_v1').providerMapping.productId, 'prod_entry');
   assert.equal(runtime.getCheckoutOffer('highest_paid_monthly_v1').providerMapping.productId, 'prod_high');
-  assert.throws(() => runtime.getCheckoutOffer('paid_entry_annual_v1'), { code: 'BILLING_OFFER_DISABLED' });
+  assert.throws(() => runtime.getCheckoutOffer('paid_entry_annual_v1'), { code: 'BILLING_OFFER_PROVIDER_UNCONFIGURED' });
   assert.throws(() => runtime.getCheckoutOffer('unknown'), { code: 'BILLING_OFFER_UNKNOWN' });
   assert.throws(() => runtime.getCheckoutOffer({ offerId: 'paid_entry_monthly_v1', productId: 'attacker' }),
     { code: 'WEB_BILLING_OFFER_INVALID' });
   const plans = runtime.planCatalog();
   assert.deepEqual(plans.map(plan => plan.checkout_available), [false, true, true]);
+  // Without yearly products only the monthly prices show.
+  assert.deepEqual(plans.map(plan => plan.prices.map(price => price.interval)), [[], ['month'], ['month']]);
   assert.equal(JSON.stringify(plans).includes('polar_oat_private_test'), false);
   assert.equal(JSON.stringify(plans).includes('prod_entry'), false);
   assert.equal(JSON.stringify(plans).includes('price_entry'), false);
+});
+
+test('yearly offers are verified against Polar at startup and sold next to the monthly ones', async () => {
+  const calls = [];
+  const runtime = createWebBillingRuntime({ env: yearlyEnv(), adapterFactory: input => fakeAdapter(input, { calls }) });
+  assert.deepEqual(await runtime.initialize(), { ready: true, failureCode: null });
+  assert.deepEqual(calls, ['paid_entry_monthly_v1', 'highest_paid_monthly_v1', 'paid_entry_annual_v1', 'highest_paid_annual_v1']);
+  assert.equal(runtime.getCheckoutOffer('paid_entry_annual_v1').providerMapping.productId, 'prod_entry_year');
+  const plans = runtime.planCatalog();
+  assert.deepEqual(plans.map(plan => plan.prices.map(price => [price.interval, price.amount_minor, price.offer_id])), [
+    [],
+    [['month', 699, 'paid_entry_monthly_v1'], ['year', 6999, 'paid_entry_annual_v1']],
+    [['month', 1199, 'highest_paid_monthly_v1'], ['year', 11999, 'highest_paid_annual_v1']],
+  ]);
+  // `price` stays the monthly one for pages loaded before yearly billing.
+  assert.deepEqual(plans.map(plan => plan.price.offer_id), [null, 'paid_entry_monthly_v1', 'highest_paid_monthly_v1']);
+  assert.equal(JSON.stringify(plans).includes('prod_entry_year'), false);
+  assert.equal(JSON.stringify(plans).includes('price_high_year'), false);
+});
+
+test('a half-configured, duplicate or mispriced yearly offer stops billing instead of selling another amount', async () => {
+  for (const [testEnv, code] of [
+    [{ ...yearlyEnv(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRICE_ID: '' }, 'POLAR_SANDBOX_CONFIG_INVALID'],
+    [{ ...yearlyEnv(), POLAR_SANDBOX_HIGHEST_PAID_ANNUAL_PRODUCT_ID: '' }, 'POLAR_SANDBOX_CONFIG_INVALID'],
+    [{ ...yearlyEnv(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry' }, 'POLAR_SANDBOX_MAPPING_DUPLICATE'],
+  ]) {
+    const runtime = createWebBillingRuntime({ env: testEnv, adapterFactory: fakeAdapter });
+    assert.deepEqual(await runtime.initialize(), { ready: false, failureCode: code });
+  }
+  const runtime = createWebBillingRuntime({ env: yearlyEnv(), adapterFactory: input => fakeAdapter(input, { mismatch: 'highest_paid_annual_v1' }) });
+  assert.deepEqual(await runtime.initialize(), { ready: false, failureCode: 'WEB_BILLING_MAPPING_MISMATCH' });
+  assert.deepEqual(runtime.planCatalog().map(plan => plan.prices.map(price => price.interval)), [[], ['month'], ['month']]);
 });
 
 test('organization filter is optional for Web startup', async () => {
