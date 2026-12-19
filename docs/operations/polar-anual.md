@@ -8,10 +8,11 @@ Dos productos nuevos, de suscripción, con **un solo precio fijo en USD** y **re
 
 | Producto | Plan de BeatGaler | Precio en código |
 | --- | --- | --- |
-| BeatGaler Producer — Yearly | `paid_entry` | USD 69.99 / año (`6999`) |
-| BeatGaler Studio — Yearly | `highest_paid` | USD 119.99 / año (`11999`) |
+| BeatGaler Producer — Yearly | `paid_entry` | USD 49.00 / año (`4900`) |
+| BeatGaler Studio — Yearly | `highest_paid` | USD 99.00 / año (`9900`) |
 
-- Sin prueba gratis ni descuentos, igual que los mensuales.
+- Precios decididos por el propietario (2026-12-19). La tarjeta anual muestra tachado lo que cuestan 12 meses al precio mensual (USD 83.88 y USD 143.88) y el ahorro real: «Save 41%» y «Save 31%» (redondeado hacia abajo). Ambos salen de los precios reales; si cambia un precio, cambian solos.
+- Sin prueba gratis ni códigos de descuento en Polar, igual que los mensuales: el «descuento» es el precio anual mismo.
 - Mismos beneficios en Polar que su mensual (si el mensual tiene alguno).
 - El precio de Polar debe ser **exactamente** el del código (`cloud-server/billing-commercial-catalog.js`, `amountMinor`). Si no coincide, el cobro entero se apaga al arrancar (`WEB_BILLING_MAPPING_MISMATCH`) en lugar de cobrar otra cantidad. Cambiar el precio = cambiar ese número y el de Polar a la vez.
 

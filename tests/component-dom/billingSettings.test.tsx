@@ -222,7 +222,7 @@ describe("Settings commercial truth", () => {
   });
 
   it("switches the cards to yearly prices and buys the yearly offer", async () => {
-    const year = { entry: 6999, highest: 11999 } as Record<string, number>;
+    const year = { entry: 4900, highest: 9900 } as Record<string, number>;
     api.catalog.mockResolvedValue(catalog.map(item => item.id === "free" ? item : {
       ...item, prices: [item.price, { amount_minor: year[item.price.offer_id!], currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
     }));
@@ -232,11 +232,12 @@ describe("Settings commercial truth", () => {
       .toEqual([["Monthly", "true"], ["Yearly", "false"]]);
     expect(view.host.textContent).toContain("USD 6.99 / month");
     await view.click("Yearly");
-    expect(view.host.textContent).toContain("USD 69.99 / year");
-    expect(view.host.textContent).toContain("USD 119.99 / year");
+    expect(view.host.textContent).toContain("USD 49.00 / year");
+    expect(view.host.textContent).toContain("USD 99.00 / year");
     expect(view.host.textContent).not.toContain("/ month");
-    // 69.99 against 12 × 6.99 = 83.88 saves 16 %; 119.99 against 143.88 saves 16 %.
-    expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => node.textContent)).toEqual(["Save 16% compared with monthly", "Save 16% compared with monthly"]);
+    // The real cost of twelve monthly payments, struck through, and the real saving: 49 against 83.88 is 41 %, 99 against 143.88 is 31 %.
+    expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => [node.querySelector("s")?.textContent, node.querySelector("b")?.textContent]))
+      .toEqual([["USD 83.88", "Save 41%"], ["USD 143.88", "Save 31%"]]);
     const choices = Array.from(view.host.querySelectorAll("button")).filter(button => isChoice(button));
     await act(async () => { choices[1].click(); await Promise.resolve(); });
     expect(api.checkout.mock.calls.map(call => call[0])).toEqual(["highest_year"]);

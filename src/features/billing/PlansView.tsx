@@ -5,7 +5,7 @@ import { Button, Icon, List, Row, Segmented } from "../../design-system/componen
 import { Pane } from "../../components/settingsParts";
 import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/webSession";
 import { track } from "../analytics/analytics";
-import { planFeatures, planIsBest, planLine, planOffer, planPrice, planPriceParts, planStatus, yearlyAvailable, yearlySaving } from "./billingPresentation";
+import { planFeatures, planIsBest, planLine, planOffer, planPrice, planPriceParts, planStatus, yearAtMonthlyPrice, yearlyAvailable, yearlySaving } from "./billingPresentation";
 import type { PlansEntry } from "./checkout";
 import type { Plans } from "./usePlans";
 
@@ -61,14 +61,16 @@ export default function PlansView({ plans, entry, reason }: Props) {
           const best = planIsBest(plan);
           const line = planLine(plan);
           const price = planPriceParts(plan, interval);
+          // Yearly: what twelve monthly payments cost, struck through, and what the year really saves (both from the catalog's prices).
           const saving = interval === "year" ? yearlySaving(plan) : null;
+          const before = saving ? yearAtMonthlyPrice(plan) : null;
           const canCheckout = !currentError && current?.initial_checkout_allowed === true && plan.checkout_available === true && !!planOffer(plan, interval)?.offer_id;
           return (
             <div key={plan.id} className="bgst-plan bg-dark" data-plan={plan.id} data-best={best ? "" : undefined}>
               {best && <div className="bgst-plan-light" aria-hidden="true"><i /><i /><i /></div>}
               <b>{isCurrent ? <><span data-testid="settings-current-plan">{plan.label}</span><CurrentTag /></> : plan.label}</b>{line && <span>{line}</span>}
               {price && <div className="bgst-price"><b>{price.currency && <small>{price.currency} </small>}{price.amount}</b>{price.per && <small>{" "}{price.per}</small>}</div>}
-              {saving && <span className="bgst-plan-saving">Save {saving}% compared with monthly</span>}
+              {saving && <span className="bgst-plan-saving">{before && <s aria-label={`${before} if paid monthly`}>{before}</s>}<b>Save {saving}%</b></span>}
               <ul>{planFeatures(plan).map(feature => <li key={feature}><Icon name="check" />{feature}</li>)}</ul>
               {isCurrent ? <>
                 {status.length > 0 && <p className="bgst-plan-note">{status.join(" · ")}</p>}

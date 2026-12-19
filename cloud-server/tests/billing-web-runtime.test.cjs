@@ -102,8 +102,8 @@ test('yearly offers are verified against Polar at startup and sold next to the m
   const plans = runtime.planCatalog();
   assert.deepEqual(plans.map(plan => plan.prices.map(price => [price.interval, price.amount_minor, price.offer_id])), [
     [],
-    [['month', 699, 'paid_entry_monthly_v1'], ['year', 6999, 'paid_entry_annual_v1']],
-    [['month', 1199, 'highest_paid_monthly_v1'], ['year', 11999, 'highest_paid_annual_v1']],
+    [['month', 699, 'paid_entry_monthly_v1'], ['year', 4900, 'paid_entry_annual_v1']],
+    [['month', 1199, 'highest_paid_monthly_v1'], ['year', 9900, 'highest_paid_annual_v1']],
   ]);
   // `price` stays the monthly one for pages loaded before yearly billing.
   assert.deepEqual(plans.map(plan => plan.price.offer_id), [null, 'paid_entry_monthly_v1', 'highest_paid_monthly_v1']);

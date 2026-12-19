@@ -11,15 +11,15 @@ const {
   getCheckoutReadyOffer,
 } = require('../billing-commercial-catalog');
 
-test('V1 offers use USD prices: monthly approved, yearly proposed and on sale once mapped', () => {
+test('V1 offers use the owner-approved USD prices and yearly is on sale once mapped', () => {
   assert.equal(BILLING_PROVIDER, 'polar');
   assert.equal(BILLING_CURRENCY, 'usd');
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.amountMinor, 699);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.amountMinor, 1199);
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.salesEnabled, true);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.salesEnabled, true);
-  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.amountMinor, 6999);
-  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.amountMinor, 11999);
+  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.amountMinor, 4900);
+  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.amountMinor, 9900);
   assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.interval, 'year');
   assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.interval, 'year');
   // A year costs less than twelve months, or the yearly price is pointless.

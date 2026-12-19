@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUpgrade, planFeatures, planOffer, planPrice, planPriceParts, planStatus, yearlyAvailable, yearlySaving } from "../../src/features/billing/billingPresentation";
+import { canUpgrade, planFeatures, planOffer, planPrice, planPriceParts, planStatus, yearAtMonthlyPrice, yearlyAvailable, yearlySaving } from "../../src/features/billing/billingPresentation";
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
 
 const catalog: BeatGalerPlanDefinition[] = [
@@ -64,6 +64,11 @@ describe("server-backed billing presentation", () => {
     expect(planPriceParts(yearly[1], "year")).toEqual({ currency: "USD", amount: "69.90", per: "/ year" });
     expect(yearly.map(plan => yearlySaving(plan))).toEqual([null, 16, 16]);
     expect(yearlySaving(catalog[1])).toBeNull();
+    // The approved yearly prices: the saving is rounded down so it never says more than the real one.
+    const approved = catalog.map(plan => plan.price?.offer_id ? { ...plan, prices: [plan.price, { amount_minor: plan.id === "paid_entry" ? 4900 : 9900, currency: "usd", interval: "year" as const, offer_id: "y" }] } : plan);
+    expect(approved.map(plan => yearlySaving(plan))).toEqual([null, 41, 31]);
+    expect(approved.map(plan => yearAtMonthlyPrice(plan))).toEqual([null, "USD 83.88", "USD 143.88"]);
+    expect(yearAtMonthlyPrice(catalog[1])).toBeNull();
   });
 
   it("says when the plan is billed yearly and when the billing interval changes", () => {

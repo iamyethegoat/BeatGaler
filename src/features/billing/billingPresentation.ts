@@ -71,6 +71,13 @@ export function yearlySaving(plan: BeatGalerPlanDefinition): number | null {
   return saving > 0 ? saving : null;
 }
 
+/** Twelve months at the monthly price, the real cost of a year paid monthly: the yearly card shows it struck through. */
+export function yearAtMonthlyPrice(plan: BeatGalerPlanDefinition): string | null {
+  const month = planOffer(plan, "month");
+  if (!month || month.currency !== "usd" || yearlySaving(plan) === null) return null;
+  return `USD ${(12 * month.amount_minor / 100).toFixed(2)}`;
+}
+
 const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };
 
 export function planPrice(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): string | null {
