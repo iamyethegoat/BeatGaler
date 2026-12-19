@@ -1,6 +1,7 @@
-// Ola 6 · version history inside Edit (owner's decision, 2026-12-19): a section under the beat's fields, only on the owner's own beats
-// and only where Galer Cloud announces `capabilities.history`. The current version on top, then each earlier state: when, who made it
-// and what changed. ▶ listens to that state apart from the Playbar (the queue and the beat stay as they are); a row opens its details
+// Ola 6 · version history inside Edit (owner's decision, 2026-12-19: option 1, under the cover): one compact row in Edit's left column,
+// «Version history · last change · N versions ›», only on the owner's own beats and only where Galer Cloud announces
+// `capabilities.history`; Edit's height doesn't grow with the versions. The row opens the history in its own window over Edit: the
+// current version on top, then each earlier state: when, who made it and what changed. ▶ listens to that state apart from the Playbar (the queue and the beat stay as they are); a row opens its details
 // and files, each with its download, and «Restore this version», which asks first (and, with unsaved changes in Edit, warns before that).
 // What a row says changed: the server keeps on each earlier state what the NEXT edit changed (cloud-server/catalog/history.js), so a
 // row reads its older neighbour's `changed`, and the current version reads the newest one's.
@@ -107,6 +108,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
   const [downloading, setDownloading] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<HistoryDetail | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [windowOpen, setWindowOpen] = useState(false);
   const keys = useRef(new Map<string, string>());
   const player = useVersionPlayer(media, pauseGallery, useCallback(() => setNotice("Couldn't play that version. Try again."), []));
 
@@ -214,30 +216,51 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
     );
   };
 
+  const count = `${items.length + 1}${page?.next ? "+" : ""} ${items.length || page?.next ? "versions" : "version"}`;
+  const summary = failed ? "Couldn't load" : !page ? "Loading…" : items.length === 0 ? "No earlier versions yet"
+    : [`Last change ${whenLabel(items[0].archivedAt)}`, who(page.currentActor ?? null)].filter(Boolean).join(" · ");
+  const cover = beat.image_preview_base64 || beat.image_base64 || null;
+  // While the restore confirmation is up, Escape closes that one, not the window under it.
+  const closeWindow = () => { if (confirm) return; player.stop(); setWindowOpen(false); };
+
   return (
     <section className="bgo-history" aria-label="Version history">
-      <h3 className="bgo-label">Version history</h3>
-      {failed ? <p className="bgo-note" data-align="left">Couldn't load the version history. <Button variant="bare" size={36} onClick={() => setReads((n) => n + 1)}>Try again</Button></p>
-        : !page ? <p className="bgo-note" data-align="left">Loading…</p>
-        : items.length === 0 ? <List><div className="bgo-history-empty"><b>No earlier versions yet</b>They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.</div></List>
-        : <List>
-          <Row hover={false} image={face(page.currentActor ?? null)} round title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
-          {items.map((entry, index) => {
-            const when = whenLabel(entry.archivedAt);
-            const known = details[entry.historyId];
-            const hasMaster = !known || known === "failed" || known.files.some((f) => f.slotKey === "MASTER");
-            return <div key={entry.historyId}>
-              <Row image={face(entry.actor)} round title={when} note={noteOf(index)} current={open === entry.historyId} onClick={() => choose(entry)}
-                end={<Button size={36} variant={playing?.id === entry.historyId ? "primary" : "normal"} icon={playing?.id === entry.historyId ? "pause" : "play"} disabled={!hasMaster}
-                  label={playing?.id === entry.historyId ? `Pause the ${when} version` : `Listen to the ${when} version`}
-                  onClick={(event) => { event.stopPropagation(); void player.toggle(entry.historyId, grant(entry.historyId, "MASTER")); }} />} />
-              {open === entry.historyId && opened(entry)}
-            </div>;
-          })}
-          {page.next && <Button variant="bare" onClick={() => void more()}>Show earlier versions</Button>}
-        </List>}
-      {playing && <p className="bgo-note">You're listening to an earlier version. {beat.name} itself hasn't changed.</p>}
-      {notice && <p className="bgo-error" role="alert">{notice}</p>}
+      <List>
+        <button type="button" className="bg-row" data-hover="" aria-haspopup="dialog" onClick={() => setWindowOpen(true)}>
+          <span className="bg-row-text"><b>Version history{page && items.length > 0 && <span className="bgo-history-count"> · {count}</span>}</b><small>{summary}</small></span>
+          <span className="bgo-history-chev" aria-hidden="true">›</span>
+        </button>
+      </List>
+      {windowOpen && (
+        <OverLayer onClose={closeWindow}>
+          <GlassObject size="medium" title="Version history" tint={cover} onClose={closeWindow}>
+            <div className="bgo-history-window">
+              <List style={{ marginBottom: 12 }}><Row hover={false} image={cover} title={beat.name} note={[beat.bpm ? `${beat.bpm} BPM` : "", beat.key].filter(Boolean).join(" · ")} meta={page ? count : undefined} /></List>
+              {failed ? <p className="bgo-note" data-align="left">Couldn't load the version history. <Button variant="bare" size={36} onClick={() => setReads((n) => n + 1)}>Try again</Button></p>
+                : !page ? <p className="bgo-note" data-align="left">Loading…</p>
+                : items.length === 0 ? <List><div className="bgo-history-empty"><b>No earlier versions yet</b>They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.</div></List>
+                : <List>
+                  <Row hover={false} image={face(page.currentActor ?? null)} round title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
+                  {items.map((entry, index) => {
+                    const when = whenLabel(entry.archivedAt);
+                    const known = details[entry.historyId];
+                    const hasMaster = !known || known === "failed" || known.files.some((f) => f.slotKey === "MASTER");
+                    return <div key={entry.historyId}>
+                      <Row image={face(entry.actor)} round title={when} note={noteOf(index)} current={open === entry.historyId} onClick={() => choose(entry)}
+                        end={<Button size={36} variant={playing?.id === entry.historyId ? "primary" : "normal"} icon={playing?.id === entry.historyId ? "pause" : "play"} disabled={!hasMaster}
+                          label={playing?.id === entry.historyId ? `Pause the ${when} version` : `Listen to the ${when} version`}
+                          onClick={(event) => { event.stopPropagation(); void player.toggle(entry.historyId, grant(entry.historyId, "MASTER")); }} />} />
+                      {open === entry.historyId && opened(entry)}
+                    </div>;
+                  })}
+                  {page.next && <Button variant="bare" onClick={() => void more()}>Show earlier versions</Button>}
+                </List>}
+              {playing && <p className="bgo-note">You're listening to an earlier version. {beat.name} itself hasn't changed.</p>}
+              {notice && <p className="bgo-error" role="alert">{notice}</p>}
+            </div>
+          </GlassObject>
+        </OverLayer>
+      )}
       {confirm && <RestoreConfirm beat={beat} detail={confirm} who={who(confirm.actor)} busy={restoring} onCancel={() => setConfirm(null)} onRestore={() => void restore(confirm)} />}
     </section>
   );

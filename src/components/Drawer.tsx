@@ -74,7 +74,7 @@ interface Props {
   expectedVersion?: string;
   /** Ola 6 · Edit: someone else saved first (409 VERSION_CONFLICT) → the conflict window (EditConflict.tsx). Absent: the error line. */
   conflict?: EditConflictPort;
-  /** Ola 6 · Edit: the owner's version history, drawn under the fields. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
+  /** Ola 6 · Edit: the owner's version history, a row under the cover that opens its own window. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
   renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
   /** Ola 6: false on someone else's beat (shared through Cowork): only its owner rates and sells, so Edit and the detail show no stars, visibility or price. */
   rateable?: boolean;
@@ -531,6 +531,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 </div>
               )}
               <input ref={imgRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif" onChange={e => { const file = e.target.files?.[0]; if (file) handleImageFile(file); e.currentTarget.value = ""; }} />
+              {/* The owner's version history: one row under the cover that opens its own window (Edit doesn't grow with the versions). */}
+              {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
             </div>
 
             <div>
@@ -611,7 +613,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                   <Button variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave("next")}>{saveLabel}</Button>
                 </div>
               )}
-              {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
             </div>
           </div>
         </GlassObject>

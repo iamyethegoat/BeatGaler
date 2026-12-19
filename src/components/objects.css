@@ -119,9 +119,13 @@ button.bg-row:focus-visible { outline: 2px solid var(--bg-ring); outline-offset:
 @keyframes bgo-rise { from { opacity: 0; transform: translateX(-50%) translateY(10px); } }
 button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
 
-/* Ola 6 · Edit: a section's own label, the version history under the fields (Studio: ola6.css .o6-*), and the conflict window. */
+/* Ola 6 · Edit: a section's own label, the version history (a row under the cover and its own window; Studio: ola6.css .o6-*), and the conflict window. */
 .bgo-label { display: block; font-size: 14px; font-weight: 600; color: var(--bg-text-1); margin: 4px 12px 8px; }
-.bgo-history { margin-top: 28px; }
+.bgo-history { margin-top: 20px; }
+.bgo-history .bg-row { min-height: 0; padding: 10px 8px 10px 14px; gap: 8px; }
+.bgo-history-count { font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
+.bgo-history-chev { font-size: 22px; line-height: 1; color: var(--bg-text-3); padding: 0 4px 2px 0; flex: none; }
+.bgo-history-window { padding: 0 4px 4px; }
 .bgo-history-open { padding: 4px 8px 12px 60px; }
 .bgo-history-data { font-size: 12px; font-weight: 500; color: var(--bg-text-3); margin: 2px 0 6px; }
 .bgo-history-file { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 13px; }

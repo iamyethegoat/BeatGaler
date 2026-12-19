@@ -1,5 +1,5 @@
 // Ola 6 · what Edit adds on the owner's own beats (CatalogAppShell): the conflict port (read the beat as it is now, with its version) and
-// the version history under the fields when Galer Cloud announces it. A shared beat (someone else's, edited through a grant) never
+// the version history (a row under the cover, its own window) when Galer Cloud announces it. A shared beat (someone else's, edited through a grant) never
 // comes here: it takes createCoworkBeatEdit (coworkBeatEdit.ts), which has the conflict window and no history.
 import { useMemo, type ReactNode } from "react";
 import type { Beat } from "../../../types";

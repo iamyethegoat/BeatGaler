@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Ola 6 · «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit,
-// under the beat's fields, for the owner of the beat only and only where Galer Cloud announces it; and conflict B: when someone else saved
+// Ola 6 · «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
+// as one row under the cover that opens its own window, for the owner of the beat only and only where Galer Cloud announces it; and conflict B: when someone else saved
 // first, a window of its own lists my unsaved changes with «See current version» and «Save mine», for the owner's own edit and for a
 // collaborator's edit through a grant. The Gallery runs on the catalog's doubles; history and Cowork routes on tests/helpers/ola6FakeServer.
 import React, { act } from "react";
@@ -50,7 +50,10 @@ const byLabel = (label: string, scope: ParentNode = document) => scope.querySele
 const press = async (node: Element | null | undefined) => { expect(node).toBeTruthy(); await act(async () => { (node as HTMLElement).click(); }); await flush(); };
 const dialog = (label: string) => document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${label}"]`);
 const appDialog = () => document.querySelector<HTMLElement>("[data-beatgaler-dialog]");
+/** The history's row in Edit, and the window it opens. */
 const history = () => document.querySelector<HTMLElement>('section[aria-label="Version history"]');
+const historyWindow = () => dialog("Version history");
+const openHistory = async () => { await press(history()!.querySelector("button")); expect(historyWindow()).not.toBeNull(); return historyWindow()!; };
 const rows = (scope: ParentNode) => [...scope.querySelectorAll<HTMLElement>(".bg-row")].map((r) => [r.querySelector("b")?.textContent, r.querySelector("small")?.textContent ?? null]);
 const rowOf = (title: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLElement>(".bg-row")].find((r) => r.querySelector("b")?.textContent === title);
 function type(input: HTMLInputElement, value: string) {
@@ -122,75 +125,129 @@ describe("«Edit»", () => {
 });
 
 describe("version history inside Edit", () => {
-  it("shows under the beat's fields: the current version on top, then each earlier state with when, who and what changed", async () => {
+  it("is one row under the cover, in Edit's left column: last change and how many versions, none of the versions themselves", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
     const section = history()!;
     expect(section).not.toBeNull();
-    // Below the fields and the Save button of Edit.
-    expect(byText("Save changes")!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(rows(section)).toEqual([
+    const [left, right] = [...document.querySelector('[data-beat-object="g1"]')!.children];
+    expect(left.contains(section)).toBe(true);
+    expect(right.contains(section)).toBe(false);
+    expect(left.querySelector(".bgo-beat-cover")!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(left.querySelector(".bgo-acts")!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // under the cover's buttons
+    expect(section.querySelector("button")!.textContent).toBe("Version history · 3 versionsLast change Yesterday, 9:40 PM›");
+    // Edit holds no version row, however many there are: they're in the window.
+    expect(rowOf("Yesterday, 9:40 PM")).toBeUndefined();
+    expect(historyWindow()).toBeNull();
+    expect(g.ola6.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("opens its own window over Edit: the current version on top, then each earlier state with when, who and what changed", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g1");
+    const window = await openHistory();
+    expect(rows(window)).toEqual([
+      ["Beat 1", "101 BPM · cm"],
       ["Beat 1", "101 BPM · cm · BPM and tags changed"],
       ["Yesterday, 9:40 PM", "You · New MP3 and cover"],
       ["Dec 14, 6:15 PM", "First version"],
     ]);
-    expect(rowOf("Beat 1", section)!.textContent).toContain("Current");
+    expect(window.textContent).toContain("3 versions");
+    expect(rowOf("Beat 1", window.querySelectorAll(".bg-list")[1])!.textContent).toContain("Current");
+    // Edit stays open under it; closing the window comes back to Edit.
+    expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
+    await press(byLabel("Close", window));
+    expect(historyWindow()).toBeNull();
+    expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
     expect(g.ola6.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("Escape closes the window and leaves Edit open", async () => {
+    await (await mountGallery()).openEdit("g1");
+    await openHistory();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await flush();
+    expect(historyWindow()).toBeNull();
+    expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
   });
 
   it("the current version says who made it, and my rows wear my own initial, not a generic one", async () => {
     const g = await mountGallery({ currentActor: "u1", handle: "purp1234" });
     await g.openEdit("g1");
-    const section = history()!;
-    expect(rows(section)[0]).toEqual(["Beat 1", "You · 101 BPM · cm · BPM and tags changed"]);
+    expect(history()!.textContent).toContain("Last change Yesterday, 9:40 PM · You");
+    const window = await openHistory();
+    const list = window.querySelectorAll(".bg-list")[1];
+    expect(rows(list)[0]).toEqual(["Beat 1", "You · 101 BPM · cm · BPM and tags changed"]);
     const mine = userAvatar({ userId: "u1", handle: "purp1234", displayName: "purp1234" });
-    expect(rowOf("Beat 1", section)!.querySelector("img")?.getAttribute("src")).toBe(mine);
-    expect(rowOf("Yesterday, 9:40 PM", section)!.querySelector("img")?.getAttribute("src")).toBe(mine);
+    expect(rowOf("Beat 1", list)!.querySelector("img")?.getAttribute("src")).toBe(mine);
+    expect(rowOf("Yesterday, 9:40 PM", list)!.querySelector("img")?.getAttribute("src")).toBe(mine);
     expect(mine).not.toBe(userAvatar({ userId: "u1", handle: "You", displayName: "You" }));
   });
 
   it("plays an earlier state apart from the Playbar: its own grant, no queue, the beat untouched", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
+    await openHistory();
     await press(byLabel("Listen to the Yesterday, 9:40 PM version"));
     expect(g.acquireGranted).toHaveBeenCalledOnce();
     expect(g.ola6.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/MASTER/access` });
     expect(byLabel("Pause the Yesterday, 9:40 PM version")).not.toBeNull();
-    expect(history()!.textContent).toContain("You're listening to an earlier version. Beat 1 itself hasn't changed.");
+    expect(historyWindow()!.textContent).toContain("You're listening to an earlier version. Beat 1 itself hasn't changed.");
     expect(document.querySelector(".bg-playbar")).toBeNull();
     await press(byLabel("Pause the Yesterday, 9:40 PM version"));
     expect(byLabel("Listen to the Yesterday, 9:40 PM version")).not.toBeNull();
     expect((await g.acquireGranted.mock.results[0].value).release).toHaveBeenCalledOnce();
   });
 
-  it("a row opens that state's data and files, each one downloadable with its own grant", async () => {
+  it("closing the window stops an earlier version that is playing", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
-    await press(rowOf("Yesterday, 9:40 PM"));
-    const section = history()!;
-    expect(section.textContent).toContain("80 BPM · Ab · ambient");
-    expect(section.textContent).toContain("beat1_v2.mp3");
-    expect(section.textContent).toContain("beat1_v2.flp");
+    await openHistory();
+    await press(byLabel("Listen to the Yesterday, 9:40 PM version"));
+    await press(byLabel("Close", historyWindow()!));
+    expect((await g.acquireGranted.mock.results[0].value).release).toHaveBeenCalledOnce();
+  });
+
+  it("a row opens in place that state's data and files, each one downloadable with its own grant", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g1");
+    const window = await openHistory();
+    await press(rowOf("Yesterday, 9:40 PM", window));
+    expect(window.textContent).toContain("80 BPM · Ab · ambient");
+    expect(window.textContent).toContain("beat1_v2.mp3");
+    expect(window.textContent).toContain("beat1_v2.flp");
+    // In place: the details sit right under their row, before the next one.
+    const opened = window.querySelector(".bgo-history-open")!;
+    expect(rowOf("Yesterday, 9:40 PM", window)!.compareDocumentPosition(opened) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(opened.compareDocumentPosition(rowOf("Dec 14, 6:15 PM", window)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const saved: string[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
     await press(byLabel("Download this Project"));
     expect(g.grantedFile).toHaveBeenCalledOnce();
     expect(g.ola6.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/PROJECT/access` });
     expect(saved).toEqual(["beat1_v2.flp"]);
-    expect(byText("Restore this version", section)).toBeTruthy();
+    expect(byText("Restore this version", window)).toBeTruthy();
   });
 
   it("restores after a confirmation that says what changes, that links play it and that the current version stays", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
-    await press(rowOf("Yesterday, 9:40 PM"));
+    await press(rowOf("Yesterday, 9:40 PM", await openHistory()));
     await press(byText("Restore this version"));
     const confirm = dialog("Restore this version?")!;
     expect(confirm).not.toBeNull();
     expect(confirm.textContent).toContain("Beat 1 goes back to that version: its name, BPM, key, tags, rating and colours, and the files and cover it had.");
     expect(confirm.textContent).toContain("Your links and your profile will play this version.");
     expect(confirm.textContent).toContain("The current version stays in the history, so you can come back to it.");
-    await press(byText("Cancel", confirm));
+    // Escape answers the confirmation, not the window under it.
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await flush();
+    expect(dialog("Restore this version?")).toBeNull();
+    expect(historyWindow()).not.toBeNull();
+    expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
+
+    await press(byText("Restore this version"));
+    await press(byText("Cancel", dialog("Restore this version?")!));
     expect(dialog("Restore this version?")).toBeNull();
     expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
 
@@ -201,8 +258,9 @@ describe("version history inside Edit", () => {
     expect(restore[0]).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/restore`, headers: { "if-match": '"3"', "x-catalog-era": LIB.era } });
     expect(restore[0].headers["idempotency-key"]).toBeTruthy();
     expect(g.ola6.state.beats[0]).toMatchObject({ version: 4, metadata: { bpm: "80" } });
-    // Edit closes on the restored beat and says where the replaced version went.
+    // Edit and the window close on the restored beat, and say where the replaced version went.
     expect(document.querySelector("[data-beat-object]")).toBeNull();
+    expect(historyWindow()).toBeNull();
     expect(document.body.textContent).toContain("Restored. The version it replaced is in the history.");
   });
 
@@ -210,7 +268,7 @@ describe("version history inside Edit", () => {
     const g = await mountGallery();
     await g.openEdit("g1");
     type(bpmInput(), "140");
-    await press(rowOf("Yesterday, 9:40 PM"));
+    await press(rowOf("Yesterday, 9:40 PM", await openHistory()));
     await press(byText("Restore this version"));
     expect(appDialog()!.textContent).toContain("Discard your changes?");
     expect(appDialog()!.textContent).toContain("Edit has changes you haven't saved. Restoring an earlier version discards them.");
@@ -224,10 +282,14 @@ describe("version history inside Edit", () => {
     expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
   });
 
-  it("says when earlier versions will appear while there are none", async () => {
+  it("says when earlier versions will appear while there are none, in the row and in the window", async () => {
     await (await mountGallery({ states: false })).openEdit("g1");
-    expect(history()!.textContent).toContain("No earlier versions yet");
-    expect(history()!.textContent).toContain("They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.");
+    expect(history()!.querySelector("button")!.textContent).toBe("Version historyNo earlier versions yet›");
+    const window = await openHistory();
+    expect(window.textContent).toContain("No earlier versions yet");
+    expect(window.textContent).toContain("They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.");
+    expect(window.textContent).toContain("1 version");
+    expect(window.textContent).not.toContain("1 versions");
   });
 
   it("is not there at all when the server doesn't announce it", async () => {
@@ -235,6 +297,7 @@ describe("version history inside Edit", () => {
     await g.openEdit("g1");
     expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
     expect(history()).toBeNull();
+    expect(document.body.textContent).not.toContain("Version history");
     expect(g.ola6.calls).toEqual([]);
   });
 
@@ -242,6 +305,7 @@ describe("version history inside Edit", () => {
     const c = await mountCollaborator();
     expect(document.querySelector("[data-beat-object]")).not.toBeNull();
     expect(history()).toBeNull();
+    expect(document.body.textContent).not.toContain("Version history");
     expect(c.server.calls.some((call) => call.path.includes("/history"))).toBe(false);
   });
 });
