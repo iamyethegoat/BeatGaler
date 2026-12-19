@@ -16,7 +16,8 @@ const LOOKS_PREFIX = '/looks/v1';
 const CODE_LIMIT = Object.freeze({ max: 10, windowMs: 3_600_000 }); // intentos de canje por cuenta y hora
 
 // Los servicios detrás de /looks/v1. store: el almacén durable de límites (auth_rate_limit_buckets) para los intentos de canje.
-function buildLooks({ pool, store = null }) {
+// inbox: el de /social/v1 (o null sin amigos): los avisos de regalos y desbloqueos (0113), en la misma transacción que da la pieza.
+function buildLooks({ pool, store = null, inbox = null }) {
   const limits = store && Object.freeze({
     async consume(action, userId) {
       let result;
@@ -26,7 +27,7 @@ function buildLooks({ pool, store = null }) {
       if (!result.allowed) throw new CatalogQueryError('RATE_LIMITED', 429, 'too many requests', { retryAfterMs: result.retryAfterMs });
     },
   });
-  return createLooks({ pool, limits });
+  return createLooks({ pool, limits, inbox });
 }
 
 function respondError(res, error) {

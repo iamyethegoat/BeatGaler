@@ -54,12 +54,15 @@ const picks = (at = new Date()) => {
   return Object.fromEntries(invites.tiers.map((t) => [t.target, rotationPick(t.items, monthIndex(invites.epoch, at))]));
 };
 const monthNow = () => new Date().toISOString().slice(0, 7);
+// El catálogo del repositorio sin sus temporadas: la de diciembre 2026 (el gorrito de Navidad) se daría a todas las cuentas de estas
+// pruebas; las temporadas tienen sus propias pruebas.
+const catalog = () => ({ ...loadCatalog(), seasons: [] });
 
 let early;
 test.before(async () => {
   await applyMigrations(pool);
   early = await user(); // nació antes de cargar el catálogo
-  await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  await inTx((client) => syncCatalogInTx(client, catalog()));
 });
 test.after(async () => { await pool.end(); });
 
@@ -97,7 +100,7 @@ test('cambiar un tono en el catálogo cambia la foto de quien lo tiene, sin toca
   const after = await looks.me(id);
   assert.equal(after.equipped.BACKGROUND, me.equipped.BACKGROUND);
   assert.equal(after.layers[0].asset.color, '#123456');
-  await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  await inTx((client) => syncCatalogInTx(client, catalog()));
   assert.notEqual((await looks.me(id)).layers[0].asset.color, '#123456');
 });
 
@@ -193,7 +196,10 @@ test('un regalo del dueño llega con su aviso en el Inbox; uno repetido no avisa
   assert.deepEqual(await inTx((client) => looks.giftInTx(client, { userId: id, itemId: 'ears-dark', note: 'gracias' })), { granted: true });
   assert.deepEqual(await inTx((client) => looks.giftInTx(client, { userId: id, itemId: 'ears-dark' })), { granted: false });
   const { items } = await inbox.list(id);
-  assert.deepEqual(items.map((i) => [i.kind, i.actorUserId, i.subject]), [['LOOK_GIFT', null, { itemId: 'ears-dark', name: 'Headphones (dark)', slot: 'EARS' }]]);
+  assert.deepEqual(items.map((i) => [i.kind, i.actorUserId, i.subject]), [['LOOK_GIFT', null, { itemId: 'ears-dark', name: 'Headphones (dark)', slot: 'EARS',
+    asset: { kind: 'SVG', src: '/looks/ears-dark.svg' } }]]);
+  await looks.me(id);
+  assert.equal((await inbox.list(id)).items.length, 1, 'leer /me no vuelve a avisar del regalo');
   await rejectsCode(inTx((client) => looks.giftInTx(client, { userId: id, itemId: 'missing' })), 'NOT_FOUND');
 });
 
@@ -216,10 +222,85 @@ test('el relleno pone al día las cuentas de antes: Beta Hat a quien ya creó su
   assert.deepEqual(await inTx((client) => backfillInTx(client)), { welcome: 0, milestones: 0 }, 'idempotente');
 });
 
+// 0113: la causa de los audífonos bloqueados. Las metas solo se daban al subir un beat nuevo y las cuentas de antes dependían de un
+// relleno a mano; ahora /me da lo que ya toca al leerse, con la misma medida para el avance y para regalar.
+async function beatsInLibrary(id, count) {
+  await library(id);
+  for (let i = 0; i < count; i++) {
+    await pool.query(`INSERT INTO catalog_beats(user_id,generation_id,beat_id,state,manual_rank,legacy_json,legacy_sha256,legacy_export_bytes,
+      bpm_sort_class,name_display,name_search,key_display,key_search,bpm_display,rating_display)
+      VALUES ($1,'g',$2,'ACTIVE',$3,'{}',encode(sha256(convert_to('{}','UTF8')),'hex'),2,3,'Song','song','','','',0)`, [id, `b${i}-${crypto.randomBytes(3).toString('hex')}`, i + 1]);
+  }
+}
+test('quien ya tiene beats (aunque vengan de una biblioteca mudada, sin subidas registradas) tiene los audífonos al leer /me, sin relleno', async () => {
+  const id = await created();
+  await beatsInLibrary(id, 1);
+  const me = await looks.me(id);
+  const ears = me.items.filter((it) => it.id.startsWith('ears-'));
+  assert.deepEqual(ears.map((it) => [it.id, it.source, it.isNew, it.unlockedBy]).sort(), [
+    ['ears-dark', 'MILESTONE', true, { metric: 'BEATS_UPLOADED', target: 1 }], ['ears-light', 'MILESTONE', true, { metric: 'BEATS_UPLOADED', target: 1 }]]);
+  assert.ok(!me.locked.some((m) => m.milestoneId === 'FIRST_BEAT'));
+  const notices = (await inbox.list(id)).items.filter((i) => i.kind === 'LOOK_UNLOCK');
+  assert.deepEqual(notices.map((i) => i.subject.itemId).sort(), ['ears-dark', 'ears-light'], 'un aviso por pieza en el Inbox');
+  await looks.me(id);
+  assert.equal((await inbox.list(id)).items.filter((i) => i.kind === 'LOOK_UNLOCK').length, 2, 'una sola vez');
+  assert.equal((await inbox.list(await created())).items.length, 0, 'la foto de inicio y el Beta Hat no avisan');
+});
+
+test('el avance de una meta usa la misma medida con la que se regala', async () => {
+  await pool.query(`INSERT INTO look_items(id, slot, name, asset_json) VALUES ('test-ten','STICKER','Diez','{"kind":"SVG","src":"/looks/test.svg"}') ON CONFLICT DO NOTHING`);
+  await pool.query("INSERT INTO look_milestones(id, metric, target, sort) VALUES ('TEST_TEN', 'BEATS_UPLOADED', 3, 99) ON CONFLICT DO NOTHING");
+  await pool.query("INSERT INTO look_milestone_items(milestone_id, item_id) VALUES ('TEST_TEN', 'test-ten') ON CONFLICT DO NOTHING");
+  try {
+    const id = await created();
+    await beatsInLibrary(id, 2);
+    assert.equal((await looks.me(id)).locked.find((m) => m.milestoneId === 'TEST_TEN').progress, 2, 'dos beats de la biblioteca');
+    await uploads(id, 3); // subidas confirmadas: la mayor de las dos medidas
+    const me = await looks.me(id);
+    assert.ok(!me.locked.some((m) => m.milestoneId === 'TEST_TEN'));
+    assert.ok(me.items.some((it) => it.id === 'test-ten' && it.source === 'MILESTONE'));
+  } finally {
+    await pool.query("UPDATE look_milestones SET state = 'RETIRED' WHERE id = 'TEST_TEN'");
+    await pool.query("UPDATE look_items SET state = 'RETIRED' WHERE id = 'test-ten'");
+  }
+});
+
+test('la pieza de temporada: la recibe quien entra a la app ese mes, una vez, con su aviso; nunca sale con candado', async () => {
+  await pool.query(`INSERT INTO look_items(id, slot, name, asset_json) VALUES ('test-season','HAT','Gorro del mes','{"kind":"SVG","src":"/looks/test.svg"}') ON CONFLICT DO NOTHING`);
+  const before = await user();
+  assert.ok(!(await looks.me(before)).items.some((it) => it.id === 'test-season'), 'sin temporada cargada no hay nada');
+  await pool.query("INSERT INTO look_seasons(month, item_id) VALUES ((look_month_start(now()) AT TIME ZONE 'UTC')::date, 'test-season')");
+  await pool.query("INSERT INTO look_seasons(month, item_id) VALUES (((look_month_start(now()) AT TIME ZONE 'UTC') + interval '1 month')::date, 'hat-spikes')");
+  try {
+    const me = await looks.me(before);
+    const season = me.items.find((it) => it.id === 'test-season');
+    assert.deepEqual([season.source, season.unlockedBy, season.isNew], ['SEASON', { metric: 'SEASON', target: 1 }, true]);
+    assert.ok(!me.items.some((it) => it.id === 'hat-spikes'), 'la del mes que viene, aún no');
+    assert.ok(!me.locked.some((m) => m.items.some((it) => it.id === 'test-season')), 'una pieza de temporada no se ve con candado');
+    await looks.me(before);
+    assert.deepEqual((await inbox.list(before)).items.map((i) => [i.kind, i.subject.itemId]), [['LOOK_UNLOCK', 'test-season']]);
+  } finally {
+    await pool.query('DELETE FROM look_seasons');
+    await pool.query("UPDATE look_items SET state = 'RETIRED' WHERE id = 'test-season'");
+  }
+});
+
+test('el catálogo carga las temporadas y las reemplaza enteras', async () => {
+  const parsed = catalog();
+  const withSeason = { ...parsed, items: [...parsed.items, { id: 'test-xmas', slot: 'HAT', name: 'Navidad', assetJson: '{"kind":"SVG","src":"/looks/test-xmas.svg"}', tone: null,
+    starter: false, welcome: false, retired: false, sort: 50 }], seasons: [{ month: '2026-12', item: 'test-xmas' }] };
+  const summary = await inTx((client) => syncCatalogInTx(client, withSeason));
+  assert.deepEqual(summary.seasons, { '2026-12': 'test-xmas' });
+  assert.deepEqual((await pool.query("SELECT to_char(month, 'YYYY-MM') AS m, item_id FROM look_seasons")).rows, [{ m: '2026-12', item_id: 'test-xmas' }]);
+  const back = await inTx((client) => syncCatalogInTx(client, parsed));
+  assert.deepEqual(back.retired, ['test-xmas']);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM look_seasons')).rows[0].n, 0);
+});
+
 test('cargar el catálogo otra vez retira lo que ya no está y nadie pierde lo que tiene', async () => {
   const id = await user();
   await pool.query("SELECT look_grant($1, 'ears-light', 'GIFT', NULL)", [id]);
-  const parsed = loadCatalog();
+  const parsed = catalog();
   const without = { items: parsed.items.filter((i) => i.id !== 'ears-light'), milestones: parsed.milestones.map((m) => ({ ...m, items: m.items.filter((x) => x !== 'ears-light') })) };
   const summary = await inTx((client) => syncCatalogInTx(client, without));
   assert.deepEqual(summary.retired, ['ears-light']);
@@ -330,13 +411,13 @@ test('el conteo se reinicia cada mes (UTC) y los premios rotan; lo ganado se que
     assert.deepEqual(sql, js, epoch);
   }
   // Cargar el catálogo deja la rotación como dice el archivo; sin la sección, no hay premios del mes.
-  const summary = await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  const summary = await inTx((client) => syncCatalogInTx(client, catalog()));
   assert.deepEqual(summary.invites, { epoch: '2026-12', tiers: { 1: 4, 3: 7, 10: 3 } });
-  const none = await inTx((client) => syncCatalogInTx(client, { ...loadCatalog(), invites: null }));
+  const none = await inTx((client) => syncCatalogInTx(client, { ...catalog(), invites: null }));
   assert.equal(none.invites, null);
   me = await looks.me(host);
   assert.deepEqual([me.invite.tiers, me.locked.filter((m) => m.metric === 'INVITES_MONTH')], [[], []]);
-  await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  await inTx((client) => syncCatalogInTx(client, catalog()));
 });
 
 test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir', async () => {

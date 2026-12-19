@@ -107,6 +107,34 @@ test('las reglas de invites y de tint rechazan lo que rompería los premios', ()
   assert.equal(validAsset('HAT', { kind: 'SVG', src: '/looks/a.svg', tint: 'HEAD', x: 1 }), false);
 });
 
+test('seasons (0113): una pieza por mes que solo se gana entrando ese mes; las reglas rechazan lo que se pisaría con otras formas de ganarla', () => {
+  assert.deepEqual(loadCatalog().seasons, [{ month: '2026-12', item: 'hat-christmas' }], 'diciembre 2026: el gorrito de Navidad del dueño');
+  const withHat = () => { const d = doc(); d.items.push({ id: 'hat-xmas', slot: 'HAT', name: 'Christmas hat', asset: { kind: 'SVG', src: '/looks/hat-xmas.svg' }, sort: 30 }); return d; };
+  const d = withHat(); d.seasons = [{ month: '2027-01', item: 'hat-xmas' }, { month: '2026-12', item: 'hat-xmas' }];
+  assert.deepEqual(parseCatalog(d).seasons, [{ month: '2026-12', item: 'hat-xmas' }, { month: '2027-01', item: 'hat-xmas' }], 'ordenadas por mes');
+  const bad = (seasons, re) => { const x = withHat(); x.seasons = seasons; assert.throws(() => parseCatalog(x), re); };
+  bad({}, /must be a list/);
+  bad([{ month: '2026-12' }], /needs month and item/);
+  bad([{ month: '2026-13', item: 'hat-xmas' }], /bad or repeated month/);
+  bad([{ month: '2026-12', item: 'hat-xmas' }, { month: '2026-12', item: 'hat-xmas' }], /bad or repeated month/);
+  bad([{ month: '2026-12', item: 'missing' }], /bad piece missing/);
+  bad([{ month: '2026-12', item: 'bg-rosa' }], /bad piece bg-rosa/); // del sorteo
+  bad([{ month: '2026-12', item: 'hat-beta' }], /bad piece hat-beta/); // de bienvenida
+  bad([{ month: '2026-12', item: 'ears-light' }], /bad piece ears-light/); // de una meta
+  bad([{ month: '2026-12', item: 'sticker-zzz' }], /bad piece sticker-zzz/); // premio por invitar
+});
+
+test('0113: una sola medida para el avance y para regalar; las metas se dan al subir, al leer /me y en el relleno', () => {
+  const sql = listMigrations().find((m) => m.version === '0113').sql;
+  for (const fn of ['look_metric', 'look_reach_due', 'look_season_grant']) assert.match(sql, new RegExp(`CREATE FUNCTION ${fn}\\(`));
+  const ops = fs.readFileSync(require.resolve('../catalog/operations'), 'utf8');
+  assert.match(ops, /look_reach_due\(\$1\)/);
+  assert.doesNotMatch(ops, /'FIRST_BEAT'/, 'ninguna meta escrita a mano en el catálogo');
+  const looksJs = fs.readFileSync(require.resolve('../looks/looks'), 'utf8');
+  assert.match(looksJs, /look_reach_due\(\$1\) AS due, look_season_grant\(\$1\)/);
+  assert.doesNotMatch(looksJs, /catalog_transfer_operations/, 'el avance no cuenta con otra medida');
+});
+
 test('la fórmula: el tono base queda igual; el oscuro tiene menos luz y el claro más, con el mismo tono de color', () => {
   const tones = paletteTones(doc().colors);
   for (const base of doc().colors.base) {
@@ -163,7 +191,6 @@ test('0112: la invitación cuenta con el correo verificado (o Google / X) y 5 be
   const sql = listMigrations().find((m) => m.version === '0112').sql;
   assert.match(sql, /look_invite_qualify_beats\(\) RETURNS integer LANGUAGE sql IMMUTABLE AS \$\$ SELECT 5 \$\$/);
   for (const t of ['look_invite_qualify_on_import', 'look_invite_qualify_on_email', 'look_invite_qualify_on_provider']) assert.match(sql, new RegExp(`CREATE TRIGGER ${t}`));
-  assert.equal(listMigrations().at(-1).version, '0112');
 });
 
 test('el orden de dibujo y los lugares son los de la migración 0110', () => {

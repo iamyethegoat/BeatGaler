@@ -51,6 +51,7 @@ import { getBeatGalerAccountInfo } from "../../auth/webSession";
 import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
 import { useLooks } from "../../looks/useLooks";
+import { takeProfileIntent } from "../../looks/profileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
@@ -141,6 +142,16 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true),
     picture: looks.enabled ? { layers: looks.me?.layers ?? [], onEdit: looks.openEditor ?? looks.openCreate } : null });
   looksProfile.current = { handle: profile.handle, current: profile.current, refresh: profile.refresh };
+  // Ola 8: «Edit profile» or «Customize» pressed on your own public page opens here, once, as soon as it can.
+  const [pageIntent] = useState(takeProfileIntent);
+  const profileIntent = useRef(pageIntent);
+  useEffect(() => {
+    const intent = profileIntent.current;
+    const open = intent === "customize" ? looks.openEditor : intent === "edit" ? profile.edit : undefined;
+    if (!open) return;
+    profileIntent.current = null;
+    open();
+  }, [looks.openEditor, profile.edit]);
   const requireProfile = useMemo(() => looks.needsProfile ? () => { looks.openCreate(); return true; } : undefined, [looks.needsProfile, looks.openCreate]);
   const openProfile = useMemo(() => {
     if (looks.needsProfile) return looks.openCreate;

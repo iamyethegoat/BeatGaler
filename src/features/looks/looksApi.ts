@@ -11,7 +11,9 @@ export type LookAsset =
   | { kind: "TILT"; degrees: number };
 export interface LookLayer { slot: LookSlot; itemId: string; asset: LookAsset }
 export interface LookPiece { id: string; slot: LookSlot; layer: LookTab; name: string; asset: LookAsset }
-export interface OwnedPiece extends LookPiece { source: string; grantedAt: string; isNew: boolean }
+/** How a piece was won (0113), for its unlock screen: a goal (metric and target), this month's invites or the month's piece. */
+export interface UnlockedBy { metric: "BEATS_UPLOADED" | "INVITES_JOINED" | "INVITES_PAID" | "INVITES_MONTH" | "SEASON" | string; target: number }
+export interface OwnedPiece extends LookPiece { source: string; unlockedBy?: UnlockedBy | null; grantedAt: string; isNew: boolean }
 export interface LockedGoal { milestoneId: string; metric: string; target: number; progress: number; resetsAt?: string; items: LookPiece[] }
 export interface InviteState {
   handle: string | null; joined: number; month: string; joinedThisMonth: number; resetsAt: string;
