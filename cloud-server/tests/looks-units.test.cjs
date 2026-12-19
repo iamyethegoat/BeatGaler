@@ -157,7 +157,13 @@ test('0111: la rotación de invitaciones es un esquema aparte, sin tocar 0110', 
   const sql = listMigrations().find((m) => m.version === '0111').sql;
   assert.match(sql, /CREATE TABLE look_invite_tiers/);
   assert.match(sql, /CREATE OR REPLACE FUNCTION look_invite_rewards/);
-  assert.equal(listMigrations().at(-1).version, '0111');
+});
+
+test('0112: la invitación cuenta con el correo verificado (o Google / X) y 5 beats subidos, mirado al subir, al verificar y al reclamar', () => {
+  const sql = listMigrations().find((m) => m.version === '0112').sql;
+  assert.match(sql, /look_invite_qualify_beats\(\) RETURNS integer LANGUAGE sql IMMUTABLE AS \$\$ SELECT 5 \$\$/);
+  for (const t of ['look_invite_qualify_on_import', 'look_invite_qualify_on_email', 'look_invite_qualify_on_provider']) assert.match(sql, new RegExp(`CREATE TRIGGER ${t}`));
+  assert.equal(listMigrations().at(-1).version, '0112');
 });
 
 test('el orden de dibujo y los lugares son los de la migración 0110', () => {

@@ -89,8 +89,8 @@
       "method": "POST",
       "path": "/me/invite",
       "body": "{handle}",
-      "response": "{claimed}",
-      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y CUENTA YA (dueño, 19-dic: basta con crear la cuenta), en el mes en curso; el invitador recibe al momento los premios de este mes que alcanzó (una vez por meta y mes; lo ganado se queda). Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días); una por cuenta; nunca a ti mismo.",
+      "response": "{claimed, counted}",
+      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y CUENTA cuando la cuenta invitada tiene el correo verificado (o entró con Google o X) y subió 5 beats (dueño, 19-dic 17:20 UTC, migración 0112: al reclamar si ya cumple, si no al cumplir); cuenta en el mes en que se cumple y el invitador recibe en ese momento los premios de ese mes que alcanzó; counted dice si ya contó (una vez por meta y mes; lo ganado se queda). Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días); una por cuenta; nunca a ti mismo.",
       "errors": [
         "404 INVITE_NOT_FOUND (ese @ no existe)",
         "409 INVITE_NOT_VALID (es tu propio @ o la cuenta no es nueva)",

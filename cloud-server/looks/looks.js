@@ -74,6 +74,7 @@ const METRIC_SQL = {
 const INVITES_SQL = `SELECT (SELECT handle FROM catalog_public_profiles WHERE user_id = $1) AS handle,
     count(*) FILTER (WHERE joined_at IS NOT NULL)::int AS joined, count(*) FILTER (WHERE paid_at IS NOT NULL)::int AS paid,
     count(*) FILTER (WHERE joined_at >= look_month_start(now()))::int AS joined_month,
+    count(*) FILTER (WHERE joined_at IS NULL)::int AS pending, look_invite_qualify_beats() AS qualify_beats,
     to_char(look_month_start(now()) AT TIME ZONE 'UTC', 'YYYY-MM') AS month, look_month_start(now()) + interval '1 month' AS resets_at
   FROM look_invites WHERE inviter_id = $1`;
 // Los premios de este mes (0111 look_invite_picks) y si ya los tienes.
@@ -109,7 +110,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     }
     // Tu link de invitación y cuántas cuentan (solo con perfil creado: se ve en Edit profile, junto a los candados).
     // El link es tu @ (handle de tu perfil público); sin @ todavía, handle null y la Web no muestra el link.
-    const invite = profile ? { handle: inv.handle, joined: inv.joined, paid: inv.paid, month: inv.month, joinedThisMonth: inv.joined_month, resetsAt, tiers } : null;
+    // pending: quienes entraron con tu link y aún no cuentan (0112: cuentan con el correo verificado y 5 beats subidos).
+    const invite = profile ? { handle: inv.handle, joined: inv.joined, paid: inv.paid, month: inv.month, joinedThisMonth: inv.joined_month, resetsAt, tiers,
+      pending: inv.pending, qualify: { verifiedEmail: true, beats: inv.qualify_beats } } : null;
     // Sin perfil, la versión es 0 más las piezas que ya tiene, para que el ETag cambie cuando llega una.
     return {
       invite,
@@ -217,8 +220,8 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     });
   }
 
-  // Entraste con el link de alguien (su @): guarda la invitación por su id y cuenta ya (dueño, 19-dic: basta con crear la cuenta), en el mes
-  // en curso; tu invitador recibe al momento los premios de este mes que alcanzó. Solo una cuenta nueva (menos de 14 días), una por cuenta,
+  // Entraste con el link de alguien (su @): guarda la invitación por su id; cuenta cuando tienes el correo verificado y 5 beats subidos (0112, dueño 19-dic 17:20 UTC), en el mes
+  // en que lo cumples; tu invitador recibe entonces los premios de ese mes que alcanzó. Solo una cuenta nueva (menos de 14 días), una por cuenta,
   // nunca a ti mismo. Un @ que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
   async function claimInvite(userId, rawCode) { // rawCode: el @ del link
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
@@ -231,10 +234,13 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       const fresh = (await client.query(`SELECT 1 FROM users u WHERE u.id = $1 AND u.provisional_id IS NULL
         AND u.created_at > now() - make_interval(days => $2)`, [userId, INVITE_WINDOW_DAYS])).rows[0];
       if (inviter.user_id === userId || !fresh) throw conflict('INVITE_NOT_VALID', 'this account cannot use an invite');
-      const claimed = (await client.query(`INSERT INTO look_invites(invitee_id, inviter_id, joined_at) VALUES ($1, $2, now())
+      // 0112 (dueño, 19-dic): el reclamo se guarda y cuenta cuando la cuenta tiene el correo verificado y 5 beats subidos (si ya los
+      // tiene, ahora mismo; si no, al cumplirlos, desde los triggers de 0112).
+      const claimed = (await client.query(`INSERT INTO look_invites(invitee_id, inviter_id) VALUES ($1, $2)
         ON CONFLICT (invitee_id) DO NOTHING`, [userId, inviter.user_id])).rowCount === 1;
-      if (claimed) await client.query('SELECT look_invite_rewards($1)', [inviter.user_id]);
-      return { claimed };
+      if (claimed) await client.query('SELECT look_invite_qualify($1)', [userId]);
+      const counted = claimed && (await client.query('SELECT joined_at IS NOT NULL AS c FROM look_invites WHERE invitee_id = $1', [userId])).rows[0].c;
+      return { claimed, counted };
     });
   }
 

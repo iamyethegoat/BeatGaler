@@ -28,6 +28,25 @@ async function user() {
   await pool.query('INSERT INTO users(id, username) VALUES ($1, $2)', [id, `name-${id}`]);
   return id;
 }
+// 0112: una invitación cuenta con el correo verificado (o Google / X) y 5 beats subidos. Lo que hace falta para eso, a mano.
+async function library(id) {
+  if ((await pool.query('SELECT 1 FROM catalog_libraries WHERE user_id = $1', [id])).rowCount) return;
+  await pool.query('INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, $3)', [`v-${id}`, id, `-100${crypto.randomInt(1e9, 9e9)}`]);
+  await pool.query('INSERT INTO catalog_libraries(user_id, vault_id) VALUES ($1, $2)', [id, `v-${id}`]);
+  await pool.query("INSERT INTO catalog_generations(user_id, generation_id, snapshot_id) VALUES ($1, 'g', 'snap')", [id]);
+}
+async function uploads(id, count) {
+  await library(id);
+  for (let i = 0; i < count; i++) {
+    const op = `op-${crypto.randomBytes(5).toString('hex')}`;
+    await pool.query(`INSERT INTO catalog_transfer_operations(user_id, operation_id, generation_id, authority_era, authority_epoch, kind, idempotency_key, request_hash,
+      intent_json, beat_id, chat_id, sender_id) VALUES ($1, $2, 'g', gen_random_uuid(), 1, 'IMPORT', $2, $3, '{}', $2, '-1010', 'bot')`, [id, op, 'a'.repeat(64)]);
+    await pool.query("UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2", [id, op]);
+    await pool.query("UPDATE catalog_transfer_operations SET status = 'COMMITTED', completed_at = now() WHERE user_id = $1 AND operation_id = $2", [id, op]);
+  }
+}
+const verifyEmail = (id) => pool.query('INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, now())', [id, 'b'.repeat(64)]);
+async function realUser() { const id = await user(); await verifyEmail(id); await uploads(id, 5); return id; }
 const rejectsCode = (promise, code) => assert.rejects(promise, (e) => e.code === code || e.detail?.reason === code);
 // La pieza de cada meta este mes según el archivo (la misma cuenta que look_invite_picks en SQL).
 const picks = (at = new Date()) => {
@@ -223,50 +242,67 @@ test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin
   await rejectsCode(looks.looksOf(Array.from({ length: 61 }, (_, i) => `u${i}`)), 'USER_IDS');
 });
 
-test('invitaciones por @: cuentan en cuanto la cuenta invitada reclama el link; los premios de 1 y 3 de este mes llegan al momento; nada de trampas', async () => {
+test('invitaciones por @: cuentan cuando la cuenta invitada tiene el correo verificado y 5 beats subidos (0112); premios de 1 y 3 del mes; nada de trampas', async () => {
   const host = await created();
   // El link es el @ del perfil público (Ola 4).
   const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, '-1010')", [`v-${host}`, host]);
-  await pool.query('INSERT INTO catalog_libraries(user_id, vault_id) VALUES ($1, $2)', [host, `v-${host}`]);
+  await library(host);
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [host, doorId]);
   await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [host, `pf-${crypto.randomUUID()}`, 'goat_host', doorId]);
   const code = (await looks.me(host)).invite.handle;
   assert.equal(code, 'goat_host');
+  assert.deepEqual((await looks.me(host)).invite.qualify, { verifiedEmail: true, beats: 5 });
   const p = picks();
-  const guests = [await user(), await user(), await created()]; // una cuenta nueva que ya creó su perfil también cuenta
   const v0 = (await looks.me(host)).version;
-  assert.deepEqual(await looks.claimInvite(guests[0], `@${code.toUpperCase()}`), { claimed: true });
+  // 1) Reclama sin cumplir: queda pendiente; 4 beats y el correo no bastan; el 5.º beat la hace contar.
+  const a = await user();
+  assert.deepEqual(await looks.claimInvite(a, `@${code.toUpperCase()}`), { claimed: true, counted: false });
   let me = await looks.me(host);
-  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [1, 1], 'cuenta al reclamar, sin esperar a «Create profile»');
+  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth, me.invite.pending], [0, 0, 1], 'crear la cuenta ya no basta');
+  await verifyEmail(a); await uploads(a, 4);
+  assert.equal((await looks.me(host)).invite.joined, 0, 'con 4 beats todavía no');
+  await uploads(a, 1);
+  me = await looks.me(host);
+  assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth, me.invite.pending], [1, 1, 0], 'el 5.º beat confirmado la hace contar');
   assert.ok(BigInt(me.version) > BigInt(v0), 'el ETag de /me cambia con el conteo');
-  const won = me.items.find((it) => it.id === p[1]);
-  assert.equal(won.source, 'MILESTONE');
+  assert.equal(me.items.find((it) => it.id === p[1]).source, 'MILESTONE');
   assert.equal((await pool.query('SELECT source_ref FROM look_user_items WHERE user_id = $1 AND item_id = $2', [host, p[1]])).rows[0].source_ref, `INVITE_1_${monthNow()}`);
   assert.deepEqual(me.invite.tiers.map((t) => [t.target, t.owned]), [[1, true], [3, false], [10, false]]);
-  assert.deepEqual(await looks.claimInvite(guests[0], code), { claimed: false }, 'una por cuenta');
-  await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
-  await rejectsCode(looks.claimInvite(guests[1], 'nobody_here'), 'INVITE_NOT_FOUND');
-  await rejectsCode(looks.claimInvite(guests[1], '!!'), 'INVITE_NOT_FOUND');
-  const old = await user();
-  await pool.query("UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1", [old]);
-  await rejectsCode(looks.claimInvite(old, code), 'INVITE_NOT_VALID');
-  assert.equal((await looks.me(host)).invite.joined, 1, 'los rechazos no cuentan');
-  for (const g of guests.slice(1)) assert.deepEqual(await looks.claimInvite(g, code), { claimed: true });
+  // 2) Sube 5 beats sin verificar: cuenta al verificar el correo.
+  const b = await user();
+  await uploads(b, 5);
+  assert.deepEqual(await looks.claimInvite(b, code), { claimed: true, counted: false });
+  assert.equal((await looks.me(host)).invite.joined, 1, 'sin correo verificado no cuenta');
+  await verifyEmail(b);
+  assert.equal((await looks.me(host)).invite.joined, 2, 'al verificar el correo cuenta');
+  // 3) Entró con Google y ya subió 5: cuenta al reclamar.
+  const c = await user();
+  await pool.query("INSERT INTO provider_identities(id, user_id, provider, provider_subject) VALUES ($1, $2, 'google', $1)", [`pi-${c}`, c]);
+  await uploads(c, 5);
+  assert.deepEqual(await looks.claimInvite(c, code), { claimed: true, counted: true });
   me = await looks.me(host);
   assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 3]);
   assert.ok(me.items.some((it) => it.id === p[3] && it.source === 'MILESTONE'));
+  // Trampas.
+  assert.deepEqual(await looks.claimInvite(a, code), { claimed: false, counted: false }, 'una por cuenta');
+  await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
+  await rejectsCode(looks.claimInvite(await user(), 'nobody_here'), 'INVITE_NOT_FOUND');
+  await rejectsCode(looks.claimInvite(await user(), '!!'), 'INVITE_NOT_FOUND');
+  const old = await user();
+  await pool.query("UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1", [old]);
+  await rejectsCode(looks.claimInvite(old, code), 'INVITE_NOT_VALID');
+  assert.equal((await looks.me(host)).invite.joined, 3, 'los rechazos no cuentan');
   assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.metric, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 'BEATS_UPLOADED', 0, 1, ['ears-light', 'ears-dark']],
     ['INVITE_10', 'INVITES_MONTH', 3, 10, [p[10]]]]);
   const nextMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString();
   assert.equal(me.locked[1].resetsAt, nextMonth);
   assert.equal(me.invite.resetsAt, nextMonth);
   assert.equal((await pool.query('SELECT look_invite_rewards($1) AS n', [host])).rows[0].n, 0, 'idempotente: una vez por meta y mes');
-  assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'sin meta de pago en el catálogo todavía');
-  assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [guests[0]])).rows[0].n, 0, 'idempotente');
+  assert.equal((await pool.query('SELECT look_invite_qualify($1) AS n', [a])).rows[0].n, 0, 'contar dos veces no regala más');
+  assert.equal((await pool.query('SELECT look_invite_paid($1) AS n', [a])).rows[0].n, 0, 'sin meta de pago en el catálogo todavía');
   assert.equal((await looks.me(host)).invite.paid, 1);
-  // Crear su perfil después no vuelve a contar.
-  await looks.start(guests[0]);
+  // Más subidas o crear su perfil después no vuelven a contar.
+  await uploads(a, 2); await looks.start(a);
   assert.equal((await looks.me(host)).invite.joined, 3);
 });
 
@@ -282,7 +318,7 @@ test('el conteo se reinicia cada mes (UTC) y los premios rotan; lo ganado se que
   assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 0], 'el mes nuevo empieza en 0');
   assert.deepEqual(me.invite.tiers.map((t) => t.item.id), [next[1], next[3], next[10]], 'las piezas del mes rotan');
   assert.ok(before.every((id) => me.items.some((it) => it.id === id)), 'nadie pierde lo ganado');
-  assert.deepEqual(await looks.claimInvite(await user(), 'goat_host'), { claimed: true });
+  assert.deepEqual(await looks.claimInvite(await realUser(), 'goat_host'), { claimed: true, counted: true });
   me = await looks.me(host);
   assert.equal(me.invite.joinedThisMonth, 1);
   assert.ok(me.items.some((it) => it.id === next[1]), 'el premio de 1 de este mes');
@@ -308,7 +344,7 @@ test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo 
   await pool.query("UPDATE catalog_public_profiles SET handle = 'goat_new' WHERE user_id = $1", [host]);
   assert.equal((await looks.me(host)).invite.joined, 4, 'las 3 del mes pasado y 1 de este');
   await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
-  assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true });
+  assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true, counted: false });
 });
 
 test('la paleta para la Web: los 48 tonos del sorteo (fondo y silueta) y las piezas dibujadas activas, sin nada de ninguna cuenta', async () => {

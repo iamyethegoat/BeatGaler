@@ -34,7 +34,7 @@ function makeMe(over: Partial<LooksMe> = {}): LooksMe {
     created: true, setup: "DONE", version: "4", layers, equipped: { BACKGROUND: BG.id, SILHOUETTE: SIL.id, HAT: HAT.id },
     items: [own(BG), own(BG2), own(SIL), own(HAT), own(EARS, true), own(EYES), own(NECK)], newCount: 1,
     locked: [{ milestoneId: "INVITE_3", metric: "INVITES_MONTH", target: 3, progress: 1, resetsAt: "2027-01-01T00:00:00.000Z", items: [piece("hat-spikes", "HAT", "HAT")] }],
-    invite: { handle: "goat_host", joined: 1, month: "2026-12", joinedThisMonth: 1, resetsAt: "2027-01-01T00:00:00.000Z", tiers: [] },
+    invite: { handle: "goat_host", joined: 1, month: "2026-12", joinedThisMonth: 1, resetsAt: "2027-01-01T00:00:00.000Z", tiers: [], pending: 2, qualify: { verifiedEmail: true, beats: 5 } },
     ...over,
   };
 }
@@ -123,6 +123,8 @@ describe("LookEditor", () => {
     expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
     expect(host.querySelector(".bgl-invite")!.textContent).toContain("beatgaler.com/i/goat_host");
+    expect(host.querySelector(".bgl-invite")!.textContent).toContain("1 this month · 2 on the way");
+    expect(host.querySelector(".bgl-invite-rule")!.textContent).toBe("A friend counts once they verify their email and upload 5 beats.");
   });
   it("a piece alone sits on a plain silhouette; a light one on a dark silhouette", () => {
     expect(pieceLayers(HAT).map((l) => l.slot)).toEqual(["BACKGROUND", "SILHOUETTE", "HAT"]);

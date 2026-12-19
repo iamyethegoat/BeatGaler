@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Button, Icon } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
-import { isLooksError, previewLayers, REQUIRED, TAB_OF, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
+import { isLooksError, previewLayers, REQUIRED, TAB_OF, type InviteState, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
 import { inviteAddress } from "./inviteLink";
 
 const TABS: readonly { value: LookTab; label: string }[] = [
@@ -35,6 +35,11 @@ export function goalText(goal: Pick<LockedGoal, "metric" | "target">): string {
   if (goal.metric === "INVITES_MONTH" || goal.metric === "INVITES_JOINED") return goal.target === 1 ? "Invite 1 friend this month" : `Invite ${goal.target} friends this month`;
   if (goal.metric === "INVITES_PAID") return goal.target === 1 ? "A friend you invite gets a plan" : `${goal.target} friends you invite get a plan`;
   return "Keep using BeatGaler";
+}
+/** When an invite counts (owner, 19-dic): the friend verifies their email and uploads 5 beats. */
+export function inviteRule(invite: Pick<InviteState, "qualify">): string {
+  const beats = invite.qualify?.beats ?? 5;
+  return `A friend counts once they verify their email and upload ${beats} ${beats === 1 ? "beat" : "beats"}.`;
 }
 const resetDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -110,7 +115,9 @@ export function InviteRow({ me, onCopied }: { me: LooksMe; onCopied?: () => void
   return (
     <div className="bgl-invite">
       <span className="bgl-invite-icon"><Icon name="link" /></span>
-      <div><b>Invite friends</b><small>{address}</small><small>{invite.joinedThisMonth} this month · starts again {resetDay(invite.resetsAt)}</small></div>
+      <div><b>Invite friends</b><small>{address}</small>
+        <small>{[`${invite.joinedThisMonth} this month`, invite.pending ? `${invite.pending} on the way` : null, `starts again ${resetDay(invite.resetsAt)}`].filter(Boolean).join(" · ")}</small>
+        <small className="bgl-invite-rule">{inviteRule(invite)}</small></div>
       <Button size={36} onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
     </div>
   );
