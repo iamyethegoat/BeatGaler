@@ -1,7 +1,7 @@
 'use strict';
 // Ola 8 · fase 1 · la foto de perfil por capas (DISENO-OLA8; migración 0110). Servicios sobre SQL; el HTTP está en looks/routes.js y
 // la carga del catálogo, el relleno, los regalos y los códigos del dueño en operator/looks-cli.js.
-//  - La foto de inicio la crea 0110 al terminar la cuenta (look_start). me() la crea también si falta (cuentas de antes del catálogo).
+//  - La foto de inicio la crea 0110 al terminar la cuenta (look_start: fondo y silueta al azar entre los 48 tonos). me() la crea también si falta (cuentas de antes del catálogo).
 //  - Una pieza puesta es tuya y de su lugar (FKs de 0110); el fondo y la silueta no se quitan; a lo sumo 2 accesorios (trigger 0110).
 //  - version es el ETag de /me: sube con cada cambio de lo puesto o de la colección (look_grant).
 //  - El Inbox se inyecta (gift); este módulo no importa social/.
@@ -202,7 +202,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 // Deja look_items y las metas como dice el catálogo (looks/catalog.js parseCatalog). Una pieza que ya no está en el archivo queda RETIRED
 // (quien la tiene la conserva). → resumen {added, updated, retired, milestones}.
 async function syncCatalogInTx(client, { items, milestones }) {
-  const before = new Map((await client.query('SELECT id, slot, name, asset_json, lum, starter, welcome, state, sort FROM look_items')).rows.map((r) => [r.id, r]));
+  const before = new Map((await client.query('SELECT id, slot, name, asset_json, tone, starter, welcome, state, sort FROM look_items')).rows.map((r) => [r.id, r]));
   const summary = { added: [], updated: [], retired: [], milestones: milestones.map((m) => m.id) };
   for (const it of items) {
     const prev = before.get(it.id);
@@ -210,11 +210,11 @@ async function syncCatalogInTx(client, { items, milestones }) {
     if (prev && prev.slot !== it.slot) throw inputInvalid('ITEM_SLOT_CHANGED', { itemId: it.id });
     if (!prev) summary.added.push(it.id);
     else if (prev.name !== it.name || prev.asset_json !== it.assetJson || prev.starter !== it.starter || prev.welcome !== it.welcome || prev.state !== state || prev.sort !== it.sort
-      || (prev.lum === null ? it.lum !== null : Math.abs(prev.lum - it.lum) > 1e-5)) summary.updated.push(it.id);
-    await client.query(`INSERT INTO look_items(id, slot, name, asset_json, lum, starter, welcome, state, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, asset_json = EXCLUDED.asset_json, lum = EXCLUDED.lum, starter = EXCLUDED.starter,
+      || prev.tone !== it.tone) summary.updated.push(it.id);
+    await client.query(`INSERT INTO look_items(id, slot, name, asset_json, tone, starter, welcome, state, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, asset_json = EXCLUDED.asset_json, tone = EXCLUDED.tone, starter = EXCLUDED.starter,
         welcome = EXCLUDED.welcome, state = EXCLUDED.state, sort = EXCLUDED.sort, updated_at = now()`,
-    [it.id, it.slot, it.name, it.assetJson, it.lum, it.starter, it.welcome, state, it.sort]);
+    [it.id, it.slot, it.name, it.assetJson, it.tone, it.starter, it.welcome, state, it.sort]);
   }
   const inFile = new Set(items.map((i) => i.id));
   for (const [id, prev] of before) {

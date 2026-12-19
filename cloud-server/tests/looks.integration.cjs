@@ -12,7 +12,7 @@ const { Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { sharedTx } = require('../catalog/library-tx');
 const { createInbox } = require('../social/inbox');
-const { loadCatalog, contrast, MIN_CONTRAST } = require('../looks/catalog');
+const { loadCatalog, parseCatalog, CATALOG_FILE } = require('../looks/catalog');
 const { createLooks, syncCatalogInTx, backfillInTx } = require('../looks/looks');
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -37,17 +37,36 @@ test.before(async () => {
 });
 test.after(async () => { await pool.end(); });
 
-test('una cuenta nueva nace con un fondo y una silueta que se distinguen y el Beta Hat puesto', async () => {
-  const lum = new Map((await pool.query('SELECT id, lum FROM look_items WHERE starter')).rows.map((r) => [r.id, r.lum]));
-  for (let i = 0; i < 25; i++) {
+test('una cuenta nueva nace con un fondo y una silueta totalmente al azar entre los 48 tonos (nunca del mismo tono) y el Beta Hat puesto', async () => {
+  const tone = new Map((await pool.query('SELECT id, tone FROM look_items WHERE starter')).rows.map((r) => [r.id, r.tone]));
+  const seenBg = new Set();
+  for (let i = 0; i < 40; i++) {
     const me = await looks.me(await user());
     assert.deepEqual(me.layers.map((l) => l.slot), ['BACKGROUND', 'SILHOUETTE', 'HAT']);
-    assert.ok(contrast(lum.get(me.equipped.BACKGROUND), lum.get(me.equipped.SILHOUETTE)) >= MIN_CONTRAST);
+    assert.ok(tone.has(me.equipped.BACKGROUND) && tone.has(me.equipped.SILHOUETTE));
+    assert.notEqual(tone.get(me.equipped.BACKGROUND), tone.get(me.equipped.SILHOUETTE), 'del mismo tono sería invisible');
+    seenBg.add(me.equipped.BACKGROUND);
     assert.equal(me.equipped.HAT, 'hat-beta');
     assert.deepEqual(me.items.map((it) => it.source).sort(), ['STARTER', 'STARTER', 'WELCOME']);
     assert.equal(me.newCount, 3);
     assert.deepEqual(me.locked.map((m) => [m.milestoneId, m.progress, m.target, m.items.map((it) => it.id)]), [['FIRST_BEAT', 0, 1, ['ears-light', 'ears-dark']]]);
   }
+  assert.ok(seenBg.size > 15, `al azar: ${seenBg.size} fondos distintos en 40 cuentas`);
+});
+
+test('cambiar un tono en el catálogo cambia la foto de quien lo tiene, sin tocar su cuenta', async () => {
+  const id = await user();
+  const me = await looks.me(id);
+  const tone = me.equipped.BACKGROUND.slice(3);
+  const d = JSON.parse(require('node:fs').readFileSync(CATALOG_FILE, 'utf8'));
+  d.colors.overrides = { [tone]: '#123456' };
+  const summary = await inTx((client) => syncCatalogInTx(client, parseCatalog(d)));
+  assert.deepEqual(summary.updated.sort(), [`bg-${tone}`, `sil-${tone}`]);
+  const after = await looks.me(id);
+  assert.equal(after.equipped.BACKGROUND, me.equipped.BACKGROUND);
+  assert.equal(after.layers[0].asset.color, '#123456');
+  await inTx((client) => syncCatalogInTx(client, loadCatalog()));
+  assert.notEqual((await looks.me(id)).layers[0].asset.color, '#123456');
 });
 
 test('la cuenta que termina su registro recibe su foto en esa misma transacción', async () => {

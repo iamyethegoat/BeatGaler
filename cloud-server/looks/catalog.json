@@ -1,931 +1,110 @@
 {
   "schema": "beatgaler.looks-catalog",
-  "version": 1,
-  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. starterPalette elige qué paleta entra en el sorteo al crear la cuenta; las piezas de las otras paletas quedan en el catálogo para regalar, sin sortearse. 19-dic: B y C no se aprobaron como están; D = los 16 colores de silueta del dueño, con fondos claros (D1, recomendada) u oscuros (D2), pendiente de que elija. Para cambiarla basta editar este archivo y volver a cargarlo.",
-  "starterPalette": "D1",
-  "palettes": {
-    "B": [
-      "bg-b-tinta",
-      "bg-b-medianoche",
-      "bg-b-vino",
-      "bg-b-bosque",
-      "bg-b-berenjena",
-      "bg-b-cafe",
-      "bg-b-abismo",
-      "bg-b-humo",
-      "bg-b-ocaso",
-      "bg-b-laguna",
-      "bg-b-galaxia",
-      "bg-b-asfalto",
-      "sil-b-hueso",
-      "sil-b-lima-neon",
-      "sil-b-cian",
-      "sil-b-rosa-neon",
-      "sil-b-ambar",
-      "sil-b-lavanda",
-      "sil-b-senal",
-      "sil-b-menta",
-      "sil-b-blanco",
-      "sil-b-limon",
-      "sil-b-azul-hielo",
-      "sil-b-coral"
+  "version": 2,
+  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar).",
+  "colors": {
+    "starter": true,
+    "formula": {
+      "dark": {
+        "suffix": "oscuro",
+        "nameSuffix": "oscuro",
+        "lightness": 0.72,
+        "chroma": 1.08,
+        "note": "L × 0.72, C × 1.08"
+      },
+      "light": {
+        "suffix": "claro",
+        "nameSuffix": "claro",
+        "towardWhite": 0.45,
+        "chroma": 0.95,
+        "note": "L + (1 − L) × 0.45, C × 0.95"
+      }
+    },
+    "base": [
+      {
+        "key": "azul-marino",
+        "name": "Azul marino",
+        "hex": "#003366"
+      },
+      {
+        "key": "rosa",
+        "name": "Rosa",
+        "hex": "#FF3399"
+      },
+      {
+        "key": "rojo",
+        "name": "Rojo",
+        "hex": "#CC0000"
+      },
+      {
+        "key": "amarillo",
+        "name": "Amarillo",
+        "hex": "#FFCC00"
+      },
+      {
+        "key": "cafe",
+        "name": "Café",
+        "hex": "#996600"
+      },
+      {
+        "key": "bosque",
+        "name": "Verde bosque",
+        "hex": "#006600"
+      },
+      {
+        "key": "lima",
+        "name": "Lima",
+        "hex": "#8AE302"
+      },
+      {
+        "key": "aqua",
+        "name": "Aqua",
+        "hex": "#02A797"
+      },
+      {
+        "key": "verde",
+        "name": "Verde",
+        "hex": "#009900"
+      },
+      {
+        "key": "grafito",
+        "name": "Grafito",
+        "hex": "#333333"
+      },
+      {
+        "key": "naranja",
+        "name": "Naranja",
+        "hex": "#FF6600"
+      },
+      {
+        "key": "morado",
+        "name": "Morado",
+        "hex": "#660099"
+      },
+      {
+        "key": "salmon",
+        "name": "Salmón",
+        "hex": "#FF6666"
+      },
+      {
+        "key": "azul-cielo",
+        "name": "Azul cielo",
+        "hex": "#0099CC"
+      },
+      {
+        "key": "gris",
+        "name": "Gris",
+        "hex": "#93A0A4"
+      },
+      {
+        "key": "crema",
+        "name": "Crema",
+        "hex": "#F0F0D8"
+      }
     ],
-    "C": [
-      "bg-c-papel",
-      "bg-c-rosa-fluor",
-      "bg-c-amarillo",
-      "bg-c-azul",
-      "bg-c-verde",
-      "bg-c-naranja",
-      "bg-c-morado",
-      "bg-c-teal",
-      "bg-c-negro",
-      "bg-c-rojo-claro",
-      "bg-c-federal",
-      "bg-c-rosa-palido",
-      "sil-c-papel",
-      "sil-c-tinta-negra",
-      "sil-c-rosa-fluor",
-      "sil-c-amarillo",
-      "sil-c-azul",
-      "sil-c-verde",
-      "sil-c-naranja",
-      "sil-c-morado",
-      "sil-c-teal",
-      "sil-c-rojo-claro",
-      "sil-c-federal",
-      "sil-c-rosa-palido"
-    ],
-    "D1": [
-      "sil-d-azul-marino",
-      "sil-d-rosa",
-      "sil-d-rojo",
-      "sil-d-amarillo",
-      "sil-d-cafe",
-      "sil-d-verde-oscuro",
-      "sil-d-lima",
-      "sil-d-aqua",
-      "sil-d-verde",
-      "sil-d-grafito",
-      "sil-d-naranja",
-      "sil-d-morado",
-      "sil-d-salmon",
-      "sil-d-azul-cielo",
-      "sil-d-gris",
-      "sil-d-crema",
-      "bg-d1-hueso",
-      "bg-d1-arena",
-      "bg-d1-niebla",
-      "bg-d1-hielo",
-      "bg-d1-rosa-palido",
-      "bg-d1-menta-palida",
-      "bg-d1-vainilla",
-      "bg-d1-lila-palido"
-    ],
-    "D2": [
-      "sil-d-azul-marino",
-      "sil-d-rosa",
-      "sil-d-rojo",
-      "sil-d-amarillo",
-      "sil-d-cafe",
-      "sil-d-verde-oscuro",
-      "sil-d-lima",
-      "sil-d-aqua",
-      "sil-d-verde",
-      "sil-d-grafito",
-      "sil-d-naranja",
-      "sil-d-morado",
-      "sil-d-salmon",
-      "sil-d-azul-cielo",
-      "sil-d-gris",
-      "sil-d-crema",
-      "bg-d2-tinta",
-      "bg-d2-medianoche",
-      "bg-d2-carbon",
-      "bg-d2-noche",
-      "bg-d2-bosque",
-      "bg-d2-berenjena",
-      "bg-d2-cafe-oscuro",
-      "bg-d2-vino"
-    ]
+    "overrides": {}
   },
   "items": [
-    {
-      "id": "bg-b-tinta",
-      "slot": "BACKGROUND",
-      "name": "Tinta",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0B0B0F"
-      },
-      "sort": 200
-    },
-    {
-      "id": "bg-b-medianoche",
-      "slot": "BACKGROUND",
-      "name": "Medianoche",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#141B33"
-      },
-      "sort": 201
-    },
-    {
-      "id": "bg-b-vino",
-      "slot": "BACKGROUND",
-      "name": "Vino",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#3A0C14"
-      },
-      "sort": 202
-    },
-    {
-      "id": "bg-b-bosque",
-      "slot": "BACKGROUND",
-      "name": "Bosque",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0F2A1F"
-      },
-      "sort": 203
-    },
-    {
-      "id": "bg-b-berenjena",
-      "slot": "BACKGROUND",
-      "name": "Berenjena",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#2A1033"
-      },
-      "sort": 204
-    },
-    {
-      "id": "bg-b-cafe",
-      "slot": "BACKGROUND",
-      "name": "Café",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#2B2118"
-      },
-      "sort": 205
-    },
-    {
-      "id": "bg-b-abismo",
-      "slot": "BACKGROUND",
-      "name": "Abismo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0B2E33"
-      },
-      "sort": 206
-    },
-    {
-      "id": "bg-b-humo",
-      "slot": "BACKGROUND",
-      "name": "Humo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#26262B"
-      },
-      "sort": 207
-    },
-    {
-      "id": "bg-b-ocaso",
-      "slot": "BACKGROUND",
-      "name": "Ocaso",
-      "asset": {
-        "kind": "GRADIENT",
-        "angle": 180,
-        "stops": [
-          "#141B33",
-          "#3A0C14"
-        ]
-      },
-      "sort": 208
-    },
-    {
-      "id": "bg-b-laguna",
-      "slot": "BACKGROUND",
-      "name": "Laguna",
-      "asset": {
-        "kind": "GRADIENT",
-        "angle": 180,
-        "stops": [
-          "#0B2E33",
-          "#0F2A1F"
-        ]
-      },
-      "sort": 209
-    },
-    {
-      "id": "bg-b-galaxia",
-      "slot": "BACKGROUND",
-      "name": "Galaxia",
-      "asset": {
-        "kind": "GRADIENT",
-        "angle": 180,
-        "stops": [
-          "#2A1033",
-          "#141B33"
-        ]
-      },
-      "sort": 210
-    },
-    {
-      "id": "bg-b-asfalto",
-      "slot": "BACKGROUND",
-      "name": "Asfalto",
-      "asset": {
-        "kind": "GRADIENT",
-        "angle": 180,
-        "stops": [
-          "#0B0B0F",
-          "#26262B"
-        ]
-      },
-      "sort": 211
-    },
-    {
-      "id": "sil-b-hueso",
-      "slot": "SILHOUETTE",
-      "name": "Hueso",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#EDE6DA"
-      },
-      "sort": 200
-    },
-    {
-      "id": "sil-b-lima-neon",
-      "slot": "SILHOUETTE",
-      "name": "Lima neón",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#C9F24B"
-      },
-      "sort": 201
-    },
-    {
-      "id": "sil-b-cian",
-      "slot": "SILHOUETTE",
-      "name": "Cian",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#5CE1E6"
-      },
-      "sort": 202
-    },
-    {
-      "id": "sil-b-rosa-neon",
-      "slot": "SILHOUETTE",
-      "name": "Rosa neón",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF5CA8"
-      },
-      "sort": 203
-    },
-    {
-      "id": "sil-b-ambar",
-      "slot": "SILHOUETTE",
-      "name": "Ámbar",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFB547"
-      },
-      "sort": 204
-    },
-    {
-      "id": "sil-b-lavanda",
-      "slot": "SILHOUETTE",
-      "name": "Lavanda",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#B79CFF"
-      },
-      "sort": 205
-    },
-    {
-      "id": "sil-b-senal",
-      "slot": "SILHOUETTE",
-      "name": "Señal",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF7A45"
-      },
-      "sort": 206
-    },
-    {
-      "id": "sil-b-menta",
-      "slot": "SILHOUETTE",
-      "name": "Menta",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#8EF0B2"
-      },
-      "sort": 207
-    },
-    {
-      "id": "sil-b-blanco",
-      "slot": "SILHOUETTE",
-      "name": "Blanco",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F2F2F2"
-      },
-      "sort": 208
-    },
-    {
-      "id": "sil-b-limon",
-      "slot": "SILHOUETTE",
-      "name": "Limón",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFE45C"
-      },
-      "sort": 209
-    },
-    {
-      "id": "sil-b-azul-hielo",
-      "slot": "SILHOUETTE",
-      "name": "Azul hielo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#7FB2FF"
-      },
-      "sort": 210
-    },
-    {
-      "id": "sil-b-coral",
-      "slot": "SILHOUETTE",
-      "name": "Coral",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF8F8F"
-      },
-      "sort": 211
-    },
-    {
-      "id": "bg-c-papel",
-      "slot": "BACKGROUND",
-      "name": "Papel",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F3EEDF"
-      },
-      "sort": 300
-    },
-    {
-      "id": "bg-c-rosa-fluor",
-      "slot": "BACKGROUND",
-      "name": "Rosa flúor",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF48B0"
-      },
-      "sort": 301
-    },
-    {
-      "id": "bg-c-amarillo",
-      "slot": "BACKGROUND",
-      "name": "Amarillo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFE800"
-      },
-      "sort": 302
-    },
-    {
-      "id": "bg-c-azul",
-      "slot": "BACKGROUND",
-      "name": "Azul",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0078BF"
-      },
-      "sort": 303
-    },
-    {
-      "id": "bg-c-verde",
-      "slot": "BACKGROUND",
-      "name": "Verde",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#00A95C"
-      },
-      "sort": 304
-    },
-    {
-      "id": "bg-c-naranja",
-      "slot": "BACKGROUND",
-      "name": "Naranja",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF6C2F"
-      },
-      "sort": 305
-    },
-    {
-      "id": "bg-c-morado",
-      "slot": "BACKGROUND",
-      "name": "Morado",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#765BA7"
-      },
-      "sort": 306
-    },
-    {
-      "id": "bg-c-teal",
-      "slot": "BACKGROUND",
-      "name": "Teal",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#00838A"
-      },
-      "sort": 307
-    },
-    {
-      "id": "bg-c-negro",
-      "slot": "BACKGROUND",
-      "name": "Negro",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#111111"
-      },
-      "sort": 308
-    },
-    {
-      "id": "bg-c-rojo-claro",
-      "slot": "BACKGROUND",
-      "name": "Rojo claro",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF665E"
-      },
-      "sort": 309
-    },
-    {
-      "id": "bg-c-federal",
-      "slot": "BACKGROUND",
-      "name": "Federal",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#3D5588"
-      },
-      "sort": 310
-    },
-    {
-      "id": "bg-c-rosa-palido",
-      "slot": "BACKGROUND",
-      "name": "Rosa pálido",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F7C3D4"
-      },
-      "sort": 311
-    },
-    {
-      "id": "sil-c-papel",
-      "slot": "SILHOUETTE",
-      "name": "Papel",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F3EEDF"
-      },
-      "sort": 300
-    },
-    {
-      "id": "sil-c-tinta-negra",
-      "slot": "SILHOUETTE",
-      "name": "Tinta negra",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#111111"
-      },
-      "sort": 301
-    },
-    {
-      "id": "sil-c-rosa-fluor",
-      "slot": "SILHOUETTE",
-      "name": "Rosa flúor",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF48B0"
-      },
-      "sort": 302
-    },
-    {
-      "id": "sil-c-amarillo",
-      "slot": "SILHOUETTE",
-      "name": "Amarillo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFE800"
-      },
-      "sort": 303
-    },
-    {
-      "id": "sil-c-azul",
-      "slot": "SILHOUETTE",
-      "name": "Azul",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0078BF"
-      },
-      "sort": 304
-    },
-    {
-      "id": "sil-c-verde",
-      "slot": "SILHOUETTE",
-      "name": "Verde",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#00A95C"
-      },
-      "sort": 305
-    },
-    {
-      "id": "sil-c-naranja",
-      "slot": "SILHOUETTE",
-      "name": "Naranja",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF6C2F"
-      },
-      "sort": 306
-    },
-    {
-      "id": "sil-c-morado",
-      "slot": "SILHOUETTE",
-      "name": "Morado",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#765BA7"
-      },
-      "sort": 307
-    },
-    {
-      "id": "sil-c-teal",
-      "slot": "SILHOUETTE",
-      "name": "Teal",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#00838A"
-      },
-      "sort": 308
-    },
-    {
-      "id": "sil-c-rojo-claro",
-      "slot": "SILHOUETTE",
-      "name": "Rojo claro",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF665E"
-      },
-      "sort": 309
-    },
-    {
-      "id": "sil-c-federal",
-      "slot": "SILHOUETTE",
-      "name": "Federal",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#3D5588"
-      },
-      "sort": 310
-    },
-    {
-      "id": "sil-c-rosa-palido",
-      "slot": "SILHOUETTE",
-      "name": "Rosa pálido",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F7C3D4"
-      },
-      "sort": 311
-    },
-    {
-      "id": "sil-d-azul-marino",
-      "slot": "SILHOUETTE",
-      "name": "Azul marino",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#003366"
-      },
-      "sort": 400
-    },
-    {
-      "id": "sil-d-rosa",
-      "slot": "SILHOUETTE",
-      "name": "Rosa",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF3399"
-      },
-      "sort": 401
-    },
-    {
-      "id": "sil-d-rojo",
-      "slot": "SILHOUETTE",
-      "name": "Rojo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#CC0000"
-      },
-      "sort": 402
-    },
-    {
-      "id": "sil-d-amarillo",
-      "slot": "SILHOUETTE",
-      "name": "Amarillo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFCC00"
-      },
-      "sort": 403
-    },
-    {
-      "id": "sil-d-cafe",
-      "slot": "SILHOUETTE",
-      "name": "Café",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#996600"
-      },
-      "sort": 404
-    },
-    {
-      "id": "sil-d-verde-oscuro",
-      "slot": "SILHOUETTE",
-      "name": "Verde oscuro",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#006600"
-      },
-      "sort": 405
-    },
-    {
-      "id": "sil-d-lima",
-      "slot": "SILHOUETTE",
-      "name": "Lima",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#8AE302"
-      },
-      "sort": 406
-    },
-    {
-      "id": "sil-d-aqua",
-      "slot": "SILHOUETTE",
-      "name": "Aqua",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#02A797"
-      },
-      "sort": 407
-    },
-    {
-      "id": "sil-d-verde",
-      "slot": "SILHOUETTE",
-      "name": "Verde",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#009900"
-      },
-      "sort": 408
-    },
-    {
-      "id": "sil-d-grafito",
-      "slot": "SILHOUETTE",
-      "name": "Grafito",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#333333"
-      },
-      "sort": 409
-    },
-    {
-      "id": "sil-d-naranja",
-      "slot": "SILHOUETTE",
-      "name": "Naranja",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF6600"
-      },
-      "sort": 410
-    },
-    {
-      "id": "sil-d-morado",
-      "slot": "SILHOUETTE",
-      "name": "Morado",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#660099"
-      },
-      "sort": 411
-    },
-    {
-      "id": "sil-d-salmon",
-      "slot": "SILHOUETTE",
-      "name": "Salmón",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FF6666"
-      },
-      "sort": 412
-    },
-    {
-      "id": "sil-d-azul-cielo",
-      "slot": "SILHOUETTE",
-      "name": "Azul cielo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0099CC"
-      },
-      "sort": 413
-    },
-    {
-      "id": "sil-d-gris",
-      "slot": "SILHOUETTE",
-      "name": "Gris",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#93A0A4"
-      },
-      "sort": 414
-    },
-    {
-      "id": "sil-d-crema",
-      "slot": "SILHOUETTE",
-      "name": "Crema",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F0F0D8"
-      },
-      "sort": 415
-    },
-    {
-      "id": "bg-d1-hueso",
-      "slot": "BACKGROUND",
-      "name": "Hueso",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F4F1EA"
-      },
-      "sort": 400
-    },
-    {
-      "id": "bg-d1-arena",
-      "slot": "BACKGROUND",
-      "name": "Arena",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#E9E4D8"
-      },
-      "sort": 401
-    },
-    {
-      "id": "bg-d1-niebla",
-      "slot": "BACKGROUND",
-      "name": "Niebla",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#DDE3E6"
-      },
-      "sort": 402
-    },
-    {
-      "id": "bg-d1-hielo",
-      "slot": "BACKGROUND",
-      "name": "Hielo",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#EAF2F7"
-      },
-      "sort": 403
-    },
-    {
-      "id": "bg-d1-rosa-palido",
-      "slot": "BACKGROUND",
-      "name": "Rosa pálido",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#F6E7EA"
-      },
-      "sort": 404
-    },
-    {
-      "id": "bg-d1-menta-palida",
-      "slot": "BACKGROUND",
-      "name": "Menta pálida",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#E8F1E4"
-      },
-      "sort": 405
-    },
-    {
-      "id": "bg-d1-vainilla",
-      "slot": "BACKGROUND",
-      "name": "Vainilla",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#FFF4D6"
-      },
-      "sort": 406
-    },
-    {
-      "id": "bg-d1-lila-palido",
-      "slot": "BACKGROUND",
-      "name": "Lila pálido",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#EDE7F6"
-      },
-      "sort": 407
-    },
-    {
-      "id": "bg-d2-tinta",
-      "slot": "BACKGROUND",
-      "name": "Tinta",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0B0B0F"
-      },
-      "sort": 420
-    },
-    {
-      "id": "bg-d2-medianoche",
-      "slot": "BACKGROUND",
-      "name": "Medianoche",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#141B33"
-      },
-      "sort": 421
-    },
-    {
-      "id": "bg-d2-carbon",
-      "slot": "BACKGROUND",
-      "name": "Carbón",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#1E1E22"
-      },
-      "sort": 422
-    },
-    {
-      "id": "bg-d2-noche",
-      "slot": "BACKGROUND",
-      "name": "Noche",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#101826"
-      },
-      "sort": 423
-    },
-    {
-      "id": "bg-d2-bosque",
-      "slot": "BACKGROUND",
-      "name": "Bosque",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#0F2A1F"
-      },
-      "sort": 424
-    },
-    {
-      "id": "bg-d2-berenjena",
-      "slot": "BACKGROUND",
-      "name": "Berenjena",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#2A1033"
-      },
-      "sort": 425
-    },
-    {
-      "id": "bg-d2-cafe-oscuro",
-      "slot": "BACKGROUND",
-      "name": "Café oscuro",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#2B2118"
-      },
-      "sort": 426
-    },
-    {
-      "id": "bg-d2-vino",
-      "slot": "BACKGROUND",
-      "name": "Vino",
-      "asset": {
-        "kind": "COLOR",
-        "color": "#3A0C14"
-      },
-      "sort": 427
-    },
     {
       "id": "hat-beta",
       "slot": "HAT",

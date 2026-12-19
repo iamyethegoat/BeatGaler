@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { CATALOG_FILE, DRAW_ORDER, SLOTS, MIN_CONTRAST, contrast, parseCatalog, loadCatalog, luminance } = require('../looks/catalog');
+const { CATALOG_FILE, DRAW_ORDER, SLOTS, contrast, parseCatalog, loadCatalog, luminance, paletteTones, hexToOklch } = require('../looks/catalog');
 const { normalizeCode, codeHash, newCode } = require('../looks/looks');
 const { looksRoutes } = require('../looks/routes');
 const { readCatalogConfig } = require('../catalog/config');
@@ -13,13 +13,14 @@ const manifest = require('../looks/api-manifest.json');
 
 const doc = () => JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8'));
 
-test('el catálogo del repositorio es válido y cada fondo de inicio tiene una silueta de inicio que se distingue', () => {
+test('el catálogo del repositorio: 48 tonos (16 colores base x oscuro, suyo, claro), cada uno fondo y silueta, todos en el sorteo', () => {
   const { items, milestones } = loadCatalog();
-  const starters = items.filter((i) => i.starter);
-  const bgs = starters.filter((i) => i.slot === 'BACKGROUND');
-  const sils = starters.filter((i) => i.slot === 'SILHOUETTE');
-  assert.ok(bgs.length >= 4 && sils.length >= 4);
-  for (const bg of bgs) assert.ok(sils.some((s) => contrast(s.lum, bg.lum) >= MIN_CONTRAST), bg.id);
+  const bgs = items.filter((i) => i.slot === 'BACKGROUND');
+  const sils = items.filter((i) => i.slot === 'SILHOUETTE');
+  assert.equal(bgs.length, 48); assert.equal(sils.length, 48);
+  assert.ok([...bgs, ...sils].every((i) => i.starter && i.tone && i.id === `${i.slot === 'BACKGROUND' ? 'bg' : 'sil'}-${i.tone}`));
+  assert.deepEqual(bgs.map((i) => i.tone), sils.map((i) => i.tone));
+  assert.equal(new Set(bgs.map((i) => i.tone)).size, 48);
   assert.deepEqual(items.filter((i) => i.welcome).map((i) => i.id), ['hat-beta'], 'el Beta Hat es la pieza de bienvenida (hasta el fin de V2)');
   assert.deepEqual(milestones.map((m) => [m.id, m.metric, m.target, m.items]), [['FIRST_BEAT', 'BEATS_UPLOADED', 1, ['ears-light', 'ears-dark']]]);
   for (const id of ['hat-beta', 'ears-light', 'ears-dark']) {
@@ -28,30 +29,48 @@ test('el catálogo del repositorio es válido y cada fondo de inicio tiene una s
   }
 });
 
-test('cada paleta del archivo se puede elegir como paleta de inicio', () => {
-  for (const palette of Object.keys(doc().palettes)) assert.doesNotThrow(() => parseCatalog({ ...doc(), starterPalette: palette }), palette);
-  assert.equal(parseCatalog({ ...doc(), starterPalette: null }).items.filter((i) => i.starter).length, 0, 'sin paleta nadie recibe colores');
+test('la fórmula: el tono base queda igual; el oscuro tiene menos luz y el claro más, con el mismo tono de color', () => {
+  const tones = paletteTones(doc().colors);
+  for (const base of doc().colors.base) {
+    const [dark, mine, light] = ['-oscuro', '', '-claro'].map((suffix) => tones.find((t) => t.tone === `${base.key}${suffix}`));
+    assert.equal(mine.hex, base.hex.toUpperCase());
+    const [d, m, l] = [dark, mine, light].map((t) => hexToOklch(t.hex));
+    assert.ok(d.L < m.L && m.L < l.L, base.key);
+    if (m.C > 0.05) for (const x of [d, l]) assert.ok(Math.abs(Math.atan2(Math.sin(x.H - m.H), Math.cos(x.H - m.H))) < 0.12, `${base.key}: mismo tono`);
+  }
+});
+
+test('cambiar la fórmula o un tono suelto cambia el color, nunca el id que guardan las cuentas', () => {
+  const before = loadCatalog().items;
+  const d = doc();
+  d.colors.formula.light.towardWhite = 0.6;
+  d.colors.overrides = { 'rosa-oscuro': '#123456' };
+  const after = parseCatalog(d).items;
+  assert.deepEqual(after.map((i) => i.id), before.map((i) => i.id));
+  const color = (items, id) => JSON.parse(items.find((i) => i.id === id).assetJson).color;
+  assert.equal(color(after, 'bg-rosa-oscuro'), '#123456');
+  assert.equal(color(after, 'sil-rosa-oscuro'), '#123456');
+  assert.notEqual(color(after, 'bg-rosa-claro'), color(before, 'bg-rosa-claro'));
+  assert.equal(color(after, 'bg-rosa'), color(before, 'bg-rosa'));
 });
 
 test('las reglas del catálogo rechazan lo que rompería la foto', () => {
   const bad = (mutate, re) => { const d = doc(); mutate(d); assert.throws(() => parseCatalog(d), re); };
-  bad((d) => { d.items[0].asset = { kind: 'COLOR', color: 'red' }; }, /bad asset/);
+  bad((d) => { d.colors.base[0].hex = 'red'; }, /bad base color/);
+  bad((d) => { d.colors.base.push({ ...d.colors.base[0] }); }, /bad base color/);
+  bad((d) => { d.colors.overrides = { nope: '#000000' }; }, /bad override/);
+  bad((d) => { d.colors.formula.dark.lightness = 3; }, /bad dark formula/);
+  bad((d) => { d.items[0].asset = { kind: 'SVG', src: 'http://x/y.svg' }; }, /bad asset/);
   bad((d) => { d.items.push({ ...d.items[0] }); }, /repeated item/);
   bad((d) => { d.items[0].slot = 'BODY'; }, /unknown slot/);
-  bad((d) => { d.starterPalette = 'Z'; }, /unknown starterPalette/);
   bad((d) => { d.items.find((i) => i.id === 'ears-light').welcome = true; d.items.find((i) => i.id === 'ears-dark').welcome = true; }, /share a slot/);
   bad((d) => { d.milestones[0].items = ['missing']; }, /bad items/);
-  // Un fondo de inicio donde ninguna silueta de inicio se distingue.
-  bad((d) => {
-    d.items.push({ id: 'bg-test-gris', slot: 'BACKGROUND', name: 'Gris', asset: { kind: 'COLOR', color: '#7F7F7F' } });
-    d.palettes.T = ['bg-test-gris', 'sil-d-gris'];
-    d.starterPalette = 'T';
-  }, /no starter silhouette stands out/);
+  // Un color base cuyo tono choca con otro (p. ej. verde + oscuro y un base verde-oscuro).
+  bad((d) => { d.colors.base.push({ key: 'verde-oscuro', name: 'X', hex: '#001100' }); }, /repeated item id/);
 });
 
-test('contraste WCAG: blanco sobre negro 21:1 y el mínimo del sorteo es 1.8', () => {
+test('contraste WCAG: blanco sobre negro 21:1', () => {
   assert.equal(Math.round(contrast(luminance('#FFFFFF'), luminance('#000000'))), 21);
-  assert.equal(MIN_CONTRAST, 1.8);
   assert.deepEqual(DRAW_ORDER.slice(0, 2), ['BACKGROUND', 'SILHOUETTE']);
   assert.deepEqual([...new Set(Object.values(SLOTS))].sort(), ['ACCESSORY', 'BACKGROUND', 'EXTRA', 'HAT', 'HEAD', 'SILHOUETTE']);
 });

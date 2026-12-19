@@ -1,7 +1,10 @@
 'use strict';
-// Ola 8 · el catálogo de piezas de la foto de perfil como DATOS (looks/catalog.json), no como esquema: la paleta y las piezas cambian
-// editando el archivo y volviéndolo a cargar (operator/looks-cli.js sync). Aquí solo reglas puras: validar el archivo y calcular la
-// luminancia de los colores de inicio, que el sorteo de 0110 (look_start) usa para el contraste.
+// Ola 8 · el catálogo de piezas de la foto de perfil como DATOS (looks/catalog.json), no como esquema: los colores y las piezas cambian
+// editando el archivo y volviéndolo a cargar (operator/looks-cli.js sync). Aquí solo reglas puras: validar el archivo y generar los tonos.
+//  - colors: los colores base del dueño y la fórmula (OKLCH) que da a cada uno un tono más oscuro y otro más claro; cada tono es un fondo
+//    (bg-<tono>) y una silueta (sil-<tono>). overrides cambia un tono suelto a mano. La cuenta guarda el id, nunca el color, así que
+//    cambiar la fórmula o un color cambia todas las fotos que lo usan.
+//  - items: las piezas dibujadas (SVG o imagen): gorros, audífonos, stickers...
 
 const fs = require('fs');
 const path = require('path');
@@ -14,22 +17,81 @@ const SLOTS = Object.freeze({
 // Orden de dibujo (de atrás hacia adelante), el mismo de look_slots en 0110.
 const DRAW_ORDER = Object.freeze(['BACKGROUND', 'SILHOUETTE', 'HEAD', 'NECK', 'EYES', 'HAT', 'EARS', 'STICKER', 'BORDER', 'TILT']);
 const REQUIRED_SLOTS = Object.freeze(['BACKGROUND', 'SILHOUETTE']);
-const MIN_CONTRAST = 1.8;
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+const KEY_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const MILESTONE_RE = /^[A-Z][A-Z0-9_]{1,31}$/;
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 const SRC_RE = /^\/looks\/[a-z0-9][a-z0-9-]{0,63}\.(svg|webp)$/;
 const METRICS = new Set(['BEATS_UPLOADED']);
 
-// Luminancia relativa WCAG de un color #RRGGBB.
+// ---------- color: sRGB <-> OKLCH (Björn Ottosson) ----------
+const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toGamma = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+function hexToOklch(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => toLinear(parseInt(hex.slice(i, i + 2), 16) / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return { L, C: Math.hypot(A, B), H: Math.atan2(B, A) };
+}
+function oklchToLinear(L, C, H) {
+  const A = C * Math.cos(H); const B = C * Math.sin(H);
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+}
+const inGamut = (rgb) => rgb.every((x) => x >= -1e-6 && x <= 1 + 1e-6);
+// El color con esa luz y ese tono; si la saturación pedida no cabe en sRGB, la mayor que cabe (búsqueda binaria).
+function oklchToHex(L, C, H) {
+  let c = C;
+  if (!inGamut(oklchToLinear(L, c, H))) {
+    let lo = 0; let hi = C;
+    for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (inGamut(oklchToLinear(L, mid, H))) lo = mid; else hi = mid; }
+    c = lo;
+  }
+  const byte = (x) => Math.round(255 * Math.min(1, Math.max(0, toGamma(Math.min(1, Math.max(0, x))))));
+  return `#${oklchToLinear(L, c, H).map((x) => byte(x).toString(16).padStart(2, '0').toUpperCase()).join('')}`;
+}
+// Luminancia relativa WCAG y contraste (para avisos y pruebas; el sorteo no filtra por contraste: decisión del dueño, 19-dic).
 function luminance(hex) {
-  const ch = (i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
+  const ch = (i) => toLinear(parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
 }
 const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+// Los tonos de la paleta: por cada color base, oscuro, el suyo y claro. → [{tone, name, hex, sort}]
+function paletteTones(colors) {
+  const fail = (msg) => { throw new TypeError(`looks catalog: ${msg}`); };
+  if (!colors || !Array.isArray(colors.base) || !colors.formula) fail('colors needs base and formula');
+  const { dark, light } = colors.formula;
+  const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;
+  if (!dark || !num(dark.lightness, 0.1, 1) || !num(dark.chroma, 0, 2) || !KEY_RE.test(dark.suffix || '')) fail('bad dark formula');
+  if (!light || !num(light.towardWhite, 0, 1) || !num(light.chroma, 0, 2) || !KEY_RE.test(light.suffix || '')) fail('bad light formula');
+  const keys = new Set();
+  const tones = [];
+  colors.base.forEach((b, i) => {
+    if (!b || !KEY_RE.test(b.key) || keys.has(b.key) || typeof b.name !== 'string' || !b.name.trim() || !HEX_RE.test(b.hex)) fail(`bad base color ${b?.key}`);
+    keys.add(b.key);
+    const { L, C, H } = hexToOklch(b.hex);
+    const variants = [
+      [`${b.key}-${dark.suffix}`, `${b.name} ${dark.nameSuffix || dark.suffix}`, oklchToHex(L * dark.lightness, C * dark.chroma, H)],
+      [b.key, b.name, b.hex.toUpperCase()],
+      [`${b.key}-${light.suffix}`, `${b.name} ${light.nameSuffix || light.suffix}`, oklchToHex(L + (1 - L) * light.towardWhite, C * light.chroma, H)],
+    ];
+    variants.forEach(([tone, name, hex], j) => tones.push({ tone, name, hex, sort: i * 3 + j }));
+  });
+  const byTone = new Map(tones.map((t) => [t.tone, t]));
+  for (const [tone, hex] of Object.entries(colors.overrides || {})) {
+    if (!byTone.has(tone) || !HEX_RE.test(hex)) fail(`bad override ${tone}`);
+    byTone.get(tone).hex = hex.toUpperCase();
+  }
+  return tones;
+}
 
 function validAsset(slot, a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return false;
@@ -44,44 +106,38 @@ function validAsset(slot, a) {
     default: return false;
   }
 }
-// Luminancia de un fondo o silueta de color (un degradado: la media de sus paradas); null si no es de color.
-function assetLuminance(a) {
-  if (a.kind === 'COLOR') return luminance(a.color);
-  if (a.kind === 'GRADIENT') return a.stops.reduce((n, s) => n + luminance(s), 0) / a.stops.length;
-  return null;
-}
 
-// → { items:[{id, slot, name, assetJson, lum, starter, welcome, sort}], milestones:[{id, metric, target, sort, items}] } o lanza
-// TypeError con la primera regla rota. Cada fondo de inicio tiene al menos una silueta de inicio con contraste >= 1.8.
+// → { items:[{id, slot, name, assetJson, tone, starter, welcome, retired, sort}], milestones:[{id, metric, target, sort, retired, items}] }
+// o lanza TypeError con la primera regla rota.
 function parseCatalog(doc) {
   const fail = (msg) => { throw new TypeError(`looks catalog: ${msg}`); };
   if (!doc || doc.schema !== 'beatgaler.looks-catalog' || !Array.isArray(doc.items) || !Array.isArray(doc.milestones)) fail('not a looks catalog');
-  const palettes = doc.palettes && typeof doc.palettes === 'object' ? doc.palettes : {};
-  const starterIds = new Set(doc.starterPalette === null ? [] : palettes[doc.starterPalette] || fail(`unknown starterPalette ${doc.starterPalette}`));
   const seen = new Map();
-  const items = doc.items.map((it) => {
-    if (!it || !ID_RE.test(it.id) || seen.has(it.id)) fail(`bad or repeated item id ${it?.id}`);
+  const items = [];
+  const add = (row) => { if (seen.has(row.id)) fail(`repeated item id ${row.id}`); seen.set(row.id, row); items.push(row); };
+  if (doc.colors) {
+    const starter = doc.colors.starter === true;
+    for (const t of paletteTones(doc.colors)) {
+      const assetJson = JSON.stringify({ kind: 'COLOR', color: t.hex });
+      add({ id: `bg-${t.tone}`, slot: 'BACKGROUND', name: t.name, assetJson, tone: t.tone, starter, welcome: false, retired: false, sort: t.sort });
+      add({ id: `sil-${t.tone}`, slot: 'SILHOUETTE', name: t.name, assetJson, tone: t.tone, starter, welcome: false, retired: false, sort: t.sort });
+    }
+  }
+  for (const it of doc.items) {
+    if (!it || !ID_RE.test(it.id)) fail(`bad item id ${it?.id}`);
     if (!Object.hasOwn(SLOTS, it.slot)) fail(`${it.id}: unknown slot ${it.slot}`);
     if (typeof it.name !== 'string' || !it.name.trim() || it.name.length > 60) fail(`${it.id}: bad name`);
     if (!validAsset(it.slot, it.asset)) fail(`${it.id}: bad asset`);
-    const starter = starterIds.has(it.id);
     const welcome = it.welcome === true;
-    const lum = assetLuminance(it.asset);
-    if (starter && (!['BACKGROUND', 'SILHOUETTE'].includes(it.slot) || lum === null)) fail(`${it.id}: a starter piece is a colour background or silhouette`);
-    if (starter && welcome) fail(`${it.id}: starter or welcome, not both`);
     if (welcome && REQUIRED_SLOTS.includes(it.slot)) fail(`${it.id}: a welcome piece cannot take the background or silhouette`);
-    const row = { id: it.id, slot: it.slot, name: it.name.trim(), assetJson: JSON.stringify(it.asset), lum: lum === null ? null : Number(lum.toFixed(6)), starter, welcome, retired: it.retired === true, sort: Number.isInteger(it.sort) ? it.sort : 0 };
-    if (row.retired && (starter || welcome)) fail(`${it.id}: a retired piece is neither starter nor welcome`);
-    seen.set(it.id, row);
-    return row;
-  });
-  for (const id of starterIds) if (!seen.has(id)) fail(`palette names a missing item ${id}`);
+    if (it.retired === true && welcome) fail(`${it.id}: a retired piece is not a welcome piece`);
+    add({ id: it.id, slot: it.slot, name: it.name.trim(), assetJson: JSON.stringify(it.asset), tone: null, starter: false, welcome,
+      retired: it.retired === true, sort: Number.isInteger(it.sort) ? it.sort : 0 });
+  }
   const welcomeSlots = items.filter((i) => i.welcome).map((i) => i.slot);
   if (new Set(welcomeSlots).size !== welcomeSlots.length) fail('two welcome pieces share a slot');
-  const bgs = items.filter((i) => i.starter && i.slot === 'BACKGROUND');
-  const sils = items.filter((i) => i.starter && i.slot === 'SILHOUETTE');
-  if (starterIds.size && (!bgs.length || !sils.length)) fail('a starter palette needs backgrounds and silhouettes');
-  for (const bg of bgs) if (!sils.some((s) => contrast(s.lum, bg.lum) >= MIN_CONTRAST)) fail(`${bg.id}: no starter silhouette stands out on it`);
+  const starters = items.filter((i) => i.starter);
+  if (starters.length && (!starters.some((i) => i.slot === 'BACKGROUND') || !starters.some((i) => i.slot === 'SILHOUETTE'))) fail('the draw needs backgrounds and silhouettes');
   const mids = new Set();
   const milestones = doc.milestones.map((m) => {
     if (!m || !MILESTONE_RE.test(m.id) || mids.has(m.id)) fail(`bad or repeated milestone ${m?.id}`);
@@ -95,4 +151,4 @@ function parseCatalog(doc) {
 
 const loadCatalog = (file = CATALOG_FILE) => parseCatalog(JSON.parse(fs.readFileSync(file, 'utf8')));
 
-module.exports = { CATALOG_FILE, SLOTS, DRAW_ORDER, REQUIRED_SLOTS, MIN_CONTRAST, luminance, contrast, validAsset, parseCatalog, loadCatalog };
+module.exports = { CATALOG_FILE, SLOTS, DRAW_ORDER, REQUIRED_SLOTS, luminance, contrast, hexToOklch, oklchToHex, paletteTones, validAsset, parseCatalog, loadCatalog };

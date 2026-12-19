@@ -5,8 +5,8 @@ SET LOCAL lock_timeout = '5s';
 -- y sin BEATGALER_LOOKS_ENABLED /looks/v1 responde 404. Las piezas y la paleta son DATOS (looks/catalog.json, cargados con
 -- operator/looks-cli.js sync), no esquema: cambiar la paleta no necesita otra migración.
 --  - Nunca una foto real: cada capa es un color, un degradado o un SVG de BeatGaler sobre la silueta (marco 1024).
---  - Al crear la cuenta: un fondo y un color de silueta al azar que se distingan (contraste >= 1.8:1), y las piezas de bienvenida
---    (el Beta Hat hasta el fin de V2), puestas. Nada se elige libremente: lo demás se regala (metas, códigos, regalos, temporadas).
+--  - Al crear la cuenta: un fondo y un color de silueta totalmente al azar entre los 48 tonos (los 16 colores del dueño, oscuros, suyos y
+--    claros), y las piezas de bienvenida (el Beta Hat hasta el fin de V2), puestas. Nada se elige libremente: lo demás se regala (metas, códigos, regalos, temporadas).
 --  - Una pieza puesta tiene que ser tuya (FK a look_user_items) y de su lugar (FK a look_items(id, slot)).
 
 -- Las 6 pestañas aprobadas (19-dic) y los lugares de cada una; `draw` es el orden de dibujo, de atrás hacia adelante.
@@ -29,15 +29,16 @@ INSERT INTO look_slots(slot, layer, draw, required) VALUES
   ('TILT', 'EXTRA', 95, false);
 
 -- El catálogo de piezas. asset_json: {kind:'COLOR',color} | {kind:'GRADIENT',angle,stops} | {kind:'SVG',src} | {kind:'IMAGE',src} |
--- {kind:'TILT',degrees}; un fondo puede traer front (la parte que pasa por delante de la cabeza). lum: luminancia relativa (0..1) de los
--- colores de inicio, para el contraste del sorteo. starter: entra en el sorteo al crear la cuenta. welcome: se regala y se pone al crearla
+-- {kind:'TILT',degrees}; un fondo puede traer front (la parte que pasa por delante de la cabeza). tone: el tono de la paleta (p. ej.
+-- 'rosa-claro'), el mismo en su fondo y su silueta: la cuenta guarda el id de la pieza, nunca el color, así que cambiar un tono o la
+-- fórmula (looks/catalog.json + sync) cambia todas las fotos que lo usan. starter: entra en el sorteo al crear la cuenta. welcome: se regala y se pone al crearla
 -- (Beta Hat hasta el fin de V2). RETIRED: ya no se regala ni se sortea; quien la tiene la conserva.
 CREATE TABLE look_items (
   id text PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9-]{1,47}$'),
   slot text NOT NULL REFERENCES look_slots(slot),
   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
   asset_json text NOT NULL CHECK (octet_length(asset_json) BETWEEN 2 AND 2048),
-  lum real CHECK (lum BETWEEN 0 AND 1),
+  tone text CHECK (tone ~ '^[a-z0-9][a-z0-9-]{1,47}$'),
   starter boolean NOT NULL DEFAULT false,
   welcome boolean NOT NULL DEFAULT false,
   state text NOT NULL DEFAULT 'ACTIVE' CHECK (state IN ('ACTIVE', 'RETIRED')),
@@ -45,7 +46,7 @@ CREATE TABLE look_items (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (id, slot),
-  CHECK (NOT starter OR (slot IN ('BACKGROUND', 'SILHOUETTE') AND lum IS NOT NULL)),
+  CHECK (NOT starter OR slot IN ('BACKGROUND', 'SILHOUETTE')),
   CHECK (NOT (starter AND welcome))
 );
 
@@ -135,8 +136,9 @@ BEGIN
   RETURN added;
 END $$;
 
--- La foto de inicio, una vez por cuenta (idempotente): un fondo y una silueta al azar con contraste >= 1.8:1, y las piezas de
--- bienvenida puestas. Sin colores de inicio en el catálogo no hace nada (la carga del catálogo y el relleno la crean después).
+-- La foto de inicio, una vez por cuenta (idempotente): un fondo y una silueta totalmente al azar entre los de inicio (decisión del
+-- dueño, 19-dic: sin filtro de contraste; solo se vuelve a sortear la silueta si saldría del mismo tono que el fondo, que la haría
+-- invisible), y las piezas de bienvenida puestas. Sin colores de inicio en el catálogo no hace nada (la carga del catálogo y el relleno la crean después).
 -- → true si la creó ahora.
 CREATE FUNCTION look_start(p_user text) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE bg look_items; sil look_items; w record;
@@ -144,11 +146,11 @@ BEGIN
   IF EXISTS (SELECT 1 FROM look_profiles WHERE user_id = p_user) THEN RETURN false; END IF;
   SELECT b.* INTO bg FROM look_items b WHERE b.starter AND b.state = 'ACTIVE' AND b.slot = 'BACKGROUND'
     AND EXISTS (SELECT 1 FROM look_items s WHERE s.starter AND s.state = 'ACTIVE' AND s.slot = 'SILHOUETTE'
-      AND (greatest(s.lum, b.lum) + 0.05) / (least(s.lum, b.lum) + 0.05) >= 1.8)
+      AND s.tone IS DISTINCT FROM b.tone)
     ORDER BY random() LIMIT 1;
   IF NOT FOUND THEN RETURN false; END IF;
   SELECT s.* INTO sil FROM look_items s WHERE s.starter AND s.state = 'ACTIVE' AND s.slot = 'SILHOUETTE'
-    AND (greatest(s.lum, bg.lum) + 0.05) / (least(s.lum, bg.lum) + 0.05) >= 1.8
+    AND (s.tone IS DISTINCT FROM bg.tone OR s.tone IS NULL)
     ORDER BY random() LIMIT 1;
   INSERT INTO look_profiles(user_id) VALUES (p_user) ON CONFLICT (user_id) DO NOTHING;
   IF NOT FOUND THEN RETURN false; END IF; -- otra transacción la creó primero
