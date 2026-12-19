@@ -9,7 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CatalogBeatDto, CatalogListRequest } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
-import { normalizeMixedItem, revealSharedItem, sharedItemKey } from "../../src/features/library/catalog/catalogSharedItems";
+import { normalizeMixedItem, sharedItemKey } from "../../src/features/library/catalog/catalogSharedItems";
+import { coworkGalleryLocation, openCoworkInGallery } from "../../src/features/social/cowork/coworkOpen";
 import { filtersKey, withFolderScope } from "../../src/features/library/catalog/catalogQueryIdentity";
 import { DEFAULT_FILTERS } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
@@ -42,7 +43,7 @@ const wire = (beatId: string, g: FakeGrant, name: string): CatalogBeatDto => ({ 
   color: null, color2: null, artwork: { fileId: `art-${beatId}`, revision: "1" }, playback: { fileId: `f-own-${beatId}`, revision: "1" }, hasArtwork: true, hasWav: false, hasStems: true, hasProject: true, fileCount: 3,
   shared: false, copy: null, owner: OWNER, grant: { grantId: g.grantId, grantVersion: String(g.version), era: "era-u-owner", epoch: "1" } });
 
-async function mountGallery({ cowork = true, sharedBeats = true } = {}) {
+async function mountGallery({ cowork = true, sharedBeats = true, folders = false } = {}) {
   installDomPolyfills();
   const ownCalls: string[] = [];
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(4) });
@@ -61,7 +62,7 @@ async function mountGallery({ cowork = true, sharedBeats = true } = {}) {
     const { shared, ...rest } = req;
     const page = await list(rest, signal);
     if (!cowork) return page;
-    const mix = req.state !== "TRASH" && !req.folder && !req.loose;
+    const mix = req.state !== "TRASH" && !req.folder; // loose (my beats in no folder) mixes too: theirs are in none of my folders
     const items = [...(shared ? [] : page.items.map((item) => ({ ...item, owner: null, grant: null }))), ...(mix ? theirs() : [])];
     return { ...page, items, totalMatched: items.length, totalShared: mix ? theirs().length : 0, nextCursor: null };
   };
@@ -70,7 +71,7 @@ async function mountGallery({ cowork = true, sharedBeats = true } = {}) {
     return cowork ? { ...page, sharedFacet: { key: "SHARED" as const, label: "Shared", count: theirs().length, fixed: true as const } } : page;
   };
   const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola6.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
-    context: { authority_era: "e1", authority_epoch: "1", capabilities: cowork ? { cowork: true, history: true } : {} } });
+    context: { authority_era: "e1", authority_epoch: "1", capabilities: { ...(cowork ? { cowork: true, history: true } : {}), ...(folders ? { folders: true } : {}) } } });
   const el = document.createElement("div"); document.body.appendChild(el);
   const root = createRoot(el); roots.push(root);
   act(() => root.render(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>));
@@ -153,7 +154,7 @@ it("a shared card's menu is Play, Download, Save a copy, Edit and Leave; mine ke
   act(() => { window.dispatchEvent(new Event("beatcard:close-menus")); });
   press(g.card("g1")!.querySelector(".bg-card-more"));
   const own = menuLabels();
-  expect(own).toEqual(expect.arrayContaining(["View detail", "Download", "Edit metadata", "Add to queue", "Remove from library"]));
+  expect(own).toEqual(expect.arrayContaining(["View detail", "Download", "Edit", "Add to queue", "Remove from library"]));
   expect(own).not.toContain("Leave");
   expect(own).not.toContain("Save a copy");
   await g.teardown();
@@ -192,21 +193,39 @@ it("a shared beat plays and shows its cover through its grant, never through my 
   await g.teardown();
 });
 
-it("Edit (until the Edit window's entry) saves a friend's beat through its grant: its version, the grant's version, never a rating", async () => {
+it("Edit on a friend's beat is Edit without stars or history: read through its grant, saved through it, conflict window B", async () => {
   const g = await mountGallery();
-  press(g.card(THEIR_G1)!.querySelector(".bg-card-more")); press(menuItem("Edit")); await flush(6);
+  g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.metadata.name = "Their g1 (renamed)"; // newer than the card
+  press(g.card(THEIR_G1)!.querySelector(".bg-card-more")); press(menuItem("Edit")); await flush(8);
+  expect(g.ola6.calls.some((c) => c.method === "GET" && c.path === `/cowork/${G1}/beats/g1`)).toBe(true);
   const name = document.querySelector<HTMLInputElement>('input[aria-label="Beat name"]')!;
-  expect(name.value).toBe("Their g1");
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Their g1 (v2)");
-  act(() => { name.dispatchEvent(new Event("input", { bubbles: true })); });
-  const save = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^(Save changes|Save)$/.test(b.textContent?.trim() ?? ""));
-  await act(async () => { save!.click(); }); await flush(12);
-  const patch = g.ola6.calls.find((c) => c.method === "PATCH" && c.path === `/cowork/${G1}/beats/g1`)!;
-  expect(patch.headers["if-match"]).toBe('"3"');
-  expect(patch.headers["x-catalog-era"]).toBe("era-u-owner");
-  expect(patch.body).toEqual({ grantVersion: "2", patch: { name: "Their g1 (v2)" } });
-  expect(g.ownCalls.some((c) => c.startsWith("PATCH"))).toBe(false); // nothing of mine changed
+  expect(name.value).toBe("Their g1 (renamed)"); // what Edit saves on is what it shows
+  const object = document.querySelector("[data-beat-object]")!;
+  expect(object.querySelector('[aria-label="Rating"]')).toBeNull(); // only the owner rates
+  expect(document.querySelector('section[aria-label="Version history"]')).toBeNull(); // the owner's alone
+  expect(g.ola6.calls.some((c) => c.path.includes("/history"))).toBe(false);
+  const type = (value: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value); act(() => { name.dispatchEvent(new Event("input", { bubbles: true })); }); };
+  const save = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^(Save changes|Save)$/.test(b.textContent?.trim() ?? ""));
+  // The owner saves first: conflict window B, nothing sent again by itself.
+  g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.version = 4;
+  type("Their g1 (v2)");
+  await act(async () => { save()!.click(); }); await flush(12);
+  const clash = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Someone saved first"]');
+  expect(clash).not.toBeNull();
+  const patches = () => g.ola6.calls.filter((c) => c.method === "PATCH");
+  expect(patches()).toHaveLength(1);
+  expect(patches()[0].headers["if-match"]).toBe('"3"');
+  // «Save mine»: my change on top of the version as it is now, through the grant; never a rating; nothing of mine changes.
+  await act(async () => { [...clash!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Save mine")!.click(); }); await flush(12);
+  expect(patches()).toHaveLength(2);
+  expect(patches()[1].path).toBe(`/cowork/${G1}/beats/g1`);
+  expect(patches()[1].headers).toMatchObject({ "if-match": '"4"', "x-catalog-era": "era-u-owner" });
+  expect(patches()[1].body).toEqual({ grantVersion: "2", patch: { name: "Their g1 (v2)" } });
+  expect(g.ownCalls.some((c) => c.startsWith("PATCH"))).toBe(false);
   expect(g.ola6.state.ownerBeats.find((b) => b.beatId === "g1")!.metadata.name).toBe("Their g1 (v2)");
+  // Mine keep their stars in Edit.
+  press(g.card("g1")!.querySelector(".bg-card-more")); press(menuItem("Edit")); await flush(8);
+  expect(document.querySelector('[data-beat-object] [aria-label="Rating"]')).not.toBeNull();
   await g.teardown();
 });
 
@@ -233,15 +252,38 @@ it("Download saves every file of a shared beat, read through its grant: the MP3 
   await g.teardown();
 });
 
-it("«Open» of an accepted invite turns «Shared» on and brings that grant's card into view", async () => {
+it("«Open» of an accepted invite (Inbox) turns «Shared» on and brings that grant's card, or that beat's, into view", async () => {
   const g = await mountGallery();
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
-  act(() => revealSharedItem({ grantId: G2 }));
+  act(() => openCoworkInGallery({ grantId: G2, target: "FOLDER", targetId: "fo-1", name: "Night pack" }));
   await wait(320);
   expect(g.requests.at(-1)).toMatchObject({ shared: "only" });
-  expect(scrolled).toHaveBeenCalled();
+  expect(g.sharedTag()!.getAttribute("aria-pressed")).toBe("true");
   expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_S2));
+  act(() => openCoworkInGallery({ grantId: G1, target: "BEAT", targetId: "g1", name: "Their g1" }));
+  await wait(320);
+  expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_G1)); // never my own g1, the same beatId
+  await g.teardown();
+});
+
+it("the /collab page's #cowork= link opens the Gallery on «Shared» with that grant's card in view (the hash is then removed)", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  window.history.replaceState(null, "", coworkGalleryLocation(G2));
+  const g = await mountGallery();
+  await wait(320);
+  expect(window.location.hash).toBe("");
+  expect(g.requests.at(-1)).toMatchObject({ shared: "only" });
+  expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_S2));
+  await g.teardown();
+});
+
+it("with folders, the plain Gallery (my beats in no folder) shows the shared beats too", async () => {
+  const g = await mountGallery({ folders: true });
+  expect(g.requests[0]).toMatchObject({ loose: true });
+  expect(g.requests[0].shared).toBeUndefined();
+  expect(g.cards()).toEqual(expect.arrayContaining(["g0", THEIR_G1, THEIR_S2]));
   await g.teardown();
 });
 

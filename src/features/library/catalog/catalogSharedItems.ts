@@ -17,7 +17,7 @@ export const isSharedKey = (id: string | null | undefined): id is string => type
 
 /** Everything a shared beat's actions need: whose it is, the owner's beatId and the grant (with the OWNER's era/epoch). */
 export interface SharedBeatRef { key: string; ownerId: string; beatId: string; handle: string; displayName: string; grantId: string; grantVersion: string; era: string; epoch: string; version: string; playbackFileId: string | null; artwork: { fileId: string; revision: string } | null }
-export const coworkTargetOf = (ref: SharedBeatRef): CoworkTarget => ({ grantId: ref.grantId, grantVersion: ref.grantVersion, ownerId: ref.ownerId, era: ref.era, epoch: ref.epoch });
+const coworkTargetOf = (ref: SharedBeatRef): CoworkTarget => ({ grantId: ref.grantId, grantVersion: ref.grantVersion, ownerId: ref.ownerId, era: ref.era, epoch: ref.epoch });
 
 /** A shared item as this Gallery keeps it: its key as `id`, no rating (only the owner rates; the card shows no stars). Mine pass as they are. */
 export function normalizeMixedItem(item: CatalogBeatDto): CatalogBeatDto {
@@ -110,11 +110,3 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
   };
 }
 export type SharedItems = ReturnType<typeof createSharedItems>;
-
-// ---- «Open» of an accepted invite (Inbox): show that item in the Gallery ----
-export interface RevealSharedDetail { grantId: string; beatId?: string | null }
-export const REVEAL_SHARED_EVENT = "beatgaler:reveal-shared";
-/** Shows a shared item: the Gallery turns on its «Shared» tag and scrolls to the first card of that grant (or that beat). */
-export function revealSharedItem(detail: RevealSharedDetail): void {
-  window.dispatchEvent(new CustomEvent<RevealSharedDetail>(REVEAL_SHARED_EVENT, { detail }));
-}

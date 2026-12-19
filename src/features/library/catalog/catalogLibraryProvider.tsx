@@ -7,7 +7,8 @@ import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type Ca
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
 import { createCatalogHistoryApi, type CatalogHistoryApi } from "./catalogHistoryApi";
-import { createCatalogCoworkApi, type CatalogCoworkApi } from "./catalogCoworkApi";
+import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkTarget } from "./catalogCoworkApi";
+import { createCoworkReplacer, type CoworkReplace } from "./coworkBeatEdit";
 import { createSharedItems, isSharedKey, type SharedItems } from "./catalogSharedItems";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
@@ -61,6 +62,8 @@ export interface CatalogServices {
   cowork?: CatalogCoworkApi | null;
   /** Ola 6: the beats friends share with me, mixed in the Gallery (with `cowork` only). */
   sharedItems?: SharedItems | null;
+  /** Ola 6: files and cover of a friend's beat, replaced through its grant (with `cowork` and Direct only). */
+  coworkReplace?: ((target: CoworkTarget) => CoworkReplace) | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -166,7 +169,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
-    cowork, sharedItems,
+    cowork, sharedItems, coworkReplace: cowork && directPort ? createCoworkReplacer({ transfer: { ...common, direct: directPort }, accountId }) : null,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();

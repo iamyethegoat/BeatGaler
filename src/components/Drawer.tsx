@@ -76,6 +76,8 @@ interface Props {
   conflict?: EditConflictPort;
   /** Ola 6 · Edit: the owner's version history, drawn under the fields. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
   renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
+  /** Ola 6: false on someone else's beat (shared through Cowork): only its owner rates, so Edit and the detail show no stars. */
+  rateable?: boolean;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -121,7 +123,7 @@ function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullab
   </div>;
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory, rateable = true }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -535,7 +537,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
                   <input id="bgo-beat-title" value={data.name} aria-label="Beat name" aria-invalid={duplicateNameError} onChange={e => { setData(d => ({ ...d, name: e.target.value })); if (duplicateNameError) { setDuplicateNameError(false); setError(null); } }} />
                 </label>
-                <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />
+                {rateable && <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />}
                 <div className="bgo-facts" data-edit="">
                   <label>
                     <small>BPM</small>
@@ -555,7 +557,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <TagField tags={data.tags} onChange={setTags} text={tagText} onText={setTagText} suggestions={tagSuggestions} />
               </> : <>
                 <h2 id="bgo-beat-title">{data.name}</h2>
-                <Stars value={data.rating} />
+                {rateable && <Stars value={data.rating} />}
                 {/* Until the detail says where it came from, the line keeps its place. */}
                 {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle })} alt="" />}
                   {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}

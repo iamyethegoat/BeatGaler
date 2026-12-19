@@ -1,14 +1,16 @@
 // Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): the fixed green «Shared» tag, the menu of a friend's beat (Play,
-// Download, Save a copy, Edit, Leave) and what each entry does through its grant, and the «Open» of an accepted invite. Mine keep every
-// action as it was: without Cowork (`services.sharedItems` null) this hook returns nothing and the Gallery is the one of before.
-import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
+// Download, Save a copy, Edit, Leave) and what each entry does through its grant, and the «Open» of an accepted invite (`reveal`, from
+// useCoworkOpen). Edit is the owner's Edit window without stars or history, saving through the grant (coworkBeatEdit: conflict window B,
+// files and cover by the grant's REPLACE). Mine keep every action as it was: without Cowork (`services.sharedItems` null) this hook returns
+// nothing and the Gallery is the one of before.
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Beat } from "../../../types";
 import type { WebDrawerSave } from "../../../components/Drawer";
 import type { FixedTag } from "../../design/GALLERY/TagNavigation";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import type { CatalogCopyTarget } from "./catalogCommandsApi";
-import { metadataPatch } from "./catalogMutations";
-import { coworkTargetOf, isSharedKey, REVEAL_SHARED_EVENT, type RevealSharedDetail, type SharedBeatRef } from "./catalogSharedItems";
+import { createCoworkBeatEdit, withCoworkMetadata } from "./coworkBeatEdit";
+import { isSharedKey } from "./catalogSharedItems";
 import { safeDownloadName, saveBlobWithBrowser } from "./catalogDownloads";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../audio/mp3Metadata";
 import { isCatalogApiError } from "./catalogApi";
@@ -20,36 +22,54 @@ import { errorNotice, progressNotice, successNotice, type Notice } from "../../.
 /** The system's green (the «Public» dot), the colour the owner chose for «Shared». */
 const SHARED_TAG_COLOR = "var(--bg-green)";
 const SHARED_TAG_LABEL = "Shared";
-const FILES_LATER = "Replacing the files of a shared beat isn't available yet. Your other changes weren't saved.";
+const NO_LONGER = "This beat is no longer shared with you.";
 
-/** The Edit window's way in for a friend's beat. Returns false when it can't open it (the fallback editor opens then). */
-type SharedEditorEntry = (ref: SharedBeatRef, beat: Beat) => boolean;
+/** «Open» of an accepted invite: the grant and, when known, the owner's beat it covers. */
+export interface RevealShared { grantId: string; beatId?: string | null }
+/** What Edit takes for the open shared beat (Drawer props). */
+type SharedEdit = { onWebSave: WebDrawerSave; conflict?: ReturnType<typeof createCoworkBeatEdit>["conflict"]; expectedVersion?: string };
 
 interface Ports {
-  services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store">;
+  services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
   scrollerRef: RefObject<HTMLElement | null>;
   filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; clearTagFilters(): void; setSearch(q: string): void };
   actions: { onDetail(beat: Beat): void; onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
     onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; notify(notice: Notice | null): void };
   setDrawer(open: { beat: Beat; mode: "detail" | "edit" } | null): void;
-  /** TODO(ola6w-edit): the Edit agent's entry for a friend's beat (Edit window with history, conflict B). Until it is passed, «Edit» opens
-   *  the existing Drawer and saves the metadata through the grant (`drawerSave`); files and conflicts are the Edit window's. */
-  openEditor?: SharedEditorEntry;
 }
 
-export function useSharedGallery({ services, scrollerRef, filters, actions, setDrawer, openEditor }: Ports) {
+export function useSharedGallery({ services, scrollerRef, filters, actions, setDrawer }: Ports) {
   const { sharedItems: shared, cowork } = services;
   const { sharedOnly, setSharedOnly, folderId, setSearch, clearTagFilters } = filters;
   const enabled = Boolean(shared && cowork);
   const refOf = (beat: Pick<Beat, "id">) => (shared && isSharedKey(beat.id) ? shared.ref(beat.id) : null);
   const gone = () => actions.notify(errorNotice("This shared beat isn't available anymore."));
+  /** The beat's current PROJECT, through its grant (a DAW file joins it in Edit, as on mine). */
+  const projectOf = async (key: string): Promise<File | null> => {
+    const { slots, fileOf } = await shared!.files(key);
+    const slot = slots.find((s) => s.role === "PROJECT"); if (!slot) return null;
+    const { blob, mime } = await fileOf(slot.slotKey);
+    return new File([blob], slot.filename ?? "project.zip", { type: blob.type || mime || "application/zip" });
+  };
 
+  // The Edit of the shared beat open now: read through its grant when it opens, so it saves on the version it shows.
+  const [editing, setEditing] = useState<{ key: string; edit: SharedEdit } | null>(null);
   const handlers = useStableActions({
-    edit(beat: Beat) {
-      const ref = refOf(beat); if (!ref) { gone(); return; }
+    async edit(beat: Beat) {
+      const ref = refOf(beat); if (!ref || !shared || !cowork) { gone(); return; }
       if (actions.rejectOfflineMutation("Editing")) return;
-      if (openEditor?.(ref, beat)) return;
-      setDrawer({ beat, mode: "edit" });
+      let read;
+      try { read = await cowork.getBeat(ref.grantId, ref.beatId); } catch (error) {
+        actions.notify(errorNotice(isCatalogApiError(error) && error.status === 404 ? NO_LONGER : "Couldn't open this beat. Try again.")); return;
+      }
+      const edit = createCoworkBeatEdit({ cowork, read, historyKept: Boolean(services.history),
+        files: services.coworkReplace ? { replaceFor: services.coworkReplace, loadProject: () => projectOf(beat.id) } : null });
+      const onWebSave: WebDrawerSave = async (request) => {
+        try { await edit.onWebSave(request); } catch (error) { throw isCatalogApiError(error) && error.status === 404 ? new Error(NO_LONGER) : error; }
+        actions.refreshAfterMutation();
+      };
+      setEditing({ key: beat.id, edit: { ...edit, onWebSave } });
+      setDrawer({ beat: withCoworkMetadata(beat, read.beat), mode: "edit" });
     },
     saveCopy(beat: Beat) {
       const ref = refOf(beat); if (!ref) { gone(); return; }
@@ -109,34 +129,13 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     onCloudFiles: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.download(beat) : actions.onCloudFiles(beat)),
   });
 
-  // Fallback editor (until the Edit window's entry): the metadata goes through the grant; never the rating (only the owner rates).
-  const drawerSave = useMemo<WebDrawerSave | undefined>(() => enabled ? async (request) => {
-    if (request.kind !== "edit") return;
-    const ref = shared!.ref(request.original.id); if (!ref) { gone(); throw new Error("gone"); }
-    if (Object.values(request.files).some(Boolean)) { actions.notify(errorNotice(FILES_LATER)); throw new Error(FILES_LATER); } // TODO(ola6w-edit): REPLACE through createCatalogTransfer({ target })
-    const { rating: _rating, ...patch } = metadataPatch(request.original, request.updated);
-    const change = request.artworkRemoved ? { ...patch, artwork: null } : patch;
-    if (!Object.keys(change).length) return;
-    try {
-      await cowork!.patchBeat(coworkTargetOf(ref), ref.beatId, { expectedVersion: ref.version, patch: change, idempotencyKey: defaultIdempotencyKey() });
-      actions.refreshAfterMutation();
-    } catch (error) {
-      actions.notify(errorNotice(isCatalogApiError(error) && error.code === "VERSION_CONFLICT" ? "This beat changed meanwhile. Close it and open it again to see the latest."
-        : isCatalogApiError(error) && error.status === 404 ? "This beat is no longer shared with you." : "Couldn't save the changes. Try again."));
-      throw error;
-    }
-  } : undefined, [enabled, shared, cowork, actions]);
-
-  // «Open» of an accepted invite (revealSharedItem): the «Shared» tag on, then the first card of that grant (or beat) comes into view.
-  const [reveal, setReveal] = useState<RevealSharedDetail | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    const listen = (event: Event) => {
-      const detail = (event as CustomEvent<RevealSharedDetail>).detail; if (!detail?.grantId) return;
-      setSearch(""); clearTagFilters(); setSharedOnly(true); setReveal(detail);
-    };
-    window.addEventListener(REVEAL_SHARED_EVENT, listen);
-    return () => window.removeEventListener(REVEAL_SHARED_EVENT, listen);
+  // «Open» of an accepted invite (useCoworkOpen): the «Shared» tag on (it leaves any folder of mine), then the first card of that grant
+  // (or beat) comes into view.
+  const [reveal, setReveal] = useState<RevealShared | null>(null);
+  const showShared = useCallback((detail: RevealShared) => {
+    if (!enabled || !detail.grantId) return false;
+    setSearch(""); clearTagFilters(); setSharedOnly(true); setReveal(detail);
+    return true;
   }, [enabled, setSearch, clearTagFilters, setSharedOnly]);
   // Once the page that holds it is there, its card comes into view as soon as the Gallery draws it (or the «Shared» view just stays).
   const snapshot = useSyncExternalStore(services.store.subscribe, services.store.getSnapshot, services.store.getSnapshot);
@@ -165,7 +164,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     ? { label: SHARED_TAG_LABEL, count, color: SHARED_TAG_COLOR, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
     : null, [enabled, folderId, count, sharedOnly, setSharedOnly]);
 
-  if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, drawerSave: undefined, refusesDrop: () => false, isShared: () => false, handlers };
+  if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };
   return {
     enabled: true as const,
     sharedTag,
@@ -173,7 +172,10 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave } : undefined),
     /** The same choice wherever a beat can be either (Playbar, Drawer). */
     routed,
-    drawerSave,
+    /** What Edit takes for the shared beat open in the Drawer: its grant's save, conflict window B, no stars, no history. */
+    editOf: (key: string): SharedEdit => (editing?.key === key ? editing.edit : { onWebSave: async () => { throw new Error("Open this beat's Edit again from its menu."); } }),
+    /** «Open» of an accepted invite: false without Cowork (the caller shows the whole Gallery then). */
+    reveal: showShared,
     refusesDrop(beatId: string) { if (!isSharedKey(beatId)) return false; actions.notify(errorNotice("To change a shared beat, open Edit from its menu.")); return true; },
     isShared: isSharedKey,
     handlers,

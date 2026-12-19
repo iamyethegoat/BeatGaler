@@ -1,56 +1,125 @@
 // Ola 6 · Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
 // `expectedVersion`). Same conflict window as the owner's own beats (EditConflict.tsx); no version history (the owner's alone).
-// Metadata only: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key repeated on a retry
-// (catalogCoworkApi). The rating is the owner's, so it never travels. Files and cover go by the grant's REPLACE (catalogTransfer with
-// `target`), which whoever opens Edit for shared beats wires; until then this save refuses them, saying so.
+// Metadata: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key repeated on a retry (catalogCoworkApi).
+// The rating is the owner's, so it never travels. Files and a new cover: the same REPLACE as the owner's, on the grant
+// (/cowork/:grantId/operations, my own Direct session) through `files.replaceFor`; removing the cover goes in the PATCH. Without
+// `files` (no Direct transport here) a change of files or cover is refused, saying so.
 import type { Beat } from "../../../types";
 import type { WebDrawerSave } from "../../../components/Drawer";
 import type { EditConflictPort } from "../../../components/EditConflict";
-import { markEditConflict } from "../../../lib/editConflict";
+import { isEditConflict, markEditConflict } from "../../../lib/editConflict";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogHttp";
-import { coworkTarget, type CatalogCoworkApi, type CoworkBeat, type CoworkBeatRead } from "./catalogCoworkApi";
-import { metadataPatch } from "./catalogMutations";
+import { coworkTarget, type CatalogCoworkApi, type CoworkBeat, type CoworkBeatRead, type CoworkPatch, type CoworkTarget } from "./catalogCoworkApi";
+import { createCatalogMutations, metadataPatch, type CatalogMutations } from "./catalogMutations";
+import { createCatalogTransfer, type CatalogTransferOptions } from "./catalogTransfer";
+import type { CatalogCommandsApi } from "./catalogCommandsApi";
+import { prepareCatalogFiles } from "./catalogFilePrep";
+import { prepareProjectForBeat } from "./catalogProjectMerge";
+import { dataUrlToFile } from "./catalogFileKinds";
+import { pendingTransferNotice } from "./catalogBeatEditor";
 
 const COWORK_FILES_LATER = "Files and the cover of a shared beat can't be changed from here yet. Your other changes are still here.";
 
+/** Replaces files of the owner's beat through one grant (catalogMutations.replaceBeat on a transfer with `target`). */
+export type CoworkReplace = CatalogMutations["replaceBeat"];
+export interface CoworkFilesPort {
+  /** A replace on the grant as it is now (its version changes when it is read again after a conflict). */
+  replaceFor(target: CoworkTarget): CoworkReplace;
+  /** The beat's current PROJECT, read through the grant: a DAW file joins it, as on the owner's own beats. */
+  loadProject(): Promise<File | null>;
+}
+
+/**
+ * One per account (createCatalogServices, only with Cowork and Direct): each grant gets its own mutations under
+ * `${account}:cowork:${grantId}`, so its pending operations never mix with mine, and its commands reach nothing of my library (a replace
+ * without files would be a PATCH there; the shared beat's PATCH goes through the grant instead).
+ */
+export function createCoworkReplacer({ transfer, accountId }: { transfer: Omit<CatalogTransferOptions, "target">; accountId: string }) {
+  const refuse = () => Promise.reject(new Error("A shared beat changes only through its grant."));
+  const noLibrary = new Proxy({}, { get: () => refuse }) as CatalogCommandsApi;
+  return (target: CoworkTarget): CoworkReplace => createCatalogMutations({
+    commands: noLibrary, transfer: createCatalogTransfer({ ...transfer, target }), accountId: () => `${accountId}:cowork:${target.grantId}`, prepareFiles: prepareCatalogFiles,
+  }).replaceBeat;
+}
+
 /** The shared beat's metadata on the Beat Edit shows (everything else, like the cover, stays as shown). */
-function withCoworkMetadata(shown: Beat, beat: CoworkBeat): Beat {
+export function withCoworkMetadata(shown: Beat, beat: CoworkBeat): Beat {
   const m = beat.metadata;
   return { ...shown, ...(m.name !== undefined && { name: m.name }), ...(m.bpm !== undefined && { bpm: m.bpm }), ...(m.key !== undefined && { key: m.key }),
     ...(m.tags !== undefined && { tags: [...m.tags] }), ...(m.color && { color: m.color }), ...(m.color2 && { color2: m.color2 }) };
 }
 
-export function createCoworkBeatEdit({ cowork, read, historyKept = false, newKey = defaultIdempotencyKey }: {
+const newCover = (original: Beat, updated: Beat) =>
+  Boolean(updated.image_base64) && updated.image_base64 !== original.image_base64 && String(updated.image_base64).startsWith("data:");
+
+/** What a REPLACE on the grant ended as: its new version, or the conflict window, or an error that says what happened. */
+function versionOf(outcome: Awaited<ReturnType<CoworkReplace>>, name: string): string {
+  if (outcome.status === "committed") return outcome.version;
+  const error = "error" in outcome ? outcome.error : null;
+  if (outcome.status === "conflict") throw markEditConflict(error ?? new CatalogApiError(409, "VERSION_CONFLICT", "The beat changed meanwhile.", {}));
+  if (outcome.status === "uncertain" || outcome.status === "timeout" || outcome.status === "blocked") throw Object.assign(new Error(pendingTransferNotice(name)), { pending: true });
+  throw new Error(`Not saved: ${error?.message ?? `the upload ended as ${outcome.status}`}. Your changes are still here.`);
+}
+
+export function createCoworkBeatEdit({ cowork, read, historyKept = false, files = null, newKey = defaultIdempotencyKey }: {
   cowork: Pick<CatalogCoworkApi, "getBeat" | "patchBeat">;
   /** The read that opened Edit (getBeat or one item of listBeats with its grant head). */
   read: CoworkBeatRead;
   /** The owner's history keeps the version a «Save mine» replaces (the server announces `history`). */
   historyKept?: boolean;
+  /** Files and cover through the grant; null: they can't be changed here. */
+  files?: CoworkFilesPort | null;
   newKey?: () => string;
 }): { onWebSave: WebDrawerSave; conflict: EditConflictPort; expectedVersion: string } {
   let target = coworkTarget(read);
   let version = read.beat.version;
+  let hasProject = read.beat.slots.some((slot) => slot.role === "PROJECT");
   const beatId = read.beat.beatId;
   const keys = new Map<string, string>(); // a retry of the same change repeats its key
 
-  const onWebSave: WebDrawerSave = async (request) => {
-    if (request.kind !== "edit") throw new Error("Only one shared beat is edited at a time.");
-    const { original, updated, files } = request;
-    if (Object.keys(files).length || (updated.image_base64 ?? null) !== (original.image_base64 ?? null)) throw new Error(COWORK_FILES_LATER);
-    const { rating: _rating, ...patch } = metadataPatch(original, updated);
-    if (Object.keys(patch).length === 0) return;
-    const expectedVersion = request.expectedVersion ?? version;
-    const attempt = JSON.stringify([target.grantId, target.grantVersion, expectedVersion, patch]);
+  async function patch(change: CoworkPatch, expectedVersion: string): Promise<string> {
+    const attempt = JSON.stringify([target.grantId, target.grantVersion, expectedVersion, change]);
     const idempotencyKey = keys.get(attempt) ?? newKey();
     keys.set(attempt, idempotencyKey);
     try {
-      version = (await cowork.patchBeat(target, beatId, { expectedVersion, patch, idempotencyKey })).version;
+      return (await cowork.patchBeat(target, beatId, { expectedVersion, patch: change, idempotencyKey })).version;
     } catch (error) {
       // The beat (or the grant) changed meanwhile: Edit asks what to do; nothing is sent again by itself.
       if (error instanceof CatalogApiError && error.code === "VERSION_CONFLICT") throw markEditConflict(error);
       throw error;
     }
+  }
+
+  const onWebSave: WebDrawerSave = async (request) => {
+    if (request.kind !== "edit") throw new Error("Only one shared beat is edited at a time.");
+    const { original, files: picked, artworkRemoved, onProgress } = request;
+    const updated: Beat = { ...request.updated, rating: original.rating }; // only the owner rates
+    const cover = newCover(original, updated) ? dataUrlToFile(String(updated.image_base64), updated.name) : null;
+    const anyFiles = Boolean(picked.MASTER || picked.WAV || picked.PROJECT || cover);
+    if (anyFiles && !files) throw new Error(COWORK_FILES_LATER);
+    const { rating: _rating, ...fields } = metadataPatch(original, updated);
+    let expectedVersion = request.expectedVersion ?? version;
+    // Metadata alone, or with the cover removed: one PATCH. Files then go on top of the version it made, without the metadata again.
+    if (artworkRemoved || !anyFiles) {
+      const change: CoworkPatch = artworkRemoved ? { ...fields, artwork: null } : fields;
+      if (Object.keys(change).length === 0) return;
+      version = expectedVersion = await patch(change, expectedVersion);
+      if (!anyFiles) return;
+    }
+    const name = updated.name.trim() || original.name;
+    const project = picked.PROJECT ? await prepareProjectForBeat({ beatName: name, incoming: picked.PROJECT, hasProject, loadExisting: files!.loadProject }) : null;
+    try {
+      const outcome = await files!.replaceFor(target)({ beatId, expectedVersion, original: artworkRemoved ? updated : original, updated, onProgress,
+        files: { master: picked.MASTER ?? null, wav: picked.WAV ?? null, project, artwork: cover } });
+      version = versionOf(outcome, name);
+    } catch (thrown) {
+      // Refused when created (If-Match of the beat, or the grant's version): the same conflict window as a PATCH.
+      const error = thrown instanceof CatalogApiError && thrown.code === "VERSION_CONFLICT" ? markEditConflict(thrown) : thrown;
+      if (!artworkRemoved || isEditConflict(error)) throw error;
+      throw Object.assign(new Error(`The cover was removed and the details were saved, but the files were not: ${error instanceof Error ? error.message : String(error)}`), { partial: true });
+    }
+    if (project) hasProject = true;
   };
 
   const conflict: EditConflictPort = {
@@ -59,6 +128,7 @@ export function createCoworkBeatEdit({ cowork, read, historyKept = false, newKey
       const now = await cowork.getBeat(target.grantId, beatId);
       target = coworkTarget(now);
       version = now.beat.version;
+      hasProject = now.beat.slots.some((slot) => slot.role === "PROJECT");
       return { beat: withCoworkMetadata(shown, now.beat), version: now.beat.version, savedBy: null };
     },
   };

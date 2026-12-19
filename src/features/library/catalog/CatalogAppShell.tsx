@@ -76,7 +76,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   useOpenSavedCopy(services.mutations, setDrawer);
-  // Ola 6: the beats friends share with me, mixed in the Gallery (only with Cowork). TODO(ola6w-edit): pass the Edit window's entry as `openEditor`.
+  // Ola 6: the beats friends share with me, mixed in the Gallery (only with Cowork), with their own menu and Edit through the grant.
   const shared = useSharedGallery({ services, scrollerRef, filters: scope.filters, actions, setDrawer });
   const sharedOpen = Boolean(drawer && shared.isShared(drawer.beat.id));
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
@@ -140,8 +140,11 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null) });
   const leaveFolder = useMemo(() => () => actions.openFolder(null), [actions]);
-  // An accepted invitation is opened in the Gallery (Inbox «Open», the /collab page): the whole Gallery, where the shared item now is.
-  useCoworkOpen(() => { actions.openFolder(null); scope.filters.setSearch(""); scope.filters.clearTagFilters(); });
+  // An accepted invitation is opened in the Gallery (Inbox «Open», the /collab page's #cowork=): «Shared» on and that item in view.
+  useCoworkOpen(({ grantId, target, targetId }) => {
+    if (shared.reveal({ grantId, beatId: target === "BEAT" ? targetId : null })) return;
+    actions.openFolder(null); scope.filters.setSearch(""); scope.filters.clearTagFilters();
+  });
   // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
   const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
     filtering: filtering || folders.inFolder,
@@ -167,7 +170,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     clearTagFilters, sharedTag: shared.sharedTag,
   }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder, clearTagFilters, shared.sharedTag]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
-  const ownerEdit = useOwnerBeatEdit({ services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy, pauseGallery: chromeScope.pauseGallery,
+  const ownerEdit = useOwnerBeatEdit({ services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy && !sharedOpen, pauseGallery: chromeScope.pauseGallery,
     refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null) });
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
@@ -245,11 +248,12 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onReleaseAudio={() => { if (audio.playingId === drawer.beat.id) scope.transport.releaseFile(); }}
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
-          mutationAllowed={scope.connectionState === "online"} onWebSave={sharedOpen ? shared.drawerSave : scope.editor.saveWebDrawer}
+          mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
           onSaveVisibility={scope.connectionState === "online" && !sharedOpen ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink} {...ownerEdit} />
+          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink}
+          {...(sharedOpen ? { ...shared.editOf(drawer.beat.id), rateable: false } : ownerEdit)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}

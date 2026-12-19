@@ -11,7 +11,9 @@ import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpO
 import type { CatalogMetadataPatch, CatalogWriteHeaders } from "./catalogCommandsApi";
 import type { MediaAccessWire } from "./catalogMediaClient";
 
-/** What changed from the state before: metadata fields and file positions (MASTER, ARTWORK, PROJECT, FILES:0…). */
+/** What the NEXT edit changed, going from this state to the one after it (cloud-server/catalog/history.js `change`): metadata fields
+ *  and file positions (MASTER, ARTWORK, PROJECT, FILES:0…). So the newest entry's `changed` describes the current version, and an
+ *  earlier state is described by its older neighbour's (BeatHistory). On a restore result: what the restore changed. */
 export interface HistoryChanged { fields: string[]; slots: string[] }
 /** `actor`: who made that state, or null when that account is gone. */
 interface HistoryEntry { historyId: string; version: string; actor: string | null; archivedAt: string; changed: HistoryChanged }
