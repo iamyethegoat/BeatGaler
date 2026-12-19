@@ -82,5 +82,3 @@ cloud-server/restart-*.json
 PHASE-*.txt
 .vite-watch-*/
 
-# Ola 8: los sonidos de «Create profile» no van al repo hasta que el dueño confirme su origen (docs/operations/looks-sonidos.md).
-public/looks/sounds/

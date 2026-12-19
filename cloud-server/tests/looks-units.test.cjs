@@ -68,7 +68,8 @@ test('los SVG de public/looks: marco 1024, sin scripts, metadatos, c2pa ni comen
   }
   for (const [id, hex] of Object.entries(FIXED)) assert.ok(fs.readFileSync(`${PUBLIC}/looks/${id}.svg`, 'utf8').includes(hex), `${id} lleva ${hex}`);
   const mask = fs.readFileSync(`${PUBLIC}/looks/head-mask.svg`, 'utf8');
-  assert.ok(!/#ce0c0a|#000000/i.test(mask), 'la máscara es de un solo color (sin los detalles rojos ni negros)');
+  // La máscara conserva su textura (dueño, 19-dic): sus detalles rojos y negros, como en su dibujo original.
+  assert.ok(/#ce0c0a/i.test(mask) && /#000000/.test(mask), 'la máscara lleva sus detalles rojos y negros');
 });
 
 test('invites: rotación mensual de 1, 3 y 10 desde 2026-12 en el orden del dueño; el mes N da pool[N % largo]', () => {

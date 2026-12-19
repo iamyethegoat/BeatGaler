@@ -8,8 +8,6 @@ La Web los pide en `/looks/sounds/` y, si no están, el flujo funciona igual sin
 | `chimes.mp3` + `fireworks.mp3` | juntos, al aparecer tu foto | bajo |
 | `beta-hat.mp3` | al aparecer el Beta Hat | bajo |
 
-Los cuatro elegidos por el dueño (19-dic) están fuera del repo (carpeta del proyecto `beatgaler-capturas/ola8-real/sonidos/`),
-porque su origen no está claro: algunos venían de un paquete de sonidos de dashboards de Xbox 360. `public/looks/sounds/` está en
-`.gitignore`. Para usarlos en un despliegue: copiarlos a `public/looks/sounds/` antes de `scripts/aws/deploy.sh` (el build de la Web
-toma la carpeta `public/` del árbol de trabajo). Cuando el origen esté confirmado (o haya sonidos propios), se pueden versionar
-quitando la línea de `.gitignore`.
+Los cuatro son los que eligió el dueño (19-dic) y él decidió versionarlos en el repo (19-dic, 17:04 UTC): `click.mp3` (XDE
+snd_channeldown), `chimes.mp3` + `fireworks.mp3` (sparkle chimes y fire works) y `beta-hat.mp3` (XDE Mirror_In). Sin sonido de
+notificación por ahora.

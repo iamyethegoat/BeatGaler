@@ -4,7 +4,7 @@
 // It is the last step of «Create profile» too, with «Go to profile» in place of Save (no X: everything is already kept).
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Button, Icon, Segmented } from "../../design-system/components";
+import { Button, Icon } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { isLooksError, previewLayers, REQUIRED, TAB_OF, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
 import { inviteAddress } from "./inviteLink";
@@ -39,7 +39,7 @@ export function goalText(goal: Pick<LockedGoal, "metric" | "target">): string {
 const resetDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** A row that slides sideways (finger, wheel, drag), its edges fading where there is more — the uploader's row (publisher-v3 .pv3-flow-row). */
-export function SlideRow({ label, children, rowKey }: { label: string; children: ReactNode; rowKey?: string }) {
+export function SlideRow({ label, children, rowKey, className }: { label: string; children: ReactNode; rowKey?: string; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState({ left: false, right: false });
   const measure = () => {
@@ -58,7 +58,7 @@ export function SlideRow({ label, children, rowKey }: { label: string; children:
   }, [rowKey]);
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
   return (
-    <div ref={host} className="bgl-row" role="group" aria-label={label} data-fade-left={fade.left || undefined} data-fade-right={fade.right || undefined} key={rowKey}
+    <div ref={host} className={className ? `bgl-row ${className}` : "bgl-row"} role="group" aria-label={label} data-fade-left={fade.left || undefined} data-fade-right={fade.right || undefined} key={rowKey}
       onScroll={measure}
       onWheel={(event) => { const el = host.current; if (el && Math.abs(event.deltaY) > Math.abs(event.deltaX) && el.scrollWidth > el.clientWidth) el.scrollLeft += event.deltaY; }}
       onPointerDown={(event) => { if (event.pointerType === "mouse" && host.current) drag.current = { x: event.clientX, left: host.current.scrollLeft, moved: false }; }}
@@ -90,7 +90,7 @@ function Goal({ goal }: { goal: LockedGoal }) {
   return (
     <div className="bgl-goal">
       <span className="bgl-goal-face">{piece && <ProfileLook layers={pieceLayers(piece)} size={48} />}<i><Icon name="lock" /></i></span>
-      <b>{goal.items.map((item) => item.name).join(" · ")}</b>
+      <b>{[...new Set(goal.items.map((item) => item.name.replace(/\s*\([^)]*\)$/, "")))].join(" · ")}</b>
       <small>{goalText(goal)}</small>
       <span className="bgl-goal-bar" style={{ "--p": progress / goal.target } as CSSProperties}><i /></span>
       <em>{progress}/{goal.target}</em>
@@ -179,7 +179,10 @@ export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished,
         {line && <small className="bgl-editor-line">{line}</small>}
       </div>
       <div className="bgl-editor-right">
-        {tabs.length > 1 && <Segmented size={36} label="Layers" value={tab} onChange={(value) => { setTab(value); setProblem(null); }} options={tabs} />}
+        {tabs.length > 1 && <SlideRow label="Layers" rowKey="tabs" className="bgl-tabs">
+          {tabs.map((option) => <button type="button" key={option.value} className="bgl-tab" aria-pressed={option.value === tab}
+            onClick={() => { setTab(option.value); setProblem(null); }}>{option.label}</button>)}
+        </SlideRow>}
         <span className="bgo-label bgl-label">Yours</span>
         <SlideRow label="Yours" rowKey={tab}>
           {optional && <Thumb piece={null} on={!wearing(tab as LookSlot)} onPick={() => pick(tab as LookSlot, null)} />}

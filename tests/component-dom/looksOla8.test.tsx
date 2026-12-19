@@ -86,7 +86,7 @@ describe("LookEditor", () => {
   it("shows tabs only for the layers the account has, changes the picture at once and saves only what changed", async () => {
     const api = fakeApi(); const onSaved = vi.fn();
     await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={onSaved} onStale={() => {}} />);
-    const tabs = Array.from(host.querySelectorAll('.bg-seg button')).map((b) => b.textContent);
+    const tabs = Array.from(host.querySelectorAll('.bgl-tab')).map((b) => b.textContent);
     expect(tabs).toEqual(["Background", "Silhouette", "Hat", "Accessories"]);
     expect(api.seen).toHaveBeenCalledTimes(1); // the new piece's dot goes out
     const save = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Save")!;
@@ -100,9 +100,9 @@ describe("LookEditor", () => {
   it("takes a hat off with «None» and allows at most 2 accessories", async () => {
     const api = fakeApi();
     await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={() => {}} onStale={() => {}} />);
-    await click(Array.from(host.querySelectorAll(".bg-seg button")).find((b) => b.textContent === "Hat")!);
+    await click(Array.from(host.querySelectorAll(".bgl-tab")).find((b) => b.textContent === "Hat")!);
     await click(host.querySelector('button[aria-label="None"]'));
-    await click(Array.from(host.querySelectorAll(".bg-seg button")).find((b) => b.textContent === "Accessories")!);
+    await click(Array.from(host.querySelectorAll(".bgl-tab")).find((b) => b.textContent === "Accessories")!);
     await click(host.querySelector('button[aria-label="ears-dark"]'));
     await click(host.querySelector('button[aria-label="eyes-shades"]'));
     await click(host.querySelector('button[aria-label="neck-chain"]'));

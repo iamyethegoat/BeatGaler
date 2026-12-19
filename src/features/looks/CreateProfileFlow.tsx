@@ -228,8 +228,8 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
         </div>}
         {step === "hat" && hat && <div className="bgl-flow-center bgl-hat-step">
           <div className="bgl-hat-stage" data-on={hatOn ? "" : undefined}>
-            <ProfileLook layers={withoutHat} size={300} className="bgl-hat-under" />
-            <svg className="bgl-hat-alone" viewBox="236 120 552 552" aria-hidden="true"><PieceSvg piece={hat} /></svg>
+            <ProfileLook layers={hatOn ? look : withoutHat} size={300} className="bgl-hat-under" />
+            <svg className="bgl-hat-alone" viewBox="215 -50 500 500" aria-hidden="true"><PieceSvg piece={hat} /></svg>
             <i className="bgl-sparkle" style={{ left: "18%", top: "14%" }} /><i className="bgl-sparkle" style={{ right: "16%", top: "30%" }} /><i className="bgl-sparkle" style={{ left: "26%", bottom: "20%" }} />
           </div>
           <b className="bgl-hat-title">Beta Hat</b>
