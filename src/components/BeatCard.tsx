@@ -245,7 +245,7 @@ function BeatCard({
     ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     ...(onCopyLink && !beat.copy ? [{ id: "link", label: "Copy link", icon: "link", run: () => onCopyLink(beat) } as const] : []),
-    { id: "edit", label: "Edit metadata", icon: "edit", run: () => onEdit(beat) },
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete(beat) },

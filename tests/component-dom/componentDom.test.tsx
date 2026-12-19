@@ -262,7 +262,7 @@ describe("Player real DOM", () => {
       await click(items.find(item => item.textContent === label)!);
       expect(document.querySelector(".bg-playbar-menu")).toBeNull();
     };
-    await pick("Edit metadata"); await pick("View detail"); await pick("Add to queue"); await pick("Remove from library");
+    await pick("Edit"); await pick("View detail"); await pick("Add to queue"); await pick("Remove from library");
     for (const call of [calls.edit, calls.detail, calls.queue, calls.remove]) expect(call).toHaveBeenCalledExactlyOnceWith(beat);
   });
 });

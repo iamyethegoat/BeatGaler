@@ -131,7 +131,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
       clickButton(el, "Select All");
       await flush();
       expect(el.querySelector('[role="toolbar"][aria-label="Selection"]')?.textContent).toContain("241 selected");
-      clickButton(el, "Edit metadata");
+      clickButton(el, "Edit");
       expect(el.textContent).toContain("Edit 241 beats");
     } finally {
       await act(async () => { await services.teardown(); });
@@ -157,7 +157,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     expect(dock.textContent).toContain("1 selected"); expect(dock.querySelector("[data-selection-count]")?.getAttribute("data-selection-status")).toBe("active");
     // El dock conserva el orden de las acciones y omite carpetas sin esa capacidad.
     const dockButtons = [...dock.querySelectorAll("button")];
-    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit metadata", "Download", "Move to Trash"]);
+    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download", "Move to Trash"]);
     expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, false, true, false]);
     // aviso condicional r4 al cambiar filtros
     await act(async () => { await services.interaction.onFiltersChanged({ filters: { state: "ACTIVE", q: "Beat 1", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "rating", revision: server.revision() }); }); await flush(2);

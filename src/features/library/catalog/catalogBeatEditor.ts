@@ -12,6 +12,7 @@ import { prepareProjectForBeat } from "./catalogProjectMerge";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import { coverFileForUpload } from "../../../lib/coverImage";
 import { COPY_READ_ONLY_TEXT, createGalleryCopies, type GalleryCopiesPorts } from "./catalogCopies";
+import { markEditConflict } from "../../../lib/editConflict";
 
 type PendingReason = "uncertain" | "blocked" | "timeout";
 type RejectedReason = "conflict" | "error" | "failed" | "canceled" | "name-taken";
@@ -42,6 +43,8 @@ export interface DrawerSaveInput {
   files: PlatformBeatEditFiles;
   artworkRemoved: boolean;
   onProgress?: (p: PlatformCloudCommitProgress) => void;
+  /** Ola 6 · conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
+  expectedVersion?: string;
 }
 export interface DrawerSaveDeps {
   mutations: DrawerPort;
@@ -261,7 +264,7 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput | { mode:
       return readDrawer(outcome, deps.errorMessage, updated.name, true);
     }
 
-    const detail = known ?? await deps.mutations.getBeat(updated.id);
+    const detail = input.expectedVersion !== undefined ? { ...await deps.mutations.getBeat(updated.id), version: input.expectedVersion } : known ?? await deps.mutations.getBeat(updated.id);
     if (!input.artworkRemoved) return await saveFiles(deps, detail, input);
 
     // Portada y metadatos viajan en el mismo PATCH. Los archivos usan la versión ya confirmada.
@@ -288,7 +291,8 @@ export function drawerEditError(result: Exclude<EditResult, { reading: "success"
   const error = new Error(result.message);
   if (manual) return error;
   if (result.partial) return Object.assign(error, { partial: true, pending: result.reading === "pending" || undefined });
-  return result.reading === "pending" ? Object.assign(error, { pending: true }) : error;
+  if (result.reading === "pending") return Object.assign(error, { pending: true });
+  return result.why === "conflict" ? markEditConflict(error) : error;
 }
 
 export function createBeatEditor(deps: DrawerSaveDeps & { mutations: Pick<CatalogMutations, "trashBeats"> }): BeatEditor {

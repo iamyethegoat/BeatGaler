@@ -21,6 +21,8 @@ import type { PlatformCloudCommitProgress, PlatformBeatEditFiles, PlatformBeatEd
 import { cleanTags, normalizeTag, validateBpm, validateMusicKey, validateTag } from "../lib/metadataValidation";
 import { useTagColors } from "../lib/tagColors";
 import { getReviewFooterState, reviewHeaderLabel } from "../features/components/componentLogic";
+import { EditConflictWindow, editChanges, reapplyEdits, type EditChange, type EditConflictPort } from "./EditConflict";
+import { isEditConflict } from "../lib/editConflict";
 
 type BeatPrivacy = NonNullable<Beat["visibility"]>;
 const PRIVACY = [{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", label: "Public" }] as const;
@@ -28,7 +30,7 @@ const PRIVACY = [{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", labe
 type TagsMode = "add" | "replace" | "remove";
 type SaveProgress = (progress: PlatformCloudCommitProgress) => void;
 export type WebDrawerSave = (request:
-  | { kind: "edit"; original: Beat; updated: Beat; files: PlatformBeatEditFiles; artworkRemoved: boolean; onProgress: SaveProgress }
+  | { kind: "edit"; original: Beat; updated: Beat; files: PlatformBeatEditFiles; artworkRemoved: boolean; onProgress: SaveProgress; /** The version the save must match (If-Match), when Edit knows it. */ expectedVersion?: string }
   | { kind: "bulk"; updates: Partial<Beat>; options?: { tagsMode?: TagsMode; privacy?: BeatPrivacy } }
   | { kind: "review"; updated: Beat; onProgress: SaveProgress }
 ) => Promise<void> | void;
@@ -68,6 +70,12 @@ interface Props {
   onPublish?: (beat: Beat) => void;
   /** Present where the server shares: Copy link makes (or turns on) the beat's link and copies it. Absent, "Coming soon". */
   onCopyLink?: (beat: Beat) => void;
+  /** Ola 6 · Edit: the version the beat had when Edit opened, when whoever opened it knows it (a collaborator's read of a shared beat). */
+  expectedVersion?: string;
+  /** Ola 6 · Edit: someone else saved first (409 VERSION_CONFLICT) → the conflict window (EditConflict.tsx). Absent: the error line. */
+  conflict?: EditConflictPort;
+  /** Ola 6 · Edit: the owner's version history, drawn under the fields. `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
+  renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
 }
 
 // Features the approved object shows that the product does not have yet (switches in features/comingSoon.tsx): drawn in
@@ -113,7 +121,7 @@ function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullab
   </div>;
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,6 +137,11 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const [bulkRating, setBulkRating] = useState<number | null>(null); // null: keep each beat's own rating
   const [artworkDrop, setArtworkDrop] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
+  // After «See current version»: the beat as it is now becomes what Edit compares and saves against.
+  const [fresh, setFresh] = useState<{ beat: Beat; version: string } | null>(null);
+  const [clash, setClash] = useState<{ changes: EditChange[]; savedBy: string | null; busy: boolean } | null>(null);
+  const original = fresh?.beat ?? beat;
+  const baseVersion = fresh?.version ?? expectedVersion;
   const isEdit = mode === "edit";
   const copy = beat.copy ?? null;
   const bulkCount = selectedCount ?? selectedBeats?.length ?? 0;
@@ -177,6 +190,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     }
     displayedBeatIdRef.current = beat.id;
     ratingEditedRef.current = false;
+    setFresh(null);
+    setClash(null);
     setData({ ...beat });
     setTagText("");
     setPendingWebEdit({});
@@ -202,6 +217,59 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   }, [saving]);
+
+  // One beat's edit: what was opened (or read again after a conflict) → what Edit holds, with the files waiting on this device.
+  const submitEdit = useCallback(async (from: Beat, updated: Beat, version: string | undefined) => {
+    await onWebSave!({ kind: "edit", original: from, updated, files: pendingWebEdit, artworkRemoved: Boolean(from.image_base64) && !updated.image_base64, onProgress: setSaveProgress,
+      ...(version !== undefined && { expectedVersion: version }) });
+    setPendingWebEdit({});
+    await onSaved?.(updated);
+    if (closeAfterSave) onClose();
+  }, [onWebSave, pendingWebEdit, onSaved, closeAfterSave, onClose]);
+
+  /** Conflict B: someone else saved first. Edit keeps everything; the window asks what to do and names who saved, once it's known. */
+  const openClash = useCallback((cause: unknown, updated: Beat): boolean => {
+    if (!conflict || !isEditConflict(cause)) return false;
+    setClash({ changes: editChanges(original, updated, pendingWebEdit), savedBy: null, busy: false });
+    void conflict.readCurrent(original).then(({ savedBy }) => { if (savedBy) setClash((open) => open && { ...open, savedBy }); }, () => {});
+    return true;
+  }, [conflict, original, pendingWebEdit]);
+
+  const seeCurrent = async () => {
+    if (!conflict || !clash) return;
+    setClash({ ...clash, busy: true });
+    try {
+      const now = await conflict.readCurrent(original);
+      setFresh({ beat: now.beat, version: now.version });
+      setData({ ...now.beat });
+      setTagText("");
+      setPendingWebEdit({});
+      setError(null);
+      setClash(null);
+    } catch (cause) {
+      setClash(null);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  // «Save mine»: read the beat as it is now and send my changes on top of it, matching its version. Asked once; never retried by itself.
+  const saveMine = async () => {
+    if (!conflict || !clash || !onWebSave) return;
+    setClash({ ...clash, busy: true });
+    setSaving(true);
+    setError(null);
+    try {
+      const now = await conflict.readCurrent(original);
+      await submitEdit(now.beat, reapplyEdits(original, data, now.beat), now.version);
+      setClash(null);
+    } catch (cause) {
+      if (isEditConflict(cause)) setClash({ ...clash, busy: false });
+      else { setClash(null); setError(String(cause)); }
+    } finally {
+      setSaving(false);
+      setSaveProgress(null);
+    }
+  };
 
   const handleSave = useCallback(async (reviewAction: "next" | "all" = "next") => {
     if (!mutationAllowed) {
@@ -293,10 +361,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
         return;
       }
       if (onWebSave && !reviewInfo) {
-        await onWebSave({ kind: "edit", original: beat, updated: validatedData, files: pendingWebEdit, artworkRemoved: Boolean(beat.image_base64) && !validatedData.image_base64, onProgress: setSaveProgress });
-        setPendingWebEdit({});
-        await onSaved?.(validatedData);
-        if (closeAfterSave) onClose();
+        try { await submitEdit(original, validatedData, baseVersion); }
+        catch (cause) { if (!openClash(cause, validatedData)) throw cause; }
         return;
       }
       if (!reviewInfo && !onCloudMutationCommit) {
@@ -331,7 +397,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       setSaving(false);
       setSaveProgress(null);
     }
-  }, [beat, data, tagText, pendingWebEdit, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onBulkSaved, onSaved, onClose, closeAfterSave, reviewInfo, onSaveAll, isReviewNameTaken, mutationAllowed, maxNameChars, onCloudMutationCommit, onWebSave]);
+  }, [beat, original, baseVersion, data, tagText, pendingWebEdit, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onBulkSaved, onSaved, onClose, closeAfterSave, reviewInfo, onSaveAll, isReviewNameTaken, mutationAllowed, maxNameChars, onCloudMutationCommit, onWebSave, submitEdit, openClash]);
 
   useEffect(() => {
     if (!isEdit && !isBulk) return;
@@ -384,6 +450,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     pendingFileCount: Object.keys(pendingWebEdit).length,
   });
   const saveLabel = saving && saveProgress ? `Saving ${Math.round((saveProgress.uploadedBytes / Math.max(1, saveProgress.totalBytes)) * 100)}%…` : footer.label;
+  const dirty = Boolean(renderHistory) && (tagText.trim() !== "" || editChanges(original, data, pendingWebEdit).length > 0);
   const errorLine = error && <p className="bgo-error" role="alert">{sanitizeUserVisibleText(error)}</p>;
 
   if (isBulk) {
@@ -539,10 +606,14 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                   <Button variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave("next")}>{saveLabel}</Button>
                 </div>
               )}
+              {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
             </div>
           </div>
         </GlassObject>
       </ObjectLayer>
+
+      {clash && <EditConflictWindow beatName={original.name} savedBy={clash.savedBy} historyKept={conflict?.historyKept === true} changes={clash.changes} busy={clash.busy}
+        onSeeCurrent={() => void seeCurrent()} onSaveMine={() => void saveMine()} onClose={() => setClash(null)} />}
 
       {cropSrc && <ImageCropModal imageSrc={cropSrc} onCancel={() => setCropSrc(null)} onConfirm={(croppedDataUrl, crop) => {
         setData(d => ({ ...d, image_base64: croppedDataUrl, image_preview_base64: croppedDataUrl, image_crop: crop }));

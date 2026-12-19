@@ -36,6 +36,6 @@ describe("SelectionDock · Upload to YouTube", () => {
   it("is not shown by a build without Publisher", () => {
     mount({});
     expect(upload()).toBeNull();
-    expect(host.textContent).toContain("Edit metadata");
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent?.trim())).toContain("Edit");
   });
 });

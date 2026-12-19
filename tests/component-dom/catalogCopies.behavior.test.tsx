@@ -157,10 +157,10 @@ describe("a saved copy in the Gallery", () => {
       return [...document.body.querySelectorAll('.bg-card-menu [role="menuitem"]')].map((node) => node.textContent!.replace("Coming soon", ""));
     };
     await card(beatFromCatalogDetail(dto));
-    expect(await menu()).toEqual(["View detail", "Add to folder", "Download", "Edit metadata", "Add to queue", "Remove from library"]);
+    expect(await menu()).toEqual(["View detail", "Add to folder", "Download", "Edit", "Add to queue", "Remove from library"]);
     await act(async () => root.render(null));
     await card(beatFromCatalogDetail({ ...dto, copy: null }));
-    expect(await menu()).toEqual(["View detail", "Quick Pack", "Add to folder", "Make public", "Upload to YouTube", "Download", "Edit metadata", "Add to queue", "Remove from library"]);
+    expect(await menu()).toEqual(["View detail", "Quick Pack", "Add to folder", "Make public", "Upload to YouTube", "Download", "Edit", "Add to queue", "Remove from library"]);
   });
 
   it("a file or a cover dropped on a copy is refused before asking or sending anything", async () => {
