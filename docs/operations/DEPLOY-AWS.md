@@ -99,6 +99,9 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_COWORK_ENABLED` (colaborar, Ola 6; exige también historial, puertas y social) | — | **no configurado** (apagado) |
 | `BEATGALER_LOOKS_ENABLED` (foto de perfil, Create profile e invitaciones, Ola 8; ver [looks-launch.md](looks-launch.md)) | — | **no configurado** (apagado: `/looks/v1` responde 404) |
 
+Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
+guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native inspect --environment <id>`).
+
 ### Antes de encender historial o Cowork (Ola 6)
 
 1. Migrar (0090–0093) y **reiniciar Cloud y worker**: los dos guardan en memoria `access_door_kinds` la primera vez que lo leen y no ven el tipo `COWORK` hasta reiniciar.

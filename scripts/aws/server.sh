@@ -1,0 +1,48 @@
+#!/bin/bash
+# Órdenes al servidor de producción desde el PC (Git Bash), por SSM: nadie tiene que entrar a la instancia.
+#   bash scripts/aws/server.sh env                         banderas y avisos de /etc/beatgaler-production.env (sin secretos)
+#   bash scripts/aws/server.sh set CLAVE=valor [...]       escribe o cambia esas claves (solo BEATGALER_*; sin secretos)
+#   bash scripts/aws/server.sh restart                     reinicia Cloud y worker (leen las banderas al arrancar)
+#   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native inspect …, looks sync …, drawers status …
+# Requiere AWS CLI con sesión válida, como scripts/aws/deploy.sh. Cada orden espera su resultado y lo imprime.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; FILE=/etc/beatgaler-production.env
+# Lo que `env` enseña: banderas y destinos de avisos, nunca claves ni URLs con credenciales.
+SHOWN='^(export )?BEATGALER_([A-Z0-9_]+_ENABLED|MODERATION_ALERT_TO|MAIL_PROVIDER)='
+SAFE_VALUE='^[A-Za-z0-9@._+:/-]{0,200}$'
+SAFE_ARG='^[A-Za-z0-9@._+:/=-]{1,200}$'
+
+run() { # $1 = comando bash para la instancia
+  # Ruta relativa, como deploy.sh: el aws de Windows no entiende /tmp de Git Bash.
+  mkdir -p tmp; local tmp="tmp/aws-server-$$.json"
+  node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],JSON.stringify({commands:[process.argv[1]],executionTimeout:["1800"]}))' "$1" "$tmp"
+  local cid; cid=$(aws ssm send-command --region $REGION --instance-ids $INSTANCE --document-name AWS-RunShellScript --comment "server.sh" \
+    --parameters "file://$tmp" --query Command.CommandId --output text)
+  rm -f "$tmp"
+  local s
+  while :; do sleep 3; s=$(aws ssm get-command-invocation --region $REGION --command-id "$cid" --instance-id $INSTANCE --query Status --output text 2>/dev/null || echo Pending)
+    case "$s" in Success|Failed|Cancelled|TimedOut) break;; esac; done
+  aws ssm get-command-invocation --region $REGION --command-id "$cid" --instance-id $INSTANCE --query "[StandardOutputContent,StandardErrorContent]" --output text
+  [ "$s" = Success ] || { echo "STOP: $s" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  env) run "sudo grep -E '$SHOWN' $FILE || echo '(ninguna)'" ;;
+  set)
+    shift; [ $# -gt 0 ] || { echo "usage: server.sh set CLAVE=valor [...]" >&2; exit 64; }
+    cmd="set -e; sudo cp -p $FILE $FILE.bak-\$(date +%Y%m%d%H%M%S)"
+    for pair in "$@"; do
+      key=${pair%%=*}; value=${pair#*=}
+      [[ "$pair" == *=* && "$key" =~ ^BEATGALER_[A-Z0-9_]{1,64}$ ]] || { echo "STOP: $pair (solo BEATGALER_CLAVE=valor)" >&2; exit 64; }
+      [[ "$value" =~ $SAFE_VALUE ]] || { echo "STOP: valor no permitido para $key" >&2; exit 64; }
+      cmd+="; sudo sed -i -E '/^(export )?$key=/d' $FILE; echo '$key=$value' | sudo tee -a $FILE >/dev/null"
+    done
+    run "$cmd; sudo grep -E '$SHOWN' $FILE" ;;
+  restart) run "sudo systemctl restart beatgaler-cloud beatgaler-catalog-worker; sleep 5; systemctl is-active beatgaler-cloud beatgaler-catalog-worker" ;;
+  start)
+    shift; [ $# -gt 0 ] || { echo "usage: server.sh start <orden> [opciones]" >&2; exit 64; }
+    for a in "$@"; do [[ "$a" =~ $SAFE_ARG ]] || { echo "STOP: argumento no permitido: $a" >&2; exit 64; }; done
+    run "sudo -u ec2-user /usr/local/bin/beatgaler-start $*" ;;
+  *) sed -n 2,7p "$0"; exit 64 ;;
+esac
