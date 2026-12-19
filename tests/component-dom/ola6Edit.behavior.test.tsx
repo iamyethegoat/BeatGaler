@@ -310,6 +310,57 @@ describe("version history inside Edit", () => {
   });
 });
 
+describe("Edit's layout (owner's choice «1a», 19-dic)", () => {
+  const facts = () => [...document.querySelectorAll<HTMLElement>("[data-beat-object] .bgo-facts > *")].map((f) => f.querySelector("small")?.textContent);
+  it("BPM, Key and Price share one line; no BPM range, key hint or «Files stay pending» note", async () => {
+    await (await mountGallery()).openEdit("g1");
+    expect(facts()).toEqual(["BPM", "Key", "Price"]);
+    const text = document.querySelector("[data-beat-object]")!.textContent;
+    expect(text).not.toContain("60–300");
+    expect(text).not.toMatch(/Major:|Minor:/);
+    expect(text).not.toMatch(/Files stay pending|Nothing is uploaded/);
+  });
+
+  it("each file is its kind, then what it is, then Replace or Add at the end of the line", async () => {
+    await (await mountGallery()).openEdit("g1");
+    const files = [...document.querySelectorAll<HTMLElement>("[data-beat-object] .bgo-files .bg-row")];
+    expect(files.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+      ["MP3Master audio", "Replace"], ["WAVNot added", "Add"], ["ProjectNot added", "Add"]]);
+    expect(files.map((r) => [...r.querySelector(".bg-row-text")!.children].map((c) => c.tagName))).toEqual([["B", "SMALL"], ["B", "SMALL"], ["B", "SMALL"]]);
+  });
+
+  it("an invalid BPM is said under its own field and blocks the save; nothing is sent", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g1");
+    type(bpmInput(), "999");
+    const bpm = bpmInput().closest("label")!;
+    expect(bpm.querySelector('.bgo-hint[data-tone="error"]')?.textContent).toBe("BPM must be between 60 and 300.");
+    expect(bpmInput().getAttribute("aria-invalid")).toBe("true");
+    expect(byText("Save changes")!.disabled).toBe(true);
+    await press(byText("Save changes"));
+    expect(g.patches).toEqual([]);
+    type(bpmInput(), "120");
+    expect(bpm.querySelector(".bgo-hint")).toBeNull();
+    expect(byText("Save changes")!.disabled).toBe(false);
+  });
+
+  it("a tag's label sits in its own box, with its × or + after it, on the right", async () => {
+    await (await mountGallery()).openEdit("g1");
+    const chosen = [...document.querySelectorAll<HTMLElement>(".bgo-tags-box .bg-chip")];
+    const ideas = [...document.querySelectorAll<HTMLElement>(".bgo-tags-ideas .bg-chip")];
+    expect(chosen.length).toBeGreaterThan(0);
+    expect(ideas.length).toBeGreaterThan(0);
+    for (const chip of [...chosen, ...ideas]) expect([...chip.children].map((c) => c.tagName.toLowerCase())).toEqual(["span", "svg"]);
+    expect(chosen.map((c) => c.firstElementChild!.textContent)).toEqual(["odd", "t1"]);
+  });
+
+  it("a collaborator's Edit has the same line without Price, and no stars", async () => {
+    await mountCollaborator();
+    expect(facts()).toEqual(["BPM", "Key"]);
+    expect(document.querySelector("[data-beat-object] .bgo-stars")).toBeNull();
+  });
+});
+
 describe("conflict B on the owner's own beat", () => {
   async function conflicted() {
     const g = await mountGallery();
@@ -366,7 +417,7 @@ async function mountCollaborator() {
   const beat = { ...fakeBeats(1)[0], id: "b-haze", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4, folder_path: "", mp3_path: "", playback_path: "", image_base64: null } as unknown as Beat;
   const edit = createCoworkBeatEdit({ cowork, read, historyKept: true });
   const onClose = vi.fn();
-  mount(<Drawer beat={beat} mode="edit" onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} />);
+  mount(<Drawer beat={beat} mode="edit" rateable={false} onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} />);
   await flush();
   /** The owner saves first: Haze's name changes and its version moves on. */
   const ownerSaves = () => { const b = server.state.ownerBeats[0]; b.metadata.name = "Haze (owner)"; b.version++; };

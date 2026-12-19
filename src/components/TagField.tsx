@@ -52,7 +52,7 @@ export function TagField({ tags, onChange, text, onText, suggestions = [], autoF
           const color = colors[normalizeTag(tag)];
           return (
             <button type="button" key={tag} className="bg-chip" aria-label={`Remove ${tag}`} data-tinted={color ? "" : undefined}
-              style={color ? { "--tint": color } as CSSProperties : undefined} onClick={() => onChange(tags.filter((item) => item !== tag))}>{tag}<Icon name="x" /></button>
+              style={color ? { "--tint": color } as CSSProperties : undefined} onClick={() => onChange(tags.filter((item) => item !== tag))}><span>{tag}</span><Icon name="x" /></button>
           );
         })}
         <input value={text} aria-label="Tag" aria-invalid={!!typedReason} autoFocus={autoFocus} placeholder={tags.length ? "" : "Type a tag, press Enter"}
@@ -65,7 +65,7 @@ export function TagField({ tags, onChange, text, onText, suggestions = [], autoF
       </label>
       {ideas.length > 0 && (
         <div className="bgo-tags-ideas" role="group" aria-label="Suggested tags">
-          {ideas.map((tag) => <button type="button" key={tag} className="bg-chip" onClick={() => addAndClear(tag)}><Icon name="plus" />{tag}</button>)}
+          {ideas.map((tag) => <button type="button" key={tag} className="bg-chip" onClick={() => addAndClear(tag)}><span>{tag}</span><Icon name="plus" /></button>)}
         </div>
       )}
       {shownError && <em className="bgo-hint" data-tone="error" role="alert">{shownError}</em>}

@@ -142,10 +142,10 @@ describe("a saved copy in the Gallery", () => {
   it("editing a copy changes its name, tags and stars, never its files or cover", async () => {
     await drawer(beatFromCatalogDetail(fromSol), "edit");
     const buttons = labels("[data-beat-object] button");
-    for (const gone of ["Replace", "Add file", "Add cover", "Change cover"]) expect(buttons).not.toContain(gone);
+    for (const gone of ["Replace", "Add", "Add file", "Add cover", "Change cover"]) expect(buttons).not.toContain(gone);
     expect(document.body.querySelector<HTMLInputElement>('input[aria-label="Beat name"]')!.value).toBe("Haze");
     await drawer(beatFromCatalogDetail({ ...dto, copy: null }), "edit");
-    expect(labels("[data-beat-object] button")).toEqual(expect.arrayContaining(["Replace", "Add file", "Add cover"]));
+    expect(labels("[data-beat-object] button")).toEqual(expect.arrayContaining(["Replace", "Add", "Add cover"]));
   });
 
   it("the card menu of a copy has no Quick Pack, Make public or YouTube", async () => {

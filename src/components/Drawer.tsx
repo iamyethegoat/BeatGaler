@@ -486,9 +486,12 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   }
 
   const cover = data.image_preview_base64 || data.image_base64 || null;
+  // Edit (not the import review) has its own layout: a bigger cover, BPM · Key · Price on one line, a tight list of files.
+  const editLayout = isEdit && !reviewInfo;
   const fileRow = (title: string, note: ReactNode, has: boolean, pick: () => void) => (
     <Row key={title} hover={false} title={title} note={note}
-      end={!isEdit || copy ? undefined : has ? <Button variant="ghost" disabled={saving} onClick={pick}>Replace</Button> : <Button size={36} icon="plus" disabled={saving} onClick={pick}>Add file</Button>} />
+      end={!isEdit || copy ? undefined : has || editLayout ? <Button variant="ghost" disabled={saving} onClick={pick}>{has ? "Replace" : "Add"}</Button>
+        : <Button size={36} icon="plus" disabled={saving} onClick={pick}>Add file</Button>} />
   );
 
   return (
@@ -496,7 +499,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       <ObjectLayer kind="beat" onClose={onClose} dismissable={!reviewInfo}>
         <GlassObject size="large" labelledBy="bgo-beat-title" tint={cover} onClose={reviewInfo ? undefined : onClose}>
           <div className="bgo-beat" data-beat-object={beat.id} data-mode={mode} data-review={reviewInfo ? "" : undefined}>
-            <div>
+            <div className="bgo-beat-left">
               <div className="bgo-beat-cover" data-beatgaler-drop-owner="local" data-artwork-drop data-drop={artworkDrop ? "" : undefined}
                 onDragOver={e => { e.preventDefault(); e.stopPropagation(); setArtworkDrop(true); }}
                 onDragLeave={e => { e.preventDefault(); setArtworkDrop(false); }}
@@ -508,7 +511,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                     setError("The image drop reached BeatGaler, but macOS provided no readable file. Use Add cover to select it.");
                   }
                 }}>
-                <Artwork beat={data} size={300} />
+                <Artwork beat={data} size={editLayout ? 380 : 300} />
               </div>
               {isEdit ? !copy && (
                 <div className="bgo-acts">
@@ -535,7 +538,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
               {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
             </div>
 
-            <div>
+            <div className="bgo-beat-right">
               {reviewInfo && <p className="bgo-kicker">{reviewHeaderLabel({ reviewCurrent: reviewInfo.current, reviewTotal: reviewInfo.total, isBulk, selectedBeatsCount: bulkCount, isEdit })}</p>}
               {isEdit ? <>
                 <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
@@ -548,15 +551,22 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                     <span className="bg-field bgo-fact-field" data-invalid={bpmValidation.valid ? undefined : ""}>
                       <input value={data.bpm} inputMode="decimal" aria-invalid={!bpmValidation.valid} onChange={e => setData(d => ({ ...d, bpm: e.target.value }))} onBlur={() => { const checked = validateBpm(data.bpm); if (checked.valid) setData(d => ({ ...d, bpm: checked.normalized })); }} />
                     </span>
-                    {bpmValidation.valid === false ? <em className="bgo-hint" data-tone="error">{bpmValidation.reason}</em> : <em className="bgo-hint">60–300</em>}
+                    {bpmValidation.valid === false && <em className="bgo-hint" data-tone="error">{bpmValidation.reason}</em>}
                   </label>
                   <label>
                     <small>Key</small>
                     <span className="bg-field bgo-fact-field" data-invalid={keyValidation.valid ? undefined : ""}>
                       <input value={data.key} aria-invalid={!keyValidation.valid} onChange={e => setData(d => ({ ...d, key: e.target.value }))} onBlur={() => { const checked = validateMusicKey(data.key); if (checked.valid) setData(d => ({ ...d, key: checked.normalized })); }} />
                     </span>
-                    {keyValidation.valid === false ? <em className="bgo-hint" data-tone="error">{keyValidation.reason}</em> : <em className="bgo-hint">Major: C, C#, Cb · Minor: cm, c#m, cbm</em>}
+                    {keyValidation.valid === false && <em className="bgo-hint" data-tone="error">{keyValidation.reason}</em>}
                   </label>
+                  {/* The price is the owner's: a beat shared with me (not `rateable`) has none. */}
+                  {editLayout && rateable && !copy && (
+                    <div className="bgo-fact-price">
+                      <small>Price</small>
+                      {soon("prices", <PriceField value={0} onChange={nothing} />)}
+                    </div>
+                  )}
                 </div>
                 <TagField tags={data.tags} onChange={setTags} text={tagText} onText={setTagText} suggestions={tagSuggestions} />
               </> : <>
@@ -571,9 +581,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
               </>}
 
               {/* Visibility and price are the owner's: a beat shared with me (not `rateable`) has neither. */}
-              {!reviewInfo && !copy && rateable && (
+              {!isEdit && !copy && rateable && (
                 <div className="bgo-line">
-                  {!isEdit && onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
+                  {onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
                   {soon("prices", <PriceField value={0} onChange={nothing} />)}
                 </div>
               )}
@@ -588,17 +598,18 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <p className="bgo-note">Each file is stored as one Cloud file. Nothing is uploaded until you save.</p>
               </>}
 
-              {!reviewInfo && <>
-                <List>
-                  {FILE_SLOTS.map(({ kind, title }) => {
-                    const queued = pendingWebEdit[kind];
-                    const current = kind === "MASTER" ? data.assets?.master : kind === "WAV" ? data.assets?.wav : data.assets?.project;
-                    if (copy && !current) return null; // a copy lists the files it came with
-                    return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (current ? FILE_PRESENT[kind] : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
-                  })}
-                </List>
-                {isEdit && !copy && <p className="bgo-note">Files stay pending until you save. Metadata, cover and replacements are then published together.</p>}
-              </>}
+              {!reviewInfo && (
+                <div className="bgo-files">
+                  <List>
+                    {FILE_SLOTS.map(({ kind, title }) => {
+                      const queued = pendingWebEdit[kind];
+                      const current = kind === "MASTER" ? data.assets?.master : kind === "WAV" ? data.assets?.wav : data.assets?.project;
+                      if (copy && !current) return null; // a copy lists the files it came with
+                      return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (current ? FILE_PRESENT[kind] : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
+                    })}
+                  </List>
+                </div>
+              )}
 
               {errorLine}
 
