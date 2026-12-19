@@ -8,7 +8,7 @@ import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogA
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
 import { PackAddDock, PackHeader, PackPage, packMenu, usePack } from "./PackPage";
-import { PacksRow } from "./PacksRow";
+import { PacksRow, packCoverIds } from "./PacksRow";
 import { PointerMenu } from "../../design-system/components";
 import type { Pack, PackSummary, SharesApi, Shares } from "./sharesApi";
 import { useBeatCovers } from "./useBeatCovers";
@@ -62,7 +62,7 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   const rowPacks = api && shares && !filtering && !adding && !onPage
     // D5: an expired pack is gone, also between two reads of the shares.
     ? shares.packs.filter((pack) => !pack.expiresAt || Date.parse(pack.expiresAt) > now).slice(0, ROW_MAX) : [];
-  const ids = [...rowPacks.flatMap((pack) => pack.coverBeatIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
+  const ids = [...rowPacks.flatMap(packCoverIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
   const key = ids.join("\n");
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
   const covers = useBeatCovers(wanted, { getBeat, loadArtwork });

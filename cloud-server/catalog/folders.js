@@ -23,7 +23,8 @@ const LIMITS = Object.freeze({ FOLDERS_MAX: 200, FOLDER_BATCH_MAX: 500, NAME_MAX
 const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const VISIBILITIES = Object.freeze(['PRIVATE', 'PUBLIC']);
 
-const COVER_COUNT = 3;
+// Candidatas para el montón: el cliente elige 3 al azar en cada carga de la página (src/design-system/pileCovers.ts).
+const COVER_COUNT = 12;
 const ACTIVE_ITEMS = `FROM catalog_beat_sharing s
   JOIN catalog_beats b ON b.user_id = s.owner_user_id AND b.generation_id = $2 AND b.beat_id = s.beat_id AND b.state = 'ACTIVE'
   WHERE s.owner_user_id = f.user_id AND s.folder_id = f.folder_id`;

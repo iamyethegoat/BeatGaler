@@ -11,6 +11,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { Button, Icon, List, MenuButton, Row, shortKey } from "../design-system/components";
+import { pickCovers } from "../design-system/pileCovers";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
@@ -304,7 +305,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       <div className="sm-body" ref={body}>
         {pack ? <>
           <header className="sm-head">
-            <div className="bg-pile">{beats.slice(0, 3).reverse().map((beat) => <img key={beat.beatId} src={covers[beat.beatId]} alt="" draggable={false} />)}</div>
+            <div className="bg-pile">{pickCovers(beats, "share-pack", (beat) => beat.beatId).reverse().map((beat) => <img key={beat.beatId} src={covers[beat.beatId]} alt="" draggable={false} />)}</div>
             <h1>{page.title}</h1>
             <p>{[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">

@@ -8,6 +8,10 @@
 // Without Cowork (`api` null) there is none of it and nothing is asked.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, MenuButton, PileCard, PointerMenu, type MenuItem } from "../../../design-system/components";
+import { pickCovers } from "../../../design-system/pileCovers";
+
+/** 3 of the candidates, at random for this page load; the first one is on top. */
+const pileOfShared = (folder: SharedFolder) => pickCovers(folder.covers, folder.grantId, (cover) => cover.beatId, COVERS);
 import { appConfirm } from "../../../lib/dialog";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
@@ -29,7 +33,7 @@ const ownerNote = (folder: SharedFolder) => <><OwnerFace className="bg-card-owne
 function SharedFolderCard({ folder, urlOf, want, onOpen, onMenu }: { folder: SharedFolder; urlOf: (folder: SharedFolder, cover: Cover | undefined) => string | null;
   want: (folder: SharedFolder) => void; onOpen: () => void; onMenu: (x: number, y: number) => void }) {
   useEffect(() => { want(folder); }, [folder, want]);
-  return <div data-shared-folder={folder.grantId}><PileCard title={folder.name} covers={[...folder.covers].reverse().map((cover) => urlOf(folder, cover))} note={ownerNote(folder)} onOpen={onOpen} onContext={onMenu} /></div>;
+  return <div data-shared-folder={folder.grantId}><PileCard title={folder.name} covers={[...pileOfShared(folder)].reverse().map((cover) => urlOf(folder, cover))} note={ownerNote(folder)} onOpen={onOpen} onContext={onMenu} /></div>;
 }
 
 function SharedFolderHeader({ folder, onPick }: { folder: SharedFolder; onPick: (id: string) => void }) {
@@ -83,7 +87,7 @@ export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, my
   const keyOf = (folder: SharedFolder, cover: Cover) => `${folder.ownerId}|${cover.artwork!.fileId}|${cover.artwork!.revision}`;
   const want = useCallback((folder: SharedFolder) => {
     if (!sharedItems) return;
-    for (const cover of folder.covers.slice(0, COVERS)) {
+    for (const cover of pileOfShared(folder)) {
       if (!cover.artwork) continue;
       const key = keyOf(folder, cover);
       if (asked.current.has(key)) continue;

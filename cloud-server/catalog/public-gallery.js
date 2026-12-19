@@ -27,7 +27,7 @@ const { normalizeHandle, isReserved } = require('./handle-rules');
 const { resolveHandle } = require('./profiles');
 const { publicBeatSql, publicFolderSql, visibleProfileSql } = require('./public-visibility');
 
-const LIMITS = Object.freeze({ PAGE: 60, PAGE_MAX: 120, ACCESS_MAX: 48, MASTER_MAX: 2, TAGS: 30, COVERS: 3 });
+const LIMITS = Object.freeze({ PAGE: 60, PAGE_MAX: 120, ACCESS_MAX: 48, MASTER_MAX: 2, TAGS: 30, COVERS: 12 }); // COVERS: candidatas; el cliente elige 3 al azar
 const ACCESS_SLOTS = new Set(['ARTWORK', 'MASTER']);
 const BEAT_ID_MAX = 256;
 const KEY_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;

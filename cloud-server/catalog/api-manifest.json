@@ -1020,7 +1020,7 @@
       "headers": "Bearer",
       "response": "200 {packs: PackSummary[] (ON y OFF, más nuevos primero), links: Link[], sharedBeatIds (en algún PACK o LINK encendido y vigente), limits{maxPacks, maxPackBeats, livePacks}}",
       "errors": [],
-      "notes": "PackSummary = {packId, title, state ON|OFF, createdAt, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤3), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
+      "notes": "PackSummary = {packId, title, state ON|OFF, createdAt, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤12 candidatas; el cliente muestra 3 al azar), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
     },
     {
       "status": "delivered",
@@ -1199,7 +1199,7 @@
       "path": "/folders",
       "response": "200 {items: Folder[] (≤200, de la más nueva a la más vieja), nextCursor: null}",
       "errors": [],
-      "notes": "Folder = {folderId fo-…, name, visibility PRIVATE|PUBLIC, version, beatCount, covers (≤3), publishedAt, createdAt}. Un beat está en una sola carpeta y la carpeta manda su visibilidad. Sus beats: GET /beats?folder=<folderId>; los sueltos: GET /beats?loose=true."
+      "notes": "Folder = {folderId fo-…, name, visibility PRIVATE|PUBLIC, version, beatCount, covers (≤12 candidatas; el cliente muestra 3 al azar), publishedAt, createdAt}. Un beat está en una sola carpeta y la carpeta manda su visibilidad. Sus beats: GET /beats?folder=<folderId>; los sueltos: GET /beats?loose=true."
     },
     {
       "status": "delivered",
@@ -1391,7 +1391,7 @@
       "path": "/public/profiles/:handle/folders",
       "session": "optional",
       "response": "200 {items: PublicFolder[] (≤200), nextCursor: null}",
-      "notes": "PublicFolder = {folderId, name, beatCount, coverBeatIds (≤3)}.",
+      "notes": "PublicFolder = {folderId, name, beatCount, coverBeatIds (≤12 candidatas; el cliente muestra 3 al azar)}.",
       "errors": [
         "404 NOT_FOUND",
         "429 RATE_LIMITED"

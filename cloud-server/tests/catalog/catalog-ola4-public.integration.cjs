@@ -307,7 +307,7 @@ test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale'
       if (visibleFolders.includes(f)) {
         const dto = record(await m.gallery.folder({ handle, folderId: f.id })).folder;
         assert.equal(dto.beatCount, inside.length);
-        assert.deepEqual(dto.coverBeatIds, inside.slice(0, 3));
+        assert.deepEqual(dto.coverBeatIds, inside.slice(0, 12), "hasta 12 candidatas en el orden del dueño");
         assert.deepEqual(record(await allPages(m.gallery.folderBeats, { handle, folderId: f.id, limit: 2 })).map((b) => b.beatId), inside);
       } else {
         assert.equal((await errorOf(m.gallery.folder({ handle, folderId: f.id }))).status, 404);
