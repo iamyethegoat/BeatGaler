@@ -228,9 +228,21 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
     </ObjectLayer>
   ) : null);
 
+  /** A beat (or the selection) held and dropped on a folder pile (useBeatDrag): straight into it, as the picker's «Add» does. */
+  const dropInto = (target: CatalogFolder, beatIds: readonly string[], fromSelection: boolean) => {
+    if (beatIds.length > FOLDER_BATCH_MAX) { current.current.notify(errorNotice("Select the beats one by one to add them to a folder.")); return; }
+    void run((a, idempotencyKey) => a.addItems(target.folderId, [...beatIds], { idempotencyKey }), () => {
+      current.current.refreshLibrary();
+      current.current.notify(successNotice(`Added to ${target.name}`));
+      if (fromSelection) current.current.selection.finish();
+    }, addRefusal);
+  };
   return {
     /** A folder is open: the Gallery shows its beats under `head`. */
     inFolder: Boolean(api && folderId),
+    /** One of my folder piles on screen, by its id (a drop place); null for anything else. */
+    dropTarget: (id: string) => (api && piles.some((item) => item.folderId === id) ? id : null),
+    drop: (id: string, beatIds: readonly string[], fromSelection: boolean) => { const target = folders?.find((item) => item.folderId === id); if (target) dropInto(target, beatIds, fromSelection); },
     head,
     /** The piles, first in the grid: they keep their place while the grid scrolls. */
     leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: <FolderCard folder={item} showVisibility={visibility} want={covers.want} urlOf={covers.urlOf} onOpen={() => { setEdit(null); open(item.folderId); }} onMenu={(x, y) => setContext({ id: item.folderId, x, y })} /> })),

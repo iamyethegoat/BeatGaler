@@ -50,6 +50,7 @@ import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
 import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
+import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
@@ -192,11 +193,16 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   });
   // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
   const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
-    filtering: filtering || folders.inFolder || sharedFolders.inFolder,
+    hidden: folders.inFolder || sharedFolders.inFolder || scope.filters.sharedOnly,
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
     account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+  // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
+  useGalleryBeatDrag({ scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
+    known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
+    selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: scope.selection.selectedBeats.map((beat) => beat.id) },
+    isShared: shared.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null });
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);

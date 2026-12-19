@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Ola 3 · W4b — the Quick Packs row above the Gallery and the owner's page of a pack (contract §3.2/§4.3, D5): the row
-// shows the live packs (on and off, never an expired one) and steps aside for a search or a tag; the page renames with
-// If-Match, takes beats out (never the last), turns the link off and on, deletes after a confirmation, opens the visitor's
+// shows the live packs (on and off, never an expired one) and stays on top for a search or a tag (owner's decision, 2026-12-19); the
+// page renames with If-Match, takes beats out (never below two), turns the link off and on, deletes after a confirmation, opens the visitor's
 // page, adds beats from the Gallery in Select and comes back with a reload. The owner's routes are a fake that follows §3.2.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -11,6 +11,7 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { dragBeat } from "../helpers/beatDrag";
 
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appConfirm: confirm }));
@@ -142,7 +143,7 @@ describe("the Quick Packs row", () => {
     await g.teardown();
   });
 
-  it("shows the packs on and off with their notes, never an expired one, and steps aside for a search or a tag", async () => {
+  it("shows the packs on and off with their notes, never an expired one, and stays on top for a search or a tag", async () => {
     const g = await mountGallery();
     const items = [...g.row()!.querySelectorAll("button[data-pack]")].map((b) => [b.querySelector("b")!.textContent, b.querySelector("small")!.textContent]);
     expect(items).toEqual([["Dark pack", "Link on · 7 days left"], ["For nine", "Link off"], ["Rage ideas", "Link on · never expires"]]);
@@ -155,13 +156,12 @@ describe("the Quick Packs row", () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "beat");
     act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
     await flush();
-    expect(g.row()).toBeNull();
+    expect(g.row()).not.toBeNull();
     act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, ""); field.dispatchEvent(new Event("input", { bubbles: true })); });
     await flush();
-    expect(g.row()).not.toBeNull();
     press(g.host.querySelector('.bgs-tag[data-label="even"]'));
     await flush();
-    expect(g.row()).toBeNull();
+    expect(g.row()).not.toBeNull();
     await g.teardown();
   });
 
@@ -363,6 +363,45 @@ describe("the Quick Pack object (fixes over W4a)", () => {
     expect(new URLSearchParams(window.location.search).get("pack")).toBe(id(5));
     expect(document.querySelector('[role="dialog"][aria-label="Quick Pack"]')).toBeNull();
     expect(g.page()!.querySelector("h1")!.textContent).toBe("Quick Pack");
+    await g.teardown();
+  });
+});
+
+describe("holding a beat and dropping it on a Quick Pack", () => {
+  it("adds it at the end of that pack with its version, marks the pack while over it and never plays the beat", async () => {
+    const g = await mountGallery();
+    const pack = g.row()!.querySelector(`button[data-pack="${id(3)}"]`)!;
+    const result = dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, pack.querySelector(".bg-pile"));
+    expect(result).toEqual({ lifted: true, marked: true });
+    await flush();
+    expect(g.server.of(`/packs/${id(3)}/beats`)).toMatchObject([{ method: "POST", body: { add: ["g1"] }, headers: { "If-Match": '"1"' } }]);
+    expect(notice()).toContain("Added to Rage ideas");
+    // The click that ended the drag did not play it.
+    expect(g.host.querySelector('[data-playing="true"]')).toBeNull();
+    expect(document.querySelector(".bg-beat-ghost")).toBeNull();
+    expect(g.host.querySelector("[data-lifted], [data-drop-over]")).toBeNull();
+    await g.teardown();
+  });
+
+  it("let go over nothing, or pressed on the card's «···», nothing is asked", async () => {
+    const g = await mountGallery();
+    dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, g.host.querySelector('[data-beat-card-id="g2"]'));
+    expect(dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-more')!, g.row()!.querySelector("button[data-pack]")).lifted).toBe(false);
+    await flush();
+    expect(g.server.calls.filter((call) => call.method === "POST")).toEqual([]);
+    await g.teardown();
+  });
+
+  it("a search keeps the Quick Packs on top, so a beat found can be dropped on one", async () => {
+    const g = await mountGallery();
+    press(g.host.querySelector('button[aria-label="Search beats"]'));
+    const search = g.host.querySelector<HTMLInputElement>('input[aria-label="Search beats"]')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Beat 1"); search.dispatchEvent(new Event("input", { bubbles: true })); });
+    await vi.waitFor(async () => { await flush(2); expect(g.services.store.getSnapshot().filters.q.toLowerCase()).toBe("beat 1"); });
+    expect(g.row()).not.toBeNull();
+    dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, g.row()!.querySelector(`button[data-pack="${id(3)}"]`));
+    await flush();
+    expect(g.server.of(`/packs/${id(3)}/beats`)).toMatchObject([{ body: { add: ["g1"] } }]);
     await g.teardown();
   });
 });
