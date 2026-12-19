@@ -4,16 +4,19 @@ Solo con el sí del dueño, en el despliegue que enciende `BEATGALER_LOOKS_ENABL
 
 ## Orden
 
-1. Migraciones (incluye `0110_looks.sql` y `0111_looks_invites.sql`).
-2. Cargar el catálogo de piezas y la rotación de invitaciones:
-   `node cloud-server/operator/looks-cli.js --database-url <url> sync` (revisar) y luego con `--apply` (escribir `sync`).
-3. Contar lo que pasará a privado (no escribe nada):
-   `node cloud-server/operator/looks-cli.js --database-url <url> launch`
-4. Con el sí del dueño sobre esos números:
-   `node cloud-server/operator/looks-cli.js --database-url <url> launch --apply` (enseña el conteo y pide escribir `launch`).
-5. Encender `BEATGALER_LOOKS_ENABLED=true` y reiniciar el Cloud.
+En la instancia, como `ec2-user`, con `beatgaler-start looks …` (usa la `DATABASE_URL` del Cloud por nombre de variable y TLS hacia RDS).
+Por SSM no hay terminal: la confirmación va con `--confirm <palabra>`.
 
-La URL se pasa siempre con `--database-url`; el entorno se ignora. Salida JSON. Códigos: 0 ok, 2 uso, 3 rechazo, 4 error.
+1. Snapshot de RDS.
+2. Desplegar el SHA (las migraciones `0110`–`0112` las aplica el Cloud al arrancar), con `BEATGALER_LOOKS_ENABLED` todavía apagada.
+3. Cargar el catálogo de piezas y la rotación de invitaciones: `beatgaler-start looks sync` (revisar) y luego
+   `beatgaler-start looks sync --apply --confirm sync`.
+4. Contar lo que pasará a privado (no escribe nada): `beatgaler-start looks launch`.
+5. Con el sí del dueño sobre esos números: `beatgaler-start looks launch --apply --confirm launch`.
+6. Encender `BEATGALER_LOOKS_ENABLED=true` en `/etc/beatgaler-production.env` y reiniciar Cloud y worker.
+
+Fuera de producción: `node cloud-server/operator/looks-cli.js --database-url <url> …` (en una terminal pide escribir la palabra).
+Salida JSON. Códigos: 0 ok, 2 uso, 3 rechazo, 4 error.
 
 ## Qué hace `launch --apply` (una transacción)
 

@@ -115,6 +115,8 @@ case "$ROLE" in
   drawers) OPERATOR=cloud-server/operator/drawers-cli.js ;;
   native) OPERATOR=cloud-server/scripts/catalog-native.cjs ;;
   move) OPERATOR=cloud-server/operator/move-to-drawers.js ;;
-  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]" >&2; exit 64 ;;
+  # Ola 8: la foto de perfil (sync del catálogo de piezas, launch, regalos y códigos); ver docs/operations/looks-launch.md.
+  looks) OPERATOR=cloud-server/operator/looks-cli.js ;;
+  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]|looks <comando>" >&2; exit 64 ;;
 esac
 exec node "$OPERATOR" --database-url-env DATABASE_URL "${@:2}"

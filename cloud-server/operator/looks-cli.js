@@ -1,4 +1,5 @@
 'use strict';
+const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 // Ola 8 · fase 1 · CLI del dueño para la foto de perfil (DISENO-OLA8): cargar el catálogo de piezas (looks/catalog.json), poner al día las
 // cuentas que ya existían, regalar una pieza y crear códigos. Como moderation-cli: simulación por defecto (corre todo en una transacción
 // y la deshace); con --apply enseña el plan y pide escribir la palabra de confirmación. Proceso aparte: nunca corre dentro del Cloud.
@@ -12,10 +13,11 @@ const { countLaunch, launchInTx } = require('../looks/launch');
 const HELP = `looks-cli — piezas de la foto de perfil (Ola 8)
 
 Uso:
-  node cloud-server/operator/looks-cli.js --database-url <url> <comando> [opciones] [--apply]
+  node cloud-server/operator/looks-cli.js --database-url <url> | --database-url-env <NOMBRE> <comando> [opciones] [--apply [--confirm <palabra>]]
+  (en producción: beatgaler-start looks <comando> [opciones] [--apply --confirm <palabra>])
 
-La URL de PostgreSQL se pasa SIEMPRE con --database-url; el entorno se ignora. Sin --apply todo es simulación (se hace y se deshace).
-Con --apply se muestra el plan y hay que escribir la palabra que se pide. Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo,
+La URL de PostgreSQL se pasa SIEMPRE con --database-url o --database-url-env; DATABASE_URL nunca se toma por defecto. Sin --apply todo es simulación (se hace y se deshace).
+Con --apply se muestra el plan y hay que escribir la palabra que se pide (o pasarla con --confirm, por SSM). Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo,
 4 error inesperado.
 
 Comandos:
@@ -133,22 +135,42 @@ async function confirmOnTerminal({ command, target, plan }) {
   } finally { rl.close(); }
 }
 
+// La confirmación en producción: por SSM no hay terminal, así que --confirm <palabra> hace sus veces (como drawers-cli); en una terminal, se
+// escribe. → confirm({ command, target, plan }) → boolean.
+function confirmWith(word) {
+  return async ({ command, target, plan }) => {
+    if (word !== null) {
+      process.stderr.write(`${JSON.stringify(plan, null, 2)}\n`);
+      return word === target;
+    }
+    return confirmOnTerminal({ command, target, plan });
+  };
+}
+
 async function main(argv) {
   if (!argv.length || argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
     process.stdout.write(`${HELP}\n`);
     return argv.length ? 0 : 2;
   }
-  const at = argv.indexOf('--database-url');
-  if (at < 0 || !argv[at + 1] || String(argv[at + 1]).startsWith('--')) {
-    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> explicitly; inherited environment variables are ignored', exit_code: 2 })}\n`);
+  // --database-url <url> o --database-url-env <NOMBRE> (producción: «beatgaler-start looks …»); DATABASE_URL nunca por defecto.
+  const db = databaseUrlArg(argv);
+  if (!db) {
+    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> or --database-url-env <NAME> explicitly; DATABASE_URL is never taken by default', exit_code: 2 })}\n`);
     return 2;
   }
+  let rest = db.rest;
+  const at = rest.indexOf('--confirm');
+  let word = null;
+  if (at >= 0) {
+    word = rest[at + 1] && !String(rest[at + 1]).startsWith('--') ? String(rest[at + 1]) : '';
+    rest = rest.filter((_, i) => i !== at && i !== at + 1);
+  }
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-looks-cli' });
+  const pool = new Pool({ connectionString: db.url, ssl: operatorSsl(), max: 2, application_name: 'beatgaler-looks-cli' });
   pool.on('error', () => {});
-  const cli = createLooksCli({ pool, confirm: confirmOnTerminal });
+  const cli = createLooksCli({ pool, confirm: confirmWith(word) });
   try {
-    const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
+    const out = await cli.run(rest);
     process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);
     return out.exitCode;
   } catch (error) {

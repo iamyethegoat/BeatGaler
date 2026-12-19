@@ -97,6 +97,7 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
 | `BEATGALER_HISTORY_ENABLED` (historial de versiones, Ola 6) | — | **no configurado** (apagado) |
 | `BEATGALER_COWORK_ENABLED` (colaborar, Ola 6; exige también historial, puertas y social) | — | **no configurado** (apagado) |
+| `BEATGALER_LOOKS_ENABLED` (foto de perfil, Create profile e invitaciones, Ola 8; ver [looks-launch.md](looks-launch.md)) | — | **no configurado** (apagado: `/looks/v1` responde 404) |
 
 ### Antes de encender historial o Cowork (Ola 6)
 
