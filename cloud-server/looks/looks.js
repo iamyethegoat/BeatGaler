@@ -1,7 +1,8 @@
 'use strict';
 // Ola 8 · fase 1 · la foto de perfil por capas (DISENO-OLA8; migración 0110). Servicios sobre SQL; el HTTP está en looks/routes.js y
 // la carga del catálogo, el relleno, los regalos y los códigos del dueño en operator/looks-cli.js.
-//  - La foto de inicio la crea 0110 al terminar la cuenta (look_start: fondo y silueta al azar entre los 48 tonos). me() la crea también si falta (cuentas de antes del catálogo).
+//  - La foto de inicio se crea cuando la persona crea su perfil (start → look_start de 0110: fondo y silueta al azar entre los 48 tonos y
+//    el Beta Hat). Antes no hay foto (created: false), pero la colección ya puede tener piezas (metas, códigos, regalos).
 //  - Una pieza puesta es tuya y de su lugar (FKs de 0110); el fondo y la silueta no se quitan; a lo sumo 2 accesorios (trigger 0110).
 //  - version es el ETag de /me: sube con cada cambio de lo puesto o de la colección (look_grant).
 //  - El Inbox se inyecta (gift); este módulo no importa social/.
@@ -55,34 +56,45 @@ const METRIC_SQL = {
 function createLooks({ pool, inbox = null, limits = null } = {}) {
   const tx = (fn) => sharedTx(pool, 'looks', fn);
 
-  // Tu foto, tu colección y lo que puedes desbloquear. Crea la foto de inicio si aún no existe (y el catálogo tiene colores de inicio).
+  // Tu foto, tu colección y lo que puedes desbloquear. Sin perfil creado: created false, sin capas; la colección y las metas igual.
+  async function readMe(client, userId) {
+    const profile = (await client.query('SELECT version::text AS version FROM look_profiles WHERE user_id = $1', [userId])).rows[0];
+    const equippedRows = profile ? (await client.query(EQUIPPED_SQL, [[userId]])).rows : [];
+    const items = (await client.query(OWNED_SQL, [userId])).rows.map((r) => ({ ...piece(r), source: r.source, grantedAt: iso(r.granted_at), isNew: r.seen_at === null }));
+    const byMilestone = new Map();
+    for (const r of (await client.query(LOCKED_SQL, [userId])).rows) {
+      if (!byMilestone.has(r.id)) byMilestone.set(r.id, { milestoneId: r.id, metric: r.metric, target: r.target, items: [] });
+      byMilestone.get(r.id).items.push(piece({ ...r, id: r.item_id }));
+    }
+    const locked = [];
+    for (const m of byMilestone.values()) {
+      const sql = METRIC_SQL[m.metric];
+      const progress = sql ? (await client.query(sql, [userId, m.target])).rows[0].n : 0;
+      locked.push({ ...m, progress });
+    }
+    // Sin perfil, la versión es 0 más las piezas que ya tiene, para que el ETag cambie cuando llega una.
+    return {
+      created: Boolean(profile),
+      version: profile ? profile.version : `0.${items.length}`,
+      layers: layersOf(equippedRows),
+      equipped: Object.fromEntries(equippedRows.map((r) => [r.slot, r.id])),
+      items,
+      locked,
+      newCount: items.filter((i) => i.isNew).length,
+    };
+  }
   async function me(userId) {
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
+    return tx((client) => readMe(client, userId));
+  }
+  // Crea tu perfil: sortea tu foto (una sola vez; repetir devuelve la misma, started false). Sin colores en el catálogo: 409 LOOKS_NOT_READY.
+  async function start(userId) {
+    if (!isUserId(userId)) throw inputInvalid('USER_ID');
     return tx(async (client) => {
-      await client.query('SELECT look_start($1)', [userId]);
-      const profile = (await client.query('SELECT version::text AS version FROM look_profiles WHERE user_id = $1', [userId])).rows[0];
-      if (!profile) return { version: '0', layers: [], equipped: {}, items: [], locked: [], newCount: 0 };
-      const equippedRows = (await client.query(EQUIPPED_SQL, [[userId]])).rows;
-      const items = (await client.query(OWNED_SQL, [userId])).rows.map((r) => ({ ...piece(r), source: r.source, grantedAt: iso(r.granted_at), isNew: r.seen_at === null }));
-      const byMilestone = new Map();
-      for (const r of (await client.query(LOCKED_SQL, [userId])).rows) {
-        if (!byMilestone.has(r.id)) byMilestone.set(r.id, { milestoneId: r.id, metric: r.metric, target: r.target, items: [] });
-        byMilestone.get(r.id).items.push(piece({ ...r, id: r.item_id }));
-      }
-      const locked = [];
-      for (const m of byMilestone.values()) {
-        const sql = METRIC_SQL[m.metric];
-        const progress = sql ? (await client.query(sql, [userId, m.target])).rows[0].n : 0;
-        locked.push({ ...m, progress });
-      }
-      return {
-        version: profile.version,
-        layers: layersOf(equippedRows),
-        equipped: Object.fromEntries(equippedRows.map((r) => [r.slot, r.id])),
-        items,
-        locked,
-        newCount: items.filter((i) => i.isNew).length,
-      };
+      const started = (await client.query('SELECT look_start($1) AS s', [userId])).rows[0].s;
+      const me = await readMe(client, userId);
+      if (!me.created) throw conflict('LOOKS_NOT_READY', 'there are no starter colours yet');
+      return { started, ...me };
     });
   }
 
@@ -144,7 +156,6 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
       const c = (await client.query(`SELECT c.item_id, c.uses, c.max_uses, (c.expires_at IS NOT NULL AND c.expires_at <= now()) AS expired
         FROM look_codes c JOIN look_items i ON i.id = c.item_id AND i.state = 'ACTIVE' WHERE c.code_hash = $1 FOR UPDATE OF c`, [hash])).rows[0];
       if (!c || c.expired) throw missing;
-      await client.query('SELECT look_start($1)', [userId]);
       const done = (await client.query('INSERT INTO look_code_redemptions(code_hash, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [hash, userId])).rowCount === 0;
       if (done) return { itemId: c.item_id, granted: false };
       if (c.uses >= c.max_uses) throw missing;
@@ -176,7 +187,6 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     if (!isUserId(userId) || typeof itemId !== 'string') throw inputInvalid('GIFT');
     const item = (await client.query("SELECT id, name, slot FROM look_items WHERE id = $1 AND state = 'ACTIVE'", [itemId])).rows[0];
     if (!item) throw notFound('item');
-    await client.query('SELECT look_start($1)', [userId]);
     const granted = (await client.query("SELECT look_grant($1, $2, 'GIFT', $3) AS g", [userId, itemId, note])).rows[0].g;
     if (granted && inbox) await inbox.notify(client, { userId, kind: 'LOOK_GIFT', refId: itemId, subject: { itemId, name: item.name, slot: item.slot } });
     return { granted };
@@ -194,7 +204,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     return { code };
   }
 
-  return Object.freeze({ me, equip, markSeen, redeem, looksOf, giftInTx, createCodeInTx });
+  return Object.freeze({ me, start, equip, markSeen, redeem, looksOf, giftInTx, createCodeInTx });
 }
 
 // ---------- carga del catálogo y relleno (operator/looks-cli.js, en la transacción de la CLI) ----------
@@ -233,22 +243,22 @@ async function syncCatalogInTx(client, { items, milestones }) {
   return summary;
 }
 
-// Pone al día las cuentas que ya existían: la foto de inicio a quien no la tiene, las piezas de bienvenida (el Beta Hat, puesto si su
-// lugar está libre) y las metas que ya cumplieron (FIRST_BEAT: tiene al menos un beat en su biblioteca). Idempotente.
-// → {started, welcome, milestones}.
+// Pone al día las cuentas que ya existían: las piezas de bienvenida (el Beta Hat, puesto si su lugar está libre) a quien ya creó su perfil
+// y las metas ya cumplidas (FIRST_BEAT: tiene al menos un beat en su biblioteca), con perfil o sin él. Nadie recibe su foto sin crear su
+// perfil. Idempotente. → {welcome, milestones}.
 async function backfillInTx(client) {
-  const started = (await client.query('SELECT count(*) FILTER (WHERE look_start(id))::int AS n FROM users WHERE provisional_id IS NULL')).rows[0].n;
   const welcome = (await client.query(`WITH g AS (
       SELECT p.user_id, i.id, i.slot, look_grant(p.user_id, i.id, 'WELCOME', NULL) AS added FROM look_profiles p
       CROSS JOIN look_items i WHERE i.welcome AND i.state = 'ACTIVE'
         AND NOT EXISTS (SELECT 1 FROM look_user_items u WHERE u.user_id = p.user_id AND u.item_id = i.id))
     SELECT count(*) FILTER (WHERE added)::int AS n FROM g`)).rows[0].n;
   await client.query(`INSERT INTO look_profile_slots(user_id, slot, item_id) SELECT u.user_id, i.slot, i.id FROM look_user_items u
-    JOIN look_items i ON i.id = u.item_id WHERE u.source = 'WELCOME' AND i.welcome AND i.state = 'ACTIVE' ON CONFLICT (user_id, slot) DO NOTHING`);
-  const milestones = (await client.query(`SELECT coalesce(sum(look_reach(p.user_id, m.id)), 0)::int AS n FROM look_profiles p
-    CROSS JOIN look_milestones m WHERE m.state = 'ACTIVE' AND m.metric = 'BEATS_UPLOADED'
-      AND (SELECT count(*) FROM (SELECT 1 FROM catalog_beats b WHERE b.user_id = p.user_id AND b.state <> 'PURGED' LIMIT m.target) x) >= m.target`)).rows[0].n;
-  return { started, welcome, milestones };
+    JOIN look_items i ON i.id = u.item_id JOIN look_profiles p ON p.user_id = u.user_id
+    WHERE u.source = 'WELCOME' AND i.welcome AND i.state = 'ACTIVE' ON CONFLICT (user_id, slot) DO NOTHING`);
+  const milestones = (await client.query(`SELECT coalesce(sum(look_reach(u.id, m.id)), 0)::int AS n FROM users u
+    CROSS JOIN look_milestones m WHERE u.provisional_id IS NULL AND m.state = 'ACTIVE' AND m.metric = 'BEATS_UPLOADED'
+      AND (SELECT count(*) FROM (SELECT 1 FROM catalog_beats b WHERE b.user_id = u.id AND b.state <> 'PURGED' LIMIT m.target) x) >= m.target`)).rows[0].n;
+  return { welcome, milestones };
 }
 
 module.exports = { createLooks, syncCatalogInTx, backfillInTx, normalizeCode, codeHash, newCode, USERS_MAX };

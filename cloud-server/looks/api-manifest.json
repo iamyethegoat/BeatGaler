@@ -15,12 +15,59 @@
     "Item": "{id, slot, layer, name, asset}",
     "slots": "BACKGROUND, SILHOUETTE, HEAD, NECK, EYES, HAT, EARS, STICKER, BORDER, TILT (orden de dibujo). Pestañas: Background, Silhouette, Head, Hat, Accessories (NECK, EYES, EARS; a lo sumo 2), Extras (STICKER, BORDER, TILT)."
   },
-  "limits": { "usersPerLookup": 60, "redeemPerHour": 10 },
+  "limits": {
+    "usersPerLookup": 60,
+    "redeemPerHour": 10
+  },
   "endpoints": [
-    { "method": "GET", "path": "/me", "response": "{version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}", "etag": "W/\"v{version}\"; If-None-Match → 304", "note": "Crea la foto de inicio si falta (fondo y silueta al azar que se distinguen, y las piezas de bienvenida)." },
-    { "method": "PUT", "path": "/me", "body": "{version, changes:{SLOT: itemId | null}}", "response": "{version, layers, equipped}", "errors": ["400 INPUT_INVALID (SLOT, ITEM, ITEM_NOT_OWNED, TOO_MANY_ACCESSORIES; BACKGROUND y SILHOUETTE no se quitan)", "409 LOOK_VERSION_CONFLICT {version}"] },
-    { "method": "POST", "path": "/me/seen", "response": "{seen}", "note": "Las piezas nuevas ya se vieron." },
-    { "method": "POST", "path": "/me/redeem", "body": "{code}", "response": "{itemId, granted}", "errors": ["404 CODE_NOT_FOUND (no existe, venció o se agotó, sin distinguir)", "429 RATE_LIMITED"] },
-    { "method": "GET", "path": "/users", "query": "ids=a,b,c (hasta 60)", "response": "{looks:{userId:{layers:[Layer]}}}", "note": "Una cuenta sin foto no aparece: la Web dibuja la inicial." }
+    {
+      "method": "GET",
+      "path": "/me",
+      "response": "{created, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]}], newCount}",
+      "etag": "W/\"v{version}\"; If-None-Match → 304",
+      "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual."
+    },
+    {
+      "method": "POST",
+      "path": "/me/start",
+      "response": "{started, created:true, version, layers, equipped, items, locked, newCount}",
+      "note": "«Create profile»: sortea la foto (fondo y silueta al azar entre los 48 tonos, nunca del mismo tono) y pone las piezas de bienvenida. Una sola vez: repetirlo devuelve la misma foto con started false.",
+      "errors": [
+        "409 LOOKS_NOT_READY (el catálogo aún no tiene colores)"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/me",
+      "body": "{version, changes:{SLOT: itemId | null}}",
+      "response": "{version, layers, equipped}",
+      "errors": [
+        "400 INPUT_INVALID (SLOT, ITEM, ITEM_NOT_OWNED, TOO_MANY_ACCESSORIES; BACKGROUND y SILHOUETTE no se quitan)",
+        "409 LOOK_VERSION_CONFLICT {version}"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/me/seen",
+      "response": "{seen}",
+      "note": "Las piezas nuevas ya se vieron."
+    },
+    {
+      "method": "POST",
+      "path": "/me/redeem",
+      "body": "{code}",
+      "response": "{itemId, granted}",
+      "errors": [
+        "404 CODE_NOT_FOUND (no existe, venció o se agotó, sin distinguir)",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/users",
+      "query": "ids=a,b,c (hasta 60)",
+      "response": "{looks:{userId:{layers:[Layer]}}}",
+      "note": "Una cuenta sin foto no aparece: la Web dibuja la inicial."
+    }
   ]
 }

@@ -1,8 +1,7 @@
 'use strict';
 // Ola 8 · fase 1 (looks/looks.js, migración 0110) contra el PostgreSQL desechable que `node scripts/run-cloud-tests.mjs --integration`
 // crea para este archivo (DATABASE_URL). Sin red ni proveedor.
-// Cubre: sin catálogo nadie recibe nada; con el catálogo cargado, la cuenta nace con un fondo y una silueta que se distinguen y el Beta
-// Hat puesto (también la que termina su registro); equipar solo lo propio y de su lugar, sin quitar fondo ni silueta, a lo sumo 2
+// Cubre: sin perfil creado no hay foto; crear el perfil sortea fondo y silueta al azar entre los 48 tonos y pone el Beta Hat, una vez; equipar solo lo propio y de su lugar, sin quitar fondo ni silueta, a lo sumo 2
 // accesorios y con la versión vista; la meta del primer beat; los códigos (una vez por cuenta, usos, vencidos); el regalo con su aviso
 // LOOK_GIFT; el relleno de las cuentas de antes; la carga que retira lo que ya no está; las fotos de otras cuentas.
 const test = require('node:test');
@@ -22,6 +21,7 @@ const inbox = createInbox({ pool });
 const looks = createLooks({ pool, inbox });
 const inTx = (fn) => sharedTx(pool, 'test', fn);
 let n = 0;
+const created = async () => { const id = await user(); await looks.start(id); return id; };
 async function user() {
   const id = `l${++n}-${crypto.randomBytes(3).toString('hex')}`;
   await pool.query('INSERT INTO users(id, username) VALUES ($1, $2)', [id, `name-${id}`]);
@@ -37,11 +37,12 @@ test.before(async () => {
 });
 test.after(async () => { await pool.end(); });
 
-test('una cuenta nueva nace con un fondo y una silueta totalmente al azar entre los 48 tonos (nunca del mismo tono) y el Beta Hat puesto', async () => {
+test('crear el perfil sortea un fondo y una silueta totalmente al azar entre los 48 tonos (nunca del mismo tono) y el Beta Hat puesto', async () => {
   const tone = new Map((await pool.query('SELECT id, tone FROM look_items WHERE starter')).rows.map((r) => [r.id, r.tone]));
   const seenBg = new Set();
   for (let i = 0; i < 40; i++) {
-    const me = await looks.me(await user());
+    const me = await looks.start(await user());
+    assert.equal(me.started, true);
     assert.deepEqual(me.layers.map((l) => l.slot), ['BACKGROUND', 'SILHOUETTE', 'HAT']);
     assert.ok(tone.has(me.equipped.BACKGROUND) && tone.has(me.equipped.SILHOUETTE));
     assert.notEqual(tone.get(me.equipped.BACKGROUND), tone.get(me.equipped.SILHOUETTE), 'del mismo tono sería invisible');
@@ -55,7 +56,7 @@ test('una cuenta nueva nace con un fondo y una silueta totalmente al azar entre 
 });
 
 test('cambiar un tono en el catálogo cambia la foto de quien lo tiene, sin tocar su cuenta', async () => {
-  const id = await user();
+  const id = await created();
   const me = await looks.me(id);
   const tone = me.equipped.BACKGROUND.slice(3);
   const d = JSON.parse(require('node:fs').readFileSync(CATALOG_FILE, 'utf8'));
@@ -69,16 +70,25 @@ test('cambiar un tono en el catálogo cambia la foto de quien lo tiene, sin toca
   assert.notEqual((await looks.me(id)).layers[0].asset.color, '#123456');
 });
 
-test('la cuenta que termina su registro recibe su foto en esa misma transacción', async () => {
-  const id = `p-${crypto.randomBytes(4).toString('hex')}`;
-  await pool.query("INSERT INTO users(id, provisional_id) VALUES ($1, $2)", [id, `signup:${id}`]);
-  assert.equal((await pool.query('SELECT 1 FROM look_profiles WHERE user_id = $1', [id])).rowCount, 0, 'una cuenta provisional no tiene foto');
-  await pool.query('UPDATE users SET provisional_id = NULL, username = $2 WHERE id = $1', [id, `name-${id}`]);
-  assert.equal((await pool.query('SELECT count(*)::int AS n FROM look_profile_slots WHERE user_id = $1', [id])).rows[0].n, 3);
+test('sin crear el perfil no hay foto; crearlo la sortea una sola vez', async () => {
+  const id = await user();
+  const before = await looks.me(id);
+  assert.deepEqual([before.created, before.layers, before.version], [false, [], '0.0']);
+  assert.deepEqual(await looks.looksOf([id]), {}, 'nadie ve una foto que no existe');
+  const first = await looks.start(id);
+  const again = await looks.start(id);
+  assert.deepEqual([first.started, again.started], [true, false]);
+  assert.deepEqual(again.equipped, first.equipped);
+  assert.equal((await looks.me(id)).created, true);
+  // Una cuenta provisional tampoco tiene foto al terminar su registro: la crea cuando quiere.
+  const p = `p-${crypto.randomBytes(4).toString('hex')}`;
+  await pool.query('INSERT INTO users(id, provisional_id) VALUES ($1, $2)', [p, `signup:${p}`]);
+  await pool.query('UPDATE users SET provisional_id = NULL, username = $2 WHERE id = $1', [p, `name-${p}`]);
+  assert.equal((await pool.query('SELECT 1 FROM look_profiles WHERE user_id = $1', [p])).rowCount, 0);
 });
 
 test('equipar: solo lo tuyo y de su lugar, fondo y silueta no se quitan, la versión vista manda', async () => {
-  const id = await user();
+  const id = await created();
   let me = await looks.me(id);
   const otherBg = (await pool.query("SELECT id FROM look_items WHERE slot = 'BACKGROUND' AND id <> $1 LIMIT 1", [me.equipped.BACKGROUND])).rows[0].id;
   await rejectsCode(looks.equip(id, { version: me.version, changes: { BACKGROUND: otherBg } }), 'ITEM_NOT_OWNED');
@@ -98,7 +108,8 @@ test('el primer beat regala los audífonos y se pueden poner; a lo sumo 2 acceso
   const id = await user();
   await pool.query("SELECT look_reach($1, 'FIRST_BEAT')", [id]);
   await pool.query("SELECT look_reach($1, 'FIRST_BEAT')", [id]); // idempotente
-  let me = await looks.me(id);
+  assert.equal((await looks.me(id)).items.length, 2, 'las piezas llegan aunque aún no haya creado su perfil');
+  let me = await looks.start(id);
   assert.deepEqual(me.items.filter((it) => it.source === 'MILESTONE').map((it) => it.id).sort(), ['ears-dark', 'ears-light']);
   assert.deepEqual(me.locked, []);
   const r = await looks.equip(id, { version: me.version, changes: { EARS: 'ears-dark' } });
@@ -115,7 +126,7 @@ test('el primer beat regala los audífonos y se pueden poner; a lo sumo 2 acceso
 });
 
 test('las piezas nuevas se marcan vistas', async () => {
-  const id = await user();
+  const id = await created();
   const before = await looks.me(id);
   assert.equal(before.newCount, 3);
   assert.deepEqual(await looks.markSeen(id), { seen: 3 });
@@ -150,10 +161,9 @@ test('un regalo del dueño llega con su aviso en el Inbox; uno repetido no avisa
   await rejectsCode(inTx((client) => looks.giftInTx(client, { userId: id, itemId: 'missing' })), 'NOT_FOUND');
 });
 
-test('el relleno pone al día las cuentas de antes: foto, Beta Hat y la meta del primer beat si ya tenían beats', async () => {
-  assert.equal((await pool.query('SELECT 1 FROM look_profiles WHERE user_id = $1', [early])).rowCount, 0);
+test('el relleno pone al día las cuentas de antes: Beta Hat a quien ya creó su perfil y la meta del primer beat si ya tenían beats', async () => {
   // Una cuenta que ya tenía su foto pero no el Beta Hat (llegó antes de esta pieza) y un beat en su biblioteca.
-  const veteran = await user();
+  const veteran = await created();
   await pool.query("DELETE FROM look_user_items WHERE user_id = $1 AND item_id = 'hat-beta'", [veteran]);
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, '-1009')", [`v-${veteran}`, veteran]);
   await pool.query('INSERT INTO catalog_libraries(user_id, vault_id) VALUES ($1, $2)', [veteran, `v-${veteran}`]);
@@ -162,13 +172,12 @@ test('el relleno pone al día las cuentas de antes: foto, Beta Hat y la meta del
     bpm_sort_class,name_display,name_search,key_display,key_search,bpm_display,rating_display)
     VALUES ($1,'g','song','ACTIVE',1,'{}',encode(sha256(convert_to('{}','UTF8')),'hex'),2,3,'Song','song','','','',0)`, [veteran]);
   const first = await inTx((client) => backfillInTx(client));
-  assert.ok(first.started >= 1 && first.welcome >= 1 && first.milestones >= 2, JSON.stringify(first));
-  const e = await looks.me(early);
-  assert.equal(e.equipped.HAT, 'hat-beta');
+  assert.ok(first.welcome >= 1 && first.milestones >= 2, JSON.stringify(first));
   const v = await looks.me(veteran);
   assert.equal(v.equipped.HAT, 'hat-beta', 'el Beta Hat se pone si el lugar está libre');
   assert.deepEqual(v.locked, [], 'ya tenía un beat: tiene los audífonos');
-  assert.deepEqual(await inTx((client) => backfillInTx(client)), { started: 0, welcome: 0, milestones: 0 }, 'idempotente');
+  assert.equal((await looks.me(early)).created, false, 'el relleno no crea la foto de nadie');
+  assert.deepEqual(await inTx((client) => backfillInTx(client)), { welcome: 0, milestones: 0 }, 'idempotente');
 });
 
 test('cargar el catálogo otra vez retira lo que ya no está y nadie pierde lo que tiene', async () => {
@@ -187,7 +196,7 @@ test('cargar el catálogo otra vez retira lo que ya no está y nadie pierde lo q
 });
 
 test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin foto no aparece', async () => {
-  const a = await user();
+  const a = await created();
   const id = `np-${crypto.randomBytes(4).toString('hex')}`;
   await pool.query('INSERT INTO users(id, provisional_id) VALUES ($1, $2)', [id, `signup:${id}`]);
   const out = await looks.looksOf([a, id, a]);

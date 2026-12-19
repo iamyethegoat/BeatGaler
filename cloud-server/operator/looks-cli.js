@@ -21,8 +21,9 @@ Comandos:
   items                                          Piezas del catálogo en la base, con cuántas cuentas tienen cada una (solo lectura).
   sync [--file <catalog.json>]                   Deja las piezas, la paleta de inicio y las metas como dice el archivo. Una pieza que
                                                  ya no está queda retirada (quien la tiene la conserva). Confirmar: sync
-  backfill                                       Cuentas que ya existían: foto de inicio, piezas de bienvenida (Beta Hat) y metas ya
-                                                 cumplidas (primer beat → audífonos). Confirmar: backfill
+  backfill                                       Cuentas que ya existían: piezas de bienvenida (Beta Hat) a quien ya creó su perfil y
+                                                 metas ya cumplidas (primer beat → audífonos). No crea la foto de nadie: cada
+                                                 persona la sortea al tocar «Create profile». Confirmar: backfill
   gift <userId> <itemId> [--note "…"]            Regala una pieza y avisa en su Inbox. Confirmar: el userId
   code <itemId> --uses <n> [--expires <fecha ISO>] [--note "…"]
                                                  Crea un código para una pieza; el código se muestra una sola vez. Confirmar: el itemId`;

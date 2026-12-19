@@ -5,8 +5,9 @@ SET LOCAL lock_timeout = '5s';
 -- y sin BEATGALER_LOOKS_ENABLED /looks/v1 responde 404. Las piezas y la paleta son DATOS (looks/catalog.json, cargados con
 -- operator/looks-cli.js sync), no esquema: cambiar la paleta no necesita otra migración.
 --  - Nunca una foto real: cada capa es un color, un degradado o un SVG de BeatGaler sobre la silueta (marco 1024).
---  - Al crear la cuenta: un fondo y un color de silueta totalmente al azar entre los 48 tonos (los 16 colores del dueño, oscuros, suyos y
---    claros), y las piezas de bienvenida (el Beta Hat hasta el fin de V2), puestas. Nada se elige libremente: lo demás se regala (metas, códigos, regalos, temporadas).
+--  - Al crear tu perfil («Create profile», decisión del dueño 19-dic, después de registrarte): un fondo y un color de silueta totalmente al
+--    azar entre los 48 tonos (los 16 colores del dueño, oscuros, suyos y claros), y las piezas de bienvenida (el Beta Hat hasta el fin de
+--    V2), puestas. Hasta entonces la cuenta no tiene foto (la Web dibuja el icono de usuario) y su colección puede ir llenándose. Nada se elige libremente: lo demás se regala (metas, códigos, regalos, temporadas).
 --  - Una pieza puesta tiene que ser tuya (FK a look_user_items) y de su lugar (FK a look_items(id, slot)).
 
 -- Las 6 pestañas aprobadas (19-dic) y los lugares de cada una; `draw` es el orden de dibujo, de atrás hacia adelante.
@@ -136,9 +137,9 @@ BEGIN
   RETURN added;
 END $$;
 
--- La foto de inicio, una vez por cuenta (idempotente): un fondo y una silueta totalmente al azar entre los de inicio (decisión del
+-- La foto de inicio, una vez por cuenta (idempotente), cuando la persona crea su perfil (POST /looks/v1/me/start): un fondo y una silueta totalmente al azar entre los de inicio (decisión del
 -- dueño, 19-dic: sin filtro de contraste; solo se vuelve a sortear la silueta si saldría del mismo tono que el fondo, que la haría
--- invisible), y las piezas de bienvenida puestas. Sin colores de inicio en el catálogo no hace nada (la carga del catálogo y el relleno la crean después).
+-- invisible), y las piezas de bienvenida puestas. Sin colores de inicio en el catálogo no hace nada.
 -- → true si la creó ahora.
 CREATE FUNCTION look_start(p_user text) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE bg look_items; sil look_items; w record;
@@ -173,16 +174,5 @@ BEGIN
   END LOOP;
   RETURN n;
 END $$;
-
--- La cuenta queda terminada (provisional_id pasa a NULL, correo u OAuth) o nace terminada: su foto de inicio en la misma transacción.
-CREATE FUNCTION look_user_finished() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM look_start(NEW.id);
-  RETURN NULL;
-END $$;
-CREATE TRIGGER look_user_finished AFTER UPDATE OF provisional_id ON users
-  FOR EACH ROW WHEN (OLD.provisional_id IS NOT NULL AND NEW.provisional_id IS NULL) EXECUTE FUNCTION look_user_finished();
-CREATE TRIGGER look_user_born AFTER INSERT ON users
-  FOR EACH ROW WHEN (NEW.provisional_id IS NULL) EXECUTE FUNCTION look_user_finished();
 
 COMMIT;
