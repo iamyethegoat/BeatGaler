@@ -21,7 +21,12 @@ const PALETTE = [
 // to the front. Right-click (long-press, Shift+F10) opens the tag's menu: colour and rename.
 // DOM order follows visual order for focus and assistive technology.
 // FLIP preserves the current pixel position and velocity when interrupted.
-export default function TagNavigation({ filters, onCycleTag, onClear, tagColors, onRename, tags }: {
+/** Ola 6: a tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
+ *  or removed. Click shows only its beats or everything again. */
+export interface FixedTag { label: string; count: number; color: string; active: boolean; onToggle: () => void }
+
+export default function TagNavigation({ filters, onCycleTag, onClear, tagColors, onRename, tags, fixed }: {
+  fixed?: FixedTag | null;
   filters: Partial<Record<GalleryTag, Filter>>;
   onCycleTag: (name: GalleryTag, exclude: boolean) => void;
   onClear: () => void;
@@ -213,7 +218,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
     event.preventDefault();
     buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
   };
-  const allActive = !tags.some(name => filters[name] !== undefined);
+  const allActive = !tags.some(name => filters[name] !== undefined) && !fixed?.active;
   const editingColor = editingTag ? tagColors[editingTag.trim().toLowerCase()] : undefined;
 
   return (
@@ -222,6 +227,13 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
         data-more-left={edges.left ? "" : undefined} data-more-right={edges.right ? "" : undefined}>
         <div ref={contentRef} className="bgs-tags-track">
           <button type="button" className="bgs-tag" data-label="All" aria-pressed={allActive} onClick={reset}>All</button>
+          {fixed && <div className="bgs-tag-slot">
+            <button type="button" className="bgs-tag" data-label={fixed.label} data-fixed="" data-count={fixed.count} data-state={fixed.active ? "include" : "idle"} data-tinted=""
+              style={{ "--tint": fixed.color } as CSSProperties} aria-pressed={fixed.active}
+              aria-label={`${fixed.label}: ${fixed.count} ${fixed.count === 1 ? "beat" : "beats"} friends share with you. Click to show only them or everything again.`}
+              title={`Beats friends share with you (${fixed.count})`} onClick={() => { saveLayout(); fixed.onToggle(); }}
+              onContextMenu={event => event.preventDefault()}>{fixed.label}</button>
+          </div>}
           {ordered.map(name => {
             const state = filters[name] ?? "idle";
             const color = tagColors[name.trim().toLowerCase()];

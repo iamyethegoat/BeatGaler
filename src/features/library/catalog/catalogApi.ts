@@ -49,7 +49,16 @@ export interface CatalogBeatDto {
   shared?: boolean;
   /** Ola 5: a saved copy of someone else's beat. Only the detail says where it came from (`source: null`: the author's account is gone). */
   copy?: { savedAt: string; sourceBeatId?: string; source?: { userId: string; handle: string } | null } | null;
+  /** Ola 6 · mixed Gallery (only with Cowork): whose beat it is (null: mine) and the grant an edit of it goes through. A shared item comes
+   *  with `id` = its key in this Gallery (catalogSharedItems) and `ownerBeatId` = the owner's beatId. */
+  owner?: CatalogOwnerCard | null;
+  grant?: CatalogItemGrant | null;
+  ownerBeatId?: string;
 }
+/** The owner's public card (never an e-mail; there is no avatar on the server). */
+interface CatalogOwnerCard { userId: string; handle: string; displayName: string }
+/** What a collaborator's edit of a shared beat names: the grant, its version and the era/epoch of the OWNER's library. */
+interface CatalogItemGrant { grantId: string; grantVersion: string; era: string; epoch: string }
 
 export interface CatalogPage {
   items: CatalogBeatDto[];
@@ -65,6 +74,8 @@ export interface CatalogPage {
   nextCursor: string | null;
   previousCursor: string | null;
   resumeCursor: string;
+  /** Ola 6: shared beats I can see (only with Cowork). */
+  totalShared?: number;
 }
 export interface CatalogLegacyPage extends CatalogPage {
   resolution: "exact" | "last" | "empty";
@@ -73,7 +84,9 @@ export interface CatalogLegacyPage extends CatalogPage {
   anchorOrdinal: number;
 }
 export interface CatalogFacet { key: string; label: string; count: number; representativeBeatId: string }
-export interface CatalogFacetsPage { items: CatalogFacet[]; startOrdinal: number; totalFacets: number; nextCursor: string | null; revision: string }
+export interface CatalogFacetsPage { items: CatalogFacet[]; startOrdinal: number; totalFacets: number; nextCursor: string | null; revision: string; /** Ola 6 (only with Cowork, scope ACTIVE). */ sharedFacet?: CatalogSharedFacet | null }
+/** Ola 6: the fixed «Shared» tag of the tag bar: how many shared beats I see; its filter is `shared: "only"`. */
+interface CatalogSharedFacet { key: "SHARED"; label: string; count: number; fixed: true }
 
 export interface CatalogQueryFilters {
   state: CatalogState;
@@ -85,6 +98,8 @@ export interface CatalogQueryFilters {
   folder?: string;
   /** Ola 4: only the beats outside every folder (the Gallery without a search or a tag). Never with `folder`. */
   loose?: boolean;
+  /** Ola 6: only the beats friends share with me (the fixed «Shared» tag). Never with `folder` or `loose` (withFolderScope). */
+  shared?: "only";
 }
 export interface CatalogListRequest extends Partial<CatalogQueryFilters> {
   /** Ola 4: only the public (or only the private) beats. */
@@ -131,6 +146,7 @@ function buildQuery(req: CatalogListRequest): string {
   if (req.folder) p.set("folder", req.folder);
   if (req.loose) p.set("loose", "true");
   if (req.visibility) p.set("visibility", req.visibility);
+  if (req.shared) p.set("shared", req.shared);
   if (req.limit !== undefined) p.set("limit", String(req.limit));
   if (req.includeTotal) p.set("includeTotal", "true");
   if (req.cursor) p.set("cursor", req.cursor);

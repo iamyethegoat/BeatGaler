@@ -45,6 +45,7 @@ import { publicProfilePath } from "../../profile/publicProfileApi";
 import { useMyProfile } from "../../profile/useMyProfile";
 import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
+import { useSharedGallery } from "./useSharedGallery";
 
 /** Whether the account signs in with X (Edit profile: its @ may be its X username). */
 const readXConnected = () => getBeatGalerAccountInfo().then((account) => Boolean(account.providers?.x?.connected));
@@ -72,6 +73,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   useOpenSavedCopy(services.mutations, setDrawer);
+  // Ola 6: the beats friends share with me, mixed in the Gallery (only with Cowork). TODO(ola6w-edit): pass the Edit window's entry as `openEditor`.
+  const shared = useSharedGallery({ services, scrollerRef, filters: scope.filters, actions, setDrawer });
+  const sharedOpen = Boolean(drawer && shared.isShared(drawer.beat.id));
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
   const planName = scope.settings.plans.current?.label ?? null;
@@ -88,6 +92,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     onDrop: (event) => {
       const action = routeDrop(event);
       if (action.type === "alert") { void appAlert({ title: action.title, message: action.message }); return; }
+      if (action.type !== "import" && shared.refusesDrop(action.beatId)) return; // Ola 6: a friend's beat changes only through Edit
       if (actions.rejectOfflineMutation(action.type === "import" ? "Importing beats" : "Updating a beat")) return;
       if (action.type === "import") { setDroppedFile(action.file); scope.imports.setShowAdd(true); }
       else if (action.type === "replace-audio") void scope.editor.replaceAudioByDrop(action.beatId, action.file);
@@ -103,7 +108,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder } = scope.filters;
   const upgradable = canUpgrade(scope.settings.plans.current);
   // Ola 4: las carpetas (pilas delante de la rejilla, carpeta abierta, «Add to folder») y el perfil del dueño, solo si el servidor los anuncia.
-  const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0;
+  const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0 || scope.filters.sharedOnly;
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true) });
   const openProfile = useMemo(() => {
     const owner = profile.current;
@@ -145,15 +150,23 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     if (selectedCount > 20 || selected.length !== selectedCount) actions.notify(errorNotice("Choose up to 20 beats individually."));
     else if (selectedCount) setSending(selected);
   } : undefined, [send, selected, selectedCount, actions]);
+  // «All» and «Clear filters» also turn the «Shared» tag off.
+  const { sharedOnly, setSharedOnly } = scope.filters;
+  const clearTagFilters = useCallback(() => { actions.clearTagFilters(); if (sharedOnly) setSharedOnly(false); }, [actions, sharedOnly, setSharedOnly]);
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
     openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, onBack: folders.inFolder ? leaveFolder : undefined,
-  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder]);
+    clearTagFilters, sharedTag: shared.sharedTag,
+  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder, clearTagFilters, shared.sharedTag]);
   // Las acciones tienen identidad fija: una tarjeta (con memo) solo se vuelve a dibujar cuando cambian SUS datos.
   const renderCard = (item: CatalogBeatDto, ordinal: number) => {
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
+    // Ola 6: a friend's beat: its own menu (Play, Download, Save a copy, Edit, Leave), the owner's face, no stars and nothing of mine.
+    const theirs = shared.cardProps(beat);
+    if (theirs) return <CatalogBeatCard {...actions} {...theirs} beat={beat} playbackInteractive={Boolean(item.playback)}
+      playing={audio.playingId === beat.id && audio.isPlaying} selected={false} selectedCount={selectedCount} selectMode={selectMode} />;
     return (
       <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
         onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} onVisibility={visibility.fromMenu} showPublic={services.visibility === true && !beat.copy && item.visibility === "PUBLIC" && !moderation.hiddenBeatIds.has(beat.id)}
@@ -191,7 +204,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
                 // E83: la BeatCard original de una subida en curso (logo de BeatGaler girando sobre la portada, sin reproducción): ocupa el primer hueco de la rejilla.
                 <ProvisionalBeatCard beat={beat} />) }))]}
               cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
-              onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); scope.filters.clearTagFilters(); }} />
+              onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); clearTagFilters(); }} />
           </div>
         </>}
       </div>
@@ -222,11 +235,11 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onReleaseAudio={() => { if (audio.playingId === drawer.beat.id) scope.transport.releaseFile(); }}
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
-          mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          onSaveVisibility={scope.connectionState === "online" ? visibility.save : undefined} bulkVisibility={services.visibility}
+          mutationAllowed={scope.connectionState === "online"} onWebSave={sharedOpen ? shared.drawerSave : scope.editor.saveWebDrawer}
+          onSaveVisibility={scope.connectionState === "online" && !sharedOpen ? visibility.save : undefined} bulkVisibility={services.visibility}
           // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={actions.onCloudFiles} onPublish={actions.onUpload} onCopyLink={sharing.handlers?.onCopyLink} />
+          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
@@ -236,7 +249,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
           onAddBeat={openAdd}
-          onDetail={actions.onDetail} onEdit={actions.onEdit} onDelete={actions.onDelete} onAddToQueue={actions.onAddToQueue} />
+          onDetail={(shared.routed ?? actions).onDetail} onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>

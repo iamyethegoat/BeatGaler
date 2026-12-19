@@ -14,6 +14,7 @@ import { useTagColors } from "../lib/tagColors";
 import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
+import { userAvatar } from "../features/social/userAvatar";
 import { Chip, Dot, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
 
 interface Props {
@@ -53,6 +54,9 @@ interface Props {
   onBulkAddToFolder?: () => void;
   /** Present inside an open folder: the menu can take the beat out of it. */
   onRemoveFromFolder?: (beat: Beat) => void;
+  /** Ola 6: a friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
+  onKeepCopy?: (beat: Beat) => void;
+  onLeave?: (beat: Beat) => void;
 }
 
 /**
@@ -122,6 +126,7 @@ function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onDetail, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
   shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
+  onKeepCopy, onLeave,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -223,7 +228,15 @@ function BeatCard({
   };
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
-  const menuEntries: MenuEntry[] = !menu ? [] : bulkMenu ? [
+  const owner = beat.sharedBy;
+  const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
+    // Ola 6: only the owner rates, shares, moves or removes it; a collaborator plays, downloads every file, keeps a copy, edits it or leaves.
+    { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },
+    { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
+    ...(onKeepCopy ? [{ id: "copy", label: "Save a copy", icon: "plus", run: () => onKeepCopy(beat) } as const] : []),
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
+    ...(onLeave ? [{ kind: "separator", id: "s" } as const, { id: "leave", label: "Leave", icon: "out", danger: true, run: () => onLeave(beat) } as const] : []),
+  ] : bulkMenu ? [
     ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
     { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
     ...(onBulkSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: onBulkSend } as const] : []),
@@ -340,7 +353,9 @@ function BeatCard({
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>
       </div>
       <div className="bg-card-line">
-        <Stars value={beat.rating} />
+        {owner
+          ? <img className="bg-card-owner" src={userAvatar({ userId: owner.userId, handle: owner.handle, displayName: owner.displayName })} alt={`Shared by ${owner.displayName}`} title={`Shared by @${owner.handle}`} />
+          : <Stars value={beat.rating} />}
         {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
