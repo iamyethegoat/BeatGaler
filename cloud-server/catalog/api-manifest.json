@@ -1581,7 +1581,7 @@
         "400 INPUT_INVALID (reason COWORK_LIST|CURSOR)",
         "400 CURSOR_INVALID"
       ],
-      "notes": "Pendientes solo describen el destino; un enlace abierto es un permiso pendiente sin guestId. targetId solo cuando está activo."
+      "notes": "Pendientes solo describen el destino; un enlace abierto es un permiso pendiente sin guestId. targetId: el dueño (side=mine) lo ve siempre; el invitado, solo cuando está activo."
     },
     {
       "status": "delivered",
@@ -1625,7 +1625,7 @@
       "method": "POST",
       "path": "/cowork/links/preview",
       "body": "{token}",
-      "response": "200 {state, target, name, ownerId, era, epoch, expiresAt, grantId|null}",
+      "response": "200 {state, target, name, ownerId, owner {userId, handle, displayName}, era, epoch, expiresAt, grantId|null}",
       "errors": [
         "404 NOT_FOUND (desconocido, usado por otra cuenta, vencido, cancelado, propio, bloqueo o destino no disponible)"
       ],

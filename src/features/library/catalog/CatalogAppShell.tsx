@@ -38,6 +38,8 @@ import { publisherEnabled } from "../../publishing/publisherSwitch";
 import { useGallerySharing } from "../../sharing/useGallerySharing";
 import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
 import { InboxLayer } from "../../social/inbox/InboxObject";
+import { isSharedWithMe, useCoworkInvite } from "../../social/cowork/useCoworkInvite";
+import { useCoworkOpen } from "../../social/cowork/coworkOpen";
 import { AccountMenu } from "../shell/HeaderMenus";
 import { useCatalogBeatVisibility } from "./catalogBeatVisibility";
 import { useGalleryFolders } from "./useGalleryFolders";
@@ -126,11 +128,15 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
     }, [services]),
   });
-  const folders = useGalleryFolders({ api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering, profile, visibility: services.visibility, revision: snapshot.revision,
+  // Ola 6: «Invite to collaborate» on my own beats and folders, with the server's cowork capability.
+  const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
+  const folders = useGalleryFolders({ onInvite: invite.onInviteFolder, api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering, profile, visibility: services.visibility, revision: snapshot.revision,
     selection: { count: selectedCount, beats: scope.selection.selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null) });
   const leaveFolder = useMemo(() => () => actions.openFolder(null), [actions]);
+  // An accepted invitation is opened in the Gallery (Inbox «Open», the /collab page): the whole Gallery, where the shared item now is.
+  useCoworkOpen(() => { actions.openFolder(null); scope.filters.setSearch(""); scope.filters.clearTagFilters(); });
   // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
   const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
     filtering: filtering || folders.inFolder,
@@ -147,10 +153,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     else if (selectedCount) setSending(selected);
   } : undefined, [send, selected, selectedCount, actions]);
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
-    acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
+    acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, cowork: services.cowork ?? null, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
     openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, onBack: folders.inFolder ? leaveFolder : undefined,
-  }), [services.media, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder]);
+  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, folders.inFolder, leaveFolder]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
   const ownerEdit = useOwnerBeatEdit({ services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy, pauseGallery: chromeScope.pauseGallery,
     refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null) });
@@ -159,7 +165,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     scope.noteOrdinal(item.id, ordinal);
     const beat = scope.toBeat(item);
     return (
-      <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
+      <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} onInvite={isSharedWithMe(item) ? undefined : invite.onInvite} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
         onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} onVisibility={visibility.fromMenu} showPublic={services.visibility === true && !beat.copy && item.visibility === "PUBLIC" && !moderation.hiddenBeatIds.has(beat.id)}
         shared={!beat.copy && (sharing.sharedBeatIds.has(beat.id) || (services.visibility === true && item.shared))} beat={beat} playbackInteractive={Boolean(item.playback)}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
@@ -171,7 +177,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}
-      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} />}
+      {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
         <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
@@ -249,6 +255,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       </ObjectLayer>}
       {visibility.layer}
       {folders.layer}
+      {invite.layer}
       {profile.layer}
       {moderation.layer}
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />

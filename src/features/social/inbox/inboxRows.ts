@@ -1,6 +1,7 @@
 // Ola 5 · W2 — what each Inbox notice shows, by kind (pure). A kind the Web does not know gives null and is left out, so later
 // waves add kinds without breaking the Web. Words follow the approved Inbox (Studio, Gallery2 Visual).
 import type { Notification, UserCard } from "../socialApi";
+import { coworkInviteNote } from "../cowork/coworkText";
 
 /** A part of the row's title: names go in bold. */
 export type TitlePart = string | { bold: string };
@@ -16,6 +17,8 @@ export interface InboxRowModel {
   actions: InboxAction[];
   /** FRIEND_REQUEST: the request that Accept and Decline answer. */
   requestId?: string;
+  /** COWORK_INVITE: the grant that Accept and Decline answer, what it covers and its name. */
+  cowork?: { grantId: string; target: "BEAT" | "FOLDER"; name: string };
   beatId?: string;
   beatName?: string;
   /** BEAT_RECEIVED: what its download is tagged with. */
@@ -61,6 +64,14 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       if (!actor || !requestId) return null;
       const actions = notice.actions.filter((action): action is InboxAction => action === "ACCEPT" || action === "DECLINE");
       return { ...base, actor, title: [{ bold: nameOf(actor) }, " sent you a friend request"], actions, requestId };
+    }
+    case "COWORK_INVITE": {
+      const grantId = text(notice.subject.grantId);
+      const target = notice.subject.target === "FOLDER" ? "FOLDER" : "BEAT";
+      const name = text(notice.subject.name) || (target === "FOLDER" ? "a folder" : "a beat");
+      if (!actor || !grantId) return null;
+      const actions = notice.actions.filter((action): action is InboxAction => action === "ACCEPT" || action === "DECLINE");
+      return { ...base, actor, title: [{ bold: nameOf(actor) }, " invited you to ", { bold: name }], note: coworkInviteNote(target), actions, cowork: { grantId, target, name } };
     }
     case "FRIEND_ACCEPTED":
       if (!actor) return null;

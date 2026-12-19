@@ -8,6 +8,7 @@ const { COWORK, HISTORY_PAGE, expectedVersion } = require('./history-contract');
 const { insertDoorInTx } = require('./door-store');
 const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
 const { enabled, validGrant, availableBeat, availableFolder, ownerOf, requirePlan } = require('./cowork-access');
+const { publicProfileSql } = require('./public-visibility');
 
 const conflict = code => new CatalogQueryError(code, 409, 'cowork request conflict', {});
 const valid = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
@@ -22,6 +23,9 @@ const describedSql = `FROM catalog_cowork c JOIN catalog_libraries l ON l.user_i
   LEFT JOIN catalog_beats b ON b.user_id=c.user_id AND b.generation_id=c.generation_id AND b.beat_id=c.beat_id
   WHERE l.authority='POSTGRES'
     AND NOT EXISTS (SELECT FROM control_plane_flush_quarantine q WHERE q.user_id=c.user_id AND q.resolved_at IS NULL)`;
+// The owner's card on a link's preview, as the gallery shows it (cowork-gallery OWNER_CARD_SQL): public handle or username, never more.
+const ownerCardSql = `(SELECT json_build_object('userId', ou.id, 'handle', coalesce(op.handle, ou.username), 'displayName', coalesce(op.handle, ou.username))
+  FROM users ou LEFT JOIN catalog_public_profiles op ON op.user_id = ou.id AND ${publicProfileSql('op')} WHERE ou.id = c.user_id) AS owner`;
 const unblockedSql = other => `NOT EXISTS (SELECT FROM social_blocks WHERE (blocker_id,blocked_id) IN ((c.user_id,${other}),(${other},c.user_id)))`;
 
 async function targetName(client, uid, gen, beatId, folderId) {
@@ -143,7 +147,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
   // cancelled, the owner's own, a block either way, an unavailable target or owner. Once accepted, it keeps describing the grant to its guest.
   async function linkOf(userId, token) {
     const link = typeof token === 'string' && TOKEN_RE.test(token) && valid(userId) ? (await pool.query(`SELECT c.grant_id AS "grantId",
-      c.state, c.user_id AS "ownerId", l.authority_era::text AS era, l.authority_epoch::text AS epoch, c.expires_at AS "expiresAt", ${targetSql}
+      c.state, c.user_id AS "ownerId", l.authority_era::text AS era, l.authority_epoch::text AS epoch, c.expires_at AS "expiresAt", ${targetSql}, ${ownerCardSql}
       ${describedSql} AND c.token_hash=$1 AND c.user_id<>$2 AND ${unblockedSql('$2')}
         AND ((c.state='ACTIVE' AND c.guest_id=$2) OR (c.state='PENDING' AND c.guest_id IS NULL AND c.expires_at>now()))
         AND EXISTS (SELECT FROM users u WHERE u.id=$2 AND u.provisional_id IS NULL)`, [tokenHashOf(token), userId])).rows[0] : null;
@@ -151,7 +155,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
     return link;
   }
 
-  // → { state, target, name, ownerId, era, epoch, expiresAt, grantId } (grantId only once it is the caller's own active grant)
+  // → { state, target, name, ownerId, owner{userId,handle,displayName}, era, epoch, expiresAt, grantId } (grantId only once it is the caller's own active grant)
   async function previewLink({ userId, token }) {
     const { grantId, expiresAt, ...link } = await linkOf(userId, token);
     return { ...link, expiresAt: expiresAt.toISOString(), grantId: link.state === 'ACTIVE' ? grantId : null };
@@ -222,6 +226,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
   }
 
   // Pending grants expose only a description and the context needed to respond. An open invite link is a pending grant without guestId.
+  // The owner sees the target of their own pending grants too (who is invited to what); a guest sees it once active.
   async function list({ userId, side, limit = HISTORY_PAGE.default, cursor = null, grantId = null }) {
     if (!['mine','received'].includes(side) || !Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE.max ||
         (grantId !== null && !validGrant(grantId))) throw inputInvalid('COWORK_LIST');
@@ -230,7 +235,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
     if (after && after.scope !== scope) throw inputInvalid('CURSOR');
     const rows = (await pool.query(`SELECT c.grant_id AS "grantId", c.state, c.version::text AS version,
       c.user_id AS "ownerId", c.guest_id AS "guestId", l.authority_era::text AS era, l.authority_epoch::text AS epoch,
-      ${targetSql}, CASE WHEN c.state='ACTIVE' THEN coalesce(c.beat_id,c.folder_id) END AS "targetId"
+      ${targetSql}, ${side === 'mine' ? 'coalesce(c.beat_id,c.folder_id)' : "CASE WHEN c.state='ACTIVE' THEN coalesce(c.beat_id,c.folder_id) END"} AS "targetId"
       ${describedSql} AND c.${side === 'mine' ? 'user_id' : 'guest_id'}=$1 AND ${unblockedSql('c.guest_id')}
         AND (c.state='ACTIVE' OR (c.state='PENDING' AND c.expires_at>now()))
         AND ($2::uuid IS NULL OR c.grant_id>$2) AND ($3::uuid IS NULL OR c.grant_id=$3)

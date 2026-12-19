@@ -768,11 +768,15 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   await assert.rejects(pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,beat_id,token_hash,token_kek_version) VALUES ($1,$2,$3,$4,1)`,
     [A.userId, A.generationId, beatId, sha('second')]), { code: '23505' }, 'one open link per target');
   const mine = (await cw.list({ userId: A.userId, side: 'mine' })).items;
-  assert.deepEqual(mine.map((g) => [g.grantId, g.state, g.guestId, g.target, g.name]), [[link.grantId, 'PENDING', null, 'BEAT', 'Open session']]);
+  assert.deepEqual(mine.map((g) => [g.grantId, g.state, g.guestId, g.target, g.name, g.targetId]), [[link.grantId, 'PENDING', null, 'BEAT', 'Open session', beatId]],
+    'the owner sees the target of a pending grant');
 
   // 2) Before accepting: the minimum to decide. Every refusal is the same 404.
-  assert.deepEqual(await cw.previewLink({ userId: C.userId, token }), { state: 'PENDING', ownerId: A.userId, era: String(A.era), epoch: String(A.epoch),
+  const { owner: card, ...preview } = await cw.previewLink({ userId: C.userId, token });
+  assert.deepEqual(preview, { state: 'PENDING', ownerId: A.userId, era: String(A.era), epoch: String(A.epoch),
     target: 'BEAT', name: 'Open session', expiresAt: link.expiresAt, grantId: null });
+  assert.deepEqual(Object.keys(card).sort(), ['displayName', 'handle', 'userId']);
+  assert.equal(card.userId, A.userId, 'the preview names its owner, no more than a card');
   await gone(C, newToken(), 'unknown token');
   await gone(C, 'not-a-token', 'malformed token');
   await gone(A, token, 'the owner');

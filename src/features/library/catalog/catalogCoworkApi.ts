@@ -21,15 +21,16 @@ import type { MediaAccessWire } from "./catalogMediaClient";
 
 export type CoworkSide = "mine" | "received";
 export type CoworkState = "PENDING" | "ACTIVE" | "CLOSED";
-/** A grant on a beat or on a folder (all it holds now and later). `guestId` null: an invite link nobody accepted yet. `targetId` only once active. */
+/** A grant on a beat or on a folder (all it holds now and later). `guestId` null: an invite link nobody accepted yet. `targetId`: always on the
+ *  owner's side ("mine"); on the guest's, only once active. */
 export interface CoworkGrant { grantId: string; state: "PENDING" | "ACTIVE"; version: string; ownerId: string; guestId: string | null; era: string; epoch: string; target: "BEAT" | "FOLDER"; name: string | null; targetId: string | null }
 /** A grant to answer or close, as the list gives it. */
 export type CoworkGrantRef = Pick<CoworkGrant, "grantId" | "version" | "era" | "epoch">;
 export interface CoworkGrantResult { grantId: string; state: CoworkState; version: string; replay: boolean }
 /** `path` null on a repeat once the link was accepted, cancelled or expired: there is nothing to copy any more. */
 export interface CoworkInviteLink extends CoworkGrantResult { expiresAt: string; path: string | null }
-/** `grantId` only once it is the caller's own active grant. */
-export interface CoworkLinkPreview { state: "PENDING" | "ACTIVE"; target: "BEAT" | "FOLDER"; name: string; ownerId: string; era: string; epoch: string; expiresAt: string; grantId: string | null }
+/** `grantId` only once it is the caller's own active grant. `owner`: the owner's card (public handle or username). */
+export interface CoworkLinkPreview { state: "PENDING" | "ACTIVE"; target: "BEAT" | "FOLDER"; name: string; ownerId: string; owner?: { userId: string; handle: string; displayName: string } | null; era: string; epoch: string; expiresAt: string; grantId: string | null }
 /** What a collaborator may change: everything but the rating (only the owner rates). */
 export type CoworkPatch = Omit<CatalogMetadataPatch, "rating">;
 export interface CoworkBeat { beatId: string; version: string; etag: string; metadata: Omit<CoworkPatch, "artwork">; slots: Array<{ slotKey: string; role: string; filename: string | null }> }

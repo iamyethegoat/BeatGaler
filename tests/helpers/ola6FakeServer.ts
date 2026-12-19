@@ -80,7 +80,8 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       done.set(`${viewerId}|${key}`, { hash, result: effect.result });
       return json(effect.status ?? 200, { ...effect.result, replay: false }, effect.etag === undefined ? {} : { ETag: `"${effect.etag}"` });
     };
-    const dtoOfGrant = (g: FakeGrant) => ({ grantId: g.grantId, state: g.state, version: String(g.version), ownerId: g.ownerId, guestId: g.guestId, ...library(g.ownerId), target: g.target, name: g.name, targetId: g.state === "ACTIVE" ? g.targetId : null });
+    // The owner sees the target of their own pending grants; a guest only once active.
+    const dtoOfGrant = (g: FakeGrant) => ({ grantId: g.grantId, state: g.state, version: String(g.version), ownerId: g.ownerId, guestId: g.guestId, ...library(g.ownerId), target: g.target, name: g.name, targetId: g.state === "ACTIVE" || g.ownerId === viewerId ? g.targetId : null });
     const result = (g: FakeGrant) => ({ grantId: g.grantId, state: g.state, version: String(g.version) });
 
     // ---- history: only the viewer's own beats ----
@@ -140,7 +141,7 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       const g = state.grants.find((x) => x.token !== undefined && x.token === body?.token && x.ownerId !== viewerId
         && ((x.state === "PENDING" && x.guestId === null) || (x.state === "ACTIVE" && x.guestId === viewerId)));
       if (!g) return notFound();
-      if (path.endsWith("/preview")) return json(200, { state: g.state, target: g.target, name: g.name, ownerId: g.ownerId, ...library(g.ownerId), expiresAt: "2026-12-26T00:00:00.000Z", grantId: g.state === "ACTIVE" ? g.grantId : null });
+      if (path.endsWith("/preview")) return json(200, { state: g.state, target: g.target, name: g.name, ownerId: g.ownerId, owner: { userId: g.ownerId, handle: g.ownerId.replace(/^u-/, ""), displayName: g.ownerId.replace(/^u-/, "") }, ...library(g.ownerId), expiresAt: "2026-12-26T00:00:00.000Z", grantId: g.state === "ACTIVE" ? g.grantId : null });
       return once(g.ownerId, () => {
         if (g.state === "PENDING") { Object.assign(g, { state: "ACTIVE", guestId: viewerId, version: g.version + 1 }); if (!state.friends.includes(g.ownerId)) state.friends.push(g.ownerId); }
         return { result: result(g) };
