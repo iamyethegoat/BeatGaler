@@ -664,6 +664,9 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       // Contadores, reserva consumida una vez, revisión, evento y resultado en la misma transacción.
       const { revision } = await publish({ counters: o.kind === 'IMPORT' ? { active: 1, pending: -1 } : { active: 0, pending: 0 } });
       if (o.kind === 'IMPORT') await client.query("UPDATE catalog_reservations SET state = 'CONSUMED', resolved_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
+      // Ola 8 (0110): subir un beat cumple la meta FIRST_BEAT de quien lo subió (el colaborador, si es delegada): sus piezas se regalan en
+      // esta misma transacción. Idempotente; sin la meta en el catálogo de piezas no hace nada.
+      if (o.kind === 'IMPORT') await client.query("SELECT look_reach($1, 'FIRST_BEAT')", [o.delegated && actorId ? actorId : uid]);
       const { eventSeqs: [eventSeq] } = await publish({ events: [{
         kind: 'BEAT_PATCHED', beatId: o.beat_id, version: beatVersion, operationId,
         payload: { kind: o.kind, slots: installed.map((i) => i.slotKey), ...(artworkUnlinked ? { artworkUnlinked } : {}) },

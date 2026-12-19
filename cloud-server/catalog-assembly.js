@@ -186,6 +186,10 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const stopInboxSweep = social
     ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
     : null;
+  // Ola 8: la foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404.
+  const looks = catalogConfig.looksEnabled && authority
+    ? require('./looks/routes').buildLooks({ pool, store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool) })
+    : null;
   const publicSide = assemblePublicSide({ pool, authority, doors, queries });
   const { history, cowork } = assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
@@ -202,8 +206,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep };
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}`);
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact

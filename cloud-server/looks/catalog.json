@@ -1,0 +1,195 @@
+{
+  "schema": "beatgaler.looks-catalog",
+  "version": 2,
+  "note": "Ola 8 · piezas de la foto de perfil (DISENO-OLA8). Se carga con: node operator/looks-cli.js sync --database-url ... [--apply]. colors genera los 48 tonos (los 16 colores del dueño, más oscuros y más claros) con la fórmula en OKLCH; cada tono es un fondo y una silueta. Las cuentas guardan el id de la pieza (bg-rosa-claro, sil-rosa-claro), nunca el color: cambiar la fórmula, un color base o un tono suelto (overrides) y volver a cargar cambia todas las fotos que lo usan, sin migrar datos. starter: los 48 entran en el sorteo al crear la cuenta (decisión del dueño, 19-dic: totalmente al azar). Invitaciones: INVITE_1 (silueta Oro) e INVITE_3 (fondo Aurora) son provisionales; INVITE_10 e INVITE_PAID_1 se agregan cuando exista su pieza dibujada.",
+  "colors": {
+    "starter": true,
+    "formula": {
+      "dark": {
+        "suffix": "oscuro",
+        "nameSuffix": "oscuro",
+        "lightness": 0.72,
+        "chroma": 1.08,
+        "note": "L × 0.72, C × 1.08"
+      },
+      "light": {
+        "suffix": "claro",
+        "nameSuffix": "claro",
+        "towardWhite": 0.45,
+        "chroma": 0.95,
+        "note": "L + (1 − L) × 0.45, C × 0.95"
+      }
+    },
+    "base": [
+      {
+        "key": "azul-marino",
+        "name": "Azul marino",
+        "hex": "#003366"
+      },
+      {
+        "key": "rosa",
+        "name": "Rosa",
+        "hex": "#FF3399"
+      },
+      {
+        "key": "rojo",
+        "name": "Rojo",
+        "hex": "#CC0000"
+      },
+      {
+        "key": "amarillo",
+        "name": "Amarillo",
+        "hex": "#FFCC00"
+      },
+      {
+        "key": "cafe",
+        "name": "Café",
+        "hex": "#996600"
+      },
+      {
+        "key": "bosque",
+        "name": "Verde bosque",
+        "hex": "#006600"
+      },
+      {
+        "key": "lima",
+        "name": "Lima",
+        "hex": "#8AE302"
+      },
+      {
+        "key": "aqua",
+        "name": "Aqua",
+        "hex": "#02A797"
+      },
+      {
+        "key": "verde",
+        "name": "Verde",
+        "hex": "#009900"
+      },
+      {
+        "key": "grafito",
+        "name": "Grafito",
+        "hex": "#333333"
+      },
+      {
+        "key": "naranja",
+        "name": "Naranja",
+        "hex": "#FF6600"
+      },
+      {
+        "key": "morado",
+        "name": "Morado",
+        "hex": "#660099"
+      },
+      {
+        "key": "salmon",
+        "name": "Salmón",
+        "hex": "#FF6666"
+      },
+      {
+        "key": "azul-cielo",
+        "name": "Azul cielo",
+        "hex": "#0099CC"
+      },
+      {
+        "key": "gris",
+        "name": "Gris",
+        "hex": "#93A0A4"
+      },
+      {
+        "key": "crema",
+        "name": "Crema",
+        "hex": "#F0F0D8"
+      }
+    ],
+    "overrides": {}
+  },
+  "items": [
+    {
+      "id": "sil-oro",
+      "slot": "SILHOUETTE",
+      "name": "Oro",
+      "asset": {
+        "kind": "COLOR",
+        "color": "#D4AF37"
+      },
+      "sort": 900
+    },
+    {
+      "id": "bg-aurora",
+      "slot": "BACKGROUND",
+      "name": "Aurora",
+      "asset": {
+        "kind": "GRADIENT",
+        "angle": 135,
+        "stops": [
+          "#5FCCFF",
+          "#B66DEF",
+          "#FF3399"
+        ]
+      },
+      "sort": 900
+    },
+    {
+      "id": "hat-beta",
+      "slot": "HAT",
+      "name": "Beta Hat",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/hat-beta.svg"
+      },
+      "welcome": true,
+      "sort": 1
+    },
+    {
+      "id": "ears-light",
+      "slot": "EARS",
+      "name": "Headphones (light)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/ears-light.svg"
+      },
+      "sort": 1
+    },
+    {
+      "id": "ears-dark",
+      "slot": "EARS",
+      "name": "Headphones (dark)",
+      "asset": {
+        "kind": "SVG",
+        "src": "/looks/ears-dark.svg"
+      },
+      "sort": 2
+    }
+  ],
+  "milestones": [
+    {
+      "id": "FIRST_BEAT",
+      "metric": "BEATS_UPLOADED",
+      "target": 1,
+      "items": [
+        "ears-light",
+        "ears-dark"
+      ],
+      "sort": 1
+    },
+    {
+      "id": "INVITE_1",
+      "metric": "INVITES_JOINED",
+      "target": 1,
+      "items": [
+        "sil-oro"
+      ],
+      "sort": 10
+    },
+    {
+      "id": "INVITE_3",
+      "metric": "INVITES_JOINED",
+      "target": 3,
+      "items": [
+        "bg-aurora"
+      ],
+      "sort": 11
+    }
+  ]
+}

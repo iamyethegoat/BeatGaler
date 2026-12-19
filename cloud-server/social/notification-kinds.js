@@ -13,6 +13,7 @@ const NOTIFICATION_KINDS = Object.freeze({
   BEAT_RECEIVED: kindRow(90, false),
   COPY_SAVED: kindRow(30, true),
   PACK_ACTIVITY: kindRow(30, true),
+  LOOK_GIFT: kindRow(90, false), // Ola 8 (0110): una pieza para la foto, regalada por el dueño de BeatGaler
 });
 
 const MAX_ACTORS = 3;
