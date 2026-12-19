@@ -9,6 +9,7 @@ const { CatalogAuthorityError } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { COWORK, HISTORY_PAGE } = require('./history-contract');
 const { enabled, ownerOf, scopeSql } = require('./cowork-access');
+const { listSharedFolders } = require('./cowork-gallery');
 
 const docKey = (field) => (field === 'crop' ? 'image_crop' : field);
 const metadataOf = (legacyJson) => {
@@ -70,7 +71,12 @@ function createCoworkReads({ pool, libraryTx, catalogConfig, resolveAccess, curs
     });
   }
 
-  return Object.freeze({ listBeats, getBeat });
+  // GET /cowork/folders → { items: [{ grantId, grantVersion, ownerId, era, epoch, folderId, name, beatCount, covers[], owner }] }: las
+  // carpetas compartidas conmigo, para dibujarlas junto a las mías (cowork-gallery.listSharedFolders). Sus beats se listan en la galería
+  // (GET /beats?shared=only&grant=<grantId>) y se leen por su permiso como cualquier otro compartido.
+  const listFolders = ({ userId } = {}) => listSharedFolders(pool, userId, resolveAccess);
+
+  return Object.freeze({ listBeats, getBeat, listFolders });
 }
 
 module.exports = { createCoworkReads };

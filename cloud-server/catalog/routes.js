@@ -26,7 +26,8 @@
 //  - Historial (Ola 6, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND antes de leer nada): solo el dueño, sobre su biblioteca.
 //    GET /beats/:id/history, GET /beats/:id/history/:historyId, POST /beats/:id/history/:historyId/files/:slotKey/access y
 //    POST /beats/:id/history/:historyId/restore (Idempotency-Key, era/época, If-Match "N", {keepCurrentName?: true}).
-//  - Cowork (Ola 6, además BEATGALER_COWORK_ENABLED; apagada → 404): GET /cowork, invitaciones y enlaces, respuestas y cierres de un
+//  - Cowork (Ola 6, además BEATGALER_COWORK_ENABLED; apagada → 404): GET /cowork, GET /cowork/folders (carpetas compartidas conmigo),
+//    invitaciones y enlaces (solo de carpetas desde el 19-dic-2026: uno de beat → 400 SCOPE_FOLDER_ONLY), respuestas y cierres de un
 //    permiso (If-Match "N" del permiso), lecturas y PATCH del colaborador sobre el beat del dueño y sus operaciones REPLACE con Direct B.
 //    El actor sale siempre de la sesión; el dueño, del permiso validado. A quien no es el dueño, el plan del dueño nunca se le revela:
 //    PLAN_REQUIRED se responde como el mismo 404. Las órdenes del colaborador llevan la era y la época de la biblioteca del DUEÑO.
@@ -391,6 +392,8 @@ function mountOla6(router, { history, cowork, operations, direct, handle }) {
   // Cowork: permisos. side=mine (los que concedí) | received (los que me concedieron).
   router.get(`${P}/cowork`, withCowork(async (req, _res, userId) => ({ body: await cowork.grants.list({ userId, side: queryValue(req, 'side'), limit: queryLimit(req),
     cursor: queryValue(req, 'cursor') ?? null, grantId: queryValue(req, 'grantId') ?? null }) })));
+  // Las carpetas compartidas conmigo (Ola 6: solo se colabora en carpetas), con su portada y la ficha del dueño.
+  router.get(`${P}/cowork/folders`, withCowork(async (_req, _res, userId) => ({ body: await asGuest(cowork.reads.listFolders({ userId })) })));
   router.post(`${P}/cowork/invites`, withCowork(async (req, _res, userId) => {
     const b = body(req);
     return created(await cowork.grants.invite({ userId, ...writeHeaders(req), friendId: b.friendId, beatId: b.beatId ?? null, folderId: b.folderId ?? null }));

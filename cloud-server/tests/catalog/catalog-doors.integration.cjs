@@ -135,9 +135,11 @@ test('S7: PATCH del invitado comparte CAS, protege la portada anterior y dedupli
   const ports = { pool, libraryTx, catalogConfig, resolveAccess };
   const { doorStore } = buildDoors({ ...ports, enabled: true, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys });
   const cowork = createCowork({ ...ports, graph, inbox: createInbox({ pool }) });
+  // Solo carpetas (decisión del propietario, 19-dic-2026): el beat se comparte por su carpeta.
+  const { folder: shared } = await createFolders({ libraryTx }).create({ ...hdr, idempotencyKey: key(), name: 'Edit', beatIds: [beatId] });
   const acceptFor = async (friendId) => {
     await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [owner.userId, friendId]);
-    const { grantId } = await cowork.invite({ ...hdr, friendId, beatId, idempotencyKey: key() });
+    const { grantId } = await cowork.invite({ ...hdr, friendId, folderId: shared.folderId, idempotencyKey: key() });
     const { version: grantVersion } = await cowork.accept({ ...hdr, userId: friendId, grantId, ifMatch: '"1"', idempotencyKey: key() });
     return { grantId, grantVersion };
   };
@@ -335,12 +337,16 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     const inbox = createInbox({ pool });
     const services = { graph, pool, libraryTx, catalogConfig, inbox, resolveAccess: async () => catalogLimits(null) };
     const cw = createCowork(services);
-    const invite = { ...hdrOf(A), friendId: V.userId, beatId: beatA, idempotencyKey: key() };
+    const folders = createFolders({ libraryTx });
+    const header = () => ({ ...hdrOf(A), idempotencyKey: key() });
+    // Solo carpetas (decisión del propietario, 19-dic-2026): el permiso de este recorrido es el de la carpeta Studio, con beatA dentro.
+    const { folder: studio } = await folders.create({ ...header(), name: 'Studio', beatIds: [beatA] });
+    const invite = { ...hdrOf(A), friendId: V.userId, folderId: studio.folderId, idempotencyKey: key() };
     await rejects(cw.invite(invite), 'NOT_FRIENDS');
     const friend = () => pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId,V.userId]);
     await friend();
-    const expired = (await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,guest_id,beat_id,expires_at)
-      VALUES ($1,$2,$3,$4,now()-interval '1 day') RETURNING grant_id`, [A.userId,A.generationId,V.userId,beatA])).rows[0];
+    const expired = (await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,guest_id,folder_id,expires_at)
+      VALUES ($1,$2,$3,$4,now()-interval '1 day') RETURNING grant_id`, [A.userId,A.generationId,V.userId,studio.folderId])).rows[0];
     await rejects(cw.accept({ ...hdrOf(A), userId: V.userId, grantId: expired.grant_id,
       ifMatch: '"1"', idempotencyKey: key() }), 'NOT_FOUND');
     const { grantId } = await cw.invite(invite);
@@ -372,10 +378,10 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await hidden({ grantId }, 'trashed beat, member');
     await hidden({ doorToken: tLink }, 'trashed beat, link');
     await m.cmd.restoreBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: beatA, expectedVersion: await beatVersion(pool, A, beatA) }] });
+    await hidden({ grantId }, 'restored outside its folder'); // la papelera lo sacó de Studio
+    await folders.addItems({ ...header(), folderId: studio.folderId, beatIds: [beatA] });
     assert.equal((await ask({ grantId })).beatId, beatA);
 
-    const folders = createFolders({ libraryTx });
-    const header = () => ({ ...hdrOf(A), idempotencyKey: key() });
     const { folder } = await folders.create({ ...header(), name: 'Later' });
     const folderId = folder.folderId;
     const folderInvite = () => cw.invite({ ...header(), folderId, friendId: V.userId });
@@ -388,8 +394,9 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     const plan = await requirePlan(async () => catalogLimits(null), A.userId);
     const edit = () => libraryTx.mutate(A.userId, hdrOf(A), tx => requireCoworkEditInTx(tx,
       { doorStore: ds, lockUsers: graph.lockUsers, plan, actorId: V.userId, beatId: beatA, ...via, grantVersion: '2' }));
-    await hidden(via, 'empty folder despite direct access');
-    await folders.addItems({ ...header(), folderId, beatIds: [beatA] });
+    await hidden(via, 'empty folder despite access through another one');
+    await folders.addItems({ ...header(), folderId, beatIds: [beatA] }); // un beat está en una sola carpeta: sale de Studio
+    await hidden({ grantId }, 'moved out of Studio');
     assert.equal((await edit()).grantId, via.grantId);
     assert.equal((await ask(via)).beatId, beatA);
     const hold = 'mh-' + crypto.randomUUID();
@@ -403,10 +410,12 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
       VALUES ($1,$2,$3,$4,$5,1,'LINK',$6)`, [A.userId,A.generationId,copyId,B.userId,beatB,link.link.linkId]);
     await folders.addItems({ ...header(), folderId, beatIds: [copyId] });
     await hidden({ ...via, beatId: copyId }, 'copy inside shared folder');
-    await rejects(cw.invite({ ...invite, beatId: copyId, idempotencyKey: key() }), 'NOT_FOUND');
+    await rejects(cw.invite({ ...hdrOf(A), friendId: V.userId, beatId: copyId, idempotencyKey: key() }), 'INPUT_INVALID', (e) => e.detail.reason === 'SCOPE_FOLDER_ONLY');
     await folders.removeItems({ ...header(), folderId, beatIds: [beatA] });
     await rejects(edit(), 'NOT_FOUND');
     await hidden(via, 'moved out');
+    await hidden({ grantId }, 'in no folder');
+    await folders.addItems({ ...header(), folderId: studio.folderId, beatIds: [beatA] });
     assert.equal((await ask({ grantId })).beatId, beatA);
     await folders.addItems({ ...header(), folderId, beatIds: [beatA] });
     await folders.remove({ ...header(), folderId, expectedVersion: folder.version });
@@ -421,6 +430,8 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await hidden({ viewerId: B.userId }, 'purchase, not the buyer, listen');
     await pool.query("UPDATE access_doors SET state = 'REVOKED', revoked_at = now() WHERE owner_user_id = $1 AND kind = 'PURCHASE'", [A.userId]);
 
+    await folders.addItems({ ...header(), folderId: studio.folderId, beatIds: [beatA] });
+    assert.equal((await ask({ grantId })).beatId, beatA, 'back in Studio');
     await cw.revoke({ ...header(), grantId, ifMatch: '"2"' });
     await hidden({ grantId, slotKey: 'FILES:0' }, 'member removed, download');
     await hidden({ grantId }, 'member removed, listen');
@@ -583,7 +594,9 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   const { doorStore } = buildDoors({ catalogConfig, enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   const cw = createCowork({ graph, pool, libraryTx, catalogConfig, inbox: createInbox({ pool }), resolveAccess: async () => catalogLimits(null) });
   await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [A.userId, V.userId]);
-  const { grantId } = await cw.invite({ ...hdrOf(A), friendId: V.userId, beatId, idempotencyKey: key() });
+  // Solo carpetas (decisión del propietario, 19-dic-2026): el beat llega por su carpeta.
+  const { folder: shared } = await createFolders({ libraryTx }).create({ ...hdrOf(A), idempotencyKey: key(), name: 'Session', beatIds: [beatId] });
+  const { grantId } = await cw.invite({ ...hdrOf(A), friendId: V.userId, folderId: shared.folderId, idempotencyKey: key() });
   // h: el colaborador V con el contexto (era y época) de la biblioteca del dueño A y su propia sesión Direct.
   const h = { ...hdrOf(A), userId: V.userId, grantId, ...TEST_SESSION };
   await cw.accept({ ...h, ifMatch: '"1"', idempotencyKey: key() });
@@ -732,6 +745,9 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   const header = () => ({ ...hdrOf(A), idempotencyKey: key() });
   const tokenOfLink = (link) => link.path.slice('/collab#'.length);
   const accept = (lib, token, over = {}) => cw.acceptLink({ ...header(), userId: lib.userId, token, ...over });
+  // Solo carpetas (decisión del propietario, 19-dic-2026): el enlace es el de la carpeta «Open session», con el beat dentro.
+  const { folder: session } = await createFolders({ libraryTx }).create({ ...header(), name: 'Open session', beatIds: [beatId] });
+  const folderId = session.folderId;
   let refusal = null;
   const refused = (p, label) => rejects(p, 'NOT_FOUND', (e) => {
     refusal ??= e.message;
@@ -747,34 +763,35 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   const reaches = async (lib, grantId) => (await doorStore.loadFacts(pool, { ownerId: A.userId, viewerId: lib.userId, beatId, grantId })).doors.length === 1;
 
   // The table accepts a grant without a guest only as an open link.
-  await assert.rejects(pool.query('INSERT INTO catalog_cowork(user_id,generation_id,beat_id) VALUES ($1,$2,$3)', [A.userId, A.generationId, beatId]), { code: '23514' });
+  await assert.rejects(pool.query('INSERT INTO catalog_cowork(user_id,generation_id,folder_id) VALUES ($1,$2,$3)', [A.userId, A.generationId, folderId]), { code: '23514' });
 
   // 1) Expired: it stops working at its time and asking again replaces it.
   const oldId = crypto.randomUUID();
   const old = tokens.tokenFor({ ownerId: A.userId, doorId: oldId });
-  await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,beat_id,grant_id,token_hash,token_kek_version,expires_at)
-    VALUES ($1,$2,$3,$4,$5,$6,now()-interval '1 minute')`, [A.userId, A.generationId, beatId, oldId, old.tokenHash, old.kekVersion]);
+  await pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,folder_id,grant_id,token_hash,token_kek_version,expires_at)
+    VALUES ($1,$2,$3,$4,$5,$6,now()-interval '1 minute')`, [A.userId, A.generationId, folderId, oldId, old.tokenHash, old.kekVersion]);
   await gone(C, old.token, 'expired link');
-  await rejects(cw.inviteLink({ ...header(), beatId: 'b-missing' }), 'NOT_FOUND');
-  const ask = { ...header(), beatId };
+  await rejects(cw.inviteLink({ ...header(), folderId: `fo-${crypto.randomUUID()}` }), 'NOT_FOUND');
+  await rejects(cw.inviteLink({ ...header(), beatId }), 'INPUT_INVALID', (e) => e.detail.reason === 'SCOPE_FOLDER_ONLY');
+  const ask = { ...header(), folderId };
   const link = await cw.inviteLink(ask);
   const token = tokenOfLink(link);
   assert.deepEqual([link.state, link.version, link.replay, token === old.token], ['PENDING', '1', false, false]);
   assert.ok(Date.parse(link.expiresAt) - Date.now() > 6.9 * 86400e3 && Date.parse(link.expiresAt) - Date.now() < 7.1 * 86400e3, 'seven days');
   assert.equal((await grantRow(oldId)).reason, 'EXPIRED');
   assert.deepEqual(await cw.inviteLink(ask), { ...link, replay: true });
-  const same = await cw.inviteLink({ ...header(), beatId });
+  const same = await cw.inviteLink({ ...header(), folderId });
   assert.deepEqual([same.grantId, same.path, same.replay], [link.grantId, link.path, false], 'asking again returns the open link');
-  await assert.rejects(pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,beat_id,token_hash,token_kek_version) VALUES ($1,$2,$3,$4,1)`,
-    [A.userId, A.generationId, beatId, sha('second')]), { code: '23505' }, 'one open link per target');
+  await assert.rejects(pool.query(`INSERT INTO catalog_cowork(user_id,generation_id,folder_id,token_hash,token_kek_version) VALUES ($1,$2,$3,$4,1)`,
+    [A.userId, A.generationId, folderId, sha('second')]), { code: '23505' }, 'one open link per target');
   const mine = (await cw.list({ userId: A.userId, side: 'mine' })).items;
-  assert.deepEqual(mine.map((g) => [g.grantId, g.state, g.guestId, g.target, g.name, g.targetId]), [[link.grantId, 'PENDING', null, 'BEAT', 'Open session', beatId]],
+  assert.deepEqual(mine.map((g) => [g.grantId, g.state, g.guestId, g.target, g.name, g.targetId]), [[link.grantId, 'PENDING', null, 'FOLDER', 'Open session', folderId]],
     'the owner sees the target of a pending grant');
 
   // 2) Before accepting: the minimum to decide. Every refusal is the same 404.
   const { owner: card, ...preview } = await cw.previewLink({ userId: C.userId, token });
   assert.deepEqual(preview, { state: 'PENDING', ownerId: A.userId, era: String(A.era), epoch: String(A.epoch),
-    target: 'BEAT', name: 'Open session', expiresAt: link.expiresAt, grantId: null, alreadyFriends: false });
+    target: 'FOLDER', name: 'Open session', expiresAt: link.expiresAt, grantId: null, alreadyFriends: false });
   assert.deepEqual(Object.keys(card).sort(), ['displayName', 'handle', 'userId']);
   assert.equal(card.userId, A.userId, 'the preview names its owner, no more than a card');
   await gone(C, newToken(), 'unknown token');
@@ -791,7 +808,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
 
   // 3) Someone who already collaborates there keeps that grant and the link stays open.
   await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [A.userId, V.userId]);
-  const invited = await cw.invite({ ...header(), friendId: V.userId, beatId });
+  const invited = await cw.invite({ ...header(), friendId: V.userId, folderId });
   const viaInvite = await accept(V, token);
   assert.deepEqual([viaInvite.grantId, viaInvite.state, viaInvite.version], [invited.grantId, 'ACTIVE', '2'], 'the invitation pending for them is the one accepted');
   assert.equal((await pool.query("SELECT FROM social_notifications WHERE kind='COWORK_INVITE'")).rowCount, 0);
@@ -830,7 +847,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   await gone(D, token, 'used link, blocked');
   // Replaying the first request describes the link as it is now: no path to copy once someone used it.
   assert.deepEqual(await cw.inviteLink(ask), { grantId: link.grantId, state: 'ACTIVE', version: '2', expiresAt: link.expiresAt, path: null, replay: true });
-  const nextAsk = { ...header(), beatId };
+  const nextAsk = { ...header(), folderId };
   const next = await cw.inviteLink(nextAsk);
   assert.notEqual(next.grantId, link.grantId);
   assert.notEqual(next.path, link.path);
@@ -854,7 +871,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   assert.equal((await accept(loser, tokenOfLink(folderLink))).state, 'ACTIVE');
   assert.deepEqual((await cw.list({ userId: loser.userId, side: 'received' })).items.map((g) => [g.grantId, g.state, g.name, g.targetId]),
     [[folderLink.grantId, 'ACTIVE', 'Sessions', folder.folderId]]);
-  const spare = await cw.inviteLink({ ...header(), beatId }); // open while they were still friends
+  const spare = await cw.inviteLink({ ...header(), folderId }); // open while they were still friends
   await social.unfriend({ userId: winner.userId, otherId: A.userId });
   assert.deepEqual([(await grantRow(link.grantId)).state, (await grantRow(link.grantId)).reason, await reaches(winner, link.grantId)], ['CLOSED', 'UNFRIEND', false]);
   await gone(winner, token, 'closed grant');
@@ -863,7 +880,7 @@ test('S6b enlace para colaborar: un solo uso, caducidad, carrera, bloqueo, dueñ
   await gone(winner, tokenOfLink(spare), 'open link from before the unfriend');
   assert.equal(await friends(A, winner), false, 'refusing the old link does not make them friends');
   assert.equal((await accept(loser, tokenOfLink(folderLink))).state, 'ACTIVE', 'other friendships keep their grants');
-  const fresh = await cw.inviteLink({ ...header(), beatId });
+  const fresh = await cw.inviteLink({ ...header(), folderId });
   assert.deepEqual([(await accept(winner, tokenOfLink(fresh))).state, await friends(A, winner)], ['ACTIVE', true], 'a new link is a new invitation');
 
   // Only the hash is stored: no token in the grants nor in the saved results.

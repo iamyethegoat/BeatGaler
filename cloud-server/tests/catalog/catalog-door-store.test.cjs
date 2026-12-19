@@ -232,9 +232,13 @@ test('Cowork needs both flags, a resolved owner plan and an explicit grant, neve
     assert.deepEqual(facts.doors, []);
   }
   const cw = createCowork({ libraryTx: noTx, catalogConfig, resolveAccess: async () => null });
-  const args = { userId: OWNER, friendId: 'guest', beatId: 'beat' };
+  const args = { userId: OWNER, friendId: 'guest', folderId: 'folder' };
   await assert.rejects(cw.invite(args), { code: 'PLAN_REQUIRED' });
-  await assert.rejects(cw.invite({ ...args, folderId: 'folder' }), { code: 'INPUT_INVALID' });
+  await assert.rejects(cw.invite({ ...args, beatId: 'beat' }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'COWORK_TARGET');
+  // Decisión del propietario (2026-12-19): solo carpetas. Un beat suelto se rechaza antes de mirar el plan o abrir una transacción.
+  for (const order of [cw.invite({ userId: OWNER, friendId: 'guest', beatId: 'beat' }), cw.inviteLink({ userId: OWNER, beatId: 'beat' })]) {
+    await assert.rejects(order, (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === 'SCOPE_FOLDER_ONLY');
+  }
   await assert.rejects(cw.accept({}), { code: 'PRECONDITION_REQUIRED' });
 });
 
@@ -274,7 +278,7 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   const client = { async query(sql, params = []) {
     if (sql.includes('FROM catalog_cowork_requests')) return { rows: requests.has(params.join()) ? [requests.get(params.join())] : [] };
     if (sql.startsWith('INSERT INTO catalog_cowork_requests')) { requests.set(params.slice(0, 3).join(), { request_hash: params[3], result_json: params[4] }); return { rows: [] }; }
-    if (sql.startsWith('SELECT b.name_display')) return { rows: [{ name: 'Haze' }], rowCount: 1 };
+    if (sql.startsWith('SELECT f.name')) return { rows: [{ name: 'Haze' }], rowCount: 1 };
     if (sql.startsWith('UPDATE catalog_cowork\n  SET state=\'CLOSED\',reason=\'EXPIRED\'')) return { rows: [] };
     if (sql.startsWith('SELECT grant_id AS "grantId"')) return { rows: link && link.state === 'PENDING' ? [{ grantId: link.grant_id, state: link.state, version: '1', expiresAt: link.expires_at, kekVersion: link.token_kek_version }] : [] };
     if (sql.startsWith('INSERT INTO catalog_cowork(')) {
@@ -284,7 +288,7 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
     }
     if (sql.startsWith('SELECT c.grant_id AS "grantId"')) { // linkOf, by hash and viewer
       const ok = link && params[0] === link.token_hash && params[1] !== OWNER && !blocked && (link.state === 'PENDING' ? !link.guest_id : link.guest_id === params[1]);
-      return { rows: ok ? [{ grantId: link.grant_id, state: link.state, ownerId: OWNER, era: '1', epoch: '1', expiresAt: link.expires_at, target: 'BEAT', name: 'Haze' }] : [] };
+      return { rows: ok ? [{ grantId: link.grant_id, state: link.state, ownerId: OWNER, era: '1', epoch: '1', expiresAt: link.expires_at, target: 'FOLDER', name: 'Haze' }] : [] };
     }
     if (sql.includes('grant_id=$3 FOR UPDATE')) return { rows: [{ ...link, expired: false }] };
     if (sql.startsWith('SELECT *,expires_at<=clock_timestamp()')) return { rows: link && params[2] === link.token_hash ? [{ ...link, expired: false }] : [] };
@@ -318,7 +322,8 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   const hdr = (userId) => ({ userId, era: '1', epoch: '1', idempotencyKey: `k${++n}` });
 
   await assert.rejects(cw.inviteLink({ ...hdr(OWNER), beatId: 'beat', folderId: 'folder' }), { code: 'INPUT_INVALID' });
-  const ask = { ...hdr(OWNER), beatId: 'beat' };
+  await assert.rejects(cw.inviteLink({ ...hdr(OWNER), beatId: 'beat' }), (e) => e.detail.reason === 'SCOPE_FOLDER_ONLY');
+  const ask = { ...hdr(OWNER), folderId: 'folder' };
   const made = await cw.inviteLink(ask);
   const token = made.path.slice('/collab#'.length);
   assert.deepEqual([made.state, made.version, made.replay, made.path.startsWith('/collab#'), 'kekVersion' in made], ['PENDING', '1', false, true, false]);
@@ -326,7 +331,7 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   assert.equal(token, tokens.tokenFor({ ownerId: OWNER, doorId: made.grantId }).token, 'derived from owner and grant, like LINK and PACK');
   assert.equal(JSON.stringify([...requests.values()]).includes(token), false, 'the token never reaches the stored result');
   assert.deepEqual(await cw.inviteLink(ask), { ...made, replay: true });
-  const again = await cw.inviteLink({ ...hdr(OWNER), beatId: 'beat' });
+  const again = await cw.inviteLink({ ...hdr(OWNER), folderId: 'folder' });
   assert.deepEqual([again.grantId, again.path, again.replay], [made.grantId, made.path, false], 'asking again returns the open link');
 
   // The same refusal whatever the cause, before any transaction when the cause is already visible.
@@ -346,13 +351,13 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   assert.equal(steps.length, 0, 'no refusal opened a transaction');
 
   assert.deepEqual(await cw.previewLink({ userId: 'guest', token }),
-    { state: 'PENDING', ownerId: OWNER, era: '1', epoch: '1', target: 'BEAT', name: 'Haze', expiresAt: link.expires_at.toISOString(), grantId: null, alreadyFriends: false });
+    { state: 'PENDING', ownerId: OWNER, era: '1', epoch: '1', target: 'FOLDER', name: 'Haze', expiresAt: link.expires_at.toISOString(), grantId: null, alreadyFriends: false });
   friends = true;
   assert.equal((await cw.previewLink({ userId: 'guest', token })).alreadyFriends, true, 'accepting would not make them friends: they are');
   friends = false;
 
   // Someone who already collaborates there keeps that grant; an invitation pending for them is the one accepted. The link stays open.
-  other = { user_id: OWNER, generation_id: 'g', grant_id: 'other-grant', guest_id: 'guest', beat_id: 'beat', state: 'ACTIVE', version: '2' };
+  other = { user_id: OWNER, generation_id: 'g', grant_id: 'other-grant', guest_id: 'guest', folder_id: 'folder', state: 'ACTIVE', version: '2' };
   assert.deepEqual(await cw.acceptLink({ ...hdr('guest'), token }), { grantId: 'other-grant', state: 'ACTIVE', version: '2', replay: false });
   other = { ...other, state: 'PENDING', version: '1' };
   friends = true;
@@ -375,7 +380,7 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
 
   // The owner cancels an open link like any pending invitation: nobody to lock, no notice to retract.
   link = null;
-  const open = await cw.inviteLink({ ...hdr(OWNER), beatId: 'beat' });
+  const open = await cw.inviteLink({ ...hdr(OWNER), folderId: 'folder' });
   steps.length = 0;
   assert.equal((await cw.cancel({ ...hdr(OWNER), grantId: open.grantId, ifMatch: '"1"' })).state, 'CLOSED');
   assert.deepEqual(steps, []);

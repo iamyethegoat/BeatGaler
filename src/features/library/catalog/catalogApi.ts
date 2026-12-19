@@ -55,7 +55,7 @@ export interface CatalogBeatDto {
   grant?: CatalogItemGrant | null;
   ownerBeatId?: string;
 }
-/** The owner's public card (never an e-mail; there is no avatar on the server). */
+/** The owner's public card (never an e-mail; no profile picture is served yet: ownerAvatar draws the initial). */
 interface CatalogOwnerCard { userId: string; handle: string; displayName: string }
 /** What a collaborator's edit of a shared beat names: the grant, its version and the era/epoch of the OWNER's library. */
 interface CatalogItemGrant { grantId: string; grantVersion: string; era: string; epoch: string }
@@ -100,6 +100,8 @@ export interface CatalogQueryFilters {
   loose?: boolean;
   /** Ola 6: only the beats friends share with me (the fixed «Shared» tag). Never with `folder` or `loose` (withFolderScope). */
   shared?: "only";
+  /** Ola 6: with `shared`, only the beats of this grant: the shared folder that is open. */
+  grant?: string;
 }
 export interface CatalogListRequest extends Partial<CatalogQueryFilters> {
   /** Ola 4: only the public (or only the private) beats. */
@@ -147,6 +149,7 @@ function buildQuery(req: CatalogListRequest): string {
   if (req.loose) p.set("loose", "true");
   if (req.visibility) p.set("visibility", req.visibility);
   if (req.shared) p.set("shared", req.shared);
+  if (req.shared && req.grant) p.set("grant", req.grant);
   if (req.limit !== undefined) p.set("limit", String(req.limit));
   if (req.includeTotal) p.set("includeTotal", "true");
   if (req.cursor) p.set("cursor", req.cursor);

@@ -86,8 +86,11 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
       coworkOnceInTx(tx.client, { uid: tx.uid, actorId: userId, idempotencyKey, hash }, () => apply(tx)));
   }
 
+  // Decisión del propietario (2026-12-19): solo se colabora en carpetas. Una invitación o un enlace nuevo de un beat suelto se rechaza
+  // (400 SCOPE_FOLDER_ONLY); los permisos de beat que ya existieran se siguen leyendo, respondiendo y cerrando como siempre.
   const targetOf = ({ beatId = null, folderId = null }) => {
     if ((beatId === null) === (folderId === null) || !valid(beatId ?? folderId)) throw inputInvalid('COWORK_TARGET');
+    if (beatId !== null) throw inputInvalid('SCOPE_FOLDER_ONLY');
     return { beatId, folderId };
   };
 

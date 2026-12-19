@@ -136,7 +136,7 @@ test('/context announces capabilities.sharing only with the owner store and the 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
 test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 22, '/catalog/v1']);
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 23, '/catalog/v1']);
   const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();

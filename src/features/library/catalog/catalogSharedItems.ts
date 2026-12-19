@@ -54,10 +54,10 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
   let running = 0; const queue: Array<() => void> = [];
   const turn = () => new Promise<void>((resolve) => { if (running < ARTWORK_PARALLEL) { running++; resolve(); } else queue.push(() => { running++; resolve(); }); });
   const done = () => { running--; queue.shift()?.(); };
-  async function readCover(ref: SharedBeatRef, cacheKey: string): Promise<string> {
+  async function readCover(grant: MediaGrant, cacheKey: string): Promise<string> {
     await turn();
     try {
-      const { blob } = await media.grantedFile(grantOf(ref, "ARTWORK"), life.signal);
+      const { blob } = await media.grantedFile(grant, life.signal);
       const url = URL.createObjectURL(blob);
       covers.set(cacheKey, url);
       while (covers.size > ARTWORK_MAX) { const [k, v] = covers.entries().next().value as [string, string]; covers.delete(k); URL.revokeObjectURL(v); }
@@ -86,7 +86,15 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
       const hit = covers.get(cacheKey); if (hit) return hit;
       if (signal?.aborted) throw abortError();
       let job = loading.get(cacheKey);
-      if (!job) { job = readCover(shared, cacheKey); loading.set(cacheKey, job); }
+      if (!job) { job = readCover(grantOf(shared, "ARTWORK"), cacheKey); loading.set(cacheKey, job); }
+      return job;
+    },
+    /** A cover on a shared folder's card (one of its first beats), through the folder's grant; the same cache as the cards'. */
+    async loadFolderCover(folder: { ownerId: string; grantId: string }, beatId: string, ref: { fileId: string; revision: string }): Promise<string> {
+      const cacheKey = `${folder.ownerId}|${ref.fileId}|${ref.revision}`;
+      const hit = covers.get(cacheKey); if (hit) return hit;
+      let job = loading.get(cacheKey);
+      if (!job) { job = readCover((signal) => cowork.fileAccess(folder, beatId, "ARTWORK", signal), cacheKey); loading.set(cacheKey, job); }
       return job;
     },
     /** Audio for the Playbar, through the grant. */

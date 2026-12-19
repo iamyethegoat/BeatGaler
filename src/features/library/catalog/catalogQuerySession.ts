@@ -78,7 +78,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
   /** Ola 4: opens a folder (the same Gallery, with its beats) or, with null, goes back to the Gallery. The search and the tags stay as they are. */
   function openFolder(folder: string | null, fallbackRevision: string): void {
     const current = store.getSnapshot();
-    const { shared: _shared, ...rest } = current.filters; // Ola 6: a folder is mine only (the server takes `shared` only without one)
+    const { shared: _shared, grant: _grant, ...rest } = current.filters; // Ola 6: a folder is mine only (the server takes `shared` only without one)
     const filters = scoped({ ...(folder ? rest : current.filters), folder: folder ?? undefined });
     if (filters.folder === current.filters.folder) return;
     void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
@@ -88,9 +88,20 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
   /** Ola 6: the fixed «Shared» tag: only the beats friends share with me, or back to everything. The search and the tags stay. */
   function setSharedOnly(on: boolean, fallbackRevision: string): void {
     const current = store.getSnapshot();
-    if (Boolean(current.filters.shared) === on) return;
-    const { shared: _shared, folder: _folder, ...rest } = current.filters;
+    if (Boolean(current.filters.shared && !current.filters.grant) === on) return;
+    const { shared: _shared, folder: _folder, grant: _grant, ...rest } = current.filters;
     const filters = scoped(on ? { ...rest, shared: "only" } : rest);
+    void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
+    void store.setQuery(filters, current.sort, current.order);
+  }
+
+  /** Ola 6: opens a folder a friend shares with me (its grant: the same Gallery with its beats) or, with null, goes back. The search and the
+   *  tags stay as they are (a shared folder opens without them, as the piles show only then). */
+  function openSharedFolder(grant: string | null, fallbackRevision: string): void {
+    const current = store.getSnapshot();
+    if ((current.filters.grant ?? null) === grant) return;
+    const { shared: _shared, folder: _folder, grant: _grant, ...rest } = current.filters;
+    const filters = scoped(grant ? { ...rest, shared: "only", grant } : rest);
     void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
     void store.setQuery(filters, current.sort, current.order);
   }
@@ -150,7 +161,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     interaction.invalidateFacets();
   }
 
-  return { start, deferFilters, openFolder, setSharedOnly, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
+  return { start, deferFilters, openFolder, setSharedOnly, openSharedFolder, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
 }
 
 interface GalleryQueryView {
@@ -284,7 +295,8 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, {
     };
     const openFolder = (folder: string | null) => query.openFolder(folder, previous?.fallbackRevision ?? "");
     const setSharedOnly = (on: boolean) => query.setSharedOnly(on, previous?.fallbackRevision ?? "");
-    return { subscribe, getSnapshot, commit, setSort, openFolder, setSharedOnly, refreshAfterMutation, refreshShared, reloadLibrary };
+    const openSharedFolder = (grant: string | null) => query.openSharedFolder(grant, previous?.fallbackRevision ?? "");
+    return { subscribe, getSnapshot, commit, setSort, openFolder, setSharedOnly, openSharedFolder, refreshAfterMutation, refreshShared, reloadLibrary };
   }
 
   function dispose(): void {

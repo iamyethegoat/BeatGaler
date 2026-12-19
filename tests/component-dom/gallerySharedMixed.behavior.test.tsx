@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): a friend's beats shared with me appear among mine with the owner's
-// face and never my stars; a fixed green «Shared» tag (not removable, renamable or recolourable) shows only them; their menu is Play,
-// Download, Save a copy, Edit and Leave (with «Leave <name>?»); what they reach goes through the grant. Without Cowork the Gallery is the
-// one of before. GET /beats is a double that mixes like cowork-gallery.js; the grant routes are ola6FakeServer.
+// Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): only folders are shared. A folder shared with me sits next to mine
+// with its owner's face and opens to its beats; in the plain Gallery (with folders) its beats never show loose. Searching, filtering by
+// tags or the fixed green «Shared» tag (not removable, renamable or recolourable) show them among mine with the owner's face and never my
+// stars; their menu is Play, Download, Save a copy, Edit and Leave (with «Leave <name>?»); what they reach goes through the grant. Without
+// Cowork the Gallery is the one of before. GET /beats is a double that mixes like cowork-gallery.js; the grant routes are ola6FakeServer.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -47,24 +48,31 @@ async function mountGallery({ cowork = true, sharedBeats = true, folders = false
   installDomPolyfills();
   const ownCalls: string[] = [];
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(4) });
-  const inner: typeof fetch = async (input, init) => { ownCalls.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`); return catalog.fetchImpl(input, init); };
+  const inner: typeof fetch = async (input, init) => {
+    const pathname = new URL(String(input)).pathname;
+    ownCalls.push(`${init?.method ?? "GET"} ${pathname}`);
+    // One folder of mine, for the piles.
+    if (pathname.endsWith("/catalog/v1/folders") && (init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ items: [
+      { folderId: "fo-mine", name: "Late nights", visibility: "PRIVATE", version: "1", beatCount: 1, covers: [{ beatId: "g3", artwork: null }], createdAt: "2026-12-01T00:00:00.000Z" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    return catalog.fetchImpl(input, init);
+  };
   const ola6 = ola6Server(inner, { viewerId: "u1", grants: sharedBeats ? grants() : [], ownerBeats: [
     { ownerId: "u-owner", beatId: "g1", version: 3, metadata: { name: "Their g1" }, slots: [{ slotKey: "ARTWORK", role: "ARTWORK", filename: "cover.png" }, { slotKey: "MASTER", role: "MASTER", filename: "their.mp3" }, { slotKey: "PROJECT", role: "PROJECT", filename: "their.zip" }] },
-    { ownerId: "u-owner", beatId: "s2", version: 3, metadata: { name: "Night" }, slots: [{ slotKey: "MASTER", role: "MASTER", filename: "night.mp3" }] },
+    { ownerId: "u-owner", beatId: "s2", version: 3, metadata: { name: "Night" }, slots: [{ slotKey: "ARTWORK", role: "ARTWORK", filename: "night.png" }, { slotKey: "MASTER", role: "MASTER", filename: "night.mp3" }] },
   ] });
   const api = createCatalogFakeApi({ n: 4, generate: (i) => ({ name: `Beat ${i}` }) });
   const list = api.listBeats; const facets = api.facets;
   const requests: CatalogListRequest[] = [];
   // GET /beats as cowork-gallery.js answers it: with Cowork, mine (owner:null) and what my ACTIVE grants reach, mixed; shared=only → only those.
-  const theirs = () => ola6.state.grants.filter((g) => g.state === "ACTIVE").flatMap((g) => g.beatIds.map((id) => wire(id, g, id === "g1" ? "Their g1" : "Night")));
+  const theirs = (grant?: string) => ola6.state.grants.filter((g) => g.state === "ACTIVE" && (!grant || g.grantId === grant)).flatMap((g) => g.beatIds.map((id) => wire(id, g, id === "g1" ? "Their g1" : "Night")));
   api.listBeats = async (req, signal) => {
     requests.push(req);
-    const { shared, ...rest } = req;
+    const { shared, grant, ...rest } = req;
     const page = await list(rest, signal);
     if (!cowork) return page;
-    const mix = req.state !== "TRASH" && !req.folder; // loose (my beats in no folder) mixes too: theirs are in none of my folders
-    const items = [...(shared ? [] : page.items.map((item) => ({ ...item, owner: null, grant: null }))), ...(mix ? theirs() : [])];
-    return { ...page, items, totalMatched: items.length, totalShared: mix ? theirs().length : 0, nextCursor: null };
+    const mix = req.state !== "TRASH" && !req.folder && !req.loose; // loose (the plain Gallery with folders) is only mine
+    const items = [...(shared ? [] : page.items.map((item) => ({ ...item, owner: null, grant: null }))), ...(mix ? theirs(shared ? grant : undefined) : [])];
+    return { ...page, items, totalMatched: items.length, totalShared: mix ? theirs(shared ? grant : undefined).length : 0, nextCursor: null };
   };
   api.facets = async (params, signal) => {
     const page = await facets(params, signal);
@@ -79,7 +87,8 @@ async function mountGallery({ cowork = true, sharedBeats = true, folders = false
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-beat-card-id]")].map((card) => card.dataset.beatCardId!);
   const card = (id: string) => [...el.querySelectorAll<HTMLElement>("[data-beat-card-id]")].find((node) => node.dataset.beatCardId === id) ?? null;
   const sharedTag = () => el.querySelector<HTMLButtonElement>('.bgs-tag[data-fixed]');
-  return { el, services, ola6, ownCalls, requests, cards, card, sharedTag, teardown: () => act(async () => { await services.teardown(); }) };
+  const sharedPile = (grant: string) => el.querySelector<HTMLElement>(`[data-shared-folder="${grant}"]`);
+  return { el, services, ola6, ownCalls, requests, cards, card, sharedTag, sharedPile, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
 it("a shared item takes its key once (mine never change); the «Shared» query never carries a folder and keeps its own key", () => {
@@ -93,6 +102,10 @@ it("a shared item takes its key once (mine never change); the «Shared» query n
   expect(filtersKey({ ...DEFAULT_FILTERS, shared: "only" }, "rating")).not.toBe(filtersKey(DEFAULT_FILTERS, "rating"));
   expect(withFolderScope(DEFAULT_FILTERS, true)).toMatchObject({ loose: true });
   expect(withFolderScope({ ...DEFAULT_FILTERS, shared: "only", folder: "fo-1" }, true)).toEqual({ ...DEFAULT_FILTERS, shared: "only" });
+  // An open shared folder is «Shared» narrowed to its grant; a grant never travels without «Shared».
+  expect(withFolderScope({ ...DEFAULT_FILTERS, shared: "only", grant: G2 }, true)).toEqual({ ...DEFAULT_FILTERS, shared: "only", grant: G2 });
+  expect(withFolderScope({ ...DEFAULT_FILTERS, grant: G2 }, true)).toEqual({ ...DEFAULT_FILTERS, loose: true });
+  expect(filtersKey({ ...DEFAULT_FILTERS, shared: "only", grant: G2 }, "rating")).not.toBe(filtersKey({ ...DEFAULT_FILTERS, shared: "only" }, "rating"));
 });
 
 it("a friend's beat with the same id as one of mine gets its own card: the Gallery keys it by owner and beat", async () => {
@@ -258,38 +271,112 @@ it("Download saves every file of a shared beat, read through its grant: the MP3 
   await g.teardown();
 });
 
-it("«Open» of an accepted invite (Inbox) turns «Shared» on and brings that grant's card, or that beat's, into view", async () => {
-  const g = await mountGallery();
+it("«Open» of an accepted invite (Inbox) opens its shared folder; an older grant on one beat turns «Shared» on with that beat in view", async () => {
+  const g = await mountGallery({ folders: true });
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
   act(() => openCoworkInGallery({ grantId: G2, target: "FOLDER", targetId: "fo-1", name: "Night pack" }));
   await wait(320);
-  expect(g.requests.at(-1)).toMatchObject({ shared: "only" });
-  expect(g.sharedTag()!.getAttribute("aria-pressed")).toBe("true");
-  expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_S2));
+  expect(g.requests.at(-1)).toMatchObject({ shared: "only", grant: G2 });
+  expect(g.el.querySelector(`[data-shared-folder-head="${G2}"]`)!.textContent).toContain("Night pack");
+  expect(g.cards()).toEqual([THEIR_S2]);
+  expect(g.sharedTag()).toBeNull(); // inside a folder, no «Shared» tag
   act(() => openCoworkInGallery({ grantId: G1, target: "BEAT", targetId: "g1", name: "Their g1" }));
   await wait(320);
+  expect(g.requests.at(-1)).toMatchObject({ shared: "only" });
+  expect(g.requests.at(-1)?.grant).toBeUndefined();
   expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_G1)); // never my own g1, the same beatId
   await g.teardown();
 });
 
-it("the /collab page's #cowork= link opens the Gallery on «Shared» with that grant's card in view (the hash is then removed)", async () => {
-  const scrolled = vi.fn();
-  Element.prototype.scrollIntoView = scrolled;
+it("the /collab page's #cowork= link opens that grant's shared folder (its target read first; the hash is then removed)", async () => {
   window.history.replaceState(null, "", coworkGalleryLocation(G2));
-  const g = await mountGallery();
+  const g = await mountGallery({ folders: true });
   await wait(320);
   expect(window.location.hash).toBe("");
-  expect(g.requests.at(-1)).toMatchObject({ shared: "only" });
-  expect(scrolled.mock.contexts.at(-1)).toBe(g.card(THEIR_S2));
+  expect(g.ola6.calls.some((c) => c.path === "/cowork" && c.query.includes(`grantId=${G2}`))).toBe(true);
+  expect(g.requests.at(-1)).toMatchObject({ shared: "only", grant: G2 });
+  expect(g.cards()).toEqual([THEIR_S2]);
   await g.teardown();
 });
 
-it("with folders, the plain Gallery (my beats in no folder) shows the shared beats too", async () => {
+it("with folders, the plain Gallery never shows shared beats loose: a shared folder sits next to mine with its owner's face", async () => {
   const g = await mountGallery({ folders: true });
   expect(g.requests[0]).toMatchObject({ loose: true });
   expect(g.requests[0].shared).toBeUndefined();
+  expect(g.cards()).toEqual(expect.arrayContaining(["g0", "g1"]));
+  expect(g.cards()).not.toContain(THEIR_G1);
+  expect(g.cards()).not.toContain(THEIR_S2);
+  const pile = g.sharedPile(G2)!;
+  expect(pile).not.toBeNull();
+  // Next to mine, after them, in the same pile card.
+  const piles = [...g.el.querySelectorAll<HTMLElement>(".bg-pile")].map((node) => node.getAttribute("aria-label"));
+  expect(piles).toEqual(["Open Late nights", "Open Night pack"]);
+  expect(pile.textContent).toContain("Night pack");
+  expect(pile.querySelector(".bg-card-sub")!.textContent).toBe("@owner · 1 beat");
+  const face = pile.querySelector<HTMLImageElement>(".bg-card-owner")!;
+  expect(face.getAttribute("alt")).toBe("Shared by Owner");
+  expect(face.getAttribute("src")).toMatch(/^data:image\/svg\+xml/); // no profile picture is served yet: the initial
+  expect(g.sharedPile(G1)).toBeNull(); // an older grant on one beat is no folder
+  // Its cover is read through the folder's grant, never through my library.
+  await flush(6);
+  const read = g.ola6.calls.filter((c) => c.path === "/shared/u-owner/beats/s2/files/ARTWORK/access");
+  expect(read.length).toBeGreaterThan(0);
+  expect(read.every((c) => c.body?.grantId === G2)).toBe(true);
+  expect(g.ownCalls.some((c) => c.includes("art-s2") || c.includes("/beats/s2"))).toBe(false);
+  await g.teardown();
+});
+
+it("opening a shared folder shows its beats through its grant under its head; Back returns to my Gallery", async () => {
+  const g = await mountGallery({ folders: true });
+  press(g.sharedPile(G2)!.querySelector(".bg-pile")); await flush(10);
+  expect(g.requests.at(-1)).toMatchObject({ shared: "only", grant: G2 });
+  expect(g.requests.at(-1)?.loose).toBeUndefined();
+  expect(g.cards()).toEqual([THEIR_S2]);
+  const head = g.el.querySelector<HTMLElement>(`[data-shared-folder-head="${G2}"]`)!;
+  expect(head.querySelector("h1")!.textContent).toBe("Night pack");
+  expect(head.querySelector(".bg-card-owner")).not.toBeNull();
+  expect(head.querySelector("input")).toBeNull(); // not mine to rename
+  expect(g.sharedPile(G2)).toBeNull(); // the piles step aside inside a folder, mine too
+  expect(g.el.querySelector('.bg-pile')).toBeNull();
+  expect(g.sharedTag()).toBeNull();
+  press(g.el.querySelector('[aria-label="Back"]')); await flush(10);
+  expect(g.requests.at(-1)).toMatchObject({ loose: true });
+  expect(g.requests.at(-1)?.grant).toBeUndefined();
+  expect(g.sharedPile(G2)).not.toBeNull();
+  await g.teardown();
+});
+
+it("a search shows the shared beats mixed with mine (the query drops loose) and the piles step aside", async () => {
+  const g = await mountGallery({ folders: true });
+  press(g.el.querySelector('button[aria-label="Search beats"]')); await flush(2);
+  const search = g.el.querySelector<HTMLInputElement>(".bgs-search input")!;
+  expect(search).toBeTruthy();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "e");
+  act(() => { search.dispatchEvent(new Event("input", { bubbles: true })); });
+  await wait(400);
+  expect(g.requests.at(-1)?.loose).toBeUndefined();
+  expect(g.requests.at(-1)?.shared).toBeUndefined();
   expect(g.cards()).toEqual(expect.arrayContaining(["g0", THEIR_G1, THEIR_S2]));
+  expect(g.sharedPile(G2)).toBeNull();
+  await g.teardown();
+});
+
+it("Leave from a shared folder's menu asks «Leave <name>?», leaves its grant and the pile goes away", async () => {
+  const g = await mountGallery({ folders: true });
+  const pile = g.sharedPile(G2)!.querySelector("article")!;
+  act(() => { pile.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })); });
+  await flush(2);
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items().map((i) => i.textContent?.trim())).toEqual(["Open", "Leave"]); // nothing that is the owner's
+  press(items().find((i) => i.textContent?.trim() === "Leave")); await flush(6);
+  const dialog = document.querySelector<HTMLElement>("[data-beatgaler-dialog]")!;
+  expect(dialog.querySelector(".bg-object-title")!.textContent).toBe("Leave Night pack?");
+  press([...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Leave")); await flush(14);
+  const call = g.ola6.calls.find((c) => c.path === `/cowork/${G2}/leave`)!;
+  expect(call.headers["if-match"]).toBe('"5"');
+  expect(call.headers["x-catalog-era"]).toBe("era-u-owner");
+  expect(g.sharedPile(G2)).toBeNull();
   await g.teardown();
 });
 

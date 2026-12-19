@@ -147,7 +147,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     onBulkEdit: () => { const item = snapshot.blocks.flatMap((b) => b.items)[0]; const first = residentSelectedBeats()[0] ?? (item && toBeat(item)); if (first) setDrawer({ beat: first, mode: "edit" }); },
     onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey),
     onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,
-    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, refreshAfterMutation, refreshShared: querySession.refreshShared, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
+    handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, openSharedFolder: querySession.openSharedFolder, refreshAfterMutation, refreshShared: querySession.refreshShared, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
     handleDisconnectTelegramAccount: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
     openUpgrade: () => openPlans("upgrade_button"), togglePause, toggleQueue: () => setShowQueue((v) => !v),
     rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); }, notify: setNotice,
@@ -164,7 +164,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }) as WebDrawerSave;
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
-    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** Ola 4: the open folder. */ folderId: snapshot.filters.folder ?? null, /** Ola 6: the fixed «Shared» tag. */ sharedFacet: facets.shared ?? null, sharedOnly: snapshot.filters.shared === "only", setSharedOnly: querySession.setSharedOnly, },
+    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** Ola 4: the open folder. */ folderId: snapshot.filters.folder ?? null, /** Ola 6: the fixed «Shared» tag. */ sharedFacet: facets.shared ?? null, sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly, /** Ola 6: the open shared folder (its grant). */ sharedFolderGrant: (snapshot.filters.shared && snapshot.filters.grant) || null, },
     transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },

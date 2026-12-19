@@ -17,7 +17,7 @@ const { createLibraryTx, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS } = require('./lib
 const { SEARCH_TEXT_SEP, QUERY_BEAT_COLUMNS, itemDto } = require('./beat-projection');
 const { publicProfileSql } = require('./public-visibility');
 const { requireUserId } = require('./contract');
-const { enabled: coworkEnabled } = require('./cowork-access');
+const { enabled: coworkEnabled, validGrant } = require('./cowork-access');
 const gallery = require('./cowork-gallery');
 
 const LIMIT_DEFAULT = 100;
@@ -106,6 +106,7 @@ function scopeOf(f) {
   if (f.loose) s.loose = true;
   if (f.visibility) s.visibility = f.visibility;
   if (f.shared) s.shared = f.shared;
+  if (f.grant) s.grant = f.grant;
   return s;
 }
 function filterHashOf(f) {
@@ -117,9 +118,10 @@ function canonicalQ(raw) {
   if (Buffer.byteLength(q, 'utf8') > Q_MAX_BYTES) throw inputInvalid('QUERY_TOO_LARGE', { max_bytes: Q_MAX_BYTES });
   return q;
 }
-// cowork (Ola 6, solo con la bandera): la galería mixta. `mix` = la vista ACTIVE sin carpeta ni visibilidad (filtros que solo hablan de
-// lo mío) incluye lo compartido conmigo; también la de sueltos (loose=true, la galería por defecto con carpetas): lo compartido no está en
-// ninguna carpeta mía. shared=only deja solo eso (sin loose). Sin cowork, `shared` se ignora como antes.
+// cowork (Ola 6, solo con la bandera): la galería mixta. `mix` = la vista ACTIVE sin carpeta, sueltos ni visibilidad (filtros que solo
+// hablan de lo mío) incluye lo compartido conmigo; shared=only deja solo eso. Sin cowork, `shared` se ignora como antes. Sueltos
+// (loose=true, la galería por defecto con carpetas) es solo mío: lo compartido vive en su carpeta compartida (decisión del propietario,
+// 19-dic-2026) y sale mezclado solo al buscar o filtrar por tags, o con la etiqueta «Shared».
 function parseListRequest(query = {}, { cowork = false } = {}) {
   const state = parseEnum(scalar(query, 'state'), STATES, 'ACTIVE', 'state');
   const sort = parseEnum(scalar(query, 'sort'), SORTS, 'rating', 'sort');
@@ -142,10 +144,14 @@ function parseListRequest(query = {}, { cowork = false } = {}) {
   const loose = parseBool(scalar(query, 'loose'), 'loose');
   if (folder && loose) throw inputInvalid('FOLDER_AND_LOOSE');
   const visibility = parseEnum(scalar(query, 'visibility'), VISIBILITIES, null, 'visibility');
-  const mix = cowork && state === 'ACTIVE' && !folder && !visibility;
+  const mix = cowork && state === 'ACTIVE' && !folder && !loose && !visibility;
   const shared = cowork ? parseEnum(scalar(query, 'shared'), SHARED_MODES, null, 'shared') : null;
-  if (shared && (!mix || loose)) throw inputInvalid('SHARED_SCOPE');
-  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags, folder, loose, visibility, ...(shared ? { shared } : {}) });
+  if (shared && !mix) throw inputInvalid('SHARED_SCOPE');
+  // grant=<grantId> (solo con shared=only): la carpeta compartida abierta, los beats de ese permiso. Un permiso ajeno o cerrado da una
+  // página vacía, como una carpeta mía vacía.
+  const grant = cowork ? scalar(query, 'grant') ?? null : null;
+  if (grant !== null && (!validGrant(grant) || shared !== 'only')) throw inputInvalid(validGrant(grant) ? 'SHARED_SCOPE' : 'GRANT');
+  const filters = Object.freeze({ state, q, includeMode, includeTags, excludeTags, folder, loose, visibility, ...(shared ? { shared } : {}), ...(grant ? { grant } : {}) });
   return Object.freeze({ ...filters, sort, order, limit, includeTotal, cursor: cursor || null, edge: edge || null, filterHash: filterHashOf(filters), ...(cowork ? { mix } : {}) });
 }
 
@@ -376,14 +382,17 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
       const mine = req.shared !== 'only';
       const theirs = owners.length > 0;
       const filtered = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0;
-      // loose=true (sueltos) filtra solo mis beats: lo compartido no está en ninguna carpeta mía y su rama no lo mira.
-      const sharedReq = req.loose ? { ...req, loose: false } : req;
       const cur = req.cursor ? verifyCursor(req.cursor, lib, uid, req) : null;
       const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
       const plan = mine && req.q ? await planSearch(client, uid, gen, req.state, req.q) : { mode: null, n: null };
       // Cada sentencia lleva solo los parámetros que nombra. Mis beats: $1 yo, $2 generación, $3 estado. Lo compartido: $1 yo y los dueños.
       const ownWhere = (params) => `b.user_id = $1 AND b.generation_id = $2 AND b.state = $3${filterSql(req, params, plan.mode)}`;
-      const sharedSet = (params) => { params.push(owners); return gallery.sharedSetSql(`$${params.length}`); };
+      const sharedSet = (params) => {
+        params.push(owners);
+        const ownersRef = `$${params.length}`;
+        if (req.grant) params.push(req.grant);
+        return gallery.sharedSetSql(ownersRef, req.grant ? `$${params.length}` : null);
+      };
 
       const mirrored = req.order === 'desc';
       const reversed = direction === 'last' || Boolean(cur && cur.direction === 'backward');
@@ -420,7 +429,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         const d = desc ? ' DESC' : '';
         branches.push(`(SELECT b.user_id AS ko, b.generation_id AS kg, b.beat_id AS kb, b.grant_id, b.grant_version, b.era AS owner_era, b.epoch AS owner_epoch,
             ${branchKeys(req.sort, SHARED_TUPLES, SHARED_TEXT)} FROM sh b
-            WHERE TRUE${filterSql(sharedReq, params, sharedSearchMode(req.q))}${sharedKeyset}
+            WHERE TRUE${filterSql(req, params, sharedSearchMode(req.q))}${sharedKeyset}
             ORDER BY ${[...SHARED_TUPLES[req.sort], `b.user_id ${OWNER_KEY}`].map((c) => `${c}${d}`).join(', ')} LIMIT ${n})`);
         const all = (await client.query(`WITH sh AS MATERIALIZED (${set}),
             pick AS (SELECT * FROM (${branches.join(' UNION ALL ')}) u ORDER BY ${unionOrder('u', req.sort, desc)} LIMIT ${n})
@@ -434,14 +443,13 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
         rows = all.filter((r) => r.id !== null);
       }
       let total = null;
-      if (!filtered && !req.loose) total = (mine ? Number(lib.active_count) : 0) + totalShared;
+      if (!filtered) total = (mine ? Number(lib.active_count) : 0) + totalShared;
       else if (req.includeTotal || direction === 'last') {
         const count = async (p, build) => { const sql = build(p); return Number((await client.query(sql, p)).rows[0].n); };
         let own = 0;
-        if (mine && plan.n !== null && !req.loose && req.includeTags.length === 0 && req.excludeTags.length === 0) own = plan.n;
+        if (mine && plan.n !== null && req.includeTags.length === 0 && req.excludeTags.length === 0) own = plan.n;
         else if (mine) own = await count([uid, gen, req.state], (p) => `SELECT count(*)::text AS n FROM catalog_beats b WHERE ${ownWhere(p)}`);
-        const theirsMatched = !theirs ? 0 : !filtered ? totalShared
-          : await count([uid], (p) => `WITH sh AS MATERIALIZED (${sharedSet(p)}) SELECT count(*)::text AS n FROM sh b WHERE TRUE${filterSql(sharedReq, p, sharedSearchMode(req.q))}`);
+        const theirsMatched = theirs ? await count([uid], (p) => `WITH sh AS MATERIALIZED (${sharedSet(p)}) SELECT count(*)::text AS n FROM sh b WHERE TRUE${filterSql(req, p, sharedSearchMode(req.q))}`) : 0;
         total = own + theirsMatched;
       } else if (cur && cur.totalMatched !== null) total = cur.totalMatched;
 

@@ -146,13 +146,13 @@ describe("Cowork client · the owner", () => {
   it("invites a friend in its own library, refuses a second invite and a stranger, and revokes", async () => {
     const server = ola6Server(undefined, { libraries, friends: ["u-friend"], beats: [ownBeat()] });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
-    const invited = await cowork.invite("u-friend", { beatId: "b-1" }, "k-1");
+    const invited = await cowork.invite("u-friend", { folderId: "fo-night" }, "k-1");
     expect(invited).toMatchObject({ state: "PENDING", version: "1", replay: false });
-    expect(server.calls.at(-1)).toMatchObject({ path: "/cowork/invites", body: { friendId: "u-friend", beatId: "b-1" }, headers: { "x-catalog-era": "era-me", "x-catalog-epoch": "4", "idempotency-key": "k-1" } });
-    expect(await refusal(cowork.invite("u-friend", { beatId: "b-1" }, "k-2"))).toMatchObject({ code: "COWORK_EXISTS" });
+    expect(server.calls.at(-1)).toMatchObject({ path: "/cowork/invites", body: { friendId: "u-friend", folderId: "fo-night" }, headers: { "x-catalog-era": "era-me", "x-catalog-epoch": "4", "idempotency-key": "k-1" } });
+    expect(await refusal(cowork.invite("u-friend", { folderId: "fo-night" }, "k-2"))).toMatchObject({ code: "COWORK_EXISTS" });
     expect(await refusal(cowork.invite("u-stranger", { folderId: "fo-1" }, "k-3"))).toMatchObject({ code: "NOT_FRIENDS" });
     const { items: [mine] } = await cowork.list("mine");
-    expect(mine).toMatchObject({ grantId: invited.grantId, guestId: "u-friend", name: "Night Drive v3", ...ME });
+    expect(mine).toMatchObject({ grantId: invited.grantId, guestId: "u-friend", target: "FOLDER", targetId: "fo-night", ...ME });
     expect(await cowork.cancel(mine, "k-4")).toMatchObject({ state: "CLOSED" });
     expect(await refusal(cowork.revoke(mine, "k-5"))).toMatchObject({ code: "VERSION_CONFLICT" });
   });

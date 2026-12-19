@@ -38,23 +38,28 @@ const scopeSql = `FROM catalog_cowork c
       OR EXISTS (SELECT FROM catalog_beat_sharing s JOIN catalog_folders f ON f.user_id=s.owner_user_id AND f.folder_id=s.folder_id
         WHERE s.owner_user_id=c.user_id AND s.folder_id=c.folder_id AND s.beat_id=b.beat_id AND ${availableFolder}))`;
 
-// Ola 6 · galería mixta: todos los beats que un colaborador recibió por permisos ACTIVE, con el mismo alcance que scopeSql (una carpeta
-// incluye lo que se le añada después) más lo que comprueba libraryTx.read del dueño (biblioteca POSTGRES en su generación activa, sin
-// cuarentena). Una fila por (dueño, beat): si un beat llega por su permiso y por el de su carpeta, gana el del beat. `guest` es la
-// expresión del colaborador y `owners` la de los dueños con plan vigente (text[]). Los hechos del permiso se evalúan una vez por permiso
-// (OFFSET 0 = barrera del planificador) y luego se expande su alcance. Las filas aún no comprueban el beat: unirlas con `sharedBeatJoinSql`.
-const guestScopeSql = (guest, owners) => `SELECT DISTINCT ON (g.owner_id, x.beat_id) g.owner_id, g.generation_id, x.beat_id,
-    g.grant_id, g.grant_version, g.era, g.epoch
-  FROM (SELECT c.user_id AS owner_id, c.generation_id, c.grant_id, c.beat_id AS grant_beat_id, c.folder_id AS grant_folder_id,
-      c.version::text AS grant_version, l.authority_era::text AS era, l.authority_epoch::text AS epoch
+// Ola 6 · los permisos ACTIVE que recibió un colaborador, con los hechos que los autorizan (los mismos que scopeSql) más lo que comprueba
+// libraryTx.read del dueño (biblioteca POSTGRES en su generación activa, sin cuarentena). `guest` es la expresión del colaborador, `owners`
+// la de los dueños con plan vigente (text[]) y `grant`, si se da, la de un solo permiso (uuid: la carpeta compartida abierta). Los hechos
+// se evalúan una vez por permiso (OFFSET 0 = barrera del planificador). Columnas: owner_id, generation_id, grant_id, grant_beat_id,
+// grant_folder_id, grant_version, era, epoch.
+const guestGrantsSql = (guest, owners, grant = null) => `SELECT c.user_id AS owner_id, c.generation_id, c.grant_id, c.beat_id AS grant_beat_id,
+      c.folder_id AS grant_folder_id, c.version::text AS grant_version, l.authority_era::text AS era, l.authority_epoch::text AS epoch
     FROM catalog_cowork c
     ${grantJoinsSql}
-    WHERE c.guest_id=${guest} AND c.state='ACTIVE' AND c.user_id=ANY(${owners}::text[])
+    WHERE c.guest_id=${guest} AND c.state='ACTIVE' AND c.user_id=ANY(${owners}::text[])${grant ? ` AND c.grant_id=${grant}::uuid` : ''}
       AND NOT EXISTS (SELECT FROM control_plane_flush_quarantine q WHERE q.user_id=c.user_id AND q.resolved_at IS NULL)
       AND ${grantFactsSql('c.user_id', 'c.guest_id')}
       AND (c.beat_id IS NULL OR EXISTS (SELECT FROM access_door_beats x
         WHERE x.owner_user_id=c.user_id AND x.door_id=c.door_id AND x.beat_id=c.beat_id))
-    OFFSET 0) g
+    OFFSET 0`;
+
+// Ola 6 · galería mixta: todos los beats que un colaborador recibió por permisos ACTIVE (guestGrantsSql), con el mismo alcance que
+// scopeSql (una carpeta incluye lo que se le añada después). Una fila por (dueño, beat): si un beat llega por su permiso y por el de su
+// carpeta (solo permisos de beat antiguos), gana el del beat. Las filas aún no comprueban el beat: unirlas con `sharedBeatJoinSql`.
+const guestScopeSql = (guest, owners, grant = null) => `SELECT DISTINCT ON (g.owner_id, x.beat_id) g.owner_id, g.generation_id, x.beat_id,
+    g.grant_id, g.grant_version, g.era, g.epoch
+  FROM (${guestGrantsSql(guest, owners, grant)}) g
   CROSS JOIN LATERAL (
     SELECT g.grant_beat_id AS beat_id WHERE g.grant_beat_id IS NOT NULL
     UNION ALL
@@ -92,4 +97,4 @@ async function requireCoworkEditInTx({ client, uid, ctx }, { doorStore, lockUser
   return door;
 }
 
-module.exports = { enabled, validGrant, availableBeat, availableFolder, scopeSql, guestScopeSql, sharedBeatJoinSql, ownerOf, requirePlan, requireCoworkEditInTx };
+module.exports = { enabled, validGrant, availableBeat, availableFolder, scopeSql, guestGrantsSql, guestScopeSql, sharedBeatJoinSql, ownerOf, requirePlan, requireCoworkEditInTx };

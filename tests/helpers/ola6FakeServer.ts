@@ -122,9 +122,19 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
       const mine = state.grants.filter((g) => g.state !== "CLOSED" && (side === "mine" ? g.ownerId === viewerId : g.guestId === viewerId) && (!only || g.grantId === only));
       return json(200, page(mine.sort((a, b) => (a.grantId < b.grantId ? -1 : 1)).map(dtoOfGrant), cursor, limit, (g) => g.grantId));
     }
+    // The folders shared with me (cowork-gallery.listSharedFolders): active folder grants, by name, with their first covers and the owner's card.
+    if (path === "/cowork/folders" && method === "GET") {
+      const card = (ownerId: string) => ({ userId: ownerId, handle: ownerId.replace(/^u-/, ""), displayName: ownerId.replace(/^u-/, "").replace(/^./, (c) => c.toUpperCase()) });
+      const items = state.grants.filter((x) => x.state === "ACTIVE" && x.guestId === viewerId && x.target === "FOLDER").sort((a, b) => (a.name < b.name ? -1 : 1)).map((x) => ({
+        grantId: x.grantId, grantVersion: String(x.version), ownerId: x.ownerId, ...library(x.ownerId), folderId: x.targetId, name: x.name, beatCount: x.beatIds.length,
+        covers: x.beatIds.slice(0, 3).map((beatId) => ({ beatId, artwork: state.ownerBeats.find((b) => b.ownerId === x.ownerId && b.beatId === beatId)?.slots.some((s) => s.slotKey === "ARTWORK") ? { fileId: `art-${beatId}`, revision: "1" } : null })),
+        owner: card(x.ownerId) }));
+      return json(200, { items });
+    }
     if ((path === "/cowork/invites" || path === "/cowork/links") && method === "POST") {
       const targetId = String(body?.beatId ?? body?.folderId ?? "");
       if (!targetId || (body?.beatId !== undefined) === (body?.folderId !== undefined)) return refuse(400, "INPUT_INVALID", { reason: "COWORK_TARGET" });
+      if (body?.beatId !== undefined) return refuse(400, "INPUT_INVALID", { reason: "SCOPE_FOLDER_ONLY" }); // only folders are shared (19-dic-2026)
       const guestId = path === "/cowork/invites" ? String(body?.friendId) : null;
       return once(viewerId, () => {
         if (guestId !== null && !state.friends.includes(guestId)) return refuse(409, "NOT_FRIENDS");

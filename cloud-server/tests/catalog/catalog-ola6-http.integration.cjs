@@ -7,6 +7,7 @@
 // Subidas sembradas como el navegador (Direct B sobre el Telegram FAKE). Etiqueta FAKE: sin proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const http = require('http');
 const net = require('net');
 const path = require('path');
@@ -15,6 +16,7 @@ const mig = require('../../postgres-migrations.js');
 const lab = require('../helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 const { createCatalogRouter } = require('../../catalog/routes.js');
+const queries = require('../../catalog/queries.js');
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { assembleOla6 } = require('../../catalog-assembly.js');
 const { createInbox } = require('../../social/inbox.js');
@@ -52,8 +54,10 @@ function cloud(pool, m) {
   const social = { inbox: createInbox({ pool }) };
   const { history, cowork } = assembleOla6({ pool, authority: m.a, catalogConfig, fileKeys: m.fileKeys, keyring, queries: m.q, doors, social, resolveAccess });
   assert.ok(history && cowork, 'assembled with the flags on');
+  // La galería con Cowork encendido (galería mixta y carpeta compartida abierta), como la monta el Cloud.
+  const q = queries.createCatalogQueries({ pool, authority: m.a, catalogConfig, resolveAccess, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
   const app = express();
-  app.use(createCatalogRouter({ authority: m.a, queries: m.q, commands: m.cmd, doors, social, history, cowork, authenticate, getActor }));
+  app.use(createCatalogRouter({ authority: m.a, queries: q, commands: m.cmd, doors, social, history, cowork, authenticate, getActor }));
   const inject = (method, url, headers, body) => new Promise((resolve, reject) => {
     const req = new http.IncomingMessage(new net.Socket());
     Object.assign(req, { method, url, headers, body });
@@ -92,8 +96,16 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   const start = ok(await call('GET', `/beats/${encodeURIComponent(beatId)}`, { as: owner.userId })).body.version;
   const beatPath = encodeURIComponent(beatId);
 
+  // ----- solo carpetas (decisión del propietario, 19-dic-2026): un beat suelto se rechaza; el beat se comparte por su carpeta -----
+  const single = await call('POST', '/cowork/invites', { as: owner.userId, lib: owner, body: { friendId: guest.userId, beatId } });
+  assert.deepEqual([single.status, single.body.code, single.body.detail.reason], [400, 'INPUT_INVALID', 'SCOPE_FOLDER_ONLY']);
+  assert.equal((await call('POST', '/cowork/links', { as: owner.userId, lib: owner, body: { beatId } })).body.detail.reason, 'SCOPE_FOLDER_ONLY');
+  const folderId = `fo-${crypto.randomUUID()}`;
+  await pool.query('INSERT INTO catalog_folders(user_id, folder_id, name) VALUES ($1, $2, $3)', [owner.userId, folderId, 'Night folder']);
+  await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, folder_id) VALUES ($1, $2, 'PRIVATE', $3)", [owner.userId, beatId, folderId]);
+
   // ----- el dueño invita; el cuerpo no elige quién invita -----
-  const invited = ok(await call('POST', '/cowork/invites', { as: owner.userId, lib: owner, body: { friendId: guest.userId, beatId, userId: stranger.userId } }), 201);
+  const invited = ok(await call('POST', '/cowork/invites', { as: owner.userId, lib: owner, body: { friendId: guest.userId, folderId, userId: stranger.userId } }), 201);
   const { grantId } = invited.body;
   assert.deepEqual([invited.body.state, invited.body.version], ['PENDING', '1']);
   assert.equal((await pool.query('SELECT user_id FROM catalog_cowork WHERE grant_id = $1', [grantId])).rows[0].user_id, owner.userId);
@@ -106,6 +118,15 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
   assert.equal((await call('POST', `/cowork/${grantId}/accept`, { as: guest.userId, lib: ownerLib })).status, 428, 'If-Match is required');
   const accepted = ok(await call('POST', `/cowork/${grantId}/accept`, { as: guest.userId, lib: ownerLib, headers: { 'if-match': '"1"' } }));
   assert.deepEqual([accepted.body.state, accepted.body.version], ['ACTIVE', '2']);
+
+  // ----- la carpeta compartida sale junto a las del amigo y se abre en su galería (GET /beats?shared=only&grant=) -----
+  const shared = ok(await call('GET', '/cowork/folders', { as: guest.userId })).body.items;
+  assert.deepEqual(shared.map((f) => [f.grantId, f.folderId, f.name, f.beatCount, f.owner.userId]), [[grantId, folderId, 'Night folder', 1, owner.userId]]);
+  assert.deepEqual(ok(await call('GET', '/cowork/folders', { as: stranger.userId })).body.items, []);
+  const opened = ok(await call('GET', `/beats?shared=only&grant=${grantId}`, { as: guest.userId })).body;
+  assert.deepEqual([opened.items.map((b) => [b.id, b.grant.grantId]), opened.totalShared], [[[beatId, grantId]], 1]);
+  const plainGallery = ok(await call('GET', '/beats?loose=true', { as: guest.userId })).body;
+  assert.equal(plainGallery.items.some((b) => b.owner), false, 'the plain Gallery never shows it loose');
 
   // ----- el colaborador lee el beat del dueño: su versión como ETag fuerte, la del permiso y sus posiciones -----
   const listed = ok(await call('GET', `/cowork/${grantId}/beats`, { as: guest.userId })).body;

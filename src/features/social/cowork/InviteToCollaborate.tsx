@@ -1,5 +1,5 @@
-// Ola 6 · Cowork — «Invite to collaborate» on one of my own beats or folders (Studio sketch o6-invite-beat / o6-invite-folder, DISENO-OLA6
-// §3 and §7). One object invites and shows who is already in, so removing someone needs no other screen:
+// Ola 6 · Cowork — «Invite to collaborate» on one of my own folders (Studio sketch o6-invite-folder, DISENO-OLA6 §3 and §7; owner's decision
+// 19-dic-2026: only folders are shared, never a single beat). One object invites and shows who is already in, so removing someone needs no other screen:
 //  - «Copy invite link» on top: a one-time link (/collab#…) for one person, seven days, needs signing in; accepting makes you friends.
 //  - pick one friend (search) and «Invite <name>»; it waits in their Inbox for seven days.
 //  - who is in: Remove (collaborating) or Cancel (invited, or the open link).
@@ -16,10 +16,10 @@ import { loadFriends } from "../send/sendToFriend";
 import { userAvatar } from "../userAvatar";
 import { COWORK_CAN, COWORK_FOLDER_LATER, COWORK_OWNER_ONLY, codeOf, coworkErrorText, type CoworkTargetKind } from "./coworkText";
 
-/** What is shared: one of my beats or folders, as the object's first row shows it. */
-export interface InviteSubject { kind: CoworkTargetKind; id: string; name: string; image: string | null; note: string }
+/** What is shared: one of my folders, as the object's first row shows it (only folders are shared). */
+export interface InviteSubject { kind: Extract<CoworkTargetKind, "FOLDER">; id: string; name: string; image: string | null; note: string }
 
-const scopeOf = (subject: InviteSubject): CoworkScope => (subject.kind === "BEAT" ? { beatId: subject.id } : { folderId: subject.id });
+const scopeOf = (subject: InviteSubject): CoworkScope => ({ folderId: subject.id });
 const nameOf = (user: UserCard) => user.displayName || user.handle;
 
 /** The grants I gave on this target (pending ones and the open link included), every page. */

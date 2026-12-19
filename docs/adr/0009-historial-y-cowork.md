@@ -12,7 +12,7 @@ Solo el dueño puede recuperar el pasado de un beat activo. Restaurar exige era,
 
 ## Colaboración
 
-El dueño invita a un amigo a un beat o a una carpeta dinámica. La invitación vence a los siete días. Al aceptar, el colaborador puede editar directamente el original, descargar el actual y guardar copia permanente. Los enlaces sirven el resultado confirmado. Solo el dueño puntúa, restaura, invita, comparte, mueve, borra y gestiona ingresos. La ruptura de amistad cierra el permiso definitivamente. Una nueva amistad requiere otra invitación.
+El dueño invita a un amigo a una carpeta dinámica. **Decisión del propietario 2026-12-19: solo carpetas.** Nunca se comparte un beat suelto: una invitación o un enlace de beat se rechaza (400 `SCOPE_FOLDER_ONLY`) y el menú de un beat ya no ofrece invitar. Los permisos de beat que existieran se siguen leyendo, respondiendo y cerrando. La carpeta compartida sale junto a las del colaborador con la cara de su dueño (su foto de perfil cuando se sirva; hoy, su inicial). La invitación vence a los siete días. Al aceptar, el colaborador puede editar directamente el original, descargar el actual y guardar copia permanente. Los enlaces sirven el resultado confirmado. Solo el dueño puntúa, restaura, invita, comparte, mueve, borra y gestiona ingresos. La ruptura de amistad cierra el permiso definitivamente. Una nueva amistad requiere otra invitación.
 
 El actor procede de la sesión y el dueño del permiso validado. Una puerta genérica por sí sola nunca autoriza edición. La operación delegada identifica transferencia REPLACE, actor, permiso, versión y destino originales. Una escritura con versión obsoleta falla sin mezclar ediciones.
 

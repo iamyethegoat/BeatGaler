@@ -65,6 +65,7 @@ test('catalog/ no importa transporte ni red', () => {
     // Ola 6 · galería mixta: el mismo alcance SQL del permiso (cowork-access) y sus piezas SQL (cowork-gallery); el plan del dueño se inyecta.
     if (f === 'cowork-gallery.js') allowed.push('./cowork-access');
     if (f === 'queries.js') allowed.push('./cowork-access', './cowork-gallery');
+    if (f === 'cowork-reads.js') allowed.push('./cowork-gallery'); // las carpetas compartidas conmigo: la misma SQL de la galería mixta
     if (f === 'cowork.js') allowed.push('./door-tokens'); // S6b: forma y hash del token del enlace para colaborar; la derivación se inyecta
     if (f === 'cowork-edits.js') allowed.push('./cowork'); // deduplicación SQL por actor
     if (f === 'cowork-access.js') allowed.push('./doors');

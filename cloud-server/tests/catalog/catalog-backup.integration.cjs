@@ -362,6 +362,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   const { createInbox } = require('../../social/inbox.js');
   const { createCowork } = require('../../catalog/cowork');
   const { createCoworkEdits } = require('../../catalog/cowork-edits');
+  const { createFolders } = require('../../catalog/folders');
   const { createHistory } = require('../../catalog/history');
   const { createHistoryMedia } = require('../../catalog/history-media');
   const { createLibraryTx } = require('../../catalog/library-tx.js');
@@ -394,9 +395,11 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   const { beatId, fileId: master } = await importBeat(m, A, 'Original', [900]);
   const version = async (pool) => (await pool.query('SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows[0].v;
   for (const friend of [V, W]) await src.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1::text,$2::text))', [A.userId, friend.userId]);
-  const { grantId } = await s.cw.invite({ ...hdrOf(A), friendId: V.userId, beatId, idempotencyKey: key() });
+  // Solo carpetas (decisión del propietario, 19-dic-2026): el beat se comparte por su carpeta.
+  const { folder: shared } = await createFolders({ libraryTx: s.libraryTx }).create({ ...hdrOf(A), idempotencyKey: key(), name: 'Session', beatIds: [beatId] });
+  const { grantId } = await s.cw.invite({ ...hdrOf(A), friendId: V.userId, folderId: shared.folderId, idempotencyKey: key() });
   const { version: grantVersion } = await s.cw.accept({ ...hdrOf(A), userId: V.userId, grantId, ifMatch: '"1"', idempotencyKey: key() });
-  const { grantId: pending } = await s.cw.invite({ ...hdrOf(A), friendId: W.userId, beatId, idempotencyKey: key() }); // invitación sin aceptar
+  const { grantId: pending } = await s.cw.invite({ ...hdrOf(A), friendId: W.userId, folderId: shared.folderId, idempotencyKey: key() }); // invitación sin aceptar
   // El colaborador renombra: una instantánea del historial (con el MASTER importado) y su autoría.
   await s.edits.patchBeat({ ...hdrOf(A), userId: V.userId, grantId, grantVersion, beatId, ifMatch: `"${await version(src)}"`, idempotencyKey: key(), patch: { name: 'Renamed' } });
   const [snap] = (await src.query('SELECT history_id FROM catalog_beat_history WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows;

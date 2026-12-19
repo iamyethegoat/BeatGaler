@@ -54,6 +54,7 @@ const ROUTES = [
   ['POST', `/beats/b1/history/${H}/files/MASTER/access`, 'issueHistoryAccess', null],
   ['POST', `/beats/b1/history/${H}/restore`, 'restore', 'write'],
   ['GET', '/cowork?side=received', 'list', null],
+  ['GET', '/cowork/folders', 'listFolders', null],
   ['POST', '/cowork/invites', 'invite', 'write'],
   ['POST', '/cowork/links', 'inviteLink', 'write'],
   ['POST', '/cowork/links/preview', 'previewLink', null],
@@ -100,6 +101,7 @@ function fakes(calls, fail = () => null) {
       reads: {
         listBeats: record('listBeats', { grantId: G, grantVersion: '2', items: [], next: null }),
         getBeat: record('getBeat', { grantId: G, grantVersion: '2', beat: { beatId: 'b1', version: '12', etag: '"12"' } }),
+        listFolders: record('listFolders', { items: [] }),
       },
       edits: { patchBeat: record('patchBeat', { beatId: 'b1', version: '13', revision: '4', noop: false, replay: false }) },
     },
@@ -124,7 +126,7 @@ test('the manifest lists exactly these Ola 6 routes', () => {
   const norm = (p) => p.split('?')[0].replace(G, ':grantId').replace(H, ':historyId').replace('/top-1', '/:id').replace('/parts/m0', '/parts/:partKey')
     .replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
   assert.deepEqual(ROUTES.map(([m, p]) => `${m} ${norm(p)}`).sort(), listed);
-  assert.equal(catalogManifest.version, 22);
+  assert.equal(catalogManifest.version, 23);
 });
 
 test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
@@ -139,6 +141,10 @@ test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant
   assert.match(facets.response, /sharedFacet\?}$/);
   assert.ok(facets.cowork.includes("{key:'SHARED', label:'Shared', count, fixed:true}"));
   assert.ok(of('GET', '/facets/active').cowork);
+  // Decisión del propietario (2026-12-19): solo carpetas; la carpeta compartida abierta es shared=only&grant=.
+  assert.match(beats.query.grant, /shared=only/);
+  for (const path of ['/cowork/invites', '/cowork/links']) assert.ok(of('POST', path).errors.some((e) => e.includes('SCOPE_FOLDER_ONLY')), path);
+  assert.match(of('GET', '/cowork/folders').response, /owner \{userId, handle, displayName\}/);
 });
 
 test('flags off: every Ola 6 route answers 404 NOT_FOUND before headers or body, and /context announces neither', async () => {

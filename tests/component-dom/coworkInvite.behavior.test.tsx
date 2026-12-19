@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · Cowork on the Web: «Invite to collaborate» (beat, folder, the invite link, who is in), the Inbox invitation (Accept / Decline on the
+// Ola 6 · Cowork on the Web: «Invite to collaborate» (a folder: only folders are shared since 19-dic-2026; the invite link, who is in), the Inbox invitation (Accept / Decline on the
 // grant with its If-Match, a grant that changed meanwhile, one that is gone, Open), the /collab page and the capability switch. Against the
 // doubles of /catalog/v1/cowork (tests/helpers/ola6FakeServer.ts) and /social/v1 (tests/helpers/socialFakeApi.ts).
 import React, { act } from "react";
@@ -9,7 +9,6 @@ import BeatCard from "../../src/components/BeatCard";
 import type { Beat } from "../../src/types";
 import { createCatalogCoworkApi } from "../../src/features/library/catalog/catalogCoworkApi";
 import { InviteToCollaborate, type InviteSubject } from "../../src/features/social/cowork/InviteToCollaborate";
-import { isSharedWithMe } from "../../src/features/social/cowork/useCoworkInvite";
 import { CollabPrompt } from "../../src/features/social/cowork/CollabPage";
 import { useCoworkOpen, type CoworkOpenRequest } from "../../src/features/social/cowork/coworkOpen";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
@@ -35,7 +34,6 @@ const click = async (element: Element | null | undefined) => { if (!element) thr
 const rowWith = (text: string) => Array.from(document.querySelectorAll<HTMLElement>(".bg-row")).find((row) => row.textContent?.includes(text));
 const text = () => document.body.textContent ?? "";
 
-const BEAT: InviteSubject = { kind: "BEAT", id: "b-haze", name: "Haze", image: null, note: "84 BPM · A" };
 const FOLDER: InviteSubject = { kind: "FOLDER", id: "fo-night", name: "Night shift", image: null, note: "Folder · 21 beats" };
 const mine = (n: number, patch: Partial<FakeGrant>): FakeGrant => ({ grantId: grantId(n), ownerId: "u-me", guestId: null, state: "PENDING", version: 1, target: "FOLDER", targetId: "fo-night", name: "Night shift", beatIds: [], ...patch });
 
@@ -49,18 +47,17 @@ function invite(subject: InviteSubject, grants: FakeGrant[] = [], friends = ["mi
 }
 
 describe("Invite to collaborate", () => {
-  it("a beat: pick a friend, see what they will be able to do, invite them with the signed-in library's context and a key", async () => {
-    const t = invite(BEAT);
+  it("a folder: pick a friend, see what they will be able to do, invite them with the signed-in library's context and a key", async () => {
+    const t = invite(FOLDER);
     await render(t.node);
     expect(text()).toContain("Your friend will be able to");
     expect(text()).toContain("Replace the audio, WAV, project and cover");
-    expect(text()).not.toContain("every beat you add to this folder later");
     expect(button("Invite")?.disabled).toBe(true);
     await click(rowWith("mika"));
     expect(text()).toContain("mika will be able to");
     await click(button("Invite mika"));
     const sent = t.server.calls.find((c) => c.path === "/cowork/invites")!;
-    expect(sent.body).toEqual({ friendId: "u-mika", beatId: "b-haze" });
+    expect(sent.body).toEqual({ friendId: "u-mika", folderId: "fo-night" });
     expect(sent.headers).toMatchObject({ "x-catalog-era": "era-me", "x-catalog-epoch": "4", "x-beatgaler-csrf": "csrf-1" });
     expect(sent.headers["idempotency-key"]).toBeTruthy();
     expect(t.notify).toHaveBeenCalledWith({ tone: "success", text: "Invitation sent to mika" });
@@ -68,7 +65,7 @@ describe("Invite to collaborate", () => {
   });
 
   it("an invitation refused (no longer friends) says so and keeps the window", async () => {
-    const t = invite(BEAT);
+    const t = invite(FOLDER);
     await render(t.node);
     t.server.state.friends = ["u-sol.wav"];
     await click(rowWith("mika"));
@@ -107,11 +104,11 @@ describe("Invite to collaborate", () => {
   });
 
   it("Copy invite link copies the one-time /collab link; the open link is listed and can be cancelled", async () => {
-    const t = invite(BEAT);
+    const t = invite(FOLDER);
     await render(t.node);
     expect(text()).toContain("One person · 7 days · you become friends");
     await click(button("Copy"));
-    expect(t.server.calls.find((c) => c.path === "/cowork/links")?.body).toEqual({ beatId: "b-haze" });
+    expect(t.server.calls.find((c) => c.path === "/cowork/links")?.body).toEqual({ folderId: "fo-night" });
     expect(t.writeText).toHaveBeenCalledWith(`${window.location.origin}/collab#tok-1`);
     expect(t.notify).toHaveBeenCalledWith({ tone: "success", text: "Invite link copied" });
     expect(rowWith("Not used yet")).toBeTruthy();
@@ -127,28 +124,26 @@ describe("the menus", () => {
   afterEach(() => { vi.restoreAllMocks(); });
   const beat = (patch: Partial<Beat> = {}) => ({ id: "b-1", name: "Haze", bpm: "84", key: "A", tags: [], rating: 0, ...patch }) as unknown as Beat;
   const noop = () => {};
-  const menuOf = async (props: { beat: Beat; onInvite?: (beat: Beat) => void }) => {
+  const menuOf = async (props: { beat: Beat }) => {
     await render(<BeatCard {...props} playing={false} selected={false} selectedCount={0} selectMode={false} onPlay={noop} onDetail={noop} onEdit={noop}
       onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onBulkEdit={noop} onBulkDelete={noop} onToggleSelect={noop} />);
     await click(button(`More options for ${props.beat.name}`));
     return Array.from(document.querySelectorAll(".bg-card-menu button")).map((b) => b.textContent?.trim());
   };
 
-  it("my beat has «Invite to collaborate» (it opens the window for that beat); a saved copy and the capability off do not", async () => {
-    const onInvite = vi.fn();
-    expect(await menuOf({ beat: beat(), onInvite })).toContain("Invite to collaborate");
-    await click(button("Invite to collaborate"));
-    expect(onInvite).toHaveBeenCalledWith(expect.objectContaining({ id: "b-1" }));
-    act(() => root.unmount()); document.body.innerHTML = ""; host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-    expect(await menuOf({ beat: beat({ copy: { savedAt: "2026-12-01" } } as Partial<Beat>), onInvite })).not.toContain("Invite to collaborate");
-    act(() => root.unmount()); document.body.innerHTML = ""; host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-    expect(await menuOf({ beat: beat() })).not.toContain("Invite to collaborate");
+  it("a beat's menu never invites (only folders are shared, owner's decision 19-dic-2026)", async () => {
+    const own = await menuOf({ beat: beat() });
+    expect(own).toEqual(expect.arrayContaining(["View detail", "Edit", "Download"]));
+    expect(own).not.toContain("Invite to collaborate");
   });
 
-  it("a beat a friend shares with me is not mine to share", () => {
-    expect(isSharedWithMe({ id: "b", owner: { userId: "u-mika" } })).toBe(true);
-    expect(isSharedWithMe({ id: "b", owner: null })).toBe(false);
-    expect(isSharedWithMe({ id: "b" })).toBe(false);
+  it("the server refuses an invitation or a link on a single beat (400 SCOPE_FOLDER_ONLY)", async () => {
+    const server = ola6Server(undefined, { viewerId: "u-me", libraries, friends: ["u-mika"] });
+    const api = coworkOf(server.fetchImpl);
+    for (const sent of [api.invite("u-mika", { beatId: "b-haze" } as never, "k-1"), api.inviteLink({ beatId: "b-haze" } as never, "k-2")]) {
+      await expect(sent).rejects.toMatchObject({ status: 400, code: "INPUT_INVALID", detail: { reason: "SCOPE_FOLDER_ONLY" } });
+    }
+    expect(server.state.grants).toEqual([]);
   });
 });
 

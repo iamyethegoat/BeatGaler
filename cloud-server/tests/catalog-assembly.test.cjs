@@ -361,7 +361,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   const { grants, edits, reads } = r.services.cowork;
   for (const name of ['invite', 'inviteLink', 'previewLink', 'acceptLink', 'list', 'accept', 'decline', 'leave', 'revoke', 'cancel']) assert.equal(typeof grants[name], 'function', name);
   assert.equal(typeof edits.patchBeat, 'function');
-  assert.deepEqual(Object.keys(reads).sort(), ['getBeat', 'listBeats']);
+  assert.deepEqual(Object.keys(reads).sort(), ['getBeat', 'listBeats', 'listFolders']);
   assert.equal(typeof r.operations.cowork.doorStore.loadFacts, 'function');
   assert.equal(r.operations.cowork.lockUsers, require('../social/graph').lockUsers);
   assert.equal(f.input('doors').catalogConfig.coworkEnabled, true);

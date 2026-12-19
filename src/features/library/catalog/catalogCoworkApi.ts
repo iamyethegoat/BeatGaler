@@ -1,7 +1,9 @@
 // Ola 6 · W1 — client of Cowork, collaborating directly on a friend's original (/catalog/v1/cowork; ADR-0009, api-manifest v21).
 // Surface for the UI slices:
 //  - list(side, {cursor, limit, grantId})       → grants I gave ("mine") or got ("received"), pending ones included.
-//  - invite(friendId, scope) / inviteLink(scope) → the owner invites a friend, or gets the one open link ("/collab#<token>") of a beat or folder.
+//  - invite(friendId, scope) / inviteLink(scope) → the owner invites a friend, or gets the one open link ("/collab#<token>") of a folder
+//    (owner's decision 19-dic-2026: only folders; the server refuses a beat with 400 SCOPE_FOLDER_ONLY).
+//  - sharedFolders()                            → the folders friends share with me, to draw next to mine (GET /cowork/folders).
 //  - previewLink(token) / acceptLink(preview, token) → what a link opens, then accept it (the two become friends).
 //  - accept / decline / leave / revoke / cancel(grant) → answer or close a grant; `grant` is a list item (its id, version, era, epoch).
 //  - listBeats(grantId) / getBeat(grantId, beatId) → the owner's beats under a grant, with what an edit needs (coworkTarget(read)).
@@ -46,8 +48,12 @@ export interface CoworkPatchResult { beatId: string; version: string; revision: 
 /** The target of edits from a read of the grant's beats (list or detail). */
 export const coworkTarget = ({ grantId, grantVersion, ownerId, era, epoch }: CoworkGrantHead): CoworkTarget => ({ grantId, grantVersion, ownerId, era, epoch });
 
-/** What a grant covers: one beat, or a folder with everything it holds now and later. */
-export type CoworkScope = { beatId: string; folderId?: never } | { folderId: string; beatId?: never };
+/** What a grant covers: a folder with everything it holds now and later (only folders are shared; older beat grants are still read). */
+export type CoworkScope = { folderId: string };
+/** The owner's public card. `avatar`: their profile picture, once the server serves one (none does yet); ownerAvatar draws the initial. */
+interface CoworkOwnerCard { userId: string; handle: string; displayName: string; avatar?: string | null }
+/** A folder shared with me, as its card next to mine shows it: its first covers (read through the grant) and its owner. */
+export interface SharedFolder extends CoworkGrantHead { folderId: string; name: string; beatCount: number; covers: Array<{ beatId: string; artwork: { fileId: string; revision: string } | null }>; owner: CoworkOwnerCard }
 interface Write { era: string; epoch: string; idempotencyKey: string; ifMatch?: string }
 
 export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
@@ -82,7 +88,9 @@ export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: 
   return Object.freeze({
     list: (side: CoworkSide, { cursor = null, limit, grantId = null }: { cursor?: string | null; limit?: number; grantId?: string | null } = {}, signal?: AbortSignal) =>
       request<{ items: CoworkGrant[]; next: string | null }>("GET", `/cowork?${query({ side, cursor, limit, grantId })}`, { signal }),
-    /** The owner invites a friend to a beat or a folder; it expires in seven days. 409 NOT_FRIENDS or COWORK_EXISTS. */
+    /** The folders shared with me (active grants), next to mine in the Gallery. */
+    sharedFolders: (signal?: AbortSignal) => request<{ items: SharedFolder[] }>("GET", "/cowork/folders", { signal }),
+    /** The owner invites a friend to a folder; it expires in seven days. 409 NOT_FRIENDS or COWORK_EXISTS. */
     invite: (friendId: string, scope: CoworkScope, idempotencyKey: string, signal?: AbortSignal) =>
       request<CoworkGrantResult>("POST", "/cowork/invites", { body: { friendId, ...scope }, write: own(idempotencyKey), signal }),
     /** The one open invite link of a target, for one person; asking again gives the same link. */

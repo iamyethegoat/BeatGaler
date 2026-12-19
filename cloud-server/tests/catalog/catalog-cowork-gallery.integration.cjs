@@ -1,7 +1,8 @@
 'use strict';
-// Ola 6 · galería mixta contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs). Decisión del propietario
-// (19-dic-2026): lo que un amigo me comparte por un permiso Cowork ACTIVE sale mezclado con mis beats en GET /beats (orden, búsqueda,
-// tags, facetas), marcado con su dueño, y `shared=only` deja solo eso. Permisos reales (cowork.js: invitar, aceptar, dejar, retirar),
+// Ola 6 · galería mixta contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs). Decisiones del propietario
+// (19-dic-2026): solo se colabora en carpetas; lo que un amigo me comparte por un permiso Cowork ACTIVE sale mezclado con mis beats en
+// GET /beats (orden, búsqueda, tags, facetas), marcado con su dueño, y `shared=only` deja solo eso; la galería por defecto con carpetas
+// (loose=true) es solo mía, la carpeta compartida sale en GET /cowork/folders y se abre con shared=only&grant=. Permisos reales (cowork.js: invitar, aceptar, dejar, retirar),
 // beats sembrados por SQL con la proyección JS exacta. Bandera apagada: respuestas idénticas byte a byte. Etiqueta FAKE: sin proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -68,8 +69,9 @@ const addToFolder = (pool, lib, folderId, beatIds) => Promise.all(beatIds.map((i
   VALUES ($1, $2, 'PRIVATE', $3) ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET folder_id = EXCLUDED.folder_id, version = catalog_beat_sharing.version + 1`, [lib.userId, id, folderId])));
 const befriend = (pool, a, b) => pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES (least($1::text,$2::text),greatest($1::text,$2::text)) ON CONFLICT DO NOTHING', [a.userId, b.userId]);
 
-// El mundo: yo (guest) con 8 beats, A con 7 (carpeta de 3 + un beat suelto compartido + uno compartido también por la carpeta), B con 4
-// (uno con el mismo beatId, nombre y rank que uno mío). Permisos reales por cowork.js.
+// El mundo: yo (guest) con 8 beats, A con 7 (carpeta de 3 + otra carpeta con a4 + un permiso de beat ANTIGUO sobre a1, que también está en
+// la carpeta), B con 4 (una carpeta con same-id: mismo beatId, nombre y rank que uno mío). Permisos reales por cowork.js; el de beat, como
+// los de antes del 19-dic-2026 (ya no se pueden crear): fila pendiente por SQL y aceptación real.
 async function world(pool) {
   const m = lab.modules(pool);
   const me = await lab.nativeLibrary(pool);
@@ -96,15 +98,22 @@ async function world(pool) {
   const q = queries.createCatalogQueries({ pool, authority: m.a, catalogConfig: ON, cursorKeys: KEYS, resolveAccess });
   const { cowork } = assembleOla6({ pool, authority: m.a, catalogConfig: ON, fileKeys: m.fileKeys, keyring, queries: q, doors, social: { inbox: createInbox({ pool }) }, resolveAccess });
   const folder = await folderOf(pool, a, ['a1', 'a2', 'a3']);
-  const grant = async (owner, target) => {
-    const g = await cowork.grants.invite({ userId: owner.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: key(), friendId: me.userId, ...target });
-    await cowork.grants.accept({ userId: me.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: key(), grantId: g.grantId, ifMatch: '"1"' });
+  const folders = { a4: await folderOf(pool, a, ['a4']), same: await folderOf(pool, b, ['same-id']), pending: await folderOf(pool, b, ['b1']) };
+  const accept = (owner, grantId) => cowork.grants.accept({ userId: me.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: key(), grantId, ifMatch: '"1"' });
+  const grant = async (owner, folderId) => {
+    const g = await cowork.grants.invite({ userId: owner.userId, era: owner.era, epoch: owner.epoch, idempotencyKey: key(), friendId: me.userId, folderId });
+    await accept(owner, g.grantId);
     return g.grantId;
   };
-  const grants = { folder: await grant(a, { folderId: folder }), a4: await grant(a, { beatId: 'a4' }), a1: await grant(a, { beatId: 'a1' }), same: await grant(b, { beatId: 'same-id' }) };
+  const legacyBeatGrant = async (owner, beatId) => {
+    const { rows: [g] } = await pool.query('INSERT INTO catalog_cowork(user_id,generation_id,guest_id,beat_id) VALUES ($1,$2,$3,$4) RETURNING grant_id', [owner.userId, owner.generationId, me.userId, beatId]);
+    await accept(owner, g.grant_id);
+    return g.grant_id;
+  };
+  const grants = { folder: await grant(a, folder), a4: await grant(a, folders.a4), a1: await legacyBeatGrant(a, 'a1'), same: await grant(b, folders.same) };
   // Un permiso PENDING y uno de un desconocido para mí no cuentan.
-  await cowork.grants.invite({ userId: b.userId, era: b.era, epoch: b.epoch, idempotencyKey: key(), friendId: me.userId, beatId: 'b1' });
-  return { m, me, a, b, stranger, q, cowork, folder, grants, noPlan, resolveAccess };
+  await cowork.grants.invite({ userId: b.userId, era: b.era, epoch: b.epoch, idempotencyKey: key(), friendId: me.userId, folderId: folders.pending });
+  return { m, me, a, b, stranger, q, cowork, folder, folders, grants, noPlan, resolveAccess };
 }
 const shareKey = (i) => `${i.owner ? i.owner.userId : 'me'}/${i.id}`;
 async function walk(q, userId, query) {
@@ -125,7 +134,7 @@ test('galería mixta: lo compartido aparece mezclado, marcado y sin datos privad
   assert.deepEqual([page.totalLibrary, page.totalShared, page.totalMatched], [8, 5, 13]);
   const a1 = page.items.find((i) => i.id === 'a1');
   assert.deepEqual(a1.owner, { userId: a.userId, handle: `user${a.userId}`, displayName: `user${a.userId}` });
-  assert.equal(a1.grant.grantId, w.grants.a1, 'a1 llega por su propio permiso, no por la carpeta');
+  assert.equal(a1.grant.grantId, w.grants.a1, 'a1 llega por su permiso de beat (anterior al 19-dic), no por la carpeta');
   assert.deepEqual([a1.grant.grantVersion, a1.grant.era, a1.grant.epoch], ['2', a.era, a.epoch]);
   assert.deepEqual([a1.rating, a1.shared, a1.copy, a1.tags], [null, false, null, ['trap', 'Lofi']], 'nunca la puntuación del dueño');
   assert.equal((await pool.query("SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a1'", [a.userId])).rows[0].v, a1.version, 'If-Match de sus ediciones');
@@ -194,52 +203,6 @@ test('galería mixta: keyset estable sobre la unión en todos los órdenes, en l
   assert.deepEqual(paged.keys, one);
 }));
 
-test('sueltos (loose=true, la galería por defecto con carpetas): mis beats sin carpeta y todo lo compartido, con keyset, totales y edge=last', () => withDb(async (pool) => {
-  const w = await world(pool);
-  const { me, a, b, q } = w;
-  const off = queries.createCatalogQueries({ pool, authority: w.m.a, catalogConfig: OFF, cursorKeys: KEYS, resolveAccess: w.resolveAccess });
-  const plain = queries.createCatalogQueries({ pool, authority: w.m.a, cursorKeys: KEYS });
-  await folderOf(pool, me, ['m1', 'm2']); // dos míos en una carpeta: fuera de sueltos
-  const shared = [`${a.userId}/a1`, `${a.userId}/a2`, `${a.userId}/a3`, `${a.userId}/a4`, `${b.userId}/same-id`];
-  const looseMine = ['me/m3', 'me/m4', 'me/m5', 'me/m6', 'me/m7', 'me/same-id'];
-  for (const sort of ['rating', 'name', 'manual', 'bpm']) {
-    for (const order of ['asc', 'desc']) {
-      const one = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '240', includeTotal: 'true' } });
-      const all = one.items.map(shareKey);
-      // a1–a3 están en una carpeta de A, no mía: siguen saliendo; m1 y m2 (en mi carpeta), no.
-      assert.deepEqual([...all].sort(), [...looseMine, ...shared].sort(), `${sort} ${order}`);
-      assert.deepEqual([one.totalMatched, one.totalShared, one.totalLibrary], [11, 5, 8]);
-      const { keys, pages } = await walk(q, me.userId, { loose: 'true', sort, order, limit: '3' });
-      assert.deepEqual(keys, all, `${sort} ${order}: páginas = una página`);
-      assert.deepEqual(pages.map((p) => p.startOrdinal), [0, 3, 6, 9]);
-      assert.equal(pages[0].totalMatched, null, 'sueltos es un filtro: sin includeTotal, sin total (como sin Cowork)');
-      const back = []; let p = pages.at(-1);
-      for (;;) { back.unshift(...p.items.map(shareKey)); if (!p.previousCursor) break; p = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '3', cursor: p.previousCursor } }); }
-      assert.deepEqual(back, all, `${sort} ${order}: hacia atrás`);
-      const last = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, order, limit: '3', edge: 'last' } });
-      assert.deepEqual([last.items.map(shareKey), last.startOrdinal, last.nextCursor], [all.slice(-3), 8, null]);
-      // El mismo orden que la galería entera, quitando lo que está en mis carpetas.
-      const whole = (await q.listBeats({ userId: me.userId, query: { sort, order, limit: '240' } })).items.map(shareKey);
-      assert.deepEqual(all, whole.filter((k) => k !== 'me/m1' && k !== 'me/m2'));
-    }
-  }
-  // q y tags sobre las dos ramas; loose nunca mira las carpetas del dueño.
-  const trap = await q.listBeats({ userId: me.userId, query: { loose: 'true', includeTag: 'trap', includeTotal: 'true' } });
-  assert.deepEqual([trap.items.map(shareKey).sort(), trap.totalMatched], [['me/m6', `${a.userId}/a1`].sort(), 2]);
-  const alpha = await q.listBeats({ userId: me.userId, query: { loose: 'true', q: 'alpha', includeTotal: 'true', sort: 'name' } });
-  assert.deepEqual([alpha.items.map(shareKey).sort(), alpha.totalMatched], [['me/m7', 'me/same-id', `${a.userId}/a1`, `${a.userId}/a4`, `${b.userId}/same-id`].sort(), 5]);
-  // Un cursor de sueltos de antes de la galería mixta es viejo (409).
-  const old = await plain.listBeats({ userId: me.userId, query: { loose: 'true', limit: '2' } });
-  await assert.rejects(q.listBeats({ userId: me.userId, query: { loose: 'true', limit: '2', cursor: old.nextCursor } }), { code: 'CURSOR_STALE', status: 409 });
-  // Bandera apagada: sueltos byte a byte como siempre (solo lo mío).
-  for (const query of [{ loose: 'true' }, { loose: 'true', sort: 'name', limit: '2', includeTotal: 'true' }, { loose: 'true', edge: 'last', limit: '2' }]) {
-    const x = await off.listBeats({ userId: me.userId, query }); const y = await plain.listBeats({ userId: me.userId, query });
-    assert.equal(JSON.stringify(x), JSON.stringify(y), JSON.stringify(query));
-    assert.equal(JSON.stringify(x).includes('"owner"'), false);
-  }
-  await assert.rejects(q.listBeats({ userId: me.userId, query: { loose: 'true', shared: 'only' } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
-}));
-
 test('shared=only, facetas y SHARED: lo compartido solo, contadores sumados y la pseudo-faceta fija', () => withDb(async (pool) => {
   const { me, a, b, q } = await world(pool);
   const only = await q.listBeats({ userId: me.userId, query: { shared: 'only', sort: 'name', limit: '240' } });
@@ -290,7 +253,7 @@ test('alcance vivo: la carpeta incluye lo añadido después; dejar, retirar, rom
   const { rows: [v] } = await pool.query("SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a7'", [a.userId]);
   await w.m.cmd.trashBeats({ ...lab.hdrOf(a), idempotencyKey: key(), items: [{ beatId: 'a7', expectedVersion: v.v }] });
   assert.deepEqual(await sharedIds(), ['a1', 'a2', 'a3', 'a4', 'same-id']);
-  // Dejar el permiso de la carpeta: a1 sigue por su permiso propio.
+  // Dejar el permiso de la carpeta: a1 sigue por su permiso de beat antiguo.
   await cowork.grants.leave({ userId: me.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: grants.folder, ifMatch: '"2"' });
   assert.deepEqual(await sharedIds(), ['a1', 'a4', 'same-id']);
   // El dueño retira a4.
@@ -313,4 +276,111 @@ test('alcance vivo: la carpeta incluye lo añadido después; dejar, retirar, rom
   assert.deepEqual([all.items.length, all.totalShared, all.totalMatched], [9, 1, 9]);
   // Mi cuota y mis contadores nunca ven lo compartido.
   assert.equal((await pool.query('SELECT active_count::int AS n FROM catalog_libraries WHERE user_id = $1', [me.userId])).rows[0].n, 8);
+}));
+
+// ---------- Decisiones del propietario (19-dic-2026): solo carpetas; sueltos solo míos; la carpeta compartida junto a las mías ----------
+test('solo carpetas: invitar o pedir el enlace de un beat suelto → 400 SCOPE_FOLDER_ONLY sin tocar nada; el permiso de beat antiguo se sigue cerrando', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, a, cowork } = w;
+  const before = (await pool.query('SELECT count(*)::int AS n FROM catalog_cowork')).rows[0].n;
+  const order = { userId: a.userId, era: a.era, epoch: a.epoch };
+  for (const call of [() => cowork.grants.invite({ ...order, idempotencyKey: key(), friendId: me.userId, beatId: 'a5' }), () => cowork.grants.inviteLink({ ...order, idempotencyKey: key(), beatId: 'a5' })]) {
+    await assert.rejects(call(), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === 'SCOPE_FOLDER_ONLY');
+  }
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_cowork')).rows[0].n, before);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM social_notifications WHERE kind='COWORK_INVITE' AND user_id=$1", [me.userId])).rows[0].n, 1, 'solo la invitación pendiente de carpeta');
+  // Un permiso de beat de antes se sigue leyendo (lista del invitado) y cerrando (el invitado sale).
+  const legacy = (await cowork.grants.list({ userId: me.userId, side: 'received', grantId: w.grants.a1 })).items[0];
+  assert.deepEqual([legacy.target, legacy.state, legacy.targetId], ['BEAT', 'ACTIVE', 'a1']);
+  assert.equal((await cowork.grants.leave({ userId: me.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: w.grants.a1, ifMatch: '"2"' })).state, 'CLOSED');
+}));
+
+test('sueltos (loose=true, la galería por defecto con carpetas) es solo mío: lo compartido no sale suelto; al buscar o con tags, sí', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, q } = w;
+  const plain = queries.createCatalogQueries({ pool, authority: w.m.a, cursorKeys: KEYS });
+  await folderOf(pool, me, ['m1', 'm2']); // dos míos en una carpeta mía
+  for (const sort of ['rating', 'name']) {
+    const loose = await q.listBeats({ userId: me.userId, query: { loose: 'true', sort, limit: '240', includeTotal: 'true' } });
+    const was = await plain.listBeats({ userId: me.userId, query: { loose: 'true', sort, limit: '240', includeTotal: 'true' } });
+    assert.deepEqual(loose.items.map(shareKey), was.items.map(shareKey), `${sort}: los mismos que sin Cowork`);
+    assert.deepEqual(loose.items.map((i) => i.id).sort(), ['m3', 'm4', 'm5', 'm6', 'm7', 'same-id']);
+    assert.deepEqual([loose.totalMatched, Object.hasOwn(loose, 'totalShared'), loose.items.some((i) => i.owner)], [6, false, false]);
+    const { keys } = await walk(q, me.userId, { loose: 'true', sort, limit: '2' });
+    assert.deepEqual(keys, loose.items.map(shareKey), `${sort}: por páginas`);
+  }
+  // Al buscar o filtrar por tags (sin loose: las carpetas desaparecen) lo compartido sí sale, mezclado.
+  const trap = await q.listBeats({ userId: me.userId, query: { includeTag: 'trap', includeTotal: 'true' } });
+  assert.ok(trap.items.some((i) => i.owner), 'con un tag, mezclado');
+  // Con la puntuación, lo compartido va al final: es la única vista mixta donde su orden no es el mío.
+  const byRating = trap.items.map((i) => Boolean(i.owner));
+  assert.deepEqual(byRating, [...byRating].sort((x, y) => Number(x) - Number(y)));
+}));
+
+test('carpeta compartida abierta (shared=only&grant=): solo los beats de ese permiso, por keyset, con totales; un permiso ajeno o cerrado da una página vacía', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, a, b, q, cowork, grants } = w;
+  for (const sort of ['rating', 'name', 'manual', 'bpm']) {
+    const one = await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.folder, sort, limit: '240' } });
+    assert.deepEqual(one.items.map((i) => i.id).sort(), ['a1', 'a2', 'a3'], sort);
+    assert.ok(one.items.every((i) => i.grant.grantId === grants.folder && i.owner.userId === a.userId), `${sort}: por el permiso de la carpeta, aunque a1 tenga uno de beat`);
+    assert.deepEqual([one.totalMatched, one.totalShared, one.totalLibrary], [3, 3, 8]);
+    const { keys, pages } = await walk(q, me.userId, { shared: 'only', grant: grants.folder, sort, limit: '2' });
+    assert.deepEqual(keys, one.items.map(shareKey), `${sort}: páginas`);
+    assert.deepEqual(pages.map((p) => p.startOrdinal), [0, 2]);
+    const last = await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.folder, sort, limit: '2', edge: 'last' } });
+    assert.deepEqual([last.items.map(shareKey), last.startOrdinal], [one.items.map(shareKey).slice(-2), 1]);
+  }
+  const lofi = await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.folder, includeTag: 'Lofi', includeTotal: 'true' } });
+  assert.deepEqual([lofi.items.map((i) => i.id), lofi.totalMatched], [['a1'], 1]);
+  assert.deepEqual((await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.same } })).items.map(shareKey), [`${b.userId}/same-id`]);
+  // Un cursor de la carpeta no vale para «Shared» ni para otra carpeta.
+  const page = await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.folder, limit: '2' } });
+  await assert.rejects(q.listBeats({ userId: me.userId, query: { shared: 'only', limit: '2', cursor: page.nextCursor } }), (e) => [400, 409].includes(e.status));
+  await assert.rejects(q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.same, limit: '2', cursor: page.nextCursor } }), (e) => [400, 409].includes(e.status));
+  // Un permiso que no es mío (el de otro invitado, o uno inventado) y uno que dejé: página vacía, nada del dueño.
+  const other = await lab.nativeLibrary(pool);
+  await befriend(pool, a, other);
+  const theirs = await cowork.grants.invite({ userId: a.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), friendId: other.userId, folderId: w.folder });
+  await cowork.grants.accept({ userId: other.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: theirs.grantId, ifMatch: '"1"' });
+  for (const grant of [theirs.grantId, crypto.randomUUID()]) {
+    const none = await q.listBeats({ userId: me.userId, query: { shared: 'only', grant } });
+    assert.deepEqual([none.items, none.totalMatched, none.totalShared], [[], 0, 0]);
+  }
+  await cowork.grants.leave({ userId: me.userId, era: a.era, epoch: a.epoch, idempotencyKey: key(), grantId: grants.folder, ifMatch: '"2"' });
+  assert.deepEqual((await q.listBeats({ userId: me.userId, query: { shared: 'only', grant: grants.folder } })).items, []);
+  await assert.rejects(q.listBeats({ userId: me.userId, query: { grant: grants.same } }), (e) => e.detail.reason === 'SHARED_SCOPE');
+}));
+
+test('GET /cowork/folders: mis carpetas compartidas con su dueño, recuento y portadas del alcance; sin pendientes, sin plan, sin retención ni amistad', () => withDb(async (pool) => {
+  const w = await world(pool);
+  const { me, a, b, cowork, grants } = w;
+  const list = async () => (await cowork.reads.listFolders({ userId: me.userId })).items;
+  const all = await list();
+  assert.deepEqual(all.map((f) => [f.grantId, f.ownerId, f.beatCount]).sort(), [[grants.folder, a.userId, 3], [grants.a4, a.userId, 1], [grants.same, b.userId, 1]].sort(),
+    'solo permisos ACTIVE de carpeta (ni el pendiente ni el de beat antiguo)');
+  const f = all.find((x) => x.grantId === grants.folder);
+  assert.deepEqual([f.folderId, f.grantVersion, f.era, f.epoch], [w.folder, '2', a.era, a.epoch]);
+  assert.deepEqual(f.covers.map((c) => c.beatId), ['a1', 'a2', 'a3'], 'las tres primeras en el orden del dueño');
+  assert.ok(f.covers.every((c) => c.artwork === null), 'beats sin portada');
+  assert.deepEqual(f.owner, { userId: a.userId, handle: `user${a.userId}`, displayName: `user${a.userId}` }, 'la ficha pública, nunca más');
+  assert.equal(JSON.stringify(all).includes('@fake.invalid'), false);
+  // El recuento sigue el alcance: lo que se añade cuenta; un beat en la papelera, no.
+  await addToFolder(pool, a, w.folder, ['a7']);
+  assert.equal((await list()).find((x) => x.grantId === grants.folder).beatCount, 4);
+  const { rows: [v] } = await pool.query("SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = 'a7'", [a.userId]);
+  await w.m.cmd.trashBeats({ ...lab.hdrOf(a), idempotencyKey: key(), items: [{ beatId: 'a7', expectedVersion: v.v }] });
+  assert.equal((await list()).find((x) => x.grantId === grants.folder).beatCount, 3);
+  // Sin plan del dueño, retenida por moderación o sin amistad: fuera.
+  w.noPlan.add(b.userId);
+  assert.equal((await list()).some((x) => x.ownerId === b.userId), false);
+  w.noPlan.delete(b.userId);
+  const hold = `mh-${crypto.randomUUID()}`;
+  await pool.query("INSERT INTO moderation_holds(hold_id,target_owner_id,target_kind,target_id) VALUES ($1,$2,'FOLDER',$3)", [hold, a.userId, w.folders.a4]);
+  assert.equal((await list()).some((x) => x.grantId === grants.a4), false);
+  await pool.query("UPDATE moderation_holds SET state='LIFTED',lifted_at=now() WHERE hold_id=$1", [hold]);
+  await pool.query('DELETE FROM social_friendships WHERE least(user_a,user_b) = least($1::text,$2::text) AND greatest(user_a,user_b) = greatest($1::text,$2::text)', [a.userId, me.userId]);
+  assert.deepEqual((await list()).map((x) => x.grantId), [grants.same]);
+  // Otro usuario no ve las mías.
+  assert.deepEqual((await cowork.reads.listFolders({ userId: w.stranger.userId })).items, []);
 }));

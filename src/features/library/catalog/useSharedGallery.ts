@@ -32,7 +32,7 @@ type SharedEdit = { onWebSave: WebDrawerSave; conflict?: ReturnType<typeof creat
 interface Ports {
   services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
   scrollerRef: RefObject<HTMLElement | null>;
-  filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; clearTagFilters(): void; setSearch(q: string): void };
+  filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; /** The open shared folder. */ sharedFolderGrant: string | null; clearTagFilters(): void; setSearch(q: string): void };
   actions: { onDetail(beat: Beat): void; onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
     onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; /** Beats and tags again (the «Shared» count too). */ refreshShared(): void; notify(notice: Notice | null): void };
   setDrawer(open: { beat: Beat; mode: "detail" | "edit" } | null): void;
@@ -40,7 +40,7 @@ interface Ports {
 
 export function useSharedGallery({ services, scrollerRef, filters, actions, setDrawer }: Ports) {
   const { sharedItems: shared, cowork } = services;
-  const { sharedOnly, setSharedOnly, folderId, setSearch, clearTagFilters } = filters;
+  const { sharedOnly, setSharedOnly, folderId, sharedFolderGrant, setSearch, clearTagFilters } = filters;
   const enabled = Boolean(shared && cowork);
   const refOf = (beat: Pick<Beat, "id">) => (shared && isSharedKey(beat.id) ? shared.ref(beat.id) : null);
   const gone = () => actions.notify(errorNotice("This shared beat isn't available anymore."));
@@ -129,8 +129,8 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     onCloudFiles: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.download(beat) : actions.onCloudFiles(beat)),
   });
 
-  // «Open» of an accepted invite (useCoworkOpen): the «Shared» tag on (it leaves any folder of mine), then the first card of that grant
-  // (or beat) comes into view.
+  // «Open» of an accepted invite on a single beat (an older beat grant; new ones are folders, which open as folders): the «Shared» tag on
+  // (it leaves any folder of mine), then the first card of that grant (or beat) comes into view.
   const [reveal, setReveal] = useState<RevealShared | null>(null);
   const showShared = useCallback((detail: RevealShared) => {
     if (!enabled || !detail.grantId) return false;
@@ -158,11 +158,12 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     return () => { watch.disconnect(); clearTimeout(giveUp); };
   }, [reveal, snapshot, scrollerRef]);
 
-  // The fixed tag: only while I have shared beats (or it is on), never inside one of my folders. Same object while nothing changes (the header is memo).
+  // The fixed tag: only while I have shared beats (or it is on), never inside a folder (mine or a shared one). Same object while nothing
+  // changes (the header is memo).
   const count = filters.sharedFacet?.count ?? 0;
-  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && (count > 0 || sharedOnly)
+  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && !sharedFolderGrant && (count > 0 || sharedOnly)
     ? { label: SHARED_TAG_LABEL, count, color: SHARED_TAG_COLOR, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
-    : null, [enabled, folderId, count, sharedOnly, setSharedOnly]);
+    : null, [enabled, folderId, sharedFolderGrant, count, sharedOnly, setSharedOnly]);
 
   if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };
   return {
