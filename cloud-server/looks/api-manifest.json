@@ -74,6 +74,12 @@
     },
     {
       "method": "GET",
+      "path": "/palette",
+      "response": "{tones:[{tone, background, silhouette}], pieces:[Item]}",
+      "note": "Datos públicos del catálogo para la Web: los tonos del sorteo (la ruleta) y las piezas dibujadas activas (el muro de fotos de ejemplo). Nada de ninguna cuenta."
+    },
+    {
+      "method": "GET",
       "path": "/users",
       "query": "ids=a,b,c (hasta 60)",
       "response": "{looks:{userId:{layers:[Layer]}}}",

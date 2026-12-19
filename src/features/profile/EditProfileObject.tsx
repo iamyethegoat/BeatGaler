@@ -6,6 +6,8 @@ import { Button, Field, GlassObject, Icon } from "../../design-system/components
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { profileRefusalOf, type MyProfile, type MyProfileApi, type MyProfileRead } from "./myProfileApi";
 import { Soon } from "../comingSoon";
+import { ProfileLook } from "../looks/ProfileLook";
+import type { LookLayer } from "../looks/looksApi";
 import "../../components/objects.css";
 import "./profile.css";
 
@@ -17,10 +19,12 @@ const LINE_MAX = 80;
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 type Check = { handle: string; result: "free" | "taken" | "shape" };
 
-export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onConnectX, onClose }: {
+export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onConnectX, onClose, picture }: {
   api: MyProfileApi; read: MyProfileRead; /** The account signs in with X: its @ may be its X username. */ xConnected: boolean;
   onSaved: (profile: MyProfile, etag?: string) => void; /** The profile changed somewhere else: it has to be read again. */ onStale: () => void;
   /** Absent, the invitation to connect X is not shown. */ onConnectX?: () => void; onClose: () => void;
+  /** Ola 8: the BeatGaler picture in place of the letter, and its editor. Absent, the picture stays «Coming soon». */
+  picture?: { layers: readonly LookLayer[]; onEdit: () => void } | null;
 }) {
   const { profile } = read;
   const current = profile?.handle ?? read.suggestion;
@@ -86,11 +90,11 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
 
   return (
     <GlassObject size="small" title="Edit profile" onClose={onClose}>
-      <div className="bgp-face"><span aria-hidden="true">{current.slice(0, 1)}</span></div>
+      <div className="bgp-face">{picture ? <ProfileLook layers={picture.layers} size={96} label="Your picture" /> : <span aria-hidden="true">{current.slice(0, 1)}</span>}</div>
       <div className="bgp-center">
-        <Soon open={showPictureNotice}>
+        {picture ? <Button variant="ghost" onClick={picture.onEdit}>Edit profile picture</Button> : <Soon open={showPictureNotice}>
           <Button variant="ghost" aria-expanded={showPictureNotice} onClick={() => setShowPictureNotice(open => !open)}>Edit profile picture</Button>
-        </Soon>
+        </Soon>}
       </div>
       <div className="bgp-stack">
         <span className="bgp-label">Profile link</span>

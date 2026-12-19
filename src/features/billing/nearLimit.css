@@ -1,0 +1,4 @@
+/* The near-limit notice sits at the bottom, clear of the Gallery's own notices at the top and above the playbar when it shows. */
+.bg-floating-notices.bgl-near-limit { top: auto; bottom: 24px; }
+.bg-floating-notices.bgl-near-limit.is-lifted { bottom: 104px; }
+.bgl-near-limit .bg-floating-notice > .bg-btn { flex: none; }

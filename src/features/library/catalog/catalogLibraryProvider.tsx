@@ -11,6 +11,7 @@ import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkTarget } from
 import { createCoworkReplacer, type CoworkReplace } from "./coworkBeatEdit";
 import { createSharedItems, isSharedKey, type SharedItems } from "./catalogSharedItems";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
+import { createLooksApi, type LooksApi } from "../../looks/looksApi";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
@@ -64,6 +65,8 @@ export interface CatalogServices {
   sharedItems?: SharedItems | null;
   /** Ola 6: files and cover of a friend's beat, replaced through its grant (with `cowork` and Direct only). */
   coworkReplace?: ((target: CoworkTarget) => CoworkReplace) | null;
+  /** Ola 8: the account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
+  looks?: LooksApi | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -167,6 +170,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     visibility: context.capabilities?.visibility === true,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
+    looks: context.capabilities?.looks === true ? createLooksApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
     cowork, sharedItems, coworkReplace: cowork && directPort ? createCoworkReplacer({ transfer: { ...common, direct: directPort }, accountId }) : null,

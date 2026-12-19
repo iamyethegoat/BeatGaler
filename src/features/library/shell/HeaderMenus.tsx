@@ -6,6 +6,17 @@ import type { MenuItem } from "../../../design-system/components";
 import { soonUnless } from "../../comingSoon";
 import { useInboxSummary } from "../../social/inboxSummary";
 import { socialView, useSocialView } from "../../social/socialView";
+import { ProfileLook } from "../../looks/ProfileLook";
+import type { LookLayer } from "../../looks/looksApi";
+
+/** Ola 8: the account's BeatGaler picture in the account button and what the menu offers about it. */
+export interface AccountLook {
+  layers: readonly LookLayer[];
+  /** No profile yet (or left halfway): the dot on the button and «Create profile» in the menu. */ needsProfile: boolean;
+  /** New pieces not seen yet: the dot too. */ fresh: boolean;
+  onCreate: () => void;
+  /** «Invite friends»: copies the link. `trail`: how far this month (1/3). */ onInvite?: () => void; inviteTrail?: string | null;
+}
 
 /** Places: where the product can take you. */
 export function PlacesMenu({ onProfile }: { onProfile?: () => void }) {
@@ -21,18 +32,21 @@ export function PlacesMenu({ onProfile }: { onProfile?: () => void }) {
 }
 
 export type AccountAction = "upgrade" | "settings" | "logout";
-export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0, onProfile, onAction }: {
+export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0, onProfile, onAction, look }: {
   /** There is a plan above the current one. */ canUpgrade: boolean;
   /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
   moderationUnread?: number;
   onProfile?: () => void;
   onAction: (action: AccountAction) => void;
+  /** Ola 8, with the server's pictures. */ look?: AccountLook | null;
 }) {
   const summary = useInboxSummary();
   const social = summary.status === "on";
   const unread = (social ? summary.unread : 0) + moderationUnread;
   const items: MenuItem[] = [
-    ...(onProfile ? [{ id: "profile", label: "My profile", icon: "user" } as const] : []),
+    ...(look?.needsProfile ? [{ id: "create", label: "Create profile", icon: "user" } as const]
+      : onProfile ? [{ id: "profile", label: "My profile", icon: "user" } as const] : []),
+    ...(look?.onInvite ? [{ id: "invite", label: "Invite friends", icon: "link", trail: look.inviteTrail ?? undefined } as const] : []),
     soonUnless(social || notices, { id: "inbox", label: "Inbox", icon: "inbox", trail: unread || undefined, trailTone: "new" }),
     { id: "s1", kind: "separator" },
     ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),
@@ -43,13 +57,17 @@ export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0,
   const pick = (id: string) => {
     if (id === "inbox") { socialView.openInbox(); return; }
     if (id === "profile") { onProfile?.(); return; }
+    if (id === "create") { look?.onCreate(); return; }
+    if (id === "invite") { look?.onInvite?.(); return; }
     onAction(id as AccountAction);
   };
   return (
     <MenuButton label="Account" align="right" onPick={pick} items={items}>
       {(open, toggle) => <span className="bgs-account">
-        <Button float icon="user" label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />
-        {unread > 0 && <i className="bgs-account-dot" aria-label="Unread notices" />}
+        {look && look.layers.length
+          ? <button type="button" className="bgl-look-button" aria-label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><ProfileLook layers={look.layers} size={44} /></button>
+          : <Button float icon="user" label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
+        {(unread > 0 || look?.needsProfile || look?.fresh) && <i className="bgs-account-dot" aria-label={unread > 0 ? "Unread notices" : look?.needsProfile ? "Create your profile" : "New pieces"} />}
       </span>}
     </MenuButton>
   );

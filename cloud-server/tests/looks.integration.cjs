@@ -310,3 +310,13 @@ test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo 
   await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
   assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true });
 });
+
+test('la paleta para la Web: los 48 tonos del sorteo (fondo y silueta) y las piezas dibujadas activas, sin nada de ninguna cuenta', async () => {
+  const { tones, pieces } = await looks.palette();
+  assert.equal(tones.length, 48);
+  for (const t of tones) { assert.match(t.background, /^#[0-9A-F]{6}$/); assert.equal(t.background, t.silhouette); }
+  const ids = pieces.map((p) => p.id);
+  for (const id of ['hat-beta', 'ears-light', 'hat-spikes', 'top-dragon-red', 'sticker-zzz']) assert.ok(ids.includes(id), id);
+  assert.ok(!ids.some((id) => id.startsWith('bg-') || id.startsWith('sil-')));
+  assert.ok(pieces.every((p) => p.layer && p.asset && p.name));
+});

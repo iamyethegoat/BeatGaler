@@ -7,6 +7,7 @@ import { FloatingNotice } from "../../components/FloatingNotice";
 import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
+import { ProfileLook } from "../looks/ProfileLook";
 import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
@@ -191,7 +192,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       },
     }),
   };
-  const face = <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
+  const lookLayers = owner.look?.layers ?? null;
+  const face = (size: number) => lookLayers?.length ? <ProfileLook layers={lookLayers} size={size} className="o45-face" />
+    : <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
+  // The aura takes the picture's two colours (background and silhouette), where there is a picture.
+  const lookColors = lookLayers ? lookLayers.flatMap((layer) => layer.asset.kind === "COLOR" && (layer.slot === "BACKGROUND" || layer.slot === "SILHOUETTE") ? [layer.asset.color] : []) : [];
   function copyLink(path: string) {
     void (async () => {
       try {
@@ -201,7 +206,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     })();
   }
   return <div className="bg-root o45-m" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
-    <ProfileAura colors={owner.colors} />
+    <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} />
     <div className="o45-m-bar">
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} /> : <span />}
@@ -214,9 +219,9 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </div>
     </div>
     <main>
-      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face}{owner.handle} · {folder.beatCount} beats</p></div></div> :
+      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div></div> :
         <div className="vx-hero">
-          {face}
+          {face(112)}
           <h1>{owner.handle}</h1>
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>

@@ -10,7 +10,7 @@ import type { CatalogMutations } from "./catalogMutations";
 
 type Privacy = CatalogBeatSharing["privacy"];
 
-export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOffline, notify, refresh, onSaved }: {
+export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOffline, notify, refresh, onSaved, requireProfile }: {
   enabled: boolean;
   mutations: Pick<CatalogMutations, "getBeat" | "patchBeat">;
   profile: MyProfileScope;
@@ -18,6 +18,8 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
   notify: (notice: Notice) => void;
   refresh: () => void;
   onSaved: (id: string, change: Pick<Beat, "visibility">) => void;
+  /** Ola 8: nothing is public without a profile; true when it opened «Create profile» instead. */
+  requireProfile?: () => boolean;
 }) {
   const [confirming, setConfirming] = useState<Beat | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,6 +27,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
   const save = useCallback(async (beat: Beat, privacy: Privacy) => {
     const failure = "Couldn't change visibility. Try again.";
     if (beat.copy || pending.current.has(beat.id) || rejectOffline("Changing visibility")) return false;
+    if (privacy === "PUBLIC" && requireProfile?.()) return false;
     pending.current.add(beat.id);
     try {
       const detail = await mutations.getBeat(beat.id);
@@ -32,6 +35,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
       const result = await mutations.patchBeat({ beatId: beat.id, expectedVersion: detail.version, etag: detail.etag, sharing: { privacy } });
       if (result.status !== "ok") {
         const code = (result.error as { code?: string }).code;
+        if (code === "LOOK_PROFILE_REQUIRED" && requireProfile?.()) return false;
         notify(errorNotice(code === "FOLDER_CONTROLS_VISIBILITY" ? "This beat takes its visibility from its folder. Change it in the folder."
           : result.status === "conflict" ? "This beat changed on another device. Try again."
           : failure));
@@ -50,12 +54,12 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
     } finally {
       pending.current.delete(beat.id);
     }
-  }, [mutations, profile.handle, profile.refresh, rejectOffline, notify, refresh, onSaved]);
+  }, [mutations, profile.handle, profile.refresh, rejectOffline, notify, refresh, onSaved, requireProfile]);
 
   const fromMenu = useCallback((beat: Beat, privacy: Privacy) => {
-    if (privacy === "PUBLIC") setConfirming(beat);
+    if (privacy === "PUBLIC") { if (!requireProfile?.()) setConfirming(beat); }
     else void save(beat, privacy);
-  }, [save]);
+  }, [save, requireProfile]);
   const close = () => { if (!busy) setConfirming(null); };
   const layer = enabled && confirming && <ObjectLayer kind="share" onClose={close} dismissable={!busy}>
     <MakePublicObject name={confirming.name} handle={profile.handle} intro="It will show" busy={busy}

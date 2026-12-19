@@ -1,3 +1,4 @@
+import type { LookLayer } from "../looks/looksApi";
 import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } from "../../share/shareApi";
 
 export interface PublicProfile {
@@ -7,6 +8,8 @@ export interface PublicProfile {
   xVerified: boolean;
   publicBeats: number;
   publicFolders: number;
+  /** Ola 8: the owner's BeatGaler picture, where the server has pictures. */
+  look?: { layers: LookLayer[] } | null;
 }
 export interface PublicBeat {
   rating?: number;

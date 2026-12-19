@@ -1,0 +1,113 @@
+/* Ola 8 · the BeatGaler picture, its editor and «Create profile». Every value comes from the design system's tokens; the editor keeps
+   the Edit grid of Ola 6 (cover 380 · gutter 32 · fields 432); the row that slides is the uploader's (publisher-v3 .pv3-flow-row). */
+.bgl-look { display: block; flex: none; border-radius: 50%; overflow: hidden; }
+.bgl-look[data-ring] { box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 3.5px var(--bg-text-1); }
+.bgl-look .bgl-look-blank { fill: var(--bg-fill-2); }
+.bgl-look .bgl-look-blank-person { fill: var(--bg-text-3); }
+
+/* The editor. */
+.bgl-editor { display: grid; grid-template-columns: 380px 432px; gap: 32px; padding: 16px; }
+.bgl-editor-left { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.bgl-editor-look { width: 380px; height: 380px; box-shadow: 0 40px 60px -30px #000; margin-bottom: 18px; }
+.bgl-editor-name { font-size: 20px; font-weight: 600; letter-spacing: -.2px; color: var(--bg-text-1); overflow-wrap: anywhere; text-align: center; }
+.bgl-editor-line { font-size: 13px; color: var(--bg-text-3); text-align: center; overflow-wrap: anywhere; }
+.bgl-editor-right { display: flex; flex-direction: column; min-width: 0; padding-top: 4px; }
+.bgl-editor-right > .bg-seg { align-self: flex-start; max-width: 100%; margin-bottom: 20px; }
+.bgl-editor-right > .bg-seg > button { min-width: 0; padding: 0 12px 1px; }
+.bgl-label { margin: 0 0 8px; }
+.bgl-editor .bgo-foot { margin-top: auto; padding-top: 24px; }
+.bgl-editor .bgo-error { margin: 12px 0 0; }
+
+.bgl-row { --gap: 12px; --fade-left: 0px; --fade-right: 0px; display: flex; gap: var(--gap); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x; overscroll-behavior-x: contain;
+  padding: 4px 2px 6px; margin: 0 -2px 20px; cursor: grab;
+  mask-image: linear-gradient(to right, transparent 0, black var(--fade-left), black calc(100% - var(--fade-right)), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--fade-left), black calc(100% - var(--fade-right)), transparent 100%);
+  animation: bgl-slide-in var(--bg-slow) var(--bg-ease) backwards; }
+.bgl-row::-webkit-scrollbar { display: none; }
+.bgl-row[data-fade-left] { --fade-left: 32px; }
+.bgl-row[data-fade-right] { --fade-right: 32px; }
+@keyframes bgl-slide-in { from { opacity: 0; transform: translateX(18px); } }
+
+.bgl-thumb { position: relative; flex: none; width: 96px; height: 96px; padding: 4px; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center;
+  box-shadow: inset 0 0 0 2px transparent; transition: box-shadow var(--bg-fast) var(--bg-ease), transform var(--bg-fast) var(--bg-ease); }
+.bgl-thumb:hover { transform: scale(1.03); }
+.bgl-thumb[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--bg-text-1); }
+.bgl-thumb:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
+.bgl-thumb-none { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-1); color: var(--bg-text-3); }
+.bgl-new { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-blue); box-shadow: 0 0 0 2px var(--bg-page); }
+
+.bgl-goal { flex: none; width: 188px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; padding: 14px; border-radius: var(--bg-r-24); background: var(--bg-fill-1); cursor: default; }
+.bgl-goal-face { grid-column: 1 / -1; position: relative; width: 48px; height: 48px; margin-bottom: 8px; }
+.bgl-goal-face > .bgl-look { opacity: .7; }
+.bgl-goal-face > i { position: absolute; right: -6px; bottom: -4px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-page); color: var(--bg-text-1); }
+.bgl-goal-face > i > .bg-icon { width: 12px; height: 12px; }
+.bgl-goal > b { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-goal > small { grid-column: 1 / -1; font-size: 12px; color: var(--bg-text-3); margin-bottom: 8px; }
+.bgl-goal-bar { height: 4px; border-radius: 2px; background: var(--bg-fill-2); overflow: hidden; }
+.bgl-goal-bar > i { display: block; height: 100%; width: calc(var(--p) * 100%); border-radius: 2px; background: var(--bg-text-1); }
+.bgl-goal > em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
+
+.bgl-invite { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: var(--bg-r-24); background: var(--bg-fill-1); }
+.bgl-invite-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); flex: none; }
+.bgl-invite > div { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.bgl-invite b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
+.bgl-invite small { font-size: 12px; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-invite small:first-of-type { color: var(--bg-text-2); }
+
+/* The editor as an object over the Gallery (Edit profile → picture): the Edit width. */
+.bgo-layer .bg-object:has(> .bgl-editor) { width: 908px; }
+
+/* «Create profile»: a large solid window, almost the whole page, over everything. */
+.bgl-flow-layer { position: fixed; inset: 0; z-index: 320; background: var(--bg-scrim); display: grid; place-items: stretch; padding: 24px; animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
+.bgl-flow { position: relative; overflow: hidden; border-radius: var(--bg-r-40); background: #141416; box-shadow: var(--bg-edge-object), var(--bg-shadow-object); display: grid; place-items: center; color: var(--bg-text-1); }
+:root[data-theme="light"] .bgl-flow { background: #fbfbfc; }
+.bgl-flow-center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.bgl-flow-center > .bgo-error { margin: 0; }
+.bgl-flow-go { min-width: 240px; }
+.bgl-flow-editor { width: min(908px, 100%); }
+
+.bgl-wall { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 0; pointer-events: none; }
+.bgl-wall::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(20, 20, 22, .92) 0, rgba(20, 20, 22, .55) 55%, rgba(20, 20, 22, 0) 100%); }
+:root[data-theme="light"] .bgl-wall::after { background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(251, 251, 252, .94) 0, rgba(251, 251, 252, .55) 55%, rgba(251, 251, 252, 0) 100%); }
+.bgl-wall-row { display: flex; gap: 16px; width: max-content; animation: bgl-wall var(--speed) linear infinite; }
+.bgl-wall-row[data-dir="right"] { animation-direction: reverse; }
+@keyframes bgl-wall { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+.bgl-wheel { position: relative; width: min(1160px, calc(100vw - 120px)); height: 280px; overflow: hidden;
+  mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%); }
+.bgl-wheel-mark { position: absolute; left: 50%; top: 0; z-index: 2; width: 0; height: 0; transform: translateX(-50%); border: 11px solid transparent; border-top: 14px solid var(--bg-text-1); }
+.bgl-wheel-strip { position: absolute; top: 40px; left: calc(50% - 116px); display: flex; will-change: transform; }
+.bgl-wheel-cell { width: 232px; display: grid; place-items: center; }
+
+.bgl-confetti { position: absolute; inset: -40vh -40vw; width: calc(100% + 80vw); height: calc(100% + 80vh); pointer-events: none; z-index: 3; }
+.bgl-pop { animation: bgl-pop 620ms cubic-bezier(.2, 1.4, .4, 1) backwards; box-shadow: 0 40px 60px -30px #000; }
+@keyframes bgl-pop { from { transform: scale(.72); opacity: 0; } }
+
+.bgl-hat-step { gap: 8px; }
+.bgl-hat-stage { position: relative; width: 340px; height: 340px; display: grid; place-items: center; margin-bottom: 18px; }
+.bgl-hat-under { position: absolute; opacity: 0; transform: scale(.9); transition: opacity var(--bg-slow) var(--bg-ease), transform var(--bg-slow) var(--bg-ease); }
+.bgl-hat-alone { position: absolute; inset: 0; width: 340px; height: 340px; animation: bgl-pop 700ms cubic-bezier(.2, 1.4, .4, 1) backwards; transition: transform 560ms var(--bg-ease); }
+.bgl-hat-stage[data-on] .bgl-hat-under { opacity: 1; transform: none; }
+.bgl-hat-stage[data-on] .bgl-hat-alone { transform: translateY(-58px) scale(.5); }
+.bgl-hat-title { font-size: 26px; font-weight: 600; letter-spacing: -.4px; }
+.bgl-hat-note { font-size: 13px; color: var(--bg-text-3); margin-bottom: 14px; }
+.bgl-sparkle { position: absolute; width: 14px; height: 14px; background: var(--bg-text-1); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); animation: bgl-twinkle 1.6s var(--bg-ease) infinite; }
+.bgl-sparkle:nth-of-type(2) { animation-delay: .5s; width: 10px; height: 10px; }
+.bgl-sparkle:nth-of-type(3) { animation-delay: 1s; }
+@keyframes bgl-twinkle { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: .9; transform: scale(1); } }
+
+.bgl-line-step { width: 420px; max-width: calc(100vw - 96px); }
+.bgl-line-step > .bgl-look { margin-bottom: 4px; }
+.bgl-line-field { width: 100%; display: grid; gap: 6px; margin: 10px 0 6px; }
+.bgl-line-field .bgo-label { margin: 0 8px; }
+.bgl-line-step > .bg-btn { min-width: 240px; }
+
+/* The picture in the account button and in a menu. */
+.bgs-account .bgl-look-button { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center; }
+.bgs-account .bgl-look-button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bgl-wall-row, .bgl-row, .bgl-pop, .bgl-hat-alone, .bgl-sparkle { animation: none; }
+}
+.bgl-owner-look { width: 100%; height: 100%; }
+span.bg-card-owner { display: inline-block; overflow: hidden; vertical-align: middle; }

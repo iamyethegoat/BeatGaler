@@ -61,12 +61,14 @@ function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
 
 type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
 
-export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite }: {
+export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite, requireProfile }: {
   api: CatalogFoldersApi | null; /** The open folder (the query's `folder`). */ folderId: string | null; open: (folderId: string | null) => void;
   /** A search or a tag is on: the piles step aside. */ filtering: boolean;
   selection: { count: number; beats: readonly Beat[]; finish: () => void };
   /** The owner's @, where the server has profiles: without it a folder cannot be made public from here. */
   profile: { handle: string | null; refresh: () => Promise<unknown> };
+  /** Ola 8: nothing is public without a profile; true when it opened «Create profile» instead. */
+  requireProfile?: () => boolean;
   visibility?: boolean;
   /** The library's revision: a change in the library may be a change in a folder. */ revision: string | null;
   notify: (notice: Notice) => void; /** The beats in the grid changed (a beat entered or left a folder, or changed visibility). */ refreshLibrary: () => void;
@@ -78,8 +80,8 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const [picking, setPicking] = useState<Picking | null>(null);
   const [confirming, setConfirming] = useState<CatalogFolder | null>(null);
   const [busy, setBusy] = useState(false);
-  const current = useRef({ selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId });
-  current.current = { selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId };
+  const current = useRef({ selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId, requireProfile });
+  current.current = { selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId, requireProfile };
   const covers = useFolderCovers(loadArtwork);
 
   const [context, setContext] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -160,7 +162,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
 
   const setVisibility = (target: CatalogFolder, visibility: FolderVisibility) => {
     // Private is the safe direction: it happens at once. Public asks first.
-    if (visibility === "PUBLIC") { setConfirming(target); return; }
+    if (visibility === "PUBLIC") { if (!current.current.requireProfile?.()) setConfirming(target); return; }
     void run((a, idempotencyKey) => a.update(target.folderId, { visibility }, { idempotencyKey, expectedVersion: target.version }),
       () => { current.current.refreshLibrary(); current.current.notify(successNotice(`${target.name} is private`)); }, () => "Couldn't make it private. Try again.");
   };

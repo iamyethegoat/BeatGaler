@@ -269,7 +269,22 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     return { code };
   }
 
-  return Object.freeze({ me, start, finish, equip, markSeen, redeem, claimInvite, looksOf, giftInTx, createCodeInTx });
+  // Los tonos del sorteo y las piezas dibujadas activas, para la Web: el muro de fotos de ejemplo y la ruleta de «Create profile».
+  // Solo datos públicos del catálogo (nada de ninguna cuenta). → { tones:[{tone, background, silhouette}], pieces:[Item] }
+  async function palette() {
+    const rows = (await pool.query(`SELECT id, slot, name, asset_json, tone, starter FROM look_items WHERE state = 'ACTIVE' ORDER BY sort, id`)).rows;
+    const tones = new Map();
+    for (const r of rows) {
+      if (!r.starter || !r.tone || !['BACKGROUND', 'SILHOUETTE'].includes(r.slot)) continue;
+      const color = JSON.parse(r.asset_json).color;
+      if (!tones.has(r.tone)) tones.set(r.tone, { tone: r.tone, background: null, silhouette: null });
+      tones.get(r.tone)[r.slot === 'BACKGROUND' ? 'background' : 'silhouette'] = color;
+    }
+    const pieces = rows.filter((r) => !r.starter && !['BACKGROUND', 'SILHOUETTE'].includes(r.slot)).map(piece);
+    return { tones: [...tones.values()].filter((t) => t.background && t.silhouette), pieces };
+  }
+
+  return Object.freeze({ me, start, finish, equip, markSeen, redeem, claimInvite, looksOf, palette, giftInTx, createCodeInTx });
 }
 
 // ---------- carga del catálogo y relleno (operator/looks-cli.js, en la transacción de la CLI) ----------

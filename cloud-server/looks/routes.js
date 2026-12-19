@@ -56,6 +56,7 @@ function looksRoutes(looks) {
     ['post', '/me/seen', async (_req, _res, userId) => ({ body: await looks.markSeen(userId) })],
     ['post', '/me/invite', async (req, _res, userId) => ({ body: await looks.claimInvite(userId, body(req).handle) })],
     ['post', '/me/redeem', async (req, _res, userId) => ({ body: await looks.redeem(userId, body(req).code) })],
+    ['get', '/palette', async () => ({ body: await looks.palette() })],
     ['get', '/users', async (req, _res) => {
       const raw = req.query.ids;
       if (typeof raw !== 'string' || raw.length > USERS_MAX * 80) throw inputInvalid('IDS');

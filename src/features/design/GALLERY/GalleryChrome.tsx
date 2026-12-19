@@ -52,6 +52,8 @@ export interface GalleryChromeScope {
   inboxNotices?: ReactNode[];
   moderationUnread?: number;
   onProfile?: () => void;
+  /** Ola 8: the account's picture in the account button and its menu items. */
+  accountLook?: import("../../library/shell/HeaderMenus").AccountLook | null;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
   /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
@@ -98,7 +100,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   const { place } = useSocialView();
-  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} onAction={action => {
+  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} look={scope.accountLook} onAction={action => {
     if (action === "upgrade") scope.openUpgrade?.();
     else if (action === "settings") scope.setShowSettings(true);
     else void scope.handleDisconnectTelegramAccount();
