@@ -46,7 +46,7 @@ export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0,
   const items: MenuItem[] = [
     ...(look?.needsProfile ? [{ id: "create", label: "Create profile", icon: "user" } as const]
       : onProfile ? [{ id: "profile", label: "My profile", icon: "user" } as const] : []),
-    ...(look?.onInvite ? [{ id: "invite", label: "Invite friends", icon: "link", trail: look.inviteTrail ?? undefined } as const] : []),
+    ...(look?.onInvite ? [{ id: "invite", label: "Invite friends", icon: "gift", trail: look.inviteTrail ?? undefined } as const] : []),
     soonUnless(social || notices, { id: "inbox", label: "Inbox", icon: "inbox", trail: unread || undefined, trailTone: "new" }),
     { id: "s1", kind: "separator" },
     ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),

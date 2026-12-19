@@ -114,7 +114,7 @@ export function InviteRow({ me, onCopied }: { me: LooksMe; onCopied?: () => void
   };
   return (
     <div className="bgl-invite">
-      <span className="bgl-invite-icon"><Icon name="link" /></span>
+      <span className="bgl-invite-icon"><Icon name="gift" /></span>
       <div><b>Invite friends</b><small>{address}</small>
         <small>{[`${invite.joinedThisMonth} this month`, invite.pending ? `${invite.pending} on the way` : null, `starts again ${resetDay(invite.resetsAt)}`].filter(Boolean).join(" · ")}</small>
         <small className="bgl-invite-rule">{inviteRule(invite)}</small></div>

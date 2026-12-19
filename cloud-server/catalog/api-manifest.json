@@ -1350,15 +1350,15 @@
       "method": "GET",
       "path": "/public/profiles/:handle/beats",
       "session": "optional",
-      "query": "cursor, limit (1..120, por defecto 60), tag",
+      "query": "cursor, limit (1..120, por defecto 60), tag, q (buscador del perfil: hasta 100 caracteres; nombre, tonalidad, BPM o tag que lo contenga, en todos los beats públicos, también los de carpetas)",
       "response": "200 {items: PublicBeat[], nextCursor}",
       "errors": [
-        "400 INPUT_INVALID (reason LIMIT|TAG)",
+        "400 INPUT_INVALID (reason LIMIT|TAG|QUERY_TOO_LARGE)",
         "400 CURSOR_INVALID",
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
       ],
-      "notes": "PublicBeat = {beatId, name, bpm, key, rating, tags, color, color2, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
+      "notes": "PublicBeat = {beatId, name, bpm, key, tags, color, color2, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}; sin rating: las estrellas son personales y nunca salen en lo público (decisión del propietario, 2026-12-19). Sin tag ni q: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag; con q: todos los públicos que lo contienen (con tag y q, los dos). El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
     },
     {
       "status": "delivered",

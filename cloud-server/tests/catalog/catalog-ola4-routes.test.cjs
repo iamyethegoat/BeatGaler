@@ -164,8 +164,8 @@ test('session: the owner routes answer 401 without one and never reach a service
     const own = await call('GET', `${P}?viewerId=ub`);
     assert.deepEqual([own.body.viewer, last(calls, 'gallery.profile').viewerId], [{ isOwner: true }, 'ua']);
     assert.equal((await call('GET', P, { token: 'tok-b' })).body.viewer.isOwner, false);
-    await call('GET', `${P}/beats?cursor=c1&limit=24&tag=Trap`, { token: null });
-    assert.deepEqual(last(calls, 'gallery.beats'), { handle: 'purp4821', cursor: 'c1', limit: '24', tag: 'Trap' });
+    await call('GET', `${P}/beats?cursor=c1&limit=24&tag=Trap&q=moon`, { token: null });
+    assert.deepEqual(last(calls, 'gallery.beats'), { handle: 'purp4821', cursor: 'c1', limit: '24', tag: 'Trap', q: 'moon' });
     await call('GET', `${P}/folders/${FOLDER}/beats?cursor=c2&limit=12`, { token: null });
     assert.deepEqual(last(calls, 'gallery.folderBeats'), { handle: 'purp4821', folderId: FOLDER, cursor: 'c2', limit: '12' });
   });

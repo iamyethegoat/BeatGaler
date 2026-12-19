@@ -21,7 +21,7 @@ const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { sharedTx } = require('./library-tx');
 const { BEAT_TAGS } = require('./beat-projection');
-const { FOLDER_ID_RE } = require('./queries');
+const { FOLDER_ID_RE, likePattern } = require('./queries');
 const { TAG_MAX } = require('./metadata-rules');
 const { normalizeHandle, isReserved } = require('./handle-rules');
 const { resolveHandle } = require('./profiles');
@@ -45,7 +45,7 @@ const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
 
 // Beats que salen del dueño $1. El llamador añade condiciones con sus parámetros.
 const BEATS_FROM = `FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = $1`;
-const BEAT_COLUMNS = `s.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.rating_display AS rating, b.color, b.color2, ${BEAT_TAGS},
+const BEAT_COLUMNS = `s.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, ${BEAT_TAGS},
   (SELECT fv.revision::text FROM catalog_current_files cf
      JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
      WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK') AS artwork_revision,
@@ -62,8 +62,9 @@ const profileDto = (r) => ({
   handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [],
   xVerified: r.x_verified === true, publicBeats: r.public_beats, publicFolders: r.public_folders,
 });
+// Sin estrellas: son personales (decisión del propietario, 2026-12-19); ninguna vista pública las ve.
 const beatDto = (r, handle) => ({
-  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, rating: r.rating, tags: r.tags || [], color: r.color, color2: r.color2,
+  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, tags: r.tags || [], color: r.color, color2: r.color2,
   artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // price: Ola 7
   owner: { handle },
 });
@@ -81,6 +82,15 @@ function tagOf(raw) {
   const t = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (!t || t.length > TAG_MAX) throw inputInvalid('TAG', { max: TAG_MAX });
   return t;
+}
+// Búsqueda del visitante (q): como la galería, trim + minúsculas; vacío no filtra. Un perfil público es pequeño: el predicado por campos basta.
+const Q_MAX = 100;
+function qOf(raw) {
+  if (raw === undefined || raw === null) return null;
+  const q = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!q) return null;
+  if ([...q].length > Q_MAX) throw inputInvalid('QUERY_TOO_LARGE', { max: Q_MAX });
+  return q;
 }
 const isBeatId = (v) => typeof v === 'string' && v.length > 0 && Buffer.byteLength(v, 'utf8') <= BEAT_ID_MAX;
 function beatIdOf(raw) {
@@ -146,12 +156,12 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
   }
   function checkCursor(payload, request) {
     if (!payload) return null;
-    for (const k of ['p', 'f', 't', 'limit']) if ((payload[k] ?? null) !== (request[k] ?? null)) throw cursorInvalid('REQUEST_MISMATCH');
+    for (const k of ['p', 'f', 't', 'q', 'limit']) if ((payload[k] ?? null) !== (request[k] ?? null)) throw cursorInvalid('REQUEST_MISMATCH');
     return payload.b;
   }
   const signNext = (kind, request, last) => cursorSigner.sign({
     kind, p: request.p, limit: request.limit, b: [last.published_key, last.beat_id],
-    ...(request.f ? { f: request.f } : {}), ...(request.t ? { t: request.t } : {}),
+    ...(request.f ? { f: request.f } : {}), ...(request.t ? { t: request.t } : {}), ...(request.q ? { q: request.q } : {}),
   });
 
   // Página de beats que salen: `where` con sus parámetros desde $2; el keyset va detrás.
@@ -176,18 +186,29 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
     }));
   }
 
-  // ---------- GET /public/profiles/:handle/beats?cursor&limit&tag ----------
-  // Sin tag: los sueltos (fuera de toda carpeta, D1). Con tag: todos los que salen con ese tag.
-  async function beats({ handle, cursor, limit, tag } = {}) {
+  // ---------- GET /public/profiles/:handle/beats?cursor&limit&tag&q ----------
+  // Sin tag ni q: los sueltos (fuera de toda carpeta, D1). Con tag: todos los que salen con ese tag. Con q (el buscador del perfil): todos
+  // los que salen, también los de carpetas, cuyo nombre, tonalidad, BPM o algún tag contiene q.
+  async function beats({ handle, cursor, limit, tag, q } = {}) {
     const lim = limitOf(limit);
     const t = tagOf(tag);
+    const query = qOf(q);
     const payload = readCursor(cursor, 'pub-beats');
     return open(handle, async ({ client, uid, profile: r }) => {
-      const request = { p: r.profile_id, t, limit: lim };
+      const request = { p: r.profile_id, t, q: query, limit: lim };
       const boundary = checkCursor(payload, request);
-      const where = t === null ? 'AND s.folder_id IS NULL'
-        : 'AND EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.norm_key = $2)';
-      return page(client, uid, { kind: 'pub-beats', request, where, params: t === null ? [] : [t], boundary, handle: r.handle });
+      const parts = []; const params = [];
+      if (t !== null) {
+        params.push(t);
+        parts.push(`AND EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.norm_key = $${params.length + 1})`);
+      }
+      if (query !== null) {
+        params.push(likePattern(query)); const n = `$${params.length + 1}`;
+        parts.push(`AND (b.name_search COLLATE "C" LIKE ${n} ESCAPE '\\' OR b.key_search COLLATE "C" LIKE ${n} ESCAPE '\\' OR b.bpm_display COLLATE "C" LIKE ${n} ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.search_key COLLATE "C" LIKE ${n} ESCAPE '\\'))`);
+      }
+      const where = parts.length ? parts.join(' ') : 'AND s.folder_id IS NULL';
+      return page(client, uid, { kind: 'pub-beats', request, where, params, boundary, handle: r.handle });
     });
   }
 

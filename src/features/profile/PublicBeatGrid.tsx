@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, Stars, type MenuItem } from "../../design-system/components";
+import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
@@ -77,8 +77,8 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, 
           </MenuButton>
         </div>
         <div className="bg-card-line">
-          {typeof beat.rating === "number" && Number.isFinite(beat.rating) ? <Stars value={beat.rating} /> :
-            <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>}
+          {/* No stars: they are personal and never shown on anything public (owner's decision, 2026-12-19). */}
+          <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>
         </div>
         <div className="bg-card-tags" aria-label={beat.tags.join(", ")}>
           {names.map(tag => <Chip small key={tag}>{tag.toLowerCase()}</Chip>)}

@@ -97,7 +97,7 @@ test('S5: el predicado solo admite alias simples (ningún llamador puede inyecta
   for (const bad of ['b; DROP TABLE x', 'pv_b', 'B', '']) assert.throws(() => publicBeatSql(bad, 's'), /invalid SQL alias/);
 });
 
-test('S5: el DTO público conserva la calificación, incluido cero', async () => {
+test('S5: el DTO público nunca lleva estrellas (son personales), aunque el beat las tenga', async () => {
   const profile = { user_id: 'owner', profile_id: 'profile', handle: 'purp4821' };
   const source = { name: 'Beat', published_key: '2026-12-16T10:00:00.123456Z' };
   const beats = [{ ...source, beat_id: 'b1', rating: 4 }, { ...source, beat_id: 'b2', rating: 0 }];
@@ -109,8 +109,8 @@ test('S5: el DTO público conserva la calificación, incluido cero', async () =>
     rows: sql.startsWith('SELECT p.profile_id') ? [profile] : params.length === 2 ? beats.filter(beat => beat.beat_id === params[1]) : beats,
   }) } }) };
   const gallery = createPublicGallery({ pool, libraryTx, sharedMedia: { issueSharedAccessMany: () => [] }, cursorSigner: signer });
-  assert.deepEqual((await gallery.beats({ handle: profile.handle })).items.map(beat => beat.rating), [4, 0]);
-  assert.equal((await gallery.beat({ handle: profile.handle, beatId: 'b1' })).beat.rating, 4);
+  assert.deepEqual((await gallery.beats({ handle: profile.handle })).items.map(beat => 'rating' in beat), [false, false]);
+  assert.equal('rating' in (await gallery.beat({ handle: profile.handle, beatId: 'b1' })).beat, false);
 });
 
 test('People: public card projection, pagination and private username fallback', async () => {

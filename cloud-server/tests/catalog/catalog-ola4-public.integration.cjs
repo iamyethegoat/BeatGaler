@@ -158,8 +158,8 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
 
   const p1 = await m.gallery.beats({ handle, limit: 2 });
   assert.deepEqual(p1.items.map((b) => b.beatId), ['a004', 'a003']);
-  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'key', 'name', 'owner', 'price', 'publishedOn', 'rating', 'tags']);
-  assert.deepEqual(p1.items.map((b) => b.rating), [4, 0]);
+  assert.deepEqual(Object.keys(p1.items[0]).sort(), ['artwork', 'beatId', 'bpm', 'color', 'color2', 'key', 'name', 'owner', 'price', 'publishedOn', 'tags']);
+  assert.ok(p1.items.every((b) => !('rating' in b)), 'las estrellas son personales: nunca en lo público');
   assert.deepEqual(p1.items[0].owner, { handle }); assert.match(p1.items[0].publishedOn, /^\d{4}-\d{2}-\d{2}$/);
   await rawSharing(pool, A, ids[7], 'PUBLIC'); // nueva publicación entre páginas: sale arriba, no en las siguientes
   const rest = [];
@@ -172,6 +172,17 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
 
   const tagged = await m.gallery.beats({ handle, tag: ' T1 ' });
   assert.deepEqual(tagged.items.map((b) => b.beatId), ['a007', 'a005', 'a003', 'a001'], 'con tag: también los de carpetas');
+  // Buscador del perfil (q): nombre, tonalidad, BPM o tag, en todos los públicos (también los de carpeta); el cursor lleva la búsqueda.
+  assert.deepEqual((await m.gallery.beats({ handle, q: ' Beat 006 ' })).items.map((b) => b.beatId), ['a006'], 'q: también los de carpetas');
+  assert.deepEqual((await m.gallery.beats({ handle, q: '96' })).items.map((b) => b.beatId), ['a006'], 'q por BPM');
+  assert.deepEqual((await m.gallery.beats({ handle, q: 'T1', tag: 't1' })).items.map((b) => b.beatId), ['a007', 'a005', 'a003', 'a001'], 'q y tag juntos');
+  assert.deepEqual((await m.gallery.beats({ handle, q: 'beat 00%' })).items, [], 'los comodines de LIKE son texto');
+  assert.deepEqual((await m.gallery.beats({ handle: hb, q: 'beat 006' })).items, [], 'solo los beats de ese perfil');
+  const q1 = await m.gallery.beats({ handle, q: 'beat', limit: 3 });
+  assert.deepEqual(q1.items.map((b) => b.beatId), ['a007', 'a006', 'a005']);
+  assert.deepEqual((await m.gallery.beats({ handle, q: 'beat', limit: 3, cursor: q1.nextCursor })).items.map((b) => b.beatId), ['a004', 'a003', 'a002']);
+  await rejects(m.gallery.beats({ handle, q: 'other', limit: 3, cursor: q1.nextCursor }), 'CURSOR_INVALID', 400);
+  await rejects(m.gallery.beats({ handle, q: 'x'.repeat(101) }), 'INPUT_INVALID', 400);
   assert.deepEqual((await m.gallery.tags({ handle })).tags, [{ label: 't0', count: 4 }, { label: 't1', count: 4 }]);
 
   const folders = await m.gallery.folders({ handle });
@@ -179,12 +190,12 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.deepEqual((await m.gallery.folder({ handle, folderId: pf })).folder.beatCount, 2);
   assert.deepEqual((await m.gallery.folderBeats({ handle, folderId: pf, limit: 1 })).items.map((b) => b.beatId), ['a006']);
   const fp = await m.gallery.folderBeats({ handle, folderId: pf, limit: 1 });
-  assert.equal(fp.items[0].rating, 4);
+  assert.equal('rating' in fp.items[0], false);
   assert.deepEqual((await m.gallery.folderBeats({ handle, folderId: pf, limit: 1, cursor: fp.nextCursor })).items.map((b) => b.beatId), ['a005']);
   await rejects(m.gallery.beats({ handle, limit: 1, cursor: fp.nextCursor }), 'CURSOR_INVALID', 400);
   const detail = (await m.gallery.beat({ handle, beatId: 'a006' })).beat;
   assert.equal(detail.beatId, 'a006');
-  assert.equal(detail.rating, 4);
+  assert.equal('rating' in detail, false);
 
   // Acceso: solo los que salen llegan a S3; el dueño no entra por aquí.
   const acc = await m.gallery.access({ handle, viewerId: B.userId, items: [{ beatId: 'a004', slotKey: 'MASTER' }, { beatId: 'z000', slotKey: 'ARTWORK' }, { beatId: 'nope', slotKey: 'ARTWORK' }] });
