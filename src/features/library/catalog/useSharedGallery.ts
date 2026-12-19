@@ -15,6 +15,7 @@ import { createCoworkBeatEdit, withCoworkMetadata } from "./coworkBeatEdit";
 import { coworkTarget } from "./catalogCoworkApi";
 import type { CatalogHistoryApi } from "./catalogHistoryApi";
 import { isSharedKey } from "./catalogSharedItems";
+import { SHARED_SYSTEM_TAG } from "../../../lib/systemTags";
 import { safeDownloadName, saveBlobWithBrowser } from "./catalogDownloads";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../audio/mp3Metadata";
 import { isCatalogApiError } from "./catalogApi";
@@ -23,9 +24,6 @@ import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useStableActions } from "../../../lib/useStableActions";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 
-/** The system's green (the «Public» dot), the colour the owner chose for «Shared». */
-const SHARED_TAG_COLOR = "var(--bg-green)";
-const SHARED_TAG_LABEL = "Shared";
 const NO_LONGER = "This beat is no longer shared with you.";
 
 /** The history BeatHistory reads for the open shared beat: it asks by the beat's key in my Gallery; the grant answers by the owner's beatId. */
@@ -183,11 +181,12 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     return () => { watch.disconnect(); clearTimeout(giveUp); };
   }, [reveal, snapshot, scrollerRef]);
 
-  // The fixed tag: only while I have shared beats (or it is on), never inside a folder (mine or a shared one). Same object while nothing
-  // changes (the header is memo).
+  // The fixed tag: always there with Cowork (owner's decision, 2026-12-19: it was hidden while nothing was shared with me, so it seemed
+  // missing), never inside a folder (mine or a shared one). With none shared, it shows its count of 0 and an empty «Shared» that says how
+  // beats get there. Same object while nothing changes (the header is memo).
   const count = filters.sharedFacet?.count ?? 0;
-  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && !sharedFolderGrant && (count > 0 || sharedOnly)
-    ? { label: SHARED_TAG_LABEL, count, color: SHARED_TAG_COLOR, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
+  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && !sharedFolderGrant
+    ? { label: SHARED_SYSTEM_TAG.label, count, color: SHARED_SYSTEM_TAG.color, icon: SHARED_SYSTEM_TAG.icon, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
     : null, [enabled, folderId, sharedFolderGrant, count, sharedOnly, setSharedOnly]);
 
   if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, historyOf: () => null, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };

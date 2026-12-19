@@ -35,6 +35,7 @@ export interface CatalogVirtualGalleryProps {
   cardAttributes?: (item: CatalogBeatDto, ordinal: number) => Record<string, string>;
 }
 
+const SHARED_EMPTY = { title: "Nothing shared with you yet", line: "When a friend shares a folder with you, its beats show here." } as const;
 const STATUS_COPY: Record<string, string> = {
   ...LIBRARY_BLOCKED_COPY,
   empty: "Empty Gallery",
@@ -81,6 +82,9 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   const total = snapshot.totalMatched;
   const statusLike = !["ready", "loading", "resolving", "idle"].includes(snapshot.status) && !(lead > 0 && snapshot.status === "empty");
   const error = snapshot.edgeError;
+  // Ola 6: the «Shared» tag on with nothing shared with me (no search, no other tag): what fills it, instead of «No beats found».
+  const sharedEmpty = snapshot.status === "no-results" && snapshot.filters.shared === "only" && !snapshot.filters.grant && !snapshot.filters.q.trim()
+    && !snapshot.filters.includeTags.length && !snapshot.filters.excludeTags.length;
 
   return (
     <>
@@ -91,9 +95,9 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
       data-catalog-generation={snapshot.queryGeneration} data-catalog-revision={snapshot.revision ?? ""} data-resident-rows={residentRows} style={{ height: statusLike ? undefined : height }}>
       {statusLike && (
         <div className="bg-catalog-status" role="status" data-catalog-state={snapshot.status}>
-          <b>{snapshot.status === "error" && error?.code === "LEGACY_OFFSET_UNRESOLVABLE" ? LEGACY_UNRESOLVABLE_COPY : STATUS_COPY[snapshot.status] ?? STATUS_COPY.error}</b>
+          <b>{snapshot.status === "error" && error?.code === "LEGACY_OFFSET_UNRESOLVABLE" ? LEGACY_UNRESOLVABLE_COPY : sharedEmpty ? SHARED_EMPTY.title : STATUS_COPY[snapshot.status] ?? STATUS_COPY.error}</b>
           {snapshot.status === "empty" && props.onAddBeat && <><p>Add a beat to start your library.</p><Button icon="plus" onClick={() => props.onAddBeat?.()}>Add beat</Button></>}
-          {snapshot.status === "no-results" && <p>Try another word or tag.</p>}
+          {snapshot.status === "no-results" && <p>{sharedEmpty ? SHARED_EMPTY.line : "Try another word or tag."}</p>}
           {snapshot.status === "no-results" && props.onClearFilters && <Button onClick={() => props.onClearFilters?.()}>Clear filters</Button>}
           {(snapshot.status === "error" || snapshot.status === "offline" || snapshot.status === "unavailable") && (
             error?.code === "LEGACY_OFFSET_UNRESOLVABLE" || error?.code === "LEGACY_OFFSET_INVALID"

@@ -41,6 +41,8 @@ export interface PublishQueuePorts {
   remembered?: { load(): YouTubeChannel | null; save(channel: YouTubeChannel | null): void };
   startUpload(details: YouTubeVideoDetails, video: Blob): YouTubeUpload;
   revoke(token: string): Promise<void>;
+  /** Told once when a beat's video is up (not for one published before this publish()). */
+  onPublished?(beatId: string, url: string | null): void;
   now?(): number;
 }
 export type PublishQueue = ReturnType<typeof createPublishQueue>;
@@ -148,6 +150,7 @@ export function createPublishQueue(ports: PublishQueuePorts) {
         try {
           await publishOne(item, sent.get(item.beatId)!, access.token, controller.signal);
           setItem(item.beatId, { stage: "published", progress: 100, url: published(item) });
+          ports.onPublished?.(item.beatId, published(item));
         } catch (error) {
           if (controller.signal.aborted) { setItem(item.beatId, { stage: "waiting", progress: 0 }); return; }
           if (error instanceof YouTubeAccessExpired) {
