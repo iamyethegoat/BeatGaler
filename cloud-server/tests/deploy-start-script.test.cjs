@@ -116,3 +116,44 @@ test('move exige los dos servicios parados y comparte el entorno de drawers', t 
   ]);
   assert.deepEqual(drawersLines, lines);
 });
+
+test('native y looks usan la credencial del catálogo cuando llega (server.sh start) y, sin ella, la URL de Secrets Manager', t => {
+  const bashPath = findBash();
+  if (!bashPath) return t.skip('bash (no WSL) no está disponible');
+  const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-looks-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'cloud-server'));
+  fs.mkdirSync(path.join(dir, 'creds'));
+  fs.writeFileSync(path.join(dir, 'master'), 'fake-master');
+  fs.writeFileSync(path.join(dir, 'creds', 'catalog-runtime-db.env'), 'DATABASE_URL=postgresql://catalog-rt.invalid/postgres\n');
+  fs.writeFileSync(path.join(dir, 'node'), [
+    '#!/bin/bash',
+    'if [ "$1" = -e ]; then printf %s "postgresql://admin.invalid/postgres"; exit 0; fi',
+    'printf "%s\n" "$DATABASE_URL" "$BEATGALER_POSTGRES_SSL_MODE" "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const wrapper = [
+    'readlink() { echo "$FIXTURE"; }',
+    'cat() { echo fake-sha; }',
+    'aws() { echo fake-secret; }',
+    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses;; esac; }',
+    'builtin source "$@"',
+  ].join('\n');
+  const run = (role, creds) => spawnSync(bashPath, ['-c', wrapper, 'test', script, role, 'sync'], {
+    encoding: 'utf8',
+    env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, ...(creds ? { CREDENTIALS_DIRECTORY: path.join(dir, 'creds') } : {}) },
+  });
+  for (const role of ['looks', 'native']) {
+    const plain = run(role, false);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /credential absent/);
+    assert.deepEqual(plain.stdout.trim().split(/\r?\n/).filter((l) => !l.startsWith('cloud-server/')),
+      ['postgresql://admin.invalid/postgres', 'require', '--database-url-env', 'DATABASE_URL', 'sync']);
+    const withCred = run(role, true);
+    assert.equal(withCred.status, 0, withCred.stderr);
+    assert.equal(withCred.stdout.trim().split(/\r?\n/)[0], 'postgresql://catalog-rt.invalid/postgres', `${role}: el rol del Cloud`);
+  }
+  const cloud = run('cloud', false);
+  assert.match(cloud.stderr, /STOP: catalog runtime credential absent/, 'el Cloud sigue exigiéndola');
+});
