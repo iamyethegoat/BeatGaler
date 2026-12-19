@@ -4,6 +4,7 @@
 # Pasos: verifica árbol limpio y push → build Web (mode web, catálogo nativo) con .well-known/source-sha.txt → git archive del
 # Cloud → sube ambos a S3 (bucket de deploy) → URLs prefirmadas 1 h → SSM ejecuta deploy/aws/activate-release.sh DE ESE MISMO SHA.
 set -euo pipefail
+for t in git node npm aws; do command -v $t >/dev/null || { echo "STOP: no encuentro $t. Corre esto en Git Bash (no el bash de WSL): & 'C:\\Program Files\\Git\\bin\\bash.exe' scripts/aws/deploy.sh" >&2; exit 5; }; done
 REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; BUCKET=beatgaler-deploy-307631711572
 cd "$(git rev-parse --show-toplevel)"
 SHA=$(git rev-parse HEAD); ID=${SHA:0:12}

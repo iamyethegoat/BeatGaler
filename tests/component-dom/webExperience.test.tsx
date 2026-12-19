@@ -73,10 +73,10 @@ describe("public and authenticated entry routes", () => {
     expect(host.querySelector('a[href="mailto:support@beatgaler.com"]')).not.toBeNull();
     expect(renders.auth).not.toHaveBeenCalled();
   });
-  it("opens /report with the fragment's beat and no landing or auth gate", async () => {
+  it("retires the old report URL without taking visitors to login", async () => {
     await open("/report#door=opaque-visitor-token-1&beat=001");
-    for (let i = 0; i < 200 && !host.querySelector('[aria-label="Log in to report"]'); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-    expect(host.querySelector('[aria-label="Log in to report"]')).not.toBeNull();
+    for (let i = 0; i < 200 && !host.querySelector('[data-public-page-ready="true"]'); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(host.querySelector('[data-public-page-ready="true"]')).not.toBeNull();
     expect(renders.auth).not.toHaveBeenCalled(); expect(renders.landing).not.toHaveBeenCalled();
   });
   it("shows a usable missing-page result", async () => {

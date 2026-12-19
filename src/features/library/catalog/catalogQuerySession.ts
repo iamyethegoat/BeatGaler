@@ -18,6 +18,8 @@ interface QueryFacets {
   revision: string;
   tags: string[];
   freq: Map<string, number>;
+  /** Ola 6: the fixed «Shared» tag (only with Cowork): how many shared beats I see. */
+  shared?: { count: number } | null;
 }
 
 interface QuerySessionPorts {
@@ -76,8 +78,30 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
   /** Ola 4: opens a folder (the same Gallery, with its beats) or, with null, goes back to the Gallery. The search and the tags stay as they are. */
   function openFolder(folder: string | null, fallbackRevision: string): void {
     const current = store.getSnapshot();
-    const filters = scoped({ ...current.filters, folder: folder ?? undefined });
+    const { shared: _shared, grant: _grant, ...rest } = current.filters; // Ola 6: a folder is mine only (the server takes `shared` only without one)
+    const filters = scoped({ ...(folder ? rest : current.filters), folder: folder ?? undefined });
     if (filters.folder === current.filters.folder) return;
+    void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
+    void store.setQuery(filters, current.sort, current.order);
+  }
+
+  /** Ola 6: the fixed «Shared» tag: only the beats friends share with me, or back to everything. The search and the tags stay. */
+  function setSharedOnly(on: boolean, fallbackRevision: string): void {
+    const current = store.getSnapshot();
+    if (Boolean(current.filters.shared && !current.filters.grant) === on) return;
+    const { shared: _shared, folder: _folder, grant: _grant, ...rest } = current.filters;
+    const filters = scoped(on ? { ...rest, shared: "only" } : rest);
+    void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
+    void store.setQuery(filters, current.sort, current.order);
+  }
+
+  /** Ola 6: opens a folder a friend shares with me (its grant: the same Gallery with its beats) or, with null, goes back. The search and the
+   *  tags stay as they are (a shared folder opens without them, as the piles show only then). */
+  function openSharedFolder(grant: string | null, fallbackRevision: string): void {
+    const current = store.getSnapshot();
+    if ((current.filters.grant ?? null) === grant) return;
+    const { shared: _shared, folder: _folder, grant: _grant, ...rest } = current.filters;
+    const filters = scoped(grant ? { ...rest, shared: "only", grant } : rest);
     void interaction.onFiltersChanged({ filters, sort: current.sort, revision: current.revision ?? fallbackRevision });
     void store.setQuery(filters, current.sort, current.order);
   }
@@ -115,7 +139,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     let cancelled = false;
     void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
       if (cancelled) return;
-      receive({ revision, tags: page.items.map((f) => f.label || f.key), freq: new Map(page.items.map((f) => [f.label || f.key, f.count])) });
+      receive({ revision, tags: page.items.map((f) => f.label || f.key), freq: new Map(page.items.map((f) => [f.label || f.key, f.count])), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
     }).catch(() => {});
     return () => { cancelled = true; };
   }
@@ -137,7 +161,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     interaction.invalidateFacets();
   }
 
-  return { start, deferFilters, openFolder, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
+  return { start, deferFilters, openFolder, setSharedOnly, openSharedFolder, setSort, syncPlayback, syncRevision, syncQueryHistory, syncAnchor, loadFacets, syncResidentFlags, refreshAfterMutation, reloadLibrary };
 }
 
 interface GalleryQueryView {
@@ -262,8 +286,17 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, {
     }
 
     const { setSort, refreshAfterMutation, reloadLibrary } = query;
+    // Ola 6: a shared beat accepted or left changes the Gallery but not my library's revision, so its tags («Shared» included) are asked
+    // for again now, not only when the revision moves.
+    const refreshShared = () => {
+      refreshAfterMutation();
+      cancelFacets?.();
+      cancelFacets = query.loadFacets(store.getSnapshot(), (next) => { facets = next; emit(); });
+    };
     const openFolder = (folder: string | null) => query.openFolder(folder, previous?.fallbackRevision ?? "");
-    return { subscribe, getSnapshot, commit, setSort, openFolder, refreshAfterMutation, reloadLibrary };
+    const setSharedOnly = (on: boolean) => query.setSharedOnly(on, previous?.fallbackRevision ?? "");
+    const openSharedFolder = (grant: string | null) => query.openSharedFolder(grant, previous?.fallbackRevision ?? "");
+    return { subscribe, getSnapshot, commit, setSort, openFolder, setSharedOnly, openSharedFolder, refreshAfterMutation, refreshShared, reloadLibrary };
   }
 
   function dispose(): void {

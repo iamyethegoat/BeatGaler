@@ -6,13 +6,14 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { successNotice, type Notice } from "../../lib/notice";
 import { EditProfileObject } from "./EditProfileObject";
 import type { MyProfileApi, MyProfileRead } from "./myProfileApi";
-import type { ProfileImageUpload } from "./profileImageUpload";
+import type { LookLayer } from "../looks/looksApi";
 
-export function useMyProfile({ api, photos, notify, readXConnected, onConnectX }: {
+export function useMyProfile({ api, notify, readXConnected, onConnectX, picture = null }: {
   api: MyProfileApi | null; notify: (notice: Notice) => void;
-  photos?: ProfileImageUpload | null;
   /** Whether the account signs in with X, asked when the object opens. */ readXConnected: () => Promise<boolean>;
   /** Where X is connected (Settings → Account). */ onConnectX: () => void;
+  /** Ola 8: the account's BeatGaler picture and its editor, with the server's pictures. */
+  picture?: { layers: readonly LookLayer[]; onEdit: () => void } | null;
 }) {
   const [read, setRead] = useState<MyProfileRead | null>(null);
   const [editing, setEditing] = useState<{ xConnected: boolean } | null>(null);
@@ -31,8 +32,7 @@ export function useMyProfile({ api, photos, notify, readXConnected, onConnectX }
   const edit = () => { void readXConnected().catch(() => false).then((xConnected) => setEditing({ xConnected })); };
   const layer = api && read && editing && (
     <ObjectLayer kind="share" onClose={close}>
-      <EditProfileObject api={api} read={read} xConnected={editing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
-        photos={photos} onPhotoSaved={() => { void refresh(); }}
+      <EditProfileObject api={api} read={read} picture={picture && { layers: picture.layers, onEdit: () => { close(); picture.onEdit(); } }} xConnected={editing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
         onConnectX={() => { close(); onConnectX(); }}
         onSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); close(); notify(successNotice("Saved")); }} />
     </ObjectLayer>

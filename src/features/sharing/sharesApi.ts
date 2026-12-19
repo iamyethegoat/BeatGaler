@@ -7,13 +7,12 @@ import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi"
 export type PackExpiry = "7d" | "30d" | "never";
 export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; createdAt?: string; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
 interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean }
-export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; allowDownloads: boolean; createdAt: string; beats: PackBeat[] }
-/** Download permission belongs to the beat. */
+export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; createdAt: string; beats: PackBeat[] }
 export interface ShareLink { linkId: string; beatId: string; state: "ON" | "OFF"; path: string; version: string }
 export interface Shares { packs: PackSummary[]; links: ShareLink[]; sharedBeatIds: string[]; limits: { maxPacks: number; maxPackBeats: number; livePacks: number } }
 /** Where the beats of a new pack come from: the ids themselves, or the server selection (Select All) as it is right now. */
 export type PackSource = { beatIds: string[] } | { selection: { selectionId: string; selectionVersion: string } };
-export interface NewPack { title: string; source: PackSource; allowDownloads: boolean; expires: PackExpiry }
+export interface NewPack { title: string; source: PackSource; expires: PackExpiry }
 /** Every command carries its key; a retry of the same command repeats the same key. */
 interface Command { idempotencyKey: string }
 interface Change extends Command { expectedVersion: string }
@@ -41,8 +40,8 @@ export function createSharesApi(options: CatalogHttpOptions & { headers: () => C
     sendToFriend: (body: import("../social/send/sendToFriend").SendBody, idempotencyKey: string) =>
       request<{ recipients: number; replay: boolean }>("POST", "/inbox/send", { body, idempotencyKey }),
     getShares: (signal?: AbortSignal) => request<Shares>("GET", "/shares", { signal }),
-    createPack: ({ title, source, allowDownloads, expires, idempotencyKey }: NewPack & Command) =>
-      request<{ pack: Pack; replay: boolean }>("POST", "/packs", { body: { title, ...source, allowDownloads, expires }, idempotencyKey }),
+    createPack: ({ title, source, expires, idempotencyKey }: NewPack & Command) =>
+      request<{ pack: Pack; replay: boolean }>("POST", "/packs", { body: { title, ...source, expires }, idempotencyKey }),
     getPack: (packId: string, signal?: AbortSignal) => request<Pack>("GET", pack(packId), { signal }),
     updatePack: (packId: string, patch: { title?: string; linkOn?: boolean }, change: Change) =>
       request<{ pack: Pack }>("PATCH", pack(packId), { body: patch, ...change }),

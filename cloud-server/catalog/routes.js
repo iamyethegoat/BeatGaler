@@ -23,12 +23,25 @@
 //    biblioteca de la sesión un beat compartido que permite descarga → 201 | 200 (repetición) | 404 | 409 ALREADY_SAVED, COPY_LIMIT, SOURCE_CHANGED.
 //  - Perfiles, carpetas, foto, denuncias y galería pública (Ola 4, misma bandera): public-routes.js las monta en este router. Con ellas,
 //    PATCH /beats/:id y BULK_PATCH aceptan `sharing: {privacy}` y /context anuncia capabilities.profile, folders, visibility y reports.
+//  - Historial (Ola 6, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND antes de leer nada): el dueño, sobre su biblioteca (el
+//    colaborador lo lee por su permiso, abajo).
+//    GET /beats/:id/history, GET /beats/:id/history/:historyId, POST /beats/:id/history/:historyId/files/:slotKey/access y
+//    POST /beats/:id/history/:historyId/restore (Idempotency-Key, era/época, If-Match "N", {keepCurrentName?: true}).
+//  - Ola 8 (BEATGALER_LOOKS_ENABLED): /context anuncia capabilities.looks cuando /looks/v1 está montado (looks/routes.js, aparte).
+//  - Cowork (Ola 6, además BEATGALER_COWORK_ENABLED; apagada → 404): GET /cowork, GET /cowork/folders (carpetas compartidas conmigo),
+//    invitaciones y enlaces (solo de carpetas desde el 19-dic-2026: uno de beat → 400 SCOPE_FOLDER_ONLY), respuestas y cierres de un
+//    permiso (If-Match "N" del permiso), lecturas y PATCH del colaborador sobre el beat del dueño y sus operaciones REPLACE con Direct B,
+//    el historial del beat por el permiso (GET /cowork/:grantId/beats/:beatId/history[/:historyId[/files/:slotKey/access]] y
+//    POST …/history/:historyId/restore {grantVersion, keepCurrentName?}: el colaborador también restaura, salvo la puntuación del dueño) y
+//    sus estrellas personales (PATCH /cowork/:grantId/beats/:beatId/rating {rating}; decisiones del propietario, 19-dic-2026).
+//    El actor sale siempre de la sesión; el dueño, del permiso validado. A quien no es el dueño, el plan del dueño nunca se le revela:
+//    PLAN_REQUIRED se responde como el mismo 404. Las órdenes del colaborador llevan la era y la época de la biblioteca del DUEÑO.
 // Todo error se responde como JSON {error, code, detail}; nunca 200 vacío ante error (C5).
 // Cualquier entrada con cerco legacy (410 LEGACY_CLIENT_UNSUPPORTED) no pasa por aquí: estas rutas son solo nativas.
 
 const express = require('express');
 const { CatalogAuthorityError } = require('./authority');
-const { CatalogQueryError, notFound } = require('./cursor');
+const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { LIMITS } = require('./queries');
 const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./commands');
 const { mountPublicSide } = require('./public-routes');
@@ -71,7 +84,21 @@ function ifMatchVersion(req) {
   return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, authenticate, getActor, log = () => {} } = {}) {
+// Un valor de la consulta: ausente → undefined (manda el valor por defecto del servicio); repetido → 400.
+function queryValue(req, name) {
+  const value = req.query[name];
+  if (value !== undefined && typeof value !== 'string') throw inputInvalid(name.toUpperCase());
+  return value;
+}
+function queryLimit(req) {
+  const value = queryValue(req, 'limit');
+  return value === undefined ? undefined : /^[0-9]{1,4}$/.test(value) ? Number(value) : NaN; // NaN → el servicio responde 400
+}
+// Solo los campos nombrados que vienen en el cuerpo (Object.hasOwn: nada del prototipo). Nunca se esparce un cuerpo entero.
+const pick = (b, names) => Object.fromEntries(names.filter((n) => Object.hasOwn(b, n)).map((n) => [n, b[n]]));
+const COWORK_REPLACE_FIELDS = Object.freeze(['kind', 'parts', 'keys', 'metadata', 'beatId', 'expectedVersion']);
+
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -105,8 +132,8 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
 
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
-    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide), beatDownload: Boolean(publicSide),
-    reports: Boolean(publicSide) }, limits: API_LIMITS });
+    social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide),
+    reports: Boolean(publicSide), history: Boolean(history), cowork: Boolean(cowork), looks: Boolean(looks) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no
@@ -266,16 +293,22 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     if (!doors) throw notFound('route');
     return fn(req, res, userId, actor);
   });
-  router.post(`${CATALOG_PREFIX}/shared/:ownerId/beats/:beatId/files/:slotKey/access`, withDoors(async (req, _res, userId) => ({ status: 201,
-    body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey, doorToken: body(req).doorToken ?? null }) })));
+  // Ola 6: {grantId} pide el acceso como colaborador de ese permiso (sin token); sin Cowork, el mismo 404 que una ruta inexistente.
+  router.post(`${CATALOG_PREFIX}/shared/:ownerId/beats/:beatId/files/:slotKey/access`, withDoors(async (req, _res, userId) => {
+    const b = body(req);
+    const grantId = b.grantId ?? null;
+    if (grantId !== null && !cowork) throw notFound('route');
+    return { status: 201, body: await doors.sharedMedia.issueSharedAccess({ viewerId: userId, ownerId: req.params.ownerId, beatId: req.params.beatId, slotKey: req.params.slotKey,
+      doorToken: b.doorToken ?? null, ...(grantId !== null && { grantId }) }) };
+  }));
   router.post(`${CATALOG_PREFIX}/inbox/send`, withDoors(async (req, _res, userId) => {
     if (!social?.send) throw notFound('route');
-    const { beatIds, toUserIds, allowDownload } = body(req);
-    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds, allowDownload }) };
+    const { beatIds, toUserIds } = body(req);
+    return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds }) };
   }));
   router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
     const b = body(req);
-    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, rights: b.rights, beatIds: b.beatIds ?? [],
+    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, beatIds: b.beatIds ?? [],
       startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null }) };
   }));
   router.post(`${CATALOG_PREFIX}/doors/:doorId/members`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.addMember({ userId, ...writeHeaders(req),
@@ -289,7 +322,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.get(`${CATALOG_PREFIX}/shares`, withShares(async (_req, _res, userId) => ({ body: await doors.shares.summary({ userId }) })));
   router.post(`${CATALOG_PREFIX}/packs`, withShares(async (req, _res, _userId, order) => {
     const b = body(req);
-    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, allowDownloads: b.allowDownloads, expires: b.expires })) };
+    return { status: 201, body: await doors.shares.createPack(order({ title: b.title, beatIds: b.beatIds, selection: b.selection, expires: b.expires })) };
   }));
   router.get(`${CATALOG_PREFIX}/packs/:packId`, withShares(async (req, res, userId) => {
     const pack = await doors.shares.getPack({ userId, packId: req.params.packId });
@@ -301,20 +334,156 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.post(`${CATALOG_PREFIX}/packs/:packId/beats`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.addPackBeats(order({ ...packChange(req), beatIds: body(req).add })) })));
   router.post(`${CATALOG_PREFIX}/packs/:packId/beats/remove`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.removePackBeats(order({ ...packChange(req), beatIds: body(req).remove })) })));
   router.post(`${CATALOG_PREFIX}/packs/:packId/delete`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.deletePack(order(packChange(req))) })));
-  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId, allowDownload: body(req).allowDownload })) })));
+  router.post(`${CATALOG_PREFIX}/beats/:beatId/link`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.linkForBeat(order({ beatId: req.params.beatId })) })));
   router.patch(`${CATALOG_PREFIX}/links/:linkId`, withShares(async (req, _res, _userId, order) => ({ body: await doors.shares.updateLink(order({
-    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn, allowDownload: body(req).allowDownload })) })));
+    linkId: req.params.linkId, expectedVersion: ifMatchVersion(req), linkOn: body(req).linkOn })) })));
   // Copias guardadas (Ola 5): registrada siempre; sin amigos ni Inbox (copies = null) responde 404 como un recurso que no existe.
   router.post(`${CATALOG_PREFIX}/copies`, handle(async (req, _res, userId) => {
     if (!copies) throw notFound('route');
     const b = body(req);
-    const r = await copies.saveCopy({ userId, ...writeHeaders(req), ownerId: b.ownerId, beatId: b.beatId, doorToken: b.doorToken ?? null });
+    const grantId = b.grantId ?? null;
+    if (grantId !== null && !cowork) throw notFound('route');
+    const r = await copies.saveCopy({ userId, ...writeHeaders(req), ownerId: b.ownerId, beatId: b.beatId, doorToken: b.doorToken ?? null, ...(grantId !== null && { grantId }) });
     return { status: r.replay ? 200 : 201, body: r };
   }));
-  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, eraHeaders, body, respondError, log });
+  mountOla6(router, { history, cowork, operations, direct, handle });
+  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, body, respondError, log });
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;
+}
+
+// ---------- Ola 6: historial (dueño) y Cowork (dueño y colaborador) ----------
+// Registradas siempre (el contrato las lista): con su bandera apagada (servicio null) responden 404 NOT_FOUND antes de leer cabeceras,
+// cuerpo o SQL. El actor y la sesión web salen de la sesión (`handle`); del cuerpo solo se toman los campos nombrados.
+function mountOla6(router, { history, cowork, operations, direct, handle }) {
+  const P = CATALOG_PREFIX;
+  const gate = (service) => (fn) => handle(async (req, res, userId, actor) => {
+    if (!service()) throw notFound('route');
+    return fn(req, res, userId, actor);
+  });
+  const withHistory = gate(() => history);
+  const withCowork = gate(() => cowork);
+  const withCoworkOps = gate(() => cowork && operations?.cowork);
+  const withCoworkDirect = gate(() => cowork && operations?.cowork && direct?.cowork);
+  // Quien no es el dueño no distingue un plan ausente del dueño de cualquier otra negativa.
+  const asGuest = async (promise) => {
+    try { return await promise; } catch (error) {
+      if (error?.code === 'PLAN_REQUIRED') throw notFound('cowork');
+      throw error;
+    }
+  };
+  const ifMatch = (req) => req.get('if-match') ?? null;
+  const strongEtag = (res, version) => { if (typeof version === 'string') res.setHeader('ETag', `"${version}"`); };
+  const created = (r) => ({ status: r.replay ? 200 : 201, body: r });
+
+  // Historial: solo el dueño (la sesión elige su biblioteca). La lista lleva la versión actual como ETag fuerte, la que pide restaurar.
+  router.get(`${P}/beats/:id/history`, withHistory(async (req, res, userId) => {
+    const r = await history.listHistory({ userId, beatId: req.params.id, epoch: req.get('x-catalog-epoch') ?? null, limit: queryLimit(req), cursor: queryValue(req, 'cursor') ?? null });
+    strongEtag(res, r.currentVersion);
+    return { body: r };
+  }));
+  router.get(`${P}/beats/:id/history/:historyId`, withHistory(async (req, _res, userId) => ({
+    body: await history.getHistory({ userId, beatId: req.params.id, historyId: req.params.historyId, epoch: req.get('x-catalog-epoch') ?? null }) })));
+  router.post(`${P}/beats/:id/history/:historyId/files/:slotKey/access`, withHistory(async (req, _res, userId) => ({ status: 201,
+    body: await history.issueHistoryAccess({ userId, beatId: req.params.id, historyId: req.params.historyId, slotKey: req.params.slotKey, epoch: req.get('x-catalog-epoch') ?? null }) })));
+  router.post(`${P}/beats/:id/history/:historyId/restore`, withHistory(async (req, res, userId) => {
+    const r = await history.restore({ userId, ...writeHeaders(req), beatId: req.params.id, historyId: req.params.historyId, ifMatch: ifMatch(req),
+      keepCurrentName: body(req).keepCurrentName });
+    strongEtag(res, r.version);
+    return { body: r };
+  }));
+
+  // Cowork: permisos. side=mine (los que concedí) | received (los que me concedieron).
+  router.get(`${P}/cowork`, withCowork(async (req, _res, userId) => ({ body: await cowork.grants.list({ userId, side: queryValue(req, 'side'), limit: queryLimit(req),
+    cursor: queryValue(req, 'cursor') ?? null, grantId: queryValue(req, 'grantId') ?? null }) })));
+  // Las carpetas compartidas conmigo (Ola 6: solo se colabora en carpetas), con su portada y la ficha del dueño.
+  router.get(`${P}/cowork/folders`, withCowork(async (_req, _res, userId) => ({ body: await asGuest(cowork.reads.listFolders({ userId })) })));
+  router.post(`${P}/cowork/invites`, withCowork(async (req, _res, userId) => {
+    const b = body(req);
+    return created(await cowork.grants.invite({ userId, ...writeHeaders(req), friendId: b.friendId, beatId: b.beatId ?? null, folderId: b.folderId ?? null }));
+  }));
+  router.post(`${P}/cowork/links`, withCowork(async (req, _res, userId) => {
+    const b = body(req);
+    return created(await cowork.grants.inviteLink({ userId, ...writeHeaders(req), beatId: b.beatId ?? null, folderId: b.folderId ?? null }));
+  }));
+  // El token del enlace viaja solo en el cuerpo (nunca en la URL ni en los logs). Aceptar usa la era y la época que dio la vista previa.
+  router.post(`${P}/cowork/links/preview`, withCowork(async (req, _res, userId) => ({ body: await asGuest(cowork.grants.previewLink({ userId, token: body(req).token })) })));
+  router.post(`${P}/cowork/links/accept`, withCowork(async (req, _res, userId) => ({
+    body: await asGuest(cowork.grants.acceptLink({ userId, ...writeHeaders(req), token: body(req).token })) })));
+  for (const op of ['accept', 'decline', 'leave', 'revoke', 'cancel']) {
+    const guest = ['accept', 'decline', 'leave'].includes(op);
+    router.post(`${P}/cowork/:grantId/${op}`, withCowork(async (req, _res, userId) => {
+      const order = cowork.grants[op]({ userId, ...writeHeaders(req), grantId: req.params.grantId, ifMatch: ifMatch(req) });
+      return { body: await (guest ? asGuest(order) : order) };
+    }));
+  }
+
+  // Cowork: el colaborador lee y edita el beat del dueño. Las lecturas dan la versión del beat como ETag fuerte (If-Match del PATCH y del
+  // REPLACE), la del permiso (grantVersion) y la era y la época de la biblioteca del dueño.
+  router.get(`${P}/cowork/:grantId/beats`, withCowork(async (req, _res, userId) => ({ body: await asGuest(cowork.reads.listBeats({ userId, grantId: req.params.grantId,
+    limit: queryLimit(req), cursor: queryValue(req, 'cursor') ?? null })) })));
+  router.get(`${P}/cowork/:grantId/beats/:beatId`, withCowork(async (req, res, userId) => {
+    const r = await asGuest(cowork.reads.getBeat({ userId, grantId: req.params.grantId, beatId: req.params.beatId }));
+    strongEtag(res, r.beat.version);
+    return { body: r };
+  }));
+  // El historial del beat leído y restaurado por el colaborador (decisiones del propietario, 2026-12-19): el mismo que ve el dueño, por su
+  // permiso; nunca las rutas del dueño. Restaurar es una orden como su PATCH (Idempotency-Key, era/época del dueño, If-Match de la versión
+  // actual, grantVersion del cuerpo).
+  const historyOf = (req, userId) => ({ userId, grantId: req.params.grantId, beatId: req.params.beatId, epoch: req.get('x-catalog-epoch') ?? null });
+  router.get(`${P}/cowork/:grantId/beats/:beatId/history`, withCowork(async (req, res, userId) => {
+    const r = await asGuest(cowork.history.listHistory({ ...historyOf(req, userId), limit: queryLimit(req), cursor: queryValue(req, 'cursor') ?? null }));
+    strongEtag(res, r.currentVersion);
+    return { body: r };
+  }));
+  router.get(`${P}/cowork/:grantId/beats/:beatId/history/:historyId`, withCowork(async (req, _res, userId) => ({
+    body: await asGuest(cowork.history.getHistory({ ...historyOf(req, userId), historyId: req.params.historyId })) })));
+  router.post(`${P}/cowork/:grantId/beats/:beatId/history/:historyId/files/:slotKey/access`, withCowork(async (req, _res, userId) => ({ status: 201,
+    body: await asGuest(cowork.history.issueHistoryAccess({ ...historyOf(req, userId), historyId: req.params.historyId, slotKey: req.params.slotKey })) })));
+  router.post(`${P}/cowork/:grantId/beats/:beatId/history/:historyId/restore`, withCowork(async (req, res, userId) => {
+    const b = body(req);
+    const r = await asGuest(cowork.edits.restoreVersion({ userId, ...writeHeaders(req), grantId: req.params.grantId, grantVersion: b.grantVersion,
+      beatId: req.params.beatId, historyId: req.params.historyId, ifMatch: ifMatch(req), keepCurrentName: b.keepCurrentName }));
+    strongEtag(res, r.version);
+    return { body: r };
+  }));
+  // Las estrellas personales del colaborador (0094): solo las suyas; nunca cambian la puntuación del dueño ni el beat.
+  router.patch(`${P}/cowork/:grantId/beats/:beatId/rating`, withCowork(async (req, _res, userId) => ({
+    body: await asGuest(cowork.ratings.rateBeat({ userId, grantId: req.params.grantId, beatId: req.params.beatId, rating: body(req).rating })) })));
+  router.patch(`${P}/cowork/:grantId/beats/:beatId`, withCowork(async (req, res, userId) => {
+    const b = body(req);
+    const r = await asGuest(cowork.edits.patchBeat({ userId, ...writeHeaders(req), grantId: req.params.grantId, grantVersion: b.grantVersion, beatId: req.params.beatId,
+      ifMatch: ifMatch(req), patch: b.patch }));
+    strongEtag(res, r.version);
+    return { body: r };
+  }));
+
+  // Cowork: operaciones REPLACE del colaborador (las del dueño, con su permiso) y su Direct B con la sesión y el arriendo del colaborador.
+  const opOf = (req, userId) => ({ userId, ...eraHeaders(req), grantId: req.params.grantId, operationId: req.params.id });
+  router.post(`${P}/cowork/:grantId/operations`, withCoworkOps(async (req, _res, userId) => {
+    const b = body(req);
+    const r = await asGuest(operations.cowork.createOperation({ userId, ...writeHeaders(req), grantId: req.params.grantId, grantVersion: b.grantVersion, ifMatch: ifMatch(req),
+      intent: pick(b, COWORK_REPLACE_FIELDS) }));
+    return { status: r.created ? 201 : 200, body: r };
+  }));
+  router.get(`${P}/cowork/:grantId/operations/:id`, withCoworkOps(async (req, _res, userId) => ({ body: await asGuest(operations.cowork.getOperation(opOf(req, userId))) })));
+  router.post(`${P}/cowork/:grantId/operations/:id/cancel`, withCoworkOps(async (req, _res, userId) => ({ body: await asGuest(operations.cowork.cancelOperation(opOf(req, userId))) })));
+  router.post(`${P}/cowork/:grantId/operations/:id/commit`, withCoworkOps(async (req, _res, userId) => {
+    const r = await asGuest(operations.cowork.commitOperation(opOf(req, userId)));
+    return { status: r.status, body: r.operation };
+  }));
+  const partOf = (req, userId) => ({ ...opOf(req, userId), partKey: req.params.partKey });
+  router.post(`${P}/cowork/:grantId/operations/:id/parts/:partKey/send-ticket`, withCoworkDirect(async (req, _res, userId, actor) => ({ status: 201,
+    body: await asGuest(direct.cowork.issueSendTicket({ ...partOf(req, userId), webSessionHash: actor.sessionHash, sessionId: body(req).sessionId ?? null })) })));
+  router.post(`${P}/cowork/:grantId/operations/:id/parts/:partKey/send-report`, withCoworkDirect(async (req, _res, userId) => {
+    const b = body(req);
+    return { body: await asGuest(direct.cowork.reportSend({ ...partOf(req, userId), attempt: b.attempt, outcome: b.outcome, code: b.code ?? null, retryAfterMs: b.retryAfterMs ?? null })) };
+  }));
+  router.put(`${P}/cowork/:grantId/operations/:id/parts/:partKey/direct-receipt`, withCoworkDirect(async (req, _res, userId) => {
+    const b = body(req);
+    return { body: await asGuest(direct.cowork.submitReceipt({ ...partOf(req, userId), attempt: b.attempt, receipt: b.receipt })) };
+  }));
 }
 
 module.exports = { CATALOG_PREFIX, API_LIMITS, createCatalogRouter, respondError };

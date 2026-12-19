@@ -20,12 +20,14 @@ const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { deepDiff, applyPatchToDoc, tagsEqual, writeBeatDoc, refreshBeatTagFacets, PATCH_BEAT_COLUMNS, patchBeatDto } = require('./beat-projection');
+const history = require('./history');
 const rules = require('./metadata-rules');
 const { TUPLES, SORTS } = require('./queries');
 const facets = require('./facets');
 const { nameKey, assertNameFree } = require('./name-uniqueness');
 const { insertDoorInTx } = require('./door-store');
 const { ensureProfileInTx } = require('./profiles');
+const { requireIdempotencyKey } = require('./requests');
 
 const BATCH_MAX = 50;
 const BODY_METADATA_BYTES = 64 * 1024;
@@ -34,30 +36,27 @@ const TRASH_RETENTION_DAYS = 14;
 const RANK_STEP = 1000n;
 const EVENTS_PAGE_MAX = 240;
 const EVENTS_RETENTION = 10000;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BULK_KINDS = Object.freeze(['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE']);
 const PRIVACIES = Object.freeze(['PRIVATE', 'PUBLIC']);
 
-// Solo el PATCH individual admite downloadable. BULK_PATCH conserva su contrato de privacidad.
-function sharingOf(sharing, single = false) {
+function sharingOf(sharing) {
   if (sharing == null) return null;
-  const valid = (k) => k === 'privacy' ? PRIVACIES.includes(sharing.privacy)
-    : single && k === 'downloadable' && typeof sharing.downloadable === 'boolean';
+  const valid = (k) => k === 'privacy' && PRIVACIES.includes(sharing.privacy);
   if (typeof sharing !== 'object' || Array.isArray(sharing) || !Object.keys(sharing).length || !Object.keys(sharing).every(valid)) throw inputInvalid('SHARING');
   return sharing;
 }
 
 // La carpeta controla solo la privacidad.
 async function writeSharing(client, uid, beatId, share) {
-  const cur = (await client.query('SELECT privacy, downloadable, folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = $2 FOR UPDATE', [uid, beatId])).rows[0]
-    || { privacy: 'PRIVATE', downloadable: false, folder_id: null };
-  const { privacy = cur.privacy, downloadable = cur.downloadable } = share;
-  if (privacy === cur.privacy && downloadable === cur.downloadable) return { status: 'SAME' };
-  if (privacy !== cur.privacy && cur.folder_id !== null) return { status: 'FOLDER', folderId: cur.folder_id };
-  await client.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ($1, $2, $3, $4)
-    ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, downloadable = EXCLUDED.downloadable,
-      version = catalog_beat_sharing.version + 1, updated_at = now()`, [uid, beatId, privacy, downloadable]);
+  const cur = (await client.query('SELECT privacy, folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = $2 FOR UPDATE', [uid, beatId])).rows[0]
+    || { privacy: 'PRIVATE', folder_id: null };
+  const { privacy } = share;
+  if (privacy === cur.privacy) return { status: 'SAME' };
+  if (cur.folder_id !== null) return { status: 'FOLDER', folderId: cur.folder_id };
+  await client.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, $3)
+    ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy,
+      version = catalog_beat_sharing.version + 1, updated_at = now()`, [uid, beatId, privacy]);
   return { status: 'CHANGED' };
 }
 const folderControls = (folderId) => new CatalogQueryError('FOLDER_CONTROLS_VISIBILITY', 409, 'the folder decides the visibility of its beats', { folderId });
@@ -129,14 +128,85 @@ async function normKeysOf(client, uid, gen, beatIds) {
   return (await client.query('SELECT DISTINCT norm_key FROM catalog_beat_tags WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[])', [uid, gen, beatIds])).rows.map((r) => r.norm_key);
 }
 
+const lockBeats = async (client, uid, gen, beatIds, archive = false) => (await client.query(`SELECT beat_id, state, version::text AS version, legacy_json, manual_rank::text AS manual_rank${archive ? ', has_artwork' : ''} FROM catalog_beats
+      WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) ORDER BY beat_id COLLATE "C" FOR UPDATE`, [uid, gen, beatIds])).rows;
+
+// Acquire the physical locks in one order across all files and beats in this archive.
+async function archiveEdits(client, input) {
+  const { uid, gen, changes } = input;
+  const ids = changes.filter(({ changed }) => changed.fields.length || changed.slots.length).map(({ beat }) => beat);
+  if (!ids.length) return;
+  await client.query(`SELECT catalog_lock_message(chat_id,message_id) FROM (
+    SELECT DISTINCT o.chat_id,o.message_id FROM catalog_current_files f
+    JOIN catalog_part_locations l USING(user_id,generation_id,file_id)
+    JOIN catalog_media_objects o USING(user_id,object_id)
+    WHERE f.user_id=$1 AND f.generation_id=$2 AND f.beat_id=ANY($3::text[])
+      AND NOT catalog_is_saved_copy($1,f.beat_id)
+  ) messages ORDER BY chat_id,message_id`, [uid, gen, ids]);
+  await history.archiveCurrentInTx(client, input);
+}
+
+// The caller owns the library lock, validates the patch, and authorizes any delegated actor.
+// lookGate (Ola 8, inyectada: looks/public-gate.js): con la foto de perfil encendida, pasar a PUBLIC exige haber creado el perfil (409 LOOK_PROFILE_REQUIRED).
+async function patchBeatInTx({ client, ctx, uid, publish }, { beatId, expected, set, share = null, archive, actor = uid, lookGate = null }) {
+  const gen = ctx.generation_id;
+  const { artwork, ...docSet } = set;
+  const removeArtwork = artwork === null;
+  const [row] = await lockBeats(client, uid, gen, [beatId], archive);
+  if (!row || !['ACTIVE', 'TRASH'].includes(row.state)) throw notFound('beat');
+  if (row.state !== 'ACTIVE') throw new CatalogQueryError('BEAT_NOT_ACTIVE', 409, 'only ACTIVE beats can be edited', { state: row.state });
+  if (row.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version does not match', { current_version: row.version, expected_version: expected });
+  const before = JSON.parse(row.legacy_json);
+  const after = applyPatchToDoc(before, docSet);
+  // Quitar portada = DESVINCULAR: el slot ARTWORK deja de existir y su versión de archivo pasa a RETIRED (misma retención que un
+  // reemplazo). El objeto de Telegram, sus ubicaciones y partes no se tocan: ninguna llamada externa ni borrado físico.
+  const artworkSlot = removeArtwork ? (await client.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId])).rows[0] || null : null;
+  if (artworkSlot && after.image_crop != null) after.image_crop = null; // el recorte pertenecía a la portada desvinculada
+  // Renombrar: el nuevo nombre no puede coincidir (trim + minúsculas) con otro beat ACTIVO; bajo el lock de la biblioteca.
+  if (typeof set.name === 'string' && nameKey(set.name) !== nameKey(before.name)) await assertNameFree(client, uid, gen, set.name, beatId, { revealOwner: actor === uid });
+  const shared = share ? await writeSharing(client, uid, beatId, share) : { status: 'SAME' };
+  if (shared.status === 'FOLDER') throw folderControls(shared.folderId);
+  const sharingChanged = shared.status === 'CHANGED';
+  if (sharingChanged && share.privacy === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid);
+  const profile = sharingChanged && share.privacy === 'PUBLIC' ? await profileCreated(client, uid) : null;
+  const changedDoc = docChanged(before, after);
+  if (!changedDoc && !artworkSlot && !sharingChanged) return { noop: true, version: row.version, revision: ctx.revision };
+  const tagsChanged = changedDoc && !tagsEqual(before.tags, after.tags);
+  const facetsBefore = tagsChanged ? await facets.snapshotGroups(client, uid, gen, [beatId]) : [];
+  let version;
+  if (archive && (changedDoc || artworkSlot)) {
+    await archiveEdits(client, { uid, gen, action: 'PATCH', actor,
+      changes: [history.change(row, after, artworkSlot ? ['ARTWORK'] : [])] });
+  }
+  if (changedDoc) ({ version } = await writeBeatDoc(client, uid, gen, beatId, after, { tagsChanged, hasArtwork: row.has_artwork }));
+  if (artworkSlot) {
+    await client.query("UPDATE catalog_file_versions SET status = 'RETIRED', retained_until = now() + interval '35 days' WHERE user_id = $1 AND generation_id = $2 AND file_id = $3", [uid, gen, artworkSlot.file_id]);
+    await client.query("DELETE FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId]);
+    const r = await client.query(`UPDATE catalog_beats SET has_artwork = false, updated_at = now()${changedDoc ? '' : ', version = version + 1'} WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 RETURNING version::text AS version`, [uid, gen, beatId]);
+    version = r.rows[0].version;
+  }
+  if (sharingChanged && !changedDoc && !artworkSlot) version = await bumpBeat(client, uid, gen, beatId);
+  const { revision } = await publish({ counters: { active: 0, trash: 0 } });
+  if (tagsChanged) {
+    await refreshBeatTagFacets(client, uid, gen, [beatId], facetsBefore, revision);
+  }
+  const { eventSeqs: [eventSeq] } = await publish({ events: [{
+    kind: 'BEAT_PATCHED', beatId, version,
+    payload: { fields: Object.keys(set), ...(artworkSlot ? { artworkUnlinked: artworkSlot.file_id } : {}), ...(sharingChanged ? { sharing: true } : {}) },
+  }] });
+  return { noop: false, version, revision, eventSeq, ...(profile ? { profile } : {}) };
+}
+
 // ---------- transacción de mutación ----------
-function createCatalogCommands({ pool = null, authority = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
+// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.lookGateOf; la arma catalog-assembly) o null (sin esa regla).
+function createCatalogCommands({ pool = null, authority = null, catalogConfig = null, lookGate = null, now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!authority || typeof authority.requireLibraryForMutation !== 'function') throw new Error('createCatalogCommands requires the catalog authority');
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'commands' });
+  const archive = catalogConfig?.historyEnabled === true;
   // Idempotencia C5: misma clave y mismo hash → resultado persistido; distinto → 409 sin efectos.
   async function idempotency(client, uid, key, hash) {
-    if (typeof key !== 'string' || !IDEMPOTENCY_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(key);
     const r = (await client.query('SELECT operation_id, request_hash, result_json, status FROM catalog_operations WHERE user_id = $1 AND idempotency_key = $2', [uid, key])).rows[0];
     if (!r) return null;
     if (r.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', { operation_id: r.operation_id });
@@ -151,78 +221,35 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         extra.setId || null, extra.selectionId || null, extra.selectionVersion ?? null, extra.expectedRevision ?? null, extra.totalFrozen ?? 0, extra.frontierBeatId || null]);
     return operationId;
   }
-  // withSharing: añade sharing { privacy, downloadable, publishedAt } (la respuesta de un PATCH con sharing).
+  // withSharing: añade sharing { privacy, publishedAt } (la respuesta de un PATCH con sharing).
   const beatDto = async (client, uid, gen, beatId, { withSharing = false } = {}) => {
     const r = (await client.query(`SELECT ${PATCH_BEAT_COLUMNS}${withSharing ? `,
-        (SELECT json_build_object('privacy', s.privacy, 'downloadable', s.downloadable, 'publishedAt', s.published_at) FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS sharing` : ''}
+        (SELECT json_build_object('privacy', s.privacy, 'publishedAt', s.published_at) FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS sharing` : ''}
       FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3`, [uid, gen, beatId])).rows[0];
     const dto = patchBeatDto(r);
     if (!dto || !withSharing) return dto;
     const sh = r.sharing || { privacy: 'PRIVATE', publishedAt: null };
-    return { ...dto, sharing: { privacy: sh.privacy, downloadable: sh.downloadable === true, publishedAt: sh.publishedAt ? new Date(sh.publishedAt).toISOString() : null } };
+    return { ...dto, sharing: { privacy: sh.privacy, publishedAt: sh.publishedAt ? new Date(sh.publishedAt).toISOString() : null } };
   };
-  const lockBeats = async (client, uid, gen, beatIds) => (await client.query(`SELECT beat_id, state, version::text AS version, legacy_json, manual_rank::text AS manual_rank FROM catalog_beats
-      WHERE user_id = $1 AND generation_id = $2 AND beat_id = ANY($3::text[]) ORDER BY beat_id COLLATE "C" FOR UPDATE`, [uid, gen, beatIds])).rows;
 
   // ---------- PATCH /catalog/v1/beats/:id ----------
   async function patchBeat({ userId, beatId, era, epoch, idempotencyKey, expectedVersion, ifMatch = null, patch, sharing } = {}) {
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
     if (Buffer.byteLength(JSON.stringify(patch ?? null), 'utf8') > BODY_METADATA_BYTES) throw new CatalogQueryError('PAYLOAD_TOO_LARGE', 413, 'patch exceeds 64 KiB', { max_bytes: BODY_METADATA_BYTES });
-    const share = sharingOf(sharing, true);
+    const share = sharingOf(sharing);
     // patch y/o sharing: con sharing solo, el documento no se toca.
     const v = share && (patch === undefined || patch === null) ? { ok: true, set: {} } : rules.validatePatch(patch, { allowArtworkRemoval: true });
     if (!v.ok) throw inputInvalid('PATCH', { errors: v.errors });
-    const removeArtwork = 'artwork' in v.set;
-    const docSet = { ...v.set }; delete docSet.artwork;
     const expected = parseVersion(expectedVersion, ifMatch);
     const payload = { kind: 'PATCH', target: beatId, patch: v.set, expectedVersion: expected, ...(share ? { sharing: share } : {}) };
     const hash = sha256Hex(canonicalJson(payload));
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, publish }) => {
-      const gen = ctx.generation_id;
+    return libraryTx.mutate(userId, { era, epoch }, async (tx) => {
+      const { client, ctx, uid } = tx;
       const replay = await idempotency(client, uid, idempotencyKey, hash);
       if (replay) return { ...replay.result, replay: true, operationId: replay.operationId };
-      const [row] = await lockBeats(client, uid, gen, [beatId]);
-      if (!row || !['ACTIVE', 'TRASH'].includes(row.state)) throw notFound('beat');
-      if (row.state !== 'ACTIVE') throw new CatalogQueryError('BEAT_NOT_ACTIVE', 409, 'only ACTIVE beats can be edited', { state: row.state });
-      if (row.version !== expected) throw new CatalogQueryError('VERSION_CONFLICT', 409, 'beat version does not match', { current_version: row.version, expected_version: expected });
-      const before = JSON.parse(row.legacy_json);
-      const after = applyPatchToDoc(before, docSet);
-      // Quitar portada = DESVINCULAR: el slot ARTWORK deja de existir y su versión de archivo pasa a RETIRED (misma retención que un
-      // reemplazo). El objeto de Telegram, sus ubicaciones y partes no se tocan: ninguna llamada externa ni borrado físico.
-      const artworkSlot = removeArtwork ? (await client.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId])).rows[0] || null : null;
-      if (artworkSlot && after.image_crop != null) after.image_crop = null; // el recorte pertenecía a la portada desvinculada
-      // Renombrar: el nuevo nombre no puede coincidir (trim + minúsculas) con otro beat ACTIVO; bajo el lock de la biblioteca.
-      if (typeof v.set.name === 'string' && nameKey(v.set.name) !== nameKey(before.name)) await assertNameFree(client, uid, gen, v.set.name, beatId);
-      const shared = share ? await writeSharing(client, uid, beatId, share) : { status: 'SAME' };
-      if (shared.status === 'FOLDER') throw folderControls(shared.folderId);
-      const sharingChanged = shared.status === 'CHANGED';
-      const profile = sharingChanged && share.privacy === 'PUBLIC' ? await profileCreated(client, uid) : null;
-      let result;
-      const changedDoc = docChanged(before, after);
-      if (!changedDoc && !artworkSlot && !sharingChanged) {
-        result = { noop: true, beat: await beatDto(client, uid, gen, beatId, { withSharing: Boolean(share) }), revision: ctx.revision };
-      } else {
-        const tagsChanged = changedDoc && !tagsEqual(before.tags, after.tags);
-        const facetsBefore = tagsChanged ? await facets.snapshotGroups(client, uid, gen, [beatId]) : [];
-        let version;
-        if (changedDoc) ({ version } = await writeBeatDoc(client, uid, gen, beatId, after, { tagsChanged }));
-        if (artworkSlot) {
-          await client.query("UPDATE catalog_file_versions SET status = 'RETIRED', retained_until = now() + interval '35 days' WHERE user_id = $1 AND generation_id = $2 AND file_id = $3", [uid, gen, artworkSlot.file_id]);
-          await client.query("DELETE FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND slot_key = 'ARTWORK'", [uid, gen, beatId]);
-          const r = await client.query(`UPDATE catalog_beats SET has_artwork = false, updated_at = now()${changedDoc ? '' : ', version = version + 1'} WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 RETURNING version::text AS version`, [uid, gen, beatId]);
-          version = r.rows[0].version;
-        }
-        if (sharingChanged && !changedDoc && !artworkSlot) version = await bumpBeat(client, uid, gen, beatId);
-        const { revision } = await publish({ counters: { active: 0, trash: 0 } });
-        if (tagsChanged) {
-          await refreshBeatTagFacets(client, uid, gen, [beatId], facetsBefore, revision);
-        }
-        const { eventSeqs: [eventSeq] } = await publish({ events: [{
-          kind: 'BEAT_PATCHED', beatId, version,
-          payload: { fields: Object.keys(v.set), ...(artworkSlot ? { artworkUnlinked: artworkSlot.file_id } : {}), ...(sharingChanged ? { sharing: true } : {}) },
-        }] });
-        result = { noop: false, beat: await beatDto(client, uid, gen, beatId, { withSharing: Boolean(share) }), revision, eventSeq, ...(profile ? { profile } : {}) };
-      }
+      const { noop, revision, eventSeq, profile } = await patchBeatInTx(tx, { beatId, set: v.set, share, expected, archive, lookGate });
+      const beat = await beatDto(client, uid, ctx.generation_id, beatId, { withSharing: Boolean(share) });
+      const result = { noop, beat, revision, ...(noop ? {} : { eventSeq }), ...(profile ? { profile } : {}) };
       const operationId = await recordOperation(client, uid, ctx, { kind: 'PATCH', key: idempotencyKey, hash, payload, result });
       return { ...result, replay: false, operationId };
     });
@@ -344,7 +371,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
     if (op.kind.endsWith('_RANGE') && (typeof op.fromBeatId !== 'string' || typeof op.toBeatId !== 'string' || !op.fromBeatId || !op.toBeatId)) throw inputInvalid('SELECTION_RANGE');
     const payload = { kind: 'SELECTION_OP', selectionId, selectionVersion: String(selectionVersion), op: { kind: op.kind, beatIds: ids.length ? [...ids].sort() : undefined, fromBeatId: op.fromBeatId, toBeatId: op.toBeatId } };
     const hash = sha256Hex(canonicalJson(payload));
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const s = (await client.query(`${SELECTION_SQL} FOR UPDATE OF s`, [uid, selectionId])).rows[0];
       if (!s) throw notFound('selection');
@@ -484,6 +511,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {
       const replay = await idempotency(client, uid, idempotencyKey, hash);
       if (replay) { const o = (await client.query(OP_SQL, [uid, replay.operationId])).rows[0]; return opDto(o, { replay: true }); }
+      if (share?.privacy === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid);
       let extra = { expectedRevision: ctx.revision };
       if (kind === 'TAG_RENAME') {
         const total = (await client.query(`SELECT count(*)::text AS n FROM catalog_beat_tag_groups g JOIN catalog_beats b USING (user_id, generation_id, beat_id)
@@ -550,7 +578,7 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         return opDto((await client.query(OP_SQL, [uid, operationId])).rows[0], { advanced: 0, conflict: { reason: 'REVISION_CHANGED', expected_revision: o.expected_revision, current_revision: ctx.revision } });
       }
       const ids = take.map((m) => m.beat_id).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-      const rows = await lockBeats(client, uid, gen, ids);
+      const rows = await lockBeats(client, uid, gen, ids, archive);
       const byId = new Map(rows.map((r) => [r.beat_id, r]));
       const items = []; let conflict = null;
       for (const m of take) {
@@ -568,12 +596,16 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
       // Aplicar
       let applied = 0; let notExecuted = 0; const touched = []; const rewriteIds = []; let delta = { active: 0, trash: 0 }; const events = []; let madePublic = false;
       const facetsBefore = await facets.snapshotGroups(client, uid, gen, ids);
+      const edits = [];
       const stateOnly = new Set(); // trash/restore: los grupos NO se reescriben (FK ON UPDATE CASCADE propaga state/manual_rank)
+      // Ola 8: una operación que publica, creada antes de encender la foto de perfil, no publica sin perfil.
+      const publicBlocked = o.kind === 'BULK_PATCH' && payload.sharing?.privacy === 'PUBLIC' && lookGate !== null && !(await lookGate.hasInTx(client, uid));
       for (const it of items) {
         if (!it.row) { notExecuted++; continue; }
         const row = it.row; const doc = JSON.parse(row.legacy_json);
         if (o.kind === 'BULK_PATCH') {
           if (row.state !== 'ACTIVE') { it.result = 'NOT_EXECUTED'; it.detail = `STATE_${row.state}`; notExecuted++; continue; }
+          if (publicBlocked) { it.result = 'NOT_EXECUTED'; it.detail = lookGate.code; notExecuted++; continue; }
           let after = payload.patch && Object.keys(payload.patch).length ? applyPatchToDoc(doc, payload.patch) : doc;
           if (payload.tagsOp) after = (payload.tagsOp.op === 'add' ? addTagsToDoc(after, payload.tagsOp.tags) : removeTagsFromDoc(after, payload.tagsOp.tags)) ?? after;
           const shared = payload.sharing ? await writeSharing(client, uid, row.beat_id, payload.sharing) : { status: 'SAME' };
@@ -581,11 +613,8 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
           const sharingChanged = shared.status === 'CHANGED';
           const changedDoc = docChanged(doc, after);
           if (!changedDoc && !sharingChanged) { it.result = 'NOOP'; it.toVersion = row.version; applied++; continue; }
-          let version;
-          if (changedDoc) {
-            const tagsChanged = !tagsEqual(doc.tags, after.tags);
-            ({ version } = await writeBeatDoc(client, uid, gen, row.beat_id, after, { tagsChanged })); if (tagsChanged) rewriteIds.push(row.beat_id);
-          } else version = await bumpBeat(client, uid, gen, row.beat_id);
+          if (changedDoc) { edits.push({ it, row, after, sharingChanged }); continue; }
+          const version = await bumpBeat(client, uid, gen, row.beat_id);
           if (sharingChanged && payload.sharing.privacy === 'PUBLIC') madePublic = true;
           it.result = 'APPLIED'; it.toVersion = version; applied++; touched.push(row.beat_id); events.push(['BEAT_PATCHED', row.beat_id, version, sharingChanged ? { sharing: true } : null]);
         } else if (o.kind === 'BULK_TRASH' || o.kind === 'BULK_RESTORE') {
@@ -599,9 +628,18 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
         } else { // TAG_RENAME: metadata de tags, sin tocar estado, fechas ni referencias
           const after = renameTagsInDoc(doc, payload.rename.from, payload.rename.to);
           if (!after) { it.result = 'NOOP'; it.toVersion = row.version; applied++; continue; }
-          const w = await writeBeatDoc(client, uid, gen, row.beat_id, after); rewriteIds.push(row.beat_id);
-          it.result = 'APPLIED'; it.toVersion = w.version; applied++; touched.push(row.beat_id); events.push(['TAGS_RENAMED', row.beat_id, w.version]);
+          edits.push({ it, row, after, sharingChanged: false });
         }
+      }
+      if (archive && edits.length) await archiveEdits(client, { uid, gen, action: o.kind, operationId,
+        changes: edits.map(({ row, after }) => history.change(row, after)) });
+      for (const { it, row, after, sharingChanged } of edits) {
+        const tagsChanged = !tagsEqual(JSON.parse(row.legacy_json).tags, after.tags);
+        const { version } = await writeBeatDoc(client, uid, gen, row.beat_id, after, { tagsChanged, hasArtwork: row.has_artwork });
+        if (tagsChanged) rewriteIds.push(row.beat_id);
+        if (sharingChanged && payload.sharing.privacy === 'PUBLIC') madePublic = true;
+        it.result = 'APPLIED'; it.toVersion = version; applied++; touched.push(row.beat_id);
+        events.push([o.kind === 'TAG_RENAME' ? 'TAGS_RENAMED' : 'BEAT_PATCHED', row.beat_id, version, sharingChanged ? { sharing: true } : null]);
       }
       if (madePublic) await profileCreated(client, uid);
       const { revision } = await publish({ counters: touched.length ? delta : undefined });
@@ -709,4 +747,4 @@ function createCatalogCommands({ pool = null, authority = null, now = () => new 
 
 function buildCatalogCommands(options = null) { return options && options.pool && options.authority ? createCatalogCommands(options) : null; }
 
-module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, selectedBeatIdsInTx, createCatalogCommands, buildCatalogCommands };
+module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, selectedBeatIdsInTx, patchBeatInTx, createCatalogCommands, buildCatalogCommands };

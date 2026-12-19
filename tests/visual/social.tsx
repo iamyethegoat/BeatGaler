@@ -5,7 +5,7 @@
 import { socialView } from "../../src/features/social/socialView";
 
 const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
-const card = (handle: string) => ({ userId: `u-${handle}`, handle, displayName: handle, avatar: null });
+const card = (handle: string) => ({ userId: `u-${handle}`, handle, displayName: handle });
 const notices = [
   { seq: 9, kind: "FRIEND_REQUEST", actor: card("mika"), count: 1, unread: true, createdAt: at(0.2), updatedAt: at(0.2), subject: { requestId: "r-1" }, actions: ["ACCEPT", "DECLINE"] },
   { seq: 8, kind: "FRIEND_REQUEST", actor: card("vero"), count: 1, unread: true, createdAt: at(5), updatedAt: at(5), subject: { requestId: "r-2" }, actions: ["ACCEPT", "DECLINE"] },

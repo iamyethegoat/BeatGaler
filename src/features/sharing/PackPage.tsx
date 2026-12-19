@@ -1,17 +1,16 @@
 // The owner's page of a Quick Pack, ported from Studio (Visual.tsx `.vx-pack`, approved p22 «quickpack-dueno»): the pile on
 // the left with the title (one click edits it; Enter saves), the link's line, Play, Copy link and «···» (turn the link off
-// or on, delete the pack); on the right the beats, without lines, under an «Add beats» row, each with its X. «View as
-// visitor» sits in the header and opens the page the link opens. Every change carries If-Match with the pack's version.
+// or on, delete the pack); on the right the beats, without lines, under an «Add beats» row, each with its X.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Button, Dot, Icon, List, MenuButton, Row, shortKey } from "../../design-system/components";
+import { Button, Dot, Icon, List, MenuButton, Row, shortKey, type MenuItem } from "../../design-system/components";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
 import { packActivityLine, packStatusLine, pileOf } from "./PacksRow";
-import { shareUrl, type Pack, type SharesApi } from "./sharesApi";
+import type { Pack, PackSummary, SharesApi } from "./sharesApi";
 import "./packs.css";
 
 /** «120 BPM · Dm»: only the parts the beat has; nothing when it has neither. */
@@ -40,55 +39,61 @@ export function usePack(api: SharesApi | null, packId: string | null, { notify, 
   }, [api, packId, reads]);
 
   /** One change to the pack, with its version; a refusal is said, and a pack that changed meanwhile is read again. */
-  const change = useCallback(async (run: (api: SharesApi, pack: Pack, change: { idempotencyKey: string; expectedVersion: string }) => Promise<unknown>, refusal: (code: string | null) => string) => {
-    if (!api || !pack) return;
+  const change = useCallback(async (run: (api: SharesApi, pack: PackSummary, change: { idempotencyKey: string; expectedVersion: string }) => Promise<unknown>, refusal: (code: string | null) => string, target: PackSummary | null = pack && pack.state !== "EXPIRED" ? { ...pack, state: pack.state } : null) => {
+    if (!api || !target) return;
     try {
-      await run(api, pack, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: pack.version });
+      await run(api, target, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: target.version });
       ports.current.onChanged();
     } catch (error) {
       const code = codeOf(error);
-      if (code === "PACK_EXPIRED") { ports.current.onGone(infoNotice("This Quick Pack has expired.")); return; }
+      if (code === "PACK_EXPIRED" && pack?.packId === target.packId) { ports.current.onGone(infoNotice("This Quick Pack has expired.")); return; }
       ports.current.notify(errorNotice(code === "VERSION_CONFLICT" ? "This Quick Pack changed. Try again." : refusal(code)));
       if (code === "VERSION_CONFLICT") setReads((n) => n + 1);
     }
   }, [api, pack]);
-  const update = (next: { pack: Pack }) => setPack(next.pack);
+  const update = (next: { pack: Pack }) => { if (next.pack.packId === packId) setPack(next.pack); };
   return {
     pack,
     rename: (title: string) => change((a, p, c) => a.updatePack(p.packId, { title }, c).then(update), () => "Couldn't rename the Quick Pack."),
-    setLinkOn: (linkOn: boolean) => change((a, p, c) => a.updatePack(p.packId, { linkOn }, c).then(update), () => "Couldn't change the link. Try again."),
+    setLinkOn: (linkOn: boolean, target: PackSummary) => change((a, p, c) => a.updatePack(p.packId, { linkOn }, c).then(update), () => "Couldn't change the link. Try again.", target),
     removeBeat: (beatId: string) => change((a, p, c) => a.removePackBeats(p.packId, [beatId], c).then(update),
       (code) => (code === "PACK_EMPTY" ? "A Quick Pack keeps at least one beat. Delete the pack instead." : "Couldn't remove the beat. Try again.")),
-    remove: async () => {
-      if (!pack || !await appConfirm({ title: `Delete ${pack.title}?`, message: "Its link stops working for everyone. This can't be undone.", confirmLabel: "Delete pack", danger: true })) return;
-      await change((a, p, c) => a.deletePack(p.packId, c).then(() => ports.current.onGone(successNotice("Quick Pack deleted"))), () => "Couldn't delete the Quick Pack. Try again.");
+    remove: async (target: PackSummary) => {
+      if (!await appConfirm({ title: `Delete ${target.title}?`, message: "Its link stops working for everyone. This can't be undone.", confirmLabel: "Delete pack", danger: true })) return;
+      await change((a, p, c) => a.deletePack(p.packId, c).then(() => (packId === p.packId ? ports.current.onGone : ports.current.notify)(successNotice("Quick Pack deleted"))), () => "Couldn't delete the Quick Pack. Try again.", target);
     },
   };
 }
 type PackView = ReturnType<typeof usePack>;
 
-/** The page's header: back to the Gallery, «View as visitor» (the page the link opens) and the account. */
-export function PackHeader({ pack, onBack, account }: { pack: Pack | null; onBack: () => void; account: ReactNode }) {
+export function PackHeader({ onBack, account }: { onBack: () => void; account: ReactNode }) {
   return (
     <GalleryHeader>
       <Button float icon="back" label="Back" onClick={onBack} />
       <span className="bgs-pack-gap" />
-      {pack && <Button float onClick={() => window.open(shareUrl(pack.path), "_blank", "noopener")}>View as visitor</Button>}
       {account}
     </GalleryHeader>
   );
 }
 
-function PackTitle({ title, onRename }: { title: string; onRename: (title: string) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
+function PackTitle({ title, onRename, editing }: { title: string; onRename: (title: string) => void; editing: boolean }) {
+  const [draft, setDraft] = useState<string | null>(editing ? title : null);
   if (draft === null) return <h1><button type="button" className="bgs-pack-title" title="Rename" onClick={() => setDraft(title)}>{title}</button></h1>;
   const save = () => { const next = draft.trim(); setDraft(null); if (next && next !== title) onRename(next); };
   return <h1><input className="bgs-pack-title" aria-label="Pack name" autoFocus maxLength={80} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={save}
     onKeyDown={(event) => { if (event.key === "Enter") save(); else if (event.key === "Escape") { event.stopPropagation(); setDraft(null); } }} /></h1>;
 }
 
-export function PackPage({ view, coverOf, playingId, onPlay, onCopy, onAddBeats }: {
-  view: PackView; coverOf: (beatId: string) => string | null; playingId: string | null;
+export const packMenu = (on: boolean): MenuItem[] => [
+  { id: "copy", label: "Copy link", icon: "link" },
+  { id: "edit", label: "Edit", icon: "edit" },
+  on ? { id: "link", label: "Turn off link", icon: "lock" } : { id: "link", label: "Turn on link", icon: "globe" },
+  { id: "s", kind: "separator" },
+  { id: "delete", label: "Delete pack", icon: "trash", danger: true },
+];
+
+export function PackPage({ view, editRequest, onMenu, coverOf, playingId, onPlay, onCopy, onAddBeats }: {
+  view: PackView; editRequest: number; onMenu: (pack: PackSummary, id: string) => void; coverOf: (beatId: string) => string | null; playingId: string | null;
   onPlay: (beatId: string) => void; onCopy: (path: string) => void; onAddBeats: (pack: Pack) => void;
 }) {
   const { pack } = view;
@@ -107,18 +112,14 @@ export function PackPage({ view, coverOf, playingId, onPlay, onCopy, onAddBeats 
     <div ref={host} className="bgs-pack" data-pack={pack.packId}>
       <aside>
         <div className="bg-pile">{pileOf(pack.coverBeatIds, coverOf)}</div>
-        <PackTitle key={pack.title} title={pack.title} onRename={(title) => { void view.rename(title); }} />
+        <PackTitle key={pack.packId + editRequest} title={pack.title} editing={editRequest > 0} onRename={(title) => { void view.rename(title); }} />
         <p className="bgs-pack-activity">{packActivityLine(pack)}</p>
         <p>{pack.beatCount} beat{pack.beatCount === 1 ? "" : "s"}</p>
         <p><Dot tone={on ? "shared" : "private"} />{packStatusLine(pack)}</p>
         <div className="bgs-pack-acts">
           <Button variant="primary" size={48} icon="play" disabled={!pack.beats.length} onClick={() => onPlay(pack.beats[0].beatId)}>Play</Button>
           <Button float size={48} icon="link" label="Copy link" onClick={() => onCopy(pack.path)} />
-          <MenuButton label="Pack options" onPick={(id) => { if (id === "link") void view.setLinkOn(!on); else void view.remove(); }} items={[
-            { id: "link", label: on ? "Turn off link" : "Turn on link", icon: "link" },
-            { id: "s", kind: "separator" },
-            { id: "delete", label: "Delete pack", icon: "trash", danger: true },
-          ]}>{(open, toggle) => <Button float size={48} icon="more" label="More options" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}</MenuButton>
+          <MenuButton label="Pack options" onPick={id => { if (pack.state !== "EXPIRED") onMenu({ ...pack, state: pack.state }, id); }} items={packMenu(on)}>{(open, toggle) => <Button float size={48} icon="more" label="More options" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}</MenuButton>
         </div>
       </aside>
       <List>

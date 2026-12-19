@@ -3,8 +3,8 @@
 // mensajes de Telegram del autor: ningún byte pasa por el Cloud ni se vuelve a subir. Su clave es la del autor envuelta de nuevo para el
 // receptor (catalog_key_holds, file-keys.rewrapForHolder): la AAD de cada trozo BGE1 lleva la key_id, así que la copia no puede tener otra.
 // Reglas del propietario:
-//  - Un solo interruptor: guardar = puerta usable que permite DESCARGAR (doors.decideAccess con DOWNLOAD) y visitante con sesión. Desde
-//    cualquier sitio donde esté activo (Inbox, pack, enlace, perfil); no hace falta ser amigos. Por eso la copia lleva siempre todos los slots.
+//  - Guardar requiere sesión y acceso vigente al beat. La copia lleva los slots que abre la puerta (doors.slotGranted): MASTER y ARTWORK,
+//    con nombre, BPM, tonalidad y tags; PROJECT y FILES:n solo si el tipo de la puerta abre todos los archivos (PURCHASE, COWORK).
 //  - Límite de copias = límite de beats del plan (resolveAccess().maxBeats: Free 20, Producer 100, Studio 5000). Las copias no ocupan cuota de
 //    beats (operations.USAGE_SQL las descuenta).
 //  - Dejar de ser amigos o que el autor purgue su beat no toca la copia: sus mensajes quedan KEPT (purge.crossUserLiveRefs).
@@ -65,7 +65,7 @@ async function freeName(client, uid, gen, name) {
 }
 
 // doorStore / decideAccess se inyectan para las pruebas (dobles de la firma de S5); por defecto, los reales sobre la misma transacción.
-function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, doorStore = null, decideAccess = doors.decideAccess, inbox,
+function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, doorStore = null, catalogConfig, decideAccess = doors.decideAccess, inbox,
   now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createSavedCopies requires a pool');
   if (!authority) throw new Error('createSavedCopies requires the catalog authority');
@@ -73,7 +73,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
   // El Inbox social se inyecta (social/ ya depende de catalog/; aquí no se importa): solo se usa notify dentro de la transacción del receptor.
   if (!inbox || typeof inbox.notify !== 'function') throw new Error('createSavedCopies requires the social inbox');
   const libraryTx = createLibraryTx({ pool, authority, variant: 'copies' });
-  const facts = doorStore || createDoorStore({ libraryTx, now, randomUUID });
+  const facts = doorStore || createDoorStore({ libraryTx, catalogConfig, now, randomUUID });
 
   const priorResult = async (client, uid, key, hash) => {
     const prior = (await client.query('SELECT request_hash, result_json FROM catalog_copy_requests WHERE user_id = $1 AND idempotency_key = $2', [uid, key])).rows[0];
@@ -83,12 +83,12 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
   };
 
   // tx1: la instantánea del dueño. → null si se niega o falta algo (404 para el llamador).
-  async function readSource({ viewerId, ownerId, beatId, doorTokenHash, sourceKind }) {
+  async function readSource({ viewerId, ownerId, beatId, doorTokenHash, sourceKind, grantId }) {
     let read;
     try {
       read = await libraryTx.read(ownerId, async ({ client, ctx, uid }) => {
         const gen = ctx.active_generation_id;
-        const f = await facts.loadFacts(client, { ownerId: uid, beatId, viewerId, doorTokenHash });
+        const f = await facts.loadFacts(client, { ownerId: uid, beatId, viewerId, doorTokenHash, grantId });
         if (!f.beat) return null;
         const beat = (await client.query('SELECT version::text AS version, legacy_json FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, beatId])).rows[0];
         const slots = (await client.query('SELECT slot_key FROM catalog_current_files WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 ORDER BY slot_key', [uid, gen, beatId])).rows.map((r) => r.slot_key);
@@ -104,30 +104,36 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     }
     if (!read) return null;
     // La regla es pura: corre fuera de la transacción, sobre los hechos de la instantánea ya cerrada.
-    const candidates = sourceKind ? read.facts.doors.filter(d => d.kind === sourceKind) : read.facts.doors;
+    const candidates = read.facts.doors.filter(d => grantId === null
+      ? d.kind !== 'COWORK' && (!sourceKind || d.kind === sourceKind)
+      : d.kind === 'COWORK' && d.grantId === grantId && d.generationId === read.rows[0]?.generationId);
     const verdict = decideAccess({ viewerId, beat: read.facts.beat, doors: candidates, kinds: read.facts.kinds,
-      purpose: 'DOWNLOAD', now: now() });
+      now: now() });
     if (!verdict.allowed || verdict.via === 'OWNER') return null;
-    if (!read.rows.some((r) => r && r.slotKey === 'MASTER') || read.rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
-    const broken = read.rows.find((r) => r.problem);
+    // Solo los archivos que abre la puerta: uno que no abre ni se copia ni impide guardar el resto.
+    const rows = read.rows.filter((r) => !r || doors.slotGranted(verdict, r.slotKey));
+    if (!rows.some((r) => r && r.slotKey === 'MASTER') || rows.some((r) => !r || (r.problem && r.problem.code === 'ACCESS_DENIED'))) return null;
+    const broken = rows.find((r) => r.problem);
     if (broken) throw fileKeysMod.keyMissing({ reason: broken.problem.reason }); // integridad: el visitante ya tenía acceso, no revela nada nuevo
     const doc = JSON.parse(read.beat.legacy_json);
     return {
       version: read.beat.version, via: verdict.via,
       metadata: { name: typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim() : 'Untitled', bpm: doc.bpm ?? '', key: doc.key ?? '', tags: Array.isArray(doc.tags) ? doc.tags : [] },
-      files: read.rows.map((row) => ({ row, parts: read.parts.filter((p) => p.file_id === row.fileId) })),
+      files: rows.map((row) => ({ row, parts: read.parts.filter((p) => p.file_id === row.fileId) })),
     };
   }
 
   // ---------- POST /catalog/v1/copies {ownerId, beatId, doorToken?} (en la biblioteca del receptor) ----------
-  async function saveCopy({ userId, era, epoch, idempotencyKey, ownerId, beatId, doorToken = null } = {}) {
+  async function saveCopy({ userId, era, epoch, idempotencyKey, ownerId, beatId, doorToken = null, grantId = null } = {}) {
     if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX)) throw inputInvalid('DOOR_TOKEN');
+    if (grantId !== null && (!catalogConfig?.historyEnabled || !catalogConfig.coworkEnabled ||
+        !isText(grantId) || doorToken !== null || ownerId.startsWith('@') || ownerId.startsWith('share:'))) throw hidden();
     if (!fileKeys) throw fileKeysMod.noKeyring();
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
-    const hash = sha256Hex(canonicalJson({ op: 'saveCopy', ownerId, beatId, doorTokenHash }));
+    const hash = sha256Hex(canonicalJson({ op: 'saveCopy', ownerId, beatId, doorTokenHash, ...(grantId !== null && { grantId }) }));
 
     const replay = await libraryTx.read(userId, ({ client, uid }) => priorResult(client, uid, idempotencyKey, hash));
     if (replay) return replay;
@@ -149,7 +155,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     const access = await resolveAccess(userId);
     const max = access && Number.isSafeInteger(access.maxBeats) ? access.maxBeats : null;
 
-    const source = await readSource({ viewerId: userId, ownerId, beatId, doorTokenHash, sourceKind });
+    const source = await readSource({ viewerId: userId, ownerId, beatId, doorTokenHash, sourceKind, grantId });
     if (!source) throw hidden();
     const wrapped = source.files.map(({ row }) => ({ keyId: row.key.keyId, ...fileKeys.rewrapForHolder({ key: row.key, ownerId, holderUserId: userId, reason: 'SAVED' }) }));
 
@@ -163,8 +169,30 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
       if (max !== null && used >= max) throw conflict('COPY_LIMIT', 'saved copy limit reached', { used, max });
 
       // La fuente sigue igual: sus objetos PRESENT y sus claves ACTIVE, con candado compartido hasta el COMMIT (la purga no los marca entretanto).
+      const original = source.files[0].row.generationId;
+      const current = await client.query(`SELECT 1 FROM catalog_beats b JOIN catalog_libraries l ON l.user_id=b.user_id
+        WHERE b.user_id=$1 AND b.generation_id=$2 AND l.active_generation_id=$2 AND b.beat_id=$3
+          AND b.version=$4 AND b.state='ACTIVE' FOR SHARE OF b`, [ownerId, original, beatId, source.version]);
+      if (!current.rows.length) throw sourceChanged();
+      if (grantId !== null) {
+        const grant = await client.query(`SELECT 1 FROM catalog_cowork WHERE user_id=$1 AND generation_id=$2
+          AND guest_id=$3 AND grant_id=$4 AND door_id=$5 AND state='ACTIVE' FOR SHARE`,
+        [ownerId, original, uid, grantId, source.via.doorId]);
+        if (!grant.rowCount) throw hidden();
+        const f = await facts.loadFacts(client, { ownerId, beatId, viewerId: uid, grantId });
+        const same = f.doors.filter(d => d.grantId === grantId && d.doorId === source.via.doorId && d.generationId === original);
+        if (!f.beat || !decideAccess({ ...f, viewerId: uid, doors: same, now: now() }).allowed)
+          throw hidden();
+      }
       const objectIds = [...new Set(source.files.flatMap((f) => f.parts.map((p) => p.object_id)))];
-      const objects = (await client.query('SELECT status FROM catalog_media_objects WHERE user_id = $1 AND object_id = ANY($2::text[]) FOR SHARE', [ownerId, objectIds])).rows;
+      const objects = (await client.query('SELECT object_id, status, chat_id, message_id::text, document_id FROM catalog_media_objects WHERE user_id = $1 AND object_id = ANY($2::text[]) ORDER BY chat_id,message_id FOR SHARE', [ownerId, objectIds])).rows;
+      const byId = new Map(objects.map(o => [o.object_id, o]));
+      for (const { parts } of source.files) for (const p of parts) {
+        const o = byId.get(p.object_id);
+        if (!o || o.chat_id !== p.chat_id || o.message_id !== p.message_id || o.document_id !== p.document_id) throw sourceChanged();
+      }
+      await client.query(`SELECT catalog_lock_message(chat_id,message_id) FROM catalog_media_objects
+        WHERE user_id=$1 AND object_id=ANY($2::text[]) ORDER BY chat_id,message_id`, [ownerId, objectIds]);
       const keyIds = [...new Set(wrapped.map((w) => w.keyId))];
       const keys = (await client.query('SELECT state FROM catalog_file_keys WHERE key_id = ANY($1::uuid[]) FOR SHARE', [keyIds])).rows;
       if (objects.length !== objectIds.length || objects.some((o) => o.status !== 'PRESENT') || keys.length !== keyIds.length || keys.some((k) => k.state !== 'ACTIVE')) throw sourceChanged();

@@ -69,7 +69,7 @@ export function reviewHeaderLabel(input: {
     return `Review beat ${input.reviewCurrent}${input.reviewTotal !== null && input.reviewTotal !== undefined ? ` of ${input.reviewTotal}` : ""}`;
   }
   if (input.isBulk) return `Edit ${input.selectedBeatsCount} beats`;
-  return input.isEdit ? "Edit metadata" : "Beat detail";
+  return input.isEdit ? "Edit" : "Beat detail";
 }
 
 export function playerToggleTitle(playing: boolean): "Play" | "Pause" {

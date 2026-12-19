@@ -87,7 +87,7 @@ concurrency:
 
 jobs:
   catalog-checks:
-    if: github.repository == 'magosouljah/BeatGaler' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/local/'))
+    if: (github.repository == 'iamyethegoat/BeatGaler' || github.repository == 'magosouljah/BeatGaler') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/local/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:

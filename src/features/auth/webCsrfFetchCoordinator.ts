@@ -1,8 +1,4 @@
-import {
-  WEB_CSRF_COOKIE_NAME,
-  WEB_CSRF_SESSION_KEY,
-  readWebCookieValue,
-} from "./webSessionBootstrap";
+import { WEB_CSRF_COOKIE_NAME, WEB_CSRF_SESSION_KEY, readWebCookieValue } from "../../lib/webCsrfToken";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const REMOTE_API_HOST = "desktop-7l93a0j.tailabe8ff.ts.net";

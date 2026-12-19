@@ -9,7 +9,7 @@ interface ManifestEndpoint { method: string; path: string; idempotencyKey?: bool
 const manifest = JSON.parse(readFileSync(path.resolve(process.cwd(), "cloud-server/social/api-manifest.json"), "utf8")) as { prefix: string; endpoints: ManifestEndpoint[] };
 const routes = manifest.endpoints.map((endpoint) => ({ ...endpoint, pattern: new RegExp(`^${manifest.prefix}${endpoint.path.replace(/:[a-zA-Z]+/g, "[^/]+")}$`) }));
 
-export const card = (handle: string, userId = `u-${handle}`): UserCard => ({ userId, handle, displayName: handle, avatar: null });
+export const card = (handle: string, userId = `u-${handle}`): UserCard => ({ userId, handle, displayName: handle });
 export const person = (handle: string, relationship: PersonItem["relationship"] = "NONE", friends = 3): PersonItem => ({ user: card(handle), relationship, status: null, counts: { friends } });
 export const notice = (seq: number, kind: string, extra: Partial<Notification> = {}): Notification => ({
   seq, kind, actor: card("mika"), count: 1, unread: true, createdAt: "2026-12-16T10:00:00.000Z", updatedAt: "2026-12-16T10:00:00.000Z", subject: {}, actions: [], ...extra,

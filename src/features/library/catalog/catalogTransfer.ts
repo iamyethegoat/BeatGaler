@@ -11,7 +11,9 @@
 // tamaños y SHA-256, más el SHA-256 en claro de cada parte de subida; el Worker de transporte compara cada parte antes de cifrarla y no sube
 // nada si el contenido no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca
 // entra en un error ni en un log.
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+// Ola 6: con `target` (Cowork) la misma operación REPLACE va a /cowork/:grantId/operations del DUEÑO: era y época de su biblioteca en
+// toda petición (también en las lecturas), If-Match "<versión del beat>" y la versión del permiso al crearla. Sin `target`, nada cambia.
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { DirectSendError, type DirectFailure } from "./catalogDirectCore";
@@ -19,6 +21,7 @@ import { DIRECT_UNAVAILABLE_MESSAGE, DIRECT_WAIT, DirectUnavailableError, type D
 import { prepareEncryptedPart, type EncryptedPartPrep } from "./catalogCipherPrep";
 import { cipherSizeOf, generateFileKey, importFileKey } from "./catalogFileCipher";
 import { abortError, sleep as wait } from "../../../lib/async";
+import type { CoworkTarget } from "./catalogCoworkApi";
 
 type TransferKind = "IMPORT" | "REPLACE";
 export type TransferRole = "MASTER" | "WAV" | "ARTWORK" | "PROJECT" | "SAMPLES" | "STEMS" | "LOOP";
@@ -101,6 +104,8 @@ export interface CatalogTransferOptions {
   idempotencyKey?: () => string;
   /** Direct B: puerto navegador ↔ Telegram. E77: único transporte de archivos; sin él (o sin sesión) la subida falla con DIRECT_UNAVAILABLE. */
   direct?: DirectPort | null;
+  /** Ola 6: reemplazar archivos del beat de otra persona con su permiso Cowork. El envío usa la sesión Direct propia. */
+  target?: CoworkTarget | null;
 }
 
 const INFLIGHT: ReadonlySet<string> = new Set(["PREPARED", "TRANSFERRING", "VERIFYING", "READY"]);
@@ -122,8 +127,6 @@ export async function sealContent(blob: Blob, fileKey: { keyId: string; raw: Uin
 }
 const bytesMismatch = (detail: Record<string, unknown>) => new CatalogApiError(409, "PART_BYTES_MISMATCH", "The selected file doesn't match the declared one; select the same file again.", detail);
 
-const operationPath = (operationId: string, tail = "") => `/catalog/v1/operations/${encodeURIComponent(operationId)}${tail}`;
-
 export function createCatalogTransfer(options: CatalogTransferOptions) {
   const http = createCatalogHttp(options, TRANSFER_DEFAULTS.timeoutMs);
   const sleep = options.sleep ?? wait;
@@ -131,16 +134,22 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
   const pollIntervalMs = options.pollIntervalMs ?? TRANSFER_DEFAULTS.pollIntervalMs;
   const maxPollMs = options.maxPollMs ?? TRANSFER_DEFAULTS.maxPollMs;
   const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
+  const target = options.target ?? null;
+  const base = target ? `/catalog/v1/cowork/${encodeURIComponent(target.grantId)}/operations` : "/catalog/v1/operations";
+  const operationPath = (operationId: string, tail = "") => `${base}/${encodeURIComponent(operationId)}${tail}`;
 
   interface Reply<T> { status: number; body: T; headers: Headers }
-  // Política: toda escritura lleva CSRF y era/época; Content-Type si hay cuerpo; cabeceras propias del comando (Idempotency-Key…).
+  // Política: toda escritura lleva CSRF y era/época (con `target`, también las lecturas y siempre las del dueño); Content-Type si hay
+  // cuerpo; cabeceras propias del comando (Idempotency-Key…).
   // Un 429/503 con Retry-After lo expone como detail.retry_after_ms (salvo que el servidor ya lo envíe) y la respuesta conserva cabeceras.
   async function request<T>(method: "GET" | "POST" | "PUT", path: string, { body, signal, extraHeaders = {} }: { body?: unknown; signal?: AbortSignal; extraHeaders?: Record<string, string> } = {}): Promise<Reply<T>> {
     const headers: Record<string, string> = { ...extraHeaders };
     if (method !== "GET") {
       const c = http.csrf();
       if (c) headers["X-BeatGaler-CSRF"] = c;
-      const h = options.headers();
+    }
+    if (method !== "GET" || target) {
+      const h = target ?? options.headers();
       headers["X-Catalog-Era"] = h.era; headers["X-Catalog-Epoch"] = h.epoch;
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -156,7 +165,11 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
   }
 
   async function createOperation(intent: TransferIntent, { idempotencyKey = newKey(), signal }: { idempotencyKey?: string; signal?: AbortSignal } = {}): Promise<TransferOperationDto> {
-    return (await request<TransferOperationDto>("POST", "/catalog/v1/operations", { body: intent, signal, extraHeaders: { "Idempotency-Key": idempotencyKey } })).body;
+    if (!target) return (await request<TransferOperationDto>("POST", base, { body: intent, signal, extraHeaders: { "Idempotency-Key": idempotencyKey } })).body;
+    // Un colaborador solo reemplaza, y siempre sobre la versión del beat que leyó.
+    if (intent.kind !== "REPLACE" || !intent.beatId || !intent.expectedVersion) throw new CatalogApiError(400, "INPUT_INVALID", "A collaborator can only replace files of a beat they read.", { reason: "COWORK_REPLACE" });
+    return (await request<TransferOperationDto>("POST", base, { body: { ...intent, grantVersion: target.grantVersion }, signal,
+      extraHeaders: { "Idempotency-Key": idempotencyKey, "If-Match": `"${intent.expectedVersion}"` } })).body;
   }
   async function getOperation(operationId: string, signal?: AbortSignal): Promise<TransferOperationDto> {
     return (await request<TransferOperationDto>("GET", operationPath(operationId), { signal })).body;
@@ -289,6 +302,8 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     return (await request<TransferOperationDto>("POST", operationPath(operationId, "/cancel"), { signal })).body;
   }
   async function renewReservation(operationId: string, signal?: AbortSignal): Promise<TransferOperationDto> {
+    // Solo una importación reserva plaza; la operación de un colaborador no tiene reserva que renovar.
+    if (target) throw new CatalogApiError(404, "NOT_FOUND", "A collaborator's replace holds no reservation.", { operationId });
     return (await request<TransferOperationDto>("POST", operationPath(operationId, "/reservation/renew"), { signal })).body;
   }
 

@@ -52,6 +52,10 @@
 .bgs-tag[data-tinted]:hover { color: color-mix(in srgb, var(--tint) 78%, var(--bg-text-2)); }
 .bgs-tag[data-tinted][aria-pressed="true"] { color: var(--tint); }
 .bgs-tag[data-tinted][data-state="exclude"] { color: color-mix(in srgb, var(--tint) 62%, var(--bg-text-off)); }
+/* Ola 6 · the fixed «Shared» tag: green in both states, with the same off → on step as an uncoloured tag (muted when off, full when on). */
+.bgs-tag[data-fixed] { color: color-mix(in srgb, var(--tint) 32%, var(--bg-text-off)); }
+.bgs-tag[data-fixed]:hover { color: color-mix(in srgb, var(--tint) 60%, var(--bg-text-off)); }
+.bgs-tag[data-fixed][aria-pressed="true"] { color: var(--tint); }
 .bgs-tag:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 4px; border-radius: 4px; }
 
 /* A tag's menu (right-click): its colours, then the actions. A system menu with a row of swatches. */

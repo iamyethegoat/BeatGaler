@@ -1,16 +1,17 @@
+import type { LookLayer } from "../looks/looksApi";
 import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } from "../../share/shareApi";
 
 export interface PublicProfile {
   handle: string;
   line: string;
   colors: string[];
-  image: { imageId: string } | null;
   xVerified: boolean;
   publicBeats: number;
   publicFolders: number;
+  /** Ola 8: the owner's BeatGaler picture, where the server has pictures. */
+  look?: { layers: LookLayer[] } | null;
 }
 export interface PublicBeat {
-  downloadable?: boolean;
   rating?: number;
   beatId: string;
   name: string;
@@ -34,14 +35,15 @@ export class PublicProfileError extends Error {
 }
 
 export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
-  async function request<T>(handle: string, path: string, signal?: AbortSignal, payload?: object, retry = true): Promise<T> {
+  async function request<T>(handle: string, path: string, signal?: AbortSignal, payload?: object, retry = true, anonymous = false): Promise<T> {
     const response = await fetchImpl(`/beatgaler-api/catalog/v1/public/profiles/${encodeURIComponent(handle)}${path}`, {
-      signal, credentials: "same-origin", cache: "no-store",
+      signal, credentials: anonymous ? "omit" : "same-origin", cache: "no-store",
       ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), keepalive: path === "/session/stop" } : {}),
     });
-    if (response.status === 401 && retry) return request<T>(handle, path, signal, payload, false);
-    if (!response.ok && path.startsWith("/session")) {
-      throw new ShareApiError(response.status, "UNAVAILABLE", Number(response.headers.get("Retry-After")) * 1000 || null);
+    if (response.status === 401 && retry) return request<T>(handle, path, signal, payload, false, anonymous);
+    if (!response.ok && anonymous) {
+      const error = await response.json().catch(() => ({}));
+      throw new ShareApiError(response.status, error?.code ?? "UNAVAILABLE", Number(response.headers.get("Retry-After")) * 1000 || null, error?.detail ?? {});
     }
     if (!response.ok) throw new PublicProfileError(response.status);
     return response.json();
@@ -51,14 +53,14 @@ export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fe
     visitor(handle: string, signal: AbortSignal): Pick<ShareApi, "session" | "stop" | "report" | "access"> {
       const visitor = shareVisitor();
       return {
-        session: input => request(handle, "/session", signal, { visitor, ...input }),
-        stop: sessionId => request(handle, "/session/stop", undefined, { visitor, sessionId }),
-        report: (sessionId, retryAfterMs) => request(handle, "/session/report", signal, { visitor, sessionId, code: "FLOOD_WAIT", retryAfterMs }),
+        session: input => request(handle, "/session", signal, { visitor, ...input }, false, true),
+        stop: sessionId => request(handle, "/session/stop", undefined, { visitor, sessionId }, false, true),
+        report: (sessionId, retryAfterMs) => request(handle, "/session/report", signal, { visitor, sessionId, code: "FLOOD_WAIT", retryAfterMs }, false, true),
         access: async items => {
-          const result = await this.access(handle, items.map(({ beatId, slot }) => {
+          const result = await request<{ items: (AccessItem & { access: ShareMediaAccess | null })[] }>(handle, "/access", signal, { items: items.map(({ beatId, slot }) => {
             if (slot !== "MASTER" && slot !== "ARTWORK") throw new Error("Unsupported slot");
             return { beatId, slotKey: slot };
-          }), signal);
+          }) }, false, true);
           return { items: result.items.map(({ beatId, slotKey, access }) => ({ beatId, slot: slotKey, access })) };
         },
       };

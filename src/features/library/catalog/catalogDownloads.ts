@@ -19,7 +19,7 @@ export function filesForDownload(kind: DownloadKind, files: CatalogBeatFile[]): 
   return kind === "ALL" ? current.filter((f) => ["MASTER", "WAV", "PROJECT"].includes(f.role)) : current.filter((f) => f.role === ROLE_OF[kind]).slice(0, 1);
 }
 
-export function safeDownloadName(file: CatalogBeatFile, beatName: string): string {
+export function safeDownloadName(file: Pick<CatalogBeatFile, "filename" | "role">, beatName: string): string {
   const raw = (file.filename || "").trim();
   const ext = /\.[A-Za-z0-9]{1,8}$/.exec(raw)?.[0] ?? (file.role === "WAV" ? ".wav" : file.role === "PROJECT" ? ".zip" : ".mp3");
   const base = (raw ? raw.replace(/\.[A-Za-z0-9]{1,8}$/, "") : beatName).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim() || "beat";

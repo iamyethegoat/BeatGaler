@@ -1,8 +1,8 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 19,
-  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5",
-  "date": "2026-11-09",
+  "version": 25,
+  "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
+  "date": "2026-12-19",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
   "auth": "Cloud bearer existente (server-side). El tenant es users.id; installationId/chatId/vault del cliente nunca eligen propietario.",
@@ -46,7 +46,8 @@
       "ACCESS_DENIED",
       "MEDIA_GRANT_INVALID",
       "MEDIA_GRANT_EXPIRED",
-      "EMAIL_NOT_VERIFIED"
+      "EMAIL_NOT_VERIFIED",
+      "PLAN_REQUIRED"
     ],
     "404": [
       "LIBRARY_NOT_PROVISIONED",
@@ -101,10 +102,12 @@
       "PROFILE_HELD",
       "APPEAL_EXISTS",
       "APPEAL_WINDOW_CLOSED",
-      "IMAGE_UPLOAD_IN_PROGRESS",
-      "IMAGE_STATE_CONFLICT",
-      "IMAGE_VERIFY_FAILED",
-      "KEY_ID_TAKEN"
+      "KEY_ID_TAKEN",
+      "HISTORY_FILE_UNAVAILABLE",
+      "NAME_TAKEN",
+      "NOT_FRIENDS",
+      "COWORK_EXISTS",
+      "LOOK_PROFILE_REQUIRED"
     ],
     "410": [
       "LEGACY_CLIENT_UNSUPPORTED",
@@ -185,7 +188,7 @@
       "status": "delivered",
       "task": "T05/T06",
       "response": "{authority, user_id, vault_id, authority_era, authority_epoch, revision, generation_id, generation_origin, migration_state, counts, restore_hold, cleanup_enabled, capabilities, limits}",
-      "capabilities": "{read, provision, mutate, operations, direct, prefixPacks, social}: social = amigos, Inbox y copias guardadas montados (BEATGALER_SOCIAL_ENABLED y BEATGALER_DOORS_ENABLED); con él responden /social/v1 y POST /copies.",
+      "capabilities": "{read, provision, mutate, operations, direct, prefixPacks, social, looks}: social = amigos, Inbox y copias guardadas montados (BEATGALER_SOCIAL_ENABLED y BEATGALER_DOORS_ENABLED); con él responden /social/v1 y POST /copies. looks (Ola 8) = la foto de perfil montada (BEATGALER_LOOKS_ENABLED): responde /looks/v1, hacer público algo exige haber creado el perfil (409 LOOK_PROFILE_REQUIRED) y el perfil público lleva look.",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED",
         "409 LIBRARY_RESET_REQUIRED",
@@ -193,7 +196,7 @@
         "503 CATALOG_UNAVAILABLE"
       ],
       "writes": false,
-      "notes": "capabilities: {read, provision, mutate, operations, direct, prefixPacks, sharing, profile, folders, visibility, beatDownload, reports}. profile, folders, visibility, beatDownload y reports son true solo con BEATGALER_DOORS_ENABLED."
+      "notes": "capabilities: {read, provision, mutate, operations, direct, prefixPacks, sharing, profile, folders, visibility, reports}. profile, folders, visibility y reports son true solo con BEATGALER_DOORS_ENABLED."
     },
     {
       "method": "POST",
@@ -226,11 +229,14 @@
         "limit": "1..240 (100)",
         "includeTotal": "true|false",
         "cursor": "token propio",
-        "edge": "last"
+        "edge": "last",
+        "shared": "only (Ola 6, solo con Cowork; sin la bandera se ignora): solo lo compartido conmigo. Solo en state=ACTIVE sin folder/loose/visibility → si no, 400 INPUT_INVALID reason SHARED_SCOPE",
+        "grant": "<grantId> (Ola 6, solo con Cowork y shared=only; sin la bandera se ignora): la carpeta compartida abierta, solo los beats de ese permiso (un permiso ajeno o cerrado da una página vacía). Sin shared=only → 400 SHARED_SCOPE; mal formado → 400 GRANT. totalShared cuenta entonces solo ese permiso"
       },
-      "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor}",
-      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null}",
+      "response": "{items[], authorityEra, epoch, revision, generationId, sortProfile, searchProfile, totalLibrary, totalMatched|null, startOrdinal, nextCursor|null, previousCursor|null, resumeCursor, totalShared?}",
+      "item": "{id, version, state, name, bpm, key, tags[], rating, color, color2, artwork{fileId,revision}|null, playback{fileId,revision}|null, hasArtwork, hasWav, hasStems, hasProject, fileCount, copy{savedAt}|null, owner?, grant?}",
       "copy": "Ola 5: null en un beat propio; en una copia guardada, {savedAt}. La copia es de solo lectura: sin REPLACE, sin puertas y sin compartir.",
+      "cowork": "Ola 6 · galería mixta (BEATGALER_COWORK_ENABLED con historial; apagada → ni shared, ni owner/grant, ni totalShared: respuesta idéntica). En la vista ACTIVE sin folder/loose/visibility, los beats de mis permisos Cowork ACTIVE (beat o carpeta, incluida lo que se le añada después; amistad, sin bloqueo, plan y biblioteca del dueño vigentes, beat ACTIVE y no copia) salen mezclados con los míos con el mismo orden, q y tags. Cada item lleva owner:null y grant:null si es mío; si es compartido, owner{userId, handle, displayName} (datos públicos; handle = el de su perfil público o su nombre de usuario; no hay avatar en el servidor) y grant{grantId, grantVersion, era, epoch} (lo que piden PATCH/REPLACE de /cowork/:grantId/beats/:beatId: grantVersion en el cuerpo, era y época del DUEÑO en las cabeceras, version del item en If-Match \"<version>\"). Un compartido trae rating = MI puntuación personal del beat (0094; 0 sin estrellas; nunca la del dueño) y sort=rating lo ordena por ella con la misma tupla que lo mío; shared false y copy null; id es el beatId del dueño y puede coincidir con uno mío: la identidad de un item es (owner?.userId, id). totalLibrary sigue siendo mi biblioteca (cuota); totalShared = compartidos visibles; totalMatched = la unión filtrada. La tupla del cursor añade el dueño (COLLATE C) como último desempate; un cursor de antes/después de encender la galería, o de antes de las estrellas personales (v24), → 409 CURSOR_STALE. Las vistas de papelera, carpeta, sueltos y visibilidad, los conjuntos de consulta y /navigation/legacy siguen siendo solo míos. Decisión del propietario (2026-12-19): solo se colabora en carpetas; la galería por defecto con carpetas (loose=true) no mezcla lo compartido: vive en su carpeta compartida (GET /cowork/folders, abierta con shared=only&grant=) y sale mezclado al buscar, filtrar por tags o con shared=only.",
       "errors": [
         "400 INPUT_INVALID",
         "400 CURSOR_INVALID",
@@ -296,8 +302,9 @@
         "limit": "1..240 (240)",
         "cursor": "token kind=facets"
       },
-      "response": "{items[{key, label, count, representativeBeatId}], startOrdinal, totalFacets, nextCursor|null, revision, epoch, authorityEra}",
-      "order": "count DESC, label (ICU und), key (binario)"
+      "response": "{items[{key, label, count, representativeBeatId}], startOrdinal, totalFacets, nextCursor|null, revision, epoch, authorityEra, sharedFacet?}",
+      "order": "count DESC, label (ICU und), key (binario)",
+      "cowork": "Ola 6 · galería mixta (solo con Cowork; apagada → sin sharedFacet). En scope=ACTIVE los contadores suman los tags de los beats compartidos conmigo (mi etiqueta y representante se conservan; una clave solo compartida toma la del compartido); sharedFacet = {key:'SHARED', label:'Shared', count, fixed:true}: la pseudo-faceta fija del tag bar (no se quita ni se renombra), con count = compartidos visibles (también 0) y filtro shared=only en /beats. En scope=TRASH, sharedFacet null."
     },
     {
       "method": "GET",
@@ -308,7 +315,8 @@
         "key": "repetible (norm_key)",
         "scope": "ACTIVE|TRASH"
       },
-      "response": "{items[], missing[], revision}"
+      "response": "{items[], missing[], revision}",
+      "cowork": "Ola 6: con Cowork y scope=ACTIVE, los contadores incluyen los beats compartidos conmigo, como en /facets."
     },
     {
       "method": "POST",
@@ -366,8 +374,8 @@
         "X-Catalog-Epoch",
         "If-Match (opcional, debe coincidir con expectedVersion)"
       ],
-      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir). Ola 4 (con las puertas): sharing{privacy? PRIVATE|PUBLIC, downloadable? boolean} (al menos uno, downloadable requiere beatDownload), solo o junto a patch; sin las puertas, pedirlo → 404 NOT_FOUND",
-      "response": "{noop, beat (con sharing{privacy, downloadable, publishedAt} si se pidió), profile{handle, created: true}? (si nació el perfil), revision, eventSeq?, operationId, replay}",
+      "body": "{expectedVersion, patch:{name?,bpm?,key?,tags?,rating?,color?,color2?,crop?,artwork?:null}}; artwork:null desvincula la portada (slot ARTWORK eliminado, versión RETIRED; el objeto de Telegram no se toca); solo PATCH individual; If-Match opcional (W/\"<len>-<version>\", debe coincidir). Ola 4 (con las puertas): sharing{privacy PRIVATE|PUBLIC}, solo o junto a patch; sin las puertas, pedirlo → 404 NOT_FOUND",
+      "response": "{noop, beat (con sharing{privacy, publishedAt} si se pidió), profile{handle, created: true}? (si nació el perfil), revision, eventSeq?, operationId, replay}",
       "errors": [
         "400 INPUT_INVALID (errors[] por campo)",
         "404 NOT_FOUND",
@@ -377,7 +385,8 @@
         "409 LIBRARY_FROZEN",
         "413 PAYLOAD_TOO_LARGE",
         "428 PRECONDITION_REQUIRED",
-        "409 FOLDER_CONTROLS_VISIBILITY (el beat está en una carpeta: detail folderId)"
+        "409 FOLDER_CONTROLS_VISIBILITY (el beat está en una carpeta: detail folderId)",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: pasar a PUBLIC sin haber creado el perfil)"
       ],
       "notes": "tags deben llegar normalizados (trim+lower, 40 chars, <=30, sin duplicados); el servidor no limpia en silencio. No-op = sin versión ni revisión nuevas."
     },
@@ -434,7 +443,7 @@
       "path": "/operations",
       "status": "delivered",
       "task": "T07 (BULK_*|TAG_RENAME) + T09 (IMPORT|REPLACE) + T15 (PURGE → 202 purge durable) + Ola 4 (sharing en BULK_PATCH)",
-      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?, sharing?{privacy PRIVATE|PUBLIC} (solo BULK_PATCH, con las puertas; un beat en una carpeta queda NOT_EXECUTED FOLDER_CONTROLS_VISIBILITY)} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
+      "body": "bulk: {kind, selectionId, selectionVersion, patch?|rename?, sharing?{privacy PRIVATE|PUBLIC} (solo BULK_PATCH, con las puertas; un beat en una carpeta queda NOT_EXECUTED FOLDER_CONTROLS_VISIBILITY; Ola 8: PUBLIC sin perfil creado → 409 LOOK_PROFILE_REQUIRED)} | transfer: {kind: IMPORT|REPLACE, parts:[{partKey?, slotKey MASTER|ARTWORK|PROJECT|FILES:n, role, partIndex, plainSize, size (cifrado BGE1), sha256? (cifrado), filename?, mime?}] ≤64, keys:[{slotKey, keyId uuid, key base64url 32 B, plainSha256?}] (una por slot; el servidor la guarda envuelta), metadata? (IMPORT exige name y MASTER), guest?: true (solo IMPORT: el beat que trae un invitado entra hasta un beat por encima del límite), beatId+expectedVersion (REPLACE)} | purge: {kind: PURGE, scope ALL_TRASH | beatIds[] ≤240}",
       "response": "201|200 operation; transfer: {operationId top-…, kind, status PREPARED, beatId (servidor), parts[{partKey, dispatchState, declaredSize…}], reservation{expiresAt, maxUntil}, progress} | purge: 202 {operationId op-purge-…, status ENUMERATING, scope, baseRevision, progress{total, purged, blocked, pending, objects}, items[], durable true}",
       "errors": [
         "409 QUOTA_EXCEEDED (active+trash+purging+pending ≥ max_beats)",
@@ -929,13 +938,13 @@
       "method": "POST",
       "path": "/shared/:ownerId/beats/:beatId/files/:slotKey/access",
       "headers": "Bearer",
-      "body": "{doorToken?}",
+      "body": "{doorToken?} | Ola 6 (Cowork): {grantId} (sin token; con Cowork apagado → 404 NOT_FOUND)",
       "response": "201 acceso como /files/:fileId/access sin epoch ni revisionLibrary; Cache-Control: no-store",
       "errors": [
         "404 NOT_FOUND (cualquier ausencia o denegación: beat, archivo, puerta, biblioteca o el propio dueño; sin enumeración)",
         "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
       ],
-      "notes": "Lectura: sin Idempotency-Key ni If-Match. La regla de acceso decide sobre las puertas vigentes del dueño; nunca devuelve credenciales."
+      "notes": "Lectura: sin Idempotency-Key ni If-Match. La regla de acceso decide sobre las puertas vigentes del dueño; nunca devuelve credenciales. Cualquier puerta abre MASTER y ARTWORK; PROJECT y FILES:n solo una puerta PURCHASE o COWORK (access_door_kinds.grants_all_files); si no, el mismo 404."
     },
     {
       "status": "delivered",
@@ -943,7 +952,7 @@
       "method": "POST",
       "path": "/inbox/send",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{beatIds[1..20], toUserIds[1..10], allowDownload}",
+      "body": "{beatIds[1..20], toUserIds[1..10]}",
       "response": "201 {door, recipients, beatCount, replay}",
       "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 NOT_FRIENDS", "409 COPY_NOT_SHAREABLE", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED", "429 RATE_LIMITED"],
       "notes": "Solo amigos. 50 envíos al día."
@@ -954,8 +963,8 @@
       "method": "POST",
       "path": "/doors",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{kind, mode, rights, beatIds[]?, startsAt?, expiresAt?}",
-      "response": "201 {door{doorId, kind, mode, rights, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay, doorToken?}",
+      "body": "{kind, mode, beatIds[]?, startsAt?, expiresAt?}",
+      "response": "201 {door{doorId, kind, mode, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay, doorToken?}",
       "errors": [
         "400 INPUT_INVALID",
         "409 IDEMPOTENCY_MISMATCH",
@@ -1019,10 +1028,10 @@
       "method": "POST",
       "path": "/packs",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{title (1..80), beatIds[1..500] | selection{selectionId, selectionVersion} (solo uno), allowDownloads, expires: 7d|30d|never}",
+      "body": "{title (1..80), beatIds[1..500] | selection{selectionId, selectionVersion} (solo uno), expires: 7d|30d|never}",
       "response": "201 {pack: Pack, replay}",
       "errors": [
-        "400 INPUT_INVALID (reason TITLE|SOURCE|BEAT_IDS|EXPIRES|ALLOW_DOWNLOADS)",
+        "400 INPUT_INVALID (reason TITLE|SOURCE|BEAT_IDS|EXPIRES)",
         "404 NOT_FOUND (un beat ausente o fuera de ACTIVE)",
         "409 PACK_LIMIT (detail max, live)",
         "409 PACK_BEATS_LIMIT (detail max, count)",
@@ -1030,7 +1039,7 @@
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "Límites del plan contados con la biblioteca bloqueada; techo SQL de 500 beats por puerta. Desde una selección entran los seleccionados en ese momento, en su orden. Pack = PackSummary + {state ON|OFF|EXPIRED, allowDownloads, beats[{beatId, position, name, bpm, key, color, color2, hasArtwork}] (solo ACTIVE)}."
+      "notes": "Límites del plan contados con la biblioteca bloqueada; techo SQL de 500 beats por puerta. Desde una selección entran los seleccionados en ese momento, en su orden. Pack = PackSummary + {state ON|OFF|EXPIRED, beats[{beatId, position, name, bpm, key, color, color2, hasArtwork}] (solo ACTIVE)}."
     },
     {
       "status": "delivered",
@@ -1122,7 +1131,7 @@
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "Sin If-Match: crea el único enlace del beat (la descarga depende de beat.downloadable) o, si está apagado, lo enciende. Nunca crea un segundo."
+      "notes": "Sin If-Match: crea el único enlace del beat o, si está apagado, lo enciende. Nunca crea un segundo."
     },
     {
       "status": "delivered",
@@ -1133,7 +1142,7 @@
       "body": "{linkOn}",
       "response": "200 {link, replay}",
       "errors": [
-        "400 INPUT_INVALID (reason PATCH_EMPTY|LINK_ON|ALLOW_DOWNLOAD)",
+        "400 INPUT_INVALID (reason PATCH_EMPTY|LINK_ON)",
         "404 NOT_FOUND",
         "409 VERSION_CONFLICT (detail current_version)",
         "409 IDEMPOTENCY_MISMATCH",
@@ -1142,18 +1151,18 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/me/profile",
       "response": "200 {profile: OwnerProfile|null, suggestion} + ETag W/\"p-<version>\"",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED"
       ],
-      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], image{imageId}|null, xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
+      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "PUT",
       "path": "/me/profile",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch; If-Match W/\"p-<version>\" (cambiar) o If-None-Match: * (crear); exactamente una",
@@ -1168,11 +1177,11 @@
         "429 HANDLE_CHANGE_COOLDOWN (detail retryAt; Retry-After)",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN, LISTEN_DOWNLOAD) y solo se ve desde fuera si tiene algo público."
+      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN)."
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/me/profile/handle-check",
       "query": "handle",
@@ -1185,18 +1194,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "GET",
-      "path": "/me/profile/image/access",
-      "response": "201 DTO de acceso de la foto en uso del dueño (también con el perfil sin publicar o retirado)",
-      "errors": [
-        "404 NOT_FOUND (sin foto)",
-        "503 FILE_KEY_UNAVAILABLE"
-      ]
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/folders",
       "response": "200 {items: Folder[] (≤200, de la más nueva a la más vieja), nextCursor: null}",
@@ -1205,7 +1203,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/folders",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
@@ -1222,7 +1220,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "PATCH",
       "path": "/folders/:folderId",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match W/\"f-<version>\" (o expectedVersion en el cuerpo)",
@@ -1234,13 +1232,14 @@
         "409 FOLDER_NAME_TAKEN",
         "409 VERSION_CONFLICT",
         "409 IDEMPOTENCY_MISMATCH",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: PUBLIC sin haber creado el perfil)",
         "428 PRECONDITION_REQUIRED"
       ],
       "notes": "visibility cambia la de todos sus beats en la misma sentencia; PUBLIC crea el perfil si aún no existe."
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/folders/:folderId/delete",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match W/\"f-<version>\" (o expectedVersion en el cuerpo)",
@@ -1255,7 +1254,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/folders/:folderId/items",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
@@ -1265,13 +1264,14 @@
         "400 INPUT_INVALID (reason FOLDER|BEAT_IDS)",
         "404 NOT_FOUND (la carpeta, o un beat ausente o fuera de ACTIVE)",
         "409 IDEMPOTENCY_MISMATCH",
+        "409 LOOK_PROFILE_REQUIRED (Ola 8, BEATGALER_LOOKS_ENABLED: la carpeta es PUBLIC y la cuenta no creó su perfil)",
         "428 PRECONDITION_REQUIRED"
       ],
       "notes": "Sin If-Match: es una operación de conjunto. Un beat que estaba en otra carpeta se mueve y toma la visibilidad de esta."
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/folders/:folderId/items/remove",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
@@ -1287,57 +1287,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{sessionId, plainSize (≤1 MiB), sizeBytes (cifrado), sha256 (cifrado), keyId, key}",
-      "response": "201 ticket {imageId pi-…, attempt, randomId, caption \"catalog:v1 image=…\", chatId, botId, sessionId, filename, mime, size, plainSize, expiresInMs}",
-      "errors": [
-        "400 INPUT_INVALID (reason PLAIN_SIZE|DOCUMENT|CIPHER_SIZE|KEY_ID|KEY_BYTES)",
-        "409 IMAGE_UPLOAD_IN_PROGRESS (retryAfterMs)",
-        "409 KEY_ID_TAKEN",
-        "503 DRAWERS_NOT_READY",
-        "503 TRANSFER_UNAVAILABLE NO_VERIFIER",
-        "428 PRECONDITION_REQUIRED"
-      ],
-      "notes": "El camino del MAIN para la foto: el navegador la reduce (WebP 512×512), la cifra y la sube por Direct B; el Cloud persiste la identidad del envío y la clave envuelta ANTES del efecto y nunca ve sus bytes."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images/:imageId/publish",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{receipt{messageId}}",
-      "response": "200 {image{imageId, revision}}",
-      "errors": [
-        "400 INPUT_INVALID (reason IMAGE_ID|RECEIPT)",
-        "404 NOT_FOUND",
-        "409 IMAGE_STATE_CONFLICT",
-        "409 IMAGE_VERIFY_FAILED",
-        "503 TRANSFER_UNAVAILABLE",
-        "428 PRECONDITION_REQUIRED"
-      ],
-      "notes": "Una foto PUBLISHED por cuenta; la anterior pasa a SUPERSEDED."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/profile-images/:imageId/cancel",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{code?}",
-      "response": "200 {cancelled}",
-      "errors": [
-        "400 INPUT_INVALID (reason IMAGE_ID)",
-        "404 NOT_FOUND",
-        "428 PRECONDITION_REQUIRED"
-      ]
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/moderation",
       "response": "200 {holds: [{holdId, targetKind BEAT|FOLDER|PROFILE, targetId, reason, since, reportId, appealUntil, appeal{appealId, state}|null}]}",
@@ -1346,7 +1296,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/moderation/reports/:reportId/appeal",
       "headers": "Idempotency-Key",
@@ -1363,7 +1313,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/public/reports",
       "headers": "Idempotency-Key",
@@ -1383,12 +1333,12 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle",
       "session": "optional",
       "response": "200 {profile: PublicProfile, viewer{isOwner}}",
-      "notes": "PublicProfile = {handle, line, colors, image{imageId}|null, xVerified, publicBeats, publicFolders}. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Toda negativa (no existe, sin nada público, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
+      "notes": "PublicProfile = {handle, line, colors, xVerified, publicBeats, publicFolders, look?}. look (solo con BEATGALER_LOOKS_ENABLED) = {layers:[Layer]} | null: la foto del dueño, las mismas capas que GET /looks/v1/users; con la bandera, el perfil de quien aún no creó su perfil («Create profile») responde el mismo 404. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
       "errors": [
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
@@ -1396,7 +1346,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/beats",
       "session": "optional",
@@ -1408,11 +1358,11 @@
         "404 NOT_FOUND",
         "429 RATE_LIMITED"
       ],
-      "notes": "PublicBeat = {beatId, name, bpm, key, rating, tags, color, color2, downloadable, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
+      "notes": "PublicBeat = {beatId, name, bpm, key, rating, tags, color, color2, artwork{revision}|null, publishedOn YYYY-MM-DD, price: null, owner{handle}}. Sin tag: los sueltos (fuera de toda carpeta) por publicación, del más nuevo al más viejo; con tag: todos los públicos con ese tag. El cursor no se ata a la revisión: el cliente quita duplicados por beatId."
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/beats/:beatId",
       "session": "optional",
@@ -1424,7 +1374,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/tags",
       "session": "optional",
@@ -1436,7 +1386,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/folders",
       "session": "optional",
@@ -1449,7 +1399,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/folders/:folderId",
       "session": "optional",
@@ -1462,7 +1412,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/public/profiles/:handle/folders/:folderId/beats",
       "session": "optional",
@@ -1525,7 +1475,7 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
+      "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/public/profiles/:handle/access",
       "session": "optional",
@@ -1541,28 +1491,15 @@
     },
     {
       "status": "delivered",
-      "task": "Ola 4 (perfiles, carpetas, foto, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "GET",
-      "path": "/public/profiles/:handle/image/access",
-      "session": "optional",
-      "response": "201 DTO de acceso de la foto del perfil (cacheKey con pf-…, nunca usr_…)",
-      "errors": [
-        "503 FILE_KEY_UNAVAILABLE",
-        "404 NOT_FOUND",
-        "429 RATE_LIMITED"
-      ]
-    },
-    {
-      "status": "delivered",
       "task": "Ola 5 (copias guardadas, BEATGALER_SOCIAL_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "POST",
       "path": "/copies",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (los de la biblioteca de quien guarda)",
-      "body": "{ownerId, beatId, doorToken?}",
-      "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[], replay:false} | 200 lo mismo con replay:true",
+      "body": "{ownerId, beatId, doorToken?} | Ola 6 (Cowork): {ownerId, beatId, grantId} (sin token; con Cowork apagado → 404 NOT_FOUND)",
+      "response": "201 {beatId, copy{sourceOwnerId, sourceBeatId, via{kind, doorId}, savedAt}, slots[] (los que abre la puerta: MASTER y ARTWORK; con PURCHASE o COWORK también PROJECT y FILES:n), replay:false} | 200 lo mismo con replay:true",
       "errors": [
         "400 INPUT_INVALID",
-        "404 NOT_FOUND (cualquier ausencia o denegación: beat, puerta, descarga no permitida, biblioteca del dueño o lo propio; sin enumeración)",
+        "404 NOT_FOUND (cualquier ausencia o denegación: beat, puerta, biblioteca del dueño o lo propio; sin enumeración)",
         "409 ALREADY_SAVED (detail.beatId = la copia existente)",
         "409 COPY_LIMIT (detail.used, detail.max; el límite de beats del plan)",
         "409 SOURCE_CHANGED (el beat cambió mientras se guardaba; reintentar)",
@@ -1571,7 +1508,482 @@
         "428 PRECONDITION_REQUIRED",
         "503 FILE_KEY_UNAVAILABLE (sin anillo de claves)"
       ],
-      "notes": "Guardar = puerta usable que permite descargar y visitante con sesión; no hace falta ser amigos. La copia es un beat nuevo de quien guarda que apunta a los mismos mensajes: ningún byte se mueve. Avisa al autor (COPY_SAVED) en la misma transacción."
+      "notes": "Guardar = puerta usable y visitante con sesión; no hace falta ser amigos. La copia es un beat nuevo de quien guarda que apunta a los mismos mensajes: ningún byte se mueve. Avisa al autor (COPY_SAVED) en la misma transacción."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/beats/:id/history",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {currentVersion, currentActor|null, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\" (la que pide restaurar)",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID|LIMIT|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Solo el dueño, beat activo que no es copia guardada. Las versiones pueden tener saltos."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/beats/:id/history/:historyId",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "200 {historyId, version, actor|null, archivedAt, changed, metadata, files: [{slotKey, role, filename}]}",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID)",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/beats/:id/history/:historyId/files/:slotKey/access",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "201 acceso como /files/:fileId/access (también de un archivo ya retirado del beat actual)",
+      "errors": [
+        "400 INPUT_INVALID (reason SLOT_KEY)",
+        "404 NOT_FOUND",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 CATALOG_EPOCH_STALE",
+        "503 FILE_KEY_UNAVAILABLE"
+      ]
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (historial, BEATGALER_HISTORY_ENABLED; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/beats/:id/history/:historyId/restore",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match \"<versión actual>\" (fuerte, decimal)",
+      "body": "{keepCurrentName?: true}",
+      "response": "200 {beatId, version, revision, changed{fields[], slots[]}, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason RESTORE|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (detail.current_version)",
+        "409 NAME_TAKEN (reintentar con keepCurrentName)",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_ERA_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Instala la instantánea entera como una edición nueva, incluidas las ausencias; archiva el estado saliente. Compartición, carpeta y estadísticas se conservan."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork",
+      "query": "side mine|received (obligatorio), cursor, limit (1..50, por defecto 20), grantId",
+      "response": "200 {items: [{grantId, state PENDING|ACTIVE, version, ownerId, guestId|null, era, epoch, target BEAT|FOLDER, name, targetId|null}], next}",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_LIST|CURSOR)",
+        "400 CURSOR_INVALID"
+      ],
+      "notes": "Pendientes solo describen el destino; un enlace abierto es un permiso pendiente sin guestId. targetId: el dueño (side=mine) lo ve siempre; el invitado, solo cuando está activo."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/folders",
+      "response": "200 {items: [{grantId, grantVersion, ownerId, era, epoch, folderId, name, beatCount, covers: [{beatId, artwork{fileId,revision}|null}], owner {userId, handle, displayName}}]}",
+      "errors": [],
+      "notes": "Las carpetas que me compartieron (permisos ACTIVE de carpeta; amistad, sin bloqueo, plan y biblioteca del dueño vigentes, carpeta sin retención), para dibujarlas junto a las mías: hasta 200, por nombre. beatCount y las tres primeras portadas (orden del dueño) cuentan solo beats disponibles. owner es la ficha pública (como en /beats); sin foto de perfil: aún no se sirve. Sus beats: GET /beats?shared=only&grant=<grantId>; sus portadas, POST /shared/:ownerId/beats/:beatId/files/ARTWORK/access con grantId."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/invites",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{friendId, folderId} (un beat suelto, {friendId, beatId} → 400 SCOPE_FOLDER_ONLY: decisión del propietario, 2026-12-19, solo carpetas)",
+      "response": "201 {grantId, state PENDING, version, replay:false} | 200 lo mismo con replay:true",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_TARGET|SCOPE_FOLDER_ONLY)",
+        "403 PLAN_REQUIRED (el plan del propio dueño)",
+        "404 NOT_FOUND",
+        "409 NOT_FRIENDS",
+        "409 COWORK_EXISTS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Vence a los siete días. Avisa al invitado en su Inbox (COWORK_INVITE)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{folderId} (un beat suelto, {beatId} → 400 SCOPE_FOLDER_ONLY)",
+      "response": "201 {grantId, state PENDING, version, expiresAt, path \"/collab#<token>\", replay:false} | 200 con replay:true",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_TARGET|SCOPE_FOLDER_ONLY)",
+        "403 PLAN_REQUIRED (el plan del propio dueño)",
+        "404 NOT_FOUND",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Un enlace abierto por destino; pedirlo otra vez devuelve el mismo. Solo se guarda el hash del token."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links/preview",
+      "body": "{token}",
+      "response": "200 {state, target, name, ownerId, owner {userId, handle, displayName}, era, epoch, expiresAt, grantId|null, alreadyFriends}",
+      "errors": [
+        "404 NOT_FOUND (desconocido, usado por otra cuenta, vencido, cancelado, propio, bloqueo o destino no disponible)"
+      ],
+      "notes": "El token viaja solo en el cuerpo. era/epoch son las que pide aceptar."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/links/accept",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño, de la vista previa)",
+      "body": "{token}",
+      "response": "200 {grantId, state ACTIVE, version, replay}",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "La primera cuenta que acepta gana: quedan como amigos y el permiso pasa a activo en una transacción."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/accept",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state ACTIVE, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el invitado. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/decline",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el invitado. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/leave",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el colaborador. Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/revoke",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/cancel",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del permiso>\"",
+      "response": "200 {grantId, state CLOSED, version, replay}",
+      "errors": [
+        "400 INPUT_INVALID (reason IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 NOT_FRIENDS",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Lo pide el dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {grantId, grantVersion, ownerId, era, epoch, items: [{beatId, version, etag \"\\\"<version>\\\"\", metadata{name?, bpm?, key?, tags?, color?, color2?, crop?}, myRating, slots: [{slotKey, role, filename}]}], next}",
+      "errors": [
+        "400 INPUT_INVALID (reason LIMIT|CURSOR|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso de carpeta lista su contenido actual. Nunca la puntuación del dueño: myRating es la personal del colaborador (0094; 0 sin estrellas)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId",
+      "response": "200 {grantId, grantVersion, ownerId, era, epoch, beat}; cabecera ETag \"<version>\" (la que piden PATCH y REPLACE)",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID)",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. beat lleva myRating: la puntuación personal del colaborador (0094; 0 sin estrellas), nunca la del dueño."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId/history",
+      "headers": "X-Catalog-Epoch (opcional; la de la biblioteca del dueño)",
+      "query": "cursor, limit (1..50, por defecto 20)",
+      "response": "200 {currentVersion, currentActor|null, items: [{historyId, version, actor|null, archivedAt, changed{fields[], slots[]}}], next}; cabecera ETag \"<currentVersion>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason BEAT_ID|LIMIT|CURSOR_SCOPE)",
+        "400 CURSOR_INVALID",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El mismo historial que GET /beats/:id/history del dueño; su cursor vale solo para ese colaborador y ese permiso. Restaurar por el permiso: POST /cowork/:grantId/beats/:beatId/history/:historyId/restore."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "200 {historyId, version, actor|null, archivedAt, changed, metadata, files: [{slotKey, role, filename}]}",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID)",
+        "404 NOT_FOUND",
+        "409 CATALOG_EPOCH_STALE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId/files/:slotKey/access",
+      "headers": "X-Catalog-Epoch (opcional)",
+      "response": "201 acceso como /shared/:ownerId/beats/:beatId/files/:slotKey/access (sin epoch ni revisionLibrary del dueño), también de un archivo ya retirado del beat actual",
+      "errors": [
+        "400 INPUT_INVALID (reason SLOT_KEY)",
+        "404 NOT_FOUND",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 CATALOG_EPOCH_STALE",
+        "503 FILE_KEY_UNAVAILABLE"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Escuchar y descargar una versión anterior."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/beats/:beatId/history/:historyId/restore",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión actual>\" (fuerte, decimal)",
+      "body": "{grantVersion, keepCurrentName?: true}",
+      "response": "200 {beatId, version, revision, changed{fields[], slots[]}, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason HISTORY_ID|BEAT_ID|GRANT_VERSION|RESTORE|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (beat o permiso; detail.current_version del beat)",
+        "409 NAME_TAKEN (reintentar con keepCurrentName)",
+        "409 HISTORY_FILE_UNAVAILABLE",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_ERA_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19: «si tiene permisos de editar, ¿por qué no tendría permisos de restaurar?»): el dueño sale del permiso recibido, nunca de la petición; el mismo camino delegado que su PATCH (versión del permiso, alcance, amistad, plan del dueño, beat ACTIVE; mismos cerrojos e idempotencia por actor). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. La restauración del dueño (instala la instantánea como una versión nueva y archiva la saliente) salvo la puntuación del dueño, que se queda como está; compartición, visibilidad, carpeta, precio/venta y estadísticas nunca forman parte de una instantánea. Auditoría e historial nombran al colaborador."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/cowork/:grantId/beats/:beatId/rating",
+      "headers": "X-BeatGaler-CSRF (sesión)",
+      "body": "{rating: 0..255} (0 quita las estrellas)",
+      "response": "200 {beatId, ownerId, rating}",
+      "errors": [
+        "400 INPUT_INVALID (reason RATING|BEAT_ID|COWORK_RATING)",
+        "404 NOT_FOUND"
+      ],
+      "notes": "Del colaborador (decisión del propietario, 2026-12-19): el dueño sale del permiso recibido, nunca de la petición; el permiso ACTIVE debe cubrir el beat ahora (amistad, plan y biblioteca del dueño, generación, beat ACTIVE y no copia, carpeta). Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Estrellas personales (0094): solo de quien las pone y solo las ve esa persona (myRating en las lecturas del permiso y rating de su galería mixta). Valor absoluto, así que repetirla da lo mismo (idempotente sin Idempotency-Key). Nunca cambia la puntuación del dueño, ni la versión del beat, ni su historial o auditoría, ni la revisión de ninguna biblioteca. Al cerrarse el último permiso ACTIVE entre el dueño y esa persona se borran sus estrellas sobre los beats de ese dueño; la purga de un beat borra las de todos sobre él."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PATCH",
+      "path": "/cowork/:grantId/beats/:beatId",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del beat>\"",
+      "body": "{grantVersion, patch:{name?, bpm?, key?, tags?, color?, color2?, crop?, artwork?: null}}",
+      "response": "200 {beatId, version, revision, noop, replay}; cabecera ETag \"<version>\"",
+      "errors": [
+        "400 INPUT_INVALID (reason PATCH|COWORK_PATCH_FIELD|GRANT_VERSION|IF_MATCH_MISMATCH)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT (beat o permiso)",
+        "409 NAME_TAKEN",
+        "409 IDEMPOTENCY_MISMATCH",
+        "409 CATALOG_EPOCH_STALE",
+        "413 PAYLOAD_TOO_LARGE",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Ni puntuación, ni compartición, ni carpeta. Archiva el estado saliente con el colaborador como autor."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations",
+      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño), If-Match \"<versión del beat>\"",
+      "body": "{grantVersion, kind REPLACE, beatId, parts, keys, metadata?, expectedVersion?}",
+      "response": "201 operación como POST /operations (created:true) | 200 repetición",
+      "errors": [
+        "400 INPUT_INVALID (reason COWORK_REPLACE|COWORK_SLOT|GRANT_VERSION|IDEMPOTENCY_KEY)",
+        "404 NOT_FOUND",
+        "409 VERSION_CONFLICT",
+        "409 IDEMPOTENCY_MISMATCH",
+        "428 PRECONDITION_REQUIRED",
+        "503 DRAWERS_NOT_READY",
+        "503 FILE_KEY_UNAVAILABLE"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. La operación, sus archivos y su almacenamiento son del dueño; el colaborador es el actor y usa su propia sesión Direct."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "GET",
+      "path": "/cowork/:grantId/operations/:id",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "200 operación como GET /operations/:id",
+      "errors": [
+        "404 NOT_FOUND",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Un permiso retirado o cambiado cierra la operación (FAILED COWORK_CLOSED)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/cancel",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "200 operación",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 OPERATION_TRANSITION_INVALID",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/commit",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "response": "202 pendiente de verificación (el worker la instala) | 200 instalada",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 OPERATION_TRANSITION_INVALID",
+        "409 VERSION_CONFLICT",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/send-ticket",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{sessionId}",
+      "response": "201 como /operations/:id/parts/:partKey/send-ticket, con el bot del arriendo de la sesión del colaborador",
+      "errors": [
+        "404 NOT_FOUND",
+        "409 PART_UNCERTAIN",
+        "409 PART_STATE_CONFLICT",
+        "409 OPERATION_TRANSITION_INVALID",
+        "409 SESSION_LEASE_INVALID",
+        "413 PROJECT_TOO_LARGE (tope del plan del dueño)",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. El despacho se marca en la misma transacción autorizada (C7.8)."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "POST",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/send-report",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{attempt, outcome, code?, retryAfterMs?}",
+      "response": "200 como /operations/:id/parts/:partKey/send-report",
+      "errors": [
+        "400 INPUT_INVALID (reason ATTEMPT|OUTCOME)",
+        "404 NOT_FOUND",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404."
+    },
+    {
+      "status": "delivered",
+      "task": "Ola 6 (Cowork, BEATGALER_COWORK_ENABLED con historial y amigos; apagada → 404 NOT_FOUND)",
+      "method": "PUT",
+      "path": "/cowork/:grantId/operations/:id/parts/:partKey/direct-receipt",
+      "headers": "X-Catalog-Era, X-Catalog-Epoch (de la biblioteca del dueño)",
+      "body": "{attempt, receipt}",
+      "response": "200 como /operations/:id/parts/:partKey/direct-receipt",
+      "errors": [
+        "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "409 RECEIPT_CONFLICT",
+        "409 OPERATION_TRANSITION_INVALID",
+        "428 PRECONDITION_REQUIRED"
+      ],
+      "notes": "Del colaborador: el dueño sale del permiso recibido; era y época son las de la biblioteca del dueño. Cualquier negativa, también un plan del dueño no disponible, es el mismo 404. Recibo candidato; lo verifica el worker con el proveedor."
     }
   ],
   "v02a_decisions": {

@@ -16,6 +16,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { CatalogQueryError } = require('./cursor');
+const { partJobId } = require('./contract');
+const { enqueue } = require('./queue');
+const { PART_MAY_HAVE_SENT_SQL } = require('./operations'); // la misma condición de «pudo enviarse» que el cancel
 
 const SCHEMA = 'beatgaler.catalog-backup/1';
 const BATCH = 1000;
@@ -70,6 +73,8 @@ async function hashFile(store, name) {
 // Ola 5 (0083): las copias guardadas (catalog_beat_copies, catalog_copy_requests) y sus retenciones de clave (catalog_key_holds) entran por el
 // prefijo catalog_ y viajan juntas, así que una base restaurada conserva cada copia con su clave. Las tablas social_* (amistades, bloqueos,
 // Inbox) quedan FUERA a propósito: no son catálogo y no se restauran con él.
+// 0084: catalog_access_0084_archive (las elecciones de descarga retiradas, solo para volver atrás) entra por el prefijo catalog_: sin ella una
+// base restaurada después de 0084 ya no podría volver atrás. No lleva semilla: en una base vacía 0084 no archiva nada.
 // Una tabla con SEMILLA la escriben las migraciones: el restore no la carga; compara sus filas con las del backup (RESTORE_SEED_MISMATCH).
 const SEEDED_TABLES = Object.freeze(['access_door_kinds']);
 async function discoverTables(q) {
@@ -96,7 +101,7 @@ async function columnsOf(q, table) {
 }
 const migrationsOf = async (q) => (await q('SELECT version, checksum_sha256 FROM schema_migrations ORDER BY version')).rows.map((r) => ({ version: r.version, checksum_sha256: r.checksum_sha256 }));
 
-function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
+function createCatalogBackup({ pool, fileKeys = null, clock = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (!pool) throw new Error('createCatalogBackup requires a pool');
   const metrics = { backups: 0, restores: 0, rowsRestored: 0, findings: 0, bytesVerified: 0 };
 
@@ -161,6 +166,26 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
   // Época+1 y restore_hold en TODAS las bibliotecas, capacidades/concesiones revocadas, leases soltados y corrida HELD: nadie reclama jobs ni sirve medios
   // hasta reconciliar contra el journal externo y el proveedor. Sin esto una base restaurada con pg_restore sería utilizable con datos posteriores al backup.
   async function applyRestorePosture(q, { restoreId, backupId, manifestSha256, takenAt }) {
+    // Friendships are outside this backup. Closing grants also revokes their linked doors.
+    await q("UPDATE catalog_cowork SET state='CLOSED',reason='RESTORE',closed_at=now(),version=version+1 WHERE state<>'CLOSED'");
+    await q("UPDATE access_doors SET state='REVOKED',revoked_at=now(),version=version+1 WHERE kind='COWORK' AND state='ACTIVE'");
+    // Ola 6: una operación delegada en vuelo ya no tiene permiso que la respalde; se cierra como un permiso retirado (FAILED, COWORK_CLOSED)
+    // en vez de esperar a que alguien la toque: nadie la instala y no bloquea la purga. Lo que pudo enviarse va a reconciliación (nunca se
+    // reenvía). El trigger de 0091 exige la marca de la operación en cada fila; se pone y se quita operación a operación.
+    const delegated = (await q(`SELECT o.user_id, o.operation_id FROM catalog_transfer_operations o
+      JOIN catalog_cowork_operations c USING (user_id, operation_id)
+      WHERE o.status NOT IN ('COMMITTED', 'CANCELED', 'FAILED') ORDER BY o.user_id, o.operation_id`)).rows;
+    for (const { user_id: uid, operation_id: operationId } of delegated) {
+      await q("SELECT set_config('beatgaler.cowork_operation', $1, true)", [operationId]);
+      await q(`UPDATE catalog_transfer_operations SET status = 'FAILED', completed_at = now(), last_error = 'COWORK_CLOSED'
+        WHERE user_id = $1 AND operation_id = $2`, [uid, operationId]);
+      const sent = (await q(`SELECT p.part_key FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2
+        AND p.dispatch_state = 'DISPATCHED' AND ${PART_MAY_HAVE_SENT_SQL} ORDER BY p.part_key`, [uid, operationId])).rows;
+      for (const { part_key: partKey } of sent) {
+        await enqueue({ query: q }, uid, { jobId: partJobId('reconcile', operationId, partKey), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
+      }
+    }
+    if (delegated.length) await q("SELECT set_config('beatgaler.cowork_operation', '', true)");
     const bumped = (await q('UPDATE catalog_libraries SET restore_hold = true, authority_epoch = authority_epoch + 1, updated_at = now()')).rowCount;
     await q("UPDATE catalog_transfer_capabilities SET status = 'REVOKED', resolved_at = now(), last_error = 'RESTORE' WHERE status = 'ISSUED'");
     // E77: un ticket de envío directo en curso al tomar el backup (REDEEMED) tiene efecto desconocido: queda INCIERTO (nunca se reenvía, C7.8).
@@ -262,9 +287,10 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
       FROM catalog_part_locations l
       JOIN catalog_media_objects o ON o.user_id = l.user_id AND o.object_id = l.object_id AND o.status = 'PRESENT'
       JOIN catalog_file_parts p ON p.user_id = l.user_id AND p.generation_id = l.generation_id AND p.file_id = l.file_id AND p.part_index = l.part_index
-      JOIN catalog_file_versions v ON v.user_id = l.user_id AND v.generation_id = l.generation_id AND v.file_id = l.file_id AND v.status = 'VERIFIED'
-      JOIN catalog_libraries lib ON lib.user_id = l.user_id AND lib.active_generation_id = l.generation_id
-      WHERE l.location = 'PRIMARY' AND l.reference_class = 'KNOWN' AND ($1::text IS NULL OR l.user_id = $1) ORDER BY l.user_id, l.file_id, l.part_index`, [userId])).rows;
+      JOIN catalog_file_versions v ON v.user_id = l.user_id AND v.generation_id = l.generation_id AND v.file_id = l.file_id
+      JOIN catalog_libraries lib ON lib.user_id = l.user_id
+      WHERE ((lib.active_generation_id=l.generation_id AND v.status='VERIFIED')
+        OR catalog_has_history_ref(l.user_id,l.generation_id,l.file_id)) AND l.location = 'PRIMARY' AND l.reference_class = 'KNOWN' AND ($1::text IS NULL OR l.user_id = $1) ORDER BY l.user_id, l.file_id, l.part_index`, [userId])).rows;
     const report = { checked: 0, ok: 0, mismatches: [], missing: [] };
     for (const p of parts) {
       report.checked++;
@@ -305,6 +331,13 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
         let probe;
         try { probe = await gateway.probeAbsence({ chatId: obj.chat_id, messageId: obj.message_id }); } catch (error) { await note(uid, e.objectId, 'PROVIDER_UNREACHABLE', error && error.code); continue; }
         if (!probe.absent) { await note(uid, e.objectId, 'PRESENT_CONFIRMED', 'journal says deleted but the provider still holds the message'); continue; }
+        const historical = await q(`SELECT FROM catalog_media_objects o JOIN catalog_part_locations l USING(user_id,object_id)
+          JOIN catalog_history_files h USING(user_id,generation_id,file_id)
+          WHERE o.chat_id=$1 AND o.message_id=$2 LIMIT 1`, [obj.chat_id,obj.message_id]);
+        if (historical.rows.length) {
+          await note(uid, e.objectId, 'UNRECOVERABLE', 'missing immutable historical message');
+          continue;
+        }
         const live = (await q(`SELECT coalesce(bool_or(b.state = 'ACTIVE'), false) AS live FROM catalog_part_locations l
           JOIN catalog_file_versions v ON v.user_id = l.user_id AND v.generation_id = l.generation_id AND v.file_id = l.file_id
           JOIN catalog_beats b ON b.user_id = v.user_id AND b.generation_id = v.generation_id AND b.beat_id = v.beat_id
@@ -335,8 +368,39 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
     }
     return out;
   }
-  async function finalizeRestore({ restoreId } = {}) {
+  // Keep row locks bounded. Only the full reconciliation path supplies byte evidence.
+  const verified = Symbol('verified');
+  async function verifyHistory(evidence) {
+    let after = [null, null, null];
+    for (;;) {
+      const { rows } = await pool.query(`WITH files AS (
+          SELECT DISTINCT user_id,generation_id,file_id,beat_id FROM catalog_history_files
+          WHERE $1::text IS NULL OR (user_id,generation_id,file_id)>($1,$2,$3)
+          ORDER BY user_id,generation_id,file_id LIMIT $4
+        )
+        SELECT f.*,k.key_id,k.wrapped_key,k.kek_version,
+          catalog_history_intact(f.user_id,f.generation_id,f.beat_id,f.file_id) AS intact
+        FROM files f LEFT JOIN catalog_file_keys k USING(user_id,generation_id,beat_id,file_id)
+        ORDER BY f.user_id,f.generation_id,f.file_id`, [...after, BATCH]);
+      if (!rows.length) return null;
+      if (evidence !== verified || !fileKeys) return 'HISTORY_VERIFICATION_REQUIRED';
+      for (const f of rows) {
+        if (!f.intact) return 'HISTORY_FILE_UNAVAILABLE';
+        try {
+          fileKeys.unwrapFileKey({ ownerId: f.user_id, keyId: f.key_id, wrappedKey: f.wrapped_key, kekVersion: f.kek_version }).fill(0);
+        } catch { return 'HISTORY_FILE_UNAVAILABLE'; }
+      }
+      const last = rows.at(-1);
+      after = [last.user_id, last.generation_id, last.file_id];
+    }
+  }
+
+  async function finalizeRestore({ restoreId } = {}, evidence) {
     const blocking = (await pool.query('SELECT user_id, object_id, kind FROM catalog_restore_findings WHERE restore_id = $1 AND kind = ANY($2::text[]) ORDER BY user_id, object_id', [restoreId, BLOCKING])).rows;
+    const historyProblem = await verifyHistory(evidence);
+    if (historyProblem) blocking.push({ kind: historyProblem });
+    const claims = await pool.query(`SELECT user_id,object_id FROM catalog_media_objects WHERE status='DELETING' LIMIT 1`);
+    if (claims.rows.length) blocking.push({ ...claims.rows[0], kind:'MESSAGE_DELETING' });
     if (blocking.length) {
       await pool.query("UPDATE catalog_restore_runs SET status = 'BLOCKED' WHERE restore_id = $1 AND status <> 'RECONCILED'", [restoreId]);
       return { restoreId, status: 'BLOCKED', blocking };
@@ -350,7 +414,7 @@ function createCatalogBackup({ pool, clock = () => new Date(), randomUUID = () =
     await pool.query("DELETE FROM catalog_restore_findings WHERE restore_id = $1 AND kind IN ('PROVIDER_UNREACHABLE', 'BYTES_MISSING', 'BYTES_MISMATCH')", [restoreId]);
     const j = await reconcileJournal({ restoreId, journal, gateway, reader, recoverBytes });
     const b = checkBytes ? await verifyBytes({ reader, restoreId }) : null;
-    return { journal: j, bytes: b, ...(await finalizeRestore({ restoreId })) };
+    return { journal: j, bytes: b, ...(await finalizeRestore({ restoreId }, b && verified)) };
   }
 
   async function openRuns() { return (await pool.query("SELECT restore_id, status FROM catalog_restore_runs WHERE status <> 'RECONCILED' ORDER BY restored_at")).rows; }

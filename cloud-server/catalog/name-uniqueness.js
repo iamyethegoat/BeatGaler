@@ -15,9 +15,11 @@ async function findNameOwner(client, uid, gen, name, exceptBeatId = null) {
   return r.rows[0] ? r.rows[0].beat_id : null;
 }
 
-async function assertNameFree(client, uid, gen, name, exceptBeatId = null) {
+// `revealOwner: false` (Ola 6, colaborador que edita la biblioteca de otro): el error no nombra el beat que ocupa el nombre, que el
+// colaborador quizá no puede ver; el dueño sí lo recibe para poder abrirlo.
+async function assertNameFree(client, uid, gen, name, exceptBeatId = null, { revealOwner = true } = {}) {
   const owner = await findNameOwner(client, uid, gen, name, exceptBeatId);
-  if (owner) throw new CatalogQueryError('NAME_TAKEN', 409, 'a beat with this name already exists', { name: String(name).trim(), beatId: owner });
+  if (owner) throw new CatalogQueryError('NAME_TAKEN', 409, 'a beat with this name already exists', { name: String(name).trim(), ...(revealOwner ? { beatId: owner } : {}) });
 }
 
 module.exports = { nameKey, findNameOwner, assertNameFree };

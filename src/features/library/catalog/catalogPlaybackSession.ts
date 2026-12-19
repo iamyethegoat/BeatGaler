@@ -15,11 +15,12 @@
 //  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat); la siguiente canción conocida sin consumir nada
 //    (cabeza de la cola o vecino secuencial) se precarga en segundo plano. Startup ≤14 referencias (prefetch acotado por el llamador).
 //    Teardown explícito en logout/cambio de cuenta.
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useSyncExternalStore } from "react";
 import { playbackFiltersIdentity } from "./catalogQueryIdentity";
 import { CatalogApiError, type CatalogOrder, type CatalogQueryFilters, type CatalogSort } from "./catalogApi";
 import type { MediaLease } from "./catalogMediaClient";
+import { isSharedKey } from "./catalogSharedItems";
 
 export interface PlaybackQuery { filters: CatalogQueryFilters; sort: CatalogSort; order: CatalogOrder; revision: string }
 export interface PlaybackTarget { beatId: string; version: string | null; fileId: string | null }
@@ -54,8 +55,8 @@ export interface PlaybackSessionOptions {
   invalidateSet?: (query: PlaybackQuery) => void;
   /** Referencia de audio de un beat (detalle SQL / DTO residente); null si no hay MASTER. */
   resolveFile: (beatId: string) => Promise<{ fileId: string; version: string } | null>;
-  /** Media manager (T14 cliente): arrienda la URL de la fuente para el consumidor `player`. */
-  acquireSource: (fileId: string) => Promise<MediaLease>;
+  /** Media manager (T14 cliente): arrienda la URL de la fuente para el consumidor `player`. `beatId`: un beat compartido (Ola 6) se lee por su permiso. */
+  acquireSource: (fileId: string, beatId: string) => Promise<MediaLease>;
   /** Prepara en segundo plano el audio de la siguiente canción conocida (sin arrendar nada); los fallos se ignoran. */
   prefetch?: (fileId: string) => void;
   accountId: () => string;
@@ -63,6 +64,8 @@ export interface PlaybackSessionOptions {
   idempotencyKey?: () => string;
 }
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
+/** Ola 6: un beat compartido no está en mis conjuntos; para el servidor es «ninguna canción actual». */
+const mine = (beatId: string | null | undefined): string | null => (beatId && !isSharedKey(beatId) ? beatId : null);
 const PREFETCH_DELAY_MS = 400; // los clics rápidos no disparan una precarga por clic
 const HISTORY_MAX = 100;
 
@@ -103,7 +106,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
       file = target.fileId ? { fileId: target.fileId, version: target.version ?? "" } : await options.resolveFile(target.beatId);
       assertGen(g);
       if (!file) throw new Error("This beat has no audio available.");
-      next = await options.acquireSource(file.fileId);
+      next = await options.acquireSource(file.fileId, target.beatId);
     } catch (error) {
       if (g !== generation) return null;
       pendingBeatId = null;
@@ -133,12 +136,12 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   // ---- ronda Shuffle (servidor) ----
   async function ensureRound(g: number, { excludeCurrent = true } = {}): Promise<RoundState | null> {
-    const q = snapshot.query; if (!q) return null;
+    const q = snapshot.query; if (!q || q.filters.shared) return null; // Ola 6: los conjuntos son solo míos; en «Shared» no se sortea mi biblioteca
     const r = snapshot.round;
     if (r && !r.stale) return r; // completa incluida: el servidor responde beatId null y el comando decide si abre otra ronda
     return withFreshSet(q, g, async (setInfo) => {
       if (setInfo.memberCount === 0) { set({ round: null }); return null; }
-      const started = await api.startRound({ setId: setInfo.setId, currentBeatId: excludeCurrent ? snapshot.current?.beatId ?? null : null, consumerId, fromRoundId: r && r.stale ? r.roundId : null }); assertGen(g);
+      const started = await api.startRound({ setId: setInfo.setId, currentBeatId: excludeCurrent ? mine(snapshot.current?.beatId) : null, consumerId, fromRoundId: r && r.stale ? r.roundId : null }); assertGen(g);
       const round: RoundState = { roundId: started.roundId, setId: started.setId ?? setInfo.setId, remaining: started.remaining, sequence: started.sequence, complete: started.remaining === 0, stale: false };
       set({ round });
       return round;
@@ -161,7 +164,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     return { beatId: r.beatId, version: r.version, fileId: r.fileId ?? null };
   }
   async function consumeInRound(beatId: string, g: number): Promise<void> {
-    const round = snapshot.round; if (!snapshot.shuffle || !round || round.stale || round.complete) return;
+    const round = snapshot.round; if (!snapshot.shuffle || !round || round.stale || round.complete || isSharedKey(beatId)) return;
     try { const r = await api.consumeInRound({ roundId: round.roundId, beatId, sequence: round.sequence, idempotencyKey: newKey() }); assertGen(g); set({ round: { ...round, remaining: r.remaining, sequence: r.sequence, complete: r.roundComplete } }); } catch (error) {
       if (g !== generation) return;
       if (error instanceof CatalogApiError && error.code === "SEQUENCE_MISMATCH") set({ round: { ...round, sequence: String(error.detail.current_sequence ?? round.sequence) } });
@@ -171,10 +174,10 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   // ---- vecino secuencial sobre el conjunto del query vigente ----
   async function neighbor(direction: "next" | "previous", g: number): Promise<PlaybackTarget | null> {
-    const q = snapshot.query; if (!q) return null;
+    const q = snapshot.query; if (!q || q.filters.shared) return null; // Ola 6: «Shared» no sigue por mi biblioteca
     return withFreshSet(q, g, async (setInfo) => {
       if (setInfo.memberCount === 0) return null; // query vacío: no inventa resultados ni interrumpe la canción
-      const n = await api.neighbor({ setId: setInfo.setId, beatId: snapshot.current?.beatId ?? null, direction, sort: q.sort, order: q.order }); assertGen(g);
+      const n = await api.neighbor({ setId: setInfo.setId, beatId: mine(snapshot.current?.beatId), direction, sort: q.sort, order: q.order }); assertGen(g);
       if (n.beatId === null) {
         if (snapshot.repeat === "all") { const wrap = await api.neighbor({ setId: setInfo.setId, beatId: null, direction, sort: q.sort, order: q.order }); assertGen(g); return wrap.beatId ? { beatId: wrap.beatId, version: wrap.version, fileId: wrap.fileId ?? null } : null; }
         return null;
@@ -194,7 +197,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     upcoming = null;
     const warm = options.prefetch; if (!warm) return;
     const head = snapshot.queue[0];
-    if (head) { if (head.fileId) warm(head.fileId); return; }
+    if (head) { if (head.fileId && !isSharedKey(head.beatId)) warm(head.fileId); return; } // Ola 6: lo compartido no se precarga (su permiso se pide al sonar)
     const current = snapshot.current; const query = snapshot.query;
     if (snapshot.shuffle || !current || !query) return;
     const target = neighbor("next", generation);

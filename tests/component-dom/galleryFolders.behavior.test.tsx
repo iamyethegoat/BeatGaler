@@ -98,6 +98,27 @@ async function mountGallery({ folders = true, profile = true as boolean, visibil
   return { el, services, ola4, lists, catalog, changes, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
+it("a right click on a folder opens the same actions as the «···» of its header", async () => {
+  const g = await mountGallery();
+  const card = g.piles()[0];
+  const right = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 110, clientY: 110 });
+  act(() => card.querySelector(".bg-pile")!.dispatchEvent(right));
+  expect(right.defaultPrevented).toBe(true);
+  const labels = () => [...document.querySelectorAll('[aria-label="Folder options"] [role="menuitem"]')].map(item => item.textContent);
+  const fromContext = labels();
+  expect(fromContext).toContain("Rename");
+  expect(fromContext).toContain("Delete folder");
+  expect(fromContext.some(label => label === "Make public" || label === "Make private")).toBe(true);
+  // Every entry carries its icon, Make public/private and Copy link included, as the beat card's menu does.
+  expect([...document.querySelectorAll('[aria-label="Folder options"] [role="menuitem"]')].every(item => item.querySelector("svg.bg-icon"))).toBe(true);
+  press(menuItem("Rename"));
+  await flush(8);
+  expect(g.el.querySelector('[aria-label="Folder name"]')).not.toBeNull();
+  press(g.el.querySelector('.bgf-head button[aria-label="More options"]'));
+  expect(labels()).toEqual(fromContext);
+  await g.teardown();
+});
+
 describe("the query of a Gallery with folders", () => {
   it("without folders on the server a query never carries them and keeps the key it always had", () => {
     const plain = filtersKey(DEFAULT_FILTERS, "rating");
@@ -461,7 +482,7 @@ describe("beat visibility", () => {
     await g.select("g0");
     await g.select("g4");
     const dock = document.querySelector('[role="toolbar"][aria-label="Selection"]')!;
-    press(byText("Edit metadata", dock));
+    press(byText("Edit", dock));
     const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
     expect(byText("Save")?.disabled).toBe(true);
     press(byText("Public", group));

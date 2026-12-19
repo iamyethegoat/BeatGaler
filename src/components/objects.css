@@ -5,6 +5,7 @@
 /* Layer: the system's scrim, stacked per kind, and able to scroll when an object is taller than the window. */
 .bgo-layer > .bg-scrim { z-index: 300; overflow-y: auto; padding: 24px 0; place-items: safe center; }
 .bgo-layer[data-kind="add"] > .bg-scrim { z-index: 400; }
+.bgo-layer[data-kind="over"] > .bg-scrim { z-index: 500; }
 .bgo-layer[data-kind="rename"] > .bg-scrim { z-index: 10020; }
 .bgo-layer[data-kind="dialog"] > .bg-scrim { z-index: 20000; }
 .bgo-layer[data-kind="download"] > .bg-scrim { z-index: 20060; }
@@ -75,6 +76,10 @@
 .bgo-tags-box > input::placeholder { color: var(--bg-text-3); }
 .bgo-tags .bg-chip { border: 0; font-family: inherit; cursor: pointer; gap: 6px; }
 .bgo-tags .bg-chip > .bg-icon { width: 10px; height: 10px; opacity: .6; }
+/* The label is trimmed to its capital height and centred in the pill, whatever the font's own spacing (the system's chip lifts it 1.5px);
+   the + of a suggestion sits on the right, like the × of a chosen tag. */
+.bgo-tags .bg-chip { padding: 0 10px 0 12px; }
+.bgo-tags .bg-chip > span { display: block; text-box: trim-both cap alphabetic; }
 .bgo-tags-ideas { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px; }
 .bgo-tags-ideas > .bg-chip { background: var(--bg-fill-1); color: var(--bg-text-3); transition: color var(--bg-fast) var(--bg-ease), background-color var(--bg-fast) var(--bg-ease); }
 .bgo-tags-ideas > .bg-chip:hover { background: var(--bg-fill-2); color: var(--bg-text-1); }
@@ -117,3 +122,58 @@ button.bg-row:focus-visible { outline: 2px solid var(--bg-ring); outline-offset:
 .bgo-drop small { display: block; font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
 @keyframes bgo-rise { from { opacity: 0; transform: translateX(-50%) translateY(10px); } }
 button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
+
+/* Ola 6 · Edit: a section's own label, the version history (a row under the cover and its own window; Studio: ola6.css .o6-*), and the conflict window. */
+.bgo-label { display: block; font-size: 14px; font-weight: 600; color: var(--bg-text-1); margin: 4px 12px 8px; }
+.bgo-history { margin-top: 16px; }
+.bgo-history .bg-list { padding: 4px; border-radius: var(--bg-r-16); margin: 0; }
+.bgo-history .bg-row { min-height: 48px; padding: 0 6px 0 10px; gap: 8px; border-radius: var(--bg-r-12); }
+.bgo-history-count { font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
+.bgo-history-chev { font-size: 22px; line-height: 1; color: var(--bg-text-3); padding: 0 4px 2px; flex: none; }
+.bgo-history-window { padding: 0 4px 4px; }
+.bgo-history-open { padding: 4px 8px 12px 60px; }
+.bgo-history-data { font-size: 12px; font-weight: 500; color: var(--bg-text-3); margin: 2px 0 6px; }
+.bgo-history-file { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 13px; }
+.bgo-history-file > b { width: 56px; font-weight: 600; flex: none; }
+.bgo-history-file > span { flex: 1; min-width: 0; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgo-history-restore { margin-top: 10px; }
+.bgo-history-seek { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 12px; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
+.bgo-history-seek > i { flex: 1; height: 4px; border-radius: 2px; background: var(--bg-fill-2); overflow: hidden; }
+.bgo-history-seek > i > i { display: block; height: 100%; border-radius: 2px; background: var(--bg-text-1); }
+.bgo-history-empty { text-align: center; color: var(--bg-text-3); padding: 36px 24px; line-height: 1.5; }
+.bgo-history-empty > b { display: block; color: var(--bg-text-1); font-size: 17px; margin-bottom: 6px; }
+
+/* Edit (owner and collaborator; not the import review). One grid: 32 inset · cover 380 · gutter 32 · fields 432 (three columns with gaps of 12),
+   blocks 24 apart. Lines that land in the same place: cover top = name top; cover buttons bottom = files bottom; history bottom = Save bottom. */
+.bgo-layer[data-kind="beat"] .bg-object:has(.bgo-beat[data-mode="edit"]:not([data-review])) { width: 908px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) { --cover: 380px; --g: 24px; grid-template-columns: var(--cover) 432px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-cover { width: var(--cover); height: var(--cover); }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-acts { margin-top: 16px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-list { padding: 4px; border-radius: var(--bg-r-16); margin: 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-right { display: flex; flex-direction: column; min-width: 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-name { margin: 0; width: calc(100% - 40px); }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-name > input { padding: 0; }
+/* The stars: as far from the name as from the labels under them (the box is the glyphs' own height; each star keeps a 24px target). */
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-stars { align-self: flex-start; height: 16px; margin: var(--g) 0 0 -2px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-stars > button { height: 16px; position: relative; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-stars > button::after { content: ""; position: absolute; inset: -4px 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: var(--g) 0 0; }
+/* A beat shared with me has no price (only its owner sells): BPM and Key take the whole line, so its edges stay the owner's. */
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit][data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] > :is(label, .bgo-fact-price) { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit] small { font-size: 12px; line-height: 16px; height: 16px; color: var(--bg-text-3); }
+.bgo-fact-price .bg-field[data-price] { border-radius: var(--bg-r-16); padding: 0 14px; }
+.bgo-fact-price :is(.bgs-soon, .bgo-off, .bg-field) { display: flex; min-width: 0; width: 100%; }
+.bgo-fact-price .bg-field[data-price] > input { flex: 1; width: auto; min-width: 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-tags { margin: var(--g) 0 0; gap: 8px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-tags-box { min-height: 44px; padding: 8px; gap: 8px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-tags-box > input { height: 28px; padding: 0 6px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-tags-ideas { padding: 0; gap: 8px; }
+/* The files: one tight line each — the kind, what it is right after it (one column for the three), Replace or Add on the right. */
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files { margin-top: var(--g); }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-row { min-height: 36px; padding: 0 4px 0 10px; gap: 8px; border-radius: var(--bg-r-12); }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-row-text { display: flex; align-items: baseline; gap: 12px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-row-text > b { flex: none; width: 56px; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-row-text > small { flex: 1; min-width: 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-right > .bgo-error { margin: 12px 0 0; }
+.bgo-beat[data-mode="edit"]:not([data-review]) .bgo-foot { margin-top: auto; padding-top: var(--g); }

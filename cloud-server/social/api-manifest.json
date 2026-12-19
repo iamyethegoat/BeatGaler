@@ -1,8 +1,8 @@
 {
   "schema": "beatgaler.social-api-manifest",
-  "version": 2,
+  "version": 3,
   "task": "Ola5/S4",
-  "date": "2026-12-17",
+  "date": "2026-12-18",
   "note": "Manifiesto de /social/v1 (amigos e Inbox; ADR-0008 §2.5 y decisiones del propietario del 16-dic: solo amigos mutuos, sin seguidores, los mismos límites para todos los planes). La lista de endpoints es exactamente la de social/routes.js (lo comprueba social-routes.test.cjs).",
   "prefix": "/social/v1",
   "flag": "BEATGALER_SOCIAL_ENABLED=true y BEATGALER_DOORS_ENABLED=true; si no, toda ruta responde 404 NOT_FOUND (también sin sesión).",
@@ -12,7 +12,7 @@
     "error": "{error, code, detail}",
     "idempotency": "Idempotency-Key (1..128 [A-Za-z0-9_.:-]) en las órdenes marcadas idempotencyKey; sin ella → 428 PRECONDITION_REQUIRED. Repetir con la misma clave devuelve el mismo resultado (replay:true); con otra orden → 409 IDEMPOTENCY_MISMATCH. Las demás escrituras son idempotentes por naturaleza.",
     "rateLimited": "429 RATE_LIMITED con Retry-After (segundos) y detail.retryAfterMs",
-    "UserCard": "{userId, handle, displayName, avatar:{url}|null} [interfaz Ola 4; hoy users.username sin foto]",
+    "UserCard": "{userId, handle, displayName, line}",
     "invisibleUser": "404 USER_NOT_FOUND: no existe, cuenta provisional o bloqueo en cualquier sentido, sin distinguir el caso"
   },
   "limits": {
@@ -33,7 +33,7 @@
     "kinds": {
       "FRIEND_REQUEST": { "subject": "{requestId}", "actions": ["ACCEPT", "DECLINE"] },
       "FRIEND_ACCEPTED": { "subject": "{}", "actions": [] },
-      "BEAT_RECEIVED": { "subject": "{ownerId, doorId, beats, beatCount, rights} (S5)", "saved": "boolean en la notificación: el destinatario tiene una copia activa del beat, desde cualquier vía", "actions": ["PLAY", "SAVE si rights = LISTEN_DOWNLOAD"] },
+      "BEAT_RECEIVED": { "subject": "{ownerId, doorId, beats, beatCount} (S5)", "saved": "boolean en la notificación: el destinatario tiene una copia activa del beat, desde cualquier vía", "actions": ["PLAY", "SAVE"] },
       "COPY_SAVED": { "subject": "{beatId, name, actors:[UserCard]≤3} agrupado", "actions": [] },
       "PACK_ACTIVITY": { "subject": "{doorId, packName, opens, downloads, actors:[UserCard]≤3} agrupado [interfaz Ola 3]", "actions": [] }
     },

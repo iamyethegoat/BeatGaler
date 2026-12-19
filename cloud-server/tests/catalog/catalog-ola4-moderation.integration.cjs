@@ -78,7 +78,7 @@ async function owner(pool, { beats = 3, privateBeats = ['b001'], handle = null }
   }
   await pool.query("UPDATE catalog_libraries SET active_count = $2 WHERE user_id = $1", [userId, beats]);
   const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights) VALUES ($1, $2, 'PROFILE', 'OPEN', 'LISTEN_DOWNLOAD')", [userId, doorId]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [userId, doorId]);
   const h = handle || `user${seq}.1234`;
   const profileId = `pf-${crypto.randomUUID()}`;
   await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, line, profile_door_id) VALUES ($1, $2, $3, $4, $5)', [userId, profileId, h, 'Producer · Somewhere', doorId]);
@@ -86,7 +86,7 @@ async function owner(pool, { beats = 3, privateBeats = ['b001'], handle = null }
 }
 async function linkDoor(pool, o, beatIds) {
   const token = crypto.randomBytes(32).toString('base64url'); const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', 'LISTEN', $3, 1)", [o.userId, doorId, sha(token)]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, 'LINK', 'OPEN', $3, 1)", [o.userId, doorId, sha(token)]);
   for (const b of beatIds) await pool.query('INSERT INTO access_door_beats(owner_user_id, door_id, beat_id) VALUES ($1, $2, $3)', [o.userId, doorId, b]);
   return token;
 }
@@ -106,7 +106,7 @@ const eventsOf = async (pool, reportId) => (await pool.query('SELECT kind, actor
 async function audible(m, o, beatId, viewerId) {
   return m.libraryTx.read(o.userId, async ({ client }) => {
     const facts = await m.doorStore.loadFacts(client, { ownerId: o.userId, beatId, viewerId });
-    return decideAccess({ viewerId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, purpose: 'LISTEN', now: new Date() }).allowed;
+    return decideAccess({ viewerId, beat: facts.beat, doors: facts.doors, kinds: facts.kinds, now: new Date() }).allowed;
   });
 }
 

@@ -1,8 +1,7 @@
 // Ola 5 · W5 — saved copies in the Web (POST /catalog/v1/copies; cloud-server/catalog/saved-copies.js). A copy is a beat of whoever
 // saves it that keeps the author's files: it can be played and downloaded, never shared, and its files are never replaced.
-// One switch: where a shared beat can be downloaded, a signed-in person can save it.
 import { CatalogApiError } from "./catalogHttp";
-import { defaultIdempotencyKey } from "./catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Beat } from "../../../types";
@@ -13,10 +12,6 @@ import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 
 /** What the Web says when someone tries to change the files of a copy. */
 export const COPY_READ_ONLY_TEXT = "A saved copy keeps its files: they can't be replaced.";
-
-/** "Save a copy" shows only where the shared beat can be downloaded, to a signed-in person who is not its owner. */
-export const canSaveCopy = (shared: { ownerId: string; download: boolean }, viewerId: string | null): boolean =>
-  shared.download && viewerId !== null && viewerId !== shared.ownerId;
 
 export type SaveCopyResult =
   | { status: "saved"; beatId: string }
@@ -35,7 +30,7 @@ export function createCatalogCopies({ commands, newKey = defaultIdempotencyKey }
   const keys = new Map<string, string>();
   return {
     async save(target: CatalogCopyTarget): Promise<SaveCopyResult> {
-      const attempt = JSON.stringify([target.ownerId, target.beatId, target.doorToken ?? null]);
+      const attempt = JSON.stringify([target.ownerId, target.beatId, target.doorToken ?? null, target.grantId ?? null]);
       const key = keys.get(attempt) ?? newKey();
       keys.set(attempt, key);
       let result: SaveCopyResult;

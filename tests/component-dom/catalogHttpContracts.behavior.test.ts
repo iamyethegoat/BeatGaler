@@ -11,7 +11,7 @@ import { createCatalogCommandsApi } from "../../src/features/library/catalog/cat
 import { createCatalogTransfer } from "../../src/features/library/catalog/catalogTransfer";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";
 import { createWebCsrfCoordinatedFetch } from "../../src/features/auth/webCsrfFetchCoordinator";
-import { WEB_CSRF_SESSION_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";
 
 const BASE = "/beatgaler-api";
 const QUERY = { filters: { state: "ACTIVE" as const, q: "", includeTags: [], excludeTags: [], includeMode: "any" as const }, sort: "manual" as const, order: "asc" as const, revision: "10" };

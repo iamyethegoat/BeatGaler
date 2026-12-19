@@ -7,11 +7,13 @@
 const kindRow = (retentionDays, grouped) => Object.freeze({ retentionDays, grouped });
 
 const NOTIFICATION_KINDS = Object.freeze({
+  COWORK_INVITE: kindRow(7, false),
   FRIEND_REQUEST: kindRow(90, false),
   FRIEND_ACCEPTED: kindRow(30, false),
   BEAT_RECEIVED: kindRow(90, false),
   COPY_SAVED: kindRow(30, true),
   PACK_ACTIVITY: kindRow(30, true),
+  LOOK_GIFT: kindRow(90, false), // Ola 8 (0110): una pieza para la foto, regalada por el dueño de BeatGaler
 });
 
 const MAX_ACTORS = 3;
@@ -35,10 +37,10 @@ function mergeSubject(prev, next, actorUserId) {
   return out;
 }
 
-// What the Web may offer on a notice (§2.5). Saving a received beat follows its download right (owner, 16-dec: one switch).
-function noticeActions(kind, subject) {
-  if (kind === 'FRIEND_REQUEST') return ['ACCEPT', 'DECLINE'];
-  if (kind === 'BEAT_RECEIVED') return subject.rights === 'LISTEN_DOWNLOAD' ? ['PLAY', 'SAVE'] : ['PLAY'];
+// What the Web may offer on a notice (§2.5).
+function noticeActions(kind) {
+  if (kind === 'FRIEND_REQUEST' || kind === 'COWORK_INVITE') return ['ACCEPT', 'DECLINE'];
+  if (kind === 'BEAT_RECEIVED') return ['PLAY', 'SAVE'];
   return [];
 }
 

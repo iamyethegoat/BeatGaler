@@ -95,6 +95,22 @@ El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo 
 | Pool de bots | Bot20 `managed:false` | Bot01–Bot79 gestionados por MANAGER (`getManagedBotToken`) |
 | `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
 | `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
+| `BEATGALER_HISTORY_ENABLED` (historial de versiones, Ola 6) | — | **no configurado** (apagado) |
+| `BEATGALER_COWORK_ENABLED` (colaborar, Ola 6; exige también historial, puertas y social) | — | **no configurado** (apagado) |
+| `BEATGALER_LOOKS_ENABLED` (foto de perfil, Create profile e invitaciones, Ola 8; ver [looks-launch.md](looks-launch.md)) | — | **no configurado** (apagado: `/looks/v1` responde 404) |
+
+Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh backup` (snapshot manual de RDS `galer-cloud-prod` en us-east-2, antes de cada deploy), `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
+guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native inspect --environment <id>`).
+
+### Antes de encender historial o Cowork (Ola 6)
+
+1. Migrar (0090–0093) y **reiniciar Cloud y worker**: los dos guardan en memoria `access_door_kinds` la primera vez que lo leen y no ven el tipo `COWORK` hasta reiniciar.
+2. Ejecutar `beatgaler-start native inspect --environment <id>` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
+   - `legacy_cowork_doors`: puertas `COWORK` sin permiso en `catalog_cowork`. Revisarlas con el propietario antes de encender.
+   - `history_not_intact`: archivos vigentes que no pasan la comprobación de historial. Con el historial encendido, editar ese beat falla con `BGN04` hasta reparar el archivo.
+   - `delegated_in_flight`: operaciones de un colaborador sin terminar. Esperar a que terminen o cancelarlas; con Cowork apagado, cancelar las cierra (`FAILED`, `COWORK_CLOSED`).
+3. Hacer un snapshot de RDS justo antes de cambiar las banderas (vuelta atrás: [POSTGRES-RESTORE.md](POSTGRES-RESTORE.md); un restore cierra todos los permisos de Cowork y sus operaciones en vuelo).
+4. Encender las banderas **iguales en Cloud y worker** (`/etc/beatgaler-production.env` lo leen los dos) y reiniciar ambos. Con Cowork apagado solo en el worker, su commit cierra (`FAILED`) las operaciones de los colaboradores en vez de instalarlas.
 
 ## Cajones compartidos (Ola 2)
 

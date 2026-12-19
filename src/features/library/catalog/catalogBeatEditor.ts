@@ -12,6 +12,7 @@ import { prepareProjectForBeat } from "./catalogProjectMerge";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import { coverFileForUpload } from "../../../lib/coverImage";
 import { COPY_READ_ONLY_TEXT, createGalleryCopies, type GalleryCopiesPorts } from "./catalogCopies";
+import { markEditConflict } from "../../../lib/editConflict";
 
 type PendingReason = "uncertain" | "blocked" | "timeout";
 type RejectedReason = "conflict" | "error" | "failed" | "canceled" | "name-taken";
@@ -42,6 +43,8 @@ export interface DrawerSaveInput {
   files: PlatformBeatEditFiles;
   artworkRemoved: boolean;
   onProgress?: (p: PlatformCloudCommitProgress) => void;
+  /** Ola 6 · conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
+  expectedVersion?: string;
 }
 export interface DrawerSaveDeps {
   mutations: DrawerPort;
@@ -261,7 +264,7 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput | { mode:
       return readDrawer(outcome, deps.errorMessage, updated.name, true);
     }
 
-    const detail = known ?? await deps.mutations.getBeat(updated.id);
+    const detail = input.expectedVersion !== undefined ? { ...await deps.mutations.getBeat(updated.id), version: input.expectedVersion } : known ?? await deps.mutations.getBeat(updated.id);
     if (!input.artworkRemoved) return await saveFiles(deps, detail, input);
 
     // Portada y metadatos viajan en el mismo PATCH. Los archivos usan la versión ya confirmada.
@@ -288,7 +291,8 @@ export function drawerEditError(result: Exclude<EditResult, { reading: "success"
   const error = new Error(result.message);
   if (manual) return error;
   if (result.partial) return Object.assign(error, { partial: true, pending: result.reading === "pending" || undefined });
-  return result.reading === "pending" ? Object.assign(error, { pending: true }) : error;
+  if (result.reading === "pending") return Object.assign(error, { pending: true });
+  return result.why === "conflict" ? markEditConflict(error) : error;
 }
 
 export function createBeatEditor(deps: DrawerSaveDeps & { mutations: Pick<CatalogMutations, "trashBeats"> }): BeatEditor {
@@ -411,6 +415,33 @@ export function createGalleryBeatEditor({
     if (effects.throw && result.reading !== "success") throw drawerEditError(result);
   }
 
+  // Ola 6 · the stars of my own card (owner's decision, 2026-12-19): the same PATCH as Edit, on the version the Gallery shows (one
+  // Idempotency-Key per click). A 409 is never written over: the Gallery reloads and the card goes back to what is saved. A second click
+  // before the reload waits for the first and goes on the version that click saved (my own write is no conflict).
+  const starWrites = new Map<string, { tail: Promise<void>; read: string; saved: string | null }>();
+  function rateBeat(beat: Beat, stars: number): Promise<void> {
+    const own = starWrites.get(beat.id) ?? { tail: Promise.resolve(), read: "", saved: null };
+    starWrites.set(beat.id, own);
+    const write = own.tail.catch(() => {}).then(async () => {
+      const dto = knownDto(beat.id);
+      if (!dto) { setNotice(errorNotice("This beat is no longer loaded; try again.")); throw new Error("not loaded"); }
+      const expectedVersion = own.saved && own.read === dto.version ? own.saved : dto.version;
+      const result = await mutations.patchBeat({ beatId: dto.id, expectedVersion, patch: { rating: stars } });
+      if (result.status === "ok") {
+        own.read = dto.version; own.saved = result.beat?.version ?? null;
+        refreshAfterMutation();
+        return;
+      }
+      if (result.status === "conflict") {
+        setNotice(errorNotice("This beat changed on another device; its stars are as saved there."));
+        refreshAfterMutation();
+      } else setNotice(errorNotice("Couldn't save the stars. Try again."));
+      throw result.error;
+    });
+    own.tail = write;
+    return write;
+  }
+
   // A saved copy keeps the author's files and cover (Galer Cloud refuses too: COPY_READ_ONLY): said here, before asking or sending anything.
   const refusesCopy = (beatId: string) => { if (!knownDto(beatId)?.copy) return false; setNotice(errorNotice(COPY_READ_ONLY_TEXT)); return true; };
 
@@ -442,7 +473,7 @@ export function createGalleryBeatEditor({
     finally { if (effects.finishBusy) setBusy(beatId, false, effects.complete === true); }
   }
 
-  return { commitDrawerCloudMutation, deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop,
+  return { commitDrawerCloudMutation, deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
     ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation }) };
 }
 

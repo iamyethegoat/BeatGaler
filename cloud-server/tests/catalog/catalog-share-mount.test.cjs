@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S5 — montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
-// y el contrato de los dos manifiestos (catalog/api-manifest.json v19 y catalog/share-api-manifest.json v1) contra las rutas montadas.
+// y el contrato de los dos manifiestos (catalog/api-manifest.json v25 y catalog/share-api-manifest.json v2) contra las rutas montadas.
 // Servidor en 127.0.0.1 (política loopback); sin DB ni Telegram. El montaje antes del resolutor de sesión lo prueba
 // tests/share-mount-composition.test.cjs sobre el Cloud compuesto.
 const test = require('node:test');
@@ -107,7 +107,7 @@ test('(1) owner routes: 428 without write headers or If-Match, 409 on a stale ve
     assert.deepEqual([stale.status, stale.body.code, stale.body.detail], [409, 'VERSION_CONFLICT', { current_version: '3', expected_version: '2' }]);
     const update = calls.filter(([n]) => n === 'updatePack').at(-1)[1];
     assert.deepEqual(update, { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', packId: PACK_ID, expectedVersion: '2', title: 'New', linkOn: true });
-    assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, { allowDownload: true })).status, 400);
+    assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, {})).status, 400);
     assert.equal((await s.call('PATCH', `/catalog/v1/links/${LINK_ID}`, { ...W, 'if-match': 'W/"2"' }, { linkOn: false })).status, 409);
     assert.equal(calls.filter(([n]) => n === 'updateLink').at(-1)[1].expectedVersion, '2');
     // 404: a pack that is not the owner's, or an id that is not a door.
@@ -116,12 +116,12 @@ test('(1) owner routes: 428 without write headers or If-Match, 409 on a stale ve
     // The pack ETag and the bodies the store receives.
     const got = await s.call('GET', `/catalog/v1/packs/${PACK_ID}`);
     assert.deepEqual([got.status, got.headers.get('etag'), got.headers.get('cache-control')], [200, '"7"', 'no-store']);
-    const created = await s.call('POST', '/catalog/v1/packs', W, { title: 'Night', beatIds: ['b1', 'b2'], allowDownloads: true, expires: '7d', userId: 'ub' });
+    const created = await s.call('POST', '/catalog/v1/packs', W, { title: 'Night', beatIds: ['b1', 'b2'], expires: '7d', userId: 'ub' });
     assert.equal(created.status, 201);
     assert.deepEqual(calls.find(([n]) => n === 'createPack')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', title: 'Night', beatIds: ['b1', 'b2'],
-      selection: undefined, allowDownloads: true, expires: '7d' }, 'the session names the owner, never the body');
+      selection: undefined, expires: '7d' }, 'the session names the owner, never the body');
     assert.equal((await s.call('POST', '/catalog/v1/beats/b1/link', W, {})).status, 200);
-    assert.deepEqual(calls.find(([n]) => n === 'linkForBeat')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', beatId: 'b1', allowDownload: undefined });
+    assert.deepEqual(calls.find(([n]) => n === 'linkForBeat')[1], { userId: 'ua', idempotencyKey: 'k-1', era: 'era-1', epoch: '1', beatId: 'b1' });
     assert.equal((await s.call('GET', '/catalog/v1/context')).body.capabilities.sharing, false, 'no public share API (no visitor Direct B): the gallery keeps «Coming soon»');
   } finally { await s.close(); }
 });
@@ -135,8 +135,8 @@ test('/context announces capabilities.sharing only with the owner store and the 
 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
-test('(2) contract: api-manifest v19 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 19, '/catalog/v1']);
+test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that are mounted', () => {
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 25, '/catalog/v1']);
   const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();
@@ -150,9 +150,9 @@ test('(2) contract: api-manifest v19 lists exactly the /catalog/v1 routes that a
   for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_EMPTY', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
 });
 
-test('(2) contract: the public side of api-manifest v19 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
+test('(2) contract: the public side of api-manifest v22 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
   const optional = catalogManifest.endpoints.filter((e) => e.session === 'optional').map((e) => `${e.method} ${e.path}`);
-  assert.equal(optional.length, 12);
+  assert.equal(optional.length, 11);
   assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');
   const L = PUBLIC_LIMITS;
   assert.deepEqual(catalogManifest.public.limits, { profilePerMin: L.profile.max, listPerMin: L.list.max, tagsPerMin: L.tags.max, accessPerMin: L.access.max,
@@ -167,8 +167,8 @@ test('(2) contract: the public side of api-manifest v19 — routes with an optio
   assert.doesNotMatch(JSON.stringify(catalogManifest.endpoints.filter((e) => e.task.startsWith('Ola 4'))), /telegram/i, 'the visible contract of the wave never names the provider');
 });
 
-test('(2) contract: share-api-manifest v1 lists exactly the /share/v1 routes and the limits in force', () => {
-  assert.deepEqual([shareManifest.schema, shareManifest.version, shareManifest.prefix], ['beatgaler.share-api-manifest', 1, SHARE_PREFIX]);
+test('(2) contract: share-api-manifest v2 lists exactly the /share/v1 routes and the limits in force', () => {
+  assert.deepEqual([shareManifest.schema, shareManifest.version, shareManifest.prefix], ['beatgaler.share-api-manifest', 2, SHARE_PREFIX]);
   assert.deepEqual(shareManifest.endpoints.map((e) => `${e.method} ${e.path}`).sort(), ROUTES.map((r) => `POST /${r}`).sort());
   const L = SHARE_LIMITS;
   assert.deepEqual(shareManifest.limits, {

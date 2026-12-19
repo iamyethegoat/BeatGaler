@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { playerBeat } from "../../share/playbarAudio";
 import { publicCopy } from "./publicCopy";
 import { Button, MenuButton } from "../../design-system/components";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
@@ -6,7 +7,8 @@ import { FloatingNotice } from "../../components/FloatingNotice";
 import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
-import { PublicBeatGrid } from "./PublicBeatGrid";
+import { ProfileLook } from "../looks/ProfileLook";
+import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
 import { useVisitorMedia } from "./useVisitorMedia";
@@ -17,6 +19,8 @@ import type { ReportSubject } from "../moderation/ReportObject";
 import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import "./publicProfile.css";
 
+const Player = lazy(() => import("../../components/Player"));
+const noop = () => {};
 const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
 
 const publicApi = createPublicProfileApi();
@@ -87,9 +91,9 @@ function BeatPages({ api, route, tag, grid, onUnavailable }: {
   </>;
 }
 
-export default function PublicProfilePage({ route, api = publicApi, actions, onNavigate, coverOf: suppliedCover, avatar }: {
+export default function PublicProfilePage({ route, api = publicApi, actions, onNavigate, coverOf: suppliedCover }: {
   route: PublicProfileRoute; api?: PublicProfileApi; actions?: VisitorActions;
-  onNavigate: (path: string) => void; coverOf?: (beatId: string) => string | undefined; avatar?: string;
+  onNavigate: (path: string) => void; coverOf?: (beatId: string) => string | undefined;
 }) {
   const [state, setState] = useState<{ data?: ProfileData; error?: unknown }>({});
   const [attempt, setAttempt] = useState(0);
@@ -120,6 +124,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       const canonical = header.profile.handle;
       if (folderId) return { ...header, ...await api.folder(canonical, folderId, signal) };
       if (beatId) return { ...header, ...await api.beat(canonical, beatId, signal) };
+      if (header.profile.publicBeats === 0 && header.profile.publicFolders === 0) return header;
       const [folders, tags] = await Promise.all([api.folders(canonical, signal), api.tags(canonical, signal)]);
       return { ...header, folders: folders.items, tags: tags.tags.map(item => item.label) };
     }
@@ -149,10 +154,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const visitorPerson = person?.user.handle === socialHandle ? person : undefined;
   const sendContext = useProfileSend(visitorPerson?.relationship === "FRIEND");
   const openBeat = details ?? data?.beat;
-  const media = useVisitorMedia(api, data && !error && !data.viewer.isOwner && !actions ? profile?.handle : undefined, setNotice);
+  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice);
   const coverOf = suppliedCover ?? media?.coverOf;
   useEffect(() => {
-    if (openBeat?.artwork) media?.loadCover(openBeat.beatId);
+    if (openBeat) {
+      media?.prepare(openBeat);
+      if (openBeat.artwork) media?.loadCover(openBeat.beatId);
+    }
     if (report?.target.kind === "BEAT") media?.loadCover(report.target.beatId);
   }, [openBeat, media, report]);
   if (error instanceof PublicProfileError && (error.status === 404 || error.status === 400)) return <PublicProfileUnavailable />;
@@ -160,6 +168,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   if (!data) return <main aria-busy="true" aria-label="Loading profile" />;
 
   const { profile: owner, folder, beat } = data;
+  const empty = !folder && !beat && owner.publicBeats === 0 && owner.publicFolders === 0;
   const canonicalRoute = { ...route, handle: owner.handle };
   const home = publicProfilePath({ handle: owner.handle });
   function reportBeat(item: PublicBeat) {
@@ -169,13 +178,12 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   function reportPage() {
     setReport(folder ? { target: { kind: "FOLDER", handle: owner.handle, folderId: folder.folderId },
       subject: { title: folder.name, note: owner.handle, image: folder.coverBeatIds.map(id => coverOf?.(id)).find(Boolean) } } :
-      { target: { kind: "PROFILE", handle: owner.handle }, subject: { title: owner.handle, image: avatar } });
+      { target: { kind: "PROFILE", handle: owner.handle }, subject: { title: owner.handle } });
   }
   const visitor: VisitorActions = {
     onReport: reportBeat,
     ...(actions ?? {
       ...media, signedIn: signedIn || data.viewer.isOwner,
-      canSaveCopy: item => item.downloadable === true,
       onSaveCopy: async item => {
         setNotice("Saving…");
         setSaving(true);
@@ -184,8 +192,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       },
     }),
   };
-  const face = avatar ? <img className="o45-face" src={avatar} alt="" /> :
-    <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
+  const lookLayers = owner.look?.layers ?? null;
+  const face = (size: number) => lookLayers?.length ? <ProfileLook layers={lookLayers} size={size} className="o45-face" />
+    : <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
+  // The aura takes the picture's two colours (background and silhouette), where there is a picture.
+  const lookColors = lookLayers ? lookLayers.flatMap((layer) => layer.asset.kind === "COLOR" && (layer.slot === "BACKGROUND" || layer.slot === "SILHOUETTE") ? [layer.asset.color] : []) : [];
   function copyLink(path: string) {
     void (async () => {
       try {
@@ -195,7 +206,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     })();
   }
   return <div className="bg-root o45-m" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
-    <ProfileAura colors={owner.colors} />
+    <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} />
     <div className="o45-m-bar">
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} /> : <span />}
@@ -208,11 +219,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </div>
     </div>
     <main>
-      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face}{owner.handle} · {folder.beatCount} beats</p></div></div> :
+      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div></div> :
         <div className="vx-hero">
-          {face}
+          {face(112)}
           <h1>{owner.handle}</h1>
-          <p>{[owner.line, `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
+          <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {visitorPerson && <div>
             <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary
@@ -226,21 +237,28 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         <button type="button" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
         {data.tags.map(label => <button type="button" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
       </nav>}
-      {!beat && <BeatPages key={tag ?? ""} api={api} route={canonicalRoute} tag={tag}
+      {empty && <p className="o45-empty" role="status">No public beats yet</p>}
+      {!beat && !empty && <BeatPages key={tag ?? ""} api={api} route={canonicalRoute} tag={tag}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
-      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={coverOf?.(openBeat.beatId)}
+      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)}
         notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
-        onDownload={visitor.canDownload?.(openBeat) && visitor.onDownload ? () => {
+        onDownload={visitor.onDownload ? () => {
           void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
         } : undefined}
         onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
         onReport={!data.viewer.isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
         onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
       {!openBeat && notice && <p role="status">{notice}</p>}
+      {media?.current && <Suspense fallback={null}>
+        <Player beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
+          volume={media.volume} controlsDisabled menuActions={[]} queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
+          onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
+          onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
+      </Suspense>}
     </main>
     <Suspense fallback={null}>
       {report && <VisitorReportObject target={report.target}

@@ -3,6 +3,7 @@ import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
 import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
 import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
+import { captureInviteLink } from "../features/looks/inviteLink";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
@@ -10,8 +11,8 @@ const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"))
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const SavePage = lazy(() => import("../features/profile/SavePage"));
-const ReportPage = lazy(() => import("../features/moderation/ReportPage"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
+const CollabPage = lazy(() => import("../features/social/cowork/CollabPage"));
 
 // Las rutas propias de la Web. El primer segmento de cada una nunca puede ser el @ de un perfil público: una prueba compara esta tabla con
 // las palabras reservadas del Cloud (cloud-server/catalog/handle-rules.js), así una ruta nueva sin reservar hace fallar CI.
@@ -23,7 +24,7 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
   "/gallery": () => <AuthenticatedPage initialPhase="login" />,
   "/login": () => <AuthenticatedPage initialPhase="login" />,
   "/save": () => <SavePage />,
-  "/report": () => <ReportPage />,
+  "/collab": () => <CollabPage />,
   "/signup": () => <AuthenticatedPage initialPhase="register" />,
 };
 
@@ -32,6 +33,8 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
 // replaceState para que Atrás no vuelva a ella. Si la sesión ya caducó, el gate muestra el inicio de sesión y deja el marcador en «terminada»,
 // que vale más que la cookie, así que no hay bucle. Lo mismo vale para la galería de invitado (`/create`): quien ya tiene cuenta no es invitado.
 function entryPath() {
+  // Ola 8: an invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
+  captureInviteLink(window.location, window.history);
   const path = window.location.pathname.replace(/\/$/, "") || "/";
   const remembered = hasPossibleWebSession();
   if (!(path === "/" && (remembered || new URLSearchParams(window.location.search).has("bgPage"))) && !(path === "/create" && remembered)) return path;

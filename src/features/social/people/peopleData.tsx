@@ -1,5 +1,5 @@
 // The People sphere's person and avatar, as in Studio (PEOPLE/peopleData.ts and Navigation.tsx's Avatar), filled from /social/v1/people
-// instead of fixtures. Ola 4 brings pictures and beat counts; until then the avatar is the first letter (userAvatar).
+// instead of fixtures. The avatar is the first letter (userAvatar).
 import type { PersonItem } from "../socialApi";
 import { userAvatar } from "../userAvatar";
 

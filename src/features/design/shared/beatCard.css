@@ -45,6 +45,10 @@
 /* On the light page the pale green box needs an edge to be seen. */
 :root[data-theme="light"] .bg-card-project { filter: saturate(1.4) brightness(.85) drop-shadow(0 0 .6px rgba(0, 0, 0, .6)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .25)); }
 
+/* Ola 6: a friend's beat shared with me: MY stars (everyone rates for themselves, owner's decision 2026-12-19), then its owner's face, small. */
+.bg-card-owner { width: 16px; height: 16px; flex: none; border-radius: 50%; object-fit: cover; box-shadow: var(--bg-edge); }
+.bg-card-line > .bg-card-owner { width: 14px; height: 14px; margin-left: 6px; }
+
 /* Marks over the cover: HQ, a conflict to resolve, a failed upload with its diagnostic. */
 .bg-card-hq { position: absolute; right: 8px; top: 8px; z-index: 3; height: 18px; padding: 0 6px; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--bg-text-1); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); pointer-events: none; }
 .bg-card-flag { position: absolute; left: 8px; z-index: 4; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; color: var(--bg-red); background: var(--bg-glass-menu); box-shadow: var(--bg-edge); }

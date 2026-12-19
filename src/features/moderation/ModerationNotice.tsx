@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Button, Field, GlassObject, List, Row } from "../../design-system/components";
 import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { evidenceFrom, REASONS, type AppealResult, type ModerationHold, type ReportApi } from "./reportApi";
 import type { ReportSubject } from "./ReportObject";
 import "./moderation.css";

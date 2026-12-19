@@ -66,7 +66,9 @@ function versionOf(expectedVersion) {
   return v;
 }
 
-function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {}) {
+// lookGate (Ola 8, looks/public-gate.js): con la foto de perfil encendida, hacer pública una carpeta o meter beats en una pública exige
+// haber creado el perfil (409 LOOK_PROFILE_REQUIRED). null: sin esa regla.
+function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), lookGate = null } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createFolders requires the library transaction');
 
   const readFolder = async (client, uid, gen, folderId) => (await client.query(`${FOLDER_SQL} AND f.folder_id = $3`, [uid, gen, folderId])).rows[0] || null;
@@ -87,6 +89,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
   // Mete los beats en la carpeta con su visibilidad. Todos tienen que ser ACTIVE en la generación activa (si falta uno, 404 sin añadir nada);
   // los que ya están se saltan. → { added, fromFolderIds } (carpetas de las que salieron).
   async function putBeats(client, uid, gen, folder, beatIds) {
+    if (folder.visibility === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid); // entrar en una carpeta pública publica el beat
     const found = (await client.query("SELECT count(*)::int AS n FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND beat_id = ANY($3::text[])", [uid, gen, beatIds])).rows[0].n;
     if (found !== beatIds.length) throw notFound('beat');
     const from = (await client.query('SELECT DISTINCT folder_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND beat_id = ANY($2::text[]) AND folder_id IS NOT NULL AND folder_id <> $3',
@@ -140,7 +143,10 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
           if (nextName !== f.name) await assertNameFree(client, uid, nextName, id);
           await client.query('UPDATE catalog_folders SET name = $3, visibility = $4, version = version + 1, updated_at = now() WHERE user_id = $1 AND folder_id = $2',
             [uid, id, nextName, nextVisibility]);
-          if (nextVisibility === 'PUBLIC' && f.visibility !== 'PUBLIC') await ensureProfileInTx(client, { uid, insertDoorInTx });
+          if (nextVisibility === 'PUBLIC' && f.visibility !== 'PUBLIC') {
+            if (lookGate) await lookGate.assertInTx(client, uid);
+            await ensureProfileInTx(client, { uid, insertDoorInTx });
+          }
           await changed(publish, [id]);
         }
         return { folder: folderDto(await readFolder(client, uid, ctx.generation_id, id)) };
@@ -154,6 +160,9 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID() } = {
     const expected = versionOf(expectedVersion);
     return command('remove', { userId, era, epoch, idempotencyKey }, { folderId: id, expectedVersion: expected }, async ({ client, uid, publish }) => {
       await lockFolder(client, uid, id, expected);
+      // 0091 records the former folder and detaches its FK even while Cowork is switched off.
+      await client.query(`UPDATE catalog_cowork SET state='CLOSED', reason='FOLDER_DELETED', closed_by=$1,
+        closed_at=now(), version=version+1 WHERE user_id=$1 AND folder_id=$2 AND state<>'CLOSED'`, [uid, id]);
       await client.query('DELETE FROM catalog_folders WHERE user_id = $1 AND folder_id = $2', [uid, id]);
       await changed(publish, [id]);
       return { deleted: true };

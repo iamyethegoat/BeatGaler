@@ -62,7 +62,7 @@ async function openDrawer(ids: string[], props: Omit<Partial<React.ComponentProp
     bpm: () => host.querySelector('input[inputmode="decimal"]') as HTMLInputElement,
     async pickRow(slot: "MASTER" | "WAV" | "PROJECT", file: File, label: string) {
       pickFile.mockResolvedValueOnce(file);
-      // Each file is a row of the beat object: its title, then the file, then «Replace» or «Add file».
+      // Each file is a row of the beat object: its title, then the file, then «Replace» or «Add».
       const title = { MASTER: "MP3", WAV: "WAV", PROJECT: "Project" }[slot];
       const row = buttons().filter((b) => b.textContent?.trim() === label || b.textContent?.trim() === "Replace").find((b) => b.parentElement?.textContent?.startsWith(title))!;
       await act(async () => { row.click(); });

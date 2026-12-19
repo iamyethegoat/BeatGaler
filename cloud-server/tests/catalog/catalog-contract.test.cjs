@@ -24,10 +24,13 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
   // 0072 moderación, 0073 foto de perfil). Cada ola numera en su bloque (Ola 3 = 0060–0069, Ola 4 = 0070–0079, Ola 5 = 0080–0089): el runner
   // ordena por nombre y acepta huecos.
   // Ola 5 (additive, inert until switched on): social graph, Inbox, requires_friend on door kinds and saved copies (0080–0083).
-  assert.equal(all.length, 65);
-  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083']);
+  // Ola 6 (0090–0094): historial, Cowork, barrera de mensajes, cierre de enlaces abiertos al romper una amistad y estrellas personales.
+  // Ola 8 (0110): la foto de perfil por capas (piezas, colección, foto puesta, metas y códigos).
+  // Ola 8 (0111): invitaciones por mes con premios que rotan. (0112): cuentan con el correo verificado y 5 beats subidos.
+  assert.equal(all.length, 74);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112']);
   const named = new Set(all.map((m) => m.name));
-  for (const name of ['0083_saved_copies.sql', '0082_inbox_doors.sql', '0081_social_inbox.sql', '0080_social_graph.sql', '0073_profile_images.sql', '0072_moderation.sql', '0071_folders.sql', '0070_public_profiles.sql', '0061_visitor_leases.sql', '0060_quick_packs.sql', '0055_verified_part_document.sql', '0054_access_doors.sql', '0053_drawer_storage.sql', '0052_catalog_file_keys.sql', '0051_transport_drawers.sql', '0050_session_client_name.sql', '0049_catalog_publish_permits.sql', '0048_catalog_publisher_presets.sql', '0047_account_authority.sql', '0046_vault_creations.sql', '0045_account_installations.sql', '0044_identity_command_id.sql', '0043_account_tombstones.sql', '0042_catalog_reused_bots.sql', '0041_catalog_prefix_packs.sql', '0040_catalog_autovacuum.sql', '0039_catalog_search_gram_counts.sql', '0038_catalog_search_indexes.sql', '0037_catalog_search_text.sql', '0036_catalog_beat_tags_label_stats.sql', '0035_catalog_restore.sql', '0034_catalog_native_cli.sql', '0033_catalog_purge.sql', '0032_catalog_playback.sql', '0031_catalog_transfer_capabilities.sql', '0030_catalog_transfer_operations.sql', '0029_catalog_commands.sql', '0028_catalog_queries.sql']) assert.ok(named.has(name), name);
+  for (const name of ['0112_looks_invites_qualify.sql', '0111_looks_invites.sql', '0110_looks.sql', '0094_personal_ratings.sql', '0093_cowork_unfriend_links.sql', '0092_catalog_message_barrier.sql', '0091_catalog_cowork.sql', '0090_catalog_history.sql', '0084_unified_access.sql', '0083_saved_copies.sql', '0082_inbox_doors.sql', '0081_social_inbox.sql', '0080_social_graph.sql', '0073_profile_images.sql', '0072_moderation.sql', '0071_folders.sql', '0070_public_profiles.sql', '0061_visitor_leases.sql', '0060_quick_packs.sql', '0055_verified_part_document.sql', '0054_access_doors.sql', '0053_drawer_storage.sql', '0052_catalog_file_keys.sql', '0051_transport_drawers.sql', '0050_session_client_name.sql', '0049_catalog_publish_permits.sql', '0048_catalog_publisher_presets.sql', '0047_account_authority.sql', '0046_vault_creations.sql', '0045_account_installations.sql', '0044_identity_command_id.sql', '0043_account_tombstones.sql', '0042_catalog_reused_bots.sql', '0041_catalog_prefix_packs.sql', '0040_catalog_autovacuum.sql', '0039_catalog_search_gram_counts.sql', '0038_catalog_search_indexes.sql', '0037_catalog_search_text.sql', '0036_catalog_beat_tags_label_stats.sql', '0035_catalog_restore.sql', '0034_catalog_native_cli.sql', '0033_catalog_purge.sql', '0032_catalog_playback.sql', '0031_catalog_transfer_capabilities.sql', '0030_catalog_transfer_operations.sql', '0029_catalog_commands.sql', '0028_catalog_queries.sql']) assert.ok(named.has(name), name);
   mig.assertInitialSchemaContract(all);
 });
 
@@ -55,10 +58,23 @@ test('catalog/ no importa transporte ni red', () => {
     // T06: ./cursor y ./queries son módulos internos (SQL + HMAC); routes.js es el único que requiere express (servidor HTTP, no cliente de red).
     // M4.3: ./library-tx es módulo interno (política de transacción + SQL); sin transporte ni red.
     // Ola 2: ./file-keys es módulo interno (SQL + envolver claves con ../secret-envelope, que solo usa crypto); sin transporte ni red.
-    const allowed = ['crypto', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys',
+    const allowed = ['crypto', './history', './history-contract', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys',
       // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL), los perfiles y su puerta PROFILE
       // (door-store.insertDoorInTx, solo SQL): SQL y reglas, sin red.
       './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
+    // S6: only the SQL scope and the pure decision. Social locks and Inbox stay injected.
+    if (['cowork.js', 'cowork-edits.js', 'cowork-reads.js', 'door-store.js'].includes(f)) allowed.push('./cowork-access'); // cowork-reads: lecturas del colaborador con el mismo alcance SQL
+    // Ola 6 · galería mixta: el mismo alcance SQL del permiso (cowork-access) y sus piezas SQL (cowork-gallery); el plan del dueño se inyecta.
+    if (f === 'cowork-gallery.js') allowed.push('./cowork-access');
+    if (f === 'queries.js') allowed.push('./cowork-access', './cowork-gallery');
+    if (f === 'cowork-reads.js') allowed.push('./cowork-gallery'); // las carpetas compartidas conmigo: la misma SQL de la galería mixta
+    if (f === 'cowork.js') allowed.push('./door-tokens'); // S6b: forma y hash del token del enlace para colaborar; la derivación se inyecta
+    if (f === 'cowork-edits.js') allowed.push('./cowork'); // deduplicación SQL por actor
+    if (f === 'cowork-access.js') allowed.push('./doors');
+    // Decisión del propietario (2026-12-19): estrellas personales (cowork-ratings, 0094) y el historial leído por el colaborador
+    // (history-media, variante guest): el mismo alcance SQL del permiso; la galería y las lecturas leen la puntuación personal.
+    if (['cowork-ratings.js', 'history-media.js'].includes(f)) allowed.push('./cowork-access');
+    if (['cowork-gallery.js', 'cowork-reads.js'].includes(f)) allowed.push('./cowork-ratings');
     if (f === 'config.js') allowed.push('../runtime-env');
     if (f === 'file-keys.js') allowed.push('../secret-envelope');
     if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');
@@ -71,13 +87,14 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'visitor-direct.js') allowed.push('./direct'); // Ola 3 S4: el Bootstrap y el precalentado de direct.js; sesión y vinculación inyectadas
     if (f === 'shared-media.js') allowed.push('./doors', './door-store', './media'); // Ola 2 S6b: regla pura, hechos SQL y fila/DTO de acceso de S3; sin transporte ni red
     if (f === 'moderation.js') allowed.push('./doors', '../email-verification-authority'); // Ola 4 S6: regla pura de acceso y el estado del correo verificado (solo SQL); sin transporte ni red
-    if (f === 'profile-images.js') allowed.push('./transport-gateway'); // Ola 4 S7: solo el marcador de la foto; verificador inyectado; sin SDK ni red
     // Ola 3 S5: buildDoors arma con el anillo los tokens, los packs y enlaces del dueño y la API pública (los arriendos se inyectan)
     if (f === 'shared-media.js') allowed.push('./door-tokens', './share-store', './share-public');
     if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
+    if (f === 'operations.js') allowed.push('./cowork-access', './cowork'); // Ola 6 S8: permiso del colaborador (SQL y decisión pura) y su deduplicación por actor; puertas y bloqueos sociales inyectados
     if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
     if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
     if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
+    if (f === 'backup.js') allowed.push('./queue', './operations'); // Ola 6 S9: el restore cierra las operaciones delegadas en vuelo; de ./operations solo la regla SQL de posible envío (C7.8) y encola su reconciliación por ./queue
     if (f === 'routes.js') allowed.push('express', './public-routes'); // Ola 4 S8: las rutas de la Ola 4 se montan sobre el mismo router
     if (f === 'share-public.js') allowed.push('./share-limits', './door-tokens'); // Ola 3 S3: límites en memoria y forma/hash del token; acceso y arriendos inyectados
     if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
@@ -98,6 +115,18 @@ test('ausencia de lecturas de process.env en los consumidores del catálogo', ()
     const source = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(source, /\bprocess\s*(?:\?\.|\.)\s*env\b|\bprocess\s*\[\s*['"`]env['"`]\s*\]|\{[^{}]*\benv\b[^{}]*\}\s*=\s*process\b/, path.relative(cloud, file));
   }
+});
+
+// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra, salvo la lista
+// de tablas del contrato y un comentario del backup (lo copia por el prefijo catalog_, sin nombrarlo en SQL).
+test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () => {
+  const cloud = path.resolve(__dirname, '..', '..');
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return e.name.startsWith('.') || ['node_modules', 'tests', 'diagnostics', 'migrations'].includes(e.name) ? [] : walk(path.join(dir, e.name));
+    return e.isFile() && /\.[cm]?js$/.test(e.name) ? [path.join(dir, e.name)] : [];
+  });
+  const naming = walk(cloud).filter((f) => fs.readFileSync(f, 'utf8').includes('catalog_access_0084_archive')).map((f) => path.relative(cloud, f));
+  assert.deepEqual(naming.sort(), [path.join('catalog', 'backup.js'), 'postgres-migrations.js']);
 });
 
 test('beatIdIssues coincide con D-06 y el fixture t01-id-astral', () => {

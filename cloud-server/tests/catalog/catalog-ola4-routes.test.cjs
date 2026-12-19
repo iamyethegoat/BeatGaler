@@ -15,7 +15,6 @@ const { CatalogQueryError, notFound } = require('../../catalog/cursor.js');
 
 const SESSION = 'a'.repeat(64);
 const FOLDER = 'fo-00000000-0000-4000-8000-000000000001';
-const IMAGE = 'pi-00000000-0000-4000-8000-000000000001';
 const REPORT = 'rp-00000000-0000-4000-8000-000000000001';
 const W = { 'idempotency-key': 'k-1', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
 const ORDER = { idempotencyKey: 'k-1', era: 'era-1', epoch: '1' };
@@ -61,10 +60,6 @@ function fakeSide(calls, { fail = {}, limits } = {}) {
       appeal: (a) => ({ appealId: 'ma-1', state: 'OPEN', replay: a.idempotencyKey === 'k-replay' }),
       report: (a) => ({ reportId: REPORT, state: 'OPEN', replay: a.idempotencyKey === 'k-replay' }),
     }),
-    images: svc('images', {
-      begin: { imageId: IMAGE }, publish: { image: { imageId: IMAGE, revision: '1' } }, cancel: { cancelled: true },
-      access: { cacheKey: 'own' }, publicAccess: { cacheKey: 'pf-1:k:1' },
-    }),
     ...(limits ? { limits } : {}),
   };
 }
@@ -99,18 +94,18 @@ async function withServer(services, fn) {
 const last = (calls, name) => calls.filter(([n]) => n === name).at(-1)?.[1];
 
 const SIGNED_ROUTES = [
-  ['GET', '/me/profile'], ['PUT', '/me/profile'], ['GET', '/me/profile/handle-check?handle=purp4821'], ['GET', '/me/profile/image/access'],
+  ['GET', '/me/profile'], ['PUT', '/me/profile'], ['GET', '/me/profile/handle-check?handle=purp4821'],
   ['GET', '/folders'], ['POST', '/folders'], ['PATCH', `/folders/${FOLDER}`], ['POST', `/folders/${FOLDER}/delete`], ['POST', `/folders/${FOLDER}/items`],
-  ['POST', `/folders/${FOLDER}/items/remove`], ['POST', '/profile-images'], ['POST', `/profile-images/${IMAGE}/publish`], ['POST', `/profile-images/${IMAGE}/cancel`],
+  ['POST', `/folders/${FOLDER}/items/remove`],
   ['GET', '/moderation'], ['POST', `/moderation/reports/${REPORT}/appeal`], ['POST', '/public/reports'],
 ];
 const P = '/public/profiles/purp4821';
 const VISITOR_ROUTES = [
   ['GET', P], ['GET', `${P}/beats`], ['GET', `${P}/beats/b1`], ['GET', `${P}/tags`], ['GET', `${P}/folders`], ['GET', `${P}/folders/${FOLDER}`],
-  ['GET', `${P}/folders/${FOLDER}/beats`], ['POST', `${P}/access`], ['GET', `${P}/image/access`],
+  ['GET', `${P}/folders/${FOLDER}/beats`], ['POST', `${P}/access`],
 ];
 
-test('doors off: every profile, folder, image, moderation and public route answers 404; sharing is not accepted; /context announces nothing', async () => {
+test('doors off: every profile, folder, moderation and public route answers 404; sharing is not accepted; /context announces nothing', async () => {
   const calls = [];
   await withServer({ commands: fakeCommands(calls), publicSide: null }, async (call) => {
     for (const [method, p] of SIGNED_ROUTES) {
@@ -123,7 +118,6 @@ test('doors off: every profile, folder, image, moderation and public route answe
         assert.deepEqual([r.status, r.body, r.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store'], `${method} ${p}`);
       }
     }
-    assert.equal((await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { downloadable: true } } })).status, 404);
     const patch = await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { privacy: 'PUBLIC' } } });
     assert.deepEqual([patch.status, patch.body.code], [404, 'NOT_FOUND']);
     const bulk = await call('POST', '/operations', { headers: W, body: { kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '1', sharing: { privacy: 'PUBLIC' } } });
@@ -142,12 +136,6 @@ test('doors on: /context announces profile, folders, visibility and reports; PAT
   await withServer({ commands: fakeCommands(calls), publicSide: fakeSide(calls) }, async (call) => {
     const caps = (await call('GET', '/context')).body.capabilities;
     assert.deepEqual([caps.profile, caps.folders, caps.visibility, caps.reports], [true, true, true, true]);
-    assert.equal(caps.beatDownload, true);
-    for (const downloadable of [true, false]) {
-      const change = await call('PATCH', '/beats/b1', { headers: W, body: { sharing: { downloadable } } });
-      assert.equal(change.status, 200);
-      assert.deepEqual(last(calls, 'patch').sharing, { downloadable });
-    }
     const patch = await call('PATCH', '/beats/b1', { headers: { ...W, 'if-match': 'W/"2-1"' }, body: { sharing: { privacy: 'PUBLIC' } } });
     assert.equal(patch.status, 200);
     assert.deepEqual(last(calls, 'patch'), { userId: 'ua', beatId: 'b1', ...ORDER, expectedVersion: undefined, ifMatch: 'W/"2-1"', patch: undefined, sharing: { privacy: 'PUBLIC' } });
@@ -167,9 +155,9 @@ test('session: the owner routes answer 401 without one and never reach a service
     assert.deepEqual(calls, []);
     for (const [method, p] of VISITOR_ROUTES) {
       const r = await call(method, p, { token: null, body: method === 'GET' ? undefined : { items: [{ beatId: 'b1', slotKey: 'ARTWORK' }] } });
-      assert.deepEqual([r.status, r.headers.get('cache-control')], [method === 'POST' || p.endsWith('/image/access') ? 201 : 200, 'no-store'], `${method} ${p}`);
+      assert.deepEqual([r.status, r.headers.get('cache-control')], [method === 'POST' ? 201 : 200, 'no-store'], `${method} ${p}`);
     }
-    assert.deepEqual(calls.map(([n]) => n), ['gallery.profile', 'gallery.beats', 'gallery.beat', 'gallery.tags', 'gallery.folders', 'gallery.folder', 'gallery.folderBeats', 'gallery.access', 'images.publicAccess']);
+    assert.deepEqual(calls.map(([n]) => n), ['gallery.profile', 'gallery.beats', 'gallery.beat', 'gallery.tags', 'gallery.folders', 'gallery.folder', 'gallery.folderBeats', 'gallery.access']);
     assert.deepEqual(last(calls, 'gallery.profile'), { handle: 'purp4821', viewerId: null });
     assert.deepEqual(last(calls, 'gallery.access'), { handle: 'purp4821', viewerId: null, items: [{ beatId: 'b1', slotKey: 'ARTWORK' }] });
     // With a session the viewer is the user of that session, never something the request says.
@@ -183,12 +171,11 @@ test('session: the owner routes answer 401 without one and never reach a service
   });
 });
 
-test('public 404: a hidden profile, a missing image and the doors off answer the same bytes', async () => {
-  const fail = { 'gallery.profile': notFound('public content'), 'gallery.beat': notFound('public content'), 'gallery.access': notFound('public content'),
-    'images.publicAccess': notFound('profile image') };
+test('public 404: a hidden profile and the doors off answer the same bytes', async () => {
+  const fail = { 'gallery.profile': notFound('public content'), 'gallery.beat': notFound('public content'), 'gallery.access': notFound('public content') };
   const bodies = new Set();
   await withServer({ publicSide: fakeSide([], { fail }) }, async (call) => {
-    for (const [method, p] of [['GET', P], ['GET', `${P}/beats/b1`], ['POST', `${P}/access`], ['GET', `${P}/image/access`]]) {
+    for (const [method, p] of [['GET', P], ['GET', `${P}/beats/b1`], ['POST', `${P}/access`]]) {
       const r = await call(method, p, { token: null, body: method === 'POST' ? { items: [] } : undefined });
       assert.equal(r.status, 404, p);
       bodies.add(r.text);
@@ -214,8 +201,6 @@ test('my profile: ETag, the write headers and the preconditions as they arrive; 
     assert.equal(changed.status, 200);
     assert.deepEqual(last(calls, 'profiles.putMine'), { userId: 'ua', ...ORDER, ifMatch: 'W/"p-3"', ifNoneMatch: null, handle: undefined, line: 'new', colors: undefined });
     assert.equal((await call('PUT', '/me/profile', { headers: { ...W, 'idempotency-key': 'k-replay', 'if-none-match': '*' }, body: {} })).status, 200, 'a replayed creation is not a 201');
-    const photo = await call('GET', '/me/profile/image/access');
-    assert.deepEqual([photo.status, photo.body, last(calls, 'images.access')], [201, { cacheKey: 'own' }, { userId: 'ua' }]);
   });
 });
 
@@ -267,22 +252,6 @@ test('folders: 201 with ETag on creation, If-Match `W/"f-<v>"` as the expected v
     assert.deepEqual(last(calls, 'folders.addItems'), { userId: 'ua', ...ORDER, folderId: FOLDER, beatIds: ['b1', 'b2'] });
     await call('POST', `/folders/${FOLDER}/items/remove`, { headers: W, body: { beatIds: ['b2'] } });
     assert.deepEqual(last(calls, 'folders.removeItems'), { userId: 'ua', ...ORDER, folderId: FOLDER, beatIds: ['b2'] });
-  });
-});
-
-test('profile image: the ticket is bound to the web session of the request; era and epoch are required', async () => {
-  const calls = [];
-  await withServer({ publicSide: fakeSide(calls) }, async (call) => {
-    const E = { 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
-    const ticket = { sessionId: 'ds-1', plainSize: 1000, sizeBytes: 1040, sha256: 'b'.repeat(64), keyId: 'key-1', key: 'AAAA', webSessionHash: 'f'.repeat(64) };
-    assert.equal((await call('POST', '/profile-images', { body: ticket })).status, 428);
-    assert.equal((await call('POST', '/profile-images', { headers: E, body: ticket })).status, 201);
-    assert.deepEqual(last(calls, 'images.begin'), { userId: 'ua', webSessionHash: SESSION, sessionId: 'ds-1', era: 'era-1', epoch: '1', plainSize: 1000, sizeBytes: 1040,
-      sha256: 'b'.repeat(64), keyId: 'key-1', key: 'AAAA' });
-    assert.equal((await call('POST', `/profile-images/${IMAGE}/publish`, { headers: E, body: { receipt: { messageId: 7 } } })).status, 200);
-    assert.deepEqual(last(calls, 'images.publish'), { userId: 'ua', era: 'era-1', epoch: '1', imageId: IMAGE, receipt: { messageId: 7 } });
-    assert.equal((await call('POST', `/profile-images/${IMAGE}/cancel`, { headers: E, body: { code: 'USER' } })).status, 200);
-    assert.deepEqual(last(calls, 'images.cancel'), { userId: 'ua', era: 'era-1', epoch: '1', imageId: IMAGE, code: 'USER' });
   });
 });
 
@@ -365,7 +334,6 @@ test('limits: the files of the batch access count per hour, whatever the number 
     assert.deepEqual([refused.status, refused.body.code, refused.headers.get('retry-after')], [429, 'RATE_LIMITED', '3600']);
     assert.equal(calls.filter(([n]) => n === 'gallery.access').length, full);
     assert.equal((await call('POST', `${P}/access`, { ...anon, body: { items: items.slice(0, 8) } })).status, 201, 'what is left of the hour still fits a smaller batch');
-    assert.equal((await call('GET', `${P}/image/access`, { token: null, ip: '203.0.113.9' })).status, 201);
     clock.t += 60 * 60_000;
     assert.equal((await call('POST', `${P}/access`, anon)).status, 201, 'the next hour');
   });

@@ -1,8 +1,8 @@
 'use strict';
 // Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, receptor V, archivos sembrados
 // como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store, saved-copies, file-keys, media, queries, purge y el Inbox.
-// Cubre: sin puerta / puerta de escucha / sin «permitir descarga» → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
-// LINK con descarga; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y
+// Cubre: sin puerta / token ajeno / beat propio → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
+// LINK; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y
 // la escritura (409 sin escribir nada); la copia suena con la clave del autor DESTROYED; MAIN de la copia; la cuota no cuenta copias; proyección
 // (lista y detalle); copia de solo lectura (REPLACE, puertas, compartir); aviso COPY_SAVED; purga cruzada (KEPT mientras el otro vive, borrado
 // cuando nadie lo usa; retenciones liberadas). Etiqueta FAKE: sin proveedor real.
@@ -45,7 +45,7 @@ const written = async (pool, uid) => ({
   revision: (await pool.query('SELECT revision::text AS r FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0].r,
 });
 
-test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, límite, nombre libre; la copia suena con la clave del autor', () => withDb(async (pool) => {
+test('S6b guardar: solo con acceso vigente; idempotencia, ya guardada, límite, nombre libre; la copia suena con la clave del autor', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Haze');
@@ -54,13 +54,11 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   const hidden = async (over, label) => rejects(save(over), 'NOT_FOUND', (e) => { denied ??= e.message; assert.deepEqual([e.status, e.detail, e.message], [404, {}, denied], label); return true; });
   const before = await written(pool, V.userId);
 
-  // 1) Negativas indistinguibles: sin puerta, enlace de solo escucha, token ajeno, lo propio
+  // 1) Negativas indistinguibles: sin puerta, token ajeno, lo propio
   await hidden({}, 'no door');
-  const listen = await linkFor(m, A, beat);
-  await hidden({ doorToken: listen.doorToken }, 'a link cannot save a beat with downloads off');
-  await sharing(pool, A, beat, 'PRIVATE', true);
+  const firstLink = await linkFor(m, A, beat);
   const link = await linkFor(m, A, beat);
-  assert.deepEqual(link, listen, 'changing downloads leaves the link unchanged');
+  assert.deepEqual(link, firstLink, 'requesting the same link is stable');
   await hidden({ doorToken: crypto.randomBytes(32).toString('base64url') }, 'wrong token');
   await hidden({ beatId: 'b-missing', doorToken: link.doorToken }, 'unknown beat');
   await rejects(m.copies.saveCopy({ ...hdrOf(A), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'NOT_FOUND');
@@ -69,27 +67,23 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   // 2) La puerta existe y el destinatario es miembro. Sin amistad sigue cerrada.
   const inboxDoor = await openDoor(m, A, beat, { kind: 'INBOX', mode: 'RESTRICTED' });
   await m.doorStore.addMember({ ...hdrOf(A), idempotencyKey: key(), doorId: inboxDoor.door.doorId, memberUserId: V.userId, expectedVersion: inboxDoor.door.version });
-  await sharing(pool, A, beat, 'PRIVATE', false);
-  await hidden({}, 'not friends, download disabled');
-  await sharing(pool, A, beat, 'PRIVATE', true);
-  await hidden({}, 'not friends, download enabled');
+  await sharing(pool, A, beat, 'PRIVATE');
+  await hidden({}, 'not friends');
   await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES ($1,$2)', [A.userId, V.userId].sort());
-  await sharing(pool, A, beat, 'PRIVATE', false);
-  await hidden({}, 'friends with LISTEN_DOWNLOAD but the beat does not allow downloads');
-  await sharing(pool, A, beat, 'PRIVATE', true);
   assert.deepEqual(await written(pool, V.userId), before, 'nothing was written by any refusal');
 
-  // 3) Guardar por el enlace con descarga: beat nuevo del receptor con todos los slots, mismos mensajes, retenciones y procedencia
+  // 3) Guardar por el enlace: beat nuevo del receptor con el MP3 (y la portada, si la hay), mismos mensajes, retenciones y procedencia; sin stems
   const k1 = key();
   const saved = await save({ idempotencyKey: k1, doorToken: link.doorToken });
   assert.equal(saved.replay, false);
-  assert.deepEqual([saved.slots, saved.copy.sourceOwnerId, saved.copy.sourceBeatId, saved.copy.via], [['FILES:0', 'MASTER'], A.userId, beat, { doorId: inboxDoor.door.doorId, kind: 'INBOX' }]); // con varias puertas, la de menor prioridad (INBOX antes que LINK)
+  assert.deepEqual([saved.slots, saved.copy.sourceOwnerId, saved.copy.sourceBeatId, saved.copy.via], [['MASTER'], A.userId, beat, { doorId: inboxDoor.door.doorId, kind: 'INBOX' }]); // con varias puertas, la de menor prioridad (INBOX antes que LINK)
   assert.match(saved.beatId, /^b-/);
   const after = await written(pool, V.userId);
-  assert.deepEqual([after.beats, after.holds, after.copies, after.requests], [1, 2, 1, 1]);
-  const objA = (await pool.query('SELECT chat_id, message_id::text AS m, document_id FROM catalog_media_objects WHERE user_id = $1 ORDER BY message_id', [A.userId])).rows;
+  assert.deepEqual([after.beats, after.holds, after.copies, after.requests], [1, 1, 1, 1]);
+  const objA = (await pool.query(`SELECT o.chat_id, o.message_id::text AS m, o.document_id FROM catalog_media_objects o JOIN catalog_part_locations l ON l.user_id = o.user_id AND l.object_id = o.object_id
+    JOIN catalog_current_files cf ON cf.user_id = l.user_id AND cf.file_id = l.file_id WHERE o.user_id = $1 AND cf.beat_id = $2 AND cf.slot_key = 'MASTER'`, [A.userId, beat])).rows;
   const objV = (await pool.query('SELECT chat_id, message_id::text AS m, document_id FROM catalog_media_objects WHERE user_id = $1 ORDER BY message_id', [V.userId])).rows;
-  assert.deepEqual(objV, objA, 'the copy names the same Telegram messages: no byte moved');
+  assert.deepEqual(objV, objA, "the copy names the same Telegram message as the author's MP3: no byte moved, and no stem");
   assert.equal((await pool.query("SELECT active_count::int AS n FROM catalog_libraries WHERE user_id = $1", [V.userId])).rows[0].n, 1);
 
   // la copia suena y se descarga con la clave del autor, envuelta para V; tampoco depende de la fila del autor una vez destruida
@@ -100,7 +94,8 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   assert.equal(copyAccess.encryption.key, ownerAccess.encryption.key);
   assert.equal(copyAccess.encryption.keyId, ownerAccess.encryption.keyId);
   await rejects(m.media.issueAccess({ userId: A.userId, fileId: fileV }), 'NOT_FOUND');
-  assert.ok(await m.media.issueAccess({ userId: V.userId, fileId: await currentFile(pool, V.userId, saved.beatId, 'FILES:0') }), 'the WAV comes with the copy');
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key <> 'MASTER'", [V.userId, saved.beatId])).rows[0].n, 0,
+    'the stems stay with the author: only a purchase or a collaboration copies them');
   const packs = prefixPacks.createPrefixPacks({ pool, authority: m.a, gateway: null, drawers: null, fileKeys: m.fileKeys });
   assert.deepEqual((await packs.manifest({ userId: V.userId })).pending.map((p) => p.fileId), [fileV], 'the MAIN of the receiver covers the copy');
 
@@ -134,9 +129,8 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   await assert.rejects(linkFor(m, V, saved.beatId), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(packFor(m, V, [saved.beatId]), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(openDoor(m, V, saved.beatId, { kind: 'INBOX', mode: 'RESTRICTED' }), (e) => e.status === 409 || /saved copy/.test(e.message));
-  await assert.rejects(sharing(pool, V, saved.beatId, 'PUBLIC', false), /saved copy/);
-  await assert.rejects(sharing(pool, V, saved.beatId, 'PRIVATE', true), /saved copy/);
-  await sharing(pool, V, saved.beatId, 'PRIVATE', false);
+  await assert.rejects(sharing(pool, V, saved.beatId, 'PUBLIC'), /saved copy/);
+  await sharing(pool, V, saved.beatId, 'PRIVATE');
 
   // 8) Las copias no ocupan cuota de beats: con límite 1 y una copia, V puede subir uno propio
   const quota1 = keyedOperations(operations, { pool, authority: m.a, resolveAccess: async () => ({ maxBeats: 1 }), fileKeys: m.fileKeys });
@@ -147,7 +141,7 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
 
   // 9) Límite de copias = límite de beats del plan; nombre ocupado → sufijo
   const beat2 = await seedBeat(pool, m, A, 'Haze 2');
-  await sharing(pool, A, beat2, 'PUBLIC', true);
+  await sharing(pool, A, beat2, 'PUBLIC');
   await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
   const profile = (await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0];
   const profileOwner = '@' + profile.handle;
@@ -159,17 +153,14 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   const linkHash = require('../../catalog/door-tokens').tokenHashOf(link2.doorToken);
   await hidden({ beatId: beat2, doorToken: link2.doorToken, ownerId: shareOwnerRef(linkHash, V.userId) }, 'wrong public owner');
   const second = await save({ beatId: beat2, doorToken: link2.doorToken, ownerId: shareOwnerRef(linkHash, A.userId) });
-  assert.deepEqual(second.copy.via, { doorId: link2.linkId, kind: 'LINK' }, 'a link with downloads allowed saves, no friendship needed');
+  assert.deepEqual(second.copy.via, { doorId: link2.linkId, kind: 'LINK' }, 'a link saves, no friendship needed');
   const names = (await m.q.listBeats({ userId: V.userId, query: { limit: '50' } })).items.map((i) => i.name).sort();
   assert.deepEqual(names, ['Haze', 'Haze 2', 'Haze 2 (2)']);
 
   const third = await seedBeat(pool, m, A, 'Profile beat');
-  await sharing(pool, A, third, 'PRIVATE', true);
-  await hidden({ ownerId: profileOwner, beatId: third }, 'private beat even with downloads enabled');
-  await sharing(pool, A, third, 'PUBLIC', false);
-  await hidden({ beatId: third }, 'a bare id cannot bypass disabled downloads');
-  await hidden({ ownerId: profileOwner, beatId: third }, 'profile without downloads');
-  await sharing(pool, A, third, 'PUBLIC', true);
+  await sharing(pool, A, third, 'PRIVATE');
+  await hidden({ ownerId: profileOwner, beatId: third }, 'private beat');
+  await sharing(pool, A, third, 'PUBLIC');
   const copy = await save({ ownerId: profileOwner, beatId: third });
   assert.equal(copy.copy.via.kind, 'PROFILE');
   await rejects(save({ beatId: third }), 'ALREADY_SAVED', e => e.detail.beatId === copy.beatId);
@@ -180,11 +171,25 @@ test('S6b guardar: solo con descarga permitida; idempotencia, ya guardada, lími
   assert.equal((await m.media.issueAccess({ userId: V.userId, fileId: fileV })).encryption.key, ownerAccess.encryption.key);
 }));
 
+test('S6b una compra (o una colaboración) copia también los stems; quien no compró, solo el MP3', () => withDb(async (pool) => {
+  const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const W = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beat = await seedBeat(pool, m, A, 'Bought');
+  const purchase = await openDoor(m, A, beat, { kind: 'PURCHASE', mode: 'RESTRICTED', memberUserIds: [V.userId] });
+  const link = await linkFor(m, A, beat);
+  const bought = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat, doorToken: link.doorToken });
+  assert.deepEqual([bought.slots, bought.copy.via], [['FILES:0', 'MASTER'], { doorId: purchase.door.doorId, kind: 'PURCHASE' }]);
+  assert.equal((await m.media.issueAccess({ userId: V.userId, fileId: await currentFile(pool, V.userId, bought.beatId, 'FILES:0') })).role, 'WAV', 'the stems come with a purchase');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_key_holds WHERE holder_user_id = $1', [V.userId])).rows[0].n, 2);
+  const visitor = await m.copies.saveCopy({ ...hdrOf(W), idempotencyKey: key(), ownerId: A.userId, beatId: beat, doorToken: link.doorToken });
+  assert.deepEqual([visitor.slots, visitor.copy.via.kind], [['MASTER'], 'LINK'], 'the same link, without the purchase: only the MP3');
+}));
+
 test('S6b fuente cambiada entre la lectura y la escritura → 409 SOURCE_CHANGED sin escribir nada', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Moving');
-  await sharing(pool, A, beat, 'PRIVATE', true);
+  await sharing(pool, A, beat, 'PRIVATE');
   const link = await linkFor(m, A, beat);
   // Entre tx1 (lectura del dueño) y tx2 (escritura del receptor) el dueño destruye la clave del MASTER: la revalidación con candado lo ve.
   let armed = false;
@@ -204,38 +209,39 @@ test('S6c purga cruzada: el mensaje que la otra parte aún usa queda KEPT; se bo
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   const m = modules(pool);
   const one = await seedBeat(pool, m, A, 'One'); const two = await seedBeat(pool, m, A, 'Two');
-  for (const b of [one, two]) await sharing(pool, A, b, 'PRIVATE', true);
+  for (const b of [one, two]) await sharing(pool, A, b, 'PRIVATE');
   const link = await packFor(m, A, [one, two]);
   const c1 = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: one, doorToken: link.doorToken });
   const c2 = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: two, doorToken: link.doorToken });
   const trash = async (lib, ids) => { const rows = (await pool.query('SELECT beat_id, version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = ANY($2::text[])', [lib.userId, ids])).rows; await m.cmd.trashBeats({ ...hdrOf(lib), idempotencyKey: key(), items: rows.map((r) => ({ beatId: r.beat_id, expectedVersion: r.v })) }); };
   const purgeNow = async (lib, ids) => { await trash(lib, ids); const p = await m.purge.requestPurge({ ...hdrOf(lib), idempotencyKey: key(), beatIds: ids }); await drain(m, pool, lib, ['PURGE']); return m.purge.getPurge({ userId: lib.userId, purgeId: p.purgeId }); };
   const objectStates = async (uid) => (await pool.query('SELECT status FROM catalog_media_objects WHERE user_id = $1', [uid])).rows.map((r) => r.status).sort();
-  const reasons = async (uid, purgeId) => (await pool.query('SELECT status, block_reason FROM catalog_purge_objects WHERE user_id = $1 AND purge_id = $2', [uid, purgeId])).rows.map((r) => `${r.status}:${r.block_reason}`);
+  const reasons = async (uid, purgeId) => (await pool.query('SELECT status, block_reason FROM catalog_purge_objects WHERE user_id = $1 AND purge_id = $2', [uid, purgeId])).rows.map((r) => `${r.status}:${r.block_reason}`).sort();
   const msgs0 = m.server.messages().length;
 
-  // 1) El autor purga «One»: sale de su catálogo, pero sus mensajes quedan KEPT (la copia de V los usa) y la copia sigue sonando
+  // 1) El autor purga «One»: sale de su catálogo; el mensaje del MP3 queda KEPT (la copia de V lo usa) y la copia sigue sonando. El de los
+  //    stems no viajó con la copia (un pack solo da el MP3 y su portada): nadie más lo usa y se borra.
   const pA = await purgeNow(A, [one]);
   assert.equal(pA.items[0].status, 'PURGED');
-  assert.deepEqual(await reasons(A.userId, pA.purgeId), ['BLOCKED:SHARED_OBJECT', 'BLOCKED:SHARED_OBJECT']);
-  assert.equal(m.server.messages().length, msgs0, 'no message another user still uses was deleted');
+  assert.deepEqual(await reasons(A.userId, pA.purgeId), ['BLOCKED:SHARED_OBJECT', 'DELETED:null']);
+  assert.equal(m.server.messages().length, msgs0 - 1, 'only the stem nobody else uses was deleted');
   assert.ok(await m.media.issueAccess({ userId: V.userId, fileId: await currentFile(pool, V.userId, c1.beatId, 'MASTER') }));
 
   // 2) V purga la copia de «Two» mientras el autor la tiene viva: la copia se libera, el mensaje del autor queda KEPT
   const pV2 = await purgeNow(V, [c2.beatId]);
   assert.equal(pV2.items[0].status, 'PURGED');
-  assert.deepEqual(await reasons(V.userId, pV2.purgeId), ['BLOCKED:SHARED_OBJECT', 'BLOCKED:SHARED_OBJECT']);
-  assert.equal(m.server.messages().length, msgs0);
+  assert.deepEqual(await reasons(V.userId, pV2.purgeId), ['BLOCKED:SHARED_OBJECT']);
+  assert.equal(m.server.messages().length, msgs0 - 1);
   const released = (await pool.query("SELECT state, wrapped_key IS NULL AS gone, kek_version IS NULL AS kek_gone FROM catalog_key_holds WHERE holder_user_id = $1 AND holder_file_id LIKE $2", [V.userId, `cp-%`])).rows;
-  assert.equal(released.filter((r) => r.state === 'RELEASED' && r.gone && r.kek_gone).length, 2, 'the purged copy releases its holds and drops their wraps');
+  assert.equal(released.filter((r) => r.state === 'RELEASED' && r.gone && r.kek_gone).length, 1, 'the purged copy releases its hold and drops its wrap');
   assert.equal((await pool.query("SELECT state FROM catalog_beat_copies WHERE user_id = $1 AND beat_id = $2", [V.userId, c2.beatId])).rows[0].state, 'RELEASED');
   assert.ok(await m.media.issueAccess({ userId: A.userId, fileId: await currentFile(pool, A.userId, two, 'MASTER') }), 'the author keeps playing Two');
 
   // 3) V purga la copia de «One» cuando el autor ya no la tiene: ya nadie usa esos mensajes → se borran
   const pV1 = await purgeNow(V, [c1.beatId]);
-  assert.equal(pV1.cleanup.deleted, 2);
+  assert.equal(pV1.cleanup.deleted, 1);
   assert.equal(m.server.messages().length, msgs0 - 2);
-  assert.deepEqual((await objectStates(V.userId)).filter((s) => s === 'DELETED').length, 2);
+  assert.deepEqual((await objectStates(V.userId)).filter((s) => s === 'DELETED').length, 1);
   // y otra vez guardable: una copia liberada no cuenta como ya guardada
   const again = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: two, doorToken: link.doorToken });
   assert.notEqual(again.beatId, c2.beatId);

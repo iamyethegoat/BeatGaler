@@ -1,8 +1,8 @@
 {
   "schema": "beatgaler.share-api-manifest",
-  "version": 1,
+  "version": 2,
   "task": "Ola 3 S3/S5",
-  "date": "2026-12-17",
+  "date": "2026-12-18",
   "note": "API pública de packs y enlaces para visitantes sin cuenta (DISENO-OLA3 §2–§3.3). Sin sesión, cookie ni CSRF: montada antes del resolutor de sesión (una cookie de sesión caducada no la rompe). El token solo viaja en el cuerpo de un POST y nunca va a logs. Nunca bot_token, ids de usuario ni de puerta, ni el dueño en cacheKey. La Web visible dice «Galer Cloud».",
   "prefix": "/share/v1",
   "auth": "Ninguna. El visitante es un secreto de 32 bytes (base64url, 43 caracteres) que la página guarda en sessionStorage y manda en el cuerpo; el servidor solo usa su sha256. Los límites van por origen (HMAC diario de la IP, que no se guarda), visitante y puerta.",
@@ -63,7 +63,7 @@
         "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
         "429 RATE_LIMITED (Retry-After)"
       ],
-      "notes": "SharePage = {kind PACK|LINK, title (LINK: nombre del beat), ownerName|null, expiresAt|null, downloads, beats[{beatId, name, bpm, key, color, color2, hasArtwork, files[{slot MASTER, filename, mime, plainSize}] (solo lo descargable)}]}. session: arriendo VISITOR en RESERVED (null si SHARE_BUSY o DRAWERS_NOT_READY, con sessionRetryAfterMs). prefetch: MASTER del primer beat y ARTWORK de los 12 primeros con portada."
+      "notes": "SharePage = {kind PACK|LINK, title (LINK: nombre del beat), ownerName|null, expiresAt|null, ownerId (referencia opaca), beats[{beatId, name, bpm, key, color, color2, hasArtwork, files[{slot MASTER, filename, mime, plainSize}]}]}. session: arriendo VISITOR en RESERVED (null si SHARE_BUSY o DRAWERS_NOT_READY, con sessionRetryAfterMs). prefetch: MASTER del primer beat y ARTWORK de los 12 primeros con portada."
     },
     {
       "status": "delivered",
@@ -148,7 +148,7 @@
         "404 NOT_FOUND (cuerpo idéntico byte a byte: token desconocido, apagado, caducado o borrado, dueño en cuarentena, beat fuera, bandera apagada)",
         "429 RATE_LIMITED (Retry-After)"
       ],
-      "notes": "El cliente lo manda al terminar una descarga. Cuenta solo si la puerta deja descargar ese beat; una por visitante, beat y 30 min (access_door_stats.downloads)."
+      "notes": "El cliente lo manda al terminar una descarga. Cuenta solo si el beat sigue accesible por esa puerta; una por visitante, beat y 30 min (access_door_stats.downloads)."
     }
   ]
 }

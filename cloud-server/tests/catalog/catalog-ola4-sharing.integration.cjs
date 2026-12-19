@@ -39,16 +39,15 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   const p = await profileRow(pool, lib);
   assert.ok(p, 'the first PUBLIC creates the profile');
   assert.deepEqual(pub.profile, { handle: p.handle, created: true });
-  const door = (await pool.query('SELECT kind, mode, rights, state FROM access_doors WHERE owner_user_id = $1 AND door_id = $2', [lib.userId, p.profile_door_id])).rows[0];
-  assert.deepEqual(door, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD', state: 'ACTIVE' });
+  const door = (await pool.query('SELECT kind, mode, state FROM access_doors WHERE owner_user_id = $1 AND door_id = $2', [lib.userId, p.profile_door_id])).rows[0];
+  assert.deepEqual(door, { kind: 'PROFILE', mode: 'OPEN', state: 'ACTIVE' });
   const ev = await lastEvent(pool, lib);
   assert.deepEqual([ev.kind, JSON.parse(ev.payload_json)], ['BEAT_PATCHED', { fields: [], sharing: true }]);
 
   // otro beat público: el perfil ya existe (no se crea otro ni se devuelve)
-  const pub1 = await patch(b1, { sharing: { privacy: 'PUBLIC', downloadable: true } });
-  assert.equal(pub1.beat.sharing.downloadable, true);
-  assert.equal((await patch(b1, { sharing: { downloadable: true } })).noop, true);
-  assert.equal((await patch(b1, { sharing: { privacy: 'PRIVATE' } })).beat.sharing.downloadable, true);
+  const pub1 = await patch(b1, { sharing: { privacy: 'PUBLIC' } });
+  assert.equal((await patch(b1, { sharing: { privacy: 'PUBLIC' } })).noop, true);
+  assert.equal((await patch(b1, { sharing: { privacy: 'PRIVATE' } })).beat.sharing.privacy, 'PRIVATE');
   assert.equal('profile' in pub1, false);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1', [lib.userId])).rows[0].n, 1);
 
@@ -61,7 +60,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   // con patch y sharing: una sola versión más; replay idempotente
   const body = { patch: { rating: 3 }, sharing: { privacy: 'PRIVATE' }, idempotencyKey: 'k-both' };
   const both = await patch(b0, body);
-  assert.deepEqual([both.beat.version, both.beat.rating, both.beat.sharing], ['3', 3, { privacy: 'PRIVATE', downloadable: false, publishedAt: null }]);
+  assert.deepEqual([both.beat.version, both.beat.rating, both.beat.sharing], ['3', 3, { privacy: 'PRIVATE', publishedAt: null }]);
   assert.equal(JSON.parse((await lastEvent(pool, lib)).payload_json).sharing, true);
   const again = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '2', ...body });
   assert.deepEqual([again.replay, again.beat.version], [true, '3']);
@@ -71,7 +70,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   const re = await patch(b0, { sharing: { privacy: 'PUBLIC' } });
   assert.ok(Date.parse(re.beat.sharing.publishedAt) >= Date.parse(pub.beat.sharing.publishedAt));
   // entradas inválidas antes de abrir la transacción
-  for (const bad of [{ privacy: 'FRIENDS' }, { privacy: 'PUBLIC', downloadable: 1 }, { downloadable: null }, {}, { extra: true }, 'PUBLIC', []]) {
+  for (const bad of [{ privacy: 'FRIENDS' }, { privacy: 'PUBLIC', extra: 1 }, { privacy: null }, {}, { extra: true }, 'PUBLIC', []]) {
     await rejects(cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '1', sharing: bad }), 'INPUT_INVALID', 400);
   }
   await rejects(cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '1' }), 'INPUT_INVALID', 400); // ni patch ni sharing
@@ -86,12 +85,6 @@ test('S3 la carpeta manda: cambiar la privacidad de un beat en carpeta → 409 F
   assert.equal((await sharingOf(pool, lib, b0)).privacy, 'PUBLIC', 'nothing written');
   const same = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: await beatVersion(pool, lib, b0), sharing: { privacy: 'PUBLIC' } });
   assert.equal(same.noop, true, 'asking for the folder visibility is a no-op');
-
-  for (const downloadable of [true, false]) {
-    const changed = await cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: await beatVersion(pool, lib, b0), sharing: { downloadable } });
-    assert.equal(changed.beat.sharing.privacy, 'PUBLIC');
-    assert.equal((await pool.query('SELECT downloadable FROM catalog_beat_sharing WHERE owner_user_id=$1 AND beat_id=$2', [lib.userId, b0])).rows[0].downloadable, downloadable);
-  }
 
   // papelera (uno y en lote): sale de la carpeta y pasa a PRIVATE; restaurar no lo vuelve a publicar
   await cmd.trashBeats({ ...hdr(lib), items: [{ beatId: b0, expectedVersion: await beatVersion(pool, lib, b0) }] });
@@ -153,8 +146,8 @@ test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de be
   const token = crypto.randomBytes(24).toString('base64url');
   const active = (await pool.query("SELECT beat_id FROM catalog_beats WHERE user_id = $1 AND state = 'ACTIVE' ORDER BY beat_id", [A.userId])).rows.map((r) => r.beat_id);
   await libraryTx.mutate(A.userId, { era: A.era, epoch: A.epoch }, async ({ client, uid }) => {
-    const inbox = await insertDoorInTx(client, uid, { kind: 'INBOX', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: active.slice(0, 6).filter((_, i) => i % 2 === 0) });
-    await insertDoorInTx(client, uid, { kind: 'PACK', mode: 'OPEN', rights: 'LISTEN', tokenHash: sha(token), kekVersion: 1, beatIds: active.slice(3, 12) });
+    const inbox = await insertDoorInTx(client, uid, { kind: 'INBOX', mode: 'RESTRICTED', beatIds: active.slice(0, 6).filter((_, i) => i % 2 === 0) });
+    await insertDoorInTx(client, uid, { kind: 'PACK', mode: 'OPEN', tokenHash: sha(token), kekVersion: 1, beatIds: active.slice(3, 12) });
     await client.query('INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) VALUES ($1, $2, $3)', [uid, inbox.doorId, V.userId]);
   });
   const p = await profileRow(pool, A);
@@ -180,7 +173,7 @@ test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de be
     WHERE s.owner_user_id = $1 AND s.folder_id = $2 AND b.state = 'ACTIVE' ORDER BY 1 LIMIT 1`, [A.userId, fPub.folderId])).rows[0].beat_id;
   const listen = async (beatId) => {
     const f = await store.loadFacts(pool, { ownerId: A.userId, beatId, viewerId: null, doorTokenHash: null });
-    return f.beat !== null && decideAccess({ viewerId: null, beat: f.beat, doors: f.doors, kinds: f.kinds, purpose: 'LISTEN', now: Date.now() }).allowed;
+    return f.beat !== null && decideAccess({ viewerId: null, beat: f.beat, doors: f.doors, kinds: f.kinds, now: Date.now() }).allowed;
   };
   assert.deepEqual([await listen(public0), await listen(inPub)], [true, true], 'public beats open by the PROFILE door');
   // retirada de carpeta: sus beats dejan de verse por el perfil; el resto sigue
@@ -197,7 +190,7 @@ test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de be
   await compare('profile held');
   // una puerta PROFILE que no es la del perfil no alcanza nada
   await pool.query("UPDATE moderation_holds SET state = 'LIFTED', lifted_at = now() WHERE target_owner_id = $1", [A.userId]);
-  await libraryTx.mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }));
+  await libraryTx.mutate(A.userId, { era: A.era, epoch: A.epoch }, ({ client, uid }) => insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN' }));
   const facts = await store.loadFacts(pool, { ownerId: A.userId, beatId: public0, viewerId: null, doorTokenHash: null });
   assert.deepEqual(facts.doors.filter((d) => d.kind === 'PROFILE').map((d) => d.doorId), [p.profile_door_id]);
   await assert.rejects(store.loadFactsMany(pool, { ownerId: A.userId, beatIds: Array.from({ length: FACTS_MANY_MAX + 1 }, (_, i) => `b${i}`) }), TypeError);
@@ -209,7 +202,7 @@ test('S3 las órdenes de puertas publican SHARING_CHANGED sin subir la revisión
   const store = createDoorStore({ libraryTx: createLibraryTx({ pool, authority: auth(pool), variant: 'doors' }) });
   const shared = async () => Number((await pool.query("SELECT count(*) AS n FROM catalog_events WHERE user_id = $1 AND kind = 'SHARING_CHANGED'", [A.userId])).rows[0].n);
   const r0 = await revisionOf(pool, A);
-  const body = { ...hdr(A), kind: 'INBOX', mode: 'RESTRICTED', rights: 'LISTEN', beatIds: [b0] };
+  const body = { ...hdr(A), kind: 'INBOX', mode: 'RESTRICTED', beatIds: [b0] };
   const made = await store.createDoor(body);
   const ev = await lastEvent(pool, A);
   assert.deepEqual([ev.kind, ev.revision, JSON.parse(ev.payload_json), await revisionOf(pool, A)], ['SHARING_CHANGED', r0, { all: true }, r0]);

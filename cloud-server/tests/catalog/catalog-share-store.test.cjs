@@ -23,13 +23,12 @@ const rejects = (p, code, reason, label) => assert.rejects(p, (e) => {
 
 test('createPack: título, origen de los beats, descargas y caducidad se validan antes de la transacción', async () => {
   const s = store();
-  const ok = { ...h, title: 'Quick Pack', beatIds: ['b1'], allowDownloads: false, expires: '7d' };
+  const ok = { ...h, title: 'Quick Pack', beatIds: ['b1'], expires: '7d' };
   const cases = [
     [{ title: '' }, 'TITLE'], [{ title: '   ' }, 'TITLE'], [{ title: 'x'.repeat(81) }, 'TITLE'], [{ title: 'a\nb' }, 'TITLE'], [{ title: 'a\u0085b' }, 'TITLE'], [{ title: 7 }, 'TITLE'],
     [{ beatIds: undefined }, 'SOURCE'], [{ selection: { selectionId: 's', selectionVersion: '1' } }, 'SOURCE'], [{ beatIds: undefined, selection: { selectionId: 's' } }, 'SOURCE'],
     [{ beatIds: [] }, 'BEAT_IDS'], [{ beatIds: ['b1', 'b1'] }, 'BEAT_IDS'], [{ beatIds: [''] }, 'BEAT_IDS'], [{ beatIds: 'b1' }, 'BEAT_IDS'],
     [{ beatIds: Array.from({ length: DOOR_BEATS_MAX + 1 }, (_, i) => `b${i}`) }, 'BEAT_IDS'],
-    [{ allowDownloads: 'yes' }, 'ALLOW_DOWNLOADS'], [{ allowDownloads: undefined }, 'ALLOW_DOWNLOADS'],
     [{ expires: '1d' }, 'EXPIRES'], [{ expires: undefined }, 'EXPIRES'], [{ expires: 'constructor' }, 'EXPIRES'],
   ];
   for (const [over, reason] of cases) await rejects(s.createPack({ ...ok, ...over }), 'INPUT_INVALID', reason, JSON.stringify(over).slice(0, 80));
@@ -58,9 +57,7 @@ test('cambios de un pack o enlace: 404 para un id que no es de puerta, 428 sin I
   await rejects(s.addPackBeats({ ...change, beatIds: [] }), 'INPUT_INVALID', 'BEAT_IDS');
   await rejects(s.removePackBeats({ ...change, beatIds: [42] }), 'INPUT_INVALID', 'BEAT_IDS');
   await rejects(s.updateLink({ ...h, linkId: DOOR, expectedVersion: '1' }), 'INPUT_INVALID', 'PATCH_EMPTY');
-  await rejects(s.updateLink({ ...h, linkId: DOOR, expectedVersion: '1', allowDownload: 1 }), 'INPUT_INVALID', 'ALLOW_DOWNLOAD');
   await rejects(s.linkForBeat({ ...h, beatId: '' }), 'INPUT_INVALID', 'BEAT_ID');
-  await rejects(s.linkForBeat({ ...h, beatId: 'b1', allowDownload: 'true' }), 'INPUT_INVALID', 'ALLOW_DOWNLOAD');
 });
 
 test('el constructor exige transacción, piezas de puertas, tokens, límites del plan y la selección', () => {

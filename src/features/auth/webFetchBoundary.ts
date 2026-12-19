@@ -3,7 +3,7 @@
 // Cadena interna, idéntica a la anterior pero SIN capas de window.fetch apiladas:
 //   coordinador CSRF (reintento CSRF_REQUIRED, degradado events/ticket) -> frontera de producción (Web) -> fetch nativo.
 import { createWebCsrfCoordinatedFetch } from "./webCsrfFetchCoordinator";
-import { WEB_CSRF_SESSION_KEY } from "./webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../lib/webCsrfToken";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 

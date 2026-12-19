@@ -34,8 +34,8 @@ export type CatalogBulkTagsOp = { op: "add" | "remove"; tags: string[] };
 export type CatalogBeatSharing = { privacy: NonNullable<CatalogBeatDto["visibility"]> };
 export interface CatalogPatchResult { profile?: { handle: string; created: true }; noop: boolean; beat: CatalogBeatDto | null; revision: string; eventSeq?: string; operationId: string; replay: boolean }
 export interface CatalogVersionedItem { beatId: string; expectedVersion: string }
-/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token. */
-export interface CatalogCopyTarget { ownerId: string; beatId: string; doorToken?: string | null }
+/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token; Ola 6: from a Cowork grant, its id. */
+export interface CatalogCopyTarget { ownerId: string; beatId: string; doorToken?: string | null; grantId?: string | null }
 export interface CatalogSavedCopy { beatId: string; copy: { sourceOwnerId: string; sourceBeatId: string; savedAt: string }; slots: string[]; replay: boolean }
 /** Presets de metadatos del Publisher: un documento por biblioteca; `version` es la condición para guardar. */
 export interface CatalogPublisherPresets { presets: Record<string, { title: string; description: string; tags: string }>; version: string }
@@ -98,11 +98,11 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     getPublishPermits: async (signal?: AbortSignal) => (await request<CatalogPublishPermits>("GET", "/catalog/v1/publisher/permits", { signal })).body,
     /** Un permiso por beat, todos o ninguno; si el plan no da más, 409 PUBLISH_LIMIT. */
     grantPublishPermits: async (beatIds: string[], signal?: AbortSignal) => (await request<CatalogPublishPermits>("POST", "/catalog/v1/publisher/permits", { body: { beatIds }, signal })).body,
-    /** Ola 5: saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from. */
-    saveCopy: async ({ ownerId, beatId, doorToken }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
-      (await request<CatalogSavedCopy>("POST", "/catalog/v1/copies", { body: doorToken ? { ownerId, beatId, doorToken } : { ownerId, beatId }, idempotencyKey, signal })).body,
+    /** Ola 5: saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from; `grantId`: the Cowork grant. */
+    saveCopy: async ({ ownerId, beatId, doorToken, grantId }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
+      (await request<CatalogSavedCopy>("POST", "/catalog/v1/copies", { body: grantId ? { ownerId, beatId, grantId } : doorToken ? { ownerId, beatId, doorToken } : { ownerId, beatId }, idempotencyKey, signal })).body,
     getBeat: async (beatId: string, signal?: AbortSignal) => (await request<CatalogBeatDetail>("GET", `/catalog/v1/beats/${enc(beatId)}`, { signal })).body,
-    patchBeat: async (beatId: string, { expectedVersion, patch, sharing, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing | { downloadable: boolean }; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
+    patchBeat: async (beatId: string, { expectedVersion, patch, sharing, idempotencyKey, ifMatch = null }: { expectedVersion: string; patch?: CatalogMetadataPatch; sharing?: CatalogBeatSharing; idempotencyKey: string; ifMatch?: string | null }, signal?: AbortSignal) => {
       assertBeatNameWithinLimit(patch?.name);
       return (await request<CatalogPatchResult>("PATCH", `/catalog/v1/beats/${enc(beatId)}`, { body: { expectedVersion, patch, sharing }, idempotencyKey, ifMatch, signal })).body;
     },

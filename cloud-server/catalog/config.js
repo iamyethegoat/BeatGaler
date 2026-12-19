@@ -47,6 +47,9 @@ function readCursorKeys(raw) {
 function readCatalogConfig(env = requiredEnv()) {
   const deletion = trimmed(env[ACCOUNT_DELETION_FLAG_ENV]);
   const prewarm = env.BEATGALER_CATALOG_DIRECT_PREWARM_BOTS;
+  const historyEnabled = isTrue(env.BEATGALER_HISTORY_ENABLED);
+  const doorsEnabled = isTrue(env.BEATGALER_DOORS_ENABLED);
+  const socialEnabled = doorsEnabled && isTrue(env.BEATGALER_SOCIAL_ENABLED);
   return Object.freeze({
     nativeEnabled: isTrue(env[NATIVE_FLAG_ENV]),
     accountDeletionRequested: deletion === 'true' || deletion === '1',
@@ -59,9 +62,13 @@ function readCatalogConfig(env = requiredEnv()) {
     directEnabled: isTrue(env.BEATGALER_CATALOG_DIRECT_ENABLED),
     prefixPacksEnabled: isTrue(env.BEATGALER_CATALOG_PREFIX_PACKS_ENABLED),
     // Shared-access doors stay off by default; while off the door routes answer 404.
-    doorsEnabled: isTrue(env.BEATGALER_DOORS_ENABLED),
+    doorsEnabled,
     // Ola 5: friends and the Inbox, off by default; they also need the doors. While off, /social/v1 answers 404.
-    socialEnabled: isTrue(env.BEATGALER_SOCIAL_ENABLED) && isTrue(env.BEATGALER_DOORS_ENABLED),
+    socialEnabled,
+    historyEnabled,
+    coworkEnabled: historyEnabled && socialEnabled && isTrue(env.BEATGALER_COWORK_ENABLED),
+    // Ola 8: the layered profile picture (/looks/v1), off by default; while off every /looks/v1 route answers 404.
+    looksEnabled: isTrue(env.BEATGALER_LOOKS_ENABLED),
     // Ola 4: where the moderation alerts go (a new report or appeal). Empty: the alert is skipped; the CLI still lists the reports.
     moderationAlertTo: String(env.BEATGALER_MODERATION_ALERT_TO || '').trim(),
     journalDir: String(env.BEATGALER_CATALOG_JOURNAL_DIR || '').trim(),

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fk = require('../../catalog/file-keys.js');
 const ops = require('../../catalog/operations.js');
-const { purposeOf } = require('../../catalog/media.js');
+const { validateSlot } = require('../../catalog/media.js');
 const { testKeyring, testFileKeys, TEST_KEK } = require('../helpers/catalog-file-keys.cjs');
 
 const KEY_ID = '0b8f7e1c-2d3a-4b5c-8d6e-7f8091a2b3c4';
@@ -97,9 +97,9 @@ test('decodeRawKey: solo 32 bytes en base64url canónico; cipherSizeOf replica c
   assert.equal(fk.keyAad(KEY_ID, OWNER), `bg-file-key:v1|${KEY_ID}|${OWNER}|BGE1`);
 });
 
-test('purposeOf: el slot fija el propósito (MASTER y ARTWORK escuchar; PROJECT y FILES:n descargar)', () => {
-  assert.deepEqual(['MASTER', 'ARTWORK', 'PROJECT', 'FILES:0', 'FILES:12'].map(purposeOf), ['LISTEN', 'LISTEN', 'DOWNLOAD', 'DOWNLOAD', 'DOWNLOAD']);
-  for (const bad of ['METADATA', 'FILES:x', '', undefined]) assert.throws(() => purposeOf(bad), TypeError);
+test('validateSlot: acepta solo slots conocidos', () => {
+  assert.deepEqual(['MASTER', 'ARTWORK', 'PROJECT', 'FILES:0', 'FILES:12'].map(validateSlot), [true, true, true, true, true]);
+  for (const bad of ['METADATA', 'FILES:x', '', undefined]) assert.throws(() => validateSlot(bad), TypeError);
 });
 
 test('sentencias de claves: el error no lleva texto de PostgreSQL; 23505 → KEY_ID_TAKEN; un slot sin clave preparada → FILE_KEY_MISSING', async () => {

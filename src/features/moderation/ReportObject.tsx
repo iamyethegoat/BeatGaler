@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
 import { Button, Field, GlassObject, Icon, List, Row, Switch } from "../../design-system/components";
-import { CatalogApiError } from "../library/catalog/catalogHttp";
-import { defaultIdempotencyKey } from "../library/catalog/catalogIdempotencyKey";
-import { evidenceFrom, REASONS, type ReportApi, type ReportInput, type ReportReason, type ReportTarget } from "./reportApi";
+import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
+import { evidenceFrom, REASONS, type SubmitReport, type ReportInput, type ReportReason, type ReportTarget } from "./reportForm";
 import "./moderation.css";
 
 export interface ReportSubject {
@@ -12,7 +11,7 @@ export interface ReportSubject {
 }
 
 export function ReportObject({ api, target, subject, signedIn, onLogin, onClose }: {
-  api: Pick<ReportApi, "report">;
+  api: { report: SubmitReport };
   target: ReportTarget;
   subject: ReportSubject;
   signedIn: boolean;
@@ -32,7 +31,7 @@ export function ReportObject({ api, target, subject, signedIn, onLogin, onClose 
   async function submit() {
     if (sending.current || (copyright && !sworn)) return;
     const evidence = evidenceFrom(copyright ? links : []);
-    if (!evidence) { setProblem("Enter valid HTTPS links. Shorten them if needed."); return; }
+    if (!evidence) { setProblem("Use a shorter link starting with https://."); return; }
     const input: ReportInput = { target, reason, details: details.trim(), evidence, sworn: copyright && sworn };
     const body = JSON.stringify(input);
     if (attempt.current?.body !== body) attempt.current = { body, key: defaultIdempotencyKey() };
@@ -43,16 +42,16 @@ export function ReportObject({ api, target, subject, signedIn, onLogin, onClose 
       await api.report(input, attempt.current.key);
       setState("sent");
     } catch (error) {
-      const refusal = error instanceof CatalogApiError ? error : null;
+      const refusal = error as { status?: number; code?: string; detail?: { reason?: string } } | null;
       if (refusal?.status === 401) setState("login");
       else if (refusal?.code === "EMAIL_NOT_VERIFIED") setState("verify");
       else {
-        const swornRequired = refusal?.code === "SWORN_REQUIRED" || refusal?.detail.reason === "SWORN_REQUIRED";
+        const swornRequired = refusal?.code === "SWORN_REQUIRED" || refusal?.detail?.reason === "SWORN_REQUIRED";
         setState("ready");
         if (swornRequired) setSworn(false);
         setProblem(refusal?.status === 429 ? "You've reached the report limit. Try again later."
           : swornRequired ? "Confirm you own the work or are authorized to act for its owner."
-          : refusal?.detail.reason === "OWN_CONTENT" ? "You can't report your own content."
+          : refusal?.detail?.reason === "OWN_CONTENT" ? "You can't report your own content."
           : refusal?.status === 404 ? "This content is no longer available." : "Couldn't send your report. Try again.");
       }
     } finally {
@@ -71,6 +70,7 @@ export function ReportObject({ api, target, subject, signedIn, onLogin, onClose 
       <p className="o45-text">Reports come from accounts with a verified email, so we can answer you.</p>
       <Button className="vx-wide" variant="primary" size={48} label="Continue with X" onClick={() => onLogin("x")}>Continue with<Icon name="xlogo" /></Button>
       <Button className="vx-wide" size={48} onClick={() => onLogin("email")}>Continue with email</Button>
+      {signedIn && <Button variant="bare" onClick={() => setState("ready")}>Try again</Button>}
     </GlassObject>
   );
   if (state === "verify") return (
@@ -89,7 +89,7 @@ export function ReportObject({ api, target, subject, signedIn, onLogin, onClose 
       ))}</div>
       <div className="o45-stack">
         {copyright && <>
-          <span className="o45-label">Where is the original?</span>
+          <span className="o45-label">Links to the original (optional)</span>
           {links.map((link, index) => <Field key={index} label={`Link ${index + 1}`} icon="link" inputMode="url" placeholder="https://" value={link}
             onChange={(value) => setLinks((list) => list.map((item, at) => at === index ? value : item))} style={{ width: "100%" }} />)}
           {links.length < 5 && <div><Button variant="ghost" icon="plus" onClick={() => setLinks((list) => [...list, ""])}>link</Button></div>}

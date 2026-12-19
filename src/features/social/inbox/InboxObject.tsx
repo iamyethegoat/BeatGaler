@@ -2,6 +2,8 @@
 // Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
 // Closing marks everything shown as read. The one Inbox of the product: moderation notices (Ola 4) come first as rows built by their
 // owner (`notices`); where friends are off (`social` false) it shows only those.
+// Ola 6: a Cowork invitation answers with Accept / Decline on its grant; accepted, it says the item is in your gallery and «Open» goes there.
+// Without the server's cowork capability (`cowork` null) invitations are not shown: nothing here could answer them.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button, GlassObject, List, Row } from "../../../design-system/components";
@@ -12,12 +14,16 @@ import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import type { CatalogCopyTarget } from "../../library/catalog/catalogCommandsApi";
 import type { SaveCopyResult } from "../../library/catalog/catalogCopies";
+import type { CatalogCoworkApi } from "../../library/catalog/catalogCoworkApi";
+import { openCoworkInGallery } from "../cowork/coworkOpen";
+import { coworkErrorText } from "../cowork/coworkText";
+import { useCoworkAnswers } from "../cowork/useCoworkAnswers";
 import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
 import { inboxSummary, useInboxSummary } from "../inboxSummary";
 import { socialView, useSocialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
-import { useInboxPlayer, type AcquireInbox } from "./useInboxPlayer";
+import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
 import { inboxRows } from "./inboxRows";
 import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
 
@@ -29,12 +35,16 @@ const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 
 
 type InboxPorts = {
   acquire?: AcquireInbox;
+  /** Downloads a received beat: the MP3 with its tags and cover. */ file?: InboxFile;
   pauseGallery?: () => void;
   onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
   /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
+  /** Ola 6: answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
+  /** Ola 6: an invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
+  onCoworkAccepted?: () => void;
 };
 
-export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
+export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, cowork = null, onCoworkAccepted, social = true, api = socialApi(), onClose, onChanged, now = Date.now }: InboxPorts & {
   /** Friends are on in Galer Cloud; off: only `notices`. */ social?: boolean; api?: SocialApi; onClose: () => void; /** The counts changed (read, removed, answered): ask for the summary again. */ onChanged?: () => void; now?: () => number;
 }) {
   const [items, setItems] = useState<Notification[] | null>(null);
@@ -44,8 +54,9 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
   const [busy, setBusy] = useState<number | null>(null);
   const saving = useRef(new Set<string>());
   const [copies, setCopies] = useState<Record<string, "saving" | "saved">>({});
-  const player = useInboxPlayer(acquire, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
+  const player = useInboxPlayer(acquire, file, pauseGallery, () => setNotice(errorNotice("Couldn’t play this beat. Try again.")));
   const keys = useRef(actionKeys()).current;
+  const invitations = useCoworkAnswers(cowork);
   // What closing marks as read: up to the newest notice shown, if any shown was unread.
   const read = useRef({ through: 0, unread: false });
   const changed = useRef(onChanged); changed.current = onChanged;
@@ -81,7 +92,19 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     try { await api.dismiss(seq); changed.current?.(); }
     catch (error) { undo(); setNotice(errorNotice(socialErrorText(error))); }
   };
+  const answerInvitation = async (row: InboxRowModel, action: InboxAction) => {
+    if (!row.cowork || busy !== null) return;
+    setBusy(row.seq);
+    try {
+      const outcome = await invitations.answer(row.cowork, row.seq, action);
+      if (outcome === "declined") take(row.seq);
+      if (outcome === "accepted") { setNotice(successNotice("Added to your gallery")); onCoworkAccepted?.(); }
+      changed.current?.();
+    } catch (error) { setNotice(errorNotice(coworkErrorText(error))); }
+    finally { setBusy(null); }
+  };
   const answer = async (row: InboxRowModel, action: InboxAction) => {
+    if (row.cowork) return answerInvitation(row, action);
     if (!row.requestId || busy !== null) return;
     const id = `${action}:${row.requestId}`;
     setBusy(row.seq);
@@ -100,7 +123,14 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     } finally { setBusy(null); }
   };
 
-  const rows = useMemo(() => inboxRows(items ?? [], now()), [items, now]);
+  const rows = useMemo(() => inboxRows(items ?? [], now()).filter((row) => !row.cowork || cowork), [items, now, cowork]);
+  const open = (seq: number) => {
+    const request = invitations.accepted.get(seq);
+    if (!request) return;
+    socialView.go("gallery");
+    onClose();
+    openCoworkInGallery(request);
+  };
   function beatActions(row: InboxRowModel) {
     if (!row.beatId || !row.actor) return undefined;
     const { beatId, actor: { userId: ownerId } } = row;
@@ -110,6 +140,9 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
     return <>
       {acquire && <Button size={36} variant={save ? "primary" : "normal"}
         onClick={() => void player.play(row.seq, ownerId, beatId)}>{player.active === row.seq ? "Stop" : "Play"}</Button>}
+      {player.canDownload && <Button size={36} variant="bare" icon="download" label={'Download ' + (row.beatName || "beat")}
+        onClick={() => void player.download(row.seq, ownerId, beatId, { name: row.beatName ?? "", bpm: row.beatBpm ?? null, key: row.beatKey ?? null, artist: row.actor ? row.actor.handle : null },
+          () => setNotice(errorNotice("Couldn't download this beat. Try again.")))} />}
       {save && <Button size={36} icon={state === "saved" ? "check" : undefined} disabled={Boolean(state)} onClick={async () => {
         if (saving.current.has(key)) return;
         saving.current.add(key);
@@ -140,9 +173,14 @@ export function InboxObject({ acquire, pauseGallery, onSaveCopy, notices, social
       <GlassObject size="medium" title="Inbox" onClose={onClose}>
         <List style={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
           {notices}
-          {rows.map((row) => (
-            <Row key={row.seq} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
-              end={player.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
+          {rows.map((row) => invitations.accepted.has(row.seq) ? (
+            <Row key={row.seq} wrap image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
+              note={`With ${row.actor ? row.actor.displayName || row.actor.handle : "your friend"} · In your gallery`} end={<Button size={36} onClick={() => open(row.seq)}>Open</Button>}
+              // Accepting already took the invitation out of the Inbox in Galer Cloud: removing it here is only local.
+              onRemove={() => { take(row.seq); }} />
+          ) : (
+            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+              end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (
                 <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>

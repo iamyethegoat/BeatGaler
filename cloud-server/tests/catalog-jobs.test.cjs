@@ -110,6 +110,7 @@ const deduplicatedSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operati
 const directSql = deduplicatedSql;
 const purgeSql = deduplicatedSql;
 const workerSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5)";
+// Ola 6 S9: las trazas de transfer verify/commit/reconcile cambian solo porque la lectura de la operación siempre dice si es delegada (OP_SQL).
 const baseline = {
   'bulk': [
     [
@@ -130,14 +131,14 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-verify-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_VERIFY", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    '50c36fedc356dbeac0cc7c9337c3a8d7815d28c2f236f7f4fc9eca3220d9e253',
+    '99783d79feb6285e930502d514401d3154999a170bf51e467b9d7dad4b1c8f84',
   ],
   'transfer commit': [
     [
       ['client', deduplicatedSql,
         [ "job-commit-top-00000000-0000-4000-8000-000000000001", "u", "TRANSFER_COMMIT", "top-00000000-0000-4000-8000-000000000001", "{\"reason\":\"CLIENT_COMMIT\"}" ]],
     ],
-    '67328edd37f785ea43b903459c9a946f5cd80d3bd6e632ca7909e7f5d20da8a9',
+    'f6a660470a8b60e6163be2869401546c685ccebd1521d31c3817d5f0d3935a65',
   ],
   'transfer reconcile': [
     [
@@ -146,7 +147,7 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-00000-69754a4732b8489e", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:segment.segment.segment.segment.segment.segment.0\"}" ]],
     ],
-    '8730e44bc2c3f613cbeef5df969bf198053bb19129554963cf42f5b828dae645',
+    '1088314d73282b1165672a60359994936f9d04d20eed90a1da204198e8f748a5',
   ],
   'direct reconcile': [
     [

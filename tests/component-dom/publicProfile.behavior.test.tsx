@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { BGE1_SCHEME, cipherSizeOf } from "../../src/features/library/catalog/catalogFileCipher";
-import * as transport from "../../src/share/shareTransport";
+import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,9 +10,10 @@ import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootst
 import WebExperience from "../../src/app/WebExperience";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
+import { PublicBeatGrid } from "../../src/features/profile/PublicBeatGrid";
 
 const folderId = "fo-00000000-0000-4000-8000-000000000001";
-const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], image: null, xVerified: false, publicBeats: 3, publicFolders: 1 };
+const profile = { handle: "mika", line: "Producer · Tokyo", colors: ["#765483"], xVerified: false, publicBeats: 3, publicFolders: 1 };
 const folder = { folderId, name: "Late nights", beatCount: 1, coverBeatIds: ["inside"] };
 const beat = (beatId: string, name: string): PublicBeat => ({
   beatId, name, bpm: 120, key: "A minor", tags: ["Dark"], color: null, color2: null, artwork: null,
@@ -77,6 +78,20 @@ async function open(path: string) {
 }
 
 describe("public profile", () => {
+  it.each([false, true])("shows the identity and empty state when isOwner is %s", async isOwner => {
+    const fetcher = vi.fn(async () => Response.json({
+      profile: { ...profile, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    await open("/mika");
+    expect(host.querySelector("h1")?.textContent).toBe("mika");
+    expect(host.querySelector(".vx-hero p")?.textContent).toBe("Producer · Tokyo");
+    expect(host.querySelector(".o45-face")?.textContent).toBe("M");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("No public beats yet");
+    expect(named("Back to Gallery") !== undefined).toBe(isOwner);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("canonicalizes the handle, puts piles first, opens the folder and returns via history", async () => {
     vi.stubGlobal("fetch", server());
     await open("/@MIKA");
@@ -119,7 +134,7 @@ describe("public profile", () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.includes("/social/v1/people?")) return Response.json({ items: [{
-        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "NONE",
+        user: { userId: "u-mika", handle: "mika", displayName: "mika" }, relationship: "NONE",
         counts: { friends: 1 }, status: null,
       }], next: null });
       if (path.endsWith("/friends/requests")) return Response.json({ state: "PENDING", requestId: "r-1" }, { status: 201 });
@@ -186,7 +201,7 @@ describe("public profile", () => {
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/social/v1/people?")) return Response.json({ items: [{
-        user: { userId: "u-mika", handle: "mika", displayName: "mika", avatar: null }, relationship: "FRIEND",
+        user: { userId: "u-mika", handle: "mika", displayName: "mika" }, relationship: "FRIEND",
         counts: { friends: 2 }, status: null,
       }], next: null });
       if (url.endsWith("/catalog/v1/context")) return Response.json({ authority_era: "1", authority_epoch: "2", capabilities: { inboxSend: true } });
@@ -212,7 +227,7 @@ describe("public profile", () => {
     expect(send).not.toHaveBeenCalled();
     await act(async () => (host.querySelector(".bg-row-text b") as HTMLElement).click());
     await click("Send to 1 friend");
-    expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"], allowDownload: false },
+    expect(send).toHaveBeenCalledExactlyOnceWith({ beatIds: ["my-beat"], toUserIds: ["u-mika"] },
       expect.objectContaining({ "X-Catalog-Era": "1", "X-Catalog-Epoch": "2", "Idempotency-Key": expect.any(String) }));
     expect(host.querySelector('[data-notice-tone="success"][role="status"]')?.textContent).toBe("Sent to Inbox");
     await click("Dismiss notice");
@@ -266,25 +281,30 @@ describe("public profile", () => {
     expect(host.querySelector('[role="dialog"] .bg-list img')?.getAttribute("src")).toBe(cover);
   });
 
-  it("offers an actual login link to anonymous visitors and gates both actions", async () => {
+  it("downloads a beat inside a public folder without a session", async () => {
+    const onDownload = vi.fn(async () => {});
+    await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(server())}
+      route={{ handle: "mika", folderId }} onNavigate={vi.fn()} actions={{ signedIn: false, onDownload }} />));
+    await click("More options for Moonlight");
+    await click("Download");
+    expect(onDownload).toHaveBeenCalledExactlyOnceWith(inside);
+  });
+
+  it("offers an actual login link to anonymous visitors and lets them download", async () => {
     const onDownload = vi.fn(async () => {});
     const onSaveCopy = vi.fn(async () => {});
     const api = createPublicProfileApi(server());
-    const render = async (signedIn: boolean, allowed: boolean) => {
+    const render = async (signedIn: boolean) => {
       await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()}
-        actions={{ signedIn, onDownload, canDownload: () => allowed, onSaveCopy, canSaveCopy: () => allowed }} />));
+        actions={{ signedIn, onDownload, onSaveCopy }} />));
       await click("More options for City lights");
     };
-    await render(false, false);
+    await render(false);
     expect(named("Log in")?.getAttribute("href")).toBe("/login");
-    expect(named("Save a copy")).toBeUndefined();
-    expect(named("Download")).toBeUndefined();
-    await click("More options for City lights");
-    await render(false, true);
     expect(named("Save a copy")).toBeUndefined();
     expect(named("Download")).toBeDefined();
     await click("More options for City lights");
-    await render(true, true);
+    await render(true);
     expect(named("Log in")).toBeUndefined();
     await click("Save a copy");
     expect(onSaveCopy).toHaveBeenCalledExactlyOnceWith(loose);
@@ -298,14 +318,14 @@ describe("public profile", () => {
   });
 });
 
-it("a signed-in visitor sees Download and Save a copy only for downloadable beats", async () => {
+it("a signed-in visitor sees Download and Save a copy for every beat", async () => {
   const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
   const session = await import("../../src/features/auth/webSession");
   vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
   vi.spyOn(session, "restoreBeatGalerSession").mockResolvedValue({} as NonNullable<Awaited<ReturnType<typeof session.restoreBeatGalerSession>>>);
   const fallback = server();
   const api = createPublicProfileApi(async input => String(input).includes("/beats?")
-    ? Response.json({ items: [{ ...inside, downloadable: false }, { ...loose, downloadable: true }], nextCursor: null })
+    ? Response.json({ items: [inside, loose], nextCursor: null })
     : fallback(input));
   await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
   await click("More options for City lights");
@@ -313,15 +333,32 @@ it("a signed-in visitor sees Download and Save a copy only for downloadable beat
   expect(named("Save a copy")).toBeDefined();
   await click("More options for City lights");
   await click("More options for Moonlight");
-  expect(named("Download")).toBeUndefined();
-  expect(named("Save a copy")).toBeUndefined();
+  expect(named("Download")).toBeDefined();
+  expect(named("Save a copy")).toBeDefined();
 });
 
-it("plays through a visitor transport, renders artwork and offers only permitted downloads", async () => {
+it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
   vi.stubGlobal("crypto", webcrypto);
-  const close = vi.fn(async () => {});
-  const read = vi.fn(async () => ({ buffer: new Uint8Array([1, 2, 3]).buffer, sha256: "a".repeat(64) }));
-  vi.spyOn(transport, "createShareTransport").mockReturnValue({ read, close, adopt: vi.fn(), ready: vi.fn() });
+  const worker = WebTransportWorkerClient.prototype;
+  vi.spyOn(worker, "prewarm").mockImplementation(() => {});
+  const close = vi.spyOn(worker, "shutdown").mockResolvedValue(undefined);
+  const initialize = vi.spyOn(worker, "initialize").mockResolvedValue(undefined);
+  vi.spyOn(worker, "verifyIdentity").mockResolvedValue(undefined);
+  vi.spyOn(worker, "verifyReady").mockResolvedValue(undefined);
+  const read = vi.spyOn(worker, "catalogRead").mockResolvedValue({ buffer: new Uint8Array([1, 2, 3]).buffer, totalBytes: 3 });
+  const long = { low: 1, high: 0, unsigned: false };
+  const expiresAt = Math.floor(Date.now() / 1000) + 900;
+  const metadata = { msgId: long, nonce: long, tempAuthKeyId: long, tempSessionId: long, expiresAt };
+  vi.spyOn(worker, "prepareTempAuth").mockResolvedValue({ dcId: 2, metadata,
+    bind: async () => ({ authKey: new Uint8Array(256), primaryDcs: { main: { id: 2 } }, sessionState: {} }),
+    destroy: async () => {},
+  } as never);
+  const lease = {
+    mode: "galer-direct-temp-mtproto", session_id: "ds-visitor", user_id: "vs-visitor", transport_id: "tb-501", transport_user_id: "501",
+    generation: 1, credential_version: 1, heartbeat_interval_ms: 60_000, heartbeat_timeout_ms: 300_000, token_rotation_enabled: false,
+    lease_state: "RESERVED", temp_auth_required: true, drawers: [{ chatId: "-100123", writable: false }],
+    temp_auth: { version: 1, dc_id: 2, api_id: 12345, expected_bot_id: "501", expires_at: null, binding: null },
+  };
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
@@ -332,7 +369,17 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   });
   const fallback = server();
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/profiles/mika")) return Response.json({ profile, viewer: { isOwner } });
+    if (String(input).endsWith("/session")) {
+      expect(init?.credentials).toBe("omit");
+      const { tempAuthMetadata, visitor } = JSON.parse(String(init?.body));
+      expect(visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      return Response.json(tempAuthMetadata ? { ...lease, lease_state: "ACTIVE", temp_auth: { ...lease.temp_auth, expires_at: expiresAt,
+        binding: { perm_auth_key_id: long, encrypted_message: "AA==" } } } : lease);
+    }
+    if (String(input).endsWith("/session/stop")) return Response.json({ released: true });
     if (String(input).endsWith("/access")) {
+      expect(init?.credentials).toBe("omit");
       const { items } = JSON.parse(String(init?.body));
       return Response.json({ items: items.map((item: { slotKey: string }) => ({ ...item, access: {
         cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
@@ -341,7 +388,7 @@ it("plays through a visitor transport, renders artwork and offers only permitted
       } })) });
     }
     if (String(input).includes("/beats?")) return Response.json({ items: [
-      { ...inside, downloadable: false, artwork: { revision: "1" } }, { ...loose, downloadable: true },
+      { ...inside, artwork: { revision: "1" } }, { ...loose },
     ], nextCursor: null });
     return fallback(input);
   });
@@ -352,9 +399,21 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   });
   await click("Play Moonlight");
   await vi.waitFor(() => expect(play.mock.instances.some(audio => (audio as unknown as HTMLAudioElement).src.startsWith("blob:test"))).toBe(true));
+  await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector(".bg-playbar")?.textContent).toContain("Moonlight"); });
+  const playbar = (title: string) => host.querySelector<HTMLButtonElement>(`.bg-playbar button[title="${title}"]`);
+  expect(playbar("Add beat")).toBeNull();
+  expect(playbar("More")?.disabled).toBe(true); // no beat actions in the playbar of a profile
+  await act(async () => playbar("Volume")!.click());
+  const slider = host.querySelector<HTMLInputElement>('[aria-label="Volume level"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0.5");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(slider.value).toBe("0.5"); // the slider follows the audio's real volume
   expect(read).toHaveBeenCalledTimes(2);
+  expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ session_id: "ds-visitor" }));
   await click("More options for Moonlight");
-  expect(named("Download")).toBeUndefined();
+  expect(named("Download")).toBeDefined();
   await click("More options for Moonlight");
   await click("More options for City lights");
   expect(named("Download")).toBeDefined();
@@ -362,20 +421,48 @@ it("plays through a visitor transport, renders artwork and offers only permitted
   expect(close).toHaveBeenCalled();
 });
 
-it("uses the same visitor across profile session operations and retries a stale cookie once", async () => {
+it("uses the same cookie-free visitor across profile session operations", async () => {
   const calls: { url: string; body: Record<string, unknown>; keepalive?: boolean }[] = [];
   const api = createPublicProfileApi(async (url, init) => {
+    expect(init?.credentials).toBe("omit");
     calls.push({ url: String(url), body: JSON.parse(String(init?.body)), keepalive: init?.keepalive });
-    return Response.json({}, { status: calls.length === 1 ? 401 : 200 });
+    return Response.json({}, { status: 200 });
   });
   const visitor = api.visitor("mika", new AbortController().signal);
   await visitor.session();
   await visitor.report("lease", 7000);
   await visitor.stop("lease");
-  expect(calls.map(call => call.url)).toEqual(["", "", "/report", "/stop"].map(suffix =>
+  expect(calls.map(call => call.url)).toEqual(["", "/report", "/stop"].map(suffix =>
     "/beatgaler-api/catalog/v1/public/profiles/mika/session" + suffix));
   expect(calls[0].body.visitor).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(calls.every(call => call.body.visitor === calls[0].body.visitor)).toBe(true);
-  expect(calls[2].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
-  expect(calls[3].keepalive).toBe(true);
+  expect(calls[1].body).toMatchObject({ sessionId: "lease", code: "FLOOD_WAIT", retryAfterMs: 7000 });
+  expect(calls[2].keepalive).toBe(true);
+});
+
+it("prepares the first beat at once and any other only when pressed or rested on, not on every pass", () => {
+  vi.useFakeTimers();
+  const prepare = vi.fn();
+  try {
+    act(() => root.render(<PublicBeatGrid folders={[]} beats={[loose, inside, second]} actions={{ signedIn: false, onPlay: vi.fn() }}
+      isOwner={false} prepare={prepare} onFolder={vi.fn()} onDetails={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />));
+    expect(prepare.mock.calls).toEqual([[loose]]);
+    const cover = (name: string) => host.querySelector<HTMLButtonElement>(`[aria-label="Play ${name}"]`)!;
+    const fire = (type: string, target: HTMLElement, relatedTarget: EventTarget | null = null) => act(() => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget }));
+    });
+    fire("pointerover", cover("Moonlight"));
+    act(() => { vi.advanceTimersByTime(100); });
+    fire("pointerout", cover("Moonlight"), document.body);
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(prepare).toHaveBeenCalledTimes(1); // crossed on the way: nothing asked
+    fire("pointerover", cover("Drift"));
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(prepare).toHaveBeenLastCalledWith(second);
+    fire("pointerdown", cover("Moonlight"));
+    expect(prepare).toHaveBeenLastCalledWith(inside); // pressed: at once
+    expect(prepare).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

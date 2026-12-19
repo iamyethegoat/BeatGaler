@@ -80,18 +80,18 @@ async function seedBeats(pool, lib, n) {
 }
 const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
-const doorRow = async (pool, doorId) => (await pool.query('SELECT kind, mode, rights, state, token_hash, token_kek_version, expires_at FROM access_doors WHERE door_id = $1', [doorId])).rows[0];
+const doorRow = async (pool, doorId) => (await pool.query('SELECT kind, mode, state, token_hash, token_kek_version, expires_at FROM access_doors WHERE door_id = $1', [doorId])).rows[0];
 
 test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borrado no), 20 beats por pack, y dos creaciones a la vez con 2 vivos → gana una', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 25);
   const s = sharesOf(pool);
-  const create = (over = {}) => s.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Quick Pack', beatIds: beats.slice(0, 2), allowDownloads: false, expires: '7d', ...over });
+  const create = (over = {}) => s.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Quick Pack', beatIds: beats.slice(0, 2), expires: '7d', ...over });
 
   // (2) beats por pack
   await rejects(create({ beatIds: beats.slice(0, 21) }), 'PACK_BEATS_LIMIT', (e) => e.status === 409 && e.detail.max === 20 && e.detail.count === 21);
   const p1 = (await create({ beatIds: beats.slice(0, 20) })).pack;
-  assert.deepEqual([p1.beatCount, p1.state, p1.allowDownloads], [20, 'ON', false]);
+  assert.deepEqual([p1.beatCount, p1.state], [20, 'ON']);
   await rejects(s.addPackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: p1.packId, expectedVersion: p1.version, beatIds: [beats[20]] }), 'PACK_BEATS_LIMIT',
     (e) => e.detail.max === 20 && e.detail.count === 21);
   const same = await s.addPackBeats({ ...hdrOf(A), idempotencyKey: key(), packId: p1.packId, expectedVersion: p1.version, beatIds: [beats[0]] });
@@ -123,7 +123,7 @@ test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borra
 
   // Bajada de plan: lo creado sigue; con Studio cabe más
   const studio = sharesOf(pool, 'highest_paid');
-  assert.equal((await studio.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Big', beatIds: beats, allowDownloads: true, expires: 'never' })).pack.beatCount, 25);
+  assert.equal((await studio.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Big', beatIds: beats, expires: 'never' })).pack.beatCount, 25);
   await rejects(create(), 'PACK_LIMIT', (e) => e.detail.live === 4);
   assert.equal((await s.summary({ userId: A.userId })).packs.length, 4, 'what the higher plan made keeps working');
 }));
@@ -133,7 +133,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   const beats = await seedBeats(pool, A, 6);
   await seedBeats(pool, B, 1);
   const s = sharesOf(pool);
-  const body = { title: '  Night pack ', beatIds: [beats[2], beats[0], beats[1]], allowDownloads: true, expires: '30d' };
+  const body = { title: '  Night pack ', beatIds: [beats[2], beats[0], beats[1]], expires: '30d' };
 
   // (4) repetición
   const k = key();
@@ -141,7 +141,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   const pack = first.pack;
   assert.equal(first.replay, false);
   assert.match(pack.packId, /^door-[0-9a-f-]{36}$/);
-  assert.deepEqual([pack.title, pack.state, pack.allowDownloads, pack.version, pack.plays, pack.beatCount], ['Night pack', 'ON', true, '1', 0, 3]);
+  assert.deepEqual([pack.title, pack.state, pack.version, pack.plays, pack.beatCount], ['Night pack', 'ON', '1', 0, 3]);
   assert.deepEqual(pack.beats.map((b) => [b.beatId, b.position]), [[beats[2], 0], [beats[0], 1], [beats[1], 2]], 'in the given order');
   assert.deepEqual(pack.beats[1], { beatId: beats[0], position: 1, name: 'Beat 0', bpm: '120', key: 'Cm', color: null, color2: null, hasArtwork: false });
   assert.deepEqual(pack.coverBeatIds, [beats[2], beats[0], beats[1]]);
@@ -149,7 +149,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.deepEqual([again.replay, again.pack.packId, again.pack.path], [true, pack.packId, pack.path]);
   await rejects(s.createPack({ ...hdrOf(A), idempotencyKey: k, ...body, expires: '7d' }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
   const row = await doorRow(pool, pack.packId);
-  assert.deepEqual([row.kind, row.mode, row.rights, row.state, row.token_kek_version], ['PACK', 'OPEN', 'LISTEN_DOWNLOAD', 'ACTIVE', 1]);
+  assert.deepEqual([row.kind, row.mode, row.state, row.token_kek_version], ['PACK', 'OPEN', 'ACTIVE', 1]);
   const days = (Date.parse(row.expires_at) - Date.now()) / 86_400_000;
   assert.ok(days > 29.9 && days <= 30, `expires in 30 days (${days})`);
 
@@ -211,16 +211,14 @@ test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedi
 
   // (7)
   const first = await ask();
-  assert.deepEqual([first.created, first.replay, first.link.state, 'allowDownload' in first.link, first.link.version, first.link.beatId], [true, false, 'ON', false, '1', beats[0]]);
-  assert.deepEqual([(await doorRow(pool, first.link.linkId)).rights, (await doorRow(pool, first.link.linkId)).expires_at], ['LISTEN_DOWNLOAD', null]);
+  assert.deepEqual([first.created, first.replay, first.link.state, first.link.version, first.link.beatId], [true, false, 'ON', '1', beats[0]]);
+  assert.equal((await doorRow(pool, first.link.linkId)).expires_at, null);
   const second = await ask();
   assert.deepEqual([second.created, second.link], [false, first.link], 'the same link, unchanged');
   const off = await s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '1', linkOn: false });
   assert.deepEqual([off.link.state, off.link.version, off.link.path], ['OFF', '2', first.link.path]);
   const on = await ask();
   assert.deepEqual([on.created, on.link.linkId, on.link.state, on.link.version, on.link.path], [false, first.link.linkId, 'ON', '3', first.link.path]);
-  await rejects(ask({ allowDownload: true }), 'INPUT_INVALID');
-  await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '3', allowDownload: false }), 'INPUT_INVALID');
   assert.deepEqual((await ask()).link, on.link);
   await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, linkOn: false }), 'PRECONDITION_REQUIRED');
   await rejects(s.updateLink({ ...hdrOf(A), idempotencyKey: key(), linkId: first.link.linkId, expectedVersion: '4', linkOn: false }), 'VERSION_CONFLICT');
@@ -243,7 +241,7 @@ test('S2 pack desde una selección: los seleccionados de ese momento, en el orde
   const sel = await cmd.createSelection({ ...hdr, setId: set.setId, sort: 'manual', defaultSelected: false, consumerId: 'tab' });
   const picked = await cmd.applySelectionOp({ ...hdr, selectionId: sel.selectionId, selectionVersion: '0', idempotencyKey: key(), op: { kind: 'INCLUDE_IDS', beatIds: [beats[6], beats[1], beats[4]] } });
   const selection = { selectionId: sel.selectionId, selectionVersion: picked.selectionVersion };
-  const make = (over = {}) => s.createPack({ ...hdr, idempotencyKey: key(), title: 'From selection', selection, allowDownloads: false, expires: 'never', ...over });
+  const make = (over = {}) => s.createPack({ ...hdr, idempotencyKey: key(), title: 'From selection', selection, expires: 'never', ...over });
 
   const pack = (await make()).pack;
   assert.deepEqual(pack.beats.map((b) => b.beatId), [beats[1], beats[4], beats[6]], 'the set order (manual), not the click order');
@@ -268,7 +266,7 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   const s = sharesOf(pool);
   const cmd = commands.createCatalogCommands({ pool, authority: auth(pool) });
   const hdr = hdrOf(A);
-  const pack = async (ids) => (await s.createPack({ ...hdr, idempotencyKey: key(), title: 'P', beatIds: ids, allowDownloads: false, expires: '7d' })).pack;
+  const pack = async (ids) => (await s.createPack({ ...hdr, idempotencyKey: key(), title: 'P', beatIds: ids, expires: '7d' })).pack;
   const on = await pack([beats[0], beats[1]]);
   const off = await pack([beats[2]]);
   await s.updatePack({ ...hdr, idempotencyKey: key(), packId: off.packId, expectedVersion: off.version, linkOn: false });
@@ -285,7 +283,7 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 1, [beats[2]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
   assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'createdAt', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
   assert.ok(!Number.isNaN(Date.parse(sum.packs[0].createdAt)), 'the summary carries the creation date the pack days are counted from');
-  assert.deepEqual(sum.links.map((l) => [l.beatId, l.state, 'allowDownload' in l]), [[beats[4], 'ON', false], [beats[5], 'OFF', false]]);
+  assert.deepEqual(sum.links.map((l) => [l.beatId, l.state]), [[beats[4], 'ON'], [beats[5], 'OFF']]);
   assert.deepEqual(Object.keys(sum.links[0]).sort(), ['beatId', 'linkId', 'path', 'state', 'version']);
   assert.deepEqual(sum.limits, { maxPacks: 3, maxPackBeats: 20, livePacks: 2 });
   assert.deepEqual((await s.getPack({ userId: A.userId, packId: on.packId })).beats.map((b) => b.beatId), [beats[0]], 'only ACTIVE beats');

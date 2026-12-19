@@ -24,7 +24,7 @@ export function SelectionDock({ count, status, onSelectAll, onAddToFolder, onQui
       {onAddToFolder && action("folder", "Add to folder", onAddToFolder)}
       {action("pack", "Quick Pack", onQuickPack, onQuickPack ? undefined : "quickPacks")}
       {onSend && action("people", "Send to friend", onSend)}
-      {action("edit", "Edit metadata", onEdit)}
+      {action("edit", "Edit", onEdit)}
       {onUpload && action("youtube", "Upload to YouTube", onUpload)}
       {action("download", "Download", undefined, "bulkDownload")}
       <hr />

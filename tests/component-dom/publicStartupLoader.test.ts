@@ -14,11 +14,8 @@ vi.mock("../../src/features/auth/AuthExperienceGate", () => ({
 }));
 
 describe("public startup overlay", () => {
-  const cover = `blob:${location.origin}/public-cover`;
   it.each([
     { route: "/", heading: "BeatGaler", load: () => import("../../src/features/design/LANDING/LandingPage") },
-    { route: "/report#door=door1&beat=beat1", heading: "Log in to report", load: () => import("../../src/features/moderation/ReportPage") },
-    { route: `/report#door=door1&beat=beat1&title=Night%20Shift&by=producer&cover=${encodeURIComponent(cover)}`, heading: "Report", signedIn: true, load: () => import("../../src/features/moderation/ReportPage") },
     { route: "/save#door=door1&owner=owner1&beat=beat1", heading: "Save a copy", signedIn: true, load: () => import("../../src/features/profile/SavePage") },
   ])("dismisses when $route paints", async ({ route, heading, signedIn, load }) => {
     const html = readFileSync("index.html", "utf8");

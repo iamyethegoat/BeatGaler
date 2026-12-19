@@ -1,6 +1,7 @@
 // Ola 5 · W2 — what each Inbox notice shows, by kind (pure). A kind the Web does not know gives null and is left out, so later
 // waves add kinds without breaking the Web. Words follow the approved Inbox (Studio, Gallery2 Visual).
 import type { Notification, UserCard } from "../socialApi";
+import { coworkInviteNote } from "../cowork/coworkText";
 
 /** A part of the row's title: names go in bold. */
 export type TitlePart = string | { bold: string };
@@ -16,7 +17,13 @@ export interface InboxRowModel {
   actions: InboxAction[];
   /** FRIEND_REQUEST: the request that Accept and Decline answer. */
   requestId?: string;
+  /** COWORK_INVITE: the grant that Accept and Decline answer, what it covers and its name. */
+  cowork?: { grantId: string; target: "BEAT" | "FOLDER"; name: string };
   beatId?: string;
+  beatName?: string;
+  /** BEAT_RECEIVED: what its download is tagged with. */
+  beatBpm?: string;
+  beatKey?: string;
   canSave?: boolean;
   saved?: boolean;
 }
@@ -58,6 +65,14 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const actions = notice.actions.filter((action): action is InboxAction => action === "ACCEPT" || action === "DECLINE");
       return { ...base, actor, title: [{ bold: nameOf(actor) }, " sent you a friend request"], actions, requestId };
     }
+    case "COWORK_INVITE": {
+      const grantId = text(notice.subject.grantId);
+      const target = notice.subject.target === "FOLDER" ? "FOLDER" : "BEAT";
+      const name = text(notice.subject.name) || (target === "FOLDER" ? "a folder" : "a beat");
+      if (!actor || !grantId) return null;
+      const actions = notice.actions.filter((action): action is InboxAction => action === "ACCEPT" || action === "DECLINE");
+      return { ...base, actor, title: [{ bold: nameOf(actor) }, " invited you to ", { bold: name }], note: coworkInviteNote(target), actions, cowork: { grantId, target, name } };
+    }
     case "FRIEND_ACCEPTED":
       if (!actor) return null;
       return { ...base, actor, title: [{ bold: nameOf(actor) }, " accepted your friend request"] };
@@ -69,8 +84,8 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const bpm = first && (text(first.bpm) || (number(first.bpm) ? String(number(first.bpm)) : ""));
       const note = count === 1 && first ? [text(first.name), bpm ? `${bpm} BPM` : "", text(first.key)].filter(Boolean).join(" · ") : beats.map((beat) => text(beat.name)).filter(Boolean).join(", ");
       const beatId = first ? text(first.beatId) : undefined;
-      const canSave = count === 1 && notice.subject.rights === "LISTEN_DOWNLOAD" && notice.actions.includes("SAVE");
-      return { ...base, actor, beatId: notice.actions.includes("PLAY") ? beatId : undefined, canSave, saved: notice.saved, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
+      const canSave = count === 1 && notice.actions.includes("SAVE");
+      return { ...base, actor, beatName: text(first?.name), beatBpm: bpm || undefined, beatKey: text(first?.key) || undefined, beatId: notice.actions.includes("PLAY") ? beatId : undefined, canSave, saved: notice.saved, title: [{ bold: nameOf(actor) }, count === 1 ? " sent you a beat" : ` sent you ${count} beats`], note: note || undefined };
     }
     case "COPY_SAVED": {
       const actors = actorsOf(notice);

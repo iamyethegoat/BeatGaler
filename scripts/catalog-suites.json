@@ -27,6 +27,16 @@
       "requires": [],
       "cases": [
         {
+          "id": "ola6-history-unit",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-history.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
           "id": "fixtures-reproducible",
           "cmd": [
             "node",
@@ -133,6 +143,16 @@
             "--test",
             "--test-reporter=tap",
             "cloud-server/tests/catalog/catalog-queries.test.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola6-cowork-gallery-unit",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-cowork-gallery.test.cjs"
           ],
           "kind": "node-test"
         },
@@ -376,6 +396,17 @@
           ],
           "kind": "node-test",
           "network": "loopback"
+        },
+        {
+          "id": "ola6-catalog-mount",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-ola6-mount.test.cjs"
+          ],
+          "kind": "node-test",
+          "network": "loopback"
         }
       ]
     },
@@ -436,6 +467,40 @@
         "catalog-test-db"
       ],
       "cases": [
+        {
+          "id": "ola6-history-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "cloud-server/tests/catalog/catalog-history.integration.cjs"
+          ],
+          "kind": "node-test"
+        },
+        {
+          "id": "ola6-http-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-ola6-http.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
+        {
+          "id": "ola6-cowork-gallery-integration",
+          "cmd": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-concurrency=1",
+            "cloud-server/tests/catalog/catalog-cowork-gallery.integration.cjs"
+          ],
+          "kind": "node-test",
+          "timeout_ms": 600000
+        },
         {
           "id": "test-db-lifecycle",
           "cmd": [
@@ -1194,18 +1259,6 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/catalog-drawers.integration.cjs"
-          ],
-          "kind": "node-test",
-          "timeout_ms": 900000
-        },
-        {
-          "id": "ola4-catalog-profile-images-integration",
-          "cmd": [
-            "node",
-            "--test",
-            "--test-reporter=tap",
-            "--test-concurrency=1",
-            "cloud-server/tests/catalog/catalog-ola4-profile-images.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000

@@ -37,7 +37,7 @@ async function call(userId, method, path, { body, headers = {} } = {}) {
   return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
 }
 const key = () => ({ 'idempotency-key': crypto.randomUUID() });
-const cardOf = (id) => ({ userId: id, handle: `name-${id}`, displayName: `name-${id}`, avatar: null });
+const cardOf = (id) => ({ userId: id, handle: `name-${id}`, displayName: `name-${id}` });
 
 test.before(async () => {
   await applyMigrations(pool);

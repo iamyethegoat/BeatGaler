@@ -6,8 +6,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
+import { createCatalogHistoryApi, type CatalogHistoryApi } from "./catalogHistoryApi";
+import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkTarget } from "./catalogCoworkApi";
+import { createCoworkReplacer, type CoworkReplace } from "./coworkBeatEdit";
+import { createSharedItems, isSharedKey, type SharedItems } from "./catalogSharedItems";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
-import { createProfileImageUpload, type ProfileImageUpload } from "../../profile/profileImageUpload";
+import { createLooksApi, type LooksApi } from "../../looks/looksApi";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
@@ -50,11 +54,19 @@ export interface CatalogServices {
   /** Ola 4: the owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
   folders?: CatalogFoldersApi | null;
   visibility?: boolean;
-  beatDownload?: boolean;
   /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
   profile?: MyProfileApi | null;
-  profileImages?: ProfileImageUpload | null;
   moderation?: ReportApi;
+  /** Ola 6: versions of one's own beats; null unless the server announces `capabilities.history`. */
+  history?: CatalogHistoryApi | null;
+  /** Ola 6: collaborating on a friend's beats; null unless the server announces `capabilities.cowork`. */
+  cowork?: CatalogCoworkApi | null;
+  /** Ola 6: the beats friends share with me, mixed in the Gallery (with `cowork` only). */
+  sharedItems?: SharedItems | null;
+  /** Ola 6: files and cover of a friend's beat, replaced through its grant (with `cowork` and Direct only). */
+  coworkReplace?: ((target: CoworkTarget) => CoworkReplace) | null;
+  /** Ola 8: the account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
+  looks?: LooksApi | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -98,13 +110,18 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   const disposePreconnect = startDirectPreconnect(directPort, preconnectDelay);
   // Cada primer bloque confirmado por PostgreSQL renueva la copia local de arranque de su identidad exacta (cuenta/vault/era/época/generación).
   const identity = firstBlockCache?.available && context.user_id && context.vault_id && context.generation_id ? identityOf(accountId, context as CatalogContext) : null;
-  const store = createCatalogQueryStore({ api, accountId, initialFilters: withFolderScope(DEFAULT_FILTERS, hasFolders(context)), onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
-  const interaction = createCatalogInteractionStore({ commands, api, accountId: () => accountId });
-  // E71: caché local de prefijos (IndexedDB; clave = cuenta + SHA-256 del archivo completo). La subida guarda el prefijo de los bytes originales.
-  const prefixCache: PrefixCache | null = prefixCacheIn !== undefined ? prefixCacheIn : typeof indexedDB !== "undefined" ? createPrefixCache() : null;
+  const cowork = context.capabilities?.cowork === true ? createCatalogCoworkApi(common) : null;
   // E79: caché persistente de portadas originales (IndexedDB; clave = cuenta + época + archivo + revisión). Se abre al pedir la primera portada.
   const artworkCache: ArtworkCache | null = artworkCacheIn !== undefined ? artworkCacheIn : typeof indexedDB !== "undefined" ? createArtworkCache() : null;
-  const media = createCatalogMediaClient({ ...common, accountId: () => accountId, direct: directPort, prefixCache, artworkCache });
+  // E71: caché local de prefijos (IndexedDB; clave = cuenta + SHA-256 del archivo completo). La subida guarda el prefijo de los bytes originales.
+  const prefixCache: PrefixCache | null = prefixCacheIn !== undefined ? prefixCacheIn : typeof indexedDB !== "undefined" ? createPrefixCache() : null;
+  const ownMedia = createCatalogMediaClient({ ...common, accountId: () => accountId, direct: directPort, prefixCache, artworkCache });
+  // Ola 6: con Cowork, la lista trae lo compartido mezclado; cada beat compartido entra con su clave y todo lo suyo va por su permiso.
+  const sharedItems = cowork ? createSharedItems({ cowork, media: ownMedia }) : null;
+  const media: CatalogMediaClient = sharedItems ? Object.freeze({ ...ownMedia,
+    loadArtwork: (ref, beatId, options) => (isSharedKey(beatId) ? sharedItems.loadArtwork(ref, beatId, options) : ownMedia.loadArtwork(ref, beatId, options)) } satisfies CatalogMediaClient) : ownMedia;
+  const store = createCatalogQueryStore({ api: sharedItems ? sharedItems.wrapApi(api) : api, accountId, initialFilters: withFolderScope(DEFAULT_FILTERS, hasFolders(context)), onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
+  const interaction = createCatalogInteractionStore({ commands, api, accountId: () => accountId });
   const onMasterPrepared = prefixCache ? (file: Blob, spec: { plainSha256: string; mime?: string | null; filename?: string | null }) => {
     if (isMp3Master(spec)) void prefixCache.putFromBlob({ account: accountId, fileSha256: spec.plainSha256, blob: file }).catch(() => {});
   } : undefined;
@@ -123,9 +140,9 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   const playback = createCatalogPlaybackSession({
     api: playbackApi,
     ...playbackSets.service,
-    resolveFile: async (beatId) => { const d = await commands.getBeat(beatId); return d.playback ? { fileId: d.playback.fileId, version: d.version } : null; },
+    resolveFile: async (beatId) => { if (sharedItems && isSharedKey(beatId)) return sharedItems.playbackFile(beatId); const d = await commands.getBeat(beatId); return d.playback ? { fileId: d.playback.fileId, version: d.version } : null; },
     // E71: streaming MSE (prefijo local + resto por rangos) cuando el navegador lo admite; si no, descarga completa como antes.
-    acquireSource: (fileId) => media.acquireStream(fileId, "player"),
+    acquireSource: (fileId, beatId) => (sharedItems && isSharedKey(beatId) ? sharedItems.acquire(beatId) : media.acquireStream(fileId, "player")),
     // Siguiente canción: concesión y prefijo local listos antes de pulsar Next (una precarga fallida solo pierde la ventaja).
     prefetch: (fileId) => { void media.prefetch(fileId).catch(() => {}); },
     accountId: () => accountId,
@@ -142,7 +159,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   ];
   const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect, ...disposePerf];
   const disposeAfterInteraction = [
-    () => media.teardown(),
+    () => { sharedItems?.teardown(); ownMedia.teardown(); },
     () => store.teardown?.(),
     playbackSets.dispose,
   ];
@@ -150,12 +167,13 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
     inboxSend: context.capabilities?.inboxSend ? createSharesApi(common).sendToFriend : undefined,
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
-    beatDownload: context.capabilities?.beatDownload === true,
     visibility: context.capabilities?.visibility === true,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
-    profileImages: context.capabilities?.profile === true && directPort ? createProfileImageUpload({ ...common, direct: directPort }) : null,
+    looks: context.capabilities?.looks === true ? createLooksApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
+    history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
+    cowork, sharedItems, coworkReplace: cowork && directPort ? createCoworkReplacer({ transfer: { ...common, direct: directPort }, accountId }) : null,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();
@@ -202,6 +220,7 @@ export function useLibraryComposition(options: UseLibraryCompositionOptions): { 
           const entry = q && localCandidates ? await Promise.race([cache.pick(localCandidates, identity, filtersKey(q.filters, q.sort, q.order)).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), STARTUP_CACHE_GRACE_MS))]) : null;
           if (cancelled) { void next.teardown(); return; }
           // La revalidación arranca ya (en paralelo al primer render de la copia), no después del montaje.
+          for (const item of entry?.page.items ?? []) next.sharedItems?.remember(item);
           if (entry && q && entry.revision && next.store.seedFirst({ filters: q.filters, sort: q.sort, order: q.order, revision: entry.revision, totalMatched: entry.totalMatched, totalLibrary: entry.totalLibrary, page: entry.page })) void next.store.revalidate();
         }
         servicesRef.current = next; setServices(next);

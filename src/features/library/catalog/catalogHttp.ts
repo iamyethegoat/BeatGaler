@@ -5,7 +5,7 @@
 // cuándo declara Content-Type, cómo lee la respuesta y qué devuelve. El CSRF del `fetch` global (webCsrfFetchCoordinator) se suma
 // a esto en producción porque el fetch por defecto es el global.
 import { getBeatGalerAuthToken, getResolvedCloudApiBase } from "../../auth/webSession";
-import { WEB_CSRF_SESSION_KEY } from "../../auth/webSessionBootstrap";
+import { WEB_CSRF_SESSION_KEY } from "../../../lib/webCsrfToken";
 
 export class CatalogApiError extends Error {
   readonly status: number;

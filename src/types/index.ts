@@ -42,8 +42,9 @@ export interface Beat {
   offline_available?: boolean;
   visibility?: "PUBLIC" | "PRIVATE";
   /** A saved copy of someone else's beat: its files stay as the author made them and it cannot be shared. */
-  downloadable?: boolean;
   copy?: BeatCopy | null;
+  /** Ola 6: a friend's beat shared with me to collaborate (mixed in my Gallery): whose it is. Only the owner rates, shares or removes it. */
+  sharedBy?: { userId: string; handle: string; displayName: string };
 }
 
 /** Where a saved copy came from. `source`: null once the author's account is gone; absent while only the list knows the beat. */

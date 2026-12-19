@@ -2,7 +2,7 @@
 // Ola 3 · S3 — la API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
 // (`node scripts/catalog-check.cjs T14`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
 // insertan en SQL tal como las dejará el almacén del dueño (S2), y la resolución del token y los arriendos de visitante (S4) son dobles.
-// Cubre el SQL propio: página (beats ACTIVE en orden, título, MASTER descargable solo con descargas), puerta viva o 404 (PAUSED, caducada,
+// Cubre el SQL propio: página (beats ACTIVE en orden, título, MASTER para cada beat), puerta viva o 404 (PAUSED, caducada,
 // REVOKED, dueño en cuarentena), acceso por ítem, contador de reproducciones, y el token fuera de los logs. Etiqueta FAKE.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -89,11 +89,11 @@ async function seedBeat(pool, m, lib, name) {
 }
 const beatVersion = async (pool, lib, beatId) => (await pool.query('SELECT version::text AS version FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, beatId])).rows[0].version;
 // Una puerta con token como la dejará el almacén del dueño (S2): solo el hash del token y la versión de la clave que lo derivó.
-async function tokenDoor(pool, lib, { kind, rights = 'LISTEN', beatIds, title = null }) {
+async function tokenDoor(pool, lib, { kind, beatIds, title = null }) {
   const token = crypto.randomBytes(16).toString('base64url');
   const doorId = `door-${crypto.randomUUID()}`;
-  await pool.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash, token_kek_version) VALUES ($1, $2, $3, 'OPEN', $4, $5, 1)`,
-    [lib.userId, doorId, kind, rights, sha(token)]);
+  await pool.query(`INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, 'OPEN', $4, 1)`,
+    [lib.userId, doorId, kind, sha(token)]);
   if (title) await pool.query('INSERT INTO access_door_packs(owner_user_id, door_id, title) VALUES ($1, $2, $3)', [lib.userId, doorId, title]);
   await pool.query(`INSERT INTO access_door_beats(owner_user_id, door_id, beat_id, position) SELECT $1, $2, b.id, (b.ord - 1)::int FROM unnest($3::text[]) WITH ORDINALITY AS b(id, ord)`,
     [lib.userId, doorId, beatIds]);
@@ -121,7 +121,7 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   const foreign = await seedBeat(pool, m, B, 'Other');
   await m.cmd.trashBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: b2, expectedVersion: await beatVersion(pool, A, b2) }] });
   const pack = await tokenDoor(pool, A, { kind: 'PACK', beatIds: [b3, b2, b1], title: 'Night Pack' });
-  const link = await tokenDoor(pool, A, { kind: 'LINK', rights: 'LISTEN_DOWNLOAD', beatIds: [b1] });
+  const link = await tokenDoor(pool, A, { kind: 'LINK', beatIds: [b1] });
 
   const { sharedMedia } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-accounts.publicNameOf) sobre esta base.
@@ -146,26 +146,18 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   try {
     // 1) la página: beats ACTIVE en el orden de la puerta, sin ids de usuario ni de puerta; un beat PRIVATE (sin fila de compartir) suena
     const opened = await share.open(as(pack.token));
-    assert.deepEqual(opened.page.beats.map((b) => [b.beatId, b.name, b.files.length]), [[b3, 'Gamma', 0], [b1, 'Alpha', 0]]);
-    assert.deepEqual([opened.page.kind, opened.page.title, opened.page.ownerName, opened.page.expiresAt, opened.page.downloads], ['PACK', 'Night Pack', 'purp', null, false]);
+    assert.deepEqual(opened.page.beats.map((b) => [b.beatId, b.name, b.files.length]), [[b3, 'Gamma', 1], [b1, 'Alpha', 1]]);
+    assert.deepEqual([opened.page.kind, opened.page.title, opened.page.ownerName, opened.page.expiresAt], ['PACK', 'Night Pack', 'purp', null]);
     assert.deepEqual(opened.prefetch.map((i) => [i.beatId, i.slot]), [[b3, 'MASTER']]);
     assert.equal(opened.session.lease_state, 'RESERVED');
     assert.equal(leases[0].doorId, pack.doorId);
     const json = JSON.stringify(opened);
     for (const id of [A.userId, pack.doorId, pack.token]) assert.equal(json.includes(id), false, 'no owner, door or token in the answer');
 
-    // 2) el enlace con descarga activada: título = nombre del beat y solo el MASTER en files, con su tamaño en claro
-    const toggle = async (downloadable) => m.cmd.patchBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: b1,
-      expectedVersion: await beatVersion(pool, A, b1), sharing: { downloadable } });
-    assert.equal((await share.open(as(link.token))).page.downloads, false);
-    await toggle(true);
     const linked = await share.open(as(link.token));
-    assert.deepEqual([linked.page.kind, linked.page.title, linked.page.downloads], ['LINK', 'Alpha', true]);
+    assert.deepEqual([linked.page.kind, linked.page.title], ['LINK', 'Alpha']);
     assert.deepEqual(linked.page.beats[0].files, [{ slot: 'MASTER', filename: 'beat.mp3', mime: 'audio/mpeg', plainSize: owner.plainSize }]);
 
-    await toggle(false);
-    assert.deepEqual((await share.open(as(link.token))).page.beats[0].files, []);
-    await toggle(true);
 
     // 3) acceso por ítem: la misma clave y referencias que el dueño; fuera de la puerta, en la papelera, PROJECT o FILES:n → null
     const items = [[b1, 'MASTER'], [b1, 'FILES:0'], [b1, 'PROJECT'], [b2, 'MASTER'], [foreign, 'MASTER'], ['b-missing', 'MASTER']].map(([beatId, slot]) => ({ beatId, slot }));
@@ -184,12 +176,11 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
     await rejects404(share.played(as(pack.token, { beatId: foreign })), 'played a beat of another door');
     const stats = (await pool.query('SELECT plays::int AS plays, last_played_at FROM access_door_stats WHERE owner_user_id = $1 AND door_id = $2', [A.userId, pack.doorId])).rows[0];
     assert.equal(stats.plays, 2); assert.ok(stats.last_played_at);
-    // 4b) downloaded: solo donde la puerta deja descargar (el enlace con descarga; el pack de solo escucha no cuenta), aparte de played
-    assert.deepEqual(await share.downloaded(as(pack.token, { beatId: b1 })), { counted: false });
+    assert.deepEqual(await share.downloaded(as(pack.token, { beatId: b1 })), { counted: true });
     assert.deepEqual(await share.downloaded(as(link.token, { beatId: b1 })), { counted: true });
     assert.deepEqual(await share.downloaded(as(link.token, { beatId: b1 })), { counted: false });
     const counters = async (doorId) => (await pool.query('SELECT plays::int AS plays, downloads::int AS downloads, saves::int AS saves FROM access_door_stats WHERE owner_user_id = $1 AND door_id = $2', [A.userId, doorId])).rows[0];
-    assert.deepEqual([await counters(link.doorId), await counters(pack.doorId)], [{ plays: 0, downloads: 1, saves: 0 }, { plays: 2, downloads: 0, saves: 0 }]);
+    assert.deepEqual([await counters(link.doorId), await counters(pack.doorId)], [{ plays: 0, downloads: 1, saves: 0 }, { plays: 2, downloads: 1, saves: 0 }]);
 
     // 5) apagada (PAUSED), caducada y de nuevo encendida
     await pool.query("UPDATE access_doors SET state = 'PAUSED' WHERE door_id = $1", [pack.doorId]);

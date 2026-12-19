@@ -115,17 +115,17 @@ test('S5: el DTO público conserva la calificación, incluido cero', async () =>
 
 test('People: public card projection, pagination and private username fallback', async () => {
   const { searchDiscoverable, loadUserCards } = require('../../catalog/social-profiles');
-  const rows = [{ id: 'a', handle: 'mika', line: 'Producer', image_id: 'photo', email: 'private', profile_id: 'hidden' },
+  const rows = [{ id: 'a', handle: 'mika', line: 'Producer', email: 'private', profile_id: 'hidden' },
     { id: 'b', username: 'friend' }];
   const client = { query: async () => ({ rows }) };
   const page = await searchDiscoverable(client, { q: 'mi', limit: 1, excludeIds: ['self'] });
-  assert.deepEqual(page, { cards: [{ userId: 'a', handle: 'mika', displayName: 'mika', line: 'Producer', avatar: { imageId: 'photo' } }], next: 'mika' });
+  assert.deepEqual(page, { cards: [{ userId: 'a', handle: 'mika', displayName: 'mika', line: 'Producer' }], next: 'mika' });
   const cards = await loadUserCards(client, ['a', 'b']);
   assert.deepEqual(cards.get('a'), page.cards[0]);
-  assert.deepEqual(cards.get('b'), { userId: 'b', handle: 'friend', displayName: 'friend', line: '', avatar: null });
+  assert.deepEqual(cards.get('b'), { userId: 'b', handle: 'friend', displayName: 'friend', line: '' });
 });
 
-test('ensureProfileInTx creates one open PROFILE door governed by the beat download switch', async () => {
+test('ensureProfileInTx creates one open PROFILE door', async () => {
   const { ensureProfileInTx } = require('../../catalog/profiles');
   const doors = [];
   let profile;
@@ -145,5 +145,5 @@ test('ensureProfileInTx creates one open PROFILE door governed by the beat downl
   assert.equal((await ensure()).created, true);
   assert.equal(profile.profile_door_id, 'door-1');
   assert.equal((await ensure()).created, false);
-  assert.deepEqual(doors, [{ uid: 'a', kind: 'PROFILE', mode: 'OPEN', rights: 'LISTEN_DOWNLOAD' }]);
+  assert.deepEqual(doors, [{ uid: 'a', kind: 'PROFILE', mode: 'OPEN' }]);
 });

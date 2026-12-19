@@ -1,0 +1,101 @@
+{
+  "schema": "beatgaler.looks-api-manifest",
+  "version": 2,
+  "task": "Ola8/fase1",
+  "date": "2026-12-19",
+  "note": "Manifiesto de /looks/v1: la foto de perfil por capas (DISENO-OLA8). La lista de endpoints es exactamente la de looks/routes.js (lo comprueba looks-routes.test.cjs).",
+  "prefix": "/looks/v1",
+  "flag": "BEATGALER_LOOKS_ENABLED=true; si no, toda ruta responde 404 NOT_FOUND (también sin sesión).",
+  "auth": "La sesión que acepta el resolvedor del Cloud (cookie + X-BeatGaler-CSRF en escrituras, o Bearer), como /catalog/v1. Sin sesión → 401. Cada ruta actúa solo para el usuario de la sesión.",
+  "common": {
+    "cacheControl": "no-store",
+    "error": "{error, code, detail}",
+    "rateLimited": "429 RATE_LIMITED con Retry-After (segundos) y detail.retryAfterMs",
+    "Layer": "{slot, itemId, asset}; asset = {kind:'COLOR',color} | {kind:'GRADIENT',angle,stops} | {kind:'SVG'|'IMAGE',src,front?,tint?} | {kind:'TILT',degrees}. Las capas vienen en orden de dibujo, de atrás hacia adelante, sobre el marco de 1024. tint:'HEAD' (solo SVG): el fill=\"currentColor\" del SVG se pinta con lo de la cabeza (el color de la silueta puesta).",
+    "Item": "{id, slot, layer, name, asset}",
+    "slots": "BACKGROUND, SILHOUETTE, HEAD, NECK, EYES, HAT, EARS, STICKER, BORDER, TILT (orden de dibujo). Pestañas: Background, Silhouette, Head, Hat, Accessories (NECK, EYES, EARS; a lo sumo 2), Extras (STICKER, BORDER, TILT).",
+    "InviteTier": "{target, item:Item, owned}"
+  },
+  "limits": {
+    "usersPerLookup": 60,
+    "redeemPerHour": 10
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/me",
+      "response": "{created, setup:NONE|STARTED|DONE, invite:{handle|null, joined, paid, month:'AAAA-MM', joinedThisMonth, resetsAt (ISO, inicio del mes siguiente en UTC), tiers:[InviteTier]}|null, version, layers:[Layer], equipped:{SLOT:itemId}, items:[Item+{source, grantedAt, isNew}], locked:[{milestoneId, metric, target, progress, items:[Item]} | {milestoneId:'INVITE_<target>', metric:'INVITES_MONTH', target, progress, resetsAt, items:[Item]}], newCount}",
+      "etag": "W/\"v{version}-{resumen del cuerpo}\"; If-None-Match → 304 (cambia también con el conteo del mes y el cambio de mes)",
+      "note": "Sin perfil creado: created false y layers vacío (la Web dibuja el icono de usuario y ofrece «Create profile»); la colección y las metas igual. Invitaciones (dueño, 19-dic): el conteo es del mes en curso (UTC) y se reinicia el día 1; los premios de 1, 3 y 10 invitaciones rotan cada mes (looks/catalog.json → invites). locked lista los premios de este mes que aún no tienes."
+    },
+    {
+      "method": "POST",
+      "path": "/me/start",
+      "response": "{started, created:true, version, layers, equipped, items, locked, newCount}",
+      "note": "«Create profile»: sortea la foto (fondo y silueta al azar entre los 48 tonos, nunca del mismo tono) y pone las piezas de bienvenida. Una sola vez: repetirlo devuelve la misma foto con started false.",
+      "errors": [
+        "409 LOOKS_NOT_READY (el catálogo aún no tiene colores)"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/me/finish",
+      "response": "{setup:'DONE'}",
+      "note": "Terminó la ventana de «Create profile». La ventana no se cierra, pero todo se guarda en cuanto pasa: con setup STARTED la Web retoma donde se quedó, con la misma foto.",
+      "errors": [
+        "404 NOT_FOUND (aún no hay foto)"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/me",
+      "body": "{version, changes:{SLOT: itemId | null}}",
+      "response": "{version, layers, equipped}",
+      "errors": [
+        "400 INPUT_INVALID (SLOT, ITEM, ITEM_NOT_OWNED, TOO_MANY_ACCESSORIES; BACKGROUND y SILHOUETTE no se quitan)",
+        "409 LOOK_VERSION_CONFLICT {version}"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/me/seen",
+      "response": "{seen}",
+      "note": "Las piezas nuevas ya se vieron."
+    },
+    {
+      "method": "POST",
+      "path": "/me/redeem",
+      "body": "{code}",
+      "response": "{itemId, granted}",
+      "errors": [
+        "404 CODE_NOT_FOUND (no existe, venció o se agotó, sin distinguir)",
+        "429 RATE_LIMITED"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/palette",
+      "response": "{tones:[{tone, background, silhouette}], pieces:[Item]}",
+      "note": "Datos públicos del catálogo para la Web: los tonos del sorteo (la ruleta) y las piezas dibujadas activas (el muro de fotos de ejemplo). Nada de ninguna cuenta."
+    },
+    {
+      "method": "GET",
+      "path": "/users",
+      "query": "ids=a,b,c (hasta 60)",
+      "response": "{looks:{userId:{layers:[Layer]}}}",
+      "note": "Una cuenta sin foto no aparece: la Web dibuja la inicial."
+    },
+    {
+      "method": "POST",
+      "path": "/me/invite",
+      "body": "{handle}",
+      "response": "{claimed, counted}",
+      "note": "La cuenta entró con el link de invitación de alguien (beatgaler.com/i/<@>): se guarda por el id de esa cuenta y CUENTA cuando la cuenta invitada tiene el correo verificado (o entró con Google o X) y subió 5 beats (dueño, 19-dic 17:20 UTC, migración 0112: al reclamar si ya cumple, si no al cumplir); cuenta en el mes en que se cumple y el invitador recibe en ese momento los premios de ese mes que alcanzó; counted dice si ya contó (una vez por meta y mes; lo ganado se queda). Si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir. Solo cuentas nuevas (menos de 14 días); una por cuenta; nunca a ti mismo.",
+      "errors": [
+        "404 INVITE_NOT_FOUND (ese @ no existe)",
+        "409 INVITE_NOT_VALID (es tu propio @ o la cuenta no es nueva)",
+        "429 RATE_LIMITED"
+      ]
+    }
+  ]
+}
