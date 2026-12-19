@@ -30,7 +30,7 @@ export function createCatalogCopies({ commands, newKey = defaultIdempotencyKey }
   const keys = new Map<string, string>();
   return {
     async save(target: CatalogCopyTarget): Promise<SaveCopyResult> {
-      const attempt = JSON.stringify([target.ownerId, target.beatId, target.doorToken ?? null]);
+      const attempt = JSON.stringify([target.ownerId, target.beatId, target.doorToken ?? null, target.grantId ?? null]);
       const key = keys.get(attempt) ?? newKey();
       keys.set(attempt, key);
       let result: SaveCopyResult;

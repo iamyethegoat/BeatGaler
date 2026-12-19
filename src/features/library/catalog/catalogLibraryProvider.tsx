@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
+import { createCatalogHistoryApi, type CatalogHistoryApi } from "./catalogHistoryApi";
+import { createCatalogCoworkApi, type CatalogCoworkApi } from "./catalogCoworkApi";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
@@ -52,6 +54,10 @@ export interface CatalogServices {
   /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
   profile?: MyProfileApi | null;
   moderation?: ReportApi;
+  /** Ola 6: versions of one's own beats; null unless the server announces `capabilities.history`. */
+  history?: CatalogHistoryApi | null;
+  /** Ola 6: collaborating on a friend's beats; null unless the server announces `capabilities.cowork`. */
+  cowork?: CatalogCoworkApi | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -151,6 +157,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
+    history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
+    cowork: context.capabilities?.cowork === true ? createCatalogCoworkApi(common) : null,
     localCaches: createCatalogLocalCaches({ accountId, firstBlockCache: firstBlockCache ?? null, prefixCache, artworkCache }),
     async teardown() {
       for (const dispose of disposeBeforePlayback) dispose();

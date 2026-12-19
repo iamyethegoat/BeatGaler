@@ -18,6 +18,8 @@
 //  - Arranque rápido del audio: una sola petición de concesión por archivo aunque la pidan a la vez Play y la precarga; el prefijo local
 //    se lee en paralelo a la concesión cuando el manifiesto MAIN ya dio el hash del archivo, y solo se usa si la concesión confirma hash y
 //    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (sin Telegram ni arriendos).
+//  - Ola 6: `acquireGranted(grant)`/`grantedFile(grant)` leen con una concesión pedida en cada uso por quien llama (Inbox, una versión
+//    anterior del historial, un beat de Cowork con su grantId): nunca la caché de concesiones, portadas ni MAIN.
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
 import { notePlay } from "../../perf/perfMonitor";
@@ -43,7 +45,10 @@ export interface MediaAccess {
   fileId: string; beatId: string; role: string; slotKey: string; revision: string; filename: string | null; mime: string | null;
   plainSize: number; plainSha256: string | null; cacheKey: string; epoch?: string; revisionLibrary?: string; ttlMs: number; encryption: MediaEncryption;
 }
-type MediaAccessWire = Omit<MediaAccess, "encryption"> & { encryption: MediaEncryption<string> | null };
+/** An access as Galer Cloud sends it (key still as text). The history and Cowork clients return it for `acquireGranted`/`grantedFile`. */
+export type MediaAccessWire = Omit<MediaAccess, "encryption"> & { encryption: MediaEncryption<string> | null };
+/** Asks Galer Cloud for a read grant right now (a shared beat, an earlier version, a beat shared to collaborate). */
+export type MediaGrant = (signal: AbortSignal) => Promise<MediaAccessWire>;
 /** Respuesta sin clave, con otro esquema o con tamaños incoherentes: nunca se lee nada en claro. */
 const keyMissing = (reason: string) => new CatalogApiError(502, "FILE_KEY_MISSING", "Couldn't read the file from Galer Cloud. Try again later.", { reason });
 
@@ -276,31 +281,39 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return streamGrant(a, note, signal, () => acquire(fileId, consumer, { signal }));
   }
 
-  // Inbox (a beat a friend sent): a new grant on every play or download, even if this browser still has the audio in memory. A visitor only
-  // reads the MP3 (MASTER) and its cover (ARTWORK); stems and project are for whoever bought them, and Galer Cloud answers 404 for them.
-  async function inboxAccess(ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal): Promise<MediaAccess> {
+  // A file read with a grant asked for on every play or download, even if this browser still has the audio in memory: someone else's beat
+  // (Inbox, Cowork) or an earlier version of one's own. Nothing of it enters the access cache, the artwork cache or the prefix MAIN.
+  async function grantedAccess(grant: MediaGrant, signal: AbortSignal): Promise<MediaAccess> {
     assertAccount();
-    const path = `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/${slot}/access`;
-    const wire = (await request<MediaAccessWire>("POST", path, { signal, body: {} })).json!;
+    const wire = await grant(signal);
+    assertAccount();
     const a = { ...wire, encryption: await importMediaEncryption(wire.encryption) };
     if (a.plainSize !== a.encryption.parts.reduce((n, p) => n + p.plainSize, 0)) throw keyMissing("PLAIN_SIZE");
     return a;
   }
-  async function acquireInbox(ownerId: string, beatId: string, signal: AbortSignal) {
+  /** Audio for the Playbar from a grant (streamed when it can be, else read whole). */
+  async function acquireGranted(grant: MediaGrant, signal: AbortSignal) {
     const note = notePlay();
-    const a = await inboxAccess(ownerId, beatId, "MASTER", signal);
+    const a = await grantedAccess(grant, signal);
     return streamGrant(a, note, signal, async () => {
       const { blob } = await readFile(a, null, signal, "audio");
       const url = createURL(blob);
       return { url, cacheKey: a.cacheKey, bytes: blob.size, mime: a.mime, release: () => revokeURL(url) };
     });
   }
-  /** The whole file of a received beat, read and checked part by part (for a download). */
-  async function inboxFile(ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal): Promise<{ blob: Blob; mime: string | null }> {
-    const a = await inboxAccess(ownerId, beatId, slot, signal);
+  /** The whole file of a grant, read and checked part by part (for a download or a cover). */
+  async function grantedFile(grant: MediaGrant, signal: AbortSignal): Promise<{ blob: Blob; mime: string | null }> {
+    const a = await grantedAccess(grant, signal);
     const { blob } = await readFile(a, null, signal, "audio"); // someone is waiting for it
     return { blob, mime: a.mime ?? null };
   }
+  // Inbox (a beat a friend sent). A visitor only reads the MP3 (MASTER) and its cover (ARTWORK); stems and project are for whoever bought
+  // them, and Galer Cloud answers 404 for them.
+  const inboxGrant = (ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK"): MediaGrant => async (signal) =>
+    (await request<MediaAccessWire>("POST", `/catalog/v1/shared/${encodeURIComponent(ownerId)}/beats/${encodeURIComponent(beatId)}/files/${slot}/access`, { signal, body: {} })).json!;
+  const acquireInbox = (ownerId: string, beatId: string, signal: AbortSignal) => acquireGranted(inboxGrant(ownerId, beatId, "MASTER"), signal);
+  /** The whole file of a received beat, read and checked part by part (for a download). */
+  const inboxFile = (ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal) => grantedFile(inboxGrant(ownerId, beatId, slot), signal);
 
   async function streamGrant(a: MediaAccess, note: ReturnType<typeof notePlay>, signal: AbortSignal | undefined,
     fallback: () => Promise<MediaLease>): Promise<MediaLease & { stream?: Promise<FeedResult> }> {
@@ -456,6 +469,6 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     account = options.accountId();
   }
 
-  return Object.freeze({ acquireInbox, inboxFile, access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
+  return Object.freeze({ acquireInbox, inboxFile, acquireGranted, grantedFile, access, downloadFile, acquire, acquireStream, prefetch, mainPack, refcount, loadArtwork, invalidate, teardown, metrics });
 }
 export type CatalogMediaClient = ReturnType<typeof createCatalogMediaClient>;
