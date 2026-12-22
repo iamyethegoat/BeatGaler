@@ -63,6 +63,7 @@ export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, my
 }) {
   const enabled = Boolean(api && sharedItems);
   const [folders, setFolders] = useState<SharedFolder[] | null>(null);
+  const [tried, setTried] = useState(false);
   const [menu, setMenu] = useState<{ grantId: string; x: number; y: number } | null>(null);
   const [covers, setCovers] = useState<ReadonlyMap<string, string>>(() => new Map());
   const asked = useRef(new Set<string>());
@@ -74,7 +75,7 @@ export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, my
     if (!api || !sharedItems) return;
     const ticket = ++latest.current;
     // A failed read keeps what was known; the next refresh tries again.
-    api.sharedFolders().then(({ items }) => { if (ticket === latest.current) setFolders(items); }, () => {});
+    api.sharedFolders().then(({ items }) => { if (ticket === latest.current) setFolders(items); }, () => {}).finally(() => setTried(true));
   }, [api, sharedItems]);
   useEffect(() => { refresh(); }, [refresh, revision]);
   useEffect(() => {
@@ -124,11 +125,13 @@ export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, my
     else if (id === "leave") void leave(target);
   }, [leave]);
 
-  if (!enabled) return { enabled: false as const, inFolder: false, head: null, leadCards: [], layer: null, refresh, has: () => false };
+  if (!enabled) return { enabled: false as const, settled: true, inFolder: false, head: null, leadCards: [], layer: null, refresh, has: () => false };
   const menuFolder = menu && folders?.find((item) => item.grantId === menu.grantId);
   const piles = withPiles && folders && !grant && !myFolderOpen && !filtering ? folders : [];
   return {
     enabled: true as const,
+    /** The first read came back (or failed): the piles it will draw are known. */
+    settled: folders !== null || tried,
     /** A shared folder is open: the Gallery shows its beats under `head`. */
     inFolder: Boolean(grant),
     head: folder ? <SharedFolderHeader folder={folder} onPick={(id) => pick(folder, id)} /> : null as ReactNode,

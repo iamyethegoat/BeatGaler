@@ -35,7 +35,12 @@ const PACK_SQL = `SELECT d.door_id, d.state, d.version::text AS version, d.token
     ${STATS_COLUMNS}, (d.expires_at IS NOT NULL AND d.expires_at <= now()) AS expired
   FROM access_doors d JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   LEFT JOIN access_door_stats st ON st.owner_user_id = d.owner_user_id AND st.door_id = d.door_id`;
-const PACK_BEATS_SQL = `SELECT db.beat_id, db.position, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, b.has_artwork
+// The current cover of beat `b` (its file and revision), as folders send it: the owner's page decrypts it with no read of the beat first.
+const ARTWORK_REF = `(SELECT json_build_object('fileId', cf.file_id, 'revision', fv.revision::text) FROM catalog_current_files cf
+    JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
+    WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'ARTWORK')`;
+const PACK_BEATS_SQL = `SELECT db.beat_id, db.position, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2, b.has_artwork,
+    ${ARTWORK_REF} AS artwork
   FROM access_door_beats db JOIN catalog_libraries l ON l.user_id = db.owner_user_id
   JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
   WHERE db.owner_user_id = $1 AND db.door_id = $2 ORDER BY db.position NULLS LAST, db.beat_id`;
@@ -83,7 +88,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   const summaryDto = (r) => ({
     packId: r.door_id, title: r.title, state: r.state === 'ACTIVE' ? 'ON' : 'OFF', createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), plays: Number(r.plays),
     downloads: Number(r.downloads), saves: Number(r.saves),
-    beatCount: r.beat_count, coverBeatIds: r.cover_beat_ids, version: r.version, kek: r.token_kek_version,
+    beatCount: r.beat_count, coverBeatIds: r.covers.map((c) => c.beatId), covers: r.covers, version: r.version, kek: r.token_kek_version,
   });
   // Pack sin borrar del dueño (también caducado), con sus beats ACTIVE en orden; null si no lo hay.
   async function packIn(client, uid, packId) {
@@ -91,9 +96,10 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     if (!r) return null;
     const beats = (await client.query(PACK_BEATS_SQL, [uid, packId])).rows.map((b) => ({
       beatId: b.beat_id, position: b.position, name: b.name, bpm: b.bpm, key: b.key, color: b.color || null, color2: b.color2 || null, hasArtwork: b.has_artwork === true,
+      artwork: b.artwork ?? null,
     }));
     return {
-      ...summaryDto({ ...r, beat_count: beats.length, cover_beat_ids: beats.slice(0, 12).map((b) => b.beatId) }),
+      ...summaryDto({ ...r, beat_count: beats.length, covers: beats.slice(0, 12).map((b) => ({ beatId: b.beatId, artwork: b.artwork })) }),
       state: r.expired ? 'EXPIRED' : r.state === 'ACTIVE' ? 'ON' : 'OFF', beats,
     };
   }
@@ -120,8 +126,10 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
     const read = await libraryTx.read(userId, async ({ client, uid }) => {
       const packs = (await client.query(`SELECT d.door_id, d.state, d.version::text AS version, d.token_kek_version, d.expires_at, d.created_at, p.title, ${STATS_COLUMNS},
           (SELECT count(*)::int FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}) AS beat_count,
-          ARRAY(SELECT db.beat_id FROM access_door_beats db WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id AND ${inGallery('db')}
-            ORDER BY db.position NULLS LAST, db.beat_id LIMIT 12) AS cover_beat_ids
+          (SELECT coalesce(json_agg(json_build_object('beatId', c.beat_id, 'artwork', c.artwork) ORDER BY c.position NULLS LAST, c.beat_id), '[]'::json)
+             FROM (SELECT db.beat_id, db.position, ${ARTWORK_REF} AS artwork FROM access_door_beats db JOIN catalog_libraries l ON l.user_id = db.owner_user_id
+                     JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
+                   WHERE db.owner_user_id = d.owner_user_id AND db.door_id = d.door_id ORDER BY db.position NULLS LAST, db.beat_id LIMIT 12) c) AS covers
         FROM access_doors d JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
         LEFT JOIN access_door_stats st ON st.owner_user_id = d.owner_user_id AND st.door_id = d.door_id
         WHERE d.owner_user_id = $1 AND ${LIVE_PACK} ORDER BY d.created_at DESC, d.door_id`, [uid])).rows.map(summaryDto);

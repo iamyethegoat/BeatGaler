@@ -82,6 +82,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   onInvite?: (folder: CatalogFolder, cover: string | null) => void;
 }) {
   const [folders, setFolders] = useState<CatalogFolder[] | null>(null);
+  const [tried, setTried] = useState(false);
   const [picking, setPicking] = useState<Picking | null>(null);
   const [confirming, setConfirming] = useState<CatalogFolder | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +98,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
     if (!api) return;
     const ticket = ++latest.current;
     // A failed read keeps what was known; the next refresh tries again.
-    api.list().then(({ items }) => { if (ticket === latest.current) { known.current = true; setFolders(items); } }, () => {});
+    api.list().then(({ items }) => { if (ticket === latest.current) { known.current = true; setFolders(items); } }, () => {}).finally(() => setTried(true));
   }, [api]);
   useEffect(() => {
     if (!api) return;
@@ -231,6 +232,8 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   return {
     /** A folder is open: the Gallery shows its beats under `head`. */
     inFolder: Boolean(api && folderId),
+    /** The first read came back (or failed): the piles it will draw are known. */
+    settled: !api || folders !== null || tried,
     head,
     /** The piles, first in the grid: they keep their place while the grid scrolls. */
     leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: <FolderCard folder={item} showVisibility={visibility} want={covers.want} urlOf={covers.urlOf} onOpen={() => { setEdit(null); open(item.folderId); }} onMenu={(x, y) => setContext({ id: item.folderId, x, y })} /> })),

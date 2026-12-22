@@ -5,8 +5,11 @@ import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpO
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
 
 export type PackExpiry = "7d" | "30d" | "never";
-export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; createdAt?: string; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
-interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean }
+/** A cover candidate with its current cover's reference (null: the beat has none), as folders send them. */
+export interface PackCover { beatId: string; artwork: { fileId: string; revision: string } | null }
+export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; createdAt?: string; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[];
+  /** Sent by servers from 2026-12-19 on; an older one sends only `coverBeatIds`. */ covers?: PackCover[]; path: string; version: string }
+interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean; artwork?: PackCover["artwork"] }
 export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; createdAt: string; beats: PackBeat[] }
 export interface ShareLink { linkId: string; beatId: string; state: "ON" | "OFF"; path: string; version: string }
 export interface Shares { packs: PackSummary[]; links: ShareLink[]; sharedBeatIds: string[]; limits: { maxPacks: number; maxPackBeats: number; livePacks: number } }

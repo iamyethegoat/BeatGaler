@@ -9,12 +9,13 @@ const NONE: ReadonlySet<string> = new Set();
 /** `api` null: sharing is off on this server, nothing is asked. */
 export function useShares(api: SharesApi | null) {
   const [shares, setShares] = useState<Shares | null>(null);
+  const [tried, setTried] = useState(false);
   const latest = useRef(0);
   const refresh = useCallback(() => {
     if (!api) return;
     const ticket = ++latest.current;
     // A failed read keeps what was known; the next refresh tries again.
-    api.getShares().then((next) => { if (ticket === latest.current) setShares(next); }, () => {});
+    api.getShares().then((next) => { if (ticket === latest.current) setShares(next); }, () => {}).finally(() => setTried(true));
   }, [api]);
   useEffect(() => {
     if (!api) return;
@@ -24,5 +25,7 @@ export function useShares(api: SharesApi | null) {
     return () => { latest.current++; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [api, refresh]);
   const sharedBeatIds = useMemo(() => (shares ? new Set(shares.sharedBeatIds) : NONE), [shares]);
-  return { shares, sharedBeatIds, refresh };
+  /** The first read came back (or failed), or sharing is off: the Quick Packs row it will draw is known. */
+  const settled = !api || shares !== null || tried;
+  return { shares, sharedBeatIds, refresh, settled };
 }

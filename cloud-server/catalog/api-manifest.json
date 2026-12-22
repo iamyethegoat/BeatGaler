@@ -1020,7 +1020,7 @@
       "headers": "Bearer",
       "response": "200 {packs: PackSummary[] (ON y OFF, más nuevos primero), links: Link[], sharedBeatIds (en algún PACK o LINK encendido y vigente), limits{maxPacks, maxPackBeats, livePacks}}",
       "errors": [],
-      "notes": "PackSummary = {packId, title, state ON|OFF, createdAt, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤12 candidatas; el cliente muestra 3 al azar), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
+      "notes": "PackSummary = {packId, title, state ON|OFF, createdAt, expiresAt, plays, downloads, saves, beatCount, coverBeatIds (≤12 candidatas; el cliente muestra 3 al azar), covers [{beatId, artwork {fileId, revision} | null}] (las mismas candidatas con su portada vigente, como en las carpetas), path, version}; Link = {linkId, beatId, state ON|OFF, path, version}. path es relativo (/p/<token>, /l/<token>): el token se deriva del anillo del servidor y solo se guarda su sha256."
     },
     {
       "status": "delivered",

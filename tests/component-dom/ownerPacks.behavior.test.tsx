@@ -27,7 +27,7 @@ type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt:
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 
 /** The owner's pack routes (§3.2) in front of the catalog fake. */
-function packsServer(inner: typeof fetch, packs: FakePack[]) {
+function packsServer(inner: typeof fetch, packs: FakePack[], gate: Promise<void> = Promise.resolve()) {
   const calls: Call[] = [];
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
   const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
@@ -43,6 +43,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     calls.push({ method, path, headers, body });
     if (path === "/catalog/v1/shares") {
+      await gate;
       const live = packs.filter((pack) => !pack.deleted);
       return json(200, { packs: live.map(summary), links: [], sharedBeatIds: [], limits: { maxPacks: 3, maxPackBeats: 20, livePacks: live.length } });
     }
@@ -93,10 +94,10 @@ const menuItem = (label: string) => buttons().find((b) => b.getAttribute("role")
 const press = (node: Element | undefined | null) => { expect(node).toBeTruthy(); act(() => (node as HTMLElement).click()); };
 const notice = (scope: ParentNode = document) => scope.querySelector(".bg-floating-notice")?.textContent ?? "";
 
-async function mountGallery({ packs = packsOf(), sharing = true }: { packs?: FakePack[]; sharing?: boolean } = {}) {
+async function mountGallery({ packs = packsOf(), sharing = true, sharesGate }: { packs?: FakePack[]; sharing?: boolean; sharesGate?: Promise<void> } = {}) {
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
-  const server = packsServer(catalog.fetchImpl, packs);
+  const server = packsServer(catalog.fetchImpl, packs, sharesGate);
   const services = createCatalogServices({ api: createCatalogFakeApi({ n: 6 }) as never, accountId: "u1", fetchImpl: server.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true } : {} } });
   const host = document.createElement("div"); document.body.appendChild(host);
@@ -111,6 +112,19 @@ async function mountGallery({ packs = packsOf(), sharing = true }: { packs?: Fak
 }
 
 describe("the Quick Packs row", () => {
+  // Pendiente 12: the Gallery shows itself once, with the row already in place (it used to arrive later and push the grid down).
+  it("the startup overlay stays until the Quick Packs are known, and the row is there when it goes", async () => {
+    const overlay = document.createElement("div"); overlay.id = "beatgaler-startup-loader"; document.body.appendChild(overlay);
+    let open!: () => void;
+    const g = await mountGallery({ sharesGate: new Promise<void>((resolve) => { open = resolve; }) });
+    expect(document.getElementById("beatgaler-startup-loader")).not.toBeNull();
+    expect(g.row()).toBeNull();
+    open(); await flush();
+    expect(document.getElementById("beatgaler-startup-loader")).toBeNull();
+    expect(g.row()).not.toBeNull();
+    await g.teardown();
+  });
+
   it("a right click on a pack opens the same Pack options as the «···» of its page", async () => {
     const g = await mountGallery();
     const pack = g.row()!.querySelector("button[data-pack]")!;

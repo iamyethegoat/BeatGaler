@@ -18,7 +18,7 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
   api: SharesApi | null; selection: SharingSelection; planName: string | null; notify: (notice: Notice) => void; onSeePlans: () => void;
   /** The owner's page of a pack (`?pack=`). */ onOpenPack: (packId: string) => void;
 }) {
-  const { shares, sharedBeatIds, refresh } = useShares(api);
+  const { shares, sharedBeatIds, refresh, settled } = useShares(api);
   const [opened, setOpened] = useState<Opened | null>(null);
   const current = useRef({ selection, notify }); current.current = { selection, notify };
 
@@ -49,5 +49,5 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
         onOpen={(pack) => { close(); onOpenPack(pack.packId); }} />
     </ObjectLayer>
   );
-  return { shares, refresh, copy, sharedBeatIds, handlers, layer };
+  return { shares, settled, refresh, copy, sharedBeatIds, handlers, layer };
 }
