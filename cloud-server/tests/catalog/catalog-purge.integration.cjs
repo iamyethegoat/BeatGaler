@@ -388,3 +388,29 @@ test('E81 papelera y restos anteriores: restaurar antes de eliminar definitivame
   await pool.query('UPDATE catalog_libraries SET cleanup_enabled = false WHERE user_id = $1', [lib.userId]);
   await rejects(m.purge.releaseRestoreHold({ ...hdr }), 'CLEANUP_DISABLED');
 }));
+
+test('trash-cli (operador): list y purge sin --apply solo leen; purge --apply sin la confirmación exacta no borra; con ella vacía la papelera de esa biblioteca por la misma purga (PURGED ya, sin esperar al worker) y deja intactas las demás', () => withDb(async (pool) => {
+  const { createTrashCli } = require('../../operator/trash-cli.js');
+  const lib = await nativeLibrary(pool); const other = await nativeLibrary(pool); const m = modules(pool); const m2 = modules(pool);
+  const A = await importBeat(m, lib, 'A', [400]); const B = await importBeat(m, lib, 'B', [300]); const C = await importBeat(m2, other, 'C', [200]);
+  await trashAll(m, lib, [A.beatId]); await trashAll(m2, other, [C.beatId]);
+  const cli = createTrashCli({ pool, confirm: async () => false });
+  const listed = await cli.run(['list']);
+  assert.deepEqual(listed.result.libraries.sort((x, y) => x.userId.localeCompare(y.userId)), [{ userId: lib.userId, beats: 1 }, { userId: other.userId, beats: 1 }].sort((x, y) => x.userId.localeCompare(y.userId)));
+  const dry = await cli.run(['purge', lib.userId]);
+  assert.equal(dry.result.mode, 'dry-run'); assert.deepEqual(dry.result.beatIds, [A.beatId]);
+  await assert.rejects(cli.run(['purge', lib.userId, '--apply']), (e) => e.code === 'NOT_CONFIRMED');
+  await assert.rejects(cli.run(['purge', lib.userId, '--apply', '--confirm', other.userId]), (e) => e.code === 'NOT_CONFIRMED');
+  assert.equal(await beatState(pool, lib.userId, A.beatId), 'TRASH', 'sin confirmación nada cambia');
+  const done = await cli.run(['purge', lib.userId, '--apply', '--confirm', lib.userId]);
+  assert.equal(done.exitCode, 0, JSON.stringify(done.result));
+  assert.equal(done.result.purged, 1); assert.equal(done.result.leftInTrash, 0);
+  assert.equal(await beatState(pool, lib.userId, A.beatId), 'PURGED');
+  assert.equal(await beatState(pool, lib.userId, B.beatId), 'ACTIVE');
+  assert.equal(await beatState(pool, other.userId, C.beatId), 'TRASH', 'otra biblioteca no se toca');
+  assert.deepEqual(await counts(pool, lib.userId), { active: 1, trash: 0, purging: 0, pending: 0 });
+  const again = await cli.run(['purge', lib.userId, '--apply', '--confirm', lib.userId]);
+  assert.equal(again.result.purged, 0, 'papelera vacía: nada que hacer');
+  await assert.rejects(cli.run(['purge']), (e) => e.code === 'USAGE');
+  await assert.rejects(cli.run(['wipe', lib.userId]), (e) => e.code === 'USAGE');
+}));
