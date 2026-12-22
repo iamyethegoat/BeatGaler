@@ -6,10 +6,13 @@
   --bgs-top: 16px;
   height: 100vh; height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
 }
-.bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; padding-top: 92px; padding-bottom: 190px; }
+/* The scrollbar's place is always kept (scrollbar-gutter): a Gallery that grows or shrinks past one screen (a sort, a filter, the first
+   load) never makes the page, centred on it, move sideways when the bar comes or goes. */
+.bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; scrollbar-gutter: stable; padding-top: 92px; padding-bottom: 190px; }
 
 /* The top veil: what scrolls under the header blurs and sinks into the page's colour, fading out downwards.
-   At rest it is not there; it comes in with the first 46px of scroll (--bgs-veil, set by GalleryChrome). */
+   At rest it is not there; it comes in with the first 46px of scroll (its opacity, written on it by GalleryHeader; a page whose header
+   does not follow a scroller hides it with --bgs-veil: 0). */
 .bgs-veil { position: fixed; z-index: 75; left: 0; right: var(--bgs-scrollbar, 0px); top: 0; height: 192px; pointer-events: none; opacity: var(--bgs-veil, 0); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
   -webkit-mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
   mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);

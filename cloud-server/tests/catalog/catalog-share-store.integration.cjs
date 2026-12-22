@@ -143,8 +143,12 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.match(pack.packId, /^door-[0-9a-f-]{36}$/);
   assert.deepEqual([pack.title, pack.state, pack.version, pack.plays, pack.beatCount], ['Night pack', 'ON', '1', 0, 3]);
   assert.deepEqual(pack.beats.map((b) => [b.beatId, b.position]), [[beats[2], 0], [beats[0], 1], [beats[1], 2]], 'in the given order');
-  assert.deepEqual(pack.beats[1], { beatId: beats[0], position: 1, name: 'Beat 0', bpm: '120', key: 'Cm', color: null, color2: null, hasArtwork: false });
+  assert.deepEqual(pack.beats[1], { beatId: beats[0], position: 1, name: 'Beat 0', bpm: '120', key: 'Cm', color: null, color2: null, hasArtwork: false, artwork: null });
   assert.deepEqual(pack.coverBeatIds, [beats[2], beats[0], beats[1]]);
+  // Each candidate comes with its current cover (or null), so the owner's row and page decrypt it without reading the beat first.
+  assert.deepEqual(pack.covers.map((c) => c.beatId), pack.coverBeatIds);
+  for (const c of pack.covers) assert.ok(c.artwork === null || (typeof c.artwork.fileId === 'string' && typeof c.artwork.revision === 'string'));
+  for (const b of pack.beats) assert.ok(b.artwork === null || (b.hasArtwork && typeof b.artwork.fileId === 'string'));
   const again = await s.createPack({ ...hdrOf(A), idempotencyKey: k, ...body });
   assert.deepEqual([again.replay, again.pack.packId, again.pack.path], [true, pack.packId, pack.path]);
   await rejects(s.createPack({ ...hdrOf(A), idempotencyKey: k, ...body, expires: '7d' }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
@@ -284,7 +288,7 @@ test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encend
   const sum = await s.summary({ userId: A.userId });
   assert.deepEqual(sum.sharedBeatIds, [beats[0], beats[4]]);
   assert.deepEqual(sum.packs.map((p) => [p.packId, p.state, p.beatCount, p.coverBeatIds, p.plays, p.downloads, p.saves]), [[off.packId, 'OFF', 2, [beats[2], beats[6]], 0, 0, 0], [on.packId, 'ON', 1, [beats[0]], 12, 3, 1]]);
-  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'createdAt', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
+  assert.deepEqual(Object.keys(sum.packs[0]).sort(), ['beatCount', 'coverBeatIds', 'covers', 'createdAt', 'downloads', 'expiresAt', 'packId', 'path', 'plays', 'saves', 'state', 'title', 'version']);
   assert.ok(!Number.isNaN(Date.parse(sum.packs[0].createdAt)), 'the summary carries the creation date the pack days are counted from');
   assert.deepEqual(sum.links.map((l) => [l.beatId, l.state]), [[beats[4], 'ON'], [beats[5], 'OFF']]);
   assert.deepEqual(Object.keys(sum.links[0]).sort(), ['beatId', 'linkId', 'path', 'state', 'version']);

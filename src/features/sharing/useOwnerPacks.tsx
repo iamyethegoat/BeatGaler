@@ -66,7 +66,14 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   const ids = [...rowPacks.flatMap(packCoverIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
   const key = ids.join("\n");
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
-  const covers = useBeatCovers(wanted, { getBeat, loadArtwork });
+  // The references the server sent with the packs and the page: those covers need no read of their beat.
+  const refs = useMemo(() => {
+    const out = new Map<string, CatalogFileRef | null>();
+    for (const pack of rowPacks) for (const cover of pack.covers ?? []) out.set(cover.beatId, cover.artwork);
+    if (onPage && view.pack) for (const beat of view.pack.beats) if (beat.artwork !== undefined) out.set(beat.beatId, beat.artwork);
+    return out;
+  }, [rowPacks, onPage, view.pack]);
+  const covers = useBeatCovers(wanted, { getBeat, loadArtwork, refs });
 
   const playBeat = (beatId: string) => {
     const known = covers.dtoOf(beatId);

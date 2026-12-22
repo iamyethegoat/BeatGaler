@@ -17,6 +17,8 @@ import "./packs.css";
 const noteOf = (beat: { bpm?: string | number | null; key?: string | null }) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
 /** A row's place while its cover is still on its way, so the rows do not move when it arrives. */
 const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+/** The pack page's pile is 340 px (packs.css): big enough to keep the originals. */
+const PAGE_PILE_PX = 340;
 const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
 
 /** The pack the page shows and the owner's changes to it. `packId` null: no page. */
@@ -111,7 +113,7 @@ export function PackPage({ view, editRequest, onMenu, coverOf, playingId, onPlay
   return (
     <div ref={host} className="bgs-pack" data-pack={pack.packId}>
       <aside>
-        <div className="bg-pile">{pileOf(packCoverIds(pack), coverOf)}</div>
+        <div className="bg-pile">{pileOf(packCoverIds(pack), coverOf, PAGE_PILE_PX)}</div>
         <PackTitle key={pack.packId + editRequest} title={pack.title} editing={editRequest > 0} onRename={(title) => { void view.rename(title); }} />
         <p className="bgs-pack-activity">{packActivityLine(pack)}</p>
         <p>{pack.beatCount} beat{pack.beatCount === 1 ? "" : "s"}</p>

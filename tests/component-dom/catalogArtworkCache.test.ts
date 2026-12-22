@@ -22,6 +22,19 @@ describe("catalogArtworkCache", () => {
     expect(reloaded.metrics).toMatchObject({ hits: 1, misses: 4, entries: 1, bytes: 100 });
   });
 
+  it("findFile (perfil del dueño): solo la copia de esa cuenta, beat, archivo, revisión y tamaño; nunca escribe ni borra", async () => {
+    const backend = memoryArtworkBackend(); const cache = createArtworkCache({ backend });
+    await cache.put({ key: "A|7|f-1|2", account: "A", beatId: "b1", blob: blob(100, 3) });
+    await cache.put({ key: "B|7|f-9|2", account: "B", beatId: "b9", blob: blob(90, 4) });
+    const want = { account: "A", beatId: "b1", fileId: "f-1", revision: "2", size: 100 };
+    expect(await bytesOf(await cache.findFile(want))).toEqual(new Array(100).fill(3)); // la época no hace falta
+    for (const other of [{ account: "B" }, { beatId: "b2" }, { fileId: "f-2" }, { revision: "1" }, { revision: "12" }, { size: 99 }, { fileId: "" }])
+      expect(await cache.findFile({ ...want, ...other })).toBeNull(); // otra cuenta / beat / archivo / revisión anterior o parecida / tamaño
+    expect(await cache.findFile({ account: "A", beatId: "b9", fileId: "f-9", revision: "2", size: 90 })).toBeNull(); // el archivo de otra cuenta
+    expect((await backend.metas()).map((m) => m.key).sort()).toEqual(["A|7|f-1|2", "B|7|f-9|2"]);
+    expect(cache.metrics).toMatchObject({ puts: 2, entries: 2 });
+  });
+
   it("una portada por beat: guardar la nueva borra la anterior; dropBeat (desvinculada) borra solo la de ese beat y cuenta", async () => {
     const backend = memoryArtworkBackend(); const cache = createArtworkCache({ backend });
     await cache.put({ key: "A|1|f-old|1", account: "A", beatId: "b1", blob: blob(50) });

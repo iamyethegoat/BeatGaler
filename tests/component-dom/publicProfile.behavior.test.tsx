@@ -360,7 +360,9 @@ it("a signed-in visitor sees Download and Save a copy for every beat", async () 
   expect(named("Save a copy")).toBeDefined();
 });
 
-it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
+/** The visitor's stack with doubles: the Worker (each read answered with 3 bytes), the lease, object URLs and the profile's server. A
+ *  cover and the MASTER live in their own Telegram message (3 and 4), so a read says which one it is. */
+function visitorStack(isOwner: boolean) {
   vi.stubGlobal("crypto", webcrypto);
   const worker = WebTransportWorkerClient.prototype;
   vi.spyOn(worker, "prewarm").mockImplementation(() => {});
@@ -404,10 +406,10 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
     if (String(input).endsWith("/access")) {
       expect(init?.credentials).toBe("omit");
       const { items } = JSON.parse(String(init?.body));
-      return Response.json({ items: items.map((item: { slotKey: string }) => ({ ...item, access: {
-        cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
+      return Response.json({ items: items.map((item: { beatId: string; slotKey: string }) => ({ ...item, access: {
+        fileId: `f-${item.beatId}-${item.slotKey}`, revision: "1", cacheKey: item.slotKey, plainSize: 3, plainSha256: null, mime: item.slotKey === "MASTER" ? "audio/mpeg" : "image/png",
         encryption: { scheme: BGE1_SCHEME, key: "A".repeat(43), parts: [{ partIndex: 0, plainSize: 3, cipherSize: cipherSizeOf(3),
-          documentId: "1", chatId: "2", messageId: 3, cipherSha256: "a".repeat(64) }] },
+          documentId: "1", chatId: "2", messageId: item.slotKey === "ARTWORK" ? 3 : 4, cipherSha256: "a".repeat(64) }] },
       } })) });
     }
     if (String(input).includes("/beats?")) return Response.json({ items: [
@@ -415,6 +417,11 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
     ], nextCursor: null });
     return fallback(input);
   });
+  return { fetcher, read, play, initialize, close };
+}
+
+it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
+  const { fetcher, read, play, initialize, close } = visitorStack(isOwner);
   await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
   await vi.waitFor(async () => {
     await act(async () => {});
@@ -442,6 +449,62 @@ it.each([false, true])("plays and shows the Playbar and artwork when isOwner is 
   expect(named("Download")).toBeDefined();
   await act(async () => root.render(null));
   expect(close).toHaveBeenCalled();
+});
+
+// Owner (2026-12-19): «on public profiles the covers should load before the audio». The first beat's head waits for the covers on screen.
+it("reads the covers on screen before the first beat's audio head", async () => {
+  const { fetcher, read } = visitorStack(false);
+  const answer = { buffer: new Uint8Array([1, 2, 3]).buffer, totalBytes: 3 };
+  let coverIn!: () => void;
+  read.mockImplementation(async input => {
+    if (input.messageId === 3) await new Promise<void>(resolve => { coverIn = resolve; }); // the cover takes its time
+    return answer;
+  });
+  await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(read.mock.calls.map(([input]) => input.messageId)).toEqual([3]);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(read.mock.calls.map(([input]) => input.messageId)).toEqual([3]); // no audio while the cover on screen is still coming
+  await act(async () => coverIn());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(read.mock.calls.map(([input]) => input.messageId)).toEqual([3, 4]); // ARTWORK, then MASTER
+  });
+  expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test");
+});
+
+// Owner (2026-12-19): «my own profile downloads my beats again; they are the same beats my Gallery already has». The Gallery's cover
+// cache (IndexedDB) is used for the owner's own covers, only for the exact file and revision of the grant and only for the signed-in owner.
+it.each([
+  { isOwner: true, account: "acct-1", coverReads: 0 },
+  { isOwner: false, account: "acct-1", coverReads: 1 }, // the server does not say it is the owner
+  { isOwner: true, account: "acct-2", coverReads: 1 }, // the cache belongs to another account
+])("the owner's own covers come from this browser's Gallery cache: isOwner $isOwner, signed in as $account", async ({ isOwner, account, coverReads }) => {
+  const { createFakeIndexedDb } = await import("../helpers/fakeIndexedDb");
+  const { createArtworkCache } = await import("../../src/features/library/catalog/catalogArtworkCache");
+  const { setActiveWebAccountId } = await import("../../src/features/auth/activeWebAccount");
+  const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
+  const idb = createFakeIndexedDb();
+  // What the Gallery stored: account | epoch | file | revision, the same bytes the grant describes (3 bytes).
+  await createArtworkCache({ idb: idb as unknown as IDBFactory }).put({ key: "acct-1|7|f-inside-ARTWORK|1", account: "acct-1", beatId: "inside", blob: new Blob([new Uint8Array([9, 9, 9])]) });
+  vi.stubGlobal("indexedDB", idb);
+  vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
+  vi.spyOn(webSession, "restoreBeatGalerSession").mockImplementation(async () => {
+    setActiveWebAccountId(account);
+    return { id: account } as NonNullable<Awaited<ReturnType<typeof webSession.restoreBeatGalerSession>>>;
+  });
+  const { fetcher, read } = visitorStack(isOwner);
+  try {
+    await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test");
+      expect(read.mock.calls.some(([input]) => input.messageId === 4)).toBe(true); // the head, after the covers
+    });
+    expect(read.mock.calls.filter(([input]) => input.messageId === 3)).toHaveLength(coverReads);
+  } finally { setActiveWebAccountId(null); }
 });
 
 it("uses the same cookie-free visitor across profile session operations", async () => {

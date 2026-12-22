@@ -179,7 +179,8 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
     kick(); // síncrono, dentro del toque
     void run(c, entry);
   }
-  function prepare(index: number) { if (tracks[index] && !life.signal.aborted) headEntry(index).promise.catch(() => {}); }
+  // The beat that already plays used its head: preparing it again (a late automatic prepare after the tap) would read it twice.
+  function prepare(index: number) { if (tracks[index] && !life.signal.aborted && cur?.index !== index) headEntry(index).promise.catch(() => {}); }
   function neighbor(index: number, direction: 1 | -1) {
     const position = (order ? order.indexOf(index) : index) + direction;
     const target = repeat === "all" ? (position + tracks.length) % tracks.length : position;

@@ -61,6 +61,9 @@ export interface CatalogStoreSnapshot {
   legacy: { requestedOffset: number; resolution: "exact" | "last" | "empty"; resolvedOffset: number } | null;
   /** Bloque sembrado desde la copia local (catalogFirstBlockCache) y aún NO revalidado con PostgreSQL: la UI no debe permitir interacción. */
   provisional: boolean;
+  /** The blocks on show belong to the previous query (another sort, filter or reload) while the first block of the current one
+   *  loads: the Gallery keeps them in place instead of going empty, and swaps them in one go when the new block arrives. */
+  previous: boolean;
   metrics: CatalogStoreMetrics;
 }
 
@@ -117,7 +120,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
 
   const base = (filters: CatalogQueryFilters, sort: CatalogSort, order: CatalogOrder): CatalogStoreSnapshot => ({
     status: "idle", accountId, context: null, filters, sort, order, queryKey: filtersKey(filters, sort, order), queryGeneration: generation, revision: null, totalMatched: null, totalLibrary: null,
-    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false, edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false,
+    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false, edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false, previous: false,
     metrics: { ...metrics },
   });
   let snapshot: CatalogStoreSnapshot = base(options.initialFilters ?? DEFAULT_FILTERS, options.initialSort ?? "rating", "asc");
@@ -237,7 +240,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     staleRecoveredInGeneration = true;
     metrics.staleRecoveries++;
     controller?.abort(); controller = null; inflight = {};
-    publish({ blocks: [], revision: null, totalMatched: null, staleReset: true, edgeError: null, status: "loading", provisional: false });
+    publish({ blocks: [], revision: null, totalMatched: null, staleReset: true, edgeError: null, status: "loading", provisional: false, previous: false });
     await loadFirst({ keepGeneration: true });
   }
   /** Sustituye los bloques residentes por `page` (y, en una actualización en el sitio, por las páginas contiguas que la siguen). */
@@ -250,7 +253,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     }
     const blocks = evict([page, ...following].map(toBlock));
     const status: CatalogStoreStatus = page.items.length === 0 ? (page.totalLibrary === 0 ? "empty" : "no-results") : "ready";
-    publish({ status, blocks, revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, edgeError: null, legacy, provisional: false });
+    publish({ status, blocks, revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, edgeError: null, legacy, provisional: false, previous: false });
     if (cacheable && page.startOrdinal === 0) { try { options.onFirstPage?.(page, { filters: snapshot.filters, sort: snapshot.sort, order: snapshot.order, queryKey: snapshot.queryKey }); } catch { /* la copia local nunca rompe la Gallery */ } }
   }
   function listRequest(extra: { cursor?: string | null; edge?: "last" | null; includeTotal?: boolean }) {
@@ -267,11 +270,22 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     else publish({ status: r.status, edgeError: r.status === "offline" ? errorOf(r.error, "first") : errorOf(r.error, "first") });
     return r;
   }
+  // A new query (sort, filter, folder, reload) keeps the confirmed cards of the previous one on show (`previous`) until its first block
+  // arrives, and swaps them in one publish: the Gallery never goes empty for the length of a request (owner, 2026-12-19: «que no
+  // desaparezcan»), so its height, the scrollbar and everything centred on the page stay put. If the new query fails, those cards go and
+  // the normal error state shows: nothing of another query is ever presented as its result. A retry or a stale recovery starts empty.
   async function loadFirst(opts: { keepGeneration?: boolean } = {}): Promise<void> {
     if (!opts.keepGeneration) newGeneration();
     const gen = generation;
-    publish({ status: snapshot.context ? "loading" : snapshot.status, blocks: [], revision: null, totalMatched: null, legacy: null, provisional: false });
-    return run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
+    const keep = !opts.keepGeneration && snapshot.blocks.length > 0 && !snapshot.provisional && snapshot.status === "ready";
+    if (keep) publish({ status: "loading", legacy: null, previous: true });
+    else publish({ status: snapshot.context ? "loading" : snapshot.status, blocks: [], revision: null, totalMatched: null, legacy: null, provisional: false, previous: false });
+    await run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
+    // Still showing the previous query's cards after the request: it failed (an update in place that took over keeps them until it lands).
+    if (!destroyed && gen === generation && snapshot.previous && snapshot.edgeError) {
+      const e = snapshot.edgeError;
+      publish({ blocks: [], revision: null, totalMatched: null, previous: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error" });
+    }
   }
   // Siembra la copia local (solo con el store recién creado y vacío). Queda `provisional` hasta `revalidate()`.
   function seedFirst(seed: CatalogSeed): boolean {
@@ -302,21 +316,21 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   async function loadLast(): Promise<void> {
     newGeneration();
     const gen = generation;
-    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, legacy: null });
+    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, legacy: null, previous: false });
     return run("first", gen, (signal) => api.listBeats(listRequest({ edge: "last" }), signal), (page) => applyFirst(page));
   }
   // Reapertura por resumeCursor (bgAnchor): misma ruta GET /beats; cursor ajeno/viejo → 400/409 manejados (stale → recuperación).
   async function loadResume(cursor: string): Promise<void> {
     newGeneration();
     const gen = generation;
-    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, legacy: null });
+    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, legacy: null, previous: false });
     return run("first", gen, (signal) => api.listBeats(listRequest({ cursor }), signal), (page) => applyFirst(page));
   }
   // bgPage legacy → resolver §5.2 → bloque + ancla (una sola resolución por llegada). El resolver solo conoce el orden propio de cada sort ("asc").
   async function loadLegacy(offset: number): Promise<void> {
     newGeneration();
     const gen = generation;
-    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, filters: DEFAULT_FILTERS, order: "asc", queryKey: filtersKey(DEFAULT_FILTERS, snapshot.sort) });
+    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, previous: false, filters: DEFAULT_FILTERS, order: "asc", queryKey: filtersKey(DEFAULT_FILTERS, snapshot.sort) });
     return run("first", gen, (signal) => api.legacyNavigation(offset, snapshot.sort, signal), (page) => {
       const lp = page as CatalogLegacyPage;
       applyFirst(lp, { requestedOffset: lp.requestedOffset, resolution: lp.resolution, resolvedOffset: lp.resolvedOffset });

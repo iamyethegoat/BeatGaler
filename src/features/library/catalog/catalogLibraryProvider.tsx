@@ -21,6 +21,7 @@ import { createCatalogCommandsApi } from "./catalogCommandsApi";
 import { createSharesApi, type SharesApi } from "../../sharing/sharesApi";
 import { createCatalogInteractionStore, type CatalogInteractionStore } from "./catalogInteractionStore";
 import { createCatalogMediaClient, type CatalogMediaClient } from "./catalogMediaClient";
+import { coverThumbs } from "../../../lib/coverThumbs";
 import { createCatalogMutations, type CatalogMutations } from "./catalogMutations";
 import { prepareCatalogFiles } from "./catalogFilePrep";
 import { createCatalogPlaybackSession, type CatalogPlaybackSession, type PlaybackApi } from "./catalogPlaybackSession";
@@ -150,6 +151,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   // Contexto del informe de rendimiento (`beatgalerreport`): se lee solo al registrar un bloqueo o al pedir el informe.
   const disposePerf = [
     registerPerfSource("media", () => ({ ...media.metrics })),
+    registerPerfSource("coverThumbs", () => ({ ...coverThumbs.metrics })),
     registerPerfSource("prefix", () => (prefixCache ? { available: prefixCache.available, ...prefixCache.metrics } : { available: false })),
     registerPerfSource("mainPack", () => {
       if (!mainPack) return { enabled: false };
@@ -159,7 +161,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   ];
   const disposeBeforePlayback = [mainPackLifecycle.dispose, disposePreconnect, ...disposePerf];
   const disposeAfterInteraction = [
-    () => { sharedItems?.teardown(); ownMedia.teardown(); },
+    () => { sharedItems?.teardown(); ownMedia.teardown(); coverThumbs.clear(); }, // the display-size copies of this account's covers too
     () => store.teardown?.(),
     playbackSets.dispose,
   ];

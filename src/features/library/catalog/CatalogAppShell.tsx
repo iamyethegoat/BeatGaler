@@ -65,6 +65,20 @@ const readXConnected = () => getBeatGalerAccountInfo().then((account) => Boolean
 // Publisher's files (otherwise its video worker would be left in the output, unused).
 const PublisherPanel = publisherEnabled ? lazy(() => import("../../publishing/PublisherPanel")) : null;
 const NO_BEATS: Beat[] = [];
+const STARTUP_REVEAL_MAX_MS = 1200;
+
+/** Takes the startup overlay away when `ready`, or after STARTUP_REVEAL_MAX_MS at most; true from then on. */
+function useGalleryReveal(ready: boolean): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (shown) return;
+    if (ready) { setShown(true); return; }
+    const timer = window.setTimeout(() => setShown(true), STARTUP_REVEAL_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready, shown]);
+  useEffect(() => { if (shown) dismissBeatGalerStartupLoader(); }, [shown]);
+  return shown;
+}
 
 export interface CatalogAppShellProps {
   services: CatalogServices;
@@ -108,8 +122,6 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
     selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open,
     select: (beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); } });
-  // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
-  useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
   // imagen sobre cualquier zona de una BeatCard → portada; MP3/WAV sobre una BeatCard → reemplazo de audio con confirmación; MP3/WAV fuera → beat nuevo (AddBeatModal con `initialFile`).
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
@@ -219,6 +231,12 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
     selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: scope.selection.selectedBeats.map((beat) => beat.id) },
     isShared: shared.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null });
+  // Pendiente 12: the Gallery shows itself once, in its final shape. The startup overlay (#beatgaler-startup-loader) stays until the beats
+  // (the local copy or the first block) and everything that goes above them — the tags in the header, the Quick Packs row, my folders'
+  // piles, the folders shared with me — are known, so nothing arrives later and pushes the grid down. It never waits more than STARTUP_REVEAL_MAX_MS.
+  // (V09: in POSTGRES only this shell takes the overlay away; left there, it would block the clicks.)
+  const listKnown = snapshot.blocks.length > 0 || !["idle", "resolving", "loading"].includes(snapshot.status);
+  const revealed = useGalleryReveal(listKnown && scope.filters.tagsKnown && sharing.settled && folders.settled && sharedFolders.settled);
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
@@ -258,7 +276,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   };
   return (
     // Copia local aún no revalidada con PostgreSQL: misma presentación, pero sin interacción (inert) hasta que llegue el primer bloque vigente.
-    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined}
+    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined} data-gallery-revealed={revealed ? "true" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}

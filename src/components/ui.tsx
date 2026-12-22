@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { drawProceduralBeatBackground } from "../lib/proceduralBeatBackground";
+import { useCoverThumb } from "../lib/coverThumbs";
 
 // ── Artwork ──────────────────────────────────────────────────
 // Fondo procedural de un beat SIN portada, dibujado directamente en un <canvas> (mismas operaciones y píxeles que la imagen PNG de antes):
@@ -17,10 +18,12 @@ export function Artwork({
   size?: number;
   gallery?: boolean;
 }) {
-  const artworkSrc = beat.image_preview_base64 || beat.image_base64;
-  // Portada que aún se carga (catálogo): mismo fondo que una portada cuyo <img> todavía no se decodificó. El fondo procedural es el diseño
-  // de los beats SIN portada; antes se generaba también aquí y parpadeaba justo antes de la portada real (E80).
-  const pending = !artworkSrc && beat.artwork_pending === true;
+  const cover = beat.image_preview_base64 || beat.image_base64;
+  // A small slot (a card, the Playbar) shows the cover at its display size, never the decoded original (coverThumbs.ts).
+  const artworkSrc = useCoverThumb(cover, size);
+  // Portada que aún se carga (catálogo, o su copia a tamaño de pantalla): mismo fondo que una portada cuyo <img> todavía no se decodificó.
+  // El fondo procedural es el diseño de los beats SIN portada; antes se generaba también aquí y parpadeaba justo antes de la portada real (E80).
+  const pending = !artworkSrc && (Boolean(cover) || beat.artwork_pending === true);
   const [proceduralUnavailable, setProceduralUnavailable] = useState<string | null>(null);
   const procedural = !artworkSrc && !pending && proceduralUnavailable !== beat.id;
   const initials = beat.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -35,7 +38,7 @@ export function Artwork({
     }} data-artwork-pending={pending ? "true" : undefined}>
       {procedural && <ProceduralCanvas beatId={beat.id} label={gallery ? beat.name : undefined} onUnavailable={() => setProceduralUnavailable(beat.id)} />}
       {artworkSrc ? (
-        <img src={artworkSrc} style={{ width: "100%", height: "100%", objectFit: "cover" }} alt={beat.name} />
+        <img src={artworkSrc} decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }} alt={beat.name} />
       ) : pending || (gallery && procedural) ? null : (
         <span style={{
           position: "absolute", bottom: 8, left: 10,

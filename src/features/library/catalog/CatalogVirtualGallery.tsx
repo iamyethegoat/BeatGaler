@@ -92,7 +92,7 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
     {snapshot.staleReset && <div role="status" className="bg-root bg-catalog-track-notice" data-catalog-stale-reset="true">Your library changed; the start was reloaded with your filters.</div>}
     {snapshot.legacy && snapshot.legacy.resolution === "last" && <div role="status" className="bg-root bg-catalog-track-notice" data-catalog-legacy="last">The position in the old link no longer exists; the last block was opened.</div>}
     <div ref={trackRef} className="bg-root bg-catalog-track" role="feed" aria-busy={snapshot.status === "loading" || snapshot.status === "resolving" || snapshot.loadingForward || snapshot.loadingBackward}
-      data-catalog-generation={snapshot.queryGeneration} data-catalog-revision={snapshot.revision ?? ""} data-resident-rows={residentRows} style={{ height: statusLike ? undefined : height }}>
+      data-catalog-generation={snapshot.queryGeneration} data-catalog-previous={snapshot.previous ? "true" : undefined} data-catalog-revision={snapshot.revision ?? ""} data-resident-rows={residentRows} style={{ height: statusLike ? undefined : height }}>
       {statusLike && (
         <div className="bg-catalog-status" role="status" data-catalog-state={snapshot.status}>
           <b>{snapshot.status === "error" && error?.code === "LEGACY_OFFSET_UNRESOLVABLE" ? LEGACY_UNRESOLVABLE_COPY : sharedEmpty ? SHARED_EMPTY.title : STATUS_COPY[snapshot.status] ?? STATUS_COPY.error}</b>
@@ -111,11 +111,12 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
           {error && error.direction === "backward" ? <Button size={36} onClick={() => { void store.retry(); }}>Retry</Button> : null}
         </div>
       )}
+      {/* Rows are keyed by place, not by query: when a new sort or filter lands, a card that keeps its row keeps its node (and its cover). */}
       {!statusLike && Array.from({ length: Math.max(0, range.end - range.start) }, (_, k) => range.start + k).map((globalRow) => {
         const positions = ordinalsOfRow(globalRow, geometry.columns, Number.MAX_SAFE_INTEGER);
         const ordinals = positions.filter((p) => p >= lead).map((p) => p - lead).filter((i) => i >= snapshot.firstOrdinal && i < snapshot.endOrdinal);
         return (
-          <div key={`${snapshot.queryGeneration}:${geometry.columns}:${globalRow}`} className="bg-catalog-row" role="presentation" data-catalog-row={globalRow} style={{ top: topOf(globalRow), height: geometry.rowHeight }}>
+          <div key={`${geometry.columns}:${globalRow}`} className="bg-catalog-row" role="presentation" data-catalog-row={globalRow} style={{ top: topOf(globalRow), height: geometry.rowHeight }}>
             {positions.filter((p) => p < lead).map((p) => (
               <article key={`lead:${leadCards[p].id}`} className="lab-gallery-item" {...{ [leadCards[p].kind === "folder" ? "data-folder-card" : "data-pending-import"]: leadCards[p].id }}>{leadCards[p].node}</article>
             ))}

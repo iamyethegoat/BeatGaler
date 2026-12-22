@@ -19,7 +19,7 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
   /** The owner's page of a pack (`?pack=`). */ onOpenPack: (packId: string) => void;
   /** Select mode with this beat already chosen: «Quick Pack» of one beat starts the pick of the others. */ select: (beat: Beat) => void;
 }) {
-  const { shares, sharedBeatIds, refresh } = useShares(api);
+  const { shares, sharedBeatIds, refresh, settled } = useShares(api);
   const [opened, setOpened] = useState<Opened | null>(null);
   const current = useRef({ selection, notify, select }); current.current = { selection, notify, select };
 
@@ -55,5 +55,5 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
         onOpen={(pack) => { close(); onOpenPack(pack.packId); }} />
     </ObjectLayer>
   );
-  return { shares, refresh, copy, sharedBeatIds, handlers, layer };
+  return { shares, settled, refresh, copy, sharedBeatIds, handlers, layer };
 }
