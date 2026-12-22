@@ -214,6 +214,68 @@ describe("Settings commercial truth", () => {
     await view.close();
   });
 
+  it("hides Monthly / Yearly until Galer Cloud sells a yearly price", async () => {
+    const view = await mount(); await view.click("Plan");
+    expect(view.host.querySelector('[role="group"][aria-label="Billing"]')).toBeNull();
+    expect(view.host.textContent).toContain("USD 6.99 / month");
+    await view.close();
+  });
+
+  it("switches the cards to yearly prices and buys the yearly offer", async () => {
+    // Polar's full prices are 83.88 and 143.88, with automatic discounts to 49 (first year) and 99 (every year).
+    const year = { entry: [4900, 8388, true], highest: [9900, 14388, false] } as Record<string, [number, number, boolean]>;
+    api.catalog.mockResolvedValue(catalog.map(item => item.id === "free" ? item : {
+      ...item, prices: [item.price, { amount_minor: year[item.price.offer_id!][0], list_amount_minor: year[item.price.offer_id!][1], discount_first_year: year[item.price.offer_id!][2],
+        currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
+    }));
+    const view = await mount(); await view.click("Plan");
+    const group = view.host.querySelector('[role="group"][aria-label="Billing"]')!;
+    expect(Array.from(group.querySelectorAll("button"), button => [button.textContent, button.getAttribute("aria-pressed")]))
+      .toEqual([["Monthly", "true"], ["Yearly", "false"]]);
+    expect(view.host.textContent).toContain("USD 6.99 / month");
+    await view.click("Yearly");
+    expect(view.host.textContent).toContain("USD 49.00 / year");
+    expect(view.host.textContent).toContain("USD 99.00 / year");
+    expect(view.host.textContent).not.toContain("/ month");
+    // Polar's full price struck through and the real saving, as Polar's payment page shows it: 49 against 83.88 is 41 %, 99 against 143.88 is 31 %.
+    expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => node.textContent))
+      .toEqual(["USD 83.88Save 41% the first year", "USD 143.88Save 31%"]);
+    const choices = Array.from(view.host.querySelectorAll("button")).filter(button => isChoice(button));
+    await act(async () => { choices[1].click(); await Promise.resolve(); });
+    // The price shown goes with the purchase: Galer Cloud charges nothing if Polar's price is no longer that one.
+    expect(api.checkout.mock.calls.map(call => [call[0], call[2]])).toEqual([["highest_year", 9900]]);
+    await view.close();
+  });
+
+  it("shows the new yearly price when it changed before paying, without charging the old one", async () => {
+    let yearPrice = 4900;
+    api.catalog.mockImplementation(async () => catalog.map(item => item.id === "free" ? item : {
+      ...item, prices: [item.price, { amount_minor: item.id === "paid_entry" ? yearPrice : 9900, currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
+    }));
+    api.checkout.mockImplementation(async () => { yearPrice = 3900; throw Object.assign(new Error("changed"), { code: "BILLING_OFFER_PRICE_CHANGED" }); });
+    const view = await mount(); await view.click("Plan"); await view.click("Yearly");
+    expect(view.host.textContent).toContain("USD 49.00 / year");
+    await view.click("Get Producer");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("The price just changed");
+    expect(view.host.textContent).toContain("USD 39.00 / year");
+    expect(api.embed).not.toHaveBeenCalled();
+    await view.close();
+  });
+
+  it("opens a yearly subscriber on Yearly and says the plan is billed yearly", async () => {
+    api.catalog.mockResolvedValue(catalog.map(item => item.id === "free" ? item : {
+      ...item, prices: [item.price, { amount_minor: item.price.amount_minor * 10, currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
+    }));
+    const yearly = plan("paid_entry", false);
+    yearly.access.billing = { ...yearly.access.billing, interval: "year" } as typeof yearly.access.billing;
+    api.plan.mockResolvedValue(yearly);
+    const view = await mount(); await view.click("Plan");
+    expect(view.host.querySelector('[role="group"][aria-label="Billing"] [aria-pressed="true"]')?.textContent).toBe("Yearly");
+    expect(view.host.textContent).toContain("Billed yearly");
+    await view.close();
+  });
+
   it("fails closed when plan or catalog requests fail", async () => {
     api.plan.mockRejectedValue(new Error("offline")); api.catalog.mockRejectedValue(new Error("offline"));
     const view = await mount(); await view.click("Plan");

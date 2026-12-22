@@ -5,6 +5,7 @@
 // Callers must provide the server instant explicitly through `now`.
 
 const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
+const { OFFER_DEFINITIONS } = require('./billing-commercial-catalog');
 
 class BillingAccessInputError extends Error {
   constructor(message, code = 'BILLING_ACCESS_INVALID_INPUT') {
@@ -90,6 +91,8 @@ function normalizedSubscription(subscription, catalog) {
     cancelAtPeriodEnd: Boolean(firstDefined(source, ['cancelAtPeriodEnd', 'cancel_at_period_end'])),
     nextPlanId,
     nextInterval: firstDefined(source, ['nextInterval', 'next_interval', 'pendingInterval', 'pending_interval']),
+    // The interval the subscription is billed on now, from the offer it was bought with (null for an unknown offer).
+    interval: OFFER_DEFINITIONS[firstDefined(source, ['offerId', 'offer_id'])]?.interval ?? null,
     nextPlanEffectiveAt: timestamp(
       firstDefined(source, ['nextPlanEffectiveAt', 'next_plan_effective_at', 'pendingPlanEffectiveAt', 'pending_plan_effective_at']),
       'subscription.nextPlanEffectiveAt',
@@ -279,6 +282,7 @@ function resolveBillingAccess({
       endedAt: normalized.endedAt,
       cancelAtPeriodEnd: normalized.cancelAtPeriodEnd,
       nextPlanId: normalized.nextPlanId,
+      interval: normalized.interval,
       nextInterval: normalized.nextInterval,
       nextPlanEffectiveAt: normalized.nextPlanEffectiveAt,
     }),

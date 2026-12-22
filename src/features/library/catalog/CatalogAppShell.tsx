@@ -181,6 +181,11 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
     }, [services]),
   });
+  // The account's corner of every header (Gallery, People, a pack page): «Upgrade» while a higher plan exists, the picture and its menu.
+  const accountMenu = useMemo(() => <AccountMenu onUpgrade={upgradable ? actions.openUpgrade : undefined} notices={Boolean(moderation.inboxNotices)}
+    moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook}
+    onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} />,
+  [upgradable, actions, moderation.inboxNotices, moderation.unread, openProfile, accountLook]);
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
   // A shared folder open is a folder too: my piles step aside.
@@ -208,7 +213,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
-    account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+    account: accountMenu });
   // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
   useGalleryBeatDrag({ scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
     known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
@@ -228,9 +233,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, cowork: services.cowork ?? null, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
-    openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, accountLook,
+    account: accountMenu, inboxNotices: moderation.inboxNotices, onProfile: openProfile,
     onBack: folders.inFolder ? leaveFolder : sharedFolders.inFolder ? leaveSharedFolder : undefined, clearTagFilters, sharedTag: shared.sharedTag, refreshShared,
-  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, accountLook, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
+  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, accountMenu, moderation.inboxNotices, openProfile, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
   // A shared beat's Edit is the same window: its save and conflict window come from its grant (shared.editOf), its history through the grant.
   const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy,

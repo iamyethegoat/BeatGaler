@@ -15,18 +15,29 @@ const POLAR_SDK_PACKAGE = '@polar-sh/sdk';
 const POLAR_SDK_VERSION = '1.0.0-alpha.20';
 const POLAR_SDK_ENTRY = '@polar-sh/sdk/2026-04';
 
+// Each offer is a Polar product. The monthly offers are required and name their price too; a yearly offer is optional and
+// names only its product, sold once it is set.
+const REQUIRED_OFFERS = Object.freeze(['paid_entry_monthly_v1', 'highest_paid_monthly_v1']);
+const OPTIONAL_OFFERS = Object.freeze(['paid_entry_annual_v1', 'highest_paid_annual_v1']);
+const OFFER_ENV = Object.freeze({
+  paid_entry_monthly_v1: Object.freeze({ productId: 'PAID_ENTRY_MONTHLY_PRODUCT_ID', priceId: 'PAID_ENTRY_MONTHLY_PRICE_ID' }),
+  highest_paid_monthly_v1: Object.freeze({ productId: 'HIGHEST_PAID_MONTHLY_PRODUCT_ID', priceId: 'HIGHEST_PAID_MONTHLY_PRICE_ID' }),
+  // Yearly: the product alone. Its price is read from Polar, so the owner changes it there without touching the server.
+  paid_entry_annual_v1: Object.freeze({ productId: 'PAID_ENTRY_ANNUAL_PRODUCT_ID' }),
+  highest_paid_annual_v1: Object.freeze({ productId: 'HIGHEST_PAID_ANNUAL_PRODUCT_ID' }),
+});
 const ENV = Object.freeze({
   accessToken: 'POLAR_SANDBOX_ACCESS_TOKEN',
   webhookSecret: 'POLAR_SANDBOX_WEBHOOK_SECRET',
   organizationId: 'POLAR_SANDBOX_ORGANIZATION_ID',
-  paidEntryProductId: 'POLAR_SANDBOX_PAID_ENTRY_MONTHLY_PRODUCT_ID',
-  paidEntryPriceId: 'POLAR_SANDBOX_PAID_ENTRY_MONTHLY_PRICE_ID',
-  highestPaidProductId: 'POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRODUCT_ID',
-  highestPaidPriceId: 'POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRICE_ID',
 });
 const PRODUCTION_ENV = Object.freeze(Object.fromEntries(
   Object.entries(ENV).map(([key, name]) => [key, name.replace('POLAR_SANDBOX_', 'POLAR_PRODUCTION_')]),
 ));
+/** The environment variable that holds one identifier of one offer: `POLAR_<SANDBOX|PRODUCTION>_<OFFER>_<PRODUCT|PRICE>_ID`. */
+function offerEnvName(environment, offerId, field) {
+  return `POLAR_${environment === POLAR_PRODUCTION_ENVIRONMENT ? 'PRODUCTION' : 'SANDBOX'}_${OFFER_ENV[offerId][field]}`;
+}
 
 class PolarSandboxConfigError extends Error {
   constructor(message, code = 'POLAR_SANDBOX_CONFIG_INVALID') {
@@ -61,12 +72,41 @@ function requiredUrl(value, label) {
   return url.toString();
 }
 
+// Reads the offers' identifiers of one environment. `read(name)` returns the trimmed value or ''.
+function readProviderMappings(environment, read, fail) {
+  const mappings = {};
+  for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
+    const productName = offerEnvName(environment, offerId, 'productId');
+    const productId = read(productName);
+    if (OPTIONAL_OFFERS.includes(offerId)) {
+      if (productId) mappings[offerId] = Object.freeze({ productId });
+      continue;
+    }
+    const priceName = offerEnvName(environment, offerId, 'priceId');
+    const priceId = read(priceName);
+    if (!productId) fail(`${productName} is required.`, productName);
+    if (!priceId) fail(`${priceName} is required.`, priceName);
+    mappings[offerId] = Object.freeze({ productId, priceId });
+  }
+  // One Polar product or price can stand for one offer only: webhooks find the offer by these identifiers.
+  const seen = new Set();
+  for (const mapping of Object.values(mappings)) {
+    for (const id of [mapping.productId, mapping.priceId].filter(Boolean)) {
+      if (seen.has(id)) fail('Two offers share a Polar identifier.', null, 'DUPLICATE');
+      seen.add(id);
+    }
+  }
+  return Object.freeze(mappings);
+}
+
 function readPolarSandboxConfig(env = requiredEnv()) {
   if (!env || typeof env !== 'object') {
     throw new PolarSandboxConfigError('Sandbox environment configuration is required.');
   }
-
-  const config = {
+  const providerMappings = readProviderMappings(POLAR_ENVIRONMENT, name => optionalText(env[name]) || '', (message, _name, kind) => {
+    throw new PolarSandboxConfigError(message, kind === 'DUPLICATE' ? 'POLAR_SANDBOX_MAPPING_DUPLICATE' : 'POLAR_SANDBOX_CONFIG_INVALID');
+  });
+  return Object.freeze({
     provider: POLAR_PROVIDER,
     environment: POLAR_ENVIRONMENT,
     apiVersion: POLAR_API_VERSION,
@@ -75,24 +115,7 @@ function readPolarSandboxConfig(env = requiredEnv()) {
     accessToken: requiredText(env[ENV.accessToken], ENV.accessToken),
     webhookSecret: optionalText(env[ENV.webhookSecret]),
     organizationId: optionalText(env[ENV.organizationId]),
-    providerMappings: {
-      paid_entry_monthly_v1: {
-        productId: requiredText(env[ENV.paidEntryProductId], ENV.paidEntryProductId),
-        priceId: requiredText(env[ENV.paidEntryPriceId], ENV.paidEntryPriceId),
-      },
-      highest_paid_monthly_v1: {
-        productId: requiredText(env[ENV.highestPaidProductId], ENV.highestPaidProductId),
-        priceId: requiredText(env[ENV.highestPaidPriceId], ENV.highestPaidPriceId),
-      },
-    },
-  };
-
-  return Object.freeze({
-    ...config,
-    providerMappings: Object.freeze({
-      paid_entry_monthly_v1: Object.freeze({ ...config.providerMappings.paid_entry_monthly_v1 }),
-      highest_paid_monthly_v1: Object.freeze({ ...config.providerMappings.highest_paid_monthly_v1 }),
-    }),
+    providerMappings,
   });
 }
 
@@ -100,22 +123,24 @@ function readPolarProductionConfig(env = requiredEnv()) {
   if (!env || typeof env !== 'object') {
     throw new PolarSandboxConfigError('Production environment configuration is required.', 'POLAR_PRODUCTION_CONFIG_INVALID');
   }
-  const values = {};
-  for (const [key, name] of Object.entries(PRODUCTION_ENV)) {
-    values[key] = optionalText(env[name]);
-    if (!values[key]) {
-      throw new PolarSandboxConfigError(`${name} is required.`, 'POLAR_PRODUCTION_CONFIG_INVALID');
-    }
-    // Polar identifiers are opaque; equality with configured Sandbox values is
-    // the only reliable local cross-environment signal before provider lookup.
-    if (values[key] === optionalText(env[ENV[key]])) {
+  // Polar identifiers are opaque; equality with configured Sandbox values is
+  // the only reliable local cross-environment signal before provider lookup.
+  const read = (name) => {
+    const value = optionalText(env[name]) || '';
+    const sandboxName = name.replace('POLAR_PRODUCTION_', 'POLAR_SANDBOX_');
+    if (value && value === optionalText(env[sandboxName])) {
       throw new PolarSandboxConfigError(`${name} matches the Sandbox configuration.`, 'POLAR_PRODUCTION_SANDBOX_VALUE');
     }
-  }
-  const mappings = {
-    paid_entry_monthly_v1: Object.freeze({ productId: values.paidEntryProductId, priceId: values.paidEntryPriceId }),
-    highest_paid_monthly_v1: Object.freeze({ productId: values.highestPaidProductId, priceId: values.highestPaidPriceId }),
+    return value;
   };
+  const values = {};
+  for (const [key, name] of Object.entries(PRODUCTION_ENV)) {
+    values[key] = read(name);
+    if (!values[key]) throw new PolarSandboxConfigError(`${name} is required.`, 'POLAR_PRODUCTION_CONFIG_INVALID');
+  }
+  const providerMappings = readProviderMappings(POLAR_PRODUCTION_ENVIRONMENT, read, (message, _name, kind) => {
+    throw new PolarSandboxConfigError(message, kind === 'DUPLICATE' ? 'POLAR_PRODUCTION_MAPPING_DUPLICATE' : 'POLAR_PRODUCTION_CONFIG_INVALID');
+  });
   return Object.freeze({
     provider: POLAR_PROVIDER,
     environment: POLAR_PRODUCTION_ENVIRONMENT,
@@ -125,7 +150,7 @@ function readPolarProductionConfig(env = requiredEnv()) {
     accessToken: values.accessToken,
     webhookSecret: values.webhookSecret,
     organizationId: values.organizationId,
-    providerMappings: Object.freeze(mappings),
+    providerMappings,
   });
 }
 
@@ -164,10 +189,11 @@ function assertCatalogEnvironment(catalog, environment, config = null) {
     throw new PolarSandboxConfigError('Polar catalog environment does not match configuration.', 'POLAR_CONFIG_ENVIRONMENT_MISMATCH');
   }
   if (config && environment === POLAR_PRODUCTION_ENVIRONMENT) {
-    for (const offerId of ['paid_entry_monthly_v1', 'highest_paid_monthly_v1']) {
+    for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
       const configured = config.providerMappings?.[offerId];
       const mapped = catalog.offers?.[offerId]?.providerMapping;
-      if (!configured || !mapped || configured.productId !== mapped.productId || configured.priceId !== mapped.priceId) {
+      if (!configured && !mapped && OPTIONAL_OFFERS.includes(offerId)) continue;
+      if (!configured || !mapped || configured.productId !== mapped.productId || (configured.priceId ?? null) !== mapped.priceId) {
         throw new PolarSandboxConfigError('Polar catalog mapping does not match configuration.', 'POLAR_CONFIG_MAPPING_MISMATCH');
       }
     }
@@ -207,7 +233,9 @@ function validateProviderProductForOffer({ product, offer, organizationId = null
   }
 
   const prices = Array.isArray(product.prices) ? product.prices : [];
-  const price = prices.find(candidate => String(candidate?.id || '') === offer.providerMapping.priceId);
+  // A provider-priced offer sells the product's one active USD price, whatever its amount; any other offer sells exactly
+  // its configured price at exactly its BeatGaler amount.
+  const price = offer.priceFromProvider ? providerPrice(prices, offer) : prices.find(candidate => String(candidate?.id || '') === offer.providerMapping.priceId);
   if (!price) {
     throw new PolarSandboxConfigError(
       `Polar price for ${offer.id} was not found on the configured product.`,
@@ -232,7 +260,7 @@ function validateProviderProductForOffer({ product, offer, organizationId = null
       'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH',
     );
   }
-  if (price.price_amount !== offer.amountMinor) {
+  if (offer.priceFromProvider ? !Number.isSafeInteger(price.price_amount) || price.price_amount <= 0 : price.price_amount !== offer.amountMinor) {
     throw new PolarSandboxConfigError(
       `Polar price amount for ${offer.id} does not match BeatGaler.`,
       'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH',
@@ -258,11 +286,46 @@ function validateProviderProductForOffer({ product, offer, organizationId = null
     offerId: offer.id,
     planId: offer.planId,
     productId: offer.providerMapping.productId,
-    priceId: offer.providerMapping.priceId,
+    priceId: String(price.id),
     currency: offer.currency,
-    amountMinor: offer.amountMinor,
+    amountMinor: price.price_amount,
     interval: offer.interval,
   });
+}
+
+// The automatic discount of a yearly product: a Polar discount without a code (a code is for the buyer to type), limited to
+// that product, live now and with redemptions left. With several, the buyer gets the largest. `listMinor` is the product's
+// full price; the saving never goes over it. `firstYearOnly`: the discount does not come back at renewal.
+function activeDiscount(discounts, { productId, currency, listMinor, at }) {
+  let best = null;
+  for (const discount of Array.isArray(discounts) ? discounts : []) {
+    if (!discount || discount.code || !Array.isArray(discount.products) ||
+        !discount.products.some(product => String(product?.id || product) === productId)) continue;
+    if (discount.starts_at && Date.parse(discount.starts_at) > at) continue;
+    if (discount.ends_at && Date.parse(discount.ends_at) <= at) continue;
+    if (Number.isSafeInteger(discount.max_redemptions) && discount.redemptions_count >= discount.max_redemptions) continue;
+    let saveMinor = null;
+    if (discount.type === 'percentage' && Number.isSafeInteger(discount.basis_points)) {
+      saveMinor = Math.round(listMinor * discount.basis_points / 10_000);
+    } else if (discount.type === 'fixed') {
+      const fixed = discount.amounts?.[currency] ?? (String(discount.currency || '').toLowerCase() === currency ? discount.amount : null);
+      saveMinor = Number.isSafeInteger(fixed) ? fixed : null;
+    }
+    if (!Number.isSafeInteger(saveMinor) || saveMinor <= 0) continue;
+    saveMinor = Math.min(saveMinor, listMinor);
+    if (best && best.saveMinor >= saveMinor) continue;
+    best = { id: String(discount.id), saveMinor, firstYearOnly: discount.duration !== 'forever' };
+  }
+  return best;
+}
+
+function providerPrice(prices, offer) {
+  const active = prices.filter(candidate => candidate && candidate.is_archived !== true &&
+    String(candidate.price_currency || '').toLowerCase() === offer.currency);
+  if (active.length > 1) {
+    throw new PolarSandboxConfigError(`Polar product for ${offer.id} has more than one active ${offer.currency} price.`, 'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH');
+  }
+  return active[0] || null;
 }
 
 function loadPinnedPolarSdk() {
@@ -344,9 +407,42 @@ function createPolarAdapter(options = {}, extend = null) {
     }
   }
 
+  // The current Polar price of each provider-priced (yearly) offer: what the plans screen shows and the only amount a checkout
+  // may charge. It is read at startup, again when it is older than PRICE_TTL_MS, and whenever a checkout finds it changed.
+  // An entry: `listMinor` (the product's full price), `amountMinor` (what is charged, after the automatic discount),
+  // `discountId`, `firstYearOnly`, `priceId`, `checkedAt`.
+  const providerPrices = new Map();
+  // What Polar itself charged for a price and discount when its rounding differed from ours: Polar's figure wins from then on.
+  const polarNet = new Map();
+  const now = options.now || Date.now;
+  // Discounts are read with the products. Without them (a token without `discounts:read`, Polar down) the full price is
+  // shown and charged: never a discount that the payment would not apply.
+  const discountsList = typeof client?.discounts?.list === 'function' ? client.discounts.list.bind(client.discounts) : null;
+  async function readDiscounts() {
+    if (!discountsList) return [];
+    try {
+      const page = await discountsList({ organization_id: config.organizationId || undefined, page: 1, limit: 100 });
+      return Array.isArray(page?.items) ? page.items : Array.isArray(page?.result?.items) ? page.result.items : [];
+    } catch { return []; }
+  }
   async function validateOffer(offer) {
     const product = await call('POLAR_SANDBOX_PRODUCT_GET_FAILED', () => productsGet(offer.providerMapping.productId));
-    return (options.validateProduct || validateProviderProductForOffer)({ product, offer, organizationId: config.organizationId });
+    const verified = (options.validateProduct || validateProviderProductForOffer)({ product, offer, organizationId: config.organizationId });
+    if (!offer.priceFromProvider) return verified;
+    const listMinor = verified.amountMinor;
+    const discount = activeDiscount(await readDiscounts(),
+      { productId: offer.providerMapping.productId, currency: offer.currency, listMinor, at: now() });
+    const net = discount ? polarNet.get(`${verified.priceId}:${discount.id}`) ?? listMinor - discount.saveMinor : listMinor;
+    const entry = Object.freeze({ priceId: verified.priceId, listMinor, amountMinor: net, discountId: discount?.id ?? null,
+      firstYearOnly: Boolean(discount?.firstYearOnly), checkedAt: now() });
+    providerPrices.set(offer.id, entry);
+    return Object.freeze({ ...verified, amountMinor: net, listMinor, discountId: entry.discountId });
+  }
+  function pricedOffer(offer) {
+    if (!offer.priceFromProvider) return offer;
+    const current = providerPrices.get(offer.id);
+    if (!current) throw new PolarSandboxConfigError(`Polar price for ${offer.id} is not known yet.`, 'BILLING_OFFER_PRICE_UNKNOWN');
+    return Object.freeze({ ...offer, amountMinor: current.amountMinor, discountId: current.discountId });
   }
 
   const base = Object.freeze({
@@ -356,8 +452,22 @@ function createPolarAdapter(options = {}, extend = null) {
     sdkVersion: POLAR_SDK_VERSION,
     catalog,
 
+    /** The offer with the amount a checkout charges now (for a yearly offer, its last-read Polar price). */
     getCheckoutOffer(offerId) {
-      return getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId'));
+      return pricedOffer(getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId')));
+    },
+
+    /** A yearly offer's last-read Polar price, `null` before it was read or after it failed. */
+    offerPrice(offerId) {
+      return providerPrices.get(offerId) || null;
+    },
+
+    /** Reads again the Polar price of each configured yearly offer; one that cannot be read stops selling until it can. */
+    async refreshOfferPrices() {
+      for (const offer of Object.values(catalog.offers)) {
+        if (!offer.priceFromProvider || !offer.checkoutReady) continue;
+        try { await validateOffer(offer); } catch { providerPrices.delete(offer.id); }
+      }
     },
 
     async listProducts({ page = 1, limit = 100 } = {}) {
@@ -376,11 +486,16 @@ function createPolarAdapter(options = {}, extend = null) {
     },
 
     async createCheckout({ offerId, userId, email = null, successUrl, returnUrl }) {
-      const offer = getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId'));
-      await validateOffer(offer);
+      const offer = pricedOffer(getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId')));
+      const verified = await validateOffer(offer);
+      // Never charge another amount than the one shown: a price changed in Polar since it was last read stops this checkout,
+      // and the plans screen shows the new one (it is already stored by validateOffer).
+      if (verified.amountMinor !== offer.amountMinor || (offer.priceFromProvider && verified.discountId !== offer.discountId)) {
+        throw new PolarSandboxConfigError(`Polar price for ${offer.id} changed.`, 'BILLING_OFFER_PRICE_CHANGED');
+      }
       const externalCustomerId = requiredText(userId, 'userId');
       const body = {
-        product_price_id: offer.providerMapping.priceId,
+        product_price_id: verified.priceId,
         external_customer_id: externalCustomerId,
         customer_email: optionalText(email) || undefined,
         success_url: requiredUrl(successUrl, 'successUrl'),
@@ -388,15 +503,26 @@ function createPolarAdapter(options = {}, extend = null) {
         // La Web abre el pago encima de su página: Polar solo se comunica con el origen al que vuelve la compra (ya validado por el servicio de checkout).
         embed_origin: new URL(successUrl).origin,
         allow_trial: false,
+        // The yearly offer's automatic discount, which Polar's payment page shows against the full price.
+        ...(verified.discountId ? { discount_id: verified.discountId } : {}),
         metadata: {
           beatgaler_user_id: externalCustomerId,
           beatgaler_offer_id: offer.id,
           beatgaler_plan_id: offer.planId,
           beatgaler_provider_product_id: offer.providerMapping.productId,
-          beatgaler_provider_price_id: offer.providerMapping.priceId,
+          beatgaler_provider_price_id: verified.priceId,
         },
       };
       const checkout = await call('POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', () => checkoutCreate(body));
+      // Polar computes the amount itself. A payment page that would ask for another amount than the one shown is not handed
+      // out (it expires unused); Polar's figure is kept so the plans screen shows exactly what Polar charges.
+      if (Number.isSafeInteger(checkout?.net_amount) && checkout.net_amount !== offer.amountMinor) {
+        if (offer.priceFromProvider && verified.discountId) {
+          polarNet.set(`${verified.priceId}:${verified.discountId}`, checkout.net_amount);
+          await validateOffer(getCheckoutReadyOffer(catalog, offer.id)).catch(() => providerPrices.delete(offer.id));
+        }
+        throw new PolarSandboxConfigError(`Polar amount for ${offer.id} differs from the one shown.`, 'BILLING_OFFER_PRICE_CHANGED');
+      }
       const id = requiredText(checkout?.id, 'Polar checkout id');
       const url = requiredUrl(checkout?.url, 'Polar checkout url');
       return Object.freeze({
@@ -405,7 +531,7 @@ function createPolarAdapter(options = {}, extend = null) {
         offerId: offer.id,
         planId: offer.planId,
         providerProductId: offer.providerMapping.productId,
-        providerPriceId: offer.providerMapping.priceId,
+        providerPriceId: verified.priceId,
         entitlementGranted: false,
       });
     },
@@ -473,6 +599,10 @@ module.exports = {
   POLAR_SDK_VERSION,
   POLAR_SDK_ENTRY,
   ENV,
+  REQUIRED_OFFERS,
+  OPTIONAL_OFFERS,
+  offerEnvName,
+  activeDiscount,
   PolarSandboxConfigError,
   PolarSandboxAdapterError,
   readPolarSandboxConfig,

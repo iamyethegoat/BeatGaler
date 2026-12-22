@@ -5,6 +5,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
+import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
 import Player from "../../src/components/Player";
 import { useTagFilterState } from "../helpers/useTagFilterState";
@@ -72,8 +73,8 @@ function GalleryFixture() {
         displayedBeats: filtered, selectMode, finishSelection, toggleSelection: select,
         handleTagClick: (tag, event) => filter.toggleTagFilter(tag, event.altKey ? "exclude" : "include"),
         openTagRename: () => showNotice("Rename handler invoked (fixture only)"),
-        setShowSettings: () => showNotice("Settings handler invoked (fixture only)"),
-        handleDisconnectTelegramAccount: () => showNotice("Logout handler invoked (fixture only)"),
+        account: <AccountMenu onUpgrade={() => showNotice("Upgrade handler invoked (fixture only)")}
+          onAction={action => showNotice(action === "settings" ? "Settings handler invoked (fixture only)" : "Logout handler invoked (fixture only)")} />,
       }} />
       <div className="lab-gallery-main" data-library-scroll>
         <div className="lab-gallery-grid">

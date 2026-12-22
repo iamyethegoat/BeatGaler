@@ -10,11 +10,12 @@ function checkoutError(res, error) {
     return res.status(503).json({ error: 'Checkout is unavailable.', code: 'BILLING_CHECKOUT_UNAVAILABLE' });
   }
   const code = error.code;
+  // An offer that is not on sale here (unknown, switched off, or a yearly one without its Polar product) is the caller's error.
   const status = code === 'BILLING_CHECKOUT_INVALID_REQUEST' || code === 'BILLING_OFFER_UNKNOWN' ||
-    code === 'BILLING_OFFER_DISABLED' ? 400
+    code === 'BILLING_OFFER_DISABLED' || code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED' ? 400
     : code === 'BILLING_CHECKOUT_REQUEST_CONFLICT' || code === 'BILLING_CHECKOUT_AMBIGUOUS' ||
       code === 'BILLING_CHECKOUT_UNRESOLVED_EXISTS' || code === 'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED' ||
-      code === 'BILLING_CHECKOUT_CUSTOMER_OWNERSHIP_MISMATCH' ? 409 : 503;
+      code === 'BILLING_CHECKOUT_CUSTOMER_OWNERSHIP_MISMATCH' || code === 'BILLING_OFFER_PRICE_CHANGED' ? 409 : 503;
   const details = error.details && typeof error.details === 'object'
     ? { requestId: error.details.requestId, state: error.details.state } : {};
   return res.status(status).json({ error: error.message, code, ...details });
@@ -32,9 +33,10 @@ function createCheckoutHandlers({ getUser, getActor, currentCheckout }) {
     }
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
-        Object.keys(body).some(key => !['offerId', 'requestId'].includes(key)) ||
-        typeof body.offerId !== 'string' || typeof body.requestId !== 'string') {
-      return res.status(400).json({ error: 'Only offerId and requestId are accepted.', code: 'BILLING_CHECKOUT_INVALID_REQUEST' });
+        Object.keys(body).some(key => !['offerId', 'requestId', 'amountMinor'].includes(key)) ||
+        typeof body.offerId !== 'string' || typeof body.requestId !== 'string' ||
+        (body.amountMinor !== undefined && !Number.isSafeInteger(body.amountMinor))) {
+      return res.status(400).json({ error: 'Only offerId, requestId and amountMinor are accepted.', code: 'BILLING_CHECKOUT_INVALID_REQUEST' });
     }
     const runtime = currentCheckout();
     if (!runtime) return res.status(503).json({ error: 'Checkout is unavailable.', code: 'BILLING_CHECKOUT_UNAVAILABLE' });

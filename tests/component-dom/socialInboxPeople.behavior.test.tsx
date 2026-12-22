@@ -202,7 +202,7 @@ describe("header and People", () => {
 
   it("friends off in Galer Cloud: People and Inbox stay Coming soon and there is no dot", async () => {
     fake.state.off = true;
-    await render(<><PlacesMenu /><AccountMenu canUpgrade={false} onAction={() => {}} /></>);
+    await render(<><PlacesMenu /><AccountMenu onAction={() => {}} /></>);
     await click(buttons("Account")[0]);
     expect(menuItems()).toContain("InboxComing soon (off)");
     expect(host.querySelector(".bgs-account-dot")).toBeNull();
@@ -212,7 +212,7 @@ describe("header and People", () => {
 
   it("friends off but moderation notices on: the same Inbox entry opens, and the Inbox shows only those rows without asking for social notices", async () => {
     fake.state.off = true;
-    await render(<AccountMenu canUpgrade={false} notices onAction={() => {}} />);
+    await render(<AccountMenu notices onAction={() => {}} />);
     await click(buttons("Account")[0]);
     expect(menuItems()).toContain("Inbox");
     await click(buttons("Inbox")[0]);
@@ -226,7 +226,7 @@ describe("header and People", () => {
 
   it("the dot comes with unread notices and goes when they are read; the Inbox entry opens the Inbox", async () => {
     fake.state.summary = { unread: 2, pendingRequests: 1, version: 7 };
-    await render(<AccountMenu canUpgrade={false} onAction={() => {}} />);
+    await render(<AccountMenu onAction={() => {}} />);
     expect(host.querySelector(".bgs-account-dot")).not.toBeNull();
     await click(buttons("Account")[0]);
     expect(menuItems()).toContain("Inbox2");

@@ -1,12 +1,11 @@
 // Pantalla de planes (plan de lanzamiento comercial, O1-5 a O1-7): la única de la aplicación. Vive en la sección «Plan» de Settings y a ella llegan
-// el menú de perfil, el límite de beats, el bloqueo de PROJECT y la vuelta del pago.
+// el botón Upgrade junto a la foto, el límite de beats, el bloqueo de PROJECT y la vuelta del pago.
 import React, { useEffect, useState } from "react";
 import { Button, Icon, List, Row, Segmented } from "../../design-system/components";
-import { Pane, SoonControl } from "../../components/settingsParts";
-import type { BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/webSession";
-import { COMING_SOON } from "../comingSoon";
+import { Pane } from "../../components/settingsParts";
+import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/webSession";
 import { track } from "../analytics/analytics";
-import { planFeatures, planIsBest, planLine, planPrice, planPriceParts, planStatus } from "./billingPresentation";
+import { planFeatures, planIsBest, planLine, planDiscount, planOffer, planPrice, planPriceParts, planStatus, yearlyAvailable } from "./billingPresentation";
 import type { PlansEntry } from "./checkout";
 import type { Plans } from "./usePlans";
 
@@ -18,11 +17,16 @@ interface Props {
 }
 
 const CurrentTag = () => <em className="bgst-tag">Current plan</em>;
+const INTERVALS = [{ value: "month", label: "Monthly" }, { value: "year", label: "Yearly" }] as const;
 
 export default function PlansView({ plans, entry, reason }: Props) {
   const { current, currentLoading, currentError, catalog, catalogLoading, catalogError, portalAvailable, portalBusy, buying, payment, error } = plans;
   // The lower plan whose card is saying what changing to it means, before leaving for the subscriber portal.
   const [confirming, setConfirming] = useState<BeatGalerPlanId | null>(null);
+  // Monthly / Yearly shows where Galer Cloud sells a yearly price. A yearly subscriber opens on Yearly, everyone else on Monthly.
+  const yearly = yearlyAvailable(catalog);
+  const [chosen, setChosen] = useState<BeatGalerBillingInterval | null>(null);
+  const interval: BeatGalerBillingInterval = !yearly ? "month" : chosen ?? (current?.access?.billing.interval === "year" ? "year" : "month");
   useEffect(() => { track("plans_viewed", { source: entry.source }); }, []);
   const notice = (text: string, action?: React.ReactNode, alert = false) => <div role={alert ? "alert" : "status"} className="bgst-notice"><span>{text}</span>{action}</div>;
   // A subscriber changes or cancels in the provider's portal: checkout is only for a first purchase.
@@ -40,8 +44,7 @@ export default function PlansView({ plans, entry, reason }: Props) {
 
   return (
     <Pane title="Make more room for your music"
-      // Yearly billing: only monthly prices exist today. When it exists, this control chooses the interval the cards show.
-      action={COMING_SOON.yearlyBilling && <SoonControl><Segmented size={36} label="Billing" options={["Monthly", "Yearly"]} value="Monthly" onChange={() => {}} /></SoonControl>}>
+      action={yearly && <Segmented size={36} label="Billing" options={INTERVALS} value={interval} onChange={setChosen} />}>
       {payment === "confirming" && notice("Payment received. Confirming your plan…")}
       {payment === "active" && current && notice(`${current.label} is active.`)}
       {payment === "delayed" && notice("Your payment is still being confirmed. Your plan updates as soon as it is.",
@@ -57,13 +60,16 @@ export default function PlansView({ plans, entry, reason }: Props) {
           const isCurrent = current?.effective_plan_id === plan.id;
           const best = planIsBest(plan);
           const line = planLine(plan);
-          const price = planPriceParts(plan);
-          const canCheckout = !currentError && current?.initial_checkout_allowed === true && plan.checkout_available === true && !!plan.price?.offer_id;
+          const price = planPriceParts(plan, interval);
+          // A Polar discount on this price: its full price struck through and the saving, as Polar's payment page shows them.
+          const discount = planDiscount(plan, interval);
+          const canCheckout = !currentError && current?.initial_checkout_allowed === true && plan.checkout_available === true && !!planOffer(plan, interval)?.offer_id;
           return (
             <div key={plan.id} className="bgst-plan bg-dark" data-plan={plan.id} data-best={best ? "" : undefined}>
               {best && <div className="bgst-plan-light" aria-hidden="true"><i /><i /><i /></div>}
               <b>{isCurrent ? <><span data-testid="settings-current-plan">{plan.label}</span><CurrentTag /></> : plan.label}</b>{line && <span>{line}</span>}
               {price && <div className="bgst-price"><b>{price.currency && <small>{price.currency} </small>}{price.amount}</b>{price.per && <small>{" "}{price.per}</small>}</div>}
+              {discount && <span className="bgst-plan-saving"><s aria-label={`Full price ${discount.before}`}>{discount.before}</s><b>Save {discount.percent}%</b>{discount.firstYear && " the first year"}</span>}
               <ul>{planFeatures(plan).map(feature => <li key={feature}><Icon name="check" />{feature}</li>)}</ul>
               {isCurrent ? <>
                 {status.length > 0 && <p className="bgst-plan-note">{status.join(" · ")}</p>}
@@ -73,7 +79,7 @@ export default function PlansView({ plans, entry, reason }: Props) {
                 <div className="bgst-plan-actions">{portal("Continue", best)}<Button size={48} onClick={() => setConfirming(null)}>Cancel</Button></div>
               </> : holdsLess(plan) ? <Button size={48} onClick={() => setConfirming(plan.id)}>Change plan</Button> : portal("Change plan", best))
               // First purchase. Without the current plan nothing can be bought: while it loads the choice waits, after an error only Retry is offered.
-              : (current || currentLoading) && <Button size={48} variant={best ? "primary" : "normal"} disabled={!canCheckout || buying !== null || payment === "confirming"} onClick={() => void plans.buy(plan)}>
+              : (current || currentLoading) && <Button size={48} variant={best ? "primary" : "normal"} disabled={!canCheckout || buying !== null || payment === "confirming"} onClick={() => void plans.buy(plan, interval)}>
                 {buying === plan.id ? "Opening…" : current && !canCheckout ? "Checkout unavailable" : `Get ${plan.label}`}
               </Button>}
             </div>

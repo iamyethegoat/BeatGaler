@@ -75,6 +75,22 @@ test('production config requires all independent private values and rejects know
   assert.equal(JSON.stringify(config).includes('POLAR_SANDBOX_'), false);
 });
 
+test('production yearly offers are optional, named by their product alone and never reuse a Sandbox value', () => {
+  const values = environment();
+  assert.equal(readPolarProductionConfig(values).providerMappings.paid_entry_annual_v1, undefined);
+  const yearly = { ...values, POLAR_PRODUCTION_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'production-entry-year-product' };
+  const config = readPolarProductionConfig(yearly);
+  assert.deepEqual(config.providerMappings.paid_entry_annual_v1, { productId: 'production-entry-year-product' });
+  assert.equal(config.providerMappings.highest_paid_annual_v1, undefined);
+  const offer = createProductionCommercialCatalog(config).offers.paid_entry_annual_v1;
+  assert.equal(offer.checkoutReady, true);
+  assert.equal(offer.providerMapping.priceId, null);
+  assert.throws(() => readPolarProductionConfig({ ...yearly, POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'production-entry-year-product' }),
+    { code: 'POLAR_PRODUCTION_SANDBOX_VALUE' });
+  assert.throws(() => readPolarProductionConfig({ ...yearly, POLAR_PRODUCTION_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'production-entry-product' }),
+    { code: 'POLAR_PRODUCTION_MAPPING_DUPLICATE' });
+});
+
 test('pinned 2026-04 SDK receives the production endpoint selection explicitly', () => {
   let input;
   createPinnedPolarClient({

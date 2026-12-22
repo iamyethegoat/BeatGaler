@@ -98,7 +98,8 @@ function resolveOffer(catalog, record, label = 'provider object') {
   const candidates = mappedOffers(catalog).filter(offer => {
     const mapping = offer.providerMapping;
     if (ids.productId && mapping.productId !== ids.productId) return false;
-    if (ids.priceId && mapping.priceId !== ids.priceId) return false;
+    // A provider-priced (yearly) offer has no fixed price: its product names it, whatever price the subscriber is on.
+    if (ids.priceId && mapping.priceId && mapping.priceId !== ids.priceId) return false;
     return Boolean(ids.productId || ids.priceId);
   });
   if (candidates.length !== 1) {
@@ -511,7 +512,7 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
           updated_at=now()
       `, [
         userId, provider, environment, providerCustomerId, providerSubscriptionId,
-        offer.id, offer.providerMapping.productId, offer.providerMapping.priceId,
+        offer.id, offer.providerMapping.productId, offer.providerMapping.priceId || providerIds(order).priceId,
         offer.planId, subStatus, Boolean(subscription?.cancel_at_period_end),
         subPeriodStart || periodStart, subPeriodEnd || periodEnd, periodEnd,
         isoTime(subscription?.ended_at ?? subscription?.ends_at, 'subscription ended at'),

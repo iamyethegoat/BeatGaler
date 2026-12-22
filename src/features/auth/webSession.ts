@@ -29,11 +29,20 @@ installWebFetchBoundary();
 
 export type OAuthProvider = "google" | "x";
 export type BeatGalerPlanId = "free" | "paid_entry" | "highest_paid";
+export type BeatGalerBillingInterval = "month" | "year";
+export interface BeatGalerPlanPrice {
+  amount_minor: number; currency: string; interval: BeatGalerBillingInterval | null; offer_id: string | null;
+  /** A discounted price: the full price in Polar, and whether the discount is only for the first year. */
+  list_amount_minor?: number; discount_first_year?: boolean;
+}
 export interface BeatGalerPlanDefinition {
   id: BeatGalerPlanId;
   label: string;
   checkout_available?: boolean;
-  price?: { amount_minor: number; currency: string; interval: "month" | null; offer_id: string | null };
+  /** The monthly price (or a free plan's $0). */
+  price?: BeatGalerPlanPrice;
+  /** Every interval the plan can be bought with, monthly first; a yearly price only where Galer Cloud sells it. */
+  prices?: BeatGalerPlanPrice[];
   entitlements: { upload_project: boolean; early_access: boolean };
   quotas: {
     max_beats: number | null;
@@ -77,7 +86,12 @@ export interface BeatGalerAccount {
       quotas: BeatGalerPlanDefinition["quotas"];
       accessSources: Array<{ type: string; mode: string; planId: BeatGalerPlanId; validUntil: number | null }>;
       nextRecalculationAt: number | null;
-      billing: { paidThrough: number | null; graceUntil: number | null; cancelAtPeriodEnd: boolean; nextPlanId: BeatGalerPlanId | null; nextPlanEffectiveAt: number | null; providerStatus?: string | null; endedAt?: number | null };
+      billing: {
+        paidThrough: number | null; graceUntil: number | null; cancelAtPeriodEnd: boolean; nextPlanId: BeatGalerPlanId | null; nextPlanEffectiveAt: number | null;
+        providerStatus?: string | null; endedAt?: number | null;
+        /** How the subscription is billed now, and how it will be from `nextPlanEffectiveAt`. */
+        interval?: BeatGalerBillingInterval | null; nextInterval?: BeatGalerBillingInterval | null;
+      };
     };
   };
   providers?: {
@@ -404,10 +418,11 @@ export async function getBeatGalerPlanCatalog(): Promise<BeatGalerPlanDefinition
   return Array.isArray(result?.plans) ? result.plans : [];
 }
 
-export async function startBeatGalerCheckout(offerId: string, requestId: string): Promise<{ url: string; recovered: boolean }> {
+/** `amountMinor`: the price the buyer is shown. Galer Cloud charges nothing if it is not the price now (code BILLING_OFFER_PRICE_CHANGED). */
+export async function startBeatGalerCheckout(offerId: string, requestId: string, amountMinor?: number): Promise<{ url: string; recovered: boolean }> {
   const token = getBeatGalerAuthToken();
   if (!token) throw new Error("Session expired. Sign in again.");
-  const result = await authRequest("/billing/checkout", { offerId, requestId }, token);
+  const result = await authRequest("/billing/checkout", amountMinor === undefined ? { offerId, requestId } : { offerId, requestId, amountMinor }, token);
   const url = String(result?.checkout?.url || "");
   if (result?.checkout?.state !== "OPEN" || new URL(url).protocol !== "https:") {
     throw new Error("Checkout could not be opened securely.");

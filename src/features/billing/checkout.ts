@@ -32,21 +32,27 @@ export function plansEntryOnReturn(): PlansEntry | null {
   return billingReturn ? { source: "billing_return", billingReturn } : null;
 }
 
-async function checkoutUrl(accountId: string, offerId: string, retry = true): Promise<string> {
+/** Lo que se compra: la oferta y el precio que se muestra (el anual vive en Polar y puede cambiar; el servidor lo compara). */
+export interface CheckoutOffer { id: string; amountMinor?: number }
+// Un precio distinto es otra compra: no reutiliza la petición del precio anterior.
+const requestKey = (accountId: string, offer: CheckoutOffer) =>
+  `beatgaler:checkout:${accountId}:${offer.id}${offer.amountMinor === undefined ? "" : `:${offer.amountMinor}`}`;
+
+async function checkoutUrl(accountId: string, offer: CheckoutOffer, retry = true): Promise<string> {
   // El mismo identificador en cada reintento: el servidor devuelve la sesión abierta en vez de crear otra.
-  const key = `beatgaler:checkout:${accountId}:${offerId}`;
+  const key = requestKey(accountId, offer);
   let requestId = localStorage.getItem(key);
   if (!requestId) {
     requestId = crypto.randomUUID();
     localStorage.setItem(key, requestId);
   }
-  try { return (await startBeatGalerCheckout(offerId, requestId)).url; }
+  try { return (await startBeatGalerCheckout(offer.id, requestId, offer.amountMinor)).url; }
   catch (error) {
     const e = error as { code?: unknown; state?: unknown } | null;
     if (e?.state !== "FAILED" && !CLOSED_REQUEST_CODES.includes(String(e?.code))) throw error;
     localStorage.removeItem(key);
     if (!retry || e?.state === "FAILED" || e?.code === "BILLING_CHECKOUT_FAILED") throw error;
-    return checkoutUrl(accountId, offerId, false);
+    return checkoutUrl(accountId, offer, false);
   }
 }
 
@@ -63,10 +69,10 @@ async function embedCheckout(url: string) {
 
 /** «paid»: Polar confirmó el pago. «closed»: se cerró sin pagar. Si el pago no puede abrirse encima de la página, redirige y no resuelve. */
 export async function openCheckout(
-  accountId: string, offerId: string,
+  accountId: string, offer: CheckoutOffer,
   redirect: (url: string) => void = (url) => { window.location.assign(url); },
 ): Promise<"paid" | "closed"> {
-  const url = await checkoutUrl(accountId, offerId);
+  const url = await checkoutUrl(accountId, offer);
   const embed = await embedCheckout(url);
   if (!embed) {
     redirect(url);
@@ -80,7 +86,7 @@ export async function openCheckout(
       // Sin la redirección por defecto a `?billing=success`: la galería sigue abierta y el plan se confirma aquí.
       event.preventDefault();
       embed.close();
-      localStorage.removeItem(`beatgaler:checkout:${accountId}:${offerId}`);
+      localStorage.removeItem(requestKey(accountId, offer));
       resolve("paid");
     });
   });
