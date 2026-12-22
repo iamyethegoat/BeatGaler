@@ -2,9 +2,10 @@
 import type { CatalogBeatFile } from "../library/catalog/catalogCommandsApi";
 import type { PublisherPresetsPort } from "./publisherPresets";
 import type { PublishPermitsPort } from "./publishPermits";
+import type { PublishedTagPort } from "./publishedTag";
 
 export interface PublisherCatalogPorts {
-  readonly mutations: PublisherPresetsPort & PublishPermitsPort & { listBeatFiles(beatId: string): Promise<CatalogBeatFile[]> };
+  readonly mutations: PublisherPresetsPort & PublishPermitsPort & PublishedTagPort & { listBeatFiles(beatId: string): Promise<CatalogBeatFile[]> };
   readonly media: { downloadFile(fileId: string): Promise<{ blob: Blob }> };
 }
 export interface PublisherSources { readonly audio: Blob; readonly artwork: Blob | null }

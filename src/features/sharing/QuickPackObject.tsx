@@ -1,5 +1,5 @@
 // The Quick Pack object, ported as it is from Studio (Visual.tsx `QuickPack`, approved p22): a name, the beats with an X
-// (but the last), Link expires and Create link; once created, the address with Copy, Open page and a note.
+// (while more than two are left: a pack has at least PACK_BEATS_MIN), Link expires and Create link; once created, the address with Copy, Open page and a note.
 // A pack made from the server selection (Select All) takes the beats selected at that moment: its rows are the ones
 // this page knows and they cannot be taken out here.
 import { useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { Button, Field, GlassObject, List, Row, Segmented, shortKey } from "../.
 import { CatalogApiError } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import type { Beat } from "../../types";
-import type { NewPack, Pack, PackExpiry, PackSource, SharesApi } from "./sharesApi";
+import { PACK_BEATS_MIN, type NewPack, type Pack, type PackExpiry, type PackSource, type SharesApi } from "./sharesApi";
 import { packExpiryLine } from "./PacksRow";
 
 const EXPIRES: Record<string, PackExpiry> = { "7 days": "7d", "30 days": "30d", Never: "never" };
@@ -17,6 +17,7 @@ function problemOf(error: unknown, planName: string | null): Problem {
   const plan = planName ?? "Your plan";
   if (error instanceof CatalogApiError && error.code === "PACK_LIMIT") return { text: `${plan} includes ${Number(error.detail.max)} Quick Packs.`, plans: true };
   if (error instanceof CatalogApiError && error.code === "PACK_BEATS_LIMIT") return { text: `${plan} includes ${Number(error.detail.max)} beats in a Quick Pack.`, plans: true };
+  if (error instanceof CatalogApiError && error.code === "PACK_TOO_SMALL") return { text: `A Quick Pack needs at least ${PACK_BEATS_MIN} beats.`, plans: false };
   if (error instanceof CatalogApiError && error.code === "SELECTION_CONFLICT") return { text: "Your selection changed. Select the beats again.", plans: false };
   return { text: "Couldn't create the link. Try again.", plans: false };
 }
@@ -63,7 +64,7 @@ export function QuickPackObject({ api, beats, selection, planName, onCreated, on
     <GlassObject size="small" title="Quick Pack" onClose={onClose}>
       <Field label="Pack name" value={name} onChange={setName} placeholder="Pack name" maxLength={80} style={{ width: "100%", marginBottom: 12 }} />
       <List style={{ maxHeight: 248, overflow: "auto" }}>{rows.map((beat) => <Row key={beat.id} image={beat.image_preview_base64 || beat.image_base64} title={beat.name} note={`${beat.bpm} BPM · ${shortKey(beat.key)}`}
-        onRemove={!selection && ids.length > 1 ? () => setIds((list) => list.filter((id) => id !== beat.id)) : undefined} />)}</List>
+        onRemove={!selection && ids.length > PACK_BEATS_MIN ? () => setIds((list) => list.filter((id) => id !== beat.id)) : undefined} />)}</List>
       <List style={{ marginTop: 12 }}>
         <Row hover={false} title="Link expires" end={<Segmented size={36} label="Link expires" options={Object.keys(EXPIRES)} value={expires} onChange={setExpires} />} />
       </List>

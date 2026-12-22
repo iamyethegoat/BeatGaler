@@ -5,6 +5,9 @@ import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpO
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
 
 export type PackExpiry = "7d" | "30d" | "never";
+/** A Quick Pack sends several beats: it is made with 2 or more and never goes below 2 (the server says PACK_TOO_SMALL). One beat goes by
+ *  its own link (Copy link). */
+export const PACK_BEATS_MIN = 2;
 export interface PackSummary { packId: string; title: string; state: "ON" | "OFF"; createdAt?: string; expiresAt: string | null; plays: number; downloads: number; saves: number; beatCount: number; coverBeatIds: string[]; path: string; version: string }
 interface PackBeat { beatId: string; position: number; name: string; bpm: string; key: string; color: string | null; color2: string | null; hasArtwork: boolean }
 export interface Pack extends Omit<PackSummary, "state"> { state: "ON" | "OFF" | "EXPIRED"; createdAt: string; beats: PackBeat[] }

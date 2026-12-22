@@ -143,7 +143,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   // ---- Acciones: una tabla de identidad fija para tarjetas, Playbar, Drawer, barra de selección y cabecera (nombres = sus props) ----
   const actions = useStableActions({
     onPlay: handlePlay, onAddToQueue: addToQueue, onDelete: deleteBeat, onCloudFiles: downloads.openDownloads, onSelectAll: toggleSelectAll, onBulkDelete: handleRemoveBulk,
-    onDetail: (beat: Beat) => openBeat(beat), onEdit: (beat: Beat) => { if (!rejectOfflineMutation("Editing metadata")) openBeat(beat, "edit"); }, onSaveCopy: (shared: Parameters<typeof saveCopy>[0]) => saveCopy(shared, beatById),
+    onEdit: (beat: Beat) => { if (!rejectOfflineMutation("Editing metadata")) openBeat(beat, "edit"); }, onSaveCopy: (shared: Parameters<typeof saveCopy>[0]) => saveCopy(shared, beatById),
     onBulkEdit: () => { const item = snapshot.blocks.flatMap((b) => b.items)[0]; const first = residentSelectedBeats()[0] ?? (item && toBeat(item)); if (first) setDrawer({ beat: first, mode: "edit" }); },
     onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey), onRate: (beat: Beat, stars: number) => (rejectOfflineMutation("Rating") ? Promise.reject(new Error("offline")) : rateBeat(beat, stars)),
     onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,

@@ -19,6 +19,10 @@ const { DOOR_BEATS_MAX, DOOR_ID_RE, versionOf, assertActiveBeats } = require('./
 const { sharePath } = require('./door-tokens');
 
 const EXPIRES_DAYS = Object.freeze({ '7d': 7, '30d': 30, never: null });
+// Un Quick Pack es para mandar varios beats (decisión del propietario, 19-dic-2026): se crea con 2 o más y nunca baja de 2 al quitar.
+// Un beat solo se comparte con su enlace (/beats/:id/link). Los packs de 1 que ya existían siguen sirviendo tal cual.
+const PACK_BEATS_MIN = 2;
+const tooSmall = (count) => new CatalogQueryError('PACK_TOO_SMALL', 409, 'a Quick Pack needs at least two beats', { min: PACK_BEATS_MIN, count });
 const TITLE_MAX = 80;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/; // eslint-disable-line no-control-regex
 const isBeatId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 256;
@@ -166,6 +170,9 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
         doorId: packId, kind: 'PACK', mode: 'OPEN',
         token: tokens.tokenFor({ ownerId: uid, doorId: packId }), expiresInDays: EXPIRES_DAYS[expires], beatIds: members,
       });
+      // Después de insertDoor, que rechaza antes lo que no puede ir en una puerta (copias guardadas, beats ajenos o fuera de ACTIVE): la
+      // excepción deshace la transacción entera.
+      if (members.length < PACK_BEATS_MIN) throw tooSmall(members.length);
       await client.query('INSERT INTO access_door_packs(owner_user_id, door_id, title) VALUES ($1, $2, $3)', [uid, packId, name]);
       return { packId };
     });
@@ -227,7 +234,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   }
 
   // ---------- POST /packs/:packId/beats/remove {remove} ----------
-  // Un beat que no está se ignora. Dejar el pack sin ningún beat visible → 409 PACK_EMPTY (se borra el pack, no su último beat).
+  // Un beat que no está se ignora. Dejarlo con menos de 2 beats visibles → 409 PACK_TOO_SMALL (se borra el pack, no sus últimos beats).
   async function removePackBeats({ userId, era, epoch, idempotencyKey, packId, expectedVersion, beatIds } = {}) {
     const id = doorIdOf(packId, 'pack');
     const expected = versionOf(expectedVersion);
@@ -238,7 +245,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
           count(*) FILTER (WHERE NOT (db.beat_id = ANY($3::text[])) AND ${inGallery('db')})::int AS kept
         FROM access_door_beats db WHERE db.owner_user_id = $1 AND db.door_id = $2`, [uid, id, remove])).rows[0];
       if (!counts.hit) return { packId: id };
-      if (!counts.kept) throw new CatalogQueryError('PACK_EMPTY', 409, 'a Quick Pack keeps at least one beat', {});
+      if (counts.kept < PACK_BEATS_MIN) throw tooSmall(counts.kept);
       await client.query('DELETE FROM access_door_beats WHERE owner_user_id = $1 AND door_id = $2 AND beat_id = ANY($3::text[])', [uid, id, remove]);
       await bumpDoor(client, uid, id);
       return { packId: id };

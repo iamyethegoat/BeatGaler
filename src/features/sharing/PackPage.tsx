@@ -10,7 +10,7 @@ import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
 import { packActivityLine, packStatusLine, pileOf, packCoverIds } from "./PacksRow";
-import type { Pack, PackSummary, SharesApi } from "./sharesApi";
+import { PACK_BEATS_MIN, type Pack, type PackSummary, type SharesApi } from "./sharesApi";
 import "./packs.css";
 
 /** «120 BPM · Dm»: only the parts the beat has; nothing when it has neither. */
@@ -57,7 +57,7 @@ export function usePack(api: SharesApi | null, packId: string | null, { notify, 
     rename: (title: string) => change((a, p, c) => a.updatePack(p.packId, { title }, c).then(update), () => "Couldn't rename the Quick Pack."),
     setLinkOn: (linkOn: boolean, target: PackSummary) => change((a, p, c) => a.updatePack(p.packId, { linkOn }, c).then(update), () => "Couldn't change the link. Try again.", target),
     removeBeat: (beatId: string) => change((a, p, c) => a.removePackBeats(p.packId, [beatId], c).then(update),
-      (code) => (code === "PACK_EMPTY" ? "A Quick Pack keeps at least one beat. Delete the pack instead." : "Couldn't remove the beat. Try again.")),
+      (code) => (code === "PACK_TOO_SMALL" ? "A Quick Pack keeps at least two beats. Delete the pack instead." : "Couldn't remove the beat. Try again.")),
     remove: async (target: PackSummary) => {
       if (!await appConfirm({ title: `Delete ${target.title}?`, message: "Its link stops working for everyone. This can't be undone.", confirmLabel: "Delete pack", danger: true })) return;
       await change((a, p, c) => a.deletePack(p.packId, c).then(() => (packId === p.packId ? ports.current.onGone : ports.current.notify)(successNotice("Quick Pack deleted"))), () => "Couldn't delete the Quick Pack. Try again.", target);
@@ -128,7 +128,7 @@ export function PackPage({ view, editRequest, onMenu, coverOf, playingId, onPlay
         </button>
         {pack.beats.map((beat) => (
           <Row key={beat.beatId} large image={coverOf(beat.beatId) ?? getProceduralBeatBackgroundDataUrl(beat.beatId) ?? NO_COVER} title={beat.name} note={noteOf(beat) || undefined}
-            current={playingId === beat.beatId} onClick={() => onPlay(beat.beatId)} onRemove={() => { void view.removeBeat(beat.beatId); }} />
+            current={playingId === beat.beatId} onClick={() => onPlay(beat.beatId)} onRemove={pack.beats.length > PACK_BEATS_MIN ? () => { void view.removeBeat(beat.beatId); } : undefined} />
         ))}
       </List>
     </div>

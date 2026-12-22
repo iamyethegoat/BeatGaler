@@ -9,6 +9,7 @@ import type { BeatMetadata } from "./publishPlan";
 import { createPublishQueue, type PublishItem, type PublishQueue } from "./publishQueue";
 import { createPublisherPresetStore } from "./publisherPresets";
 import { createPublishPermits } from "./publishPermits";
+import { tagAsPublished } from "./publishedTag";
 import { rememberedChannel } from "./rememberedChannel";
 import { loadPublisherSources, type PublisherCatalogPorts } from "./publisherSources";
 import { renderStillBeatVideo } from "./stillVideoEngine";
@@ -38,6 +39,8 @@ export default function PublisherPanel({ beats, accountId, catalog, onSeePlans, 
       loadSources: (beatId) => loadPublisherSources(beatId, catalog),
       render: renderStillBeatVideo, connect: connectYouTube, startUpload: createYouTubeUpload, revoke: revokeYouTube,
       remembered: rememberedChannel(accountId),
+      // Its video is up: the beat takes BeatGaler's «YouTube» tag (the owner can take it off).
+      onPublished: (beatId) => { void tagAsPublished(catalog.mutations, beatId); },
     });
     setQueue(created);
     // Google's script is loaded ahead of the click that connects. Without a Google client, connecting says what is missing.

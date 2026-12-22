@@ -93,7 +93,7 @@
       "CLEANUP_DISABLED",
       "PACK_LIMIT",
       "PACK_BEATS_LIMIT",
-      "PACK_EMPTY",
+      "PACK_TOO_SMALL",
       "PACK_EXPIRED",
       "FOLDER_CONTROLS_VISIBILITY",
       "FOLDER_NAME_TAKEN",
@@ -1028,13 +1028,14 @@
       "method": "POST",
       "path": "/packs",
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{title (1..80), beatIds[1..500] | selection{selectionId, selectionVersion} (solo uno), expires: 7d|30d|never}",
+      "body": "{title (1..80), beatIds[2..500] | selection{selectionId, selectionVersion} (solo uno), expires: 7d|30d|never}",
       "response": "201 {pack: Pack, replay}",
       "errors": [
         "400 INPUT_INVALID (reason TITLE|SOURCE|BEAT_IDS|EXPIRES)",
         "404 NOT_FOUND (un beat ausente o fuera de ACTIVE)",
         "409 PACK_LIMIT (detail max, live)",
         "409 PACK_BEATS_LIMIT (detail max, count)",
+        "409 PACK_TOO_SMALL (menos de 2 beats; detail min, count)",
         "409 SELECTION_CONFLICT",
         "409 IDEMPOTENCY_MISMATCH",
         "428 PRECONDITION_REQUIRED"
@@ -1095,7 +1096,7 @@
       "body": "{remove: string[1..500]}",
       "response": "200 {pack, replay}",
       "errors": [
-        "409 PACK_EMPTY (quitar el último)",
+        "409 PACK_TOO_SMALL (dejarlo con menos de 2; detail min, count)",
         "404 NOT_FOUND",
         "409 VERSION_CONFLICT (detail current_version)",
         "409 IDEMPOTENCY_MISMATCH",

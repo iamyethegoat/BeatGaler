@@ -81,7 +81,7 @@ function GalleryFixture() {
             <CatalogBeatCard key={beat.id} beat={beat} tagFrequency={frequencies}
               playing={playing && beat.id === currentBeat?.id}
               selected={selectedIds.has(beat.id)} selectedCount={selectedIds.size} selectMode={selectMode}
-              networkOnline onPlay={play} onWarm={noop} onDetail={detail} onEdit={detail}
+              networkOnline onPlay={play} onWarm={noop} onEdit={detail}
               onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={select}
               onBulkEdit={noop} onBulkDelete={noop} />
           ))}
@@ -92,7 +92,7 @@ function GalleryFixture() {
         onToggle={() => setPlaying(value => !value)} onSeek={setProgress}
         onPrev={() => advance(-1)} onNext={() => advance(1)} onVolumeChange={setVolume}
         onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop}
-        canAddBeat onAddBeat={add} onDetail={detail} onEdit={detail} onDelete={noop} onAddToQueue={noop} />}
+        canAddBeat onAddBeat={add} onEdit={detail} onDelete={noop} onAddToQueue={noop} />}
       <div role="status" style={{ position: "fixed", bottom: 0, left: 0, zIndex: 20000 }}>{notice}</div>
     </div>
   );

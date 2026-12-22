@@ -145,11 +145,11 @@ describe("while selecting", () => {
   const beat = { id: "g1", name: "Beat g1", bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
   const render = (props: { selectMode: boolean; interactive?: boolean }) => {
-    const onRate = vi.fn(); const onToggleSelect = vi.fn(); const onPlay = vi.fn(); const onDetail = vi.fn();
+    const onRate = vi.fn(); const onToggleSelect = vi.fn(); const onPlay = vi.fn(); const onEdit = vi.fn();
     const el = mount(<CatalogBeatCard beat={beat} playing={false} selected={false} selectedCount={0} {...props}
-      onBulkEdit={noop} onBulkDelete={noop} onPlay={onPlay} onDetail={onDetail} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
+      onBulkEdit={noop} onBulkDelete={noop} onPlay={onPlay} onEdit={onEdit} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
       onToggleSelect={onToggleSelect} onRate={onRate} />);
-    return { el, onRate, onToggleSelect, onPlay, onDetail };
+    return { el, onRate, onToggleSelect, onPlay, onEdit };
   };
 
   it("the stars only show, and a click on them selects the card instead of rating it", () => {
@@ -166,7 +166,7 @@ describe("while selecting", () => {
     const c = render({ selectMode: false });
     click(c.el.querySelector('button[aria-label="Rate 5 of 5 stars"]'));
     expect(c.onRate).toHaveBeenCalledWith(beat, 5);
-    expect([c.onToggleSelect, c.onPlay, c.onDetail].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+    expect([c.onToggleSelect, c.onPlay, c.onEdit].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
     const inert = render({ selectMode: false, interactive: false });
     expect(inert.el.querySelectorAll(".bg-stars button")).toHaveLength(0);
   });

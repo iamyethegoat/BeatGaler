@@ -30,12 +30,12 @@ function harness() {
 }
 type Harness = ReturnType<typeof harness>;
 
-function Cards({ h, selectMode = true, onDetail = noop }: { h: Harness; selectMode?: boolean; onDetail?: (beat: Beat) => void }) {
+function Cards({ h, selectMode = true, onEdit = noop }: { h: Harness; selectMode?: boolean; onEdit?: (beat: Beat) => void }) {
   const snapshot = useSyncExternalStore(h.store.subscribe, h.store.getSnapshot);
   return <>{IDS.map((id) => (
     <CatalogBeatCard key={id} beat={beatOf(id)} playbackInteractive playing={false}
       selected={h.store.isSelected(id)} selectedCount={snapshot.selection.count} selectMode={selectMode}
-      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={onDetail} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
+      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onEdit={onEdit} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop}
       onToggleSelect={(beat, event) => h.selection.toggleSelection(beat, event.shiftKey)} />
   ))}</>;
 }
@@ -91,11 +91,11 @@ describe("selection by click", () => {
   });
 
   it("while selecting, a click on the name selects the card instead of opening the beat", async () => {
-    const h = harness(); const onDetail = vi.fn();
-    await act(async () => root.render(<Cards h={h} onDetail={onDetail} />));
+    const h = harness(); const onEdit = vi.fn();
+    await act(async () => root.render(<Cards h={h} onEdit={onEdit} />));
     act(() => { click(host.querySelector('[data-beat-card-id="g3"] .bg-card-title')!); });
     await settle(h);
-    expect(checked()).toEqual(["g3"]); expect(onDetail).not.toHaveBeenCalled();
+    expect(checked()).toEqual(["g3"]); expect(onEdit).not.toHaveBeenCalled();
   });
 
   it("clicks still in the queue do not bring a selection back after Done", async () => {

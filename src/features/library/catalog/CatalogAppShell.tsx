@@ -50,6 +50,7 @@ import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
 import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
+import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
 import { takeProfileIntent } from "../../looks/profileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
@@ -105,7 +106,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const planName = scope.settings.plans.current?.label ?? null;
   const packRoute = usePackRoute();
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
-    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open });
+    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open,
+    select: (beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); } });
   // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
   useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
@@ -172,7 +174,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const moderation = useOwnerModeration({
     accountId,
     api: services.moderation,
-    beat: drawer?.mode === "detail" ? drawer.beat : undefined,
+    // Its notice shows in Edit, where the owner opens a beat (a copy or a friend's beat is never held as mine).
+    beat: drawer && !drawer.beat.copy && !sharedOpen ? drawer.beat : undefined,
     getBeat: useMemo(() => async (id: string) => {
       const beat = await services.mutations.getBeat(id);
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
@@ -201,11 +204,16 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   });
   // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
   const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
-    filtering: filtering || folders.inFolder || sharedFolders.inFolder,
+    hidden: folders.inFolder || sharedFolders.inFolder || scope.filters.sharedOnly,
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
     account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+  // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
+  useGalleryBeatDrag({ scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
+    known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
+    selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: scope.selection.selectedBeats.map((beat) => beat.id) },
+    isShared: shared.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null });
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
@@ -306,10 +314,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          onSaveVisibility={scope.connectionState === "online" && !sharedOpen ? visibility.save : undefined} bulkVisibility={services.visibility}
-          // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
+          bulkVisibility={services.visibility}
+          // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink}
+          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
           {...(sharedOpen ? { ...ownerEdit, ...shared.editOf(drawer.beat.id), owned: false } : ownerEdit)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
@@ -320,7 +328,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
           onAddBeat={openAdd}
-          onDetail={(shared.routed ?? actions).onDetail} onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
+          onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>

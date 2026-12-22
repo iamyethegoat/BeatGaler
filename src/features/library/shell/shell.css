@@ -56,6 +56,14 @@
 .bgs-tag[data-fixed] { color: color-mix(in srgb, var(--tint) 32%, var(--bg-text-off)); }
 .bgs-tag[data-fixed]:hover { color: color-mix(in srgb, var(--tint) 60%, var(--bg-text-off)); }
 .bgs-tag[data-fixed][aria-pressed="true"] { color: var(--tint); }
+/* BeatGaler's own tags (systemTags.ts): «YouTube» on beats keeps its fixed colour like «Shared», with the same off → on step. In the
+   "icon" style a system tag carries its mark before the name, so it never reads as an owner's tag of the same colour. */
+.bgs-tag[data-system] { color: color-mix(in srgb, var(--tint) 32%, var(--bg-text-off)); }
+.bgs-tag[data-system]:hover { color: color-mix(in srgb, var(--tint) 60%, var(--bg-text-off)); }
+.bgs-tag[data-system][aria-pressed="true"] { color: var(--tint); }
+.bgs-tag[data-system][data-state="exclude"] { color: color-mix(in srgb, var(--tint) 45%, var(--bg-text-off)); }
+.bgs-tag:is([data-fixed], [data-system]) { display: inline-flex; align-items: center; gap: 5px; }
+.bgs-tag:is([data-fixed], [data-system]) > .bg-icon { width: 17px; height: 17px; stroke-width: 1.9; }
 .bgs-tag:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 4px; border-radius: 4px; }
 
 /* A tag's menu (right-click): its colours, then the actions. A system menu with a row of swatches. */

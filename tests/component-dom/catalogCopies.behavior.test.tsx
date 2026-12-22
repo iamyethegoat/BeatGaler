@@ -102,7 +102,7 @@ describe("a saved copy in the Gallery", () => {
   const noop = () => undefined;
   const labels = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)].map((node) => node.getAttribute("aria-label") || node.textContent || "");
   const drawer = (beat: Beat, mode: "detail" | "edit" = "detail") => act(async () => root.render(
-    <Drawer beat={beat} mode={mode} onClose={noop} onReleaseAudio={noop} onPlay={noop} onDownload={noop} onPublish={noop} onWebSave={noop} />));
+    <Drawer beat={beat} mode={mode} onClose={noop} onReleaseAudio={noop} onPlay={noop} onDownload={noop} onWebSave={noop} />));
 
   it("the list marks the copy; only the detail says whose beat it was, and null when that account is gone", () => {
     expect(beatFromCatalogDetail({ ...dto, copy: null }).copy).toBeUndefined();
@@ -132,10 +132,12 @@ describe("a saved copy in the Gallery", () => {
     expect(line().textContent).toBe("Saved copy");
   });
 
-  it("a beat of one's own keeps its whole object", async () => {
-    await drawer(beatFromCatalogDetail({ ...dto, copy: null }));
+  it("a beat of one's own opens in Edit with all its files and moderation's notice; its sharing lives in the card's menu", async () => {
+    await act(async () => root.render(<Drawer beat={beatFromCatalogDetail({ ...dto, copy: null })} mode="edit" notice={<p data-testid="held">Hidden by moderation</p>}
+      onClose={noop} onReleaseAudio={noop} onWebSave={noop} />));
     expect(document.body.querySelector(".bgo-by")).toBeNull();
-    expect(labels("[data-beat-object] button")).toEqual(expect.arrayContaining(["Copy link", "Publish to YouTube"]));
+    expect(document.body.querySelector('[data-testid="held"]')!.textContent).toBe("Hidden by moderation");
+    for (const gone of ["Copy link", "Publish to YouTube"]) expect(labels("[data-beat-object] button")).not.toContain(gone);
     expect([...document.body.querySelectorAll(".bg-row-text > b")].map((node) => node.textContent)).toEqual(["MP3", "WAV", "Project"]);
   });
 
@@ -151,16 +153,16 @@ describe("a saved copy in the Gallery", () => {
   it("the card menu of a copy has no Quick Pack, Make public or YouTube", async () => {
     const card = (beat: Beat) => act(async () => root.render(
       <CatalogBeatCard beat={beat} playbackInteractive playing={false} selected={false} selectedCount={0} selectMode={false}
-        onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onUpload={noop} onToggleSelect={noop} onAddToFolder={noop} onVisibility={noop} />));
+        onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onUpload={noop} onToggleSelect={noop} onAddToFolder={noop} onVisibility={noop} />));
     const menu = async () => {
       await act(async () => { document.body.querySelector<HTMLButtonElement>(".bg-card-more")!.click(); });
       return [...document.body.querySelectorAll('.bg-card-menu [role="menuitem"]')].map((node) => node.textContent!.replace("Coming soon", ""));
     };
     await card(beatFromCatalogDetail(dto));
-    expect(await menu()).toEqual(["View detail", "Add to folder", "Download", "Edit", "Add to queue", "Remove from library"]);
+    expect(await menu()).toEqual(["Edit", "Add to folder", "Download", "Add to queue", "Remove from library"]);
     await act(async () => root.render(null));
     await card(beatFromCatalogDetail({ ...dto, copy: null }));
-    expect(await menu()).toEqual(["View detail", "Quick Pack", "Add to folder", "Make public", "Upload to YouTube", "Download", "Edit", "Add to queue", "Remove from library"]);
+    expect(await menu()).toEqual(["Edit", "Quick Pack", "Add to folder", "Make public", "Download", "Add to queue", "Upload to YouTube", "Remove from library"]);
   });
 
   it("a file or a cover dropped on a copy is refused before asking or sending anything", async () => {
@@ -188,12 +190,12 @@ describe("copies in the signed-in Gallery (useCatalogGalleryScope)", () => {
     const source = { userId: "u-sol", handle: "sol.wav" };
     h.onRequest((request) => (request.method === "GET" && request.path === "/catalog/v1/beats/g1" ? json(200, { ...h!.dto("g1"), copy: { savedAt: "2026-12-17T10:00:00.000Z", sourceBeatId: "b-haze", source } }) : undefined));
     const mark = h.mark();
-    await act(async () => { h!.scope().actions.onDetail({ ...h!.scope().toBeat(h!.dto("g1")), copy: {} }); });
-    expect(h.scope().editor.drawer).toMatchObject({ mode: "detail", beat: { id: "g1", copy: {} } });
+    await act(async () => { h!.scope().actions.onEdit({ ...h!.scope().toBeat(h!.dto("g1")), copy: {} }); });
+    expect(h.scope().editor.drawer).toMatchObject({ mode: "edit", beat: { id: "g1", copy: {} } });
     await h.flush();
     expect(h.scope().editor.drawer!.beat.copy).toEqual({ source });
     // A beat of one's own opens without asking anything.
-    await act(async () => { h!.scope().actions.onDetail(h!.scope().toBeat(h!.dto("g2"))); });
+    await act(async () => { h!.scope().actions.onEdit(h!.scope().toBeat(h!.dto("g2"))); });
     await h.flush();
     expect(h.since(mark).filter((request) => request.path.startsWith("/catalog/v1/beats/")).map((request) => request.path)).toEqual(["/catalog/v1/beats/g1"]);
   });

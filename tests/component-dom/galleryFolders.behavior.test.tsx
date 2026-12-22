@@ -15,6 +15,7 @@ import { DEFAULT_FILTERS } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { dragBeat } from "../helpers/beatDrag";
 import { folderId, json, ola4Server, profileOf, type FakeFolder } from "../helpers/ola4FakeServer";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -457,18 +458,11 @@ describe("beat visibility", () => {
     await g.teardown();
   });
 
-  it("the beat object stages changes and translates a folder refusal on Save", async () => {
+  it("Make public from the menu of a beat inside a folder translates the folder's refusal", async () => {
     const g = await mountGallery();
     await g.openFolder("Late nights");
     g.openCardMenu("g1");
-    press(menuItem("View detail"));
-    const group = document.querySelector('[role="group"][aria-label="Visibility"]')!;
-    expect(byText("Save")).toBeUndefined();
-    press(byText("Public", group));
-    expect(g.changes).toEqual([]);
-    press(byText("Private", group));
-    expect(byText("Save")).toBeUndefined();
-    press(byText("Public", group));
+    press(menuItem("Make public"));
     press(byText("Save"));
     await flush();
     expect(g.changes).toHaveLength(1);
@@ -503,8 +497,34 @@ describe("beat visibility", () => {
     expect(g.piles()[1].textContent).not.toContain("Public");
     g.openCardMenu("g0");
     expect(menuItem("Make public")).toBeUndefined();
-    press(menuItem("View detail"));
-    expect(document.querySelector('[role="group"][aria-label="Visibility"]')).toBeNull();
+    expect(menuItem("View detail")).toBeUndefined();
+    await g.teardown();
+  });
+});
+
+describe("holding a beat and dropping it on a folder", () => {
+  const pile = (g: Awaited<ReturnType<typeof mountGallery>>, id: string) => g.piles().find((node) => node.getAttribute("data-folder-card") === id)!;
+
+  it("a finger holds, lifts the beat and drops it in the folder (a finger that moves first only scrolls)", async () => {
+    const g = await mountGallery();
+    vi.useFakeTimers();
+    try {
+      const cover = () => g.el.querySelector('[data-beat-card-id="g0"] .bg-card-cover')!;
+      expect(dragBeat(cover(), pile(g, F1).querySelector(".bg-pile"), { pointerType: "touch" })).toEqual({ lifted: true, marked: true });
+    } finally { vi.useRealTimers(); }
+    await flush(8);
+    expect(g.ola4.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g0"] });
+    expect(notice()).toContain("Added to Late nights");
+    await g.teardown();
+  });
+
+  it("selecting, a selected card carries the whole selection, which ends after the drop", async () => {
+    const g = await mountGallery();
+    await g.select("g0"); await g.select("g4");
+    dragBeat(g.el.querySelector('[data-beat-card-id="g4"] .bg-card-cover')!, pile(g, F2));
+    await flush(8);
+    expect([...(g.ola4.of("POST", `/folders/${F2}/items`)[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4"]);
+    expect(g.services.interaction.getSnapshot().selection.count).toBe(0);
     await g.teardown();
   });
 });
