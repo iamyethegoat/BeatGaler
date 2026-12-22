@@ -87,8 +87,8 @@ describe("public profile", () => {
     vi.stubGlobal("fetch", fetcher);
     await open("/mika");
     expect(host.querySelector("h1")?.textContent).toBe("mika");
-    expect(host.querySelector(".vx-hero p")?.textContent).toBe("Producer · Tokyo");
-    expect(host.querySelector(".o45-face")?.textContent).toBe("M");
+    expect(host.querySelector(".bgp-hero p")?.textContent).toBe("Producer · Tokyo");
+    expect(host.querySelector(".bgp-face")?.textContent).toBe("M");
     expect(host.querySelector('[role="status"]')?.textContent).toBe("No public beats yet");
     expect(named("Back to Gallery") !== undefined).toBe(isOwner);
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -101,8 +101,8 @@ describe("public profile", () => {
     expect([...host.querySelectorAll(".bg-card-name")].map(el => el.textContent)).toEqual(["Late nights", "City lights···"]);
     await click("Open Late nights");
     expect(location.pathname).toBe("/mika/f/" + folderId);
-    expect(host.querySelector(".vx-head p")?.textContent).toContain("mika · 1 beats");
-    expect(host.querySelector(".vx-head p")?.textContent).not.toContain("@");
+    expect(host.querySelector(".bgp-head p")?.textContent).toContain("mika · 1 beats");
+    expect(host.querySelector(".bgp-head p")?.textContent).not.toContain("@");
     expect(named("Play Moonlight")).toBeDefined();
     expect(named("Play City lights")).toBeUndefined();
     await act(async () => {
@@ -166,7 +166,7 @@ describe("public profile", () => {
     vi.stubGlobal("fetch", fetcher);
     const onNavigate = vi.fn();
     await act(async () => root.render(<PublicProfilePage route={{ handle: "mika" }} onNavigate={onNavigate} />));
-    expect(host.querySelector(".vx-hero p")?.textContent).toMatch(/ · 1 friend$/);
+    expect(host.querySelector(".bgp-hero p")?.textContent).toMatch(/ · 1 friend$/);
     await click("Back to Gallery");
     expect(onNavigate).toHaveBeenCalledWith("/gallery");
     expect(named("Send a beat")).toBeUndefined();
@@ -240,7 +240,7 @@ describe("public profile", () => {
     });
     await open("/mika");
     await vi.waitFor(() => expect(named("Send a beat")).toBeDefined());
-    expect(host.querySelector(".vx-hero p")?.textContent).toMatch(/ · 2 friends$/);
+    expect(host.querySelector(".bgp-hero p")?.textContent).toMatch(/ · 2 friends$/);
     await click("Send a beat");
     await vi.waitFor(async () => {
       await act(async () => {});

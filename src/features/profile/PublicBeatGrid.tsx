@@ -37,7 +37,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, playingId, 
     for (const folder of folders) pickCoverIds(folder.coverBeatIds, folder.folderId).forEach(loadCover);
     for (const beat of beats) if (beat.artwork) loadCover(beat.beatId);
   }, [beats, folders, loadCover]);
-  return <div className="o45-m-grid">
+  return <div className="lab-gallery-grid">
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
