@@ -1,40 +1,35 @@
-# Pago anual en Polar (activarlo)
+# Pago anual en Polar
 
-El código vende el pago anual en cuanto el servidor tiene los dos productos anuales de Polar. Sin ellos, la pantalla de planes no muestra «Monthly / Yearly» y todo sigue como hoy (solo mensual).
+El precio anual vive en Polar: el servidor lo lee del producto anual y la pantalla de planes muestra ese mismo precio. Para cambiarlo (un descuento hoy, otro precio mañana) no se toca el código ni el servidor.
 
-## Qué crear en Polar (cuenta de producción, lo hace el propietario)
+## Activarlo (una vez, lo hace el propietario)
 
-Dos productos nuevos, de suscripción, con **un solo precio fijo en USD** y **renovación cada año** (intervalo `year`, cada 1):
+1. En Polar (producción) crear dos productos de suscripción que se renuevan **cada año**, con **un solo precio fijo en USD**, sin prueba gratis:
+   - «BeatGaler Producer — Yearly» (plan `paid_entry`), precio decidido: USD 49.00.
+   - «BeatGaler Studio — Yearly» (plan `highest_paid`), precio decidido: USD 99.00.
+2. Poner en el servidor solo el identificador de cada producto:
+   ```
+   POLAR_PRODUCTION_PAID_ENTRY_ANNUAL_PRODUCT_ID=
+   POLAR_PRODUCTION_HIGHEST_PAID_ANNUAL_PRODUCT_ID=
+   ```
+   (En sandbox, las mismas con `POLAR_SANDBOX_`.) Sin ellas, la app sigue solo con mensual.
+3. Reiniciar el Cloud. `node cloud-server/scripts/web-billing-preflight.cjs` debe listar `paid_entry_annual_v1` y `highest_paid_annual_v1`. En Settings → Plan aparece «Monthly / Yearly».
 
-| Producto | Plan de BeatGaler | Precio en código |
-| --- | --- | --- |
-| BeatGaler Producer — Yearly | `paid_entry` | USD 49.00 / año (`4900`) |
-| BeatGaler Studio — Yearly | `highest_paid` | USD 99.00 / año (`9900`) |
+## Cambiar el precio anual
 
-- Precios decididos por el propietario (2026-12-19). La tarjeta anual muestra tachado lo que cuestan 12 meses al precio mensual (USD 83.88 y USD 143.88) y el ahorro real: «Save 41%» y «Save 31%» (redondeado hacia abajo). Ambos salen de los precios reales; si cambia un precio, cambian solos.
-- Sin prueba gratis ni códigos de descuento en Polar, igual que los mensuales: el «descuento» es el precio anual mismo.
-- Mismos beneficios en Polar que su mensual (si el mensual tiene alguno).
-- El precio de Polar debe ser **exactamente** el del código (`cloud-server/billing-commercial-catalog.js`, `amountMinor`). Si no coincide, el cobro entero se apaga al arrancar (`WEB_BILLING_MAPPING_MISMATCH`) en lugar de cobrar otra cantidad. Cambiar el precio = cambiar ese número y el de Polar a la vez.
+En Polar, abrir el producto anual y cambiar su precio. Nada más.
 
-## Variables del servidor
+- La app muestra el precio nuevo en unos 5 minutos.
+- La tarjeta anual muestra sola, tachado, lo que cuestan 12 meses al precio mensual (USD 83.88 Producer, USD 143.88 Studio) y el ahorro real («Save 41%» con 49, «Save 31%» con 99). Ambos se calculan del precio de Polar y del mensual, redondeados hacia abajo: nunca dicen más de lo que se ahorra.
+- Quien ya pagaba el anual conserva su precio (Polar no los mueve) y sigue con su plan.
 
-Las cuatro van juntas por producto (las dos de un producto, o ninguna):
+## Lo que el servidor cuida
 
-```
-POLAR_PRODUCTION_PAID_ENTRY_ANNUAL_PRODUCT_ID=
-POLAR_PRODUCTION_PAID_ENTRY_ANNUAL_PRICE_ID=
-POLAR_PRODUCTION_HIGHEST_PAID_ANNUAL_PRODUCT_ID=
-POLAR_PRODUCTION_HIGHEST_PAID_ANNUAL_PRICE_ID=
-```
-
-Para el sandbox, las mismas con `POLAR_SANDBOX_`.
-
-## Comprobar
-
-1. `node cloud-server/scripts/web-billing-preflight.cjs` con el entorno del servidor: debe decir `PASS production paid_entry_monthly_v1 paid_entry_annual_v1 highest_paid_monthly_v1 highest_paid_annual_v1`.
-2. Reiniciar el Cloud. En Settings → Plan aparece «Monthly / Yearly».
-3. El webhook de Polar no cambia: los avisos de los productos anuales llegan al mismo punto y se reconocen por su producto.
+- Nunca cobra otra cantidad que la mostrada: la app manda el precio que vio y el servidor lo compara con el de Polar justo antes de abrir el pago. Si cambió en medio, no cobra nada y la pantalla enseña el precio nuevo («The price just changed»).
+- El producto anual debe tener **un solo precio activo en USD**. Si no se puede leer (producto archivado, sin precio en USD, dos precios en USD, renovación que no es anual), la app deja de ofrecer el anual de ese plan y el mensual sigue igual.
+- Polar puede cobrar en otras monedas si se activan en el producto; mantener solo USD, igual que los mensuales.
+- Los precios mensuales siguen fijos en el código (`cloud-server/billing-commercial-catalog.js`) y deben coincidir con Polar; un mensual distinto apaga el cobro.
 
 ## Cambio entre mensual y anual
 
-Un suscriptor cambia de mensual a anual (o al revés) desde la gestión de suscripción de Polar («Manage subscription»), igual que cambia de plan. La pantalla de planes dice «Billed yearly» y, si hay un cambio programado, «Scheduled: yearly billing».
+Un suscriptor cambia de mensual a anual (o al revés) desde la gestión de suscripción de Polar («Manage subscription»). La pantalla de planes dice «Billed yearly» y, si hay un cambio programado, «Scheduled: yearly billing». Sin verificar todavía en Polar real.

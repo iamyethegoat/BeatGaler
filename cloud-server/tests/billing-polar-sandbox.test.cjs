@@ -162,7 +162,7 @@ test('monthly mapping preflight rejects wrong organization, interval and archive
   }
 });
 
-test('annual remains unavailable even when adapter exists', async () => {
+test('an unmapped yearly offer cannot be bought', async () => {
   await assert.rejects(
     () => adapter({}).createCheckout({
       offerId: 'paid_entry_annual_v1',
@@ -170,7 +170,62 @@ test('annual remains unavailable even when adapter exists', async () => {
       successUrl: 'https://app.example.com/billing/success',
       returnUrl: 'https://app.example.com/settings',
     }),
+    { code: 'BILLING_OFFER_PROVIDER_UNCONFIGURED' },
   );
+});
+
+// A yearly product whose price the owner changes in Polar: the price is read from the product, never fixed here.
+function yearlyAdapter(calls, product) {
+  const client = fakeClient(calls);
+  const monthly = client.products.get;
+  client.products.get = async id => (id === 'prod_entry_year' ? product() : monthly(id));
+  return createPolarSandboxAdapter({
+    config: readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry_year' }),
+    client,
+    webhooks: { validateEvent: async () => ({ type: 'order.paid' }) },
+  });
+}
+const yearProduct = prices => ({ id: 'prod_entry_year', organization_id: 'org_test', recurring_interval: 'year', recurring_interval_count: 1, is_archived: false, prices });
+const usd = (id, amount, extra = {}) => ({ id, amount_type: 'fixed', price_currency: 'usd', price_amount: amount, ...extra });
+const checkoutInput = { offerId: 'paid_entry_annual_v1', userId: 'user_123', successUrl: 'https://app.example.com/billing/success', returnUrl: 'https://app.example.com/settings' };
+
+test('a yearly offer sells the Polar product\'s one active USD price and follows a change made in Polar', async () => {
+  const calls = {};
+  let prices = [usd('price_old', 6900, { is_archived: true }), usd('price_year_49', 4900)];
+  const a = yearlyAdapter(calls, () => yearProduct(prices));
+  // Before its price is read, a yearly offer is not offered at any amount.
+  assert.throws(() => a.getCheckoutOffer('paid_entry_annual_v1'), { code: 'BILLING_OFFER_PRICE_UNKNOWN' });
+  await a.refreshOfferPrices();
+  assert.equal(a.offerPrice('paid_entry_annual_v1').amountMinor, 4900);
+  assert.equal(a.getCheckoutOffer('paid_entry_annual_v1').amountMinor, 4900);
+  await a.createCheckout(checkoutInput);
+  assert.equal(calls.checkout.product_price_id, 'price_year_49');
+  assert.equal(calls.checkout.metadata.beatgaler_provider_price_id, 'price_year_49');
+
+  // The owner sets a discount in Polar: a checkout started at the old price stops instead of charging the new one…
+  prices = [usd('price_year_49', 4900, { is_archived: true }), usd('price_year_39', 3900)];
+  calls.checkout = undefined;
+  await assert.rejects(() => a.createCheckout(checkoutInput), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.equal(calls.checkout, undefined);
+  // …and the next one is offered, and charged, at the new price.
+  assert.equal(a.getCheckoutOffer('paid_entry_annual_v1').amountMinor, 3900);
+  await a.createCheckout(checkoutInput);
+  assert.equal(calls.checkout.product_price_id, 'price_year_39');
+});
+
+test('a yearly product with no active USD price, two of them or a monthly cadence is not sold', async () => {
+  for (const product of [
+    yearProduct([usd('price_a', 4900, { is_archived: true })]),
+    yearProduct([usd('price_a', 4900), usd('price_b', 3900)]),
+    yearProduct([{ ...usd('price_a', 4900), price_currency: 'eur' }]),
+    yearProduct([usd('price_a', 0)]),
+    { ...yearProduct([usd('price_a', 4900)]), recurring_interval: 'month' },
+  ]) {
+    const a = yearlyAdapter({}, () => product);
+    await a.refreshOfferPrices();
+    assert.equal(a.offerPrice('paid_entry_annual_v1'), null);
+    assert.throws(() => a.getCheckoutOffer('paid_entry_annual_v1'), { code: 'BILLING_OFFER_PRICE_UNKNOWN' });
+  }
 });
 
 test('portal uses BeatGaler external user id and returns provider URL', async () => {

@@ -13,6 +13,9 @@ const {
 } = require('./billing-polar-sandbox');
 const { createPolarLifecycleAdapter } = require('./billing-polar-lifecycle-adapter');
 
+/** How long a yearly price read from Polar is shown before it is read again (a price changed in Polar shows after this). */
+const PROVIDER_PRICE_TTL_MS = 5 * 60_000;
+
 class WebBillingUnavailableError extends Error {
   constructor(code = 'WEB_BILLING_UNAVAILABLE') {
     super('Web billing is unavailable.');
@@ -25,12 +28,13 @@ const publicPrice = (offer, currency) => ({
   amount_minor: offer.amountMinor, currency, interval: offer.interval, offer_id: offer.id,
 });
 
-// `prices`: one entry per interval the plan can be bought with (monthly first). A yearly price shows only once its Polar
-// product is configured and verified. `price` is the monthly one, kept for pages loaded before yearly billing existed.
-function publicPlanCatalog(catalog, sellable) {
+// `prices`: one entry per interval the plan can be bought with (monthly first). A yearly price shows only while its Polar
+// price is known. `price` is the monthly one, kept for pages loaded before yearly billing existed. `priced(offer)` gives the
+// offer with the amount sold now, or null when it is not on sale.
+function publicPlanCatalog(catalog, priced) {
   return Object.values(BILLING_V1_ACCESS_CATALOG).map(plan => {
     const offers = [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS].map(id => catalog.offers[id])
-      .filter(offer => offer && offer.planId === plan.id && sellable(offer))
+      .filter(offer => offer && offer.planId === plan.id).map(priced).filter(Boolean)
       .sort((a, b) => (a.interval === 'month' ? 0 : 1) - (b.interval === 'month' ? 0 : 1));
     const monthly = offers.find(offer => offer.interval === 'month') || null;
     return {
@@ -51,12 +55,14 @@ function publicPlanCatalog(catalog, sellable) {
   });
 }
 
-function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createPolarLifecycleAdapter } = {}) {
+function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createPolarLifecycleAdapter, now = Date.now } = {}) {
   // The public V1 contract is available even if provider configuration is absent.
   let catalog = createCommercialCatalog({ environment: 'sandbox' });
   let adapter = null;
   let ready = false;
   let failureCode = 'WEB_BILLING_NOT_INITIALIZED';
+  let pricesReadAt = 0;
+  let refreshing = null;
 
   async function initialize() {
     ready = false;
@@ -78,10 +84,9 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
           typeof provider.createCheckout !== 'function' || typeof provider.getCheckoutOffer !== 'function') {
         throw new WebBillingUnavailableError('WEB_BILLING_PROVIDER_INVALID');
       }
-      // Every configured offer is checked against Polar before anything is sold: a yearly product with the wrong price
-      // stops billing here instead of charging a different amount than the plans screen shows.
-      for (const offerId of [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS]) {
-        if (!configuredCatalog.offers[offerId]?.providerConfigured) continue;
+      // The monthly offers are checked against Polar before anything is sold: a wrong price or product stops billing
+      // instead of charging another amount than the plans screen shows.
+      for (const offerId of REQUIRED_OFFERS) {
         const verified = await provider.validateOfferMapping(offerId);
         const expected = getCheckoutReadyOffer(configuredCatalog, offerId);
         if (verified?.offerId !== offerId || verified.productId !== expected.providerMapping.productId ||
@@ -90,6 +95,12 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
           throw new WebBillingUnavailableError('WEB_BILLING_MAPPING_MISMATCH');
         }
       }
+      // A yearly offer takes its price from Polar. One whose price cannot be read is simply not sold; monthly stays on.
+      if (typeof provider.refreshOfferPrices !== 'function' || typeof provider.offerPrice !== 'function') {
+        throw new WebBillingUnavailableError('WEB_BILLING_PROVIDER_INVALID');
+      }
+      await provider.refreshOfferPrices();
+      pricesReadAt = now();
       catalog = configuredCatalog;
       adapter = provider;
       ready = true;
@@ -109,16 +120,27 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
 
   function getCheckoutOffer(offerId) {
     if (typeof offerId !== 'string') throw new WebBillingUnavailableError('WEB_BILLING_OFFER_INVALID');
-    const offer = getCheckoutReadyOffer(catalog, offerId);
-    provider();
-    return offer;
+    getCheckoutReadyOffer(catalog, offerId);
+    return provider().getCheckoutOffer(offerId);
   }
 
   return Object.freeze({
     initialize,
-    // Before Polar is verified the monthly prices still show (the public V1 contract), without checkout.
-    planCatalog: () => publicPlanCatalog(catalog, offer => offer.salesEnabled && (ready ? offer.checkoutReady : offer.interval === 'month'))
-      .map(plan => ({ ...plan, checkout_available: ready && plan.prices.length > 0 })),
+    // Before Polar is verified the monthly prices still show (the public V1 contract), without checkout. Yearly prices are
+    // Polar's, read again in the background once they are older than PROVIDER_PRICE_TTL_MS.
+    planCatalog: () => {
+      if (ready && !refreshing && now() - pricesReadAt >= PROVIDER_PRICE_TTL_MS) {
+        refreshing = adapter.refreshOfferPrices().catch(() => {}).finally(() => { pricesReadAt = now(); refreshing = null; });
+      }
+      return publicPlanCatalog(catalog, offer => {
+        if (!offer.salesEnabled) return null;
+        if (!offer.priceFromProvider) return ready ? (offer.checkoutReady ? offer : null) : offer.interval === 'month' ? offer : null;
+        const price = ready && offer.checkoutReady ? adapter.offerPrice(offer.id) : null;
+        return price ? { ...offer, amountMinor: price.amountMinor } : null;
+      }).map(plan => ({ ...plan, checkout_available: ready && plan.prices.length > 0 }));
+    },
+    /** Waits for a background price read, if one runs (tests and the preflight). */
+    settled: () => refreshing || Promise.resolve(),
     status: () => ({ ready, failureCode }),
     // STEP 8 can inject this exact validated adapter into the durable checkout service.
     provider,

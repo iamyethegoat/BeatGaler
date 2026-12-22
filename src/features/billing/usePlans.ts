@@ -59,20 +59,23 @@ export function usePlans(accountId: string) {
   }, [refreshCurrent, refreshPortal]);
 
   const buy = useCallback(async (plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month") => {
-    const offerId = planOffer(plan, interval)?.offer_id;
-    if (!offerId) return;
+    const price = planOffer(plan, interval);
+    if (!price?.offer_id) return;
     setBuying(plan.id); setError(null);
     track("checkout_started", { plan: plan.id, interval });
     try {
-      if (await openCheckout(accountId, offerId) !== "paid") return;
+      if (await openCheckout(accountId, { id: price.offer_id, amountMinor: price.amount_minor }) !== "paid") return;
       paid.current = (next) => next.effective_plan_id === plan.id;
       await confirmPayment();
     } catch (e) {
-      setError((e as { code?: unknown } | null)?.code === "BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED"
-        ? "Use Subscriber management to change your plan."
+      const code = (e as { code?: unknown } | null)?.code;
+      // The yearly price changed in Polar since the screen loaded: nothing was charged; show the new one.
+      if (code === "BILLING_OFFER_PRICE_CHANGED") void refreshCatalog();
+      setError(code === "BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED" ? "Use Subscriber management to change your plan."
+        : code === "BILLING_OFFER_PRICE_CHANGED" ? "The price just changed. Check the new price and try again."
         : "Checkout could not be opened. Please try again later.");
     } finally { setBuying(null); }
-  }, [accountId, confirmPayment]);
+  }, [accountId, confirmPayment, refreshCatalog]);
 
   const openPortal = useCallback(async () => {
     setPortalBusy(true); setError(null);

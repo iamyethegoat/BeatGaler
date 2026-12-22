@@ -240,7 +240,24 @@ describe("Settings commercial truth", () => {
       .toEqual([["USD 83.88", "Save 41%"], ["USD 143.88", "Save 31%"]]);
     const choices = Array.from(view.host.querySelectorAll("button")).filter(button => isChoice(button));
     await act(async () => { choices[1].click(); await Promise.resolve(); });
-    expect(api.checkout.mock.calls.map(call => call[0])).toEqual(["highest_year"]);
+    // The price shown goes with the purchase: Galer Cloud charges nothing if Polar's price is no longer that one.
+    expect(api.checkout.mock.calls.map(call => [call[0], call[2]])).toEqual([["highest_year", 9900]]);
+    await view.close();
+  });
+
+  it("shows the new yearly price when it changed before paying, without charging the old one", async () => {
+    let yearPrice = 4900;
+    api.catalog.mockImplementation(async () => catalog.map(item => item.id === "free" ? item : {
+      ...item, prices: [item.price, { amount_minor: item.id === "paid_entry" ? yearPrice : 9900, currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
+    }));
+    api.checkout.mockImplementation(async () => { yearPrice = 3900; throw Object.assign(new Error("changed"), { code: "BILLING_OFFER_PRICE_CHANGED" }); });
+    const view = await mount(); await view.click("Plan"); await view.click("Yearly");
+    expect(view.host.textContent).toContain("USD 49.00 / year");
+    await view.click("Get Producer");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("The price just changed");
+    expect(view.host.textContent).toContain("USD 39.00 / year");
+    expect(api.embed).not.toHaveBeenCalled();
     await view.close();
   });
 

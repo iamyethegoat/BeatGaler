@@ -13,22 +13,25 @@ const catalog = createCommercialCatalog({
   providerMappings: {
     paid_entry_monthly_v1: { productId: 'prod_entry', priceId: 'price_entry' },
     highest_paid_monthly_v1: { productId: 'prod_high', priceId: 'price_high' },
-    paid_entry_annual_v1: { productId: 'prod_entry_year', priceId: 'price_entry_year' },
-    highest_paid_annual_v1: { productId: 'prod_high_year', priceId: 'price_high_year' },
+    paid_entry_annual_v1: { productId: 'prod_entry_year' },
+    highest_paid_annual_v1: { productId: 'prod_high_year' },
   },
 });
 
-test('a yearly product resolves to its yearly offer and plan, never to the monthly one', () => {
+test('a yearly product resolves to its yearly offer and plan whatever price it was bought at', () => {
   for (const [record, offerId, planId] of [
     [{ product_id: 'prod_entry_year', price_id: 'price_entry_year' }, 'paid_entry_annual_v1', 'paid_entry'],
     [{ product: { id: 'prod_high_year' }, prices: [{ id: 'price_high_year' }] }, 'highest_paid_annual_v1', 'highest_paid'],
     [{ product_id: 'prod_high' }, 'highest_paid_monthly_v1', 'highest_paid'],
+    // A subscriber who bought before the owner changed the yearly price keeps the old price, and keeps their plan.
+    [{ product_id: 'prod_entry_year', price_id: 'price_entry_year_archived' }, 'paid_entry_annual_v1', 'paid_entry'],
   ]) {
     const offer = resolveOffer(catalog, record);
     assert.equal(offer.id, offerId);
     assert.equal(offer.planId, planId);
   }
-  assert.throws(() => resolveOffer(catalog, { product_id: 'prod_entry_year', price_id: 'price_entry' }),
+  // A monthly offer still needs its own price: another one on its product is not that offer.
+  assert.throws(() => resolveOffer(catalog, { product_id: 'prod_entry', price_id: 'price_other' }),
     { code: 'BILLING_LIFECYCLE_OFFER_MAPPING_AMBIGUOUS' });
 });
 

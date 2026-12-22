@@ -37,7 +37,7 @@ describe("checkout over the page", () => {
   it("opens Polar over the page and, once paid, stays in the app instead of following Polar's redirect", async () => {
     const embed = fakeEmbed();
     const redirect = vi.fn();
-    const purchase = openCheckout("user", "entry", redirect);
+    const purchase = openCheckout("user", { id: "entry" }, redirect);
     expect(await settled(purchase)).toBe("pending");
     expect(api.create).toHaveBeenCalledWith(POLAR_URL, { theme: "dark" });
     expect(localStorage.getItem(KEY)).toBe(api.checkout.mock.calls[0][1]);
@@ -52,13 +52,13 @@ describe("checkout over the page", () => {
 
   it("returns to the plans when the checkout is closed, but not while a payment is processing", async () => {
     const processing = fakeEmbed();
-    const first = openCheckout("user", "entry");
+    const first = openCheckout("user", { id: "entry" });
     await settled(first);
     processing.emit("confirmed"); processing.emit("close");
     expect(await settled(first)).toBe("pending");
 
     const idle = fakeEmbed();
-    const second = openCheckout("user", "entry");
+    const second = openCheckout("user", { id: "entry" });
     await settled(second);
     idle.emit("close");
     expect(await second).toBe("closed");
@@ -73,7 +73,7 @@ describe("checkout over the page", () => {
     arrange();
     api.checkout.mockResolvedValue({ url, recovered: false });
     const redirect = vi.fn();
-    expect(await settled(openCheckout("user", "entry", redirect))).toBe("pending");
+    expect(await settled(openCheckout("user", { id: "entry" }, redirect))).toBe("pending");
     expect(redirect).toHaveBeenCalledWith(url);
   });
 
@@ -81,7 +81,7 @@ describe("checkout over the page", () => {
     fakeEmbed();
     localStorage.setItem(KEY, "old-request");
     api.checkout.mockRejectedValueOnce(Object.assign(new Error("expired"), { code: "BILLING_CHECKOUT_EXPIRED" }));
-    await settled(openCheckout("user", "entry"));
+    await settled(openCheckout("user", { id: "entry" }));
     expect(api.checkout).toHaveBeenCalledTimes(2);
     expect(api.checkout.mock.calls[0][1]).toBe("old-request");
     expect(api.checkout.mock.calls[1][1]).not.toBe("old-request");
@@ -90,7 +90,7 @@ describe("checkout over the page", () => {
 
   it("forgets a failed request and reports the failure without retrying on its own", async () => {
     api.checkout.mockRejectedValue(Object.assign(new Error("failed"), { code: "BILLING_CHECKOUT_FAILED" }));
-    await expect(openCheckout("user", "entry")).rejects.toThrow("failed");
+    await expect(openCheckout("user", { id: "entry" })).rejects.toThrow("failed");
     expect(api.checkout).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(KEY)).toBeNull();
   });

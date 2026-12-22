@@ -11,8 +11,9 @@ const BILLING_PROVIDER = 'polar';
 const PROVIDER_ENVIRONMENTS = Object.freeze(['sandbox', 'production']);
 const BILLING_INTERVALS = Object.freeze(['month', 'year']);
 
-// Yearly offers are on sale where their Polar product is configured (billing-polar-sandbox.js): without it they stay
-// unmapped and nobody sees them. Their amount must equal the Polar price, which is checked before the first checkout.
+// Monthly offers carry their amount here and Polar's price must equal it. Yearly offers (`priceFromProvider`) take their
+// amount from their Polar product's one active USD price, so the owner changes it in Polar alone (a discount today, another
+// price tomorrow). They are on sale where their Polar product is configured (billing-polar-sandbox.js).
 const OFFER_DEFINITIONS = Object.freeze({
   paid_entry_monthly_v1: Object.freeze({
     id: 'paid_entry_monthly_v1',
@@ -37,7 +38,8 @@ const OFFER_DEFINITIONS = Object.freeze({
     planId: 'paid_entry',
     interval: 'year',
     currency: BILLING_CURRENCY,
-    amountMinor: 4900,
+    amountMinor: null,
+    priceFromProvider: true,
     salesEnabled: true,
     pendingReason: null,
   }),
@@ -46,7 +48,8 @@ const OFFER_DEFINITIONS = Object.freeze({
     planId: 'highest_paid',
     interval: 'year',
     currency: BILLING_CURRENCY,
-    amountMinor: 9900,
+    amountMinor: null,
+    priceFromProvider: true,
     salesEnabled: true,
     pendingReason: null,
   }),
@@ -90,7 +93,11 @@ function validateOfferDefinition(offer) {
   if (offer.currency !== BILLING_CURRENCY) {
     throw new BillingCatalogConfigError(`Offer ${offer.id} must use ${BILLING_CURRENCY}.`);
   }
-  if (offer.salesEnabled) {
+  if (offer.priceFromProvider) {
+    if (offer.amountMinor !== null) {
+      throw new BillingCatalogConfigError(`Offer ${offer.id} takes its amount from the provider and cannot fix one.`);
+    }
+  } else if (offer.salesEnabled) {
     if (!Number.isInteger(offer.amountMinor) || offer.amountMinor <= 0) {
       throw new BillingCatalogConfigError(`Enabled offer ${offer.id} requires a positive amountMinor.`);
     }
@@ -102,10 +109,16 @@ function validateOfferDefinition(offer) {
   }
 }
 
-function normalizeProviderMapping(mapping, offerId) {
+// A provider-priced offer is mapped by its product alone: its price is read from the product, and a price changed in Polar
+// gets a new identifier while subscribers keep the old one, so the product is what names the offer.
+function normalizeProviderMapping(mapping, offerId, priceFromProvider = false) {
   if (mapping == null) return null;
   if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) {
     throw new BillingCatalogConfigError(`Provider mapping for ${offerId} is invalid.`);
+  }
+  if (priceFromProvider) {
+    if (mapping.priceId != null) throw new BillingCatalogConfigError(`Provider mapping for ${offerId} cannot fix a price.`);
+    return Object.freeze({ productId: requiredId(mapping.productId, `${offerId}.productId`), priceId: null });
   }
   return Object.freeze({
     productId: requiredId(mapping.productId, `${offerId}.productId`),
@@ -136,8 +149,9 @@ function createCommercialCatalog({
   const offers = {};
   for (const [offerId, definition] of Object.entries(OFFER_DEFINITIONS)) {
     validateOfferDefinition(definition);
-    const providerMapping = normalizeProviderMapping(providerMappings[offerId], offerId);
+    const providerMapping = normalizeProviderMapping(providerMappings[offerId], offerId, Boolean(definition.priceFromProvider));
     offers[offerId] = Object.freeze({
+      priceFromProvider: false,
       ...definition,
       provider: providerId,
       providerEnvironment,
