@@ -1,5 +1,5 @@
 /* Product adapters to the approved DESIGN layout, scoped to Web. */
-.bg-product-gallery { color:var(--lab-ink); padding-bottom:0; }
+.bg-product-gallery { padding-bottom:0; }
 
 .bg-product-gallery .lab-gallery-main { width:100%; max-width:none; margin:0; padding-inline:0; }
 .bg-product-gallery .bg-beat-detail { text-align:left; border:0; padding:0; background:none; cursor:pointer; }
