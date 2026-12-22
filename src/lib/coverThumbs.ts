@@ -10,7 +10,7 @@
 //   are, and so is an original that is already small, an animated GIF or an SVG.
 // - Never breaks a cover: where this browser can't decode or encode here (jsdom, an old Safari) or a copy fails, the original is shown.
 // - A copy is revoked only when no slot shows it and the copies are over their byte budget; logout or a change of account clears them.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { thumbOfBlob } from "./coverThumbMaker";
 
 /** Slots bigger than this (the Drawer's 300/380, a pack's page, the Edit window) keep the original. */
@@ -157,7 +157,8 @@ export const coverThumbs = createCoverThumbs();
 
 /**
  * The URL a slot of `cssSize` CSS pixels shows for `src`: its display-size copy, or the original for a big slot or where no copy is
- * made. While a new copy is on its way the slot keeps what it showed (a pile's placeholder, the previous cover); null if nothing yet.
+ * made. A cover is never kept waiting for its copy: until the copy is made the slot shows the original (measured in the harness,
+ * 2026-12-22: waiting for the copies left most covers of the first screen empty for seconds), and the copy takes its place once made.
  */
 export function useCoverThumb(src: string | null | undefined, cssSize: number, store: CoverThumbs = coverThumbs): string | null {
   const wanted = src && cssSize <= THUMB_MAX_CSS ? src : null;
@@ -165,9 +166,6 @@ export function useCoverThumb(src: string | null | undefined, cssSize: number, s
   const read = () => (wanted ? store.peek(wanted, px) : null);
   const ready = useSyncExternalStore(store.subscribe, read, read);
   useEffect(() => (wanted ? store.want(wanted, px) : undefined), [store, wanted, px]);
-  const last = useRef<string | null>(null);
-  if (!src) return (last.current = null);
-  if (!wanted) return (last.current = src);
-  if (ready) last.current = ready;
-  return last.current;
+  if (!src) return null;
+  return wanted ? ready ?? src : src;
 }

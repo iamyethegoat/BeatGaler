@@ -208,11 +208,11 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
     account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
   // Pendiente 12: the Gallery shows itself once, in its final shape. The startup overlay (#beatgaler-startup-loader) stays until the beats
-  // (the local copy or the first block) and everything that goes above them — the Quick Packs row, my folders' piles, the folders shared
-  // with me — are known, so nothing arrives later and pushes the grid down. It never waits more than STARTUP_REVEAL_MAX_MS.
+  // (the local copy or the first block) and everything that goes above them — the tags in the header, the Quick Packs row, my folders'
+  // piles, the folders shared with me — are known, so nothing arrives later and pushes the grid down. It never waits more than STARTUP_REVEAL_MAX_MS.
   // (V09: in POSTGRES only this shell takes the overlay away; left there, it would block the clicks.)
   const listKnown = snapshot.blocks.length > 0 || !["idle", "resolving", "loading"].includes(snapshot.status);
-  const revealed = useGalleryReveal(listKnown && sharing.settled && folders.settled && sharedFolders.settled);
+  const revealed = useGalleryReveal(listKnown && scope.filters.tagsKnown && sharing.settled && folders.settled && sharedFolders.settled);
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);

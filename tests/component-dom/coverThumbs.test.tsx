@@ -108,10 +108,10 @@ describe("useCoverThumb", () => {
     return url ? <img data-slot src={url} alt="" /> : <i data-empty />;
   }
 
-  it("a small slot shows nothing, then the copy; a big slot shows the original at once and asks for no copy; unmounting releases it", async () => {
+  it("a small slot shows the original at once, then the copy; a big slot shows the original and asks for no copy; unmounting releases it", async () => {
     const { store, asked, revoked, finish } = manual({ budgetBytes: 0 });
     const small = render(<Slot src="blob:a" size={150} store={store} />);
-    expect(small.host.querySelector("[data-empty]")).not.toBeNull();
+    expect(small.host.querySelector("img")!.getAttribute("src")).toBe("blob:a"); // never an empty cover while its copy is made
     await finish("blob:a");
     expect(small.host.querySelector("img")!.getAttribute("src")).toBe("blob:thumb-1");
     const big = render(<Slot src="blob:a" size={380} store={store} />);
@@ -121,12 +121,12 @@ describe("useCoverThumb", () => {
     expect(revoked).toEqual(["blob:thumb-1"]); // budget 0: released, so it goes
   });
 
-  it("while a new cover's copy is on its way the slot keeps showing the previous picture (no flash)", async () => {
+  it("a new cover shows at once (its original) while its copy is on its way, never the previous beat's picture", async () => {
     const { store, finish } = manual();
     const slot = render(<Slot src="blob:old" size={64} store={store} />);
     await finish("blob:old");
     slot.rerender(<Slot src="blob:new" size={64} store={store} />);
-    expect(slot.host.querySelector("img")!.getAttribute("src")).toBe("blob:thumb-1");
+    expect(slot.host.querySelector("img")!.getAttribute("src")).toBe("blob:new");
     await finish("blob:new");
     expect(slot.host.querySelector("img")!.getAttribute("src")).toBe("blob:thumb-2");
   });
@@ -163,8 +163,7 @@ describe("makeThumb with the browser's decoder and encoder", () => {
     const { Artwork } = await import("../../src/components/ui");
     const beat = { id: "b1", name: "One", image_base64: "blob:original", image_preview_base64: "blob:original", color: "#000", color2: "#111" };
     const card = render(<Artwork beat={beat} size={150} gallery />);
-    expect(card.host.querySelector("img")).toBeNull();
-    expect(card.host.querySelector("[data-artwork-pending]")).not.toBeNull();
+    expect(card.host.querySelector("img")!.getAttribute("src")).toBe("blob:original"); // at once, while its copy is made
     await flush(8);
     expect(card.host.querySelector("img")!.getAttribute("src")).toBe("blob:copy-1");
     expect(card.host.querySelector("img")!.getAttribute("decoding")).toBe("async");
