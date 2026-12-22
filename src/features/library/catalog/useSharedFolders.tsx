@@ -52,10 +52,10 @@ function SharedFolderHeader({ folder, onPick }: { folder: SharedFolder; onPick: 
   );
 }
 
-export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, myFolderOpen, filtering, revision, open, notify, rejectOffline, onLeft }: {
+export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, changing, myFolderOpen, filtering, revision, open, notify, rejectOffline, onLeft }: {
   api: CatalogCoworkApi | null; sharedItems: SharedItems | null;
   /** The server has folders (the plain Gallery is `loose`): the shared folders sit next to mine. Without, they only open from the Inbox. */ piles: boolean;
-  /** The shared folder open now (the query's `grant`). */ grant: string | null; /** One of mine is open: the piles step aside. */ myFolderOpen: boolean;
+  /** The shared folder open now (the one whose beats are on show). */ grant: string | null; /** Another query is already loading: the open folder is being left. */ changing: boolean; /** One of mine is open: the piles step aside. */ myFolderOpen: boolean;
   /** A search, a tag or the «Shared» tag is on: the piles step aside. */ filtering: boolean;
   /** My library's revision: read again when it moves (a friend's change does not move it; focus and `refresh` cover that). */ revision: string | null;
   open: (grant: string | null) => void; notify: (notice: Notice) => void; rejectOffline: (action: string) => boolean;
@@ -100,7 +100,7 @@ export function useSharedFolders({ api, sharedItems, piles: withPiles, grant, my
 
   const folder = grant ? folders?.find((item) => item.grantId === grant) ?? null : null;
   // The open shared folder is not shared with me any more (left elsewhere, revoked, the friendship ended): back to the Gallery.
-  const gone = Boolean(enabled && grant && folders && !folder);
+  const gone = Boolean(enabled && grant && folders && !folder && !changing);
   useEffect(() => { if (gone) { current.current.open(null); current.current.notify(errorNotice("This folder is no longer shared with you.")); } }, [gone]);
 
   const leave = useCallback(async (target: SharedFolder) => {

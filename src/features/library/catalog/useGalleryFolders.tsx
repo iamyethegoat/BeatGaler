@@ -66,8 +66,8 @@ function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
 
 type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
 
-export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite, requireProfile }: {
-  api: CatalogFoldersApi | null; /** The open folder (the query's `folder`). */ folderId: string | null; open: (folderId: string | null) => void;
+export function useGalleryFolders({ api, folderId, changing, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite, requireProfile }: {
+  api: CatalogFoldersApi | null; /** The open folder (the one whose beats are on show). */ folderId: string | null; /** Another query is already loading: the open folder is being left. */ changing: boolean; open: (folderId: string | null) => void;
   /** A search or a tag is on: the piles step aside. */ filtering: boolean;
   selection: { count: number; beats: readonly Beat[]; finish: () => void };
   /** The owner's @, where the server has profiles: without it a folder cannot be made public from here. */
@@ -117,7 +117,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
 
   const folder = folderId ? folders?.find((item) => item.folderId === folderId) ?? null : null;
   // The open folder is not there any more (deleted in another window): back to the Gallery.
-  const gone = Boolean(api && folderId && folders && !folder);
+  const gone = Boolean(api && folderId && folders && !folder && !changing);
   useEffect(() => { if (gone) { current.current.open(null); current.current.notify(errorNotice("This folder no longer exists.")); } }, [gone]);
 
   /** One command; a refusal is said and the folders are read again. */
