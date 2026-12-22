@@ -30,7 +30,11 @@ installWebFetchBoundary();
 export type OAuthProvider = "google" | "x";
 export type BeatGalerPlanId = "free" | "paid_entry" | "highest_paid";
 export type BeatGalerBillingInterval = "month" | "year";
-export interface BeatGalerPlanPrice { amount_minor: number; currency: string; interval: BeatGalerBillingInterval | null; offer_id: string | null }
+export interface BeatGalerPlanPrice {
+  amount_minor: number; currency: string; interval: BeatGalerBillingInterval | null; offer_id: string | null;
+  /** A discounted price: the full price in Polar, and whether the discount is only for the first year. */
+  list_amount_minor?: number; discount_first_year?: boolean;
+}
 export interface BeatGalerPlanDefinition {
   id: BeatGalerPlanId;
   label: string;

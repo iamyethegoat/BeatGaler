@@ -222,9 +222,11 @@ describe("Settings commercial truth", () => {
   });
 
   it("switches the cards to yearly prices and buys the yearly offer", async () => {
-    const year = { entry: 4900, highest: 9900 } as Record<string, number>;
+    // Polar's full prices are 83.88 and 143.88, with automatic discounts to 49 (first year) and 99 (every year).
+    const year = { entry: [4900, 8388, true], highest: [9900, 14388, false] } as Record<string, [number, number, boolean]>;
     api.catalog.mockResolvedValue(catalog.map(item => item.id === "free" ? item : {
-      ...item, prices: [item.price, { amount_minor: year[item.price.offer_id!], currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
+      ...item, prices: [item.price, { amount_minor: year[item.price.offer_id!][0], list_amount_minor: year[item.price.offer_id!][1], discount_first_year: year[item.price.offer_id!][2],
+        currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }],
     }));
     const view = await mount(); await view.click("Plan");
     const group = view.host.querySelector('[role="group"][aria-label="Billing"]')!;
@@ -235,9 +237,9 @@ describe("Settings commercial truth", () => {
     expect(view.host.textContent).toContain("USD 49.00 / year");
     expect(view.host.textContent).toContain("USD 99.00 / year");
     expect(view.host.textContent).not.toContain("/ month");
-    // The real cost of twelve monthly payments, struck through, and the real saving: 49 against 83.88 is 41 %, 99 against 143.88 is 31 %.
-    expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => [node.querySelector("s")?.textContent, node.querySelector("b")?.textContent]))
-      .toEqual([["USD 83.88", "Save 41%"], ["USD 143.88", "Save 31%"]]);
+    // Polar's full price struck through and the real saving, as Polar's payment page shows it: 49 against 83.88 is 41 %, 99 against 143.88 is 31 %.
+    expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => node.textContent))
+      .toEqual(["USD 83.88Save 41% the first year", "USD 143.88Save 31%"]);
     const choices = Array.from(view.host.querySelectorAll("button")).filter(button => isChoice(button));
     await act(async () => { choices[1].click(); await Promise.resolve(); });
     // The price shown goes with the purchase: Galer Cloud charges nothing if Polar's price is no longer that one.

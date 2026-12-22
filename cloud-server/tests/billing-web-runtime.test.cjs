@@ -46,7 +46,9 @@ function fakeAdapter({ catalog }, { mismatch = null, calls = [], yearly = {} } =
       for (const offer of Object.values(catalog.offers)) {
         if (!offer.priceFromProvider || !offer.checkoutReady) continue;
         calls.push(offer.id);
-        if (yearly[offer.id]) read.set(offer.id, { priceId: `${offer.id}_price`, amountMinor: yearly[offer.id] });
+        const price = yearly[offer.id];
+        if (price) read.set(offer.id, typeof price === 'number' ? { priceId: `${offer.id}_price`, amountMinor: price, listMinor: price }
+          : { priceId: `${offer.id}_price`, ...price });
         else read.delete(offer.id);
       }
     },
@@ -143,6 +145,15 @@ test('a yearly price changed in Polar shows once the cached one is old; one that
   await runtime.settled();
   assert.deepEqual(yearPrices(), [null, 3900, null]);
   assert.deepEqual(runtime.planCatalog().map(plan => plan.prices.map(price => price.interval)), [[], ['month', 'year'], ['month']]);
+});
+
+test('a Polar discount reaches the catalog with its full price, so the card shows what the payment page shows', async () => {
+  const yearly = { paid_entry_annual_v1: { amountMinor: 4900, listMinor: 8388, firstYearOnly: true }, highest_paid_annual_v1: 11999 };
+  const runtime = createWebBillingRuntime({ env: yearlyEnv(), adapterFactory: input => fakeAdapter(input, { yearly }) });
+  await runtime.initialize();
+  const year = runtime.planCatalog().map(plan => plan.prices.find(price => price.interval === 'year') ?? null);
+  assert.deepEqual(year[1], { amount_minor: 4900, currency: 'usd', interval: 'year', offer_id: 'paid_entry_annual_v1', list_amount_minor: 8388, discount_first_year: true });
+  assert.deepEqual(year[2], { amount_minor: 11999, currency: 'usd', interval: 'year', offer_id: 'highest_paid_annual_v1' });
 });
 
 test('a half-configured or duplicate yearly product stops billing; a yearly price that cannot be read only hides yearly', async () => {

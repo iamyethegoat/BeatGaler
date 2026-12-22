@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  activeDiscount,
   POLAR_API_VERSION,
   POLAR_SDK_VERSION,
   PolarSandboxConfigError,
@@ -175,10 +176,12 @@ test('an unmapped yearly offer cannot be bought', async () => {
 });
 
 // A yearly product whose price the owner changes in Polar: the price is read from the product, never fixed here.
-function yearlyAdapter(calls, product) {
+function yearlyAdapter(calls, product, { discounts = null, net = null } = {}) {
   const client = fakeClient(calls);
   const monthly = client.products.get;
   client.products.get = async id => (id === 'prod_entry_year' ? product() : monthly(id));
+  if (discounts) client.discounts = { list: async () => { const items = discounts(); if (items instanceof Error) throw items; return { items }; } };
+  if (net) client.checkouts.create = async input => (calls.checkout = input, { id: 'co_1', url: 'https://sandbox.polar.sh/checkout/co_1', net_amount: net(input) });
   return createPolarSandboxAdapter({
     config: readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry_year' }),
     client,
@@ -289,3 +292,70 @@ test('customer, subscription and payment lookups expose narrow provider primitiv
   assert.equal((await a.getSubscription('sub_1')).id, 'sub_1');
   assert.equal((await a.getPayment('pay_1')).id, 'pay_1');
 });
+
+// Polar discounts on the yearly product: full price in Polar, an automatic discount applied at the payment, shown in the app.
+const AT = Date.parse('2026-12-22T12:00:00Z');
+const discount = (fields) => ({ id: 'dis_1', type: 'percentage', basis_points: 4158, duration: 'once', code: null,
+  starts_at: null, ends_at: null, max_redemptions: null, redemptions_count: 0, products: [{ id: 'prod_entry_year' }], ...fields });
+
+test('the automatic discount is the code-less, live one limited to the yearly product; the largest wins', () => {
+  const pick = (items) => activeDiscount(items, { productId: 'prod_entry_year', currency: 'usd', listMinor: 8388, at: AT });
+  assert.deepEqual(pick([discount()]), { id: 'dis_1', saveMinor: 3488, firstYearOnly: true });
+  assert.deepEqual(pick([discount({ duration: 'forever', type: 'fixed', basis_points: undefined, amounts: { usd: 3488 } })]),
+    { id: 'dis_1', saveMinor: 3488, firstYearOnly: false });
+  for (const ignored of [
+    discount({ code: 'XMAS' }), discount({ products: [] }), discount({ products: [{ id: 'prod_entry' }] }),
+    discount({ starts_at: '2026-12-23T00:00:00Z' }), discount({ ends_at: '2026-12-22T11:00:00Z' }),
+    discount({ max_redemptions: 10, redemptions_count: 10 }), discount({ type: 'fixed', basis_points: undefined, amounts: { eur: 100 }, currency: 'eur', amount: 100 }),
+  ]) assert.equal(pick([ignored]), null);
+  assert.equal(pick([discount({ id: 'small', basis_points: 1000 }), discount({ id: 'big', basis_points: 5000 })]).id, 'big');
+  assert.equal(pick([discount({ type: 'fixed', basis_points: undefined, amounts: { usd: 99999 } })]).saveMinor, 8388);
+});
+
+test('a yearly checkout carries the Polar discount the app showed, and a discount gone or added stops it', async () => {
+  const calls = {};
+  let items = [discount()];
+  const a = createPolarSandboxAdapter({
+    config: readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry_year' }),
+    client: Object.assign(fakeClient(calls), {
+      products: { list: async () => ({ items: [] }), get: async id => (id === 'prod_entry_year' ? yearProduct([usd('price_full', 8388)]) : fakeClient({}).products.get(id)) },
+      discounts: { list: async () => ({ items }) },
+    }),
+    webhooks: { validateEvent: async () => ({ type: 'order.paid' }) },
+    now: () => AT,
+  });
+  await a.refreshOfferPrices();
+  assert.deepEqual(pick(a.offerPrice('paid_entry_annual_v1')), { listMinor: 8388, amountMinor: 4900, discountId: 'dis_1', firstYearOnly: true });
+  await a.createCheckout(checkoutInput);
+  assert.equal(calls.checkout.product_price_id, 'price_full');
+  assert.equal(calls.checkout.discount_id, 'dis_1');
+  // The owner ends the discount in Polar: the checkout at 49 is not opened, and the full price shows next.
+  items = [];
+  calls.checkout = undefined;
+  await assert.rejects(() => a.createCheckout(checkoutInput), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.equal(calls.checkout, undefined);
+  assert.deepEqual(pick(a.offerPrice('paid_entry_annual_v1')), { listMinor: 8388, amountMinor: 8388, discountId: null, firstYearOnly: false });
+  await a.createCheckout(checkoutInput);
+  assert.equal(calls.checkout.discount_id, undefined);
+});
+
+function pick(entry) { return entry && { listMinor: entry.listMinor, amountMinor: entry.amountMinor, discountId: entry.discountId, firstYearOnly: entry.firstYearOnly }; }
+
+test('discounts that cannot be read leave the full price; Polar\'s own rounding wins over ours', async () => {
+  const calls = {};
+  const failing = yearlyAdapter(calls, () => yearProduct([usd('price_full', 8388)]), { discounts: () => new Error('no scope') });
+  await failing.refreshOfferPrices();
+  assert.equal(failing.offerPrice('paid_entry_annual_v1').amountMinor, 8388);
+  // Polar computes 4899 where we computed 4900: that payment page is not handed out, and 4899 is shown and charged next.
+  const a = yearlyAdapter(calls, () => yearProduct([usd('price_full', 8388)]), {
+    discounts: () => [discount()], net: input => (input.discount_id ? 4899 : 8388) });
+  await a.refreshOfferPrices();
+  assert.equal(a.offerPrice('paid_entry_annual_v1').amountMinor, 4900);
+  await assert.rejects(() => a.createCheckout(checkoutInput), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.equal(a.offerPrice('paid_entry_annual_v1').amountMinor, 4899);
+  await a.refreshOfferPrices();
+  assert.equal(a.offerPrice('paid_entry_annual_v1').amountMinor, 4899);
+  const opened = await a.createCheckout(checkoutInput);
+  assert.equal(opened.id, 'co_1');
+});
+

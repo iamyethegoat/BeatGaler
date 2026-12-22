@@ -94,7 +94,7 @@
 .bgst-price > b { font-size: 64px; font-weight: 600; letter-spacing: -.03em; line-height: 1; }
 .bgst-price > b > small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: rgba(255, 255, 255, .6); margin-right: 6px; }
 .bgst-price > small { color: rgba(255, 255, 255, .6); font-size: 14px; }
-/* Yearly price: twelve monthly payments struck through, and the saving as a solid pill, right under the price. */
+/* A discounted price: the full price struck through and the saving as a solid pill, right under the price. */
 .bgst-plan > .bgst-plan-saving { margin: -14px 0 18px; display: flex; align-items: center; gap: 10px; font-size: 14px; color: rgba(255, 255, 255, .6); }
 .bgst-plan-saving > s { text-decoration-thickness: 1.5px; }
 .bgst-plan-saving > b { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; color: #0b0b0c; background: #7ee2a8; }

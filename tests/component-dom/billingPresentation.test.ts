@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUpgrade, planFeatures, planOffer, planPrice, planPriceParts, planStatus, yearAtMonthlyPrice, yearlyAvailable, yearlySaving } from "../../src/features/billing/billingPresentation";
+import { canUpgrade, planFeatures, planOffer, planPrice, planDiscount, planPriceParts, planStatus, yearlyAvailable } from "../../src/features/billing/billingPresentation";
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
 
 const catalog: BeatGalerPlanDefinition[] = [
@@ -62,13 +62,13 @@ describe("server-backed billing presentation", () => {
     expect(planOffer(yearly[2], "year")?.offer_id).toBe("highest_year");
     expect(yearly.map(plan => planPrice(plan, "year"))).toEqual(["$0", "USD 69.90 / year", "USD 119.90 / year"]);
     expect(planPriceParts(yearly[1], "year")).toEqual({ currency: "USD", amount: "69.90", per: "/ year" });
-    expect(yearly.map(plan => yearlySaving(plan))).toEqual([null, 16, 16]);
-    expect(yearlySaving(catalog[1])).toBeNull();
-    // The approved yearly prices: the saving is rounded down so it never says more than the real one.
-    const approved = catalog.map(plan => plan.price?.offer_id ? { ...plan, prices: [plan.price, { amount_minor: plan.id === "paid_entry" ? 4900 : 9900, currency: "usd", interval: "year" as const, offer_id: "y" }] } : plan);
-    expect(approved.map(plan => yearlySaving(plan))).toEqual([null, 41, 31]);
-    expect(approved.map(plan => yearAtMonthlyPrice(plan))).toEqual([null, "USD 83.88", "USD 143.88"]);
-    expect(yearAtMonthlyPrice(catalog[1])).toBeNull();
+    // Without a Polar discount there is nothing struck through.
+    expect(yearly.map(plan => planDiscount(plan, "year"))).toEqual([null, null, null]);
+    // A Polar discount: its full price struck through and the saving rounded down (83.88 → 49 saves 41.58 %).
+    const discounted = { ...catalog[1], prices: [catalog[1].price!, { amount_minor: 4900, list_amount_minor: 8388, discount_first_year: true, currency: "usd", interval: "year" as const, offer_id: "y" }] };
+    expect(planDiscount(discounted, "year")).toEqual({ before: "USD 83.88", percent: 41, firstYear: true });
+    expect(planDiscount(discounted, "month")).toBeNull();
+    expect(planDiscount({ ...discounted, prices: [{ ...discounted.prices[1], list_amount_minor: 4900 }] }, "year")).toBeNull();
   });
 
   it("says when the plan is billed yearly and when the billing interval changes", () => {

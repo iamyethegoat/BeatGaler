@@ -62,20 +62,14 @@ export function planOffer(plan: BeatGalerPlanDefinition, interval: BeatGalerBill
 /** Some paid plan can be bought by the year: the plans screen then offers Monthly / Yearly. */
 export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): boolean => catalog.some(plan => planOffer(plan, "year") !== null);
 
-/** What a year saves against twelve months, in whole percent; null without both prices or without a saving. */
-export function yearlySaving(plan: BeatGalerPlanDefinition): number | null {
-  const month = planOffer(plan, "month");
-  const year = planOffer(plan, "year");
-  if (!month || !year || month.currency !== year.currency || month.amount_minor <= 0) return null;
-  const saving = Math.floor((1 - year.amount_minor / (12 * month.amount_minor)) * 100);
-  return saving > 0 ? saving : null;
-}
-
-/** Twelve months at the monthly price, the real cost of a year paid monthly: the yearly card shows it struck through. */
-export function yearAtMonthlyPrice(plan: BeatGalerPlanDefinition): string | null {
-  const month = planOffer(plan, "month");
-  if (!month || month.currency !== "usd" || yearlySaving(plan) === null) return null;
-  return `USD ${(12 * month.amount_minor / 100).toFixed(2)}`;
+/** A discounted price as the card shows it: the full price struck through and the saving in whole percent, rounded down so
+ *  it never says more than the real one (Polar's payment page shows the same discount). Null without a discount. */
+export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; percent: number; firstYear: boolean } | null {
+  const price = planOffer(plan, interval);
+  const list = price?.list_amount_minor;
+  if (!price || price.currency !== "usd" || !list || list <= price.amount_minor) return null;
+  const percent = Math.floor((list - price.amount_minor) * 100 / list);
+  return percent > 0 ? { before: `USD ${(list / 100).toFixed(2)}`, percent, firstYear: price.discount_first_year === true } : null;
 }
 
 const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };
