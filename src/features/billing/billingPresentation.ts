@@ -62,16 +62,15 @@ export function planOffer(plan: BeatGalerPlanDefinition, interval: BeatGalerBill
 /** Some paid plan can be bought by the year: the plans screen then offers Monthly / Yearly. */
 export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): boolean => catalog.some(plan => planOffer(plan, "year") !== null);
 
-/** A discounted price as the card shows it: the full price struck through and the saving in whole percent, rounded down so
- *  it never says more than the real one (Polar's payment page shows the same discount). Null without a discount. */
-export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; percent: number; firstYear: boolean } | null {
+/** A discounted price as the card shows it: the full price struck through and the saving in dollars, exact to the cent (Polar's
+ *  payment page charges the same). `saving` is per charge: a year for a yearly price, a month for a monthly one. Null without a discount. */
+export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; saving: string; firstYear: boolean } | null {
   const price = planOffer(plan, interval);
   const list = price?.list_amount_minor;
   if (!price || price.currency !== "usd" || !list || list <= price.amount_minor) return null;
-  const percent = Math.floor((list - price.amount_minor) * 100 / list);
   // A yearly price is shown per month like the price itself, so the struck price compares with it; rounded down so it never overstates the saving.
   const before = interval === "year" ? Math.floor(list / 12) : list;
-  return percent > 0 ? { before: `USD ${(before / 100).toFixed(2)}`, percent, firstYear: price.discount_first_year === true } : null;
+  return { before: `USD ${(before / 100).toFixed(2)}`, saving: `USD ${((list - price.amount_minor) / 100).toFixed(2)}`, firstYear: price.discount_first_year === true };
 }
 
 const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };

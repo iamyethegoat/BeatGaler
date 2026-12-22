@@ -64,9 +64,9 @@ describe("server-backed billing presentation", () => {
     expect(planPriceParts(yearly[1], "year")).toEqual({ currency: "USD", amount: "5.83", per: "/ month", billed: "Billed USD 69.90 yearly" });
     // Without a Polar discount there is nothing struck through.
     expect(yearly.map(plan => planDiscount(plan, "year"))).toEqual([null, null, null]);
-    // A Polar discount: its full price struck through and the saving rounded down (83.88 → 49 saves 41.58 %); per month the struck price is 83.88 ÷ 12.
+    // A Polar discount: its full price struck through and the saving in dollars (83.88 → 49 saves 34.88 a year); per month the struck price is 83.88 ÷ 12.
     const discounted = { ...catalog[1], prices: [catalog[1].price!, { amount_minor: 4900, list_amount_minor: 8388, discount_first_year: true, currency: "usd", interval: "year" as const, offer_id: "y" }] };
-    expect(planDiscount(discounted, "year")).toEqual({ before: "USD 6.99", percent: 41, firstYear: true });
+    expect(planDiscount(discounted, "year")).toEqual({ before: "USD 6.99", saving: "USD 34.88", firstYear: true });
     expect(planDiscount(discounted, "month")).toBeNull();
     expect(planDiscount({ ...discounted, prices: [{ ...discounted.prices[1], list_amount_minor: 4900 }] }, "year")).toBeNull();
   });
