@@ -157,6 +157,8 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
 
   // ---- X4: grupos por responsabilidad. Son literales (sin hooks): ningún consumidor memoiza sobre el grupo, solo sobre sus miembros, que conservan su identidad. ----
   const selectedCount = interaction.selection.count;
+  // The open folder is the one of the cards on show: going in or out of a folder, its head and the piles change with the cards.
+  const shown = snapshot.shownFilters;
   retryBlocked.current = importSession.retryBlocked;
   const saveWebDrawer = ((request) => {
     requireProjectUpload(request.kind === "edit" ? request.files.PROJECT : request.kind === "review" && review ? platform.importer.slotFilesForBeat(review.beat.id).PROJECT : undefined);
@@ -164,7 +166,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }) as WebDrawerSave;
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
-    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** The tags of this revision came back (the header's row is complete). */ tagsKnown: facets.revision !== "", /** Ola 4: the open folder. */ folderId: snapshot.filters.folder ?? null, /** Ola 6: the fixed «Shared» tag. */ sharedFacet: facets.shared ?? null, sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly, /** Ola 6: the open shared folder (its grant). */ sharedFolderGrant: (snapshot.filters.shared && snapshot.filters.grant) || null, },
+    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** The tags of this revision came back (the header's row is complete). */ tagsKnown: facets.revision !== "", /** Ola 4: the open folder (the one whose beats are on show). */ folderId: shown.folder ?? null, /** Ola 6: the fixed «Shared» tag. */ sharedFacet: facets.shared ?? null, sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly, /** Ola 6: the open shared folder (its grant). */ sharedFolderGrant: (shown.shared && shown.grant) || null, /** Another query is loading behind the cards on show: the open folder is on its way out. */ changing: snapshot.previous, },
     transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },

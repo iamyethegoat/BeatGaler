@@ -96,7 +96,7 @@ async function mountGallery({ folders = true, profile = true as boolean, visibil
   const piles = () => [...el.querySelectorAll<HTMLElement>("[data-folder-card]")];
   const openCardMenu = (id: string) => press(el.querySelector(`[data-beat-card-id="${id}"] .bg-card-more`));
   const openFolder = async (name: string) => { press(el.querySelector(`button[aria-label="Open ${name}"]`)); await flush(8); };
-  return { el, services, ola4, lists, catalog, changes, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
+  return { el, services, ola4, lists, catalog, changes, hold: api.fake.hold, release: api.fake.release, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
 it("a right click on a folder opens the same actions as the «···» of its header", async () => {
@@ -232,6 +232,46 @@ describe("an open folder", () => {
     await g.teardown();
   });
 
+  // Owner, 2026-12-22: «cuando estoy en una carpeta y regreso, los beats de la carpeta aparecen hasta arriba y luego desaparecen y aparece
+  // toda la galería». While the other side loads, everything on screen is still one place: never a folder's beats next to the piles.
+  it("going out (and in) changes the head, the piles and the beats at once, never one place's beats under the other's head", async () => {
+    const g = await mountGallery();
+    const head = () => g.el.querySelector(".bgf-head");
+    const seen = () => ({ head: Boolean(head()), piles: g.piles().length, cards: g.cards().sort(), back: Boolean(g.el.querySelector('button[aria-label="Back"]')) });
+    const gallery = seen();
+    expect(gallery).toMatchObject({ head: false, piles: 2, back: false });
+    g.hold();
+    await g.openFolder("Late nights");
+    expect(g.lists[g.lists.length - 1]).toMatchObject({ folder: F1 });
+    expect(seen()).toEqual(gallery);
+    g.release(); await flush(8);
+    const folder = seen();
+    expect(folder).toEqual({ head: true, piles: 0, cards: ["g1", "g2"], back: true });
+    g.hold();
+    press(g.el.querySelector('button[aria-label="Back"]'));
+    await flush(8);
+    expect(g.lists[g.lists.length - 1]).toMatchObject({ loose: true });
+    expect(seen()).toEqual(folder);
+    g.release(); await flush(8);
+    expect(seen()).toEqual(gallery);
+    await g.teardown();
+  });
+  it("deleting the open folder goes back to the Gallery without saying it no longer exists", async () => {
+    const g = await mountGallery();
+    await g.openFolder("Late nights");
+    press(g.el.querySelector('.bgf-head button[aria-label="More options"]'));
+    press(menuItem("Delete folder"));
+    // The folders are read again (without it) before the Gallery's beats arrive.
+    g.hold();
+    press(byText("Delete folder", document.querySelector<HTMLElement>('[role="alertdialog"]')!));
+    await flush(10); await wait(450);
+    expect(g.ola4.of("POST", `/folders/${F1}/delete`).length).toBe(1);
+    expect(document.body.textContent).not.toContain("This folder no longer exists.");
+    g.release(); await flush(8);
+    expect(g.el.querySelector(".bgf-head")).toBeNull();
+    expect(document.body.textContent).not.toContain("This folder no longer exists.");
+    await g.teardown();
+  });
   it("its menu takes a beat out of it", async () => {
     const g = await mountGallery();
     g.openCardMenu("g0");

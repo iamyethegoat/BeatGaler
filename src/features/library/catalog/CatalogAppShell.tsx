@@ -106,7 +106,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     for (const block of services.store.getSnapshot().blocks) for (const item of block.items) if (item.grant?.grantId === grantId) services.playback.confirmTrash(item.id);
     refreshShared();
   }, [services, refreshShared]);
-  const sharedFolders = useSharedFolders({ api: services.cowork ?? null, sharedItems: services.sharedItems ?? null, piles: Boolean(services.folders), grant: scope.filters.sharedFolderGrant, myFolderOpen: Boolean(scope.filters.folderId),
+  const sharedFolders = useSharedFolders({ api: services.cowork ?? null, sharedItems: services.sharedItems ?? null, piles: Boolean(services.folders), grant: scope.filters.sharedFolderGrant, changing: scope.filters.changing, myFolderOpen: Boolean(scope.filters.folderId),
     filtering: searchText.trim() !== "" || included.size > 0 || excluded.size > 0 || sharedTagOn, revision: snapshot.revision, open: actions.openSharedFolder, notify: actions.notify,
     rejectOffline: actions.rejectOfflineMutation, onLeft: dropGrant });
   sharedFolderRefresh.current = sharedFolders.refresh;
@@ -201,7 +201,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
   // A shared folder open is a folder too: my piles step aside.
-  const folders = useGalleryFolders({ onInvite: invite.onInviteFolder, requireProfile, api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering: filtering || sharedFolders.inFolder, profile, visibility: services.visibility, revision: snapshot.revision,
+  const folders = useGalleryFolders({ onInvite: invite.onInviteFolder, requireProfile, api: services.folders ?? null, folderId: scope.filters.folderId, changing: scope.filters.changing, open: actions.openFolder, filtering: filtering || sharedFolders.inFolder, profile, visibility: services.visibility, revision: snapshot.revision,
     selection: { count: selectedCount, beats: scope.selection.selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null) });
