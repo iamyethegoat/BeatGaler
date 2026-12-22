@@ -94,7 +94,7 @@
 .bgl-reveal { gap: 8px; }
 .bgl-reveal-stage { position: relative; width: 340px; height: 340px; display: grid; place-items: center; margin-bottom: 18px; }
 .bgl-reveal-under { position: absolute; opacity: 0; transform: scale(.9); transition: opacity var(--bg-slow) var(--bg-ease), transform var(--bg-slow) var(--bg-ease); }
-.bgl-reveal-alone { position: absolute; inset: 0; width: 340px; height: 340px; animation: bgl-pop 700ms cubic-bezier(.2, 1.4, .4, 1) backwards; transition: transform 560ms var(--bg-ease); }
+.bgl-reveal-alone { position: absolute; width: 300px; height: 300px; animation: bgl-pop 700ms cubic-bezier(.2, 1.4, .4, 1) backwards; transition: transform 560ms var(--bg-ease); }
 .bgl-reveal-stage[data-on] .bgl-reveal-under { opacity: 1; transform: none; }
 .bgl-reveal-stage[data-on] .bgl-reveal-alone { transform: translateY(-40px) scale(.4); opacity: 0; transition: transform 420ms var(--bg-ease), opacity 420ms var(--bg-ease); }
 .bgl-reveal-title { font-size: 26px; font-weight: 600; letter-spacing: -.4px; text-align: center; }
