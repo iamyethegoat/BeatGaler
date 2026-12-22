@@ -1,5 +1,7 @@
 /* BeatGaler — base components of the unified design system. One component per function; every value comes from tokens.css. */
 .bg-root { font: 500 14px/1.4 var(--bg-font); color: var(--bg-text-1); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+/* A page that is both a design-system root and a `.bg-design` one (Gallery, profile, flows) keeps the system ink: `.bg-design` alone sets the always-dark Landing ink and made light mode white-on-white. */
+.bg-root.bg-design { color: var(--bg-text-1); }
 .bg-root *, .bg-root *::before, .bg-root *::after { box-sizing: border-box; }
 .bg-root.bg-status-center { display: grid; align-content: center; justify-items: center; gap: 16px; text-align: center; }
 .bg-icon { width: 20px; height: 20px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -184,6 +186,8 @@ a.bg-btn { text-decoration: none; }
 }
 
 /* Light: the few places where a value was white by design. */
+/* Light: a solid ink button (Play, Edit profile) casts the same soft shadow as the glass float buttons; on dark the page itself is the shadow. */
+:root[data-theme="light"] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: var(--bg-shadow-float); }
 :root[data-theme="light"] .bg-seg > i { background: #16161a; box-shadow: 0 2px 6px rgba(40, 50, 80, .3); }
 :root[data-theme="light"] .bg-switch::after { background: #fff; }
 :root[data-theme="light"] .bg-switch[aria-checked="true"] { background: #16161a; }
