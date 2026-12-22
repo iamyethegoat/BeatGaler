@@ -188,9 +188,10 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const stopInboxSweep = social
     ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
     : null;
-  // Ola 8: la foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404.
+  // Ola 8: la foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404. Con el Inbox (Ola 5)
+  // avisa de las piezas desbloqueadas (0113); sin él, la pantalla de desbloqueo de la Web basta.
   const looks = catalogConfig.looksEnabled && authority
-    ? require('./looks/routes').buildLooks({ pool, store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool) })
+    ? require('./looks/routes').buildLooks({ pool, store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool), inbox: social ? social.inbox : null })
     : null;
   // Ola 8 en el lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,

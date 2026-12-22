@@ -26,6 +26,8 @@ export interface InboxRowModel {
   beatKey?: string;
   canSave?: boolean;
   saved?: boolean;
+  /** LOOK_UNLOCK / LOOK_GIFT (Ola 8): the piece's own drawing, in place of a person's picture. */
+  image?: string;
 }
 
 const nameOf = (user: UserCard) => user.displayName || user.handle;
@@ -96,6 +98,16 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const counts = [number(notice.subject.opens) ? plural(number(notice.subject.opens), "open", "opens") : "", number(notice.subject.downloads) ? plural(number(notice.subject.downloads), "download", "downloads") : ""];
       // Its count adds up opens and downloads, not people: only the named actors are said (people without an account are "Someone").
       return { ...base, actor: actors[0] ?? null, title: [...(actors.length ? who(actors, actors.length) : ["Someone"]), " opened your Quick Pack"], note: [text(notice.subject.packName), ...counts].filter(Boolean).join(" · ") || undefined };
+    }
+    case "LOOK_UNLOCK":
+    case "LOOK_GIFT": {
+      // Ola 8 (0113): a piece for your picture: unlocked (a goal, the month's piece) or given by BeatGaler.
+      const name = text(notice.subject.name);
+      if (!name) return null;
+      const asset = notice.subject.asset as { kind?: unknown; src?: unknown } | undefined;
+      const image = asset && asset.kind === "SVG" && typeof asset.src === "string" && /^\/looks\/[a-z0-9-]+\.svg$/.test(asset.src) ? asset.src : undefined;
+      const title: TitlePart[] = notice.kind === "LOOK_GIFT" ? ["BeatGaler gave you ", { bold: name }] : ["You unlocked ", { bold: name }];
+      return { ...base, actor: null, title, note: "New for your picture", image };
     }
     default:
       return null;

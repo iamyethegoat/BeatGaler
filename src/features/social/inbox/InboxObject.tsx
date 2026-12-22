@@ -179,7 +179,7 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
               // Accepting already took the invitation out of the Inbox in Galer Cloud: removing it here is only local.
               onRemove={() => { take(row.seq); }} />
           ) : (
-            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : row.image ?? null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (

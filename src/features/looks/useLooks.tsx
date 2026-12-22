@@ -2,7 +2,7 @@
 // then the picture; «Invite friends»), «Create profile» (also when something is about to be public without a profile), the picture
 // editor from Edit profile, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GlassObject } from "../../design-system/components";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { successNotice, type Notice } from "../../lib/notice";
@@ -12,6 +12,8 @@ import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { CreateProfileFlow, type FlowStep } from "./CreateProfileFlow";
 import { LookEditor } from "./LookEditor";
 import { claimPendingInvite, inviteAddress } from "./inviteLink";
+import { UnlockLayer } from "./UnlockLayer";
+import { revealGroups } from "./PieceReveal";
 import type { LooksApi, LooksMe, LooksPalette } from "./looksApi";
 
 export function useLooks({ api, profileApi, profile, notify, onFinished }: {
@@ -50,6 +52,15 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
 
   const created = Boolean(me?.created);
   const done = me?.setup === "DONE";
+  // A piece unlocked at any time (a goal, the month's piece, a gift) shows its screen over the Gallery once (owner, 19-dic). Before the
+  // profile is finished, «Create profile» shows them itself. Seen (or set aside with «Not now»), the server stops calling them new.
+  const unlocks = useMemo(() => (me && done ? revealGroups(me.items, (item) => item.isNew) : []), [me, done]);
+  const [unlocksOff, setUnlocksOff] = useState(false);
+  const closeUnlocks = useCallback(() => {
+    setUnlocksOff(true);
+    if (!api) return;
+    void api.seen().catch(() => undefined).finally(() => { void refresh().then(() => setUnlocksOff(false)); });
+  }, [api, refresh]);
   /** «Create profile», or where it left off. */
   const openCreate = useCallback(() => {
     if (!api || !me) return;
@@ -83,6 +94,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}
       saveLine={saveLine} onLooks={setMe}
       onFinished={() => { setFlow(null); void refresh(); onFinished(profile.handle); }} />}
+    {!flow && !editing && !unlocksOff && unlocks.length > 0 && <UnlockLayer api={api} me={me} groups={unlocks} onLooks={setMe} onClose={closeUnlocks} />}
     {editing && me.created && <ObjectLayer kind="share" onClose={() => setEditing(false)}>
       <GlassObject size="large" title={undefined} labelledBy={undefined} onClose={() => setEditing(false)}>
         <LookEditor api={api} me={me} handle={profile.handle} line={profile.current?.line ?? null} onStale={() => { void refresh(); }}

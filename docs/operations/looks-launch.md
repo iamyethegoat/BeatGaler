@@ -33,3 +33,12 @@ Publicar de nuevo (beat, lote o carpeta) exige el perfil creado: `409 LOOK_PROFI
 
 Devuelve `{before, folders, beats, libraries, after}`. Repetirlo no cambia nada más (idempotente). No hay vuelta atrás automática: lo
 privado se vuelve a publicar a mano desde la app (o se restaura el snapshot).
+
+## Desbloqueos y temporadas (0113, pendientes del 19-dic)
+
+- Desde `0113` nadie depende de `looks backfill`: `/looks/v1/me` da al leerse las metas que la cuenta ya cumple (la misma medida que
+  el avance, `look_metric`) y la pieza de temporada del mes, y avisa una vez por pieza en el Inbox (`LOOK_UNLOCK`). La subida llama a la
+  misma regla (`look_reach_due`). `backfill` queda solo para adelantar lo de quien no vuelve a entrar.
+- Al desplegar `0113`: `beatgaler-start looks sync` (revisar) y `beatgaler-start looks sync --apply --confirm sync`, para cargar el
+  gorrito de Navidad (`hat-christmas`) y su mes (`seasons` en `looks/catalog.json`).
+- Una temporada nueva: el SVG en el marco 1024 en `public/looks/`, la pieza en `items`, su mes en `seasons` y `sync`.
