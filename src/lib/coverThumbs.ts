@@ -2,7 +2,7 @@
 // bigger) shown in small slots: a card is 150 px, a folder's pile 150, a Quick Pack's 64. An <img> showing an original makes the browser
 // decode and keep the whole bitmap (900² × 4 B ≈ 3.2 MB for every card on screen) and scale it down again whenever it repaints, which
 // is what scrolling and the piles' hover do. A small slot asks here for a copy at 2–3× its CSS size (300 px for a card: 0.36 MB),
-// made off the main thread (createImageBitmap, then the canvas encoder) and kept for the session.
+// made in a Worker (createImageBitmap, then the canvas encoder) and kept for the session.
 // - In memory, not in IndexedDB: the original is already in the persistent cover cache (catalogArtworkCache.ts), so after a reload it
 //   is read without network and its copy costs one decode and one encode off the main thread (milliseconds). A second persistent store
 //   would have to be invalidated with every replace, trash and account change for that.
@@ -11,14 +11,13 @@
 // - Never breaks a cover: where this browser can't decode or encode here (jsdom, an old Safari) or a copy fails, the original is shown.
 // - A copy is revoked only when no slot shows it and the copies are over their byte budget; logout or a change of account clears them.
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { thumbOfBlob } from "./coverThumbMaker";
 
 /** Slots bigger than this (the Drawer's 300/380, a pack's page, the Edit window) keep the original. */
 const THUMB_MAX_CSS = 160;
 const BUDGET_BYTES = 8 * 1024 * 1024;
 const MAX_ENTRIES = 2048;
 const AT_ONCE = 3;
-/** An original at most this much bigger than the copy is shown as it is. */
-const WORTH = 1.2;
 
 /** The copy's side in pixels: 2× the slot (3× on a denser screen), in steps of 16 so that slots of nearly the same size share it. */
 export function thumbPx(cssSize: number, dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1): number {
@@ -28,31 +27,33 @@ export function thumbPx(cssSize: number, dpr = typeof window === "undefined" ? 1
 const canMake = () => typeof createImageBitmap === "function" && typeof fetch === "function"
   && (typeof OffscreenCanvas === "function" || (typeof document !== "undefined" && typeof HTMLCanvasElement !== "undefined" && typeof HTMLCanvasElement.prototype.toBlob === "function"));
 
-async function encode(bitmap: ImageBitmap, width: number, height: number): Promise<Blob | null> {
-  const offscreen = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(width, height) : null;
-  const canvas = offscreen ?? Object.assign(document.createElement("canvas"), { width, height });
-  const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
-  if (!ctx) return null;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bitmap, 0, 0, width, height); // the size again: a browser that ignores resizeWidth/Height still gets the copy's size
-  // WebP keeps a cover's transparency and is small; a browser without its encoder answers PNG, which is fine at this size.
-  if (offscreen) return offscreen.convertToBlob({ type: "image/webp", quality: 0.9 });
-  return new Promise((resolve) => (canvas as HTMLCanvasElement).toBlob(resolve, "image/webp", 0.9));
+// Decode, resize and encode in a Worker (coverThumbs.worker.ts): on the page's thread the resize of a big original and the encoder can
+// take tens of milliseconds each, which is exactly the frames a scroll needs (measured with the harness, 2026-12-22: spikes of 0.6–0.9 s
+// per frame while copies were made on the page's thread). Where no Worker can do it, the page does it.
+let worker: Worker | null | undefined;
+let nextJob = 0;
+const jobs = new Map<number, { resolve: (blob: Blob | null) => void; reject: (error: unknown) => void }>();
+function thumbWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  try {
+    worker = typeof Worker === "function" && typeof OffscreenCanvas === "function" ? new Worker(new URL("./coverThumbs.worker.ts", import.meta.url), { type: "module" }) : null;
+  } catch { worker = null; }
+  worker?.addEventListener("message", (event: MessageEvent<{ id: number; blob?: Blob | null; error?: string }>) => {
+    const job = jobs.get(event.data.id); if (!job) return;
+    jobs.delete(event.data.id);
+    if (event.data.error) job.reject(new Error(event.data.error)); else job.resolve(event.data.blob ?? null);
+  });
+  worker?.addEventListener("error", () => { for (const job of jobs.values()) job.reject(new Error("cover worker failed")); jobs.clear(); worker?.terminate(); worker = null; });
+  return worker;
 }
 
-/** The copy of `src` whose shorter side is `px` (the same proportions: the slot crops it as it cropped the original). null = show `src`. */
+/** The copy of `src` whose shorter side is `px`. null = show `src`. */
 export async function makeThumb(src: string, px: number): Promise<Blob | null> {
   const blob = await (await fetch(src)).blob();
-  if (blob.type === "image/gif" || blob.type === "image/svg+xml") return null; // the animation / the vector stay as they are
-  const full = await createImageBitmap(blob, { imageOrientation: "from-image" });
-  let small: ImageBitmap | null = null;
-  try {
-    const side = Math.min(full.width, full.height);
-    if (!(side > px * WORTH)) return null;
-    const width = Math.max(1, Math.round((full.width * px) / side)); const height = Math.max(1, Math.round((full.height * px) / side));
-    small = await createImageBitmap(full, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" });
-    return await encode(small, width, height);
-  } finally { full.close(); small?.close(); }
+  const off = thumbWorker();
+  if (!off) return thumbOfBlob(blob, px);
+  const id = ++nextJob;
+  return new Promise<Blob | null>((resolve, reject) => { jobs.set(id, { resolve, reject }); off.postMessage({ id, blob, px }); });
 }
 
 interface Entry { src: string; px: number; /** null while it is being made. */ url: string | null; owned: boolean; bytes: number; refs: number; batch: number }
