@@ -209,6 +209,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     void loadPlayer().catch(() => {});
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
+  useEffect(() => { document.title = `${page.title} — BeatGaler`; }, [page.title]);
   const tracks = useMemo(() => beats.map((beat) => ({ beatId: beat.beatId, title: beat.name, artist: page.ownerName, artworkUrl: artwork(beat.beatId) })), [beats, page.ownerName, artwork]);
   const prepared = useRef<SharePlayer | null>(null);
   useEffect(() => {
