@@ -6,6 +6,7 @@
 //    cambiar la fórmula o un color cambia todas las fotos que lo usan.
 //  - items: las piezas dibujadas (SVG o imagen): gorros, audífonos, stickers... Un SVG con tint HEAD toma el color de la cabeza.
 //  - invites: la rotación mensual de premios por invitar (parseInvites).
+//  - seasons: la pieza de temporada de cada mes (parseSeasons); la recibe quien entra a la app ese mes.
 
 const fs = require('fs');
 const path = require('path');
@@ -132,6 +133,24 @@ function parseInvites(raw, seen, fail) {
   return { epoch: raw.epoch, tiers };
 }
 
+// Piezas de temporada (DISENO-OLA8 §12; dueño, 19-dic): seasons: [{month:'AAAA-MM', item:'<id>'}]. La pieza de un mes solo se gana entrando
+// a la app ese mes, así que no puede ser también del sorteo, de bienvenida, de una meta ni de un premio por invitar.
+// → [{month, item}] ordenadas por mes ([] sin la sección).
+function parseSeasons(raw, seen, milestones, invites, fail) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) fail('seasons must be a list');
+  const elsewhere = new Set([...milestones.flatMap((m) => m.items), ...(invites ? invites.tiers.flatMap((t) => t.items) : [])]);
+  const months = new Set();
+  return raw.map((s) => {
+    if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).sort().join(',') !== 'item,month') fail('a season needs month and item');
+    if (!MONTH_RE.test(s.month) || months.has(s.month)) fail(`seasons: bad or repeated month ${s.month}`);
+    const it = seen.get(s.item);
+    if (!it || it.retired || it.starter || it.welcome || elsewhere.has(s.item)) fail(`seasons ${s.month}: bad piece ${s.item}`);
+    months.add(s.month);
+    return { month: s.month, item: s.item };
+  }).sort((a, b) => a.month.localeCompare(b.month));
+}
+
 // Meses enteros entre epoch ('AAAA-MM') y la fecha (UTC). Negativo antes de epoch.
 function monthIndex(epoch, at = new Date()) {
   const [, y, m] = MONTH_RE.exec(epoch);
@@ -141,7 +160,7 @@ function monthIndex(epoch, at = new Date()) {
 const rotationPick = (pool, index) => pool[((index % pool.length) + pool.length) % pool.length];
 
 // → { items:[{id, slot, name, assetJson, tone, starter, welcome, retired, sort}], milestones:[{id, metric, target, sort, retired, items}],
-//     invites: {epoch, tiers:[{target, items}]} | null }
+//     invites: {epoch, tiers:[{target, items}]} | null, seasons: [{month, item}] }
 // o lanza TypeError con la primera regla rota.
 function parseCatalog(doc) {
   const fail = (msg) => { throw new TypeError(`looks catalog: ${msg}`); };
@@ -180,7 +199,8 @@ function parseCatalog(doc) {
     mids.add(m.id);
     return { id: m.id, metric: m.metric, target: m.target, sort: Number.isInteger(m.sort) ? m.sort : 0, retired: m.retired === true, items: [...new Set(m.items)] };
   });
-  return { items, milestones, invites: parseInvites(doc.invites, seen, fail) };
+  const invites = parseInvites(doc.invites, seen, fail);
+  return { items, milestones, invites, seasons: parseSeasons(doc.seasons, seen, milestones, invites, fail) };
 }
 
 const loadCatalog = (file = CATALOG_FILE) => parseCatalog(JSON.parse(fs.readFileSync(file, 'utf8')));

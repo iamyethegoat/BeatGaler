@@ -106,12 +106,14 @@ describe("cola de publicación", () => {
     expect(ports.render).toHaveBeenCalledTimes(2);
     expect(ports.startUpload).toHaveBeenCalledTimes(3);
   });
-  it("un beat ya publicado con los mismos datos no se envía dos veces", async () => {
-    const { ports, queue, sends } = setup();
+  it("un beat ya publicado con los mismos datos no se envía dos veces (ni se avisa dos veces de que está publicado)", async () => {
+    const onPublished = vi.fn();
+    const { ports, queue, sends } = setup({ onPublished });
     await queue.connect();
     await queue.publish([item("a")]);
     await queue.publish([item("a")]);
     expect(sends).toHaveLength(1);
+    expect(onPublished.mock.calls).toEqual([["a", linkOf("a")]]);
     expect(ports.render).toHaveBeenCalledTimes(1);
     expect(queue.getSnapshot().items).toMatchObject([{ stage: "published", url: linkOf("a") }]);
   });

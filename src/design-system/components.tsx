@@ -1,4 +1,5 @@
 import { useContextMenu } from "./useContextMenu";
+import { useCoverThumb } from "../lib/coverThumbs";
 import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
 // One component per function. Looks come from system.css; here is only structure and behaviour.
@@ -139,9 +140,21 @@ export function MenuButton({ items, onPick, label, align = "left", stay, childre
   items: readonly MenuItem[]; onPick?: (id: string) => void; label: string; align?: "left" | "right"; stay?: boolean; children: (open: boolean, toggle: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // The side the menu hangs from: the one asked for, unless the menu would leave the window there; then the other one.
+  const [side, setSide] = useState(align);
   const host = useRef<HTMLSpanElement>(null);
   // Opened with the keyboard (Enter, Space or an arrow on the button), not with the pointer.
   const byKeyboard = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) { setSide(align); return; }
+    if (side !== align) return; // Flipped once already: if neither side fits, the asked side would only come back.
+    const menu = host.current?.querySelector<HTMLElement>(".bg-menu");
+    if (!menu) return;
+    const box = menu.getBoundingClientRect(), edge = 8;
+    if (!box.width) return; // Not laid out (no layout engine): nothing to measure.
+    if (side === "right" && box.left < edge) setSide("left");
+    else if (side === "left" && box.right > window.innerWidth - edge) setSide("right");
+  }, [open, align, side]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => { if (!host.current?.contains(event.target as Node)) setOpen(false); };
@@ -160,7 +173,7 @@ export function MenuButton({ items, onPick, label, align = "left", stay, childre
     <span ref={host} style={{ position: "relative", display: "inline-flex" }} onPointerDownCapture={() => { byKeyboard.current = false; }} onKeyDownCapture={() => { byKeyboard.current = true; }}>
       {children(open, () => setOpen((now) => !now))}
       {open && <Menu pop autoFocus={byKeyboard.current} label={label} items={items} onPick={(id) => { if (!stay) setOpen(false); onPick?.(id); }}
-        style={{ top: "calc(100% + 8px)", [align]: 0, "--origin": `top ${align}` } as CSSProperties} />}
+        style={{ top: "calc(100% + 8px)", [side]: 0, "--origin": `top ${side}` } as CSSProperties} />}
     </span>
   );
 }
@@ -300,12 +313,20 @@ export function packTags(tags: readonly string[], colors: Readonly<Record<string
 export const shortKey = (key: string) => key.replace(/\s*minor$/i, "m").replace(/\s*major$/i, "");
 
 /* Folders and Quick Packs: the beat card with a pile of covers. */
+/** A folder's pile is as wide as a beat card. */
+const PILE_CARD_PX = 150;
+/** One cover of a pile, at the pile's display size (`slot`: the pile's CSS width); nothing until there is something to show. */
+export function PileCover({ src, slot }: { src: string | null | undefined; slot: number }) {
+  const url = useCoverThumb(src, slot);
+  return url ? <img src={url} alt="" draggable={false} /> : null;
+}
+
 export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
   const menu = useContextMenu();
   return (
     <article className="bg-card" {...menu(onContext)}>
       <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
-        {covers.slice(0, 3).map((cover, index) => cover && <img key={index} src={cover} alt="" draggable={false} />)}
+        {covers.slice(0, 3).map((cover, index) => <PileCover key={index} src={cover} slot={PILE_CARD_PX} />)}
       </button>
       <div className="bg-card-name">
         {tone && tone !== "private" && <Dot tone={tone} />}

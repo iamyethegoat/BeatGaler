@@ -9,7 +9,7 @@ const { createCheckoutHandlers } = require('../billing-web-checkout-route');
 
 const HASH = 'a'.repeat(64);
 
-function harness({ admissions = [true, true], emails = ['a@example.test', 'a@example.test'] } = {}) {
+function harness({ admissions = [true, true], emails = ['a@example.test', 'a@example.test'], offer = null } = {}) {
   const calls = { polar: [], sql: [] };
   const plan = [...admissions];
   const mails = [...emails];
@@ -32,7 +32,7 @@ function harness({ admissions = [true, true], emails = ['a@example.test', 'a@exa
   const pool = { connect: async () => client, query: (...args) => client.query(...args) };
   const service = createPersistentCheckoutService({ pool, externalWaitPool: pool,
     allowedCallbackOrigins: ['https://app.example.test'],
-    adapter: { provider: 'polar', environment: 'sandbox', getCheckoutOffer: id => ({ id }),
+    adapter: { provider: 'polar', environment: 'sandbox', getCheckoutOffer: id => offer ?? ({ id }),
       async createCheckout(input) { calls.polar.push(input); return { id: 'co_1', url: 'https://sandbox.polar.sh/checkout/1' }; } } });
   const input = { actor: { userId: 'usr_a', sessionHash: HASH }, request: { offerId: 'paid', requestId: 'request-123' },
     successUrl: 'https://app.example.test/ok', returnUrl: 'https://app.example.test/back' };
@@ -82,4 +82,40 @@ test('la ruta exige el actor de la sesión y traduce SESSION_INVALID a 401 sin U
       returnUrl: 'https://app.example.test/back' } }) }).create({ body }, res);
   assert.equal(res.statusCode, 401);
   assert.doesNotMatch(JSON.stringify(res.body), /polar\.sh/);
+});
+
+// Pago anual: su precio vive en Polar y puede cambiar. La Web manda el precio que mostró; si ya no es el de ahora, no se
+// cobra nada y la respuesta (409) pide mirar el precio nuevo.
+function priced(offer) {
+  const { service, calls, input } = harness({ offer });
+  return { service, input, calls };
+}
+
+test('pago anual: sin el precio mostrado, o con otro, no se crea nada', async () => {
+  const yearly = { id: 'year', amountMinor: 3900, priceFromProvider: true };
+  const { service, input } = priced(yearly);
+  await assert.rejects(service.createSession(input), { code: 'BILLING_CHECKOUT_INVALID_REQUEST' });
+  await assert.rejects(service.createSession({ ...input, request: { ...input.request, amountMinor: 4900 } }), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.equal(priced(yearly).calls.polar.length, 0);
+  // Un precio mensual (fijo en el código) acepta páginas viejas que no lo mandan, pero no uno distinto.
+  const monthly = priced({ id: 'month', amountMinor: 699, priceFromProvider: false });
+  await assert.rejects(monthly.service.createSession({ ...monthly.input, request: { ...monthly.input.request, amountMinor: 700 } }), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+});
+
+test('pago anual: el mismo precio sigue adelante y la ruta responde 409 a un precio cambiado', async () => {
+  const { service, calls, input } = priced({ id: 'year', amountMinor: 3900, priceFromProvider: true });
+  const result = await service.createSession({ ...input, request: { ...input.request, amountMinor: 3900 } });
+  assert.equal(result.url, 'https://sandbox.polar.sh/checkout/1');
+  assert.equal(calls.polar.length, 1);
+  const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+  const { service: changed } = priced({ id: 'year', amountMinor: 3900, priceFromProvider: true });
+  await createCheckoutHandlers({ getUser: () => ({ id: 'usr_a' }), getActor: () => ({ userId: 'usr_a', sessionHash: HASH }),
+    currentCheckout: () => ({ service: changed, callbackUrls: { successUrl: 'https://app.example.test/ok', returnUrl: 'https://app.example.test/back' } }) })
+    .create({ body: { offerId: 'year', requestId: 'request-123', amountMinor: 4900 } }, res);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'BILLING_OFFER_PRICE_CHANGED');
+  const bad = { ...res, statusCode: 200 };
+  await createCheckoutHandlers({ getUser: () => ({ id: 'usr_a' }), getActor: () => ({ userId: 'usr_a', sessionHash: HASH }), currentCheckout: () => assert.fail('no service') })
+    .create({ body: { offerId: 'year', requestId: 'request-123', amountMinor: '4900' } }, bad);
+  assert.equal(bad.statusCode, 400);
 });

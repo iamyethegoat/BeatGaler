@@ -1,4 +1,4 @@
-import type { BeatGalerAccount, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/webSession";
+import type { BeatGalerAccount, BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId, BeatGalerPlanPrice } from "../auth/webSession";
 
 export type CurrentPlan = NonNullable<BeatGalerAccount["plan"]>;
 
@@ -6,7 +6,7 @@ function planName(id: BeatGalerPlanId, catalog: BeatGalerPlanDefinition[]): stri
   return catalog.find(plan => plan.id === id)?.label || id.replace(/_/g, " ");
 }
 
-/** Hay un plan por encima del actual (el menú de perfil ofrece «Upgrade»). Sin plan conocido no se ofrece. */
+/** Hay un plan por encima del actual (la barra de arriba ofrece «Upgrade»). Sin plan conocido no se ofrece. */
 export function canUpgrade(plan: CurrentPlan | null): boolean {
   return plan !== null && plan.effective_plan_id !== "highest_paid";
 }
@@ -24,8 +24,13 @@ export function planStatus(plan: CurrentPlan, catalog: BeatGalerPlanDefinition[]
   } else if (plan.effective_plan_id !== "free" && plan.effective_until) {
     lines.push(`Access through ${date(plan.effective_until)}`);
   }
-  if (billing.nextPlanId && billing.nextPlanId !== plan.effective_plan_id && access.commercialAccessPlanId === plan.effective_plan_id) {
-    lines.push(`Scheduled: ${planName(billing.nextPlanId, catalog)}`);
+  const paid = plan.effective_plan_id !== "free" && access.commercialAccessPlanId === plan.effective_plan_id;
+  if (paid && billing.interval === "year") lines.push("Billed yearly");
+  const nextInterval = billing.nextInterval && billing.interval && billing.nextInterval !== billing.interval ? billing.nextInterval : null;
+  if (paid && billing.nextPlanId && (billing.nextPlanId !== plan.effective_plan_id || nextInterval)) {
+    const name = billing.nextPlanId !== plan.effective_plan_id ? planName(billing.nextPlanId, catalog) : null;
+    const per = nextInterval && (nextInterval === "year" ? "yearly billing" : "monthly billing");
+    lines.push(`Scheduled: ${[name, per].filter(Boolean).join(", ")}`);
     lines.push(billing.nextPlanEffectiveAt ? `Effective ${date(billing.nextPlanEffectiveAt)}` : "Effective next billing period");
   }
   return lines;
@@ -48,19 +53,40 @@ function formatProjectBytes(bytes: number): string {
   return `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
 }
 
-export function planPrice(plan: BeatGalerPlanDefinition): string | null {
-  if (!plan.price || plan.price.currency !== "usd") return null;
-  if (plan.price.amount_minor === 0) return "$0";
-  if (plan.price.interval !== "month") return null;
-  return `USD ${(plan.price.amount_minor / 100).toFixed(2)} / month`;
+/** The plan's price for one interval. Pages of a Galer Cloud without `prices` have only the monthly `price`. */
+export function planOffer(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): BeatGalerPlanPrice | null {
+  const prices = plan.prices ?? (plan.price?.interval ? [plan.price] : []);
+  return prices.find(price => price.interval === interval) ?? null;
+}
+
+/** Some paid plan can be bought by the year: the plans screen then offers Monthly / Yearly. */
+export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): boolean => catalog.some(plan => planOffer(plan, "year") !== null);
+
+/** A discounted price as the card shows it: the full price struck through and the saving in whole percent, rounded down so
+ *  it never says more than the real one (Polar's payment page shows the same discount). Null without a discount. */
+export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; percent: number; firstYear: boolean } | null {
+  const price = planOffer(plan, interval);
+  const list = price?.list_amount_minor;
+  if (!price || price.currency !== "usd" || !list || list <= price.amount_minor) return null;
+  const percent = Math.floor((list - price.amount_minor) * 100 / list);
+  return percent > 0 ? { before: `USD ${(list / 100).toFixed(2)}`, percent, firstYear: price.discount_first_year === true } : null;
+}
+
+const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };
+
+export function planPrice(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): string | null {
+  if (plan.price?.currency === "usd" && plan.price.amount_minor === 0 && !plan.price.interval) return "$0";
+  const price = planOffer(plan, interval);
+  if (!price || price.currency !== "usd") return null;
+  return `USD ${(price.amount_minor / 100).toFixed(2)} ${PER[interval]}`;
 }
 
 /** The same price in pieces, for the plan card: "USD" · "6.99" · "/ month". Read in order they say what `planPrice` says. */
-export function planPriceParts(plan: BeatGalerPlanDefinition): { currency: string; amount: string; per: string } | null {
-  const price = planPrice(plan);
+export function planPriceParts(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): { currency: string; amount: string; per: string } | null {
+  const price = planPrice(plan, interval);
   if (!price) return null;
-  const monthly = /^(USD) (\S+) (\/ month)$/.exec(price);
-  return monthly ? { currency: monthly[1], amount: monthly[2], per: monthly[3] } : { currency: "", amount: price, per: "" };
+  const parts = /^(USD) (\S+) (\/ (?:month|year))$/.exec(price);
+  return parts ? { currency: parts[1], amount: parts[2], per: parts[3] } : { currency: "", amount: price, per: "" };
 }
 
 /** The line under a plan's name on its card (approved design). A plan without a line shows none. */

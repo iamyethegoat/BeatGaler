@@ -29,7 +29,7 @@ export const mp3File = (plainSize = 4096) => [{ slot: "MASTER" as const, filenam
 export function mediaDouble(page: SharePage) {
   const data = new Map(page.beats.map((b, i) => [b.beatId, mp3Bytes(4096, i + 1)]));
   const fileOf = (beatId: string, slot: ShareFile["slot"]): ShareFile => ({
-    beatId, slot, cacheKey: `k-${beatId}:1`, filename: `${beatId}.mp3`, mime: "audio/mpeg", plainSize: data.get(beatId)!.length, plainSha256: null,
+    beatId, slot, fileId: `f-${beatId}-${slot}`, revision: "1", cacheKey: `k-${beatId}:1`, filename: `${beatId}.mp3`, mime: "audio/mpeg", plainSize: data.get(beatId)!.length, plainSha256: null,
     keyId: "key", key: {} as CryptoKey, parts: [],
   });
   const media = {
@@ -37,6 +37,7 @@ export function mediaDouble(page: SharePage) {
     read: vi.fn(async (file: ShareFile, offset: number, length: number) => data.get(file.beatId)!.slice(offset, offset + length)),
     download: vi.fn(async (file: ShareFile) => new Blob([data.get(file.beatId)! as BlobPart], { type: "audio/mpeg" })),
     artworkUrl: vi.fn(async (beatId: string) => (page.beats.find((b) => b.beatId === beatId)?.hasArtwork ? `blob:art-${beatId}` : null)),
+    artworkIdle: vi.fn(async (_capMs: number) => {}),
     close: vi.fn(),
   };
   return { media: media as typeof media & ShareMedia, data };

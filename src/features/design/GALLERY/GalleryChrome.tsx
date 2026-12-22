@@ -1,23 +1,27 @@
 // The Gallery header (approved desktop design): Places · tags · search · sort · Select · account, floating over the
 // gallery, with the veil that comes in when the gallery scrolls under it.
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
 import { Button } from "../../../design-system/components";
 import { GalleryTools } from "../../library/shell/GalleryTools";
-import { AccountMenu, PlacesMenu } from "../../library/shell/HeaderMenus";
+import { PlacesMenu } from "../../library/shell/HeaderMenus";
 import { InboxLayer } from "../../social/inbox/InboxObject";
 import { PeoplePlace } from "../../social/people/PeoplePlace";
 import { useSocialView } from "../../social/socialView";
 import type { SortKey } from "../../library/librarySelectors";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
+// The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).
 import "../shared/tokens.css";
 import "./gallery.css";
 import "./product-gallery.css";
 import "../../../design-system/tokens.css";
 import "../../../design-system/system.css";
 import "../../library/shell/shell.css";
+import { GalleryHeader } from "../../library/shell/GalleryHeader";
+
+export { GalleryHeader };
 
 export interface GalleryChromeScope {
   acquireInbox?: import("../../social/inbox/useInboxPlayer").AcquireInbox;
@@ -44,50 +48,15 @@ export interface GalleryChromeScope {
   finishSelection: () => void;
   toggleSelection: (beat: Beat | null, shiftKey: boolean, displayedBeats: Beat[]) => void;
   displayedBeats: Beat[];
-  setShowSettings: (show: boolean) => void;
-  handleDisconnectTelegramAccount: () => void;
-  /** Abre la pantalla de planes. Ausente cuando no hay un plan superior al actual. */
-  openUpgrade?: () => void;
+  /** The account's corner (AccountMenu: «Upgrade», the picture and its menu), the same one the pack page shows. */
+  account: ReactNode;
   /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
-  moderationUnread?: number;
   onProfile?: () => void;
-  /** Ola 8: the account's picture in the account button and its menu items. */
-  accountLook?: import("../../library/shell/HeaderMenus").AccountLook | null;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
   /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
   sharedTag?: FixedTag | null;
-}
-
-/** The veil is fully in after this much scroll, so at rest nothing is covered. */
-const VEIL_SCROLL = 46;
-
-/** The floating header of a gallery page and its veil. It is fixed over the page's scroller (`[data-library-scroll]`): it
- *  leaves out the scroller's own scrollbar (so header and grid stay in line) and the veil follows the scroller's position.
- *  Both are CSS variables on the page, read by shell.css. The controls are the children. */
-export function GalleryHeader({ children }: { children: ReactNode }) {
-  const chromeRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const page = chromeRef.current?.parentElement;
-    const scroller = page?.querySelector<HTMLElement>("[data-library-scroll]");
-    if (!page || !scroller) return;
-    const bar = () => page.style.setProperty("--bgs-scrollbar", `${Math.max(0, scroller.offsetWidth - scroller.clientWidth)}px`);
-    const veil = () => page.style.setProperty("--bgs-veil", String(Math.min(1, scroller.scrollTop / VEIL_SCROLL)));
-    bar(); veil();
-    window.addEventListener("resize", bar);
-    scroller.addEventListener("scroll", veil, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(bar) : null;
-    observer?.observe(scroller);
-    return () => {
-      window.removeEventListener("resize", bar); scroller.removeEventListener("scroll", veil); observer?.disconnect();
-      page.style.removeProperty("--bgs-scrollbar"); page.style.removeProperty("--bgs-veil");
-    };
-  }, []);
-  return <div ref={chromeRef} className="bg-gallery-chrome">
-    <div className="bgs-veil" aria-hidden="true" />
-    <header className="bgs-header"><div className="bgs-header-row">{children}</div></header>
-  </div>;
 }
 
 /** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
@@ -100,11 +69,7 @@ function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
   const { place } = useSocialView();
-  const account = <AccountMenu canUpgrade={Boolean(scope.openUpgrade)} notices={Boolean(scope.inboxNotices)} moderationUnread={scope.moderationUnread} onProfile={scope.onProfile} look={scope.accountLook} onAction={action => {
-    if (action === "upgrade") scope.openUpgrade?.();
-    else if (action === "settings") scope.setShowSettings(true);
-    else void scope.handleDisconnectTelegramAccount();
-  }} />;
+  const { account } = scope;
   return <>
     <GalleryHeader>
       {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu onProfile={scope.onProfile} />}

@@ -15,6 +15,7 @@ import { createCoworkBeatEdit, withCoworkMetadata } from "./coworkBeatEdit";
 import { coworkTarget } from "./catalogCoworkApi";
 import type { CatalogHistoryApi } from "./catalogHistoryApi";
 import { isSharedKey } from "./catalogSharedItems";
+import { SHARED_SYSTEM_TAG } from "../../../lib/systemTags";
 import { safeDownloadName, saveBlobWithBrowser } from "./catalogDownloads";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../audio/mp3Metadata";
 import { isCatalogApiError } from "./catalogApi";
@@ -23,9 +24,6 @@ import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useStableActions } from "../../../lib/useStableActions";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 
-/** The system's green (the «Public» dot), the colour the owner chose for «Shared». */
-const SHARED_TAG_COLOR = "var(--bg-green)";
-const SHARED_TAG_LABEL = "Shared";
 const NO_LONGER = "This beat is no longer shared with you.";
 
 /** The history BeatHistory reads for the open shared beat: it asks by the beat's key in my Gallery; the grant answers by the owner's beatId. */
@@ -49,7 +47,7 @@ interface Ports {
   services: Pick<CatalogServices, "sharedItems" | "cowork" | "playback" | "store" | "history" | "coworkReplace">;
   scrollerRef: RefObject<HTMLElement | null>;
   filters: { sharedFacet: { count: number } | null; sharedOnly: boolean; setSharedOnly(on: boolean): void; folderId: string | null; /** The open shared folder. */ sharedFolderGrant: string | null; clearTagFilters(): void; setSearch(q: string): void };
-  actions: { onDetail(beat: Beat): void; onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
+  actions: { onEdit(beat: Beat): void; onDelete(beat: Beat): void; onCloudFiles(beat: Beat): void;
     onSaveCopy(target: CatalogCopyTarget): unknown; rejectOfflineMutation(action: string): boolean; refreshAfterMutation(): void; /** Beats and tags again (the «Shared» count too). */ refreshShared(): void; notify(notice: Notice | null): void };
   setDrawer(open: { beat: Beat; mode: "detail" | "edit" } | null): void;
 }
@@ -149,7 +147,6 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
   });
 
   const routed = useStableActions({
-    onDetail: (beat: Beat) => (isSharedKey(beat.id) ? handlers.edit(beat) : actions.onDetail(beat)),
     onEdit: (beat: Beat) => (isSharedKey(beat.id) ? handlers.edit(beat) : actions.onEdit(beat)),
     onDelete: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.leave(beat) : actions.onDelete(beat)),
     onCloudFiles: (beat: Beat) => (isSharedKey(beat.id) ? void handlers.download(beat) : actions.onCloudFiles(beat)),
@@ -184,11 +181,12 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     return () => { watch.disconnect(); clearTimeout(giveUp); };
   }, [reveal, snapshot, scrollerRef]);
 
-  // The fixed tag: only while I have shared beats (or it is on), never inside a folder (mine or a shared one). Same object while nothing
-  // changes (the header is memo).
+  // The fixed tag: always there with Cowork (owner's decision, 2026-12-19: it was hidden while nothing was shared with me, so it seemed
+  // missing), never inside a folder (mine or a shared one). With none shared, it shows its count of 0 and an empty «Shared» that says how
+  // beats get there. Same object while nothing changes (the header is memo).
   const count = filters.sharedFacet?.count ?? 0;
-  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && !sharedFolderGrant && (count > 0 || sharedOnly)
-    ? { label: SHARED_TAG_LABEL, count, color: SHARED_TAG_COLOR, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
+  const sharedTag = useMemo<FixedTag | null>(() => enabled && !folderId && !sharedFolderGrant
+    ? { label: SHARED_SYSTEM_TAG.label, count, color: SHARED_SYSTEM_TAG.color, icon: SHARED_SYSTEM_TAG.icon, active: sharedOnly, onToggle: () => setSharedOnly(!sharedOnly) }
     : null, [enabled, folderId, sharedFolderGrant, count, sharedOnly, setSharedOnly]);
 
   if (!enabled) return { enabled: false as const, sharedTag: null, cardProps: () => undefined, routed: undefined, editOf: () => undefined, historyOf: () => null, reveal: showShared, refusesDrop: () => false, isShared: () => false, handlers };
@@ -196,7 +194,7 @@ export function useSharedGallery({ services, scrollerRef, filters, actions, setD
     enabled: true as const,
     sharedTag,
     /** The card props of a friend's beat (undefined for mine). */
-    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onDetail: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave, onRate: handlers.rate } : undefined),
+    cardProps: (beat: Beat) => (isSharedKey(beat.id) ? { onEdit: handlers.edit, onCloudFiles: handlers.download, onDelete: handlers.leave, onKeepCopy: handlers.saveCopy, onLeave: handlers.leave, onRate: handlers.rate } : undefined),
     /** The same choice wherever a beat can be either (Playbar, Drawer). */
     routed,
     /** What Edit takes for the shared beat open in the Drawer: its grant's save (my stars included) and conflict window B. */

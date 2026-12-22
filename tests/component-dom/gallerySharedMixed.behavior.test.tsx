@@ -188,14 +188,15 @@ it("the «Shared» tag is fixed and green, counts the shared beats and shows onl
   await g.teardown();
 });
 
-it("a shared card's menu is Play, Download, Save a copy, Edit and Leave; mine keeps its own", async () => {
+it("a shared card's menu is Edit, Play, Download, Save a copy and Leave; mine keeps its own", async () => {
   const g = await mountGallery();
   press(g.card(THEIR_G1)!.querySelector(".bg-card-more"));
-  expect(menuLabels()).toEqual(["Play", "Download", "Save a copy", "Edit", "Leave"]);
+  expect(menuLabels()).toEqual(["Edit", "Play", "Download", "Save a copy", "Leave"]);
   act(() => { window.dispatchEvent(new Event("beatcard:close-menus")); });
   press(g.card("g1")!.querySelector(".bg-card-more"));
   const own = menuLabels();
-  expect(own).toEqual(expect.arrayContaining(["View detail", "Download", "Edit", "Add to queue", "Remove from library"]));
+  expect(own).toEqual(expect.arrayContaining(["Download", "Edit", "Add to queue", "Remove from library"]));
+  expect(own[0]).toBe("Edit");
   expect(own).not.toContain("Leave");
   expect(own).not.toContain("Save a copy");
   await g.teardown();
@@ -410,17 +411,21 @@ it("Leave from a shared folder's menu asks «Leave <name>?», leaves its grant a
   await g.teardown();
 });
 
-it("without Cowork (or with nothing shared) the Gallery is the one of before: no tag, no faces, the same cards", async () => {
+it("without Cowork the Gallery is the one of before; with Cowork and nothing shared, only the «Shared» tag (0) is added", async () => {
   const off = await mountGallery({ cowork: false });
   expect(off.sharedTag()).toBeNull();
   expect(off.el.querySelector(".bg-card-owner")).toBeNull();
   expect(off.requests.every((r) => r.shared === undefined)).toBe(true);
-  const html = (el: HTMLElement) => [el.querySelector(".bgs-tags")!.outerHTML, ...[...el.querySelectorAll("[data-beat-card-id]")].map((c) => c.outerHTML)];
-  const before = html(off.el);
+  const cards = (el: HTMLElement) => [...el.querySelectorAll("[data-beat-card-id]")].map((c) => c.outerHTML);
+  const tags = (el: HTMLElement) => [...el.querySelectorAll(".bgs-tags .bgs-tag:not([data-fixed])")].map((t) => t.outerHTML);
+  const before = { cards: cards(off.el), tags: tags(off.el) };
   await off.teardown();
   for (const r of roots) act(() => r.unmount()); roots = []; document.body.innerHTML = "";
+  // Owner's decision (2026-12-19): the tag is always there with Cowork, so the place exists before anyone shares; it says 0.
   const none = await mountGallery({ cowork: true, sharedBeats: false });
-  expect(none.sharedTag()).toBeNull();
-  expect(html(none.el)).toEqual(before);
+  expect(none.sharedTag()!.getAttribute("data-count")).toBe("0");
+  expect({ cards: cards(none.el), tags: tags(none.el) }).toEqual(before);
+  press(none.sharedTag());
+  await vi.waitFor(async () => { await flush(2); expect(none.el.querySelector('[data-catalog-state="no-results"]')?.textContent).toContain("Nothing shared with you yet"); });
   await none.teardown();
 });

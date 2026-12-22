@@ -1,9 +1,10 @@
 import { useContextMenu } from "../../../design-system/useContextMenu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Icon } from "../../../design-system/components";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
+import { Icon, type IconName } from "../../../design-system/components";
 import { setTagColor } from "../../../lib/tagColors";
+import { SYSTEM_TAG_STYLE, systemTagOf } from "../../../lib/systemTags";
 type GalleryTag = string;
 
 type Filter = "include" | "exclude";
@@ -23,7 +24,9 @@ const PALETTE = [
 // FLIP preserves the current pixel position and velocity when interrupted.
 /** Ola 6: a tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
  *  or removed. Click shows only its beats or everything again. */
-export interface FixedTag { label: string; count: number; color: string; active: boolean; onToggle: () => void }
+export interface FixedTag { label: string; count: number; color: string; icon?: IconName | null; active: boolean; onToggle: () => void }
+/** A system tag's mark before its name, in the "icon" style (systemTags.ts). */
+const Mark = ({ icon }: { icon?: IconName | null }) => (SYSTEM_TAG_STYLE === "icon" && icon ? <Icon name={icon} /> : null);
 
 export default function TagNavigation({ filters, onCycleTag, onClear, tagColors, onRename, tags, fixed }: {
   fixed?: FixedTag | null;
@@ -49,10 +52,11 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   const menu = useContextMenu();
   const preserveScroll = useRef<number | null>(null);
   // T16/V09: `tags` también es dependencia; en la rama POSTGRES llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
-  // Alphabetical, whatever the case; the chosen ones go first, in the same order.
+  // BeatGaler's own tags first (after «Shared»), then alphabetical, whatever the case; the chosen ones go first, in the same order.
   const ordered = useMemo(() => {
     const sorted = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-    return [...sorted.filter(name => filters[name] !== undefined), ...sorted.filter(name => filters[name] === undefined)];
+    const system = sorted.filter(name => systemTagOf(name)), own = sorted.filter(name => !systemTagOf(name));
+    return [...system, ...own.filter(name => filters[name] !== undefined), ...own.filter(name => filters[name] === undefined)];
   }, [filters, tags]);
   const orderKey = ordered.join("|");
 
@@ -232,21 +236,26 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
               style={{ "--tint": fixed.color } as CSSProperties} aria-pressed={fixed.active}
               aria-label={`${fixed.label}: ${fixed.count} ${fixed.count === 1 ? "beat" : "beats"} friends share with you. Click to show only them or everything again.`}
               title={`Beats friends share with you (${fixed.count})`} onClick={() => { saveLayout(); fixed.onToggle(); }}
-              onContextMenu={event => event.preventDefault()}>{fixed.label}</button>
+              onContextMenu={event => event.preventDefault()}><Mark icon={fixed.icon} />{fixed.label}</button>
           </div>}
           {ordered.map(name => {
             const state = filters[name] ?? "idle";
             const color = tagColors[name.trim().toLowerCase()];
+            const system = systemTagOf(name);
             return <div key={name} ref={node => { if (node) itemRefs.current.set(name, node); else itemRefs.current.delete(name); }}
               className="bgs-tag-slot">
               <button type="button" ref={node => { if (node) buttonRefs.current.set(name, node); else buttonRefs.current.delete(name); }}
-                className="bgs-tag" data-label={name} data-state={state} data-tinted={color ? "" : undefined}
+                className="bgs-tag" data-label={name} data-state={state} data-tinted={color ? "" : undefined} data-system={system ? "" : undefined}
                 style={color ? { "--tint": color } as CSSProperties : undefined}
                 aria-pressed={state === "include"}
-                aria-label={name + ": " + state + ". Click to include or clear; Alt+click to exclude or clear; right-click, long-press or Shift+F10 to change color."}
-                title="Click: include/clear · Alt+click: exclude/clear · Right-click: color"
+                aria-label={system
+                  ? `${system.label}: ${state}. BeatGaler's tag. Click to include or clear; Alt+click to exclude or clear.`
+                  : name + ": " + state + ". Click to include or clear; Alt+click to exclude or clear; right-click, long-press or Shift+F10 to change color."}
+                title={system ? "BeatGaler's tag · Click: include/clear · Alt+click: exclude/clear" : "Click: include/clear · Alt+click: exclude/clear · Right-click: color"}
                 onClick={event => activate(name, event.altKey)}
-                {...menu(() => openPalette(name))}>{name}</button>
+                // A system tag keeps its colour and name: no menu.
+                {...(system ? { onContextMenu: (event: ReactMouseEvent) => event.preventDefault() } : menu(() => openPalette(name)))}>
+                <Mark icon={system?.icon} />{system ? system.label : name}</button>
             </div>;
           })}
         </div>

@@ -11,26 +11,27 @@ const {
   getCheckoutReadyOffer,
 } = require('../billing-commercial-catalog');
 
-test('V1 monthly offers use approved USD prices and annual remains pending', () => {
+test('V1 offers: monthly fixed in USD here, yearly priced by its Polar product', () => {
   assert.equal(BILLING_PROVIDER, 'polar');
   assert.equal(BILLING_CURRENCY, 'usd');
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.amountMinor, 699);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.amountMinor, 1199);
   assert.equal(OFFER_DEFINITIONS.paid_entry_monthly_v1.salesEnabled, true);
   assert.equal(OFFER_DEFINITIONS.highest_paid_monthly_v1.salesEnabled, true);
-  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.amountMinor, null);
-  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.amountMinor, null);
-  assert.equal(OFFER_DEFINITIONS.paid_entry_annual_v1.salesEnabled, false);
-  assert.equal(OFFER_DEFINITIONS.highest_paid_annual_v1.salesEnabled, false);
+  for (const id of ['paid_entry_annual_v1', 'highest_paid_annual_v1']) {
+    assert.equal(OFFER_DEFINITIONS[id].amountMinor, null);
+    assert.equal(OFFER_DEFINITIONS[id].priceFromProvider, true);
+    assert.equal(OFFER_DEFINITIONS[id].interval, 'year');
+  }
 });
 
-test('provider mapping is server-side and makes only enabled monthly offers checkout-ready', () => {
+test('provider mapping is server-side: an offer is checkout-ready only once it is mapped', () => {
   const catalog = createCommercialCatalog({
     provider: 'polar',
     environment: 'sandbox',
     providerMappings: {
       paid_entry_monthly_v1: { productId: 'prod_paid_sandbox', priceId: 'price_paid_sandbox' },
-      paid_entry_annual_v1: { productId: 'prod_paid_annual_sandbox', priceId: 'price_paid_annual_sandbox' },
+      paid_entry_annual_v1: { productId: 'prod_paid_annual_sandbox' },
     },
   });
 
@@ -38,7 +39,14 @@ test('provider mapping is server-side and makes only enabled monthly offers chec
   assert.equal(catalog.offers.paid_entry_monthly_v1.providerConfigured, true);
   assert.equal(catalog.offers.paid_entry_monthly_v1.checkoutReady, true);
   assert.equal(catalog.offers.paid_entry_annual_v1.providerConfigured, true);
-  assert.equal(catalog.offers.paid_entry_annual_v1.checkoutReady, false);
+  assert.equal(catalog.offers.paid_entry_annual_v1.checkoutReady, true);
+  assert.equal(catalog.offers.paid_entry_annual_v1.providerMapping.priceId, null);
+  // A yearly offer names its product only: a fixed price there would hide a later change in Polar.
+  assert.throws(() => createCommercialCatalog({ environment: 'sandbox', providerMappings: {
+    paid_entry_annual_v1: { productId: 'prod_paid_annual_sandbox', priceId: 'price_x' },
+  } }), BillingCatalogConfigError);
+  assert.equal(catalog.offers.highest_paid_annual_v1.providerConfigured, false);
+  assert.equal(catalog.offers.highest_paid_annual_v1.checkoutReady, false);
 });
 
 test('approved offer without provider mapping is not checkout-ready', () => {
@@ -52,18 +60,13 @@ test('approved offer without provider mapping is not checkout-ready', () => {
   );
 });
 
-test('annual offer cannot become sellable merely by configuring provider IDs', () => {
-  const catalog = createCommercialCatalog({
-    environment: 'production',
-    providerMappings: {
-      highest_paid_annual_v1: { productId: 'prod_high_annual_prod', priceId: 'price_high_annual_prod' },
-    },
-  });
-  assert.equal(catalog.offers.highest_paid_annual_v1.providerConfigured, true);
-  assert.equal(catalog.offers.highest_paid_annual_v1.salesEnabled, false);
+test('an unmapped yearly offer cannot be bought', () => {
+  const catalog = createCommercialCatalog({ environment: 'production' });
+  assert.equal(catalog.offers.highest_paid_annual_v1.salesEnabled, true);
+  assert.equal(catalog.offers.highest_paid_annual_v1.checkoutReady, false);
   assert.throws(
     () => getCheckoutReadyOffer(catalog, 'highest_paid_annual_v1'),
-    error => error instanceof BillingCatalogConfigError && error.code === 'BILLING_OFFER_DISABLED',
+    error => error instanceof BillingCatalogConfigError && error.code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED',
   );
 });
 

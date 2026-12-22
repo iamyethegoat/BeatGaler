@@ -1,14 +1,16 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { WebTransportWorkerClient } from "../cloud/webTransportWorkerClient";
 import { createShareTransport } from "../../share/shareTransport";
-import { createShareMedia } from "../../share/shareMedia";
+import { COVERS_FIRST_MAX_MS, createShareMedia } from "../../share/shareMedia";
 import { createSharePlayer, type ShareTrack } from "../../share/sharePlayer";
 import { audioClock } from "../../share/playbarAudio";
 import { downloadMaster } from "../../share/downloads";
 import { saveBlobWithBrowser } from "../../lib/saveBlob";
+import { ownerArtwork } from "./ownerArtwork";
 import type { PublicBeat, PublicProfileApi } from "./publicProfileApi";
 
-function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => void, notice: (text: string) => void) {
+/** `owner()`: the viewer's confirmed account when the server says it is the owner, so their own covers come from this browser's Gallery cache. */
+function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => void, notice: (text: string) => void, owner: () => Promise<string | null> | null) {
   const controller = new AbortController();
   const { signal } = controller;
   const api = profile.visitor(handle, signal);
@@ -21,7 +23,7 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     onBusy: () => notice("Too many people are listening right now. Trying again…"),
     active: () => document.visibilityState === "visible" || !audio.paused,
   });
-  const media = createShareMedia({ api, transport });
+  const media = createShareMedia({ api, transport, localArtwork: ownerArtwork(owner) });
   const covers = new Map<string, string>();
   const requested = new Set<string>();
   let current: PublicBeat | undefined;
@@ -41,6 +43,7 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     },
   });
   const clock = audioClock(audio, () => player.duration());
+  const prepare = (beat: PublicBeat) => { runtime.prewarm(); player.prepare(indexOf(beat)); };
   function indexOf(beat: PublicBeat) {
     const known = indices.get(beat.beatId);
     if (known !== undefined) return known;
@@ -67,7 +70,12 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
         if (url && !signal.aborted) { covers.set(id, url); refresh(); }
       }).catch(() => requested.delete(id));
     },
-    prepare: (beat: PublicBeat) => { runtime.prewarm(); player.prepare(indexOf(beat)); },
+    prepare,
+    /** The same, once the covers asked for are in (or after a short cap): the page looks right before the first beat's audio is read. */
+    prepareLater(beat: PublicBeat) {
+      runtime.prewarm();
+      void media.artworkIdle(COVERS_FIRST_MAX_MS).then(() => { if (!signal.aborted) prepare(beat); });
+    },
     onPlay(beat: PublicBeat) {
       notice("");
       if (current?.beatId === beat.beatId) { player.toggle(); return; }
@@ -88,12 +96,15 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
   };
 }
 
-export function useVisitorMedia(api: PublicProfileApi, handle: string | undefined, notice: (text: string) => void) {
+export function useVisitorMedia(api: PublicProfileApi, handle: string | undefined, notice: (text: string) => void, owner: () => Promise<string | null> | null = () => null) {
   const [, refresh] = useReducer(n => n + 1, 0);
   const [media, setMedia] = useState<ReturnType<typeof visitorMedia>>();
+  // Read when a cover is asked for, not when the media is made: the restored session may arrive after it.
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
   useEffect(() => {
     if (!handle) { setMedia(undefined); return; }
-    const instance = visitorMedia(api, handle, refresh, notice);
+    const instance = visitorMedia(api, handle, refresh, notice, () => ownerRef.current());
     setMedia(instance);
     return () => instance.close();
   }, [api, handle, notice]);

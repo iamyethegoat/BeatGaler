@@ -55,7 +55,6 @@ interface Props {
   controlsDisabled?: boolean;
   menuActions?: readonly PlaybarAction[];
   onAddBeat?: () => void;
-  onDetail?: (beat: Beat) => void;
   onEdit?: (beat: Beat) => void;
   onDelete?: (beat: Beat) => void;
   onAddToQueue?: (beat: Beat) => void;
@@ -253,7 +252,6 @@ export default function Player({
   controlsDisabled = false,
   menuActions,
   onAddBeat,
-  onDetail,
   onEdit,
   onDelete,
   onAddToQueue,
@@ -363,7 +361,6 @@ export default function Player({
   const queueOpen = showQueue && canShowQueue;
   const actions = menuActions ?? [
     { id: "edit", label: "Edit", icon: "edit", run: () => onEdit?.(beat) },
-    { id: "detail", label: "View detail", icon: "grid", run: () => onDetail?.(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },
   ] satisfies PlaybarAction[];

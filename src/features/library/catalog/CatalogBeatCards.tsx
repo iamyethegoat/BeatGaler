@@ -11,6 +11,6 @@ export const CatalogBeatCard = BeatCard;
 export function ProvisionalBeatCard({ beat }: { beat: Beat }) {
   return (
     <BeatCard beat={beat} interactive={false} playing={false} selected={false} selectedCount={0} selectMode={false}
-      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onDetail={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={noop} />
+      onBulkEdit={noop} onBulkDelete={noop} onPlay={noop} onEdit={noop} onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={noop} />
   );
 }

@@ -4,7 +4,8 @@
 //  2. The wheel: backgrounds and silhouettes pass under the marker and slow down for a good while; at the very end it is not predictable
 //     (it passes one and comes back, or stops short and creeps on). A soft click for each picture, and one when it stops.
 //  3. Your picture alone, with confetti in the 48 colours (chimes and fireworks, quiet).
-//  4. The Beta Hat alone and large, «Put it on» («Mirror In», quiet).
+//  4. The Beta Hat alone and large, «Put it on» («Mirror In», quiet). Then, the same way, each piece the account already had before
+//     (owner, 19-dic: not a fixed order; e.g. the headphones of its first beat), with «Put it on» or «Not now» (PieceReveal).
 //  5. Your Line (the 80-letter line of Edit profile); your @ is the one the account already has.
 //  6. The editor, with «Go to profile».
 // The real picture is drawn by the server (POST /me/start) while the wheel turns; the wheel only ends on it.
@@ -15,16 +16,15 @@ import { Button, Field } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { LookEditor } from "./LookEditor";
 import { playLookSound, prepareLookSounds } from "./lookSounds";
-import { scopeIds, usePiece } from "./lookAssets";
-import type { LookLayer, LookPiece, LooksApi, LooksMe, LooksPalette } from "./looksApi";
+import { PieceReveal, revealGroups, unlockedText, type RevealGroup } from "./PieceReveal";
+import { isLooksError, type LookLayer, type LooksApi, type LooksMe, type LooksPalette, type OwnedPiece } from "./looksApi";
 import "../../design-system/tokens.css";
 import "../../design-system/system.css";
 import "../../components/objects.css";
 import "./looks.css";
 
-export type FlowStep = "wall" | "roll" | "reveal" | "hat" | "line" | "editor";
+export type FlowStep = "wall" | "roll" | "reveal" | "pieces" | "line" | "editor";
 const LINE_MAX = 80;
-const BETA_HAT = "hat-beta";
 const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Seeded random, so a wall or a wheel is the same while it is on screen. */
@@ -180,11 +180,20 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState(line ?? "");
   const [busy, setBusy] = useState(false);
-  const [hatOn, setHatOn] = useState(false);
   const [shownHandle, setShownHandle] = useState(handle);
+  const [pieceAt, setPieceAt] = useState(0);
   const colors = useMemo(() => palette.tones.flatMap((tone) => [tone.background]), [palette]);
-  const hat = useMemo<LookPiece | null>(() => me?.items.find((item) => item.id === BETA_HAT) ?? null, [me]);
-  const withoutHat = useMemo(() => (result ?? []).filter((layer) => layer.slot !== "HAT"), [result]);
+  // What the account has besides its draw, in the order it got it: the welcome pieces first (already on), then the rest (owner, 19-dic).
+  // Read once, as soon as the picture exists, so wearing a piece does not reshuffle the steps.
+  const [pieces, setPieces] = useState<{ group: RevealGroup; worn: boolean }[]>([]);
+  const piecesRead = useRef(false);
+  useEffect(() => {
+    if (piecesRead.current || !me?.created) return;
+    piecesRead.current = true;
+    const welcome = me.items.filter((item) => item.source === "WELCOME").map((item) => ({ group: { key: item.id, title: item.name, note: unlockedText(item), pieces: [item] }, worn: true }));
+    setPieces([...welcome, ...revealGroups(me.items, () => true).map((group) => ({ group, worn: false }))]);
+  }, [me]);
+  const withoutWelcome = useMemo(() => (result ?? []).filter((layer) => !pieces.some((p) => p.worn && p.group.pieces.some((item) => item.id === layer.itemId))), [result, pieces]);
 
   const begin = useCallback(() => {
     prepareLookSounds();
@@ -195,11 +204,23 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
   const rolled = useCallback(() => { setStep("reveal"); playLookSound("chimes"); playLookSound("fireworks"); }, []);
   useEffect(() => {
     if (step !== "reveal") return;
-    const timer = window.setTimeout(() => setStep(hat ? "hat" : "line"), reducedMotion() ? 1200 : 3000);
+    const timer = window.setTimeout(() => setStep(pieces.length ? "pieces" : "line"), reducedMotion() ? 1200 : 3000);
     return () => window.clearTimeout(timer);
-  }, [step, hat]);
-  useEffect(() => { if (step === "hat") playLookSound("betaHat"); }, [step]);
-  const putOn = () => { setHatOn(true); window.setTimeout(() => setStep("line"), reducedMotion() ? 0 : 650); };
+  }, [step, pieces.length]);
+  const nextPiece = () => { if (pieceAt + 1 < pieces.length) setPieceAt(pieceAt + 1); else setStep("line"); };
+  const wear = async (item: OwnedPiece): Promise<string | null> => {
+    if (!me) return "Couldn't put it on. Try again.";
+    try {
+      const next = await api.equip(me.version, { [item.slot]: item.id });
+      onLooks({ ...me, ...next });
+      setResult(next.layers);
+      return null;
+    } catch (error) {
+      if (isLooksError(error, "INPUT_INVALID")) return "Up to 2 accessories at a time.";
+      if (isLooksError(error, "LOOK_VERSION_CONFLICT")) { void api.me().then(onLooks, () => undefined); return "Your picture changed somewhere else. Try again."; }
+      return "Couldn't put it on. Try again.";
+    }
+  };
   const submitLine = async () => {
     setBusy(true); setProblem(null);
     try {
@@ -224,18 +245,10 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
         {step === "roll" && <div className="bgl-flow-center"><Wheel palette={palette} result={result} onDone={rolled} /></div>}
         {step === "reveal" && <div className="bgl-flow-center">
           <Confetti colors={colors} seed={look.length * 31 + 7} />
-          <ProfileLook layers={withoutHat} size={380} label="Your picture" className="bgl-pop" />
+          <ProfileLook layers={withoutWelcome} size={380} label="Your picture" className="bgl-pop" />
         </div>}
-        {step === "hat" && hat && <div className="bgl-flow-center bgl-hat-step">
-          <div className="bgl-hat-stage" data-on={hatOn ? "" : undefined}>
-            <ProfileLook layers={hatOn ? look : withoutHat} size={300} className="bgl-hat-under" />
-            <svg className="bgl-hat-alone" viewBox="215 -50 500 500" aria-hidden="true"><PieceSvg piece={hat} /></svg>
-            <i className="bgl-sparkle" style={{ left: "18%", top: "14%" }} /><i className="bgl-sparkle" style={{ right: "16%", top: "30%" }} /><i className="bgl-sparkle" style={{ left: "26%", bottom: "20%" }} />
-          </div>
-          <b className="bgl-hat-title">Beta Hat</b>
-          <small className="bgl-hat-note">For the first ones.</small>
-          <Button variant="primary" size={48} disabled={hatOn} onClick={putOn}>Put it on</Button>
-        </div>}
+        {step === "pieces" && pieces[pieceAt] && <PieceReveal group={pieces[pieceAt].group} layers={look}
+          onPutOn={pieces[pieceAt].worn ? undefined : wear} onDone={nextPiece} onSkip={pieces[pieceAt].worn ? undefined : nextPiece} />}
         {step === "line" && <div className="bgl-flow-center bgl-line-step">
           <ProfileLook layers={look} size={240} label="Your picture" />
           {shownHandle && <b className="bgl-editor-name">@{shownHandle}</b>}
@@ -255,10 +268,4 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
     </div>,
     document.body,
   );
-}
-
-/** The hat alone, drawn from its file (the same piece as on the picture), with no circle: it floats over the stage. */
-function PieceSvg({ piece }: { piece: LookPiece }) {
-  const markup = usePiece(piece.asset.kind === "SVG" ? piece.asset.src : null);
-  return markup ? <g dangerouslySetInnerHTML={{ __html: scopeIds(markup, `alone-${piece.id}`) }} /> : null;
 }

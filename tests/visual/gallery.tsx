@@ -5,6 +5,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
+import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
 import Player from "../../src/components/Player";
 import { useTagFilterState } from "../helpers/useTagFilterState";
@@ -72,8 +73,8 @@ function GalleryFixture() {
         displayedBeats: filtered, selectMode, finishSelection, toggleSelection: select,
         handleTagClick: (tag, event) => filter.toggleTagFilter(tag, event.altKey ? "exclude" : "include"),
         openTagRename: () => showNotice("Rename handler invoked (fixture only)"),
-        setShowSettings: () => showNotice("Settings handler invoked (fixture only)"),
-        handleDisconnectTelegramAccount: () => showNotice("Logout handler invoked (fixture only)"),
+        account: <AccountMenu onUpgrade={() => showNotice("Upgrade handler invoked (fixture only)")}
+          onAction={action => showNotice(action === "settings" ? "Settings handler invoked (fixture only)" : "Logout handler invoked (fixture only)")} />,
       }} />
       <div className="lab-gallery-main" data-library-scroll>
         <div className="lab-gallery-grid">
@@ -81,7 +82,7 @@ function GalleryFixture() {
             <CatalogBeatCard key={beat.id} beat={beat} tagFrequency={frequencies}
               playing={playing && beat.id === currentBeat?.id}
               selected={selectedIds.has(beat.id)} selectedCount={selectedIds.size} selectMode={selectMode}
-              networkOnline onPlay={play} onWarm={noop} onDetail={detail} onEdit={detail}
+              networkOnline onPlay={play} onWarm={noop} onEdit={detail}
               onDelete={noop} onAddToQueue={noop} onCloudFiles={noop} onToggleSelect={select}
               onBulkEdit={noop} onBulkDelete={noop} />
           ))}
@@ -92,7 +93,7 @@ function GalleryFixture() {
         onToggle={() => setPlaying(value => !value)} onSeek={setProgress}
         onPrev={() => advance(-1)} onNext={() => advance(1)} onVolumeChange={setVolume}
         onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop}
-        canAddBeat onAddBeat={add} onDetail={detail} onEdit={detail} onDelete={noop} onAddToQueue={noop} />}
+        canAddBeat onAddBeat={add} onEdit={detail} onDelete={noop} onAddToQueue={noop} />}
       <div role="status" style={{ position: "fixed", bottom: 0, left: 0, zIndex: 20000 }}>{notice}</div>
     </div>
   );

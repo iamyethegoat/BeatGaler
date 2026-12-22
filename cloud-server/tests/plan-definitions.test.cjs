@@ -63,6 +63,7 @@ for (const { id, label, capabilities, quotas, legacyQuotas, referral } of plans)
         endedAt: null,
         cancelAtPeriodEnd: false,
         nextPlanId: null,
+        interval: null,
         nextInterval: null,
         nextPlanEffectiveAt: null,
       },

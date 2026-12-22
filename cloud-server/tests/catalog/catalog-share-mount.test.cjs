@@ -147,7 +147,7 @@ test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that a
   const listed = new Set(catalogManifest.endpoints.filter((e) => /^(GET|POST|PUT|PATCH|DELETE)$/.test(e.method) && !/\s/.test(e.path)).map((e) => `${e.method} ${e.path}`));
   assert.deepEqual([...mounted].filter((r) => !listed.has(r)), [], 'mounted but not in the manifest');
   assert.deepEqual([...listed].filter((r) => !mounted.has(r)), [], 'in the manifest but not mounted');
-  for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_EMPTY', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
+  for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_TOO_SMALL', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
 });
 
 test('(2) contract: the public side of api-manifest v22 — routes with an optional session, the limits in force, the single 404 and its errors', () => {

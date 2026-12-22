@@ -4,7 +4,7 @@ import { useContextMenu } from "../../design-system/useContextMenu";
 // symbol. As in p25/p29 it sits above the header's veil, so the veil never darkens it, and it has its own barrier: with
 // the first pixels of scroll it fades out, before it reaches the header's buttons, and stops taking clicks.
 import { useEffect, useRef } from "react";
-import { Icon } from "../../design-system/components";
+import { Icon, PileCover } from "../../design-system/components";
 import { pickCoverIds } from "../../design-system/pileCovers";
 import type { PackSummary } from "./sharesApi";
 import "./packs.css";
@@ -43,10 +43,12 @@ export const packActivityLine = ({ plays, downloads, saves }: Pick<PackSummary, 
 
 /** A pack's covers: 3 of its candidates, at random for this page load (the first one on top). */
 export const packCoverIds = (pack: { packId: string; coverBeatIds: readonly string[] }) => pickCoverIds(pack.coverBeatIds, pack.packId);
-/** A pile: the first beat on top, as in Studio. Beats whose cover is still on its way are left out. */
-export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => string | null) =>
-  [...beatIds].reverse().map((id) => coverOf(id)).filter((cover): cover is string => Boolean(cover))
-    .map((cover, index) => <img key={index} src={cover} alt="" draggable={false} />);
+/** The row's piles are 64 px (packs.css). */
+const ROW_PILE_PX = 64;
+/** A pile of `slot` CSS pixels: the first beat on top, as in Studio. Beats whose cover is still on its way are left out. Each cover is
+ *  keyed by its beat, so a cover that arrives later joins the pile without the others' <img> changing picture (and position) under it. */
+export const pileOf = (beatIds: readonly string[], coverOf: (beatId: string) => string | null, slot = ROW_PILE_PX) =>
+  [...beatIds].reverse().filter((id) => coverOf(id)).map((id) => <PileCover key={id} src={coverOf(id)} slot={slot} />);
 
 export function PacksRow({ packs, coverOf, onOpen, onMenu }: { packs: readonly PackSummary[]; coverOf: (beatId: string) => string | null; onOpen: (packId: string) => void; onMenu: (pack: PackSummary, x: number, y: number) => void }) {
   const row = useRef<HTMLDivElement>(null);

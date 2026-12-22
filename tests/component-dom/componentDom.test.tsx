@@ -115,7 +115,7 @@ describe("Player real DOM", () => {
       onVolumeChange={() => undefined} onToggleShuffle={() => undefined}
       onCycleRepeat={() => undefined} onToggleQueue={() => undefined}
       onPlayQueueIndex={() => undefined} onAddBeat={() => undefined}
-      onDetail={() => undefined} onEdit={() => undefined} onDelete={() => undefined}
+ onEdit={() => undefined} onDelete={() => undefined}
       onAddToQueue={() => undefined} />);
     const bar = host.querySelector<HTMLElement>('[data-testid="player-scrubber"]')!;
     expect(bar).not.toBeNull();
@@ -189,7 +189,6 @@ describe("Player real DOM", () => {
         onToggleQueue={() => undefined}
         onPlayQueueIndex={() => undefined}
         onAddBeat={() => undefined}
-        onDetail={() => undefined}
         onEdit={() => undefined}
         onDelete={() => undefined}
         onAddToQueue={() => undefined}
@@ -220,7 +219,7 @@ describe("Player real DOM", () => {
         onNext={() => undefined} onVolumeChange={() => undefined}
         onToggleShuffle={() => undefined} onCycleRepeat={() => undefined}
         onToggleQueue={() => undefined} onPlayQueueIndex={() => undefined}
-        onAddBeat={() => undefined} onDetail={() => undefined} onEdit={() => undefined}
+        onAddBeat={() => undefined} onEdit={() => undefined}
         onDelete={() => undefined} onAddToQueue={() => undefined}
       />
     );
@@ -228,7 +227,7 @@ describe("Player real DOM", () => {
   });
 
   it("keeps the CSS glass without WebGL and wires add, queue and the beat's menu", async () => {
-    const calls = { add: vi.fn(), playIndex: vi.fn(), detail: vi.fn(), edit: vi.fn(), remove: vi.fn(), queue: vi.fn() };
+    const calls = { add: vi.fn(), playIndex: vi.fn(), edit: vi.fn(), remove: vi.fn(), queue: vi.fn() };
     const beat = makeBeat();
     await render(
       <Player
@@ -239,7 +238,7 @@ describe("Player real DOM", () => {
         onNext={() => undefined} onVolumeChange={() => undefined}
         onToggleShuffle={() => undefined} onCycleRepeat={() => undefined}
         onToggleQueue={() => undefined} onPlayQueueIndex={calls.playIndex}
-        onAddBeat={calls.add} onDetail={calls.detail} onEdit={calls.edit}
+        onAddBeat={calls.add} onEdit={calls.edit}
         onDelete={calls.remove} onAddToQueue={calls.queue}
       />
     );
@@ -262,8 +261,8 @@ describe("Player real DOM", () => {
       await click(items.find(item => item.textContent === label)!);
       expect(document.querySelector(".bg-playbar-menu")).toBeNull();
     };
-    await pick("Edit"); await pick("View detail"); await pick("Add to queue"); await pick("Remove from library");
-    for (const call of [calls.edit, calls.detail, calls.queue, calls.remove]) expect(call).toHaveBeenCalledExactlyOnceWith(beat);
+    await pick("Edit"); await pick("Add to queue"); await pick("Remove from library");
+    for (const call of [calls.edit, calls.queue, calls.remove]) expect(call).toHaveBeenCalledExactlyOnceWith(beat);
   });
 });
 
@@ -276,7 +275,6 @@ describe("BeatCard real DOM", () => {
       selectedCount: 0,
       selectMode: false,
       onPlay,
-      onDetail: () => undefined,
       onEdit: () => undefined,
       onDelete: () => undefined,
       onAddToQueue: () => undefined,

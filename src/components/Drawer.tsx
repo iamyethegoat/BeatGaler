@@ -1,5 +1,6 @@
 // The beat object of the approved design (Studio: Visual.tsx → BeatObject and Metadata), on the real beat:
-//  - one beat, `detail`: cover with its tint, title, stars, BPM and key, tags, files;
+//  - one beat, `detail`: cover with its tint, title, stars, BPM and key, tags, files. Only a saved copy opens like this (owner's decision,
+//    2026-12-19: a beat of one's own opens in Edit; its sharing lives in the card's menu);
 //  - one beat, `edit` (also the review of an import): the same object with its fields open;
 //  - several selected beats: "Edit N beats" (tags and rating; no BPM or key in bulk — owner's decision);
 //  - a saved copy of someone else's beat (`beat.copy`): where it came from under the name, and nothing that shares it or changes its files.
@@ -61,15 +62,11 @@ interface Props {
     options: { syncMetadata: boolean; reason: string },
   ) => Promise<void>;
   onWebSave?: WebDrawerSave;
-  onSaveVisibility?: (beat: Beat, privacy: BeatPrivacy) => Promise<boolean>;
   bulkVisibility?: boolean;
-  /** Detail mode: the object's own actions. Each one is switched off while its handler is not given. */
+  /** Detail mode (a saved copy): the object's own actions. Each one is switched off while its handler is not given. */
   playing?: boolean;
   onPlay?: (beat: Beat) => void;
   onDownload?: (beat: Beat) => void;
-  onPublish?: (beat: Beat) => void;
-  /** Present where the server shares: Copy link makes (or turns on) the beat's link and copies it. Absent, "Coming soon". */
-  onCopyLink?: (beat: Beat) => void;
   /** Ola 6 · Edit: the version the beat had when Edit opened, when whoever opened it knows it (a collaborator's read of a shared beat). */
   expectedVersion?: string;
   /** Ola 6 · Edit: someone else saved first (409 VERSION_CONFLICT) → the conflict window (EditConflict.tsx). Absent: the error line. */
@@ -110,24 +107,7 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-function BeatVisibilityControl({ beat, onSave }: { beat: Beat; onSave: NonNullable<Props["onSaveVisibility"]> }) {
-  const current = beat.visibility ?? "PRIVATE";
-  const [pending, setPending] = useState<BeatPrivacy | null>(null);
-  const [saving, setSaving] = useState(false);
-  const changed = pending !== null && pending !== current;
-  const save = async () => {
-    if (!changed || saving) return;
-    setSaving(true);
-    try { if (await onSave(beat, pending)) setPending(null); }
-    finally { setSaving(false); }
-  };
-  return <div className="bgo-visibility" data-privacy={pending}>
-    <Segmented label="Visibility" options={PRIVACY} value={pending ?? current} onChange={(value) => { if (!saving) setPending(value === current ? null : value); }} />
-    {changed && <Button className="bgo-visibility-save" variant="confirm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button>}
-  </div>;
-}
-
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, onSaveVisibility, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, onPublish, onCopyLink, expectedVersion, conflict, renderHistory, owned = true }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, expectedVersion, conflict, renderHistory, owned = true }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -527,12 +507,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <div className="bgo-acts">
                   <Button variant="primary" icon={playing ? "pause" : "play"} disabled={!onPlay} onClick={() => onPlay?.(beat)}>{playing ? "Pause" : "Play"}</Button>
                   <Button float icon="download" label="Download" disabled={!onDownload} onClick={() => onDownload?.(beat)} />
-                  {!copy && <>
-                    {onCopyLink ? <Button float icon="link" label="Copy link" onClick={() => onCopyLink(beat)} /> : soon("beatLink", <Button float icon="link" label="Copy link" />)}
-                    {/* Publishing to YouTube exists only where the Publisher is mounted; elsewhere it is "Coming soon". */}
-                    {onPublish ? <Button float icon="youtube" tone="youtube" label="Publish to YouTube" onClick={() => onPublish(beat)} />
-                      : <Off><Button float icon="youtube" tone="youtube" label="Publish to YouTube" /></Off>}
-                  </>}
                 </div>
               )}
               <input ref={imgRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif" onChange={e => { const file = e.target.files?.[0]; if (file) handleImageFile(file); e.currentTarget.value = ""; }} />
@@ -572,6 +546,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                   )}
                 </div>
                 <TagField tags={data.tags} onChange={setTags} text={tagText} onText={setTagText} suggestions={tagSuggestions} />
+                {/* Moderation's word on this beat (hidden, and how to appeal), where the owner opens it. */}
+                {notice}
               </> : <>
                 <h2 id="bgo-beat-title">{data.name}</h2>
                 <Stars value={data.rating} />
@@ -582,14 +558,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
                 {notice}
               </>}
-
-              {/* Visibility and price are the owner's: a beat shared with me (not `owned`) has neither. */}
-              {!isEdit && !copy && owned && (
-                <div className="bgo-line">
-                  {onSaveVisibility && <BeatVisibilityControl key={beat.id} beat={beat} onSave={onSaveVisibility} />}
-                  {soon("prices", <PriceField value={0} onChange={nothing} />)}
-                </div>
-              )}
 
               {reviewInfo && <>
                 <List>

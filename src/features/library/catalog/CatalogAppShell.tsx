@@ -50,7 +50,9 @@ import { useOwnerModeration } from "../../moderation/useOwnerModeration";
 import { getBeatGalerAccountInfo } from "../../auth/webSession";
 import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
+import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
+import { takeProfileIntent } from "../../looks/profileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
@@ -63,6 +65,20 @@ const readXConnected = () => getBeatGalerAccountInfo().then((account) => Boolean
 // Publisher's files (otherwise its video worker would be left in the output, unused).
 const PublisherPanel = publisherEnabled ? lazy(() => import("../../publishing/PublisherPanel")) : null;
 const NO_BEATS: Beat[] = [];
+const STARTUP_REVEAL_MAX_MS = 1200;
+
+/** Takes the startup overlay away when `ready`, or after STARTUP_REVEAL_MAX_MS at most; true from then on. */
+function useGalleryReveal(ready: boolean): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (shown) return;
+    if (ready) { setShown(true); return; }
+    const timer = window.setTimeout(() => setShown(true), STARTUP_REVEAL_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready, shown]);
+  useEffect(() => { if (shown) dismissBeatGalerStartupLoader(); }, [shown]);
+  return shown;
+}
 
 export interface CatalogAppShellProps {
   services: CatalogServices;
@@ -104,9 +120,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const planName = scope.settings.plans.current?.label ?? null;
   const packRoute = usePackRoute();
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
-    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open });
-  // V09 hallazgo: el overlay de arranque (#beatgaler-startup-loader) solo lo retiraba el pipeline LEGACY; en POSTGRES bloqueaba los clics.
-  useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
+    selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open,
+    select: (beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); } });
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
   // imagen sobre cualquier zona de una BeatCard → portada; MP3/WAV sobre una BeatCard → reemplazo de audio con confirmación; MP3/WAV fuera → beat nuevo (AddBeatModal con `initialFile`).
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
@@ -141,6 +156,16 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true),
     picture: looks.enabled ? { layers: looks.me?.layers ?? [], onEdit: looks.openEditor ?? looks.openCreate } : null });
   looksProfile.current = { handle: profile.handle, current: profile.current, refresh: profile.refresh };
+  // Ola 8: «Edit profile» or «Customize» pressed on your own public page opens here, once, as soon as it can.
+  const [pageIntent] = useState(takeProfileIntent);
+  const profileIntent = useRef(pageIntent);
+  useEffect(() => {
+    const intent = profileIntent.current;
+    const open = intent === "customize" ? looks.openEditor : intent === "edit" ? profile.edit : undefined;
+    if (!open) return;
+    profileIntent.current = null;
+    open();
+  }, [looks.openEditor, profile.edit]);
   const requireProfile = useMemo(() => looks.needsProfile ? () => { looks.openCreate(); return true; } : undefined, [looks.needsProfile, looks.openCreate]);
   const openProfile = useMemo(() => {
     if (looks.needsProfile) return looks.openCreate;
@@ -161,12 +186,18 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const moderation = useOwnerModeration({
     accountId,
     api: services.moderation,
-    beat: drawer?.mode === "detail" ? drawer.beat : undefined,
+    // Its notice shows in Edit, where the owner opens a beat (a copy or a friend's beat is never held as mine).
+    beat: drawer && !drawer.beat.copy && !sharedOpen ? drawer.beat : undefined,
     getBeat: useMemo(() => async (id: string) => {
       const beat = await services.mutations.getBeat(id);
       return { title: beat.name, image: beat.artwork ? await services.media.loadArtwork(beat.artwork, id).catch(() => null) : undefined };
     }, [services]),
   });
+  // The account's corner of every header (Gallery, People, a pack page): «Upgrade» while a higher plan exists, the picture and its menu.
+  const accountMenu = useMemo(() => <AccountMenu onUpgrade={upgradable ? actions.openUpgrade : undefined} notices={Boolean(moderation.inboxNotices)}
+    moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook}
+    onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} />,
+  [upgradable, actions, moderation.inboxNotices, moderation.unread, openProfile, accountLook]);
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
   // A shared folder open is a folder too: my piles step aside.
@@ -190,11 +221,22 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   });
   // Ola 3 W4b: la fila de Quick Packs sobre la rejilla y la página del pack (?pack=), que ocupa el lugar de la Gallery con su propia cabecera.
   const packs = useOwnerPacks({ api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy, notify: actions.notify, planName,
-    filtering: filtering || folders.inFolder || sharedFolders.inFolder,
+    hidden: folders.inFolder || sharedFolders.inFolder || scope.filters.sharedOnly,
     selection: { selectMode, count: selectedCount, status: interaction.selection.status, beats: scope.selection.selectedBeats, enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection },
     playingId: audio.playingId, play: (dto) => { const beat = scope.toBeat(dto); scope.onMountCard(dto.id); actions.onPlay(beat); },
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
-    account: <AccountMenu canUpgrade={upgradable} notices={Boolean(moderation.inboxNotices)} moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onAction={(action) => { if (action === "upgrade") actions.openUpgrade(); else if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} /> });
+    account: accountMenu });
+  // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
+  useGalleryBeatDrag({ scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
+    known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
+    selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: scope.selection.selectedBeats.map((beat) => beat.id) },
+    isShared: shared.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null });
+  // Pendiente 12: the Gallery shows itself once, in its final shape. The startup overlay (#beatgaler-startup-loader) stays until the beats
+  // (the local copy or the first block) and everything that goes above them — the tags in the header, the Quick Packs row, my folders'
+  // piles, the folders shared with me — are known, so nothing arrives later and pushes the grid down. It never waits more than STARTUP_REVEAL_MAX_MS.
+  // (V09: in POSTGRES only this shell takes the overlay away; left there, it would block the clicks.)
+  const listKnown = snapshot.blocks.length > 0 || !["idle", "resolving", "loading"].includes(snapshot.status);
+  const revealed = useGalleryReveal(listKnown && scope.filters.tagsKnown && sharing.settled && folders.settled && sharedFolders.settled);
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const send = services.inboxSend;
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
@@ -209,9 +251,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, cowork: services.cowork ?? null, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
-    openUpgrade: upgradable ? actions.openUpgrade : undefined, inboxNotices: moderation.inboxNotices, moderationUnread: moderation.unread, onProfile: openProfile, accountLook,
+    account: accountMenu, inboxNotices: moderation.inboxNotices, onProfile: openProfile,
     onBack: folders.inFolder ? leaveFolder : sharedFolders.inFolder ? leaveSharedFolder : undefined, clearTagFilters, sharedTag: shared.sharedTag, refreshShared,
-  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, upgradable, moderation.inboxNotices, moderation.unread, openProfile, accountLook, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
+  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, accountMenu, moderation.inboxNotices, openProfile, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
   // A shared beat's Edit is the same window: its save and conflict window come from its grant (shared.editOf), its history through the grant.
   const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy,
@@ -234,7 +276,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   };
   return (
     // Copia local aún no revalidada con PostgreSQL: misma presentación, pero sin interacción (inert) hasta que llegue el primer bloque vigente.
-    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined}
+    <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined} data-gallery-revealed={revealed ? "true" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
       {packs.header || <GalleryChrome scope={chromeScope} />}
@@ -295,10 +337,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          onSaveVisibility={scope.connectionState === "online" && !sharedOpen ? visibility.save : undefined} bulkVisibility={services.visibility}
-          // The object's own actions (detail): a beat without a playable file cannot be played; the Publisher opens in place of the object.
+          bulkVisibility={services.visibility}
+          // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
-          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles} onPublish={sharedOpen ? undefined : actions.onUpload} onCopyLink={sharedOpen ? undefined : sharing.handlers?.onCopyLink}
+          onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
           {...(sharedOpen ? { ...ownerEdit, ...shared.editOf(drawer.beat.id), owned: false } : ownerEdit)} />
       )}
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
@@ -309,7 +351,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
           onAddBeat={openAdd}
-          onDetail={(shared.routed ?? actions).onDetail} onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
+          onEdit={(shared.routed ?? actions).onEdit} onDelete={(shared.routed ?? actions).onDelete} onAddToQueue={actions.onAddToQueue} />
       )}
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>

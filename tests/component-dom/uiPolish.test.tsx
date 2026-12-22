@@ -40,13 +40,16 @@ describe("Cabecera: menú de cuenta", () => {
   const entries = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Account"] [role="menuitem"]'));
   const items = () => entries().map((item) => item.textContent);
   const pick = (label: string) => { openMenu(); act(() => { entries().find((item) => item.textContent === label)!.click(); }); };
-  it("ofrece Upgrade solo cuando hay un plan superior; sin Add beat, Reload Library ni Help & feedback; oculta My profile sin capacidad y conserva la entrada del Inbox apagada", () => {
+  it("pone Upgrade junto a la cuenta solo cuando hay un plan superior; el menú no lo repite, sin Add beat, Reload Library ni Help & feedback; oculta My profile sin capacidad y conserva la entrada del Inbox apagada", () => {
     const onAction = vi.fn();
-    act(() => { root.render(<AccountMenu canUpgrade onAction={onAction} />); });
+    const onUpgrade = vi.fn();
+    act(() => { root.render(<AccountMenu onUpgrade={onUpgrade} onAction={onAction} />); });
+    const upgrade = () => Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Upgrade");
+    act(() => { upgrade()!.click(); }); expect(onUpgrade).toHaveBeenCalledOnce();
     expect(host.querySelector('[role="menu"]')).toBeNull(); openMenu();
-    expect(items()).toEqual(["InboxComing soon", "Upgrade", "Settings", "Log out"]);
+    expect(items()).toEqual(["InboxComing soon", "Settings", "Log out"]);
     openMenu(); expect(host.querySelector('[role="menu"]')).toBeNull();
-    for (const label of ["Upgrade", "Settings"]) { pick(label); expect(host.querySelector('[role="menu"]')).toBeNull(); }
+    pick("Settings"); expect(host.querySelector('[role="menu"]')).toBeNull();
     // Una entrada «Coming soon» está apagada: no se puede elegir y no cierra el menú.
     pick("InboxComing soon");
     const inbox = entries().find((item) => item.textContent === "InboxComing soon")!;
@@ -54,9 +57,10 @@ describe("Cabecera: menú de cuenta", () => {
     expect(inbox.getAttribute("aria-disabled")).toBe("true");
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
     openMenu();
-    expect(onAction.mock.calls).toEqual([["upgrade"], ["settings"]]);
+    expect(onAction.mock.calls).toEqual([["settings"]]);
     const onProfile = vi.fn();
-    act(() => { root.render(<AccountMenu canUpgrade={false} onProfile={onProfile} onAction={onAction} />); }); openMenu();
+    act(() => { root.render(<AccountMenu onProfile={onProfile} onAction={onAction} />); }); openMenu();
+    expect(upgrade()).toBeUndefined();
     expect(items()).toEqual(["My profile", "InboxComing soon", "Settings", "Log out"]);
     openMenu();
     pick("My profile");

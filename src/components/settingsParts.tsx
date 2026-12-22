@@ -2,10 +2,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { Field } from "../design-system/components";
-import { Soon } from "../features/comingSoon";
-
-/** A control of a feature that is still off: drawn in its place, with the "Coming soon" note under the pointer. */
-export const SoonControl = ({ children }: { children: ReactNode }) => <span className="bgst-soon"><Soon>{children}</Soon></span>;
 
 /** The system's sunk field with what an account form needs (password, one-time codes). */
 export const SettingsField = ({ placeholder, type = "text", ...field }: Omit<ComponentProps<typeof Field>, "label" | "placeholder"> & { placeholder: string }) =>

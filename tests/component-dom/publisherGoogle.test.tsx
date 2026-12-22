@@ -125,7 +125,7 @@ describe("entrada «Upload to YouTube» de la tarjeta", () => {
     document.body.appendChild(host);
     const root = createRoot(host);
     await act(async () => { root.render(<CatalogBeatCard beat={beat} playbackInteractive playing={false} selected={Boolean(bulk)} selectedCount={bulk ? 3 : 0} selectMode={Boolean(bulk)}
-      onBulkEdit={fn} onBulkDelete={fn} onPlay={fn} onDetail={fn} onEdit={fn} onDelete={fn} onAddToQueue={fn} onCloudFiles={fn} onToggleSelect={fn} onUpload={onUpload} onBulkUpload={bulk} />); });
+      onBulkEdit={fn} onBulkDelete={fn} onPlay={fn} onEdit={fn} onDelete={fn} onAddToQueue={fn} onCloudFiles={fn} onToggleSelect={fn} onUpload={onUpload} onBulkUpload={bulk} />); });
     await act(async () => { host.querySelector('[data-beat-card-id="beat-1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); });
     // Las entradas «Coming soon» (apagadas) no cuentan: aquí se miran las acciones reales del menú.
     const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((node) => node.getAttribute("aria-disabled") !== "true");

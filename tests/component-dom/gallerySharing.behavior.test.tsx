@@ -102,47 +102,55 @@ describe("Coming soon follows the server's sharing capability", () => {
     expect(menuItem("Quick Pack")!.disabled).toBe(true);
     expect(menuItem("Quick Pack")!.textContent).toContain("Coming soon");
     expect(menuItem("Copy link")).toBeUndefined();
-    press(menuItem("View detail"));
-    const copy = document.querySelector('button[aria-label="Copy link"]')!;
-    expect(copy.closest(".bgs-soon")).not.toBeNull();
     expect(g.shares.calls).toEqual([]);
     await g.teardown();
   });
 
-  it("on: the dock, the card menu and the beat object offer them; Copy link sits right after Download", async () => {
+  it("on: the dock and the card menu offer them; Copy link sits right after Edit, the first entry", async () => {
     const g = await mountGallery({ sharing: true });
     expect(g.shares.of("/shares").length).toBe(1);
     await g.select("g0");
     const dock = g.el.querySelector('[role="toolbar"][aria-label="Selection"]')!;
+    expect(byText("Quick Pack", dock)!.disabled).toBe(true); // a pack is of two beats or more
+    await g.select("g3");
     expect(byText("Quick Pack", dock)!.disabled).toBe(false);
     expect(byText("Quick Pack", dock)!.closest(".bgs-soon")).toBeNull();
     g.openCardMenu("g1");
     const labels = buttons().filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
-    expect(labels.indexOf("Copy link")).toBe(labels.indexOf("Download") + 1);
+    expect(labels.slice(0, 2)).toEqual(["Edit", "Copy link"]);
+    expect(labels).not.toContain("View detail");
     expect(menuItem("Quick Pack")!.disabled).toBe(false);
-    press(menuItem("View detail"));
-    expect(document.querySelector('button[aria-label="Copy link"]')!.closest(".bgs-soon")).toBeNull();
     await g.teardown();
   });
 });
 
 describe("Quick Pack object", () => {
-  it("from a card menu: sends name, beat and expiry with the write headers, then shows the link with Copy and Open page", async () => {
+  it("from a card menu: one beat starts the pick (a pack has two or more); then name, beats and expiry go with the write headers", async () => {
     const g = await mountGallery({ sharing: true });
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     g.openCardMenu("g2");
     press(menuItem("Quick Pack"));
+    await flush(4);
+    // No window for one beat: the Gallery is in Select with it chosen, and says what is missing. The dock's Quick Pack waits for a second.
+    expect(dialog("Quick Pack")).toBeNull();
+    expect(document.querySelector(".bg-floating-notice")!.textContent).toContain("Select at least one more beat");
+    const dock = () => g.el.querySelector('[role="toolbar"][aria-label="Selection"]')!;
+    expect(g.services.interaction.getSnapshot().selection.count).toBe(1);
+    expect(byText("Quick Pack", dock())!.disabled).toBe(true);
+    await g.select("g0");
+    press(byText("Quick Pack", dock()));
     const form = dialog("Quick Pack")!;
     const name = form.querySelector<HTMLInputElement>('input[aria-label="Pack name"]')!;
     expect(name.value).toBe("Quick Pack");
-    expect(form.querySelector(".bg-row-remove")).toBeNull(); // the last beat cannot be taken out
+    expect(form.querySelector(".bg-row-remove")).toBeNull(); // two beats: none can be taken out
     type(name, "Late night");
     press(byText("30 days", form));
     press(byText("Create link", form));
     await flush();
     const [create] = g.shares.of("/packs");
     expect(create.method).toBe("POST");
-    expect(create.body).toEqual({ title: "Late night", beatIds: ["g2"], expires: "30d" });
+    expect(create.body).toMatchObject({ title: "Late night", expires: "30d" });
+    expect([...(create.body!.beatIds as string[])].sort()).toEqual(["g0", "g2"]);
     expect(create.headers).toMatchObject({ "X-Catalog-Era": "e1", "X-Catalog-Epoch": "1", "X-BeatGaler-CSRF": "c", "Content-Type": "application/json" });
     expect(create.headers["Idempotency-Key"]).toBeTruthy();
     const done = dialog("Late night")!;
@@ -218,7 +226,7 @@ describe("Quick Pack object", () => {
 });
 
 describe("Copy link and the yellow dot", () => {
-  it("Copy link from the card menu and from the beat object makes the beat's link, copies it and says so", async () => {
+  it("Copy link from the card menu makes the beat's link, copies it and says so", async () => {
     const g = await mountGallery({ sharing: true });
     g.openCardMenu("g1");
     press(menuItem("Copy link"));
@@ -227,12 +235,10 @@ describe("Copy link and the yellow dot", () => {
     expect(g.shares.of("/beats/g1/link")[0].headers["Idempotency-Key"]).toBeTruthy();
     expect(clipboard).toHaveBeenLastCalledWith(`${window.location.origin}/l/LINK-g1`);
     expect(document.querySelector(".bg-floating-notice")!.textContent).toContain("Link copied");
-
+    // The name opens Edit (there is no detail view of one's own beat): its link lives in the menu, not in the window.
     press(g.el.querySelector('[data-beat-card-id="g5"] .bg-card-title')!);
-    press(document.querySelector('[data-beat-object="g5"] button[aria-label="Copy link"]')!);
-    await flush();
-    expect(g.shares.of("/beats/g5/link").length).toBe(1);
-    expect(clipboard).toHaveBeenLastCalledWith(`${window.location.origin}/l/LINK-g5`);
+    expect(document.querySelector('[data-beat-object="g5"]')!.getAttribute("data-mode")).toBe("edit");
+    expect(document.querySelector('[data-beat-object="g5"] button[aria-label="Copy link"]')).toBeNull();
     await g.teardown();
   });
 

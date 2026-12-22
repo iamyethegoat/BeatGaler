@@ -127,7 +127,8 @@ test('S6b guardar: solo con acceso vigente; idempotencia, ya guardada, límite, 
   await rejects(m.ops.createOperation({ ...hdrOf(V), idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: saved.beatId, expectedVersion: vCopy,
     parts: [{ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIndex: 0, size: b.length, sha256: sha(b), filename: 'x.mp3', mime: 'audio/mpeg' }] } }), 'COPY_READ_ONLY');
   await assert.rejects(linkFor(m, V, saved.beatId), (e) => e.status === 409 || /saved copy/.test(e.message));
-  await assert.rejects(packFor(m, V, [saved.beatId]), (e) => e.status === 409 || /saved copy/.test(e.message));
+  // La copia se rechaza antes que el tamaño (un Quick Pack lleva 2 o más beats): no es PACK_TOO_SMALL.
+  await assert.rejects(packFor(m, V, [saved.beatId]), (e) => e.code === 'COPY_NOT_SHAREABLE');
   await assert.rejects(openDoor(m, V, saved.beatId, { kind: 'INBOX', mode: 'RESTRICTED' }), (e) => e.status === 409 || /saved copy/.test(e.message));
   await assert.rejects(sharing(pool, V, saved.beatId, 'PUBLIC'), /saved copy/);
   await sharing(pool, V, saved.beatId, 'PRIVATE');

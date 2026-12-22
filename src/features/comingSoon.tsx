@@ -1,7 +1,7 @@
 // Features the approved design shows but the product does not have yet. One switch per feature, all in this table: the
 // control is drawn in its place, switched off, with a "Coming soon" note. To turn a feature on, set its switch to false
 // and wire its control where it is rendered (each one is marked with the feature's name). A feature the server announces
-// (Quick Packs and beat links) keeps its switch while its control depends on the handler.
+// (Quick Packs) keeps its switch while its control depends on the handler.
 import type { ReactNode } from "react";
 import type { MenuItem } from "../design-system/components";
 import "./comingSoon.css";
@@ -10,8 +10,6 @@ export const COMING_SOON = {
   quickPacks: true,     // selection dock and card menus: Quick Pack (on with capabilities.sharing)
   bulkDownload: true,   // selection dock and the menu of several selected cards: Download
   prices: true,         // beat object: the price of a beat
-  beatLink: true,       // beat object: Copy link (on with capabilities.sharing; the card menu shows it only then)
-  yearlyBilling: true,  // Settings → Plan: Monthly / Yearly
 };
 export type SoonFeature = keyof typeof COMING_SOON;
 const SOON_NOTE = "Coming soon";

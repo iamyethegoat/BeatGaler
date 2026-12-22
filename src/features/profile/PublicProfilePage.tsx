@@ -1,13 +1,16 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { publicCopy } from "./publicCopy";
-import { Button, Field, MenuButton } from "../../design-system/components";
+import { Button, MenuButton } from "../../design-system/components";
+import { GalleryHeader } from "../library/shell/GalleryHeader";
+import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
 import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
+import { requestProfileIntent, type ProfileIntent } from "../looks/profileIntent";
 import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
@@ -30,23 +33,6 @@ type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
 
 function RequestFailed({ onRetry }: { onRetry: () => void }) {
   return <div role="alert"><p>Couldn't load this page.</p><Button onClick={onRetry}>Try again</Button></div>;
-}
-
-// The profile's search, as in the Gallery: a button that turns into the field; with text it stays open, empty it closes on a click outside
-// or Escape.
-function ProfileSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const filtering = value.trim() !== "";
-  const [open, setOpen] = useState(filtering);
-  const field = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open || filtering) return;
-    const outside = (event: PointerEvent) => { if (!field.current?.contains(event.target as Node)) setOpen(false); };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", outside); document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", key); };
-  }, [open, filtering]);
-  return open ? <span ref={field} className="o45-search"><Field label="Search beats" icon="search" pill float clearable autoFocus placeholder="Search" value={value} onChange={onChange} /></span>
-    : <Button float icon="search" label="Search beats" onClick={() => setOpen(true)} />;
 }
 
 function BeatPages({ api, route, tag, q, grid, onUnavailable, emptyText }: {
@@ -103,7 +89,7 @@ function BeatPages({ api, route, tag, q, grid, onUnavailable, emptyText }: {
 
   return <>
     {grid(beats)}
-    {emptyText && cursor === null && !beats.length && !error && <p className="o45-empty" role="status">{emptyText}</p>}
+    {emptyText && cursor === null && !beats.length && !error && <p className="bgp-empty" role="status">{emptyText}</p>}
     {loading && <p role="status">Loading beats…</p>}
     {error ? <RequestFailed onRetry={load} /> : cursor && !loading && <button ref={sentinel} className="bg-btn" type="button" onClick={load}>Load more</button>}
   </>;
@@ -129,11 +115,14 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const [person, setPerson] = useState<PersonItem>();
   const [sending, setSending] = useState(false);
   const [report, setReport] = useState<{ target: ReportTarget; subject: ReportSubject }>();
+  // The restored session: who is signed in here (null without one). With the server's `isOwner`, it says whose covers this browser holds.
+  const session = useRef<Promise<string | null> | null>(null);
   useEffect(() => {
     if (actions || !hasPossibleWebSession()) return;
     let active = true;
-    void import("../auth/webSession").then(({ restoreBeatGalerSession }) => restoreBeatGalerSession())
-      .then(account => { if (active) setSignedIn(!!account); }).catch(() => {});
+    const restored = import("../auth/webSession").then(({ restoreBeatGalerSession }) => restoreBeatGalerSession());
+    session.current = restored.then(account => account?.id ?? null, () => null);
+    void restored.then(account => { if (active) setSignedIn(!!account); }).catch(() => {});
     return () => { active = false; };
   }, [actions]);
   const { handle, folderId, beatId } = route;
@@ -176,11 +165,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const visitorPerson = person?.user.handle === socialHandle ? person : undefined;
   const sendContext = useProfileSend(visitorPerson?.relationship === "FRIEND");
   const openBeat = details ?? data?.beat;
-  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice);
+  const isOwner = data?.viewer.isOwner === true;
+  const ownerAccount = useCallback(() => (isOwner ? session.current : null), [isOwner]);
+  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, ownerAccount);
   const coverOf = suppliedCover ?? media?.coverOf;
   useEffect(() => {
     if (openBeat) {
-      media?.prepare(openBeat);
+      media?.prepareLater(openBeat);
       if (openBeat.artwork) media?.loadCover(openBeat.beatId);
     }
     if (report?.target.kind === "BEAT") media?.loadCover(report.target.beatId);
@@ -215,10 +206,12 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     }),
   };
   const lookLayers = owner.look?.layers ?? null;
-  const face = (size: number) => lookLayers?.length ? <ProfileLook layers={lookLayers} size={size} className="o45-face" />
-    : <span aria-hidden="true" className="o45-face public-monogram">{owner.handle[0].toUpperCase()}</span>;
+  const face = (size: number) => lookLayers?.length ? <ProfileLook layers={lookLayers} size={size} className="bgp-face" />
+    : <span aria-hidden="true" className="bgp-face bgp-monogram">{owner.handle[0].toUpperCase()}</span>;
   // The aura takes the picture's two colours (background and silhouette), where there is a picture.
   const lookColors = lookLayers ? lookLayers.flatMap((layer) => layer.asset.kind === "COLOR" && (layer.slot === "BACKGROUND" || layer.slot === "SILHOUETTE") ? [layer.asset.color] : []) : [];
+  // Your own page: «Customize» (the picture) and «Edit profile» open in the Gallery, where the editors are.
+  const openInGallery = (intent: ProfileIntent) => { requestProfileIntent(intent); onNavigate("/gallery"); };
   function copyLink(path: string) {
     void (async () => {
       try {
@@ -227,27 +220,40 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       } catch { setNotice("Couldn't copy the link"); }
     })();
   }
-  return <div className="bg-root o45-m" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
+  const tags = !folder && !beat ? data.tags ?? [] : [];
+  // The approved design (Studio's Gallery2 Visual, «profile»): the profile is a Gallery page. The Gallery's header — one row as wide
+  // as the grid, with its tags in the middle — its grid of whole covers, and the hero with the picture over the picture's colours.
+  return <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page bgp" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
     <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} />
-    <div className="o45-m-bar">
+    <GalleryHeader>
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
-        visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} /> : <span />}
-      <div>
-        {!folder && !beat && !empty && <ProfileSearch value={search} onChange={setSearch} />}
+        visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} />
+          : <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={event => { event.preventDefault(); onNavigate("/"); }}>beat galer</a>}
+      {tags.length ? <nav className="bgs-tags" aria-label="Tags"><div className="bgs-tags-track">
+        <button type="button" className="bgs-tag" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
+        {tags.map(label => <button type="button" className="bgs-tag" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
+      </div></nav> : <span className="bgp-gap" />}
+      <div className="bgs-tools">
+        {!folder && !beat && !empty && <SearchToggle value={search} onChange={setSearch} />}
         <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
         {!beat && !data.viewer.isOwner && <MenuButton items={[{ id: "report", label: "Report" }]} label="Page actions" align="right" onPick={reportPage}>
           {(open, toggle) => <Button float icon="more" label={folder ? "Folder actions" : "Profile actions"}
             aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
         </MenuButton>}
+        {!visitor.signedIn && <a className="bg-btn" data-float="" href="/login">Log in</a>}
       </div>
-    </div>
-    <main>
-      {folder ? <div className="vx-head"><div><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div></div> :
-        <div className="vx-hero">
+    </GalleryHeader>
+    <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main">
+      {folder ? <div className="bgp-head"><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div> :
+        <div className="bgp-hero">
           {face(112)}
           <h1>{owner.handle}</h1>
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
+          {data.viewer.isOwner && <div className="public-owner-actions">
+            <Button variant="primary" onClick={() => openInGallery("edit")}>Edit profile</Button>
+            {lookLayers?.length ? <Button onClick={() => openInGallery("customize")}>Customize</Button> : null}
+          </div>}
           {visitorPerson && <div>
             <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary
               onRelationship={relationship => setPerson(current => current && { ...current, relationship,
@@ -256,15 +262,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
             {sendContext && <Button onClick={() => setSending(true)}>Send a beat</Button>}
           </div>}
         </div>}
-      {!!data.tags?.length && <nav className="vx-tags" aria-label="Tags">
-        <button type="button" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
-        {data.tags.map(label => <button type="button" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
-      </nav>}
-      {empty && <p className="o45-empty" role="status">No public beats yet</p>}
+      {empty && <p className="bgp-empty" role="status">No public beats yet</p>}
       {!beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
         emptyText={!folder && query ? `No beats match “${query}”` : undefined}
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} prepare={media?.prepare} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+        beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
         onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
         onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
@@ -283,7 +285,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
           onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
           onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
       </Suspense>}
-    </main>
+    </main></div>
     <Suspense fallback={null}>
       {report && <VisitorReportObject target={report.target}
         subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}

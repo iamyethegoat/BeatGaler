@@ -2,8 +2,9 @@
 // aprobado en Studio (W5a, marca arriba) portado tal cual y, en un ordenador, la página del pack de Gallery2 Visual. Piezas del sistema (Row,
 // List, Button, la pila) y la playbar de la app (Gallery2) con la cola y las acciones del pack.
 //  - Suena con `sharePlayer` (MSE, ManagedMediaSource en iPhone o arranque por tramos); el toque llama a `play()` de forma síncrona. La cabecera
-//    del primer beat se prepara al montar: tocar Play suena al momento.
-//  - Portadas descifradas en memoria (`shareMedia`), pedidas cuando su fila se ve; sin portada, el fondo propio del beat (como en la galería).
+//    del primer beat se prepara al montar (tras las portadas): tocar Play suena al momento.
+//  - Portadas descifradas en memoria (`shareMedia`): primero las de la pila (o la del enlace), luego las filas cuando se ven; sin portada, el
+//    fondo propio del beat (como en la galería).
 //  - El dueño aparece como metadato (pack: «dueño · N beats»; enlace: «dueño · BPM · tonalidad») y como autor (ID3) del MP3 que se descarga.
 //  - Descargas: MP3 por beat cuyo MASTER está listo; «Download all» en un ZIP sin compresión, con su avance en el botón.
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
@@ -20,7 +21,7 @@ import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import { useVisitorLogin } from "../features/moderation/useVisitorLogin";
 import type { ShareBeat, SharePage } from "./shareApi";
-import type { ShareMedia } from "./shareMedia";
+import { COVERS_FIRST_MAX_MS, type ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { createSharePlayer, type SharePlayer, type SharePlayerState } from "./sharePlayer";
 import "./share.css";
@@ -133,8 +134,17 @@ function useMainColor(image: string | null | undefined): string | null {
   return color;
 }
 
-/** Covers: decrypted when their row comes into view (all at once where nothing can tell); without one, the beat's own background. */
-function useCovers(media: ShareMedia, beats: readonly ShareBeat[], body: React.RefObject<HTMLDivElement | null>) {
+/** The pack's pile: 3 at random among the first beats with a cover (the ones whose grant came with `open`, share-public PREFETCH_ARTWORK),
+ *  so it never waits for a row far down the list; with fewer than 3 covers, the other beats fill it with their own background. */
+const PILE_CANDIDATES = 12;
+function pileOf(beats: readonly ShareBeat[]): ShareBeat[] {
+  const art = beats.filter((beat) => beat.hasArtwork).slice(0, PILE_CANDIDATES);
+  const candidates = art.length >= 3 ? art : [...art, ...beats.filter((beat) => !beat.hasArtwork)].slice(0, 3);
+  return pickCovers(candidates, "share-pack", (beat) => beat.beatId);
+}
+/** Covers: `first` at once (the pile or the link's cover), the rest when their row comes into view (all at once where nothing can tell);
+ *  without one, the beat's own background. */
+function useCovers(media: ShareMedia, beats: readonly ShareBeat[], first: readonly ShareBeat[], body: React.RefObject<HTMLDivElement | null>) {
   const [loaded, setLoaded] = useState<Record<string, string | null>>({});
   const asked = useRef(new Set<string>());
   useEffect(() => {
@@ -144,13 +154,13 @@ function useCovers(media: ShareMedia, beats: readonly ShareBeat[], body: React.R
       asked.current.add(beat.beatId);
       media.artworkUrl(beat.beatId).catch(() => null).then((url) => { if (alive) setLoaded((all) => ({ ...all, [beat.beatId]: url })); });
     };
-    beats.slice(0, 3).forEach(want); // the pile, or the link's cover
+    first.forEach(want);
     const rows = [...(body.current?.querySelectorAll(".bg-list > .bg-row") ?? [])];
     if (typeof IntersectionObserver !== "function" || rows.length !== beats.length) { beats.forEach(want); return () => { alive = false; }; }
     const seen = new IntersectionObserver((entries) => { for (const entry of entries) if (entry.isIntersecting) want(beats[rows.indexOf(entry.target)]); }, { rootMargin: "400px 0px" });
     rows.forEach((row) => seen.observe(row));
     return () => { alive = false; seen.disconnect(); };
-  }, [media, beats, body]);
+  }, [media, beats, first, body]);
   return useMemo(() => {
     const covers: Record<string, string> = {};
     for (const beat of beats) {
@@ -166,7 +176,8 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const beats = page.beats;
   const pack = page.kind === "PACK";
   const body = useRef<HTMLDivElement | null>(null);
-  const { covers, artwork } = useCovers(media, beats, body);
+  const pile = useMemo(() => (pack ? pileOf(beats) : beats.slice(0, 1)), [pack, beats]);
+  const { covers, artwork } = useCovers(media, beats, pile, body);
   const glow = useMainColor(loadedCover(covers[beats[0]?.beatId]));
   const [player, setPlayer] = useState<SharePlayer | null>(null);
   const [state, setState] = useState<SharePlayerState>(IDLE);
@@ -185,7 +196,8 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const [zipping, setZipping] = useState<number | null>(null);
   const downloading = useRef(new Set<string>());
 
-  // One player for the page; the first beat's head is read now, so the tap plays at once.
+  // One player for the page; the first beat's head is read once the covers on screen are in (so the page looks right first), and the tap
+  // plays at once.
   useEffect(() => {
     const created = createSharePlayer({
       audio, tracks: [],
@@ -202,8 +214,11 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   useEffect(() => {
     if (!player) return;
     player.setTracks(tracks);
-    if (prepared.current !== player) { prepared.current = player; player.prepare(0); }
-  }, [player, tracks]);
+    if (prepared.current !== player) {
+      prepared.current = player;
+      void media.artworkIdle(COVERS_FIRST_MAX_MS).then(() => player.prepare(0));
+    }
+  }, [player, tracks, media]);
   const clock = useMemo(() => audioClock(audio, () => player?.duration() ?? 0), [audio, player]);
 
   // A play counts after its first second of audio, once per beat on this page.
@@ -305,7 +320,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       <div className="sm-body" ref={body}>
         {pack ? <>
           <header className="sm-head">
-            <div className="bg-pile">{pickCovers(beats, "share-pack", (beat) => beat.beatId).reverse().map((beat) => <img key={beat.beatId} src={covers[beat.beatId]} alt="" draggable={false} />)}</div>
+            <div className="bg-pile">{[...pile].reverse().map((beat) => <img key={beat.beatId} src={covers[beat.beatId]} alt="" draggable={false} />)}</div>
             <h1>{page.title}</h1>
             <p>{[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">

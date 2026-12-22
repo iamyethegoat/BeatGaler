@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Ola 3 · W4b — the Quick Packs row above the Gallery and the owner's page of a pack (contract §3.2/§4.3, D5): the row
-// shows the live packs (on and off, never an expired one) and steps aside for a search or a tag; the page renames with
-// If-Match, takes beats out (never the last), turns the link off and on, deletes after a confirmation, opens the visitor's
+// shows the live packs (on and off, never an expired one) and stays on top for a search or a tag (owner's decision, 2026-12-19); the
+// page renames with If-Match, takes beats out (never below two), turns the link off and on, deletes after a confirmation, opens the visitor's
 // page, adds beats from the Gallery in Select and comes back with a reload. The owner's routes are a fake that follows §3.2.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -11,6 +11,7 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { dragBeat } from "../helpers/beatDrag";
 
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appConfirm: confirm }));
@@ -27,7 +28,7 @@ type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt:
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 
 /** The owner's pack routes (§3.2) in front of the catalog fake. */
-function packsServer(inner: typeof fetch, packs: FakePack[]) {
+function packsServer(inner: typeof fetch, packs: FakePack[], gate: Promise<void> = Promise.resolve()) {
   const calls: Call[] = [];
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
   const summary = (pack: FakePack) => ({ packId: pack.packId, title: pack.title, state: pack.state, expiresAt: pack.expiresAt, plays: pack.plays, ...pack.counts, beatCount: pack.beats.length,
@@ -43,6 +44,7 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     calls.push({ method, path, headers, body });
     if (path === "/catalog/v1/shares") {
+      await gate;
       const live = packs.filter((pack) => !pack.deleted);
       return json(200, { packs: live.map(summary), links: [], sharedBeatIds: [], limits: { maxPacks: 3, maxPackBeats: 20, livePacks: live.length } });
     }
@@ -60,7 +62,8 @@ function packsServer(inner: typeof fetch, packs: FakePack[]) {
     if (action === "/delete") { pack.deleted = true; return json(200, { packId: pack.packId, deleted: true }); }
     if (action === "/beats/remove") {
       const remove = body!.remove as string[];
-      if (pack.beats.every((beatId) => remove.includes(beatId))) return json(409, { error: "Empty", code: "PACK_EMPTY", detail: {} });
+      const kept = pack.beats.filter((beatId) => !remove.includes(beatId)).length;
+      if (kept < 2) return json(409, { error: "Too small", code: "PACK_TOO_SMALL", detail: { min: 2, count: kept } });
       pack.beats = pack.beats.filter((beatId) => !remove.includes(beatId));
     } else if (action === "/beats") {
       for (const beatId of body!.add as string[]) if (!pack.beats.includes(beatId)) pack.beats.push(beatId);
@@ -93,10 +96,10 @@ const menuItem = (label: string) => buttons().find((b) => b.getAttribute("role")
 const press = (node: Element | undefined | null) => { expect(node).toBeTruthy(); act(() => (node as HTMLElement).click()); };
 const notice = (scope: ParentNode = document) => scope.querySelector(".bg-floating-notice")?.textContent ?? "";
 
-async function mountGallery({ packs = packsOf(), sharing = true }: { packs?: FakePack[]; sharing?: boolean } = {}) {
+async function mountGallery({ packs = packsOf(), sharing = true, sharesGate }: { packs?: FakePack[]; sharing?: boolean; sharesGate?: Promise<void> } = {}) {
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
-  const server = packsServer(catalog.fetchImpl, packs);
+  const server = packsServer(catalog.fetchImpl, packs, sharesGate);
   const services = createCatalogServices({ api: createCatalogFakeApi({ n: 6 }) as never, accountId: "u1", fetchImpl: server.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: "e1", authority_epoch: "1", capabilities: sharing ? { sharing: true } : {} } });
   const host = document.createElement("div"); document.body.appendChild(host);
@@ -111,6 +114,19 @@ async function mountGallery({ packs = packsOf(), sharing = true }: { packs?: Fak
 }
 
 describe("the Quick Packs row", () => {
+  // Pendiente 12: the Gallery shows itself once, with the row already in place (it used to arrive later and push the grid down).
+  it("the startup overlay stays until the Quick Packs are known, and the row is there when it goes", async () => {
+    const overlay = document.createElement("div"); overlay.id = "beatgaler-startup-loader"; document.body.appendChild(overlay);
+    let open!: () => void;
+    const g = await mountGallery({ sharesGate: new Promise<void>((resolve) => { open = resolve; }) });
+    expect(document.getElementById("beatgaler-startup-loader")).not.toBeNull();
+    expect(g.row()).toBeNull();
+    open(); await flush();
+    expect(document.getElementById("beatgaler-startup-loader")).toBeNull();
+    expect(g.row()).not.toBeNull();
+    await g.teardown();
+  });
+
   it("a right click on a pack opens the same Pack options as the «···» of its page", async () => {
     const g = await mountGallery();
     const pack = g.row()!.querySelector("button[data-pack]")!;
@@ -141,7 +157,7 @@ describe("the Quick Packs row", () => {
     await g.teardown();
   });
 
-  it("shows the packs on and off with their notes, never an expired one, and steps aside for a search or a tag", async () => {
+  it("shows the packs on and off with their notes, never an expired one, and stays on top for a search or a tag", async () => {
     const g = await mountGallery();
     const items = [...g.row()!.querySelectorAll("button[data-pack]")].map((b) => [b.querySelector("b")!.textContent, b.querySelector("small")!.textContent]);
     expect(items).toEqual([["Dark pack", "Link on · 7 days left"], ["For nine", "Link off"], ["Rage ideas", "Link on · never expires"]]);
@@ -154,13 +170,12 @@ describe("the Quick Packs row", () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "beat");
     act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
     await flush();
-    expect(g.row()).toBeNull();
+    expect(g.row()).not.toBeNull();
     act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, ""); field.dispatchEvent(new Event("input", { bubbles: true })); });
     await flush();
-    expect(g.row()).not.toBeNull();
     press(g.host.querySelector('.bgs-tag[data-label="even"]'));
     await flush();
-    expect(g.row()).toBeNull();
+    expect(g.row()).not.toBeNull();
     await g.teardown();
   });
 
@@ -221,7 +236,7 @@ describe("the owner's page of a pack", () => {
     await g.teardown();
   });
 
-  it("takes a beat out with its X; the last one stays, with a notice", async () => {
+  it("takes a beat out with its X while more than two are left; with two (or an older pack of one) there is no X", async () => {
     const packs = packsOf();
     const g = await mountGallery({ packs });
     await g.openPack("Dark pack");
@@ -229,14 +244,13 @@ describe("the owner's page of a pack", () => {
     await flush();
     expect(g.server.of(`/packs/${id(1)}/beats/remove`)).toMatchObject([{ method: "POST", body: { remove: ["g2"] }, headers: { "If-Match": '"3"' } }]);
     expect(g.rows()).toEqual(["Beat 0", "Beat 4"]);
+    expect(g.page()!.querySelector(".bg-row-remove")).toBeNull();
     press(g.host.querySelector('button[aria-label="Back"]'));
     await flush();
 
     await g.openPack("For nine");
-    press(g.page()!.querySelector(".bg-row-remove"));
-    await flush();
-    expect(notice()).toContain("A Quick Pack keeps at least one beat.");
     expect(g.rows()).toEqual(["Beat 1"]);
+    expect(g.page()!.querySelector(".bg-row-remove")).toBeNull();
     await g.teardown();
   });
 
@@ -344,13 +358,17 @@ describe("the Quick Pack object (fixes over W4a)", () => {
   it("Open page opens the owner's page; a link that never expires says so", async () => {
     const g = await mountGallery({ packs: [] });
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    press(g.host.querySelector('[data-beat-card-id="g2"] .bg-card-more'));
-    press(menuItem("Quick Pack"));
+    const { filters, sort } = g.services.store.getSnapshot();
+    for (const beatId of ["g2", "g4"]) {
+      await act(async () => { await g.services.interaction.toggle(beatId, { shiftKey: false, ordinal: Number(beatId.slice(1)), query: { filters, sort, revision: g.catalog.revision() } }); });
+      await flush(4);
+    }
+    press(byText("Quick Pack", g.host.querySelector('[role="toolbar"][aria-label="Selection"]')!));
     const form = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick Pack"]')!;
     press(byText("Never", form));
     press(byText("Create link", form));
     await flush();
-    expect(g.server.of("/packs")).toMatchObject([{ method: "POST", body: { beatIds: ["g2"], expires: "never" } }]);
+    expect(g.server.of("/packs")).toMatchObject([{ method: "POST", body: { beatIds: ["g2", "g4"], expires: "never" } }]);
     const done = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick Pack"]')!;
     expect(done.textContent).toContain("Link ready · never expires.");
     press(byText("Open page", done));
@@ -359,6 +377,45 @@ describe("the Quick Pack object (fixes over W4a)", () => {
     expect(new URLSearchParams(window.location.search).get("pack")).toBe(id(5));
     expect(document.querySelector('[role="dialog"][aria-label="Quick Pack"]')).toBeNull();
     expect(g.page()!.querySelector("h1")!.textContent).toBe("Quick Pack");
+    await g.teardown();
+  });
+});
+
+describe("holding a beat and dropping it on a Quick Pack", () => {
+  it("adds it at the end of that pack with its version, marks the pack while over it and never plays the beat", async () => {
+    const g = await mountGallery();
+    const pack = g.row()!.querySelector(`button[data-pack="${id(3)}"]`)!;
+    const result = dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, pack.querySelector(".bg-pile"));
+    expect(result).toEqual({ lifted: true, marked: true });
+    await flush();
+    expect(g.server.of(`/packs/${id(3)}/beats`)).toMatchObject([{ method: "POST", body: { add: ["g1"] }, headers: { "If-Match": '"1"' } }]);
+    expect(notice()).toContain("Added to Rage ideas");
+    // The click that ended the drag did not play it.
+    expect(g.host.querySelector('[data-playing="true"]')).toBeNull();
+    expect(document.querySelector(".bg-beat-ghost")).toBeNull();
+    expect(g.host.querySelector("[data-lifted], [data-drop-over]")).toBeNull();
+    await g.teardown();
+  });
+
+  it("let go over nothing, or pressed on the card's «···», nothing is asked", async () => {
+    const g = await mountGallery();
+    dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, g.host.querySelector('[data-beat-card-id="g2"]'));
+    expect(dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-more')!, g.row()!.querySelector("button[data-pack]")).lifted).toBe(false);
+    await flush();
+    expect(g.server.calls.filter((call) => call.method === "POST")).toEqual([]);
+    await g.teardown();
+  });
+
+  it("a search keeps the Quick Packs on top, so a beat found can be dropped on one", async () => {
+    const g = await mountGallery();
+    press(g.host.querySelector('button[aria-label="Search beats"]'));
+    const search = g.host.querySelector<HTMLInputElement>('input[aria-label="Search beats"]')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Beat 1"); search.dispatchEvent(new Event("input", { bubbles: true })); });
+    await vi.waitFor(async () => { await flush(2); expect(g.services.store.getSnapshot().filters.q.toLowerCase()).toBe("beat 1"); });
+    expect(g.row()).not.toBeNull();
+    dragBeat(g.host.querySelector('[data-beat-card-id="g1"] .bg-card-cover')!, g.row()!.querySelector(`button[data-pack="${id(3)}"]`));
+    await flush();
+    expect(g.server.of(`/packs/${id(3)}/beats`)).toMatchObject([{ body: { add: ["g1"] } }]);
     await g.teardown();
   });
 });

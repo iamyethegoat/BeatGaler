@@ -61,9 +61,11 @@ function normalizeProviderCheckoutUrl(value) {
   return url.toString();
 }
 
-function checkoutRequestHash({ offerId, successUrl, returnUrl }) {
+// `amountMinor` is the price the buyer saw: a request reused after the price changed is a different request.
+function checkoutRequestHash({ offerId, amountMinor = null, successUrl, returnUrl }) {
   const payload = JSON.stringify({
     offerId: requiredText(offerId, 'offerId', /^[a-z0-9_]+$/),
+    ...(amountMinor == null ? {} : { amountMinor }),
     successUrl: requiredText(successUrl, 'successUrl'),
     returnUrl: requiredText(returnUrl, 'returnUrl'),
   });
@@ -82,6 +84,8 @@ function providerFailureCouldHaveCreatedCheckout(error) {
   if (code === 'BILLING_OFFER_UNKNOWN') return false;
   if (code === 'BILLING_OFFER_DISABLED') return false;
   if (code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED') return false;
+  if (code === 'BILLING_OFFER_PRICE_CHANGED') return false;
+  if (code === 'BILLING_OFFER_PRICE_UNKNOWN') return false;
   if (code === 'POLAR_SANDBOX_CONFIG_INVALID') return false;
   return true;
 }
@@ -260,8 +264,19 @@ function createPersistentCheckoutService({
       );
     }
 
+    // The price the buyer saw (sent by the Web) must be the one charged now. A yearly price lives in Polar and can change at
+    // any time, so for it the Web must say what it showed; a monthly one is fixed in code, so older pages may leave it out.
+    const seen = request?.amountMinor ?? null;
+    if ((seen !== null && !Number.isSafeInteger(seen)) || (seen === null && offer.priceFromProvider)) {
+      throw new PersistentCheckoutError('The price shown is required.', 'BILLING_CHECKOUT_INVALID_REQUEST');
+    }
+    if (seen !== null && seen !== offer.amountMinor) {
+      throw new PersistentCheckoutError('The price changed. Check it and try again.', 'BILLING_OFFER_PRICE_CHANGED');
+    }
+
     const requestHash = checkoutRequestHash({
       offerId: offer.id,
+      amountMinor: seen,
       successUrl: normalizedSuccessUrl,
       returnUrl: normalizedReturnUrl,
     });
@@ -364,7 +379,8 @@ function createPersistentCheckoutService({
           ambiguous
             ? 'Checkout provider result is uncertain and must be reconciled.'
             : 'Checkout could not be created.',
-          ambiguous ? 'BILLING_CHECKOUT_AMBIGUOUS' : 'BILLING_CHECKOUT_PROVIDER_REJECTED',
+          ambiguous ? 'BILLING_CHECKOUT_AMBIGUOUS'
+            : errorCode === 'BILLING_OFFER_PRICE_CHANGED' ? errorCode : 'BILLING_CHECKOUT_PROVIDER_REJECTED',
           { requestId, state: nextState },
           error,
         );

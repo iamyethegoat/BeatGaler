@@ -233,6 +233,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const m = modules(pool);
   const beatA = await seedBeat(pool, m, A, 'Shared');
   const beatB = await seedBeat(pool, m, B, 'Other');
+  const beatA2 = await seedBeat(pool, m, A, 'Shared too'); // un Quick Pack lleva 2 o más beats
   const { doorStore: ds, sharedMedia: sm } = buildDoors({ catalogConfig, enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
   assert.deepEqual(Object.fromEntries(await loadDoorKinds(pool)), DOOR_KINDS, 'the store reads the kinds of DOOR_KINDS from SQL');
 
@@ -246,7 +247,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const create = (lib, over) => ds.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', beatIds: [beatA], ...over });
   const shares = sharesOf(pool, m.a);
   const linkFor = (lib, beatId) => shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId });
-  const pack = (over = {}) => shares.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Pack', beatIds: [beatA], expires: 'never', ...over });
+  const pack = (over = {}) => shares.createPack({ ...hdrOf(A), idempotencyKey: key(), title: 'Pack', beatIds: [beatA, beatA2], expires: 'never', ...over });
   const sharing = (privacy) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, $3)
     ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, version = catalog_beat_sharing.version + 1`, [A.userId, beatA, privacy]);
 

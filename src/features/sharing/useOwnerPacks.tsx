@@ -1,4 +1,4 @@
-// The owner's Quick Packs in the Gallery (contract §4.3): the row above the grid (only without a search or a tag), the
+// The owner's Quick Packs in the Gallery (contract §4.3): the row above the grid (also while searching; not in a folder), the
 // pack's page at /gallery?pack=<packId> (it survives a reload; Back returns to the Gallery) and «Add beats», the Gallery
 // in Select with a single action in the dock. Without the server's sharing capability (`api` null) there is none of it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,9 +42,10 @@ export function usePackRoute() {
 }
 type PackRoute = ReturnType<typeof usePackRoute>;
 
-export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planName, filtering, selection, playingId, play, getBeat, loadArtwork, account }: {
+export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planName, hidden, selection, playingId, play, getBeat, loadArtwork, account }: {
   api: SharesApi | null; route: PackRoute; shares: Shares | null; refresh: () => void; copy: (path: string) => void; notify: (notice: Notice) => void; planName: string | null;
-  /** A search or a tag is on: the row steps aside. */ filtering: boolean;
+  /** A folder (mine or a shared one) or the «Shared» view is open: the row steps aside. A search or a tag keeps it on top (owner's
+   *  decision, 2026-12-19), so beats found can be dropped on a pack. */ hidden: boolean;
   selection: { selectMode: boolean; count: number; status: string; beats: readonly Beat[]; enter: () => void; finish: () => void };
   playingId: string | null; play: (beat: CatalogBeatDto) => void;
   getBeat: (beatId: string) => Promise<CatalogBeatDto>; loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; account: ReactNode;
@@ -59,35 +60,47 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   const onPage = Boolean(api && route.packId && !adding);
 
   const now = Date.now();
-  const rowPacks = api && shares && !filtering && !adding && !onPage
+  const rowPacks = api && shares && !hidden && !adding && !onPage
     // D5: an expired pack is gone, also between two reads of the shares.
     ? shares.packs.filter((pack) => !pack.expiresAt || Date.parse(pack.expiresAt) > now).slice(0, ROW_MAX) : [];
   const ids = [...rowPacks.flatMap(packCoverIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
   const key = ids.join("\n");
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
-  const covers = useBeatCovers(wanted, { getBeat, loadArtwork });
+  // The references the server sent with the packs and the page: those covers need no read of their beat.
+  const refs = useMemo(() => {
+    const out = new Map<string, CatalogFileRef | null>();
+    for (const pack of rowPacks) for (const cover of pack.covers ?? []) out.set(cover.beatId, cover.artwork);
+    if (onPage && view.pack) for (const beat of view.pack.beats) if (beat.artwork !== undefined) out.set(beat.beatId, beat.artwork);
+    return out;
+  }, [rowPacks, onPage, view.pack]);
+  const covers = useBeatCovers(wanted, { getBeat, loadArtwork, refs });
 
   const playBeat = (beatId: string) => {
     const known = covers.dtoOf(beatId);
     if (known) { play(known); return; }
     getBeat(beatId).then(play, () => notify(errorNotice("Couldn't play the beat")));
   };
-  const addTo = async (pack: Pack) => {
-    const ids = selection.beats.map((beat) => beat.id);
-    // A pack takes the beats themselves; more selected than this page holds (Select All) cannot be listed here.
-    if (ids.length !== selection.count) { notify(errorNotice("Select the beats one by one to add them.")); return; }
+  /** The beats go in at the end of the pack, with its version; a refusal is said. `finish` ends the selection they came from. */
+  const addBeats = async (pack: Pick<PackSummary, "packId" | "title" | "version">, ids: readonly string[], finish: boolean) => {
     setBusy(true);
     try {
-      await api!.addPackBeats(pack.packId, ids, { idempotencyKey: defaultIdempotencyKey(), expectedVersion: pack.version });
-      refresh(); notify(successNotice(`Added to ${pack.title}`)); selection.finish();
+      await api!.addPackBeats(pack.packId, [...ids], { idempotencyKey: defaultIdempotencyKey(), expectedVersion: pack.version });
+      refresh(); notify(successNotice(`Added to ${pack.title}`)); if (finish) selection.finish();
     } catch (error) {
       const code = error instanceof CatalogApiError ? error.code : null;
       if (code === "PACK_BEATS_LIMIT") notify(errorNotice(`${planName ?? "Your plan"} includes ${Number((error as CatalogApiError).detail.max)} beats in a Quick Pack.`));
-      else if (code === "VERSION_CONFLICT") { notify(errorNotice("This Quick Pack changed. Try again.")); selection.finish(); }
+      else if (code === "VERSION_CONFLICT") { notify(errorNotice("This Quick Pack changed. Try again.")); refresh(); if (finish) selection.finish(); }
+      else if (code === "COPY_NOT_SHAREABLE") notify(errorNotice("A saved copy of someone else's beat can't go in a Quick Pack."));
       else notify(errorNotice("Couldn't add the beats. Try again."));
     } finally {
       setBusy(false);
     }
+  };
+  const addTo = async (pack: Pack) => {
+    const ids = selection.beats.map((beat) => beat.id);
+    // A pack takes the beats themselves; more selected than this page holds (Select All) cannot be listed here.
+    if (ids.length !== selection.count) { notify(errorNotice("Select the beats one by one to add them.")); return; }
+    await addBeats(pack, ids, true);
   };
 
   const open = (packId: string) => { setEditRequest(0); route.open(packId); };
@@ -99,6 +112,13 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   };
   return {
     onPage,
+    /** One of the packs in the row, by its id (a drop place for a held beat); null for anything else. */
+    dropTarget: (id: string) => (rowPacks.some((pack) => pack.packId === id) ? id : null),
+    /** A held beat (or the selection) dropped on a pack of the row: at its end, as «Add beats» does. */
+    drop: (id: string, beatIds: readonly string[], fromSelection: boolean) => {
+      const pack = rowPacks.find((item) => item.packId === id);
+      if (pack && !busy) void addBeats(pack, beatIds, fromSelection);
+    },
     row: rowPacks.length > 0 && <><PacksRow packs={rowPacks} coverOf={covers.coverOf} onOpen={open} onMenu={(pack, x, y) => setMenu({ pack, x, y })} />
       {menu && <PointerMenu point={menu} items={packMenu(menu.pack.state === "ON")} label="Pack options" onClose={() => setMenu(null)} onPick={id => pick(menu.pack, id)} />}</>,
     header: onPage && <PackHeader onBack={() => { setEditRequest(0); route.close(); }} account={account} />,

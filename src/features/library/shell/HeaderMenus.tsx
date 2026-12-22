@@ -1,6 +1,6 @@
-// The two menus at the ends of the Gallery header: Places (left) and the account (right). People and the Inbox work where Galer
-// Cloud has friends on (its Inbox summary answers); elsewhere they stay "Coming soon". The Inbox also opens where Galer Cloud has
-// moderation notices for the owner (`notices`).
+// The two menus at the ends of the Gallery header: Places (left) and the account (right), with «Upgrade» beside the account
+// while a higher plan exists. People and the Inbox work where Galer Cloud has friends on (its Inbox summary answers); elsewhere
+// they stay "Coming soon". The Inbox also opens where Galer Cloud has moderation notices for the owner (`notices`).
 import { Button, MenuButton } from "../../../design-system/components";
 import type { MenuItem } from "../../../design-system/components";
 import { soonUnless } from "../../comingSoon";
@@ -31,9 +31,11 @@ export function PlacesMenu({ onProfile }: { onProfile?: () => void }) {
   );
 }
 
-export type AccountAction = "upgrade" | "settings" | "logout";
-export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0, onProfile, onAction, look }: {
-  /** There is a plan above the current one. */ canUpgrade: boolean;
+export type AccountAction = "settings" | "logout";
+/** The account's corner of a header: «Upgrade» (only with `onUpgrade`, that is while a plan above the current one exists) and
+ *  the account button with its menu. One element, so every header that shows the account shows the same corner. */
+export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, onProfile, onAction, look }: {
+  /** Opens the plans; absent at the top plan or while the plan is not known. */ onUpgrade?: () => void;
   /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
   moderationUnread?: number;
   onProfile?: () => void;
@@ -49,7 +51,6 @@ export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0,
     ...(look?.onInvite ? [{ id: "invite", label: "Invite friends", icon: "gift", trail: look.inviteTrail ?? undefined } as const] : []),
     soonUnless(social || notices, { id: "inbox", label: "Inbox", icon: "inbox", trail: unread || undefined, trailTone: "new" }),
     { id: "s1", kind: "separator" },
-    ...(canUpgrade ? [{ id: "upgrade", label: "Upgrade", icon: "card" } as const] : []),
     { id: "settings", label: "Settings", icon: "gear" },
     { id: "s2", kind: "separator" },
     { id: "logout", label: "Log out", icon: "out" },
@@ -61,7 +62,8 @@ export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0,
     if (id === "invite") { look?.onInvite?.(); return; }
     onAction(id as AccountAction);
   };
-  return (
+  return (<>
+    {onUpgrade && <Button float icon="card" onClick={onUpgrade}>Upgrade</Button>}
     <MenuButton label="Account" align="right" onPick={pick} items={items}>
       {(open, toggle) => <span className="bgs-account">
         {look && look.layers.length
@@ -70,5 +72,5 @@ export function AccountMenu({ canUpgrade, notices = false, moderationUnread = 0,
         {(unread > 0 || look?.needsProfile || look?.fresh) && <i className="bgs-account-dot" aria-label={unread > 0 ? "Unread notices" : look?.needsProfile ? "Create your profile" : "New pieces"} />}
       </span>}
     </MenuButton>
-  );
+  </>);
 }

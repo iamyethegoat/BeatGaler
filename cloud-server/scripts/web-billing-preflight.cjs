@@ -11,7 +11,9 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`[web-billing-preflight] PASS ${runtime.provider().environment} paid_entry_monthly_v1 highest_paid_monthly_v1`);
+  // Every offer on sale was checked against Polar by initialize(): the monthly ones always, a yearly one where it is configured.
+  const offers = runtime.planCatalog().flatMap(plan => plan.prices.map(price => price.offer_id));
+  console.log(`[web-billing-preflight] PASS ${runtime.provider().environment} ${offers.join(' ')}`);
 }
 
 main().catch(() => {

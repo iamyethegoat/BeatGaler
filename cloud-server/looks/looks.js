@@ -5,7 +5,9 @@
 //    el Beta Hat). Antes no hay foto (created: false), pero la colección ya puede tener piezas (metas, códigos, regalos).
 //  - Una pieza puesta es tuya y de su lugar (FKs de 0110); el fondo y la silueta no se quitan; a lo sumo 2 accesorios (trigger 0110).
 //  - version es el ETag de /me: sube con cada cambio de lo puesto o de la colección (look_grant).
-//  - El Inbox se inyecta (gift); este módulo no importa social/.
+//  - El Inbox se inyecta (regalos y desbloqueos); este módulo no importa social/.
+//  - Desbloqueos (0113): /me da al leerse lo que ya toca (las metas cumplidas con la medida única look_metric y la pieza del mes) y avisa
+//    en el Inbox una vez por pieza (LOOK_UNLOCK). La Web enseña la pantalla de desbloqueo con las piezas nuevas (isNew) hasta que se ven.
 //  - Invitaciones (dueño, 19-dic; 0111): cuentan al reclamar el link; el conteo es del mes (UTC) y los premios de 1, 3 y 10 rotan cada mes.
 
 const crypto = require('crypto');
@@ -56,20 +58,33 @@ async function looksInTx(queryable, userIds) {
   }
   return out;
 }
-const OWNED_SQL = `SELECT i.id, i.slot, i.name, i.asset_json, u.source, u.granted_at, u.seen_at FROM look_user_items u JOIN look_items i ON i.id = u.item_id
+// unlocked_metric/target: la meta que la dio (source MILESTONE con source_ref = la meta, o INVITE_<meta>_<AAAA-MM> para los premios del mes).
+const OWNED_SQL = `SELECT i.id, i.slot, i.name, i.asset_json, u.source, u.source_ref, u.granted_at, u.seen_at, m.metric AS unlocked_metric, m.target AS unlocked_target
+  FROM look_user_items u JOIN look_items i ON i.id = u.item_id LEFT JOIN look_milestones m ON u.source = 'MILESTONE' AND m.id = u.source_ref
   WHERE u.user_id = $1 ORDER BY i.slot, i.sort, i.id`;
+const INVITE_REF_RE = /^INVITE_([0-9]{1,3})_[0-9]{4}-[0-9]{2}$/;
+// Por qué tienes una pieza que se gana haciendo algo (la Web lo dice al desbloquearla). → {metric, target} | null.
+function unlockedBy(r) {
+  if (r.unlocked_metric) return { metric: r.unlocked_metric, target: r.unlocked_target };
+  const invite = r.source === 'MILESTONE' && typeof r.source_ref === 'string' ? INVITE_REF_RE.exec(r.source_ref) : null;
+  if (invite) return { metric: 'INVITES_MONTH', target: Number(invite[1]) };
+  if (r.source === 'SEASON') return { metric: 'SEASON', target: 1 };
+  return null;
+}
+// Lo que ya te tocaba se da al leer /me (0113): las metas que ya cumples y la pieza del mes. Así ninguna cuenta depende de un relleno a mano.
+const GRANT_DUE_SQL = 'SELECT look_reach_due($1) AS due, look_season_grant($1) AS season';
+// Las piezas que aún no se avisaron. Se marcan avisadas todas; el Inbox avisa las de metas y temporadas (los regalos ya avisaron con
+// LOOK_GIFT; lo de inicio, los códigos y la bienvenida no necesitan aviso).
+const ANNOUNCE_SQL = `UPDATE look_user_items u SET announced_at = now() FROM look_items i
+  WHERE i.id = u.item_id AND u.user_id = $1 AND u.announced_at IS NULL RETURNING u.item_id, u.source, i.name, i.slot, i.asset_json`;
+const ANNOUNCED_SOURCES = new Set(['MILESTONE', 'SEASON']);
 // Las metas que aún te dan algo, con sus piezas que te faltan y tu avance.
 const LOCKED_SQL = `SELECT m.id, m.metric, m.target, i.id AS item_id, i.slot, i.name, i.asset_json FROM look_milestones m
   JOIN look_milestone_items mi ON mi.milestone_id = m.id JOIN look_items i ON i.id = mi.item_id AND i.state = 'ACTIVE'
   WHERE m.state = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM look_user_items u WHERE u.user_id = $1 AND u.item_id = i.id)
   ORDER BY m.sort, m.id, i.sort, i.id`;
-// BEATS_UPLOADED: beats que la cuenta subió (importaciones confirmadas), contados hasta la meta.
-const METRIC_SQL = {
-  INVITES_JOINED: `SELECT count(*)::int AS n FROM (SELECT 1 FROM look_invites WHERE inviter_id = $1 AND joined_at IS NOT NULL LIMIT $2) x`,
-  INVITES_PAID: `SELECT count(*)::int AS n FROM (SELECT 1 FROM look_invites WHERE inviter_id = $1 AND paid_at IS NOT NULL LIMIT $2) x`,
-  BEATS_UPLOADED: `SELECT count(*)::int AS n FROM (SELECT 1 FROM catalog_transfer_operations WHERE user_id = $1 AND kind = 'IMPORT'
-    AND status = 'COMMITTED' LIMIT $2) x`,
-};
+// El avance de una meta con la misma medida con la que se regala (look_metric de 0113), hasta la meta.
+const PROGRESS_SQL = 'SELECT look_metric($1, $2, $3) AS n';
 // Tus invitaciones (de siempre y del mes en curso, UTC) y el mes. Un agregado sin GROUP BY: siempre una fila.
 const INVITES_SQL = `SELECT (SELECT handle FROM catalog_public_profiles WHERE user_id = $1) AS handle,
     count(*) FILTER (WHERE joined_at IS NOT NULL)::int AS joined, count(*) FILTER (WHERE paid_at IS NOT NULL)::int AS paid,
@@ -87,9 +102,16 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 
   // Tu foto, tu colección y lo que puedes desbloquear. Sin perfil creado: created false, sin capas; la colección y las metas igual.
   async function readMe(client, userId) {
+    await client.query(GRANT_DUE_SQL, [userId]);
+    for (const r of (await client.query(ANNOUNCE_SQL, [userId])).rows) {
+      if (inbox && ANNOUNCED_SOURCES.has(r.source)) {
+        await inbox.notify(client, { userId, kind: 'LOOK_UNLOCK', refId: r.item_id, subject: { itemId: r.item_id, name: r.name, slot: r.slot, asset: JSON.parse(r.asset_json) } });
+      }
+    }
     const profile = (await client.query('SELECT version::text AS version, finished_at FROM look_profiles WHERE user_id = $1', [userId])).rows[0];
     const equippedRows = profile ? (await client.query(EQUIPPED_SQL, [[userId]])).rows : [];
-    const items = (await client.query(OWNED_SQL, [userId])).rows.map((r) => ({ ...piece(r), source: r.source, grantedAt: iso(r.granted_at), isNew: r.seen_at === null }));
+    const items = (await client.query(OWNED_SQL, [userId])).rows.map((r) => ({ ...piece(r), source: r.source, unlockedBy: unlockedBy(r), grantedAt: iso(r.granted_at),
+      isNew: r.seen_at === null }));
     const byMilestone = new Map();
     for (const r of (await client.query(LOCKED_SQL, [userId])).rows) {
       if (!byMilestone.has(r.id)) byMilestone.set(r.id, { milestoneId: r.id, metric: r.metric, target: r.target, items: [] });
@@ -97,9 +119,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     }
     const locked = [];
     for (const m of byMilestone.values()) {
-      const sql = METRIC_SQL[m.metric];
-      const progress = sql ? (await client.query(sql, [userId, m.target])).rows[0].n : 0;
-      locked.push({ ...m, progress });
+      locked.push({ ...m, progress: (await client.query(PROGRESS_SQL, [userId, m.metric, m.target])).rows[0].n });
     }
     // Invitaciones del mes: los premios de este mes que aún no tienes también son candados (se reinician el día 1, UTC).
     const inv = (await client.query(INVITES_SQL, [userId])).rows[0];
@@ -256,10 +276,13 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
   // Regala una pieza a una cuenta y la avisa en su Inbox. → { granted } (false: ya la tenía; sin aviso).
   async function giftInTx(client, { userId, itemId, note = null }) {
     if (!isUserId(userId) || typeof itemId !== 'string') throw inputInvalid('GIFT');
-    const item = (await client.query("SELECT id, name, slot FROM look_items WHERE id = $1 AND state = 'ACTIVE'", [itemId])).rows[0];
+    const item = (await client.query("SELECT id, name, slot, asset_json FROM look_items WHERE id = $1 AND state = 'ACTIVE'", [itemId])).rows[0];
     if (!item) throw notFound('item');
     const granted = (await client.query("SELECT look_grant($1, $2, 'GIFT', $3) AS g", [userId, itemId, note])).rows[0].g;
-    if (granted && inbox) await inbox.notify(client, { userId, kind: 'LOOK_GIFT', refId: itemId, subject: { itemId, name: item.name, slot: item.slot } });
+    if (granted && inbox) {
+      await inbox.notify(client, { userId, kind: 'LOOK_GIFT', refId: itemId, subject: { itemId, name: item.name, slot: item.slot, asset: JSON.parse(item.asset_json) } });
+      await client.query('UPDATE look_user_items SET announced_at = now() WHERE user_id = $1 AND item_id = $2', [userId, itemId]);
+    }
     return { granted };
   }
 
@@ -278,7 +301,10 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
   // Los tonos del sorteo y las piezas dibujadas activas, para la Web: el muro de fotos de ejemplo y la ruleta de «Create profile».
   // Solo datos públicos del catálogo (nada de ninguna cuenta). → { tones:[{tone, background, silhouette}], pieces:[Item] }
   async function palette() {
-    const rows = (await pool.query(`SELECT id, slot, name, asset_json, tone, starter FROM look_items WHERE state = 'ACTIVE' ORDER BY sort, id`)).rows;
+    // Las piezas de temporada de otros meses no salen (no se ven hasta tenerlas: DISENO-OLA8 §12); la de este mes sí.
+    const rows = (await pool.query(`SELECT id, slot, name, asset_json, tone, starter FROM look_items i WHERE state = 'ACTIVE'
+      AND NOT EXISTS (SELECT 1 FROM look_seasons s WHERE s.item_id = i.id AND s.month <> (look_month_start(now()) AT TIME ZONE 'UTC')::date)
+      ORDER BY sort, id`)).rows;
     const tones = new Map();
     for (const r of rows) {
       if (!r.starter || !r.tone || !['BACKGROUND', 'SILHOUETTE'].includes(r.slot)) continue;
@@ -295,9 +321,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 
 // ---------- carga del catálogo y relleno (operator/looks-cli.js, en la transacción de la CLI) ----------
 
-// Deja look_items, las metas y la rotación de invitaciones como dice el catálogo (looks/catalog.js parseCatalog). Una pieza que ya no está
-// en el archivo queda RETIRED (quien la tiene la conserva). → resumen {added, updated, retired, milestones, invites}.
-async function syncCatalogInTx(client, { items, milestones, invites = null }) {
+// Deja look_items, las metas, la rotación de invitaciones y las temporadas como dice el catálogo (looks/catalog.js parseCatalog). Una pieza que ya no está
+// en el archivo queda RETIRED (quien la tiene la conserva). → resumen {added, updated, retired, milestones, invites, seasons}.
+async function syncCatalogInTx(client, { items, milestones, invites = null, seasons = [] }) {
   const before = new Map((await client.query('SELECT id, slot, name, asset_json, tone, starter, welcome, state, sort FROM look_items')).rows.map((r) => [r.id, r]));
   const summary = { added: [], updated: [], retired: [], milestones: milestones.map((m) => m.id) };
   for (const it of items) {
@@ -336,12 +362,17 @@ async function syncCatalogInTx(client, { items, milestones, invites = null }) {
     }
   } else await client.query('DELETE FROM look_invite_settings');
   summary.invites = invites ? { epoch: invites.epoch, tiers: Object.fromEntries(invites.tiers.map((t) => [t.target, t.items.length])) } : null;
+  // Las piezas de temporada (0113): también se reemplazan enteras. Quien ya recibió la de un mes la conserva.
+  await client.query('DELETE FROM look_seasons');
+  for (const season of seasons) await client.query('INSERT INTO look_seasons(month, item_id) VALUES ($1::date, $2)', [`${season.month}-01`, season.item]);
+  summary.seasons = Object.fromEntries(seasons.map((season) => [season.month, season.item]));
   return summary;
 }
 
 // Pone al día las cuentas que ya existían: las piezas de bienvenida (el Beta Hat, puesto si su lugar está libre) a quien ya creó su perfil
-// y las metas ya cumplidas (FIRST_BEAT: tiene al menos un beat en su biblioteca), con perfil o sin él. Nadie recibe su foto sin crear su
-// perfil. Idempotente. → {welcome, milestones}.
+// y las metas ya cumplidas (look_reach_due de 0113, la misma regla que la subida y /me), con perfil o sin él. Desde 0113 /me ya da lo que
+// toca al leerse, así que esto solo adelanta lo de quien no ha vuelto a entrar. Nadie recibe su foto sin crear su perfil. Idempotente.
+// → {welcome, milestones}.
 async function backfillInTx(client) {
   const welcome = (await client.query(`WITH g AS (
       SELECT p.user_id, i.id, i.slot, look_grant(p.user_id, i.id, 'WELCOME', NULL) AS added FROM look_profiles p
@@ -351,9 +382,8 @@ async function backfillInTx(client) {
   await client.query(`INSERT INTO look_profile_slots(user_id, slot, item_id) SELECT u.user_id, i.slot, i.id FROM look_user_items u
     JOIN look_items i ON i.id = u.item_id JOIN look_profiles p ON p.user_id = u.user_id
     WHERE u.source = 'WELCOME' AND i.welcome AND i.state = 'ACTIVE' ON CONFLICT (user_id, slot) DO NOTHING`);
-  const milestones = (await client.query(`SELECT coalesce(sum(look_reach(u.id, m.id)), 0)::int AS n FROM users u
-    CROSS JOIN look_milestones m WHERE u.provisional_id IS NULL AND m.state = 'ACTIVE' AND m.metric = 'BEATS_UPLOADED'
-      AND (SELECT count(*) FROM (SELECT 1 FROM catalog_beats b WHERE b.user_id = u.id AND b.state <> 'PURGED' LIMIT m.target) x) >= m.target`)).rows[0].n;
+  const milestones = (await client.query(`SELECT coalesce(sum(look_reach_due(u.id)), 0)::int AS n FROM users u
+    WHERE u.provisional_id IS NULL`)).rows[0].n;
   return { welcome, milestones };
 }
 
