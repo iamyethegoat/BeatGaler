@@ -62,14 +62,15 @@ export function planOffer(plan: BeatGalerPlanDefinition, interval: BeatGalerBill
 /** Some paid plan can be bought by the year: the plans screen then offers Monthly / Yearly. */
 export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): boolean => catalog.some(plan => planOffer(plan, "year") !== null);
 
-/** A discounted price as the card shows it: the full price struck through and the saving in whole percent, rounded down so
- *  it never says more than the real one (Polar's payment page shows the same discount). Null without a discount. */
-export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; percent: number; firstYear: boolean } | null {
+/** A discounted price as the card shows it: the full price struck through and the saving in dollars, exact to the cent (Polar's
+ *  payment page charges the same). `saving` is per charge: a year for a yearly price, a month for a monthly one. Null without a discount. */
+export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; saving: string; firstYear: boolean } | null {
   const price = planOffer(plan, interval);
   const list = price?.list_amount_minor;
   if (!price || price.currency !== "usd" || !list || list <= price.amount_minor) return null;
-  const percent = Math.floor((list - price.amount_minor) * 100 / list);
-  return percent > 0 ? { before: `USD ${(list / 100).toFixed(2)}`, percent, firstYear: price.discount_first_year === true } : null;
+  // A yearly price is shown per month like the price itself, so the struck price compares with it; rounded down so it never overstates the saving.
+  const before = interval === "year" ? Math.floor(list / 12) : list;
+  return { before: `USD ${(before / 100).toFixed(2)}`, saving: `USD ${((list - price.amount_minor) / 100).toFixed(2)}`, firstYear: price.discount_first_year === true };
 }
 
 const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };
@@ -81,10 +82,15 @@ export function planPrice(plan: BeatGalerPlanDefinition, interval: BeatGalerBill
   return `USD ${(price.amount_minor / 100).toFixed(2)} ${PER[interval]}`;
 }
 
-/** The same price in pieces, for the plan card: "USD" · "6.99" · "/ month". Read in order they say what `planPrice` says. */
-export function planPriceParts(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): { currency: string; amount: string; per: string } | null {
+/** The same price in pieces, for the plan card: "USD" · "6.99" · "/ month". A yearly price shows per month (the year ÷ 12, rounded up to the
+ *  cent so the month is never shown cheaper than it is) and `billed` says what is really charged each year. */
+export function planPriceParts(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval = "month"): { currency: string; amount: string; per: string; billed?: string } | null {
   const price = planPrice(plan, interval);
   if (!price) return null;
+  if (interval === "year") {
+    const cents = planOffer(plan, "year")!.amount_minor;
+    return { currency: "USD", amount: (Math.ceil(cents / 12) / 100).toFixed(2), per: PER.month, billed: `Billed USD ${(cents / 100).toFixed(2)} yearly` };
+  }
   const parts = /^(USD) (\S+) (\/ (?:month|year))$/.exec(price);
   return parts ? { currency: parts[1], amount: parts[2], per: parts[3] } : { currency: "", amount: price, per: "" };
 }

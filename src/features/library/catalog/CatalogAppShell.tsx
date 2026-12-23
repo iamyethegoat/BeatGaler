@@ -55,6 +55,10 @@ import { useLooks } from "../../looks/useLooks";
 import { takeProfileIntent } from "../../looks/profileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
+import { usePhone } from "../../../lib/phone";
+import { PhoneChrome, PhoneTopRows } from "../../phone/PhoneChrome";
+import { PhonePlayer } from "../../phone/PhonePlayer";
+import { DragTray } from "../../phone/DragTray";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
 
 /** Whether the account signs in with X (Edit profile: its @ may be its X username). */
@@ -89,6 +93,10 @@ export interface CatalogAppShellProps {
 
 export function CatalogAppShell({ services, accountId, context, viewportHeightFallback = 800 }: CatalogAppShellProps) {
   const scope = useCatalogGalleryScope({ services, accountId, context });
+  // The one seam of the phone presentation: the same scope and props, another header and another player (src/features/phone).
+  const phone = usePhone();
+  const Chrome = phone ? PhoneChrome : GalleryChrome;
+  const Playbar = phone ? PhonePlayer : Player;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tagPeek = useBeatTagPeek();
   const trashSource = useMemo(() => createCatalogTrashSource({ api: services.api, mutations: services.mutations }), [services]);
@@ -106,7 +114,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     for (const block of services.store.getSnapshot().blocks) for (const item of block.items) if (item.grant?.grantId === grantId) services.playback.confirmTrash(item.id);
     refreshShared();
   }, [services, refreshShared]);
-  const sharedFolders = useSharedFolders({ api: services.cowork ?? null, sharedItems: services.sharedItems ?? null, piles: Boolean(services.folders), grant: scope.filters.sharedFolderGrant, myFolderOpen: Boolean(scope.filters.folderId),
+  const sharedFolders = useSharedFolders({ api: services.cowork ?? null, sharedItems: services.sharedItems ?? null, piles: Boolean(services.folders), grant: scope.filters.sharedFolderGrant, changing: scope.filters.changing, myFolderOpen: Boolean(scope.filters.folderId),
     filtering: searchText.trim() !== "" || included.size > 0 || excluded.size > 0 || sharedTagOn, revision: snapshot.revision, open: actions.openSharedFolder, notify: actions.notify,
     rejectOffline: actions.rejectOfflineMutation, onLeft: dropGrant });
   sharedFolderRefresh.current = sharedFolders.refresh;
@@ -119,9 +127,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
   const planName = scope.settings.plans.current?.label ?? null;
   const packRoute = usePackRoute();
+  const selectOnly = useCallback((beat: Beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); }, [actions]);
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
     selection: { ...interaction.selection, beats: scope.selection.selectedBeats }, onOpenPack: packRoute.open,
-    select: (beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); } });
+    select: selectOnly });
   // Arrastrar y soltar: la acción depende del TIPO de archivo y la tarjeta solo decide el destino (catalogDropRouting):
   // imagen sobre cualquier zona de una BeatCard → portada; MP3/WAV sobre una BeatCard → reemplazo de audio con confirmación; MP3/WAV fuera → beat nuevo (AddBeatModal con `initialFile`).
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
@@ -195,13 +204,13 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   });
   // The account's corner of every header (Gallery, People, a pack page): «Upgrade» while a higher plan exists, the picture and its menu.
   const accountMenu = useMemo(() => <AccountMenu onUpgrade={upgradable ? actions.openUpgrade : undefined} notices={Boolean(moderation.inboxNotices)}
-    moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook}
+    moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onOpen={phone ? () => actions.setShowSettings(true) : undefined}
     onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} />,
-  [upgradable, actions, moderation.inboxNotices, moderation.unread, openProfile, accountLook]);
+  [upgradable, actions, moderation.inboxNotices, moderation.unread, openProfile, accountLook, phone]);
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
   // A shared folder open is a folder too: my piles step aside.
-  const folders = useGalleryFolders({ onInvite: invite.onInviteFolder, requireProfile, api: services.folders ?? null, folderId: scope.filters.folderId, open: actions.openFolder, filtering: filtering || sharedFolders.inFolder, profile, visibility: services.visibility, revision: snapshot.revision,
+  const folders = useGalleryFolders({ onInvite: invite.onInviteFolder, requireProfile, api: services.folders ?? null, folderId: scope.filters.folderId, changing: scope.filters.changing, open: actions.openFolder, filtering: filtering || sharedFolders.inFolder, profile, visibility: services.visibility, revision: snapshot.revision,
     selection: { count: selectedCount, beats: scope.selection.selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null) });
@@ -227,7 +236,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     getBeat: services.mutations.getBeat, loadArtwork: services.media.loadArtwork,
     account: accountMenu });
   // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
-  useGalleryBeatDrag({ scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
+  useGalleryBeatDrag({ phone, scrollerRef, enabled: !snapshot.provisional && !packs.onPage && !drawer, notify: actions.notify, rejectOffline: actions.rejectOfflineMutation,
     known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
     selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: scope.selection.selectedBeats.map((beat) => beat.id) },
     isShared: shared.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null });
@@ -268,7 +277,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     if (theirs) return <CatalogBeatCard {...actions} {...theirs} beat={beat} playbackInteractive={Boolean(item.playback)}
       playing={audio.playingId === beat.id && audio.isPlaying} selected={false} selectedCount={selectedCount} selectMode={selectMode} />;
     return (
-      <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
+      <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} onSelect={phone ? selectOnly : undefined} {...actions} {...sharing.handlers} onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
         onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} onVisibility={visibility.fromMenu} showPublic={services.visibility === true && !beat.copy && item.visibility === "PUBLIC" && !moderation.hiddenBeatIds.has(beat.id)}
         shared={!beat.copy && (sharing.sharedBeatIds.has(beat.id) || (services.visibility === true && item.shared))} beat={beat} playbackInteractive={Boolean(item.playback)}
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
@@ -279,10 +288,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined} data-gallery-revealed={revealed ? "true" : undefined}
       data-catalog-provisional={snapshot.provisional ? "true" : undefined} aria-busy={snapshot.provisional || undefined} {...(snapshot.provisional ? { inert: "" } : {})}>
       {scope.connectionState === "offline" && <div className="bgs-offline" role="status">Reconnect to verify your Galer Cloud library.</div>}
-      {packs.header || <GalleryChrome scope={chromeScope} />}
+      {packs.header || <Chrome scope={chromeScope} />}
       {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} onCoworkAccepted={refreshShared} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
-        <SelectionDock onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
+        <SelectionDock compact={phone} onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename.tagRename && (
@@ -294,14 +303,14 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           {/* Los avisos son flotantes (FloatingNotice, fixed): no ocupan espacio aquí ni desplazan la Gallery. */}
         </div>
         {packs.page || <>
-          {packs.row}
+          {phone ? <PhoneTopRows folders={[...folders.leadCards, ...sharedFolders.leadCards]} packs={packs.row} /> : packs.row}
           {folders.head}
           {sharedFolders.head}
           <div className="bg-catalog-grid-host" onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
             {/* E79: los beats que están subiendo no tienen tarjeta; la Gallery solo dibuja lo que PostgreSQL confirma (una representación por beat). */}
             <CatalogVirtualGallery store={services.store} scrollerRef={scrollerRef} tenantKey={tenantKey} renderCard={renderCard} viewportHeightFallback={viewportHeightFallback}
               onMountCard={scope.onMountCard} onUnmountCard={scope.onUnmountCard}
-              leadCards={[...folders.leadCards, ...sharedFolders.leadCards, ...scope.imports.pendingCards.map(({ id, beat }) => ({ id, node: (
+              leadCards={[...(phone ? [] : [...folders.leadCards, ...sharedFolders.leadCards]), ...scope.imports.pendingCards.map(({ id, beat }) => ({ id, node: (
                 // E83: la BeatCard original de una subida en curso (logo de BeatGaler girando sobre la portada, sin reproducción): ocupa el primer hueco de la rejilla.
                 <ProvisionalBeatCard beat={beat} />) }))]}
               cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
@@ -328,6 +337,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
+          me={phone ? { look: accountLook, onCustomize: looks.openEditor, beats: snapshot.totalLibrary } : undefined}
           profile={profile.handle && profile.edit ? { handle: profile.handle, onEdit: () => { scope.settings.setShowSettings(false); profile.edit!(); } } : undefined} />
       )}
       {drawer && (
@@ -346,7 +356,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!currentBeat && !selectMode && !packs.onPage && (snapshot.status === "ready" || snapshot.status === "no-results") && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {currentBeat && (
-        <Player beat={currentBeat} playing={audio.isPlaying} clock={scope.transport.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
+        <Playbar beat={currentBeat} playing={audio.isPlaying} clock={scope.transport.clock} volume={audio.volume} queue={scope.queue.queuedBeats} currentIndex={-1}
           showQueue={scope.queue.showQueue} shuffleEnabled={scope.transport.shuffleEnabled} repeatMode={scope.transport.repeatMode} canShowQueue={scope.queue.queuedBeats.length > 0}
           onToggle={scope.transport.togglePause} onSeek={scope.transport.seek} onPrev={scope.transport.handlePrev} onNext={scope.transport.handleNext} onVolumeChange={scope.transport.setVolume}
           onToggleShuffle={scope.transport.toggleShuffle} onCycleRepeat={scope.transport.cycleRepeat} onToggleQueue={scope.queue.toggleQueue} onPlayQueueIndex={scope.queue.playQueueIndex}
@@ -358,6 +368,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SendToFriend beats={sending} send={send} onClose={() => setSending(null)}
           onSent={() => { setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
       </ObjectLayer>}
+      {phone && <DragTray folders={folders} />}
       {visibility.layer}
       {folders.layer}
       {sharedFolders.layer}

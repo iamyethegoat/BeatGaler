@@ -12,11 +12,14 @@ function ProceduralCanvas({ beatId, label, onUnavailable }: { beatId: string; la
 }
 
 export function Artwork({
-  beat, size = 160, gallery = false,
+  beat, size = 160, gallery = false, fill = false, radius = 10,
 }: {
   beat: { name: string; image_base64: string | null; image_preview_base64?: string | null; artwork_pending?: boolean; color: string; color2: string; id: string };
   size?: number;
   gallery?: boolean;
+  /** The slot decides the size (a phone's card and large player); `size` is then only how sharp the cover is loaded. */
+  fill?: boolean;
+  radius?: number;
 }) {
   const cover = beat.image_preview_base64 || beat.image_base64;
   // A small slot (a card, the Playbar) shows the cover at its display size, never the decoded original (coverThumbs.ts).
@@ -29,7 +32,7 @@ export function Artwork({
   const initials = beat.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   return (
     <div style={{
-      width: size, height: size, borderRadius: 10, flexShrink: 0,
+      width: fill ? "100%" : size, height: fill ? "100%" : size, borderRadius: radius, flexShrink: 0,
       position: "relative", overflow: "hidden",
       backgroundColor: artworkSrc || pending ? "#000" : "#0c0c0c",
       backgroundImage: artworkSrc || pending || procedural ? undefined : `linear-gradient(135deg, ${beat.color}, ${beat.color2})`,

@@ -12,6 +12,8 @@ import "./styles/design-foundations.css";
 import "./styles/auth-ui.css";
 // The theme remembered on this device is applied before the first render (index.html already did it for the loader).
 import "./components/appTheme";
+// Whether this screen is a phone, marked on the root before the first render too.
+import "./lib/phone";
 
 playTrace("APP_ENTRY_EXECUTE");
 installStartupTrace();

@@ -177,7 +177,7 @@ export type AccountSettings = ReturnType<typeof useAccountSettings>;
 
 export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
   model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: { handle: string; onEdit: () => void };
-  onViewPlans: () => void; onLogOut: () => void;
+  onViewPlans: () => void; /** Absent on a phone: «Log out» is a row of the profile page. */ onLogOut?: () => void;
 }) {
   const m = model;
   const { account, busy } = m;
@@ -191,7 +191,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
   const xClick = () => account?.has_password ? m.toggle("x") : void m.xAction(!xConnected);
 
   return (
-    <Pane title="Account" footer={<Button icon="out" disabled={busy} onClick={onLogOut}>Log out</Button>}>
+    <Pane title="Account" footer={onLogOut && <Button icon="out" disabled={busy} onClick={onLogOut}>Log out</Button>}>
       <List>
         <Row hover={false}
           title={<span data-beatgaler-username-target="true">{account?.official_username ? `@${account?.username || "…"}` : (account?.username || "…")}</span>}

@@ -1,10 +1,15 @@
 // Settings: the approved glass object over the Gallery, with its four places — Plan, Account, Preferences and Trash.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Beat } from "../types";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./settings-panel.css";
 import { Button, GlassObject, Icon, List, Overlay, Row, Segmented, Switch } from "../design-system/components";
+import { PushPage } from "../design-system/PushPage";
+import { usePhone } from "../lib/phone";
+import { ProfileLook } from "../features/looks/ProfileLook";
+import { socialView } from "../features/social/socialView";
+import { canUpgrade } from "../features/billing/billingPresentation";
 import type { IconName } from "../design-system/components";
 import { platform } from "../platform";
 import type { PlatformTrashItem as TrashItem } from "../platform/contracts";
@@ -12,6 +17,7 @@ import type { CatalogLocalCaches } from "../features/library/catalog/catalogLoca
 import type { PlansEntry } from "../features/billing/checkout";
 import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
+import type { AccountLook } from "../features/library/shell/HeaderMenus";
 import { useAppTheme } from "./appTheme";
 import { AccountPane, useAccountSettings } from "./SettingsAccount";
 import { FormStatus, Pane } from "./settingsParts";
@@ -41,6 +47,8 @@ interface Props {
   onTrashEmptied?: () => void;
   /** Ola 4: el perfil del dueño (su @ y Edit profile), solo donde el servidor tiene perfiles. */
   profile?: { handle: string; onEdit: () => void };
+  /** Phone: Settings is the profile page; its header shows the account's picture and «Customize» (F5). */
+  me?: { look: AccountLook | null; onCustomize?: () => void; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
 }
 
 type Section = "plan" | "account" | "preferences" | "trash";
@@ -61,7 +69,9 @@ function deletedWhen(trashedAt: number): string {
 export default function SettingsPanel(props: Props) {
   const { customCursorEnabled, onCustomCursorChanged, onDisconnectTelegram, onClose, onBeatRestored, plans } = props;
   const plansEntry = props.plansEntry ?? SETTINGS_PLANS_ENTRY;
-  const [active, setActive] = useState<Section>(props.plansEntry ? "plan" : "account");
+  const phone = usePhone();
+  // Computer: the open place. Phone: the page pushed over the profile (null = the profile itself).
+  const [active, setActive] = useState<Section | null>(props.plansEntry ? "plan" : phone ? null : "account");
   const [theme, setTheme] = useAppTheme();
   const account = useAccountSettings();
   const [preferenceBusy, setPreferenceBusy] = useState(false);
@@ -156,6 +166,88 @@ export default function SettingsPanel(props: Props) {
 
   const reason = PLANS_REASON[plansEntry.source];
 
+  const planPane = <PlansView plans={plans} entry={plansEntry} reason={reason && <div className="bgst-reason" data-plans-reason={plansEntry.source}>
+    <b>{reason.heading}</b>
+    <span>{reason.body}</span>
+    {plansEntry.source === "beat_limit" && trashItems.length > 0 && <div>
+      <span>Or free up space: the {trashItems.length} beat{trashItems.length === 1 ? "" : "s"} in your Trash still count{trashItems.length === 1 ? "s" : ""} toward the limit.</span>
+      <Button size={36} variant="danger" disabled={purging || !props.networkOnline} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty trash"}</Button>
+    </div>}
+    {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}
+  </div>} />;
+
+  const logOut = () => void onDisconnectTelegram();
+  // Phone: the profile's link and «Log out» are on the profile page itself.
+  const accountPane = <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} {...(phone ? null : { profile: props.profile, onLogOut: logOut })} />;
+
+  const preferencesPane = <Pane title="Preferences">
+    <List>
+      <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
+      {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
+        end={<Switch label="Custom cursor" checked={customCursorEnabled} onChange={() => void toggleCursor()} />} />}
+      {props.localCaches && <Row hover={false} title="Cache"
+        note={cache === "cleared" ? <span role="status">Cleared. Your beats are not deleted.</span> : undefined}
+        end={<Button size={36} disabled={cache === "clearing"} onClick={() => void clearCache()}>Clear cache</Button>} />}
+    </List>
+  </Pane>;
+
+  const trashPane = <Pane title="Trash"
+    action={trashItems.length > 0 && <Button size={36} variant="danger" disabled={purging || !props.networkOnline} title={!props.networkOnline ? "Internet connection required" : undefined} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty Trash"}</Button>}>
+    <List>
+      {trashItems.map(item => <div key={item.id} data-trash-item-id={item.id} data-trash-beat-name={item.beat_name || "Untitled beat"}>
+        <Row title={item.beat_name || "Untitled beat"} note={deletedWhen(item.trashed_at)}
+          end={<Button size={36} disabled={restoringIds.has(item.id)} onClick={() => restore(item)}>{restoringIds.has(item.id) ? "Restoring…" : "Restore"}</Button>} />
+      </div>)}
+      {trashItems.length === 0 && <Row hover={false} title={loadingTrash ? "Loading…" : "Trash is empty"} note={loadingTrash ? undefined : "Deleted beats stay here until you empty the Trash"} />}
+    </List>
+    {trashMessage && <FormStatus message={trashMessage} />}
+    <FormStatus error={trashError} />
+  </Pane>;
+
+  const panes: Record<Section, ReactNode> = { plan: planPane, account: accountPane, preferences: preferencesPane, trash: trashPane };
+
+  if (phone) {
+    const { me, profile } = props;
+    const used = me?.beats ?? null, max = plans.current?.quotas.max_beats ?? null;
+    const open = (section: Section) => () => setActive(section);
+    const link = (href: string) => () => { window.open(href, "_blank", "noreferrer"); };
+    return (
+      <div className="bg-root bgst">
+        <PushPage title="Profile" onBack={onClose}>
+          <div className="bgst-phone">
+            <header className="bgst-me">
+              {me?.look && <ProfileLook layers={me.look.layers} size={96} />}
+              {profile && <h2>@{profile.handle}</h2>}
+              <div>
+                {profile && <Button size={36} onClick={profile.onEdit}>Edit profile</Button>}
+                {me?.onCustomize && <Button size={36} onClick={me.onCustomize}>Customize</Button>}
+              </div>
+            </header>
+            <List>
+              <Row hover={false} title={used !== null && max ? `${used} of ${max} beats used` : plans.current?.label ?? "Plan"} note={plans.current && max ? plans.current.label : undefined}
+                end={canUpgrade(plans.current) ? <Button size={36} variant="primary" onClick={open("plan")}>Upgrade</Button> : undefined} />
+            </List>
+            <List>
+              <Row title="Inbox" onClick={() => { onClose(); socialView.openInbox(); }} />
+              {me?.look?.onInvite && <Row title="Invite friends" onClick={me.look.onInvite} />}
+            </List>
+            <List>
+              <Row title="Account" onClick={open("account")} />
+              <Row title="Appearance & cache" onClick={open("preferences")} />
+              <Row title="Trash" onClick={open("trash")} />
+            </List>
+            <List>
+              <Row title="Privacy Policy" onClick={link("/privacy")} />
+              <Row title="Terms of Service" onClick={link("/terms")} />
+              <Row title="Log out" onClick={logOut} />
+            </List>
+          </div>
+          {active && <PushPage onBack={() => setActive(null)}>{panes[active]}</PushPage>}
+        </PushPage>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-root bgst">
       <Overlay onClose={onClose}>
@@ -169,42 +261,7 @@ export default function SettingsPanel(props: Props) {
                 {([["/privacy", "Privacy Policy"], ["/terms", "Terms of Service"]] as const).map(([href, label]) => <a key={href} href={href} target="_blank" rel="noreferrer">{label}</a>)}
               </p>
             </nav>
-
-            {active === "plan" && <PlansView plans={plans} entry={plansEntry} reason={reason && <div className="bgst-reason" data-plans-reason={plansEntry.source}>
-              <b>{reason.heading}</b>
-              <span>{reason.body}</span>
-              {plansEntry.source === "beat_limit" && trashItems.length > 0 && <div>
-                <span>Or free up space: the {trashItems.length} beat{trashItems.length === 1 ? "" : "s"} in your Trash still count{trashItems.length === 1 ? "s" : ""} toward the limit.</span>
-                <Button size={36} variant="danger" disabled={purging || !props.networkOnline} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty trash"}</Button>
-              </div>}
-              {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}
-            </div>} />}
-
-            {active === "account" && <AccountPane model={account} plans={plans} profile={props.profile} onViewPlans={() => setActive("plan")} onLogOut={() => void onDisconnectTelegram()} />}
-
-            {active === "preferences" && <Pane title="Preferences">
-              <List>
-                <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
-                {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
-                  end={<Switch label="Custom cursor" checked={customCursorEnabled} onChange={() => void toggleCursor()} />} />}
-                {props.localCaches && <Row hover={false} title="Cache"
-                  note={cache === "cleared" ? <span role="status">Cleared. Your beats are not deleted.</span> : undefined}
-                  end={<Button size={36} disabled={cache === "clearing"} onClick={() => void clearCache()}>Clear cache</Button>} />}
-              </List>
-            </Pane>}
-
-            {active === "trash" && <Pane title="Trash"
-              action={trashItems.length > 0 && <Button size={36} variant="danger" disabled={purging || !props.networkOnline} title={!props.networkOnline ? "Internet connection required" : undefined} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty Trash"}</Button>}>
-              <List>
-                {trashItems.map(item => <div key={item.id} data-trash-item-id={item.id} data-trash-beat-name={item.beat_name || "Untitled beat"}>
-                  <Row title={item.beat_name || "Untitled beat"} note={deletedWhen(item.trashed_at)}
-                    end={<Button size={36} disabled={restoringIds.has(item.id)} onClick={() => restore(item)}>{restoringIds.has(item.id) ? "Restoring…" : "Restore"}</Button>} />
-                </div>)}
-                {trashItems.length === 0 && <Row hover={false} title={loadingTrash ? "Loading…" : "Trash is empty"} note={loadingTrash ? undefined : "Deleted beats stay here until you empty the Trash"} />}
-              </List>
-              {trashMessage && <FormStatus message={trashMessage} />}
-              <FormStatus error={trashError} />
-            </Pane>}
+            {active && panes[active]}
           </div>
         </GlassObject>
       </Overlay>

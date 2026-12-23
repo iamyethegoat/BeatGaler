@@ -15,6 +15,8 @@ import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
 import { OwnerFace } from "../features/social/ownerAvatar";
+import { PhoneHoldMenu } from "../features/phone/PhoneHoldMenu";
+import { usePhone } from "../lib/phone";
 import { Chip, Dot, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
 
 interface Props {
@@ -30,6 +32,8 @@ interface Props {
   /** Edit: the menu's first entry and the click on the name (the owner's decision, 2026-12-19: there is no separate detail view here). */
   onEdit: (beat: Beat) => void;
   onDelete: (beat: Beat) => void;
+  /** Phone: «Select» in the card's menu (F4). */
+  onSelect?: (beat: Beat) => void;
   onAddToQueue: (beat: Beat) => void;
   /** Present only where publishing to YouTube is available: it adds the card menu entry. */
   onUpload?: (beat: Beat) => void;
@@ -77,20 +81,23 @@ const MENU_WIDTH = 240;
 const CARD_STYLE = { visibility: "visible", pointerEvents: "auto" } as const;
 const menuHeight = (entries: readonly MenuEntry[]) => 16 + entries.reduce((sum, entry) => sum + (entry.kind === "separator" ? 9 : 44), 0);
 
-/** The system's Menu at a point of the screen. It closes on a choice, a click or right click elsewhere, Escape, any scroll (its card moves away), or when another card opens its menu. */
-function CardMenu({ x, y, keyboard, label, entries, onClose }: { x: number; y: number; /** Opened with the keyboard: the first entry takes the focus. */ keyboard: boolean; label: string; entries: readonly MenuEntry[]; onClose: () => void }) {
+/** The system's Menu at a point of the screen. It closes on a choice, a click or right click elsewhere, Escape, any scroll (its card moves away), or when another card opens its menu.
+ *  On a phone the same menu is PhoneHoldMenu's: over a veil (a tap on it closes), under the card that was held or its «···». */
+function CardMenu({ x, y, keyboard, label, entries, onClose, phone }: { x: number; y: number; /** Opened with the keyboard: the first entry takes the focus. */ keyboard: boolean; label: string; entries: readonly MenuEntry[]; onClose: () => void;
+  phone?: { /** The card (held: it lifts at x, y) or its «···». */ from: HTMLElement; lift: boolean } }) {
+  const veiled = Boolean(phone);
   useEffect(() => {
     const close = () => onClose();
     const keydown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     // Fired by any card right before it opens ITS menu: only one card menu is ever open.
     window.addEventListener("beatcard:close-menus", close);
     // The click that opened the menu must not close it; a menu closed before that never starts listening.
-    const listen = window.setTimeout(() => window.addEventListener("click", close), 10);
+    const listen = veiled ? undefined : window.setTimeout(() => window.addEventListener("click", close), 10);
     // Capture, so this menu closes before another card opens its own.
-    window.addEventListener("contextmenu", close, true);
+    if (!veiled) window.addEventListener("contextmenu", close, true);
     window.addEventListener("keydown", keydown);
-    // Scroll events do not bubble: capture hears the gallery's scroller (and any other).
-    window.addEventListener("scroll", close, true);
+    // Scroll events do not bubble: capture hears the gallery's scroller (and any other). Under the veil nothing scrolls but the menu.
+    if (!veiled) window.addEventListener("scroll", close, true);
     return () => {
       window.clearTimeout(listen);
       window.removeEventListener("scroll", close, true);
@@ -99,7 +106,7 @@ function CardMenu({ x, y, keyboard, label, entries, onClose }: { x: number; y: n
       window.removeEventListener("contextmenu", close, true);
       window.removeEventListener("keydown", keydown);
     };
-  }, [onClose]);
+  }, [onClose, veiled]);
 
   const items: MenuItem[] = entries.map((entry) => {
     if (entry.kind === "separator") return entry;
@@ -112,6 +119,7 @@ function CardMenu({ x, y, keyboard, label, entries, onClose }: { x: number; y: n
     entry.run();
     onClose();
   };
+  if (phone) return <PhoneHoldMenu from={phone.from} point={phone.lift ? { x, y } : null} onClose={onClose}><Menu label={label} items={items} onPick={pick} /></PhoneHoldMenu>;
   const left = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8));
   const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight(entries) - 8));
   return ReactDOM.createPortal(
@@ -128,11 +136,12 @@ export default React.memo(BeatCard);
 
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
-  onPlay, onEdit, onDelete, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
+  onPlay, onEdit, onDelete, onSelect, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
   shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
   onKeepCopy, onLeave, onRate,
 }: Props) {
-  const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean } | null>(null);
+  const phone = usePhone();
+  const [menu, setMenu] = useState<{ x: number; y: number; keyboard?: boolean; /** Phone: the card lifts with its menu. */ lift?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [imageDragOver, setImageDragOver] = useState(false);
   const [folderUpdateDragOver, setFolderUpdateDragOver] = useState(false);
@@ -142,6 +151,21 @@ function BeatCard({
   const [slotUpdateComplete, setSlotUpdateComplete] = useState(false);
   const slotUpdateCompleteTimerRef = useRef<number | null>(null);
   const dotsRef = useRef<HTMLElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  // Phone: a finger held this card (useGalleryBeatDrag): it lifts with its menu. Selecting, a hold only carries.
+  const holdable = interactive && !selectMode;
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !holdable) return;
+    const hold = (event: Event) => {
+      event.preventDefault();
+      window.dispatchEvent(new Event("beatcard:close-menus"));
+      setMenu({ ...(event as CustomEvent<{ x: number; y: number }>).detail, lift: true });
+    };
+    card.addEventListener("beatcard:hold", hold);
+    return () => card.removeEventListener("beatcard:hold", hold);
+  }, [holdable]);
 
   useEffect(() => {
     const onBeatUpdateDrag = (event: Event) => {
@@ -228,7 +252,7 @@ function BeatCard({
     e.preventDefault();
     e.stopPropagation();
     window.dispatchEvent(new Event("beatcard:close-menus"));
-    setMenu({ x: e.clientX, y: e.clientY });
+    setMenu({ x: e.clientX, y: e.clientY, lift: phone });
   };
 
   const bulkMenu = selectMode && selected && selectedCount > 1;
@@ -242,6 +266,8 @@ function BeatCard({
   } : undefined;
   // The order of the menus (owner's decision, 2026-12-19): Edit first, then the beat's link and the other ways to send it, then where it
   // lives (folder, public), then the file and the queue, and removing it last, apart. No «View detail»: Edit is the beat's window.
+  /** Phone: the way into selecting, from the menu. */
+  const select: MenuEntry[] = onSelect ? [{ id: "select", label: "Select", icon: "select", run: () => onSelect(beat) }] : [];
   const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
     // Ola 6: only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
     // rates it for themselves, on the card's stars).
@@ -249,6 +275,7 @@ function BeatCard({
     { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     ...(onKeepCopy ? [{ id: "copy", label: "Save a copy", icon: "plus", run: () => onKeepCopy(beat) } as const] : []),
+    ...select,
     ...(onLeave ? [{ kind: "separator", id: "s" } as const, { id: "leave", label: "Leave", icon: "out", danger: true, run: () => onLeave(beat) } as const] : []),
   ] : bulkMenu ? [
     { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
@@ -275,12 +302,14 @@ function BeatCard({
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
     { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },
     ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
+    ...select,
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete(beat) },
   ];
 
   return (
     <div
+      ref={cardRef}
       className="bg-root bg-card"
       data-beat-slot-id={beat.id}
       data-beat-card-id={beat.id}
@@ -327,7 +356,7 @@ function BeatCard({
           onPlay(beat);
         }}
       >
-        <Artwork beat={beat} size={150} gallery />
+        <Artwork beat={beat} size={150} gallery fill={phone} />
         <Icon name={playing ? "pause" : "play"} />
         {(working || visualUploadComplete) && (
           <span className="bg-card-busy" data-state={working ? "busy" : "done"}
@@ -380,7 +409,8 @@ function BeatCard({
         {tags.dots.map(color => <i className="bg-tagdot" key={color} style={{ background: color }} />)}
       </div>
 
-      {menu && <CardMenu x={menu.x} y={menu.y} keyboard={Boolean(menu.keyboard)} label={bulkMenu ? "Selected beats actions" : "Beat actions"} entries={menuEntries} onClose={closeMenu} />}
+      {menu && <CardMenu x={menu.x} y={menu.y} keyboard={Boolean(menu.keyboard)} label={bulkMenu ? "Selected beats actions" : "Beat actions"} entries={menuEntries} onClose={closeMenu}
+        phone={phone && cardRef.current && dotsRef.current ? { from: menu.lift ? cardRef.current : dotsRef.current, lift: Boolean(menu.lift) } : undefined} />}
     </div>
   );
 }

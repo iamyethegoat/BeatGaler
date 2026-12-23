@@ -79,7 +79,7 @@
 
 
 /* Selection bar: a dock that floats at the bottom, over the playbar. */
-.bgs-dock { position: fixed; z-index: 95; left: 50%; bottom: 118px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; height: 52px; padding: 4px 4px 4px 20px; border-radius: var(--bg-r-pill); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), 0 18px 50px rgba(0, 0, 0, .5); animation: bgs-rise var(--bg-slow) var(--bg-ease) backwards; white-space: nowrap; max-width: calc(100vw - 24px); }
+.bgs-dock { position: fixed; z-index: 95; left: 50%; bottom: 118px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; height: 52px; padding: 4px 4px 4px 20px; border-radius: var(--bg-r-pill); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); animation: bgs-rise var(--bg-slow) var(--bg-ease) backwards; white-space: nowrap; max-width: calc(100vw - 24px); }
 @keyframes bgs-rise { from { opacity: 0; transform: translateX(-50%) translateY(14px); } }
 .bgs-dock > b { font-weight: 600; margin-right: 4px; min-width: 84px; }
 .bgs-dock > .bgs-dock-all { margin-right: 8px; }

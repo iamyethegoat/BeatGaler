@@ -1,0 +1,87 @@
+/* The player on a phone (PhonePlayer.tsx): the small capsule with the «+» beside it, and the large player inside a sheet.
+   Every rule lives under :root[data-phone]; only transform and opacity move. */
+:root[data-phone] .bgp-dock { position: fixed; z-index: 30; left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right)); bottom: calc(12px + var(--safe-bottom));
+  display: flex; gap: 10px; transition: transform var(--phone-move) var(--spring); }
+/* Selecting: the selection's own bar takes the place (the shell draws it before the player). */
+:root[data-phone] .bgs-dock ~ .bgp-dock { transform: translateY(calc(100% + 40px + var(--safe-bottom))); }
+:root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; padding: 0 6px 0 8px; overflow: hidden;
+  touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+  background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+:root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+:root[data-phone] .bgp-mini > .bg-btn > .bg-icon { width: 24px; height: 24px; color: var(--bg-text-1); }
+:root[data-phone] .bgp-add.bg-btn, :root[data-phone] .bgs-add.bg-btn { width: 56px; height: 56px; padding: 0; flex: none; }
+:root[data-phone] :is(.bgp-add, .bgs-add) > .bg-icon { width: 24px; height: 24px; }
+/* With nothing playing the shell's «+» floats alone, in the same corner. */
+:root[data-phone] .bgs-add.bg-btn { left: auto; right: calc(12px + var(--safe-right)); bottom: calc(12px + var(--safe-bottom)); z-index: 30; font-size: 0; gap: 0; transform: none; }
+:root[data-phone] .bgs-add.bg-btn[data-pressed] { transform: scale(.94); }
+
+:root[data-phone] .bgp-now { flex: 1; min-width: 0; }
+:root[data-phone] .bgp-now > b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-phone] .bgp-now > small { display: block; font-size: 12px; color: var(--bg-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A beat changed by a swipe: the old one follows the finger (inline), the new one comes in from the other side. */
+:root[data-phone] [data-slide] { transition: transform .42s var(--spring); }
+:root[data-phone] [data-dir="next"] > [data-slide] { animation: bgp-in .42s var(--spring) backwards; --bgp-from: 45%; }
+:root[data-phone] [data-dir="prev"] > [data-slide] { animation: bgp-in .42s var(--spring) backwards; --bgp-from: -45%; }
+@keyframes bgp-in { from { transform: translateX(var(--bgp-from)); opacity: 0; } }
+
+/* Large player: the sheet is one column that never scrolls; the cover takes what the controls leave. */
+:root[data-phone] .bg-object:has(> .bgp-sheet) { display: flex; flex-direction: column; overflow: hidden; padding-left: 28px; padding-right: 28px; }
+:root[data-phone] .bg-object:has(> .bgp-sheet) > .bg-object-tint > i { inset: -15% -25% 20%; filter: blur(70px) saturate(1.5); opacity: .42; }
+:root[data-phone] .bgp-sheet { --playbar-ink: 255, 255, 255; --playbar-symbol: brightness(0) saturate(100%) invert(100%); --playbar-fast: 120ms;
+  flex: 1; min-height: 0; display: flex; flex-direction: column; }
+:root[data-phone][data-theme="light"] .bgp-sheet { --playbar-ink: 22, 22, 26; --playbar-symbol: brightness(0); }
+:root[data-phone] .bgp-cover { flex: 1; min-height: 0; display: grid; place-items: center; padding: 20px 0; touch-action: none; }
+:root[data-phone] .bgp-cover > [data-slide] { width: min(100%, 44dvh, 340px); aspect-ratio: 1; }
+/* The cover fills its slot (Artwork `fill`). Paused, it steps back (Apple Music). */
+:root[data-phone] .bgp-cover > [data-slide] > div { box-shadow: 0 30px 60px -22px rgba(0, 0, 0, .8); transform: scale(.84); transition: transform .55s var(--pop); }
+:root[data-phone] .bgp-sheet[data-playing] .bgp-cover > [data-slide] > div { transform: none; }
+:root[data-phone] .bgp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+:root[data-phone] .bgp-head b { font-size: 20px; }
+:root[data-phone] .bgp-head small { font-size: 14px; }
+:root[data-phone] .bgp-head > .bg-btn { background: var(--bg-fill-2); flex: none; }
+
+/* The seek bar is the desktop one (PlaybarSeek), drawn thick: it grows under the finger instead of showing a knob. */
+:root[data-phone] .bgp-sheet .bg-playbar-seek { position: relative; inset: auto; flex: none; padding: 12px 0; }
+:root[data-phone] .bgp-sheet .bg-playbar-seek > div { height: 7px; border-radius: 4px; overflow: hidden; background: var(--bg-fill-3); transition: transform .3s var(--spring); }
+:root[data-phone] .bgp-sheet .bg-playbar-seek > div > div { border-radius: 0; opacity: .9; }
+:root[data-phone] .bgp-sheet .bg-playbar-seek > div > i { display: none; }
+:root[data-phone] .bgp-sheet .bg-playbar-seek[data-dragging] > div { transform: scaleY(1.9); }
+:root[data-phone] .bgp-times { display: flex; justify-content: space-between; margin-top: -4px; font-size: 11px; font-weight: 600; color: var(--bg-text-3); }
+
+:root[data-phone] .bgp-transport { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 12px; }
+:root[data-phone] .bgp-transport > button:not(.bgp-play) { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 14px; display: grid; place-items: center; background: transparent; color: var(--bg-text-1);
+  transition: transform 140ms var(--bg-ease), opacity 200ms; }
+:root[data-phone] .bgp-transport > button:not(.bgp-play):active { transform: scale(.86); }
+:root[data-phone] .bgp-transport > button:disabled { opacity: .3; }
+:root[data-phone] .bgp-play { width: 84px; height: 84px; flex: none; margin: 0; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: transparent; color: var(--bg-text-1); transition: transform 140ms var(--bg-ease), background-color 200ms; }
+:root[data-phone] .bgp-play:active { transform: scale(.86); background: var(--bg-fill-1); }
+:root[data-phone] .bgp-play > .bg-icon { width: 52px; height: 52px; }
+
+/* Volume: the real range input, drawn as the same thick bar (hidden where the browser keeps the volume to itself). */
+:root[data-phone] .bgp-volume { display: flex; align-items: center; gap: 12px; }
+:root[data-phone] .bgp-volume > .bg-playbar-symbol { opacity: .72; }
+:root[data-phone] .bgp-volume > input { flex: 1; min-width: 0; height: 30px; margin: 0; background: none; appearance: none; -webkit-appearance: none; touch-action: none; }
+:root[data-phone] .bgp-volume > input::-webkit-slider-runnable-track { height: 7px; border-radius: 4px;
+  background: linear-gradient(to right, var(--bg-text-1) calc(var(--v) * 100%), var(--bg-fill-3) 0); }
+:root[data-phone] .bgp-volume > input::-moz-range-track { height: 7px; border-radius: 4px; background: var(--bg-fill-3); }
+:root[data-phone] .bgp-volume > input::-moz-range-progress { height: 7px; border-radius: 4px; background: var(--bg-text-1); }
+:root[data-phone] .bgp-volume > input::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -11.5px; opacity: 0; }
+:root[data-phone] .bgp-volume > input::-moz-range-thumb { width: 30px; height: 30px; border: 0; opacity: 0; }
+
+:root[data-phone] .bgp-foot { display: flex; justify-content: space-around; margin-top: 18px; }
+:root[data-phone] .bgp-foot > button { width: 48px; height: 44px; padding: 0; border: 0; border-radius: 14px; display: grid; place-items: center; background: transparent;
+  opacity: .5; transition: transform 140ms var(--bg-ease), background-color 200ms, opacity 200ms; }
+:root[data-phone] .bgp-foot > button:active { transform: scale(.88); }
+:root[data-phone] .bgp-foot > button[aria-pressed="true"] { opacity: 1; background: var(--bg-fill-2); }
+:root[data-phone] .bgp-foot > button:disabled { opacity: .2; }
+
+/* The queue in a small sheet: the list is the sheet's own content, not a floating menu. */
+:root[data-phone] .bgp-list.bg-menu { width: auto; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+:root[data-phone] .bgp-list.bg-playbar-queue { max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
+:root[data-phone] .bgp-list.bg-playbar-queue > button { height: 52px; gap: 12px; padding: 0 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-phone] [data-slide], :root[data-phone] .bgp-cover > [data-slide] > div { transition: none; animation: none; }
+}

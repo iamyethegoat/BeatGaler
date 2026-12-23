@@ -3,18 +3,24 @@
 //    more than the page, the owner is asked to pick them one by one, as «Add to folder» does).
 //  - A friend's beat never moves (it changes only through Edit); a card still uploading has no beat to move.
 //  - The places are my folder piles and the packs of the Quick Packs row (never a friend's folder).
+//  - Phone: the hold opens the card's menu first (the card answers `beatcard:hold`), and the card it lifts is what the finger carries; a
+//    beat also lands on another beat of mine or on the tray's «New folder», and a new folder is made with them.
 import { useRef, type RefObject } from "react";
+import { takeLift } from "../../phone/PhoneHoldMenu";
 import { errorNotice, type Notice } from "../../../lib/notice";
 import { useBeatDrag, type BeatDropTarget } from "./useBeatDrag";
 
 interface Places {
   dropTarget(id: string): string | null;
   drop(id: string, beatIds: readonly string[], fromSelection: boolean): void;
+  /** Folders only: a new folder with these beats. */
+  createWith?(beatIds: readonly string[], fromSelection: boolean): void;
 }
 
-export function useGalleryBeatDrag({ scrollerRef, enabled, known, selection, isShared, folders, packs, notify, rejectOffline }: {
+export function useGalleryBeatDrag({ scrollerRef, enabled, phone = false, known, selection, isShared, folders, packs, notify, rejectOffline }: {
   scrollerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
+  /** Phone: holding a beat opens its menu, and a beat can be dropped on another (F4). */ phone?: boolean;
   /** The beat is one of the Gallery's cards (not an upload in progress). */
   known(beatId: string): boolean;
   selection: { count: number; isSelected(beatId: string): boolean; beatIds: readonly string[] };
@@ -25,7 +31,13 @@ export function useGalleryBeatDrag({ scrollerRef, enabled, known, selection, isS
   // Whether the beats held now came from the selection (the drop ends it, as the dock's actions do). Kept across renders: a drag outlives them.
   const fromSelection = useRef(false);
   useBeatDrag({
-    scrollerRef, enabled: enabled && Boolean(folders || packs),
+    // On a phone the hold is also the way to the card's menu, with or without places to drop on.
+    scrollerRef, enabled: enabled && (phone || Boolean(folders || packs)),
+    ...(phone ? {
+      // The card is told where the finger holds it; the one that opens its menu prevents the event's default.
+      hold: (card: HTMLElement, x: number, y: number) => !card.dispatchEvent(new CustomEvent("beatcard:hold", { detail: { x, y }, cancelable: true })),
+      picture: takeLift,
+    } : null),
     carry(beatId) {
       if (!known(beatId) || isShared(beatId)) return null;
       fromSelection.current = selection.count > 1 && selection.isSelected(beatId);
@@ -38,11 +50,15 @@ export function useGalleryBeatDrag({ scrollerRef, enabled, known, selection, isS
       if (pack && packs?.dropTarget(pack)) return { kind: "pack", id: pack };
       const folder = node.closest<HTMLElement>("[data-folder-card]")?.dataset.folderCard;
       if (folder && folders?.dropTarget(folder)) return { kind: "folder", id: folder };
-      return null;
+      if (!phone || !folders?.createWith) return null;
+      if (node.closest("[data-new-folder]")) return { kind: "new", id: "" };
+      const beat = node.closest<HTMLElement>("[data-beat-card-id]")?.dataset.beatCardId;
+      return beat && known(beat) && !isShared(beat) ? { kind: "beat", id: beat } : null;
     },
     drop(target, beatIds) {
       if (rejectOffline(target.kind === "pack" ? "Adding to a Quick Pack" : "Adding to a folder")) return;
-      (target.kind === "pack" ? packs : folders)?.drop(target.id, beatIds, fromSelection.current);
+      if (target.kind === "beat" || target.kind === "new") folders?.createWith?.(target.kind === "beat" ? [...beatIds, target.id] : beatIds, fromSelection.current);
+      else (target.kind === "pack" ? packs : folders)?.drop(target.id, beatIds, fromSelection.current);
     },
   });
 }

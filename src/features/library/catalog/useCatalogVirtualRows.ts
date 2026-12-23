@@ -99,7 +99,7 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
     if (!sample) return;
     // Con ResizeObserver, su primera llamada al observar ya mide; sin él (fixtures), se mide aquí.
     if (current.ro) current.ro.observe(sample); else current.measure();
-  }, [tick, sampleCardRef, snapshot.firstOrdinal, snapshot.queryGeneration]);
+  }); // every commit: the sample is a new node whenever its row is (another column count), and comparing two nodes costs nothing
 
   // Compensación de ancla antes de paint cuando cambian origen/columnas/filas (prepend, evict, resize).
   const key = `${snapshot.queryGeneration}|${geometry.columns}|${snapshot.firstOrdinal}|${snapshot.endOrdinal}|${geometry.rowHeight}|${geometry.rowGap}|${lead}`;

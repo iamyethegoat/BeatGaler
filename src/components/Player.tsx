@@ -29,7 +29,7 @@ import "./player.css";
 
 type PlaybarAction = Extract<MenuItem, { kind?: "item" }> & { run: () => void };
 
-interface Props {
+export interface PlayerProps {
   beat: Beat;
   playing: boolean;
   /** Fixed position (0–1). With `clock` instead, the seek bar follows the audio engine and only it re-renders while the song advances. */
@@ -97,24 +97,33 @@ function ContextMenu({ anchor, actions, onClose }: {
   );
 }
 
+/** The current beat's actions under "More": the ones its owner passes, or edit, queue and remove. */
+export function playbarActions({ beat, menuActions, onEdit, onAddToQueue, onDelete }: Pick<PlayerProps, "beat" | "menuActions" | "onEdit" | "onAddToQueue" | "onDelete">): readonly PlaybarAction[] {
+  return menuActions ?? [
+    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit?.(beat) },
+    { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
+    { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },
+  ];
+}
+
 /** A symbol of the playbar: the PNG is only a shape, coloured by the bar (white on dark glass, ink on light). */
-function Symbol({ src, size = 20 }: { src: string; size?: number }) {
+export function PlaybarSymbol({ src, size = 20 }: { src: string; size?: number }) {
   return <img className="bg-playbar-symbol" aria-hidden src={src} alt="" width={size} height={size} draggable={false} />;
 }
 
-function ShuffleIcon({ active }: { active: boolean }) {
+export function ShuffleIcon({ active }: { active: boolean }) {
   return (
     <span className="bg-playbar-mode">
-      <Symbol src={shufflePng} />
+      <PlaybarSymbol src={shufflePng} />
       {active && <i />}
     </span>
   );
 }
 
-function RepeatIcon({ mode }: { mode: "off" | "all" | "one" }) {
+export function RepeatIcon({ mode }: { mode: "off" | "all" | "one" }) {
   return (
     <span className="bg-playbar-mode">
-      <Symbol src={repeatPng} />
+      <PlaybarSymbol src={repeatPng} />
       {mode === "one" && <b>1</b>}
       {mode !== "off" && <i />}
     </span>
@@ -143,7 +152,7 @@ function VolumeIcon({ volume }: { volume: number }) {
 const NO_CLOCK = () => () => {};
 
 /** The seek bar: the only part of the playbar that follows the song (~4 times a second) and the pointer while dragging. */
-function PlaybarSeek({ barRef, clock, progress = 0, onSeek }: {
+export function PlaybarSeek({ barRef, clock, progress = 0, onSeek }: {
   barRef: React.MutableRefObject<HTMLDivElement | null>; clock?: AudioClock; progress?: number; onSeek: (ratio: number) => void;
 }) {
   const position = useSyncExternalStore(clock?.subscribe ?? NO_CLOCK, () => clock?.get().progress ?? progress);
@@ -228,6 +237,19 @@ function PlaybarSeek({ barRef, clock, progress = 0, onSeek }: {
   );
 }
 
+/** The beats that play next, one row each. */
+export function QueueList({ queue, currentIndex, onPlay }: { queue: Beat[]; currentIndex: number; onPlay: (index: number) => void }) {
+  return queue.map((item, idx) => (
+    <button type="button" key={item.id} aria-current={idx === currentIndex ? "true" : undefined} onClick={() => onPlay(idx)}>
+      <Artwork beat={item} size={32} />
+      <span>
+        <b>{item.name}</b>
+        <small>{item.bpm}{item.bpm && item.key ? " • " : ""}{item.key}</small>
+      </span>
+    </button>
+  ));
+}
+
 export default function Player({
   beat,
   playing,
@@ -255,7 +277,7 @@ export default function Player({
   onEdit,
   onDelete,
   onAddToQueue,
-}: Props) {
+}: PlayerProps) {
   const [viewportWidth, setViewportWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 1100);
   // FLIP only at the mode boundary: no trailing animations during live resizing.
   const measuredWidthRef = useRef<number | null>(null);
@@ -359,11 +381,7 @@ export default function Player({
   // padding or volume geometry as the window gets smaller.
   const isNarrow = narrowSeekLayout;
   const queueOpen = showQueue && canShowQueue;
-  const actions = menuActions ?? [
-    { id: "edit", label: "Edit", icon: "edit", run: () => onEdit?.(beat) },
-    { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
-    { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },
-  ] satisfies PlaybarAction[];
+  const actions = playbarActions({ beat, menuActions, onEdit, onAddToQueue, onDelete });
 
   return (
     <div className="bg-root bg-playbar-frame">
@@ -376,13 +394,13 @@ export default function Player({
 
         <div>
           <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onPrev} title="Previous">
-            <Symbol src={backwardFillPng} size={23} />
+            <PlaybarSymbol src={backwardFillPng} size={23} />
           </button>
           <button type="button" className="bg-playbar-btn" data-tone="toggle" onClick={onToggle} title={playerToggleTitle(playing)}>
-            <Symbol src={playing ? pauseFillPng : playFillPng} size={26} />
+            <PlaybarSymbol src={playing ? pauseFillPng : playFillPng} size={26} />
           </button>
           <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onNext} title="Next">
-            <Symbol src={forwardFillPng} size={23} />
+            <PlaybarSymbol src={forwardFillPng} size={23} />
           </button>
         </div>
 
@@ -420,7 +438,7 @@ export default function Player({
               }}
               title="More"
             >
-              <Symbol src={ellipsisPng} size={18} />
+              <PlaybarSymbol src={ellipsisPng} size={18} />
             </button>
           </div>
           <PlaybarSeek barRef={scrubberRef} clock={clock} progress={progress} onSeek={onSeek} />
@@ -451,7 +469,7 @@ export default function Player({
           }}
           title="Queue"
         >
-          <Symbol src={queuePng} size={18} />
+          <PlaybarSymbol src={queuePng} size={18} />
         </button>
         <div className="bg-playbar-volume">
           <button
@@ -469,8 +487,8 @@ export default function Player({
             <VolumeIcon volume={volume} />
           </button>
 
-          {showVolume && (
-            <div ref={volumePopoverRef} className="bg-playbar-volume-popover" style={{ "--playbar-volume": volume } as React.CSSProperties}>
+          {/* Always mounted: its glass is built once with the bar, so opening it shows the finished glass (it is only hidden while closed). */}
+          <div ref={volumePopoverRef} className="bg-playbar-volume-popover" data-closed={showVolume ? undefined : ""} style={{ "--playbar-volume": volume } as React.CSSProperties}>
               <PlaybarMaterial hostRef={volumePopoverRef} />
               {/* Custom vertical slider: track, fill, thumb, and the real (invisible) range input over them. */}
               <div className="bg-playbar-volume-slider">
@@ -479,21 +497,12 @@ export default function Player({
                   onChange={(e) => onVolumeChange(Number(e.target.value))} />
               </div>
             </div>
-          )}
         </div>
 
         {showQueue && (
           <div ref={queuePopoverRef} className="bg-menu bg-playbar-queue">
             <h5>Up Next</h5>
-            {queue.map((item, idx) => (
-              <button type="button" key={item.id} aria-current={idx === currentIndex ? "true" : undefined} onClick={() => onPlayQueueIndex(idx)}>
-                <Artwork beat={item} size={32} />
-                <span>
-                  <b>{item.name}</b>
-                  <small>{item.bpm}{item.bpm && item.key ? " • " : ""}{item.key}</small>
-                </span>
-              </button>
-            ))}
+            <QueueList queue={queue} currentIndex={currentIndex} onPlay={onPlayQueueIndex} />
           </div>
         )}
 

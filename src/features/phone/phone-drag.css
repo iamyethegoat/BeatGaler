@@ -1,0 +1,48 @@
+/* Phone: a beat held (PhoneHoldMenu) and carried to a folder (DragTray, useBeatDrag). Every rule lives under :root[data-phone];
+   only transform and opacity move. */
+:root[data-phone] { --hold-move: .32s; /* PhoneHoldMenu.tsx: LEAVE_MS */ }
+@media (prefers-reduced-motion: reduce) { :root[data-phone] { --hold-move: 0s; } }
+
+/* A beat is held and carried with the finger: the system shows no callout, selects nothing and drags no picture of its own, and the
+   page under it only scrolls up and down. */
+:root[data-phone] [data-beat-card-id] { -webkit-touch-callout: none; touch-action: pan-y; }
+
+/* The veil: the Gallery blurs behind the card in the air. Its padding is the screen's safe area (PhoneHoldMenu reads it). */
+:root[data-phone] .bg-hold-veil { position: fixed; inset: 0; z-index: 300; padding: var(--safe-top) 0 var(--safe-bottom); touch-action: none;
+  background: var(--bg-scrim); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); animation: bg-hold-in var(--hold-move) var(--bg-ease) backwards; }
+:root[data-phone] .bg-hold-menu { position: fixed; z-index: 302; animation: bg-hold-menu-in var(--hold-move) var(--spring) backwards; }
+:root[data-phone] .bg-hold-menu > .bg-menu { max-height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+:root[data-phone] :is(.bg-hold-veil, .bg-hold-menu)[data-leaving] { pointer-events: none; animation: bg-hold-out var(--hold-move) var(--bg-ease) forwards; }
+@keyframes bg-hold-in { from { opacity: 0; } }
+@keyframes bg-hold-menu-in { from { opacity: 0; transform: scale(.9); } }
+@keyframes bg-hold-out { to { opacity: 0; } }
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-phone] .bg-hold-veil { background: color-mix(in srgb, var(--bg-page) 90%, transparent); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* The card in the air: a copy over the veil, exactly on its card (which waits unseen). It lifts with a small overshoot, shrinks under
+   the finger that takes it, follows it without delay, and lands softly wherever it ends. */
+:root[data-phone] .bg-card[data-held] { opacity: 0; }
+:root[data-phone] .bg-hold-card { position: fixed; z-index: 301; margin: 0; will-change: transform; transition: transform .4s var(--pop); }
+:root[data-phone] .bg-hold-card[data-state="shrinking"] { transition: transform .16s ease-out; }
+:root[data-phone] .bg-hold-card[data-state="following"] { transition: opacity .15s var(--bg-ease); }
+/* Over a place of the tray it lets the place show through: the finger's own card must not hide where it is going. */
+:root[data-phone]:has(.bg-drag-chip[data-drop-over]) .bg-hold-card { opacity: .5; }
+:root[data-phone] .bg-hold-card[data-state="leaving"] { transition: transform var(--hold-move) var(--spring), opacity var(--hold-move) var(--bg-ease); }
+:root[data-phone] .bg-hold-card .bg-card-cover { box-shadow: 0 30px 50px -18px rgba(0, 0, 0, .85); }
+:root[data-phone] .bg-hold-card .bg-card-more { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { :root[data-phone] .bg-hold-card { transition: none !important; } }
+
+/* The tray: my folders come down from the top while a beat is carried, because the folders themselves only live at the top. */
+:root[data-phone] .bg-drag-tray { position: fixed; left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right)); top: calc(10px + var(--safe-top)); z-index: 119;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 8px; border-radius: 24px; color: var(--bg-text-1);
+  background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
+  pointer-events: none; visibility: hidden; opacity: 0; transform: translateY(calc(-100% - 24px - var(--safe-top)));
+  transition: transform .4s var(--spring), opacity .2s var(--bg-ease), visibility 0s .4s; }
+:root[data-phone][data-beat-drag] .bg-drag-tray { pointer-events: auto; visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+:root[data-phone] .bg-drag-chip { min-width: 0; height: 60px; padding: 0 4px; border-radius: 16px; background: var(--bg-fill-1); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  font-size: 11px; font-weight: 600; transition: transform .25s var(--pop), background-color .15s, color .15s; }
+:root[data-phone] .bg-drag-chip > .bg-icon { width: 20px; height: 20px; }
+:root[data-phone] .bg-drag-chip > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-phone] .bg-drag-chip[data-drop-over] { background: var(--bg-primary); color: var(--bg-on-primary); }
+@media (prefers-reduced-motion: reduce) { :root[data-phone] .bg-drag-tray, :root[data-phone] .bg-drag-chip { transition: none; } }

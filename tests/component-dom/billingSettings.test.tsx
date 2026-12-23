@@ -234,12 +234,13 @@ describe("Settings commercial truth", () => {
       .toEqual([["Monthly", "true"], ["Yearly", "false"]]);
     expect(view.host.textContent).toContain("USD 6.99 / month");
     await view.click("Yearly");
-    expect(view.host.textContent).toContain("USD 49.00 / year");
-    expect(view.host.textContent).toContain("USD 99.00 / year");
-    expect(view.host.textContent).not.toContain("/ month");
-    // Polar's full price struck through and the real saving, as Polar's payment page shows it: 49 against 83.88 is 41 %, 99 against 143.88 is 31 %.
+    expect(view.host.textContent).toContain("4.09 / month");
+    expect(view.host.textContent).toContain("Billed USD 49.00 yearly");
+    expect(view.host.textContent).toContain("8.25 / month");
+    expect(view.host.textContent).toContain("Billed USD 99.00 yearly");
+    // Polar's full price struck through (per month, like the price) and the real saving in dollars per charge: 83.88 − 49 and 143.88 − 99.
     expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => node.textContent))
-      .toEqual(["USD 83.88Save 41% the first year", "USD 143.88Save 31%"]);
+      .toEqual(["USD 6.99Save USD 34.88 the first year", "USD 11.99Save USD 44.88 a year"]);
     const choices = Array.from(view.host.querySelectorAll("button")).filter(button => isChoice(button));
     await act(async () => { choices[1].click(); await Promise.resolve(); });
     // The price shown goes with the purchase: Galer Cloud charges nothing if Polar's price is no longer that one.
@@ -254,11 +255,11 @@ describe("Settings commercial truth", () => {
     }));
     api.checkout.mockImplementation(async () => { yearPrice = 3900; throw Object.assign(new Error("changed"), { code: "BILLING_OFFER_PRICE_CHANGED" }); });
     const view = await mount(); await view.click("Plan"); await view.click("Yearly");
-    expect(view.host.textContent).toContain("USD 49.00 / year");
+    expect(view.host.textContent).toContain("Billed USD 49.00 yearly");
     await view.click("Get Producer");
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("The price just changed");
-    expect(view.host.textContent).toContain("USD 39.00 / year");
+    expect(view.host.textContent).toContain("Billed USD 39.00 yearly");
     expect(api.embed).not.toHaveBeenCalled();
     await view.close();
   });
