@@ -15,6 +15,7 @@ interface Places {
 export function useGalleryBeatDrag({ scrollerRef, enabled, known, selection, isShared, folders, packs, notify, rejectOffline }: {
   scrollerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
+  /** Phone: holding a beat opens its menu, and a beat can be dropped on another (F4). */ phone?: boolean;
   /** The beat is one of the Gallery's cards (not an upload in progress). */
   known(beatId: string): boolean;
   selection: { count: number; isSelected(beatId: string): boolean; beatIds: readonly string[] };

@@ -12,6 +12,7 @@ import type { CatalogLocalCaches } from "../features/library/catalog/catalogLoca
 import type { PlansEntry } from "../features/billing/checkout";
 import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
+import type { AccountLook } from "../features/library/shell/HeaderMenus";
 import { useAppTheme } from "./appTheme";
 import { AccountPane, useAccountSettings } from "./SettingsAccount";
 import { FormStatus, Pane } from "./settingsParts";
@@ -41,6 +42,8 @@ interface Props {
   onTrashEmptied?: () => void;
   /** Ola 4: el perfil del dueño (su @ y Edit profile), solo donde el servidor tiene perfiles. */
   profile?: { handle: string; onEdit: () => void };
+  /** Phone: Settings is the profile page; its header shows the account's picture and «Customize» (F5). */
+  me?: { look: AccountLook | null; onCustomize?: () => void };
 }
 
 type Section = "plan" | "account" | "preferences" | "trash";

@@ -30,6 +30,8 @@ interface Props {
   /** Edit: the menu's first entry and the click on the name (the owner's decision, 2026-12-19: there is no separate detail view here). */
   onEdit: (beat: Beat) => void;
   onDelete: (beat: Beat) => void;
+  /** Phone: «Select» in the card's menu (F4). */
+  onSelect?: (beat: Beat) => void;
   onAddToQueue: (beat: Beat) => void;
   /** Present only where publishing to YouTube is available: it adds the card menu entry. */
   onUpload?: (beat: Beat) => void;

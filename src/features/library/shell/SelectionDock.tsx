@@ -7,6 +7,7 @@ import { PACK_BEATS_MIN } from "../../sharing/sharesApi";
 
 export function SelectionDock({ count, status, onSelectAll, onAddToFolder, onQuickPack, onSend, onEdit, onUpload, onTrash }: {
   onSend?: () => void;
+  /** Phone: three actions in sight and the rest under «···» (F2). */ compact?: boolean;
   count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
   /** Present where the server has folders. */ onAddToFolder?: () => void;
   /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void; onEdit: () => void;

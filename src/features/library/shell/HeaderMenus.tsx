@@ -39,6 +39,7 @@ export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, 
   /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
   moderationUnread?: number;
   onProfile?: () => void;
+  /** Phone: the picture opens the profile page instead of this menu (F2). */ onOpen?: () => void;
   onAction: (action: AccountAction) => void;
   /** Ola 8, with the server's pictures. */ look?: AccountLook | null;
 }) {
