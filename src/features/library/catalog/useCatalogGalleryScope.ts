@@ -8,7 +8,7 @@ import { platform } from "../../../platform";
 import { getBeatGalerAccountInfo, logoutBeatGalerAccount } from "../../auth/webSession";
 import { createKnownGalleryCards } from "./catalogGalleryCards";
 import type { CatalogServices } from "./catalogLibraryProvider";
-import { createGallerySelection, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
+import { createGallerySelection, renameView, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
 import { useCatalogPlayback } from "./catalogPlaybackSession";
 import { createGalleryPlaybackCommands, linkPlayback, reportPlaybackFailure } from "./catalogPlaybackLink";
 import { createGalleryBeatEditor, dispatchWebDrawerSave } from "./catalogBeatEditor";
@@ -29,7 +29,6 @@ export interface CatalogGalleryScopeOptions {
   accountId: string;
   context: { authority_era: string; authority_epoch: string; revision: string };
 }
-interface CatalogTagRename { oldTag: string; newTag: string; stage: "name" | "confirm" }
 /** Lo que puede hacer quien mira la Gallery. Hoy solo la abre su dueño: todo lo que trae esta build (el Publisher, solo si la build lo incluye). */
 const CAPABILITIES = { publish: publisherEnabled } as const;
 
@@ -116,9 +115,6 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
 
   const residentSelectedBeats = useCallback((): Beat[] => { const out: Beat[] = []; for (const b of snapshot.blocks) for (const it of b.items) if (interactionStore.isSelected(it.id)) out.push(toBeat(it)); return out; }, [snapshot.blocks, interactionStore, toBeat]);
   const selectedBeats = useMemo(() => (interaction.selection.count > 0 ? residentSelectedBeats() : []), [interaction.selection, residentSelectedBeats]);
-  // ---- rename global de tag (T07 preview → confirmación → operación durable) ----
-  const rename = interaction.rename;
-  const tagRename: CatalogTagRename | null = rename ? { oldTag: rename.from, newTag: rename.to, stage: rename.stage === "name" ? "name" : "confirm" } : null;
 
   // ---- importación (T12) desde «Add beat» del navegador ----
   const [showAdd, setShowAdd] = useState(false);
@@ -170,7 +166,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },
-    rename: { tagRename, busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0), open: interactionStore.openRename, setNewTag: interactionStore.setRenameTarget, onContinue: () => { void interactionStore.previewRename(); }, back: interactionStore.backRename, cancel: interactionStore.closeRename, confirm: confirmTagRename, },
+    rename: renameView(interactionStore, interaction.rename, confirmTagRename),
     downloads: { cloudFiles, busyId: downloadBusy, downloaded, open: downloads.openDownloads, close: downloads.closeDownloads, download: downloads.downloadKind },
     imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, saveReview, uploads, pendingCards, folder },
     editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, saveDrawerToCatalog, commitDrawerCloudMutation, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop },

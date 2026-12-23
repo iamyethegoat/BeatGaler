@@ -66,6 +66,12 @@ async function main() {
       const botTgId = String(JSON.parse(fs.readFileSync(process.env.LAB_REAL_DESCRIPTOR, 'utf8')).bot.telegramUserId);
       await pool.query("INSERT INTO transport_bots(id, telegram_user_id) VALUES ('Bot20', $1)", [botTgId]);
       if (chatId) await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id) VALUES ($1, 'A', $2, 'Master01')", [drawerId, chatId]);
+      // LAB_REAL_UPLOAD_ONLY: un chat donde el bot ya puede publicar (lo dice real-preflight.cjs) se da por listo SIN tocar sus permisos.
+      if (chatId && process.env.LAB_REAL_UPLOAD_ONLY === '1') {
+        await pool.query("UPDATE transport_bots SET family_id = 'A' WHERE id = 'Bot20'");
+        await pool.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ($1, 'Bot20', 'ACTIVE', 'POST_ONLY', now())", [drawerId]);
+        await pool.query("UPDATE transport_drawers SET state = 'OPEN', opened_at = now() WHERE drawer_id = $1", [drawerId]);
+      }
     } else {
       await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ($1, 'A', $2, 'lab-master', 'OPEN', now())", [drawerId, chatId]);
       await pool.query("INSERT INTO transport_bots(id, family_id, telegram_user_id) VALUES ('Bot20', 'A', '20')");

@@ -44,7 +44,7 @@ function cloudEnv(cfg) {
     // E77: Direct B es el único transporte de archivos también en el LAB FAKE (el navegador usa el doble HTTP del «Telegram» simulado).
     ...(REAL ? {} : { BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0' }),
     ...(REAL ? Object.fromEntries(['BEATGALER_CATALOG_DIRECT_ENABLED', 'BEATGALER_CATALOG_PREFIX_PACKS_ENABLED', 'BEATGALER_CATALOG_DIRECT_PREWARM_BOTS', 'BEATGALER_DOORS_ENABLED'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])) : {}),
-    ...(REAL ? { LAB_REAL: '1', LAB_REAL_DESCRIPTOR: process.env.LAB_REAL_DESCRIPTOR, BEATGALER_T11_SANDBOX_APPROVAL: process.env.BEATGALER_T11_SANDBOX_APPROVAL, ...(process.env.LAB_REAL_CRED_DIR ? { LAB_REAL_CRED_DIR: process.env.LAB_REAL_CRED_DIR } : {}), BEATGALER_CATALOG_JOURNAL_DIR: L2.statePath('journal').split(path.sep).join('/') } : {}) };
+    ...(REAL ? { LAB_REAL: '1', LAB_REAL_DESCRIPTOR: process.env.LAB_REAL_DESCRIPTOR, BEATGALER_T11_SANDBOX_APPROVAL: process.env.BEATGALER_T11_SANDBOX_APPROVAL, ...(process.env.LAB_REAL_CRED_DIR ? { LAB_REAL_CRED_DIR: process.env.LAB_REAL_CRED_DIR } : {}), ...(process.env.LAB_REAL_UPLOAD_ONLY ? { LAB_REAL_UPLOAD_ONLY: process.env.LAB_REAL_UPLOAD_ONLY } : {}), BEATGALER_CATALOG_JOURNAL_DIR: L2.statePath('journal').split(path.sep).join('/') } : {}) };
   if (REAL) fs.mkdirSync(L2.statePath('journal'), { recursive: true });
   return env;
 }
