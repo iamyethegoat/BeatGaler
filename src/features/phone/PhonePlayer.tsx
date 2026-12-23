@@ -117,6 +117,7 @@ export function PhonePlayer(props: PlayerProps) {
               <BeatSwipe className="bgp-cover" beatId={beat.id} step={step} pull><Artwork beat={beat} size={340} fill radius={16} /></BeatSwipe>
               <div className="bgp-head">
                 <div className="bgp-now"><b id="bgp-title">{beat.name}</b><small>{meta}</small></div>
+                <Button size={36} label="Queue" aria-pressed={showQueue} disabled={controlsDisabled} onClick={onToggleQueue}><PlaybarSymbol src={queuePng} size={18} /></Button>
                 <Button size={36} icon="more" label="More" disabled={actions.length === 0} onClick={() => setMenu(true)} />
               </div>
               <PlaybarSeek barRef={seek} clock={clock} progress={progress} onSeek={onSeek} />
@@ -135,9 +136,6 @@ export function PhonePlayer(props: PlayerProps) {
                   <PlaybarSymbol src={loudPng} size={18} />
                 </label>
               )}
-              <div className="bgp-foot">
-                <button type="button" aria-label="Queue" aria-pressed={showQueue} disabled={controlsDisabled} onClick={onToggleQueue}><PlaybarSymbol src={queuePng} size={22} /></button>
-              </div>
             </div>
           </GlassObject>
         </Overlay>
