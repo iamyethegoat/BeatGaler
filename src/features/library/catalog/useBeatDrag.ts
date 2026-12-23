@@ -6,6 +6,8 @@
 //  - While a beat is lifted, the scroller follows it near its top and bottom edges, so the Quick Packs row and the folders above the grid
 //    are reachable from anywhere in the Gallery. The place under the pointer is marked; letting go there drops, anywhere else cancels.
 //  - The click that ends a drag is swallowed, so the cover never plays and selecting never toggles because of it. Escape cancels.
+//  - Phone (`hold`): a finger's hold opens the card's menu first and nothing leaves its place; if the finger then moves, the menu closes
+//    and the beat follows it (as the picture the menu lifted, when it gives one). Presses beside the screen's edges are the browser's.
 // No interface of its own beyond the lifted picture (beatDrag.css); what a drop does is the caller's (`drop`).
 import { useEffect, useRef, type RefObject } from "react";
 import "./beatDrag.css";
@@ -15,9 +17,16 @@ const MOVE_PX = 8;
 /** Near this many pixels of the scroller's top or bottom edge, a lifted beat scrolls it, faster the closer it is. */
 const EDGE_PX = 80;
 const EDGE_SPEED = 18;
+/** Phone: a press this close to the screen's sides is the browser's «back». */
+const SIDE_PX = 24;
+/** After a finger lets go, its click may come this much later. */
+const TOUCH_CLICK_MS = 400;
 
-type BeatDropKind = "folder" | "pack";
+/** `beat` (another beat) and `new` (a new folder) exist only where the caller's `targetOf` names them. */
+type BeatDropKind = "folder" | "pack" | "beat" | "new";
 export interface BeatDropTarget { kind: BeatDropKind; id: string }
+/** What follows the pointer while a beat is carried: to a point of the screen, until it is let go (on a place or not). */
+export interface BeatDragPicture { move(x: number, y: number): void; end(dropped: boolean): void }
 
 export interface BeatDragPorts {
   scrollerRef: RefObject<HTMLElement | null>;
@@ -28,16 +37,21 @@ export interface BeatDragPorts {
   /** The drop place a node of the page is, if any (a folder of mine, a Quick Pack of mine). */
   targetOf(node: Element): BeatDropTarget | null;
   drop(target: BeatDropTarget, beatIds: readonly string[]): void;
+  /** Phone: a finger held this card still; true when its menu opened, and then the beat waits for the finger to move. */
+  hold?(card: HTMLElement, x: number, y: number): boolean;
+  /** The picture the menu of `hold` lifted, to follow the finger; null for the usual small cover. */
+  picture?(): BeatDragPicture | null;
 }
 
 type Press = { pointerId: number; touch: boolean; x: number; y: number; card: HTMLElement; beatId: string; timer: number };
-type Lifted = { pointerId: number; touch: boolean; ids: readonly string[]; cards: HTMLElement[]; ghost: HTMLElement; over: Element | null; target: BeatDropTarget | null;
+/** `picture` is null while the card's menu is open (phone): nothing is carried yet. */
+type Lifted = { pointerId: number; touch: boolean; ids: readonly string[]; card: HTMLElement; cards: HTMLElement[]; picture: BeatDragPicture | null; over: Element | null; target: BeatDropTarget | null;
   x: number; y: number; moved: boolean; frame: number | null };
 
 /** The drop place under a point: the lifted picture is not hit-testable, so this is what the pointer is over. */
 function placeAt(x: number, y: number) { return document.elementFromPoint(x, y); }
 
-function ghostOf(card: HTMLElement, count: number) {
+function ghostOf(card: HTMLElement, count: number): BeatDragPicture {
   const ghost = document.createElement("div");
   ghost.className = "bg-root bg-beat-ghost";
   ghost.setAttribute("aria-hidden", "true");
@@ -48,7 +62,7 @@ function ghostOf(card: HTMLElement, count: number) {
   ghost.append(picture);
   if (count > 1) { const badge = document.createElement("b"); badge.textContent = String(count); ghost.append(badge); }
   document.body.append(ghost);
-  return ghost;
+  return { move(x, y) { ghost.style.transform = `translate3d(${x}px, ${y}px, 0)`; }, end() { ghost.remove(); } };
 }
 
 export function useBeatDrag(ports: BeatDragPorts) {
@@ -63,10 +77,12 @@ export function useBeatDrag(ports: BeatDragPorts) {
     const place = (x: number, y: number) => {
       const drag = lifted!;
       drag.x = x; drag.y = y;
-      drag.ghost.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      drag.picture?.move(x, y);
       const node = placeAt(x, y);
-      const target = node ? live.current.targetOf(node) : null;
-      const over = target && node ? node.closest("[data-pack], [data-folder-card]") : null;
+      const named = node ? live.current.targetOf(node) : null;
+      // A beat is never dropped on itself.
+      const target = named?.kind === "beat" && drag.ids.includes(named.id) ? null : named;
+      const over = target && node ? node.closest("[data-pack], [data-folder-card], [data-new-folder], [data-beat-card-id]") : null;
       if (over !== drag.over) { drag.over?.removeAttribute("data-drop-over"); over?.setAttribute("data-drop-over", ""); drag.over = over; }
       drag.target = target;
     };
@@ -81,37 +97,48 @@ export function useBeatDrag(ports: BeatDragPorts) {
     };
     const stopTouchScroll = (event: TouchEvent) => { if (lifted?.touch) event.preventDefault(); };
     const swallowClick = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); };
-    // A long press that moved after lifting is a drag, never a menu.
-    const noMenu = (event: Event) => { if (lifted?.moved) { event.preventDefault(); event.stopPropagation(); } else if (lifted?.touch) end(false); };
+    // A long press that moved after lifting is a drag, never a menu; and while the card's own menu is open (phone) there is no other.
+    const noMenu = (event: Event) => { if (lifted?.moved || (lifted && !lifted.picture)) { event.preventDefault(); event.stopPropagation(); } else if (lifted?.touch) end(false); };
 
     const cancelPress = () => { if (press) window.clearTimeout(press.timer); press = null; };
+    /** The beats leave their place: their cards fade, the picture follows the pointer, the places can be reached. */
+    const carryWith = (picture: BeatDragPicture) => {
+      const drag = lifted!;
+      window.dispatchEvent(new Event("beatcard:close-menus"));
+      for (const card of drag.cards) card.setAttribute("data-lifted", "");
+      drag.picture = picture;
+      document.documentElement.setAttribute("data-beat-drag", "");
+      drag.frame = requestAnimationFrame(edgeScroll);
+    };
     const lift = (x: number, y: number) => {
       const held = press!;
       cancelPress();
-      const ids = live.current.carry(held.beatId);
-      if (!ids?.length) return;
-      window.dispatchEvent(new Event("beatcard:close-menus"));
+      const ids = live.current.carry(held.beatId) ?? [];
+      // Phone: the menu comes first, also for a beat that cannot be carried.
+      const menu = held.touch && live.current.hold?.(held.card, x, y) === true;
+      if (!ids.length && !menu) return;
       const carried = new Set(ids);
       const cards = [...scroller.querySelectorAll<HTMLElement>("[data-beat-card-id]")].filter((card) => carried.has(card.dataset.beatCardId!));
-      for (const card of cards) card.setAttribute("data-lifted", "");
-      lifted = { pointerId: held.pointerId, touch: held.touch, ids, cards, ghost: ghostOf(held.card, ids.length), over: null, target: null, x, y, moved: false, frame: null };
-      document.documentElement.setAttribute("data-beat-drag", "");
-      place(x, y);
-      lifted.frame = requestAnimationFrame(edgeScroll);
+      lifted = { pointerId: held.pointerId, touch: held.touch, ids, card: held.card, cards, picture: null, over: null, target: null, x, y, moved: false, frame: null };
+      if (!menu) { carryWith(ghostOf(held.card, ids.length)); place(x, y); }
     };
     const end = (dropIt: boolean) => {
       const drag = lifted;
       if (!drag) return;
       lifted = null;
       if (drag.frame !== null) cancelAnimationFrame(drag.frame);
-      drag.ghost.remove();
+      const dropped = dropIt && drag.target !== null;
+      drag.picture?.end(dropped);
       drag.over?.removeAttribute("data-drop-over");
       for (const card of drag.cards) card.removeAttribute("data-lifted");
       document.documentElement.removeAttribute("data-beat-drag");
-      // The click this release makes (on the cover, the card, or the place dropped on) is not a click.
+      // The click this release makes (on the cover, the card, or the place dropped on) is not a click. A finger's click can come late:
+      // it is awaited until the next press.
+      const awaited = () => window.removeEventListener("click", swallowClick, { capture: true });
       window.addEventListener("click", swallowClick, { capture: true, once: true });
-      window.setTimeout(() => window.removeEventListener("click", swallowClick, { capture: true }), 0);
-      if (dropIt && drag.target) live.current.drop(drag.target, drag.ids);
+      window.addEventListener("pointerdown", awaited, { capture: true, once: true });
+      window.setTimeout(awaited, drag.touch ? TOUCH_CLICK_MS : 0);
+      if (dropped) live.current.drop(drag.target!, drag.ids);
     };
 
     const down = (event: PointerEvent) => {
@@ -123,12 +150,17 @@ export function useBeatDrag(ports: BeatDragPorts) {
       const beatId = card?.dataset.beatCardId;
       if (!card || !beatId || !scroller.contains(card)) return;
       const touch = event.pointerType !== "mouse";
+      if (touch && live.current.hold && Math.min(event.clientX, window.innerWidth - event.clientX) < SIDE_PX) return;
       press = { pointerId: event.pointerId, touch, x: event.clientX, y: event.clientY, card, beatId,
         timer: window.setTimeout(() => { if (press) lift(press.x, press.y); }, HOLD_MS) };
     };
     const move = (event: PointerEvent) => {
       if (lifted && event.pointerId === lifted.pointerId) {
-        if (Math.hypot(event.clientX - lifted.x, event.clientY - lifted.y) > 2) lifted.moved = true;
+        const far = Math.hypot(event.clientX - lifted.x, event.clientY - lifted.y);
+        if (lifted.picture) { if (far > 2) lifted.moved = true; }
+        // Its menu is open: a finger that only trembles keeps it; one that moves takes the beat with it (if it can be carried).
+        else if (far > MOVE_PX && lifted.ids.length) { lifted.moved = true; carryWith(live.current.picture?.() ?? ghostOf(lifted.card, lifted.ids.length)); }
+        else return;
         place(event.clientX, event.clientY);
         return;
       }

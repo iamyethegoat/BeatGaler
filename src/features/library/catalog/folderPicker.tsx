@@ -15,13 +15,13 @@ import "./folders.css";
 const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const NAME_MAX = 60;
 
-export function FolderPickerObject({ showVisibility, beats, count, folders, insideId, busy, coverOf, onAdd, onCreate, onClose }: {
+export function FolderPickerObject({ showVisibility, create = false, beats, count, folders, insideId, busy, coverOf, onAdd, onCreate, onClose }: {
   /** The beats this page holds of the ones being added; `count` is how many are being added. */ beats: readonly Beat[]; count: number;
-  showVisibility: boolean;
+  showVisibility: boolean; /** It opens on the new folder's name. */ create?: boolean;
   folders: readonly CatalogFolder[]; /** The folder the beat is in already, when it is one beat and it is known. */ insideId: string | null; busy: boolean;
   coverOf: (folder: CatalogFolder) => string | null; onAdd: (folder: CatalogFolder) => void; onCreate: (name: string) => void; onClose: () => void;
 }) {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(create);
   const [name, setName] = useState("");
   const first = beats[0];
   const one = count === 1 && first ? first : null;
