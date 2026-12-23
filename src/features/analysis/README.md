@@ -44,7 +44,7 @@ Avisos completos en `models/LICENSES.txt`. Se regeneran con `scripts/analysis/bu
 
 ## Decisiones provisionales (ajustar con beats reales)
 
-- **85–170 BPM** (`tempo.ts`): 70 se propone como 140. Un boom bap a 80 saldrá 160; para eso está la mitad.
+- **90,5–181 BPM** (`tempo.ts`): 70 se propone como 140. Medido contra el tempo de 135 proyectos: con 85–170 fallaban los beats de 170–180, que salían a la mitad. A cambio, un boom bap a 80 o 90 saldrá al doble; para eso está la mitad. Examen reservado (200 beats con su proyecto, leído una vez): 171 de 187 exactos (91,4 %; 95 %: 87–95 %) donde el audio lleva de verdad el tempo del proyecto; 172 de 200 (86 %) sin descartar los 13 en los que no.
 - **Umbrales de `review`** (`REVIEW_BELOW`): BPM 0.8, tonalidad 0.6.
 
 ```

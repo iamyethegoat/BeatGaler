@@ -1,8 +1,8 @@
 // From the beat model's activations (50 per second) to a tempo.
 
 export const BEAT_FPS = 50;
-/** Exactly one octave: half and double of a tempo can't both fit. 70 becomes 140 and 180 becomes 90. A product choice, see README.md. */
-export const TEMPO_MIN = 85;
+/** Exactly one octave: half and double of a tempo can't both fit. 70 becomes 140 and 90 becomes 180. Where it is cut was measured, see README.md. */
+export const TEMPO_MIN = 90.5;
 export const TEMPO_MAX = TEMPO_MIN * 2;
 
 export interface TempoEstimate {

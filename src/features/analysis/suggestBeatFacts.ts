@@ -2,7 +2,6 @@
 import { validateBpm, validateMusicKey } from "../../lib/metadataValidation";
 import type { AudioFacts } from "./analyzeSignal";
 import { readFilenameHints } from "./filenameHints";
-import { foldTempo } from "./tempo";
 
 export type FactSource = "tags" | "filename" | "audio";
 export interface FactSuggestion {
@@ -25,7 +24,11 @@ const analyzeOnDemand: Analyze = async (...args) => (await import("./audioAnalys
 const octaves = (bpm: string): string[] => [Number(bpm) / 2, Number(bpm) * 2].filter((n) => n <= 200)
   .map((n) => validateBpm(String(Math.round(n * 100) / 100))).flatMap((r) => r.valid && r.normalized ? [r.normalized] : []);
 
-const sameTempo = (a: number, b: number): boolean => Math.abs(foldTempo(a) / foldTempo(b) - 1) <= 0.02;
+/** Half and double count as the same: which one to write is a convention. */
+const sameTempo = (a: number, b: number): boolean => {
+  const apart = Math.log2(a / b);
+  return Math.abs(apart - Math.round(apart)) <= 0.028;
+};
 
 /**
  * Never rejects for a file it can't analyse (that field stays null); it rejects only when `signal` aborts.

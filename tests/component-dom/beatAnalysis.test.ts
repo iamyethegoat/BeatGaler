@@ -38,13 +38,13 @@ describe("readFilenameHints", () => {
 describe("tempo", () => {
   const grid = (bpm: number, count: number) => Array.from({ length: count }, (_, i) => Math.round((0.31 + (i * 60) / bpm) * 50) / 50);
 
-  it.each([87, 93, 100, 128, 141, 147, 169])("measures %i BPM through 20 ms frames", (bpm) => {
+  it.each([93, 100, 128, 141, 147, 169, 180])("measures %i BPM through 20 ms frames", (bpm) => {
     const beats = grid(bpm, Math.floor((29 * bpm) / 60));
     expect(estimateTempo(beats, 29.5)?.bpm).toBe(bpm);
   });
   it("reads a half-time beat as its double, and a very fast one as its half", () => {
     expect(estimateTempo(grid(70, 34), 29.5)?.bpm).toBe(140);
-    expect([foldTempo(85), foldTempo(170), foldTempo(180)]).toEqual([85, 85, 90]);
+    expect([foldTempo(85), foldTempo(90), foldTempo(180), foldTempo(188)]).toEqual([170, 180, 180, 94]);
   });
   it("survives a missed beat and says less when beats are uneven", () => {
     const missed = grid(140, 60).filter((_, i) => i !== 25);
