@@ -7,7 +7,7 @@
 //   3. mueve el cobro a period_to (si el proveedor ya está ahí, un reintento tras una caída no lo mueve otra vez);
 //   4. concede el hueco como acceso (referral_grant) y la deja GRANTED.
 // Si la suscripción ya no renueva (cancelada, vencida), el mes se concede como a quien no paga. Un fallo reintenta sin límite, con espera
-// creciente. Un reembolso solo anula lo que aún no tiene el mes fijado (billing-lifecycle.js).
+// creciente. Un reembolso de la invitada solo alcanza a lo que aún no tiene el mes fijado (referral_refunded, 0115).
 
 const { retryDelay, safeErrorCode } = require('./billing-safe-log');
 

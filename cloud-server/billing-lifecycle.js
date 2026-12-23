@@ -449,11 +449,9 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
   if (projection.status === 'succeeded' && projection.amountMinor > 0) {
     await client.query('SELECT referral_order_paid($1,$2)', [userId, providerOrderId]);
   } else if (projection.fullRefund) {
-    // Un reembolso solo anula el mes que aún no se aplicó; el ya concedido se queda (decisión del dueño: no se quitan meses).
-    await client.query(`
-      UPDATE referral_rewards SET state='CANCELED', updated_at=now()
-      WHERE invitee_id=$1 AND state='PENDING' AND period_to IS NULL
-    `, [userId]);
+    // Un reembolso total quita el mes: el no aplicado no se concede y la concesión ya dada se revoca si no ha vencido.
+    // Si el proveedor ya movió el cobro de quien paga, se queda como está (no se le vuelve a llamar).
+    await client.query('SELECT referral_refunded($1)', [userId]);
   }
 
   if (providerCheckoutId && ['succeeded','partially_refunded','refunded'].includes(projection.status)) {

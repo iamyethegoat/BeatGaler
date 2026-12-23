@@ -4,7 +4,7 @@
 // (billing-lifecycle.js) y el proveedor es un doble.
 // Cubre: el primer pago de una cuenta invitada da 1 mes a quien la invitó; reentregas, renovaciones y pedidos en desorden no dan otro;
 // un pedido de importe 0 no cuenta; los meses se encadenan; tope de 12 al año; quien paga recibe su mes moviendo su cobro (fuera de la
-// transacción) y quien no, como concesión; el reembolso anula solo lo no aplicado; quien paga antes de contar, cuenta al contar.
+// transacción) y quien no, como concesión; el reembolso total quita el mes (salvo el cobro ya movido en el proveedor); quien paga antes de contar, cuenta al contar.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -178,23 +178,41 @@ test('quien invitó canceló su renovación: el mes va como concesión detrás d
   assert.equal(grant.plan_id, 'paid_entry');
 });
 
-test('reembolso: antes de aplicarse no se concede; lo ya concedido se queda', async () => {
+test('reembolso total de la invitada: el mes pendiente no se concede y la concesión ya dada se revoca; el cobro ya movido se queda', async () => {
   const payer = await user();
   const payerSub = await deliver(payer, { end: at(20) });
-  const friend = await invited(payer);
+  const [friend, kept] = [await invited(payer), await invited(payer)];
   await deliver(friend);
   await deliver(friend, { type: 'order.refunded', refunded: 699 });
-  assert.deepEqual((await rewards(payer)).map((r) => r.state), ['CANCELED']);
+  assert.deepEqual((await rewards(payer)).map((r) => r.state), ['REFUNDED']);
   const polar = polarDouble(new Map([[payerSub.id, payerSub]]));
-  assert.equal(await createReferralRewardWorker({ pool, adapter: polar }).processNext(), null);
+  const worker = createReferralRewardWorker({ pool, adapter: polar });
+  assert.equal(await worker.processNext(), null);
   assert.deepEqual([polar.calls, await grants(payer)], [[], []]);
+  // Con el cobro ya movido en el proveedor, el reembolso posterior no toca nada ni llama otra vez.
+  await deliver(kept);
+  assert.equal((await worker.processNext()).applied, 'provider');
+  await deliver(kept, { type: 'order.refunded', refunded: 699 });
+  assert.deepEqual((await rewards(payer)).map((r) => r.state).sort(), ['GRANTED', 'REFUNDED']);
+  assert.equal(polar.calls.length, 1);
+  assert.equal((await grants(payer))[0].revoked_at, null);
 
   const host = await user();
-  const other = await invited(host);
-  await deliver(other);
-  await deliver(other, { type: 'order.refunded', refunded: 699 });
-  assert.deepEqual((await rewards(host)).map((r) => r.state), ['GRANTED']);
-  assert.equal((await grants(host))[0].revoked_at, null);
+  await pool.query('INSERT INTO look_profiles(user_id) VALUES ($1)', [host]);
+  const [now, later] = [await invited(host), await invited(host)];
+  await deliver(now);
+  await deliver(later); // su mes empieza cuando acaba el primero
+  await deliver(later, { type: 'order.refunded', refunded: 699 });
+  await deliver(now, { type: 'order.refunded', refunded: 699 });
+  await deliver(now, { type: 'order.refunded', refunded: 699 }); // reentrega
+  assert.deepEqual((await rewards(host)).map((r) => r.state), ['REFUNDED', 'REFUNDED']);
+  const revoked = await grants(host);
+  assert.ok(near(revoked[0].revoked_at, new Date()) && revoked[0].revocation_reason === 'INVITEE_REFUNDED');
+  assert.equal(revoked[1].revoked_at.getTime(), revoked[1].starts_at.getTime()); // la que no había empezado nunca empieza
+  assert.equal((await looks.me(host)).invite.monthsEarned, 0);
+  // Los meses reembolsados no cuentan para el tope.
+  for (let i = 0; i < 12; i++) await deliver(await invited(host));
+  assert.equal((await rewards(host)).filter((r) => r.state === 'GRANTED').length, 12);
 });
 
 test('quien paga antes de que su invitación cuente: el mes llega cuando cuenta', async () => {

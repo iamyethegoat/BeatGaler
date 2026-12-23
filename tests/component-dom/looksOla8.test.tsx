@@ -123,17 +123,16 @@ describe("LookEditor", () => {
     expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
     expect(host.querySelector(".bgl-invite")!.textContent).toContain("beatgaler.com/i/goat_host");
-    expect(host.querySelector(".bgl-invite")!.textContent).toContain("1 this month · 2 on the way");
-    expect(host.querySelector(".bgl-invite-rule")!.textContent).toBe("A friend counts once they verify their email and upload 5 beats.");
+    expect(host.querySelector(".bgl-invite-rule")!.textContent).toBe("A friend counts with a verified email and 5 beats.");
   });
   it("the invite row says what inviting earns: one free month for each friend who subscribes, and the count so far", async () => {
     const me = makeMe();
     await render(<InviteRow me={{ ...me, invite: { ...me.invite!, joined: 5, paid: 2, monthsEarned: 2 } }} />);
     const lines = Array.from(host.querySelectorAll(".bgl-invite-months")).map((line) => line.textContent);
-    expect(lines).toEqual(["Earn 1 free month for every friend who subscribes.", "5 invited · 2 subscribed · 3 not yet · 2 free months earned"]);
-    expect(inviteMonths({ joined: 1, paid: 1, monthsEarned: 1 })).toBe("1 invited · 1 subscribed · 0 not yet · 1 free month earned");
+    expect(lines).toEqual(["Earn 1 free month for every friend who subscribes.", "5 invited · 2 subscribed · 2 free months"]);
+    expect(inviteMonths({ joined: 1, paid: 1, monthsEarned: 1 })).toBe("1 invited · 1 subscribed · 1 free month");
     // An older server answer without the new counts still reads as nothing earned yet.
-    expect(inviteMonths({ joined: 1 })).toBe("1 invited · 0 subscribed · 1 not yet · 0 free months earned");
+    expect(inviteMonths({ joined: 1 })).toBe("1 invited · 0 subscribed · 0 free months");
   });
   it("a piece alone sits on a plain silhouette; a light one on a dark silhouette", () => {
     expect(pieceLayers(HAT).map((l) => l.slot)).toEqual(["BACKGROUND", "SILHOUETTE", "HAT"]);

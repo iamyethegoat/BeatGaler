@@ -5,12 +5,12 @@ SET LOCAL lock_timeout = '5s';
 -- quien la invitó gana 1 mes. Se acumulan; tope de 12 en doce meses seguidos. Una fila por cuenta invitada (idempotente).
 --   PENDING   quien invitó paga con el proveedor: falta mover su próximo cobro un mes (billing-referral-rewards.js, fuera de la transacción).
 --   GRANTED   el mes ya es suyo (concesión en entitlements, source 'referral', source_key = la cuenta invitada).
---   CANCELED  el pedido de la invitada se reembolsó antes de aplicarse.
+--   REFUNDED  el pedido de la invitada se reembolsó por completo: sin mes (ni cuenta para el tope).
 --   CAPPED    ya tenía 12 en el último año: cuenta como pagada, sin mes.
 CREATE TABLE referral_rewards (
   invitee_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   inviter_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  state text NOT NULL CHECK (state IN ('PENDING', 'GRANTED', 'CANCELED', 'CAPPED')),
+  state text NOT NULL CHECK (state IN ('PENDING', 'GRANTED', 'REFUNDED', 'CAPPED')),
   provider_subscription_id text, -- la suscripción cuyo cobro se mueve (solo quien paga)
   -- El mes regalado en esa suscripción, fijado ANTES de llamar al proveedor: un reintento mueve el cobro a la misma fecha, nunca otro mes.
   period_from timestamptz,
@@ -75,6 +75,24 @@ BEGIN
   IF EXISTS (SELECT 1 FROM billing_payments WHERE user_id = p_invitee AND amount_minor > 0 AND provider_order_id IS DISTINCT FROM p_order
     AND status IN ('succeeded', 'partially_refunded', 'refunded')) THEN RETURN; END IF;
   PERFORM referral_invitee_paid(p_invitee);
+END $$;
+
+-- El pedido de la invitada se reembolsó por completo (lo llama la facturación; idempotente): el mes no aplicado no se concede y la
+-- concesión ya dada se revoca si no ha empezado o está en curso (una ya vencida se queda). → true si quitó el mes.
+-- Si el proveedor ya movió el cobro de quien paga (o lo está moviendo: mes fijado), se queda como está: no se vuelve a llamar al proveedor.
+CREATE FUNCTION referral_refunded(p_invitee text) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE r referral_rewards; revoked boolean := false;
+BEGIN
+  SELECT * INTO r FROM referral_rewards WHERE invitee_id = p_invitee AND state IN ('PENDING', 'GRANTED') AND period_to IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF r.state = 'GRANTED' THEN
+    UPDATE entitlements SET revoked_at = greatest(now(), starts_at), revocation_reason = 'INVITEE_REFUNDED'
+      WHERE user_id = r.inviter_id AND source = 'referral' AND source_key = p_invitee AND revoked_at IS NULL AND expires_at > now();
+    revoked := FOUND;
+    IF NOT revoked THEN RETURN false; END IF;
+  END IF;
+  UPDATE referral_rewards SET state = 'REFUNDED', updated_at = now() WHERE invitee_id = p_invitee;
+  RETURN true;
 END $$;
 
 -- Quien pagó antes de que su invitación contara (0112: correo verificado y 5 beats): al contar, cuenta también como pagada.

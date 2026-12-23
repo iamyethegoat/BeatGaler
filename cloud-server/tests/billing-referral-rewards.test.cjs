@@ -113,7 +113,7 @@ test('reembolsada mientras se leía la suscripción: ni cobro movido ni mes', as
   const pool = fakePool([reward()]);
   const polar = polarDouble();
   const getSubscription = polar.getSubscription.bind(polar);
-  polar.getSubscription = async () => { pool.rows[0].state = 'CANCELED'; return getSubscription(); };
+  polar.getSubscription = async () => { pool.rows[0].state = 'REFUNDED'; return getSubscription(); };
   assert.deepEqual(await createReferralRewardWorker({ pool, adapter: polar }).processNext(), { inviteeId: 'friend', applied: 'none' });
   assert.deepEqual(polar.calls, []);
   assert.deepEqual(pool.grants, []);
