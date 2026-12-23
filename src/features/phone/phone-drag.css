@@ -30,7 +30,6 @@
 :root[data-phone]:has(.bg-drag-chip[data-drop-over]) .bg-hold-card { opacity: .5; }
 :root[data-phone] .bg-hold-card[data-state="leaving"] { transition: transform var(--hold-move) var(--spring), opacity var(--hold-move) var(--bg-ease); }
 :root[data-phone] .bg-hold-card .bg-card-cover { box-shadow: 0 30px 50px -18px rgba(0, 0, 0, .85); }
-:root[data-phone] .bg-hold-card .bg-card-cover > div:first-child { width: 100% !important; height: 100% !important; }
 :root[data-phone] .bg-hold-card .bg-card-more { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { :root[data-phone] .bg-hold-card { transition: none !important; } }
 

@@ -1,10 +1,11 @@
-// The Gallery's header on a phone (approved sketch): ☰ · search · the account's picture; while selecting, «Done»; while searching,
+// The Gallery's header on a phone (approved sketch): ☰ · sort (the computer's own) · search · the account's picture; while selecting, «Done»; while searching,
 // Back and the field, with the tags fixed under it and the results as a list. Tags, folders and Quick Packs are rows above the
 // grid, part of the page: they leave with the first scroll and are back only at the very top. Looks: phone-gallery.css.
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Field } from "../../design-system/components";
 import { GalleryHeader, GalleryLayers, GalleryTags, type GalleryChromeScope } from "../design/GALLERY/GalleryChrome";
+import { SortMenu } from "../library/shell/GalleryTools";
 import { soonUnless } from "../comingSoon";
 import { useInboxSummary } from "../social/inboxSummary";
 import { socialView, useSocialView } from "../social/socialView";
@@ -67,6 +68,7 @@ export const PhoneChrome = memo(function PhoneChrome({ scope }: { scope: Gallery
             value={scope.search} onChange={scope.setSearch} /></span>
         </> : <>
           {scope.onBack ? <><Button float icon="back" label="Back" onClick={scope.onBack} /><span className="bgp-gap" /></> : menu}
+          <SortMenu sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} />
           <Button float icon="search" label="Search beats" onClick={() => setSearching(true)} />
           {scope.account}
         </>}

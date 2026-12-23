@@ -2,14 +2,12 @@
    Every rule lives under :root[data-phone]; only transform and opacity move. */
 :root[data-phone] .bgp-dock { position: fixed; z-index: 30; left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right)); bottom: calc(12px + var(--safe-bottom));
   display: flex; gap: 10px; transition: transform var(--phone-move) var(--spring); }
-/* Selecting: the selection's own bar takes the place. */
-:root[data-phone]:has(.bgs-dock) .bgp-dock { transform: translateY(calc(100% + 40px + var(--safe-bottom))); }
+/* Selecting: the selection's own bar takes the place (the shell draws it before the player). */
+:root[data-phone] .bgs-dock ~ .bgp-dock { transform: translateY(calc(100% + 40px + var(--safe-bottom))); }
 :root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; padding: 0 6px 0 8px; overflow: hidden;
   touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
   background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
 :root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
-/* The cover is a square with soft corners, never a disc (Artwork writes its own radius inline). */
-:root[data-phone] .bgp-mini > [data-slide] > :first-child { border-radius: 8px !important; }
 :root[data-phone] .bgp-mini > .bg-btn > .bg-icon { width: 24px; height: 24px; color: var(--bg-text-1); }
 :root[data-phone] .bgp-add.bg-btn, :root[data-phone] .bgs-add.bg-btn { width: 56px; height: 56px; padding: 0; flex: none; }
 :root[data-phone] :is(.bgp-add, .bgs-add) > .bg-icon { width: 24px; height: 24px; }
@@ -34,10 +32,9 @@
   flex: 1; min-height: 0; display: flex; flex-direction: column; }
 :root[data-phone][data-theme="light"] .bgp-sheet { --playbar-ink: 22, 22, 26; --playbar-symbol: brightness(0); }
 :root[data-phone] .bgp-cover { flex: 1; min-height: 0; display: grid; place-items: center; padding: 20px 0; touch-action: none; }
-:root[data-phone] .bgp-cover > [data-slide] { width: min(100%, 44dvh, 340px); }
-/* Artwork writes its size inline: here the slot decides it. Paused, the cover steps back (Apple Music). */
-:root[data-phone] .bgp-cover > [data-slide] > div { width: 100% !important; height: auto !important; aspect-ratio: 1; border-radius: 16px !important;
-  box-shadow: 0 30px 60px -22px rgba(0, 0, 0, .8); transform: scale(.84); transition: transform .55s var(--pop); }
+:root[data-phone] .bgp-cover > [data-slide] { width: min(100%, 44dvh, 340px); aspect-ratio: 1; }
+/* The cover fills its slot (Artwork `fill`). Paused, it steps back (Apple Music). */
+:root[data-phone] .bgp-cover > [data-slide] > div { box-shadow: 0 30px 60px -22px rgba(0, 0, 0, .8); transform: scale(.84); transition: transform .55s var(--pop); }
 :root[data-phone] .bgp-sheet[data-playing] .bgp-cover > [data-slide] > div { transform: none; }
 :root[data-phone] .bgp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 :root[data-phone] .bgp-head b { font-size: 20px; }
@@ -75,8 +72,8 @@
 :root[data-phone] .bgp-foot > button[aria-pressed="true"] { opacity: 1; background: var(--bg-fill-2); }
 :root[data-phone] .bgp-foot > button:disabled { opacity: .2; }
 
-/* The queue and the beat's menu, each in a small sheet: the list is the sheet's own content, not a floating menu. */
-:root[data-phone] .bgp-list.bg-menu, :root[data-phone] .bgp-list > .bg-menu { width: auto; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+/* The queue in a small sheet: the list is the sheet's own content, not a floating menu. */
+:root[data-phone] .bgp-list.bg-menu { width: auto; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
 :root[data-phone] .bgp-list.bg-playbar-queue { max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
 :root[data-phone] .bgp-list.bg-playbar-queue > button { height: 52px; gap: 12px; padding: 0 8px; }
 

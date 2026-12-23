@@ -3,6 +3,7 @@
 // for it (`takeLift`) and from then on the card follows the finger, small, until it is let go. Styles: phone-drag.css.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { leave, still } from "../../design-system/phoneLayers";
 import type { BeatDragPicture } from "../library/catalog/useBeatDrag";
 import "./phone-drag.css";
 
@@ -13,8 +14,6 @@ const DRAG_SCALE = .78;
 /** phone-drag.css: --hold-move. */
 const LEAVE_MS = 320;
 
-/** Nothing moves: the user asked for it (or the page cannot be asked). */
-const still = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** When what leaves has finished moving (at once, without motion). */
 const afterLeaving = (done: () => void) => { if (still()) done(); else window.setTimeout(done, LEAVE_MS); };
 const between = (min: number, value: number, max: number) => Math.max(min, Math.min(value, max));
@@ -96,18 +95,8 @@ export function PhoneHoldMenu({ from, point, onClose, children }: {
     return () => {
       // Still in the air (not taken by a drag): it goes home.
       if (lift && lifted === lift.picture) { lifted = null; lift.picture.end(false); }
-      if (still()) return;
-      // The veil and the menu leave with their own movement although React has taken them away already.
-      const parent = layer.parentNode;
-      queueMicrotask(() => {
-        if (!parent?.isConnected) return;
-        for (const node of [layer, menu]) {
-          const ghost = node.cloneNode(true) as HTMLElement;
-          ghost.setAttribute("inert", ""); ghost.setAttribute("aria-hidden", "true"); ghost.dataset.leaving = "";
-          parent.appendChild(ghost);
-          window.setTimeout(() => ghost.remove(), LEAVE_MS);
-        }
-      });
+      // The veil and the menu leave with their own movement although React takes them away now.
+      leave(layer, LEAVE_MS); leave(menu, LEAVE_MS);
     };
   }, []);
 

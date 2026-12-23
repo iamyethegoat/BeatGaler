@@ -11,11 +11,11 @@
 }
 :root[data-phone] .bgs-page > .lab-gallery-main { padding-top: var(--bgp-head); padding-bottom: calc(110px + var(--safe-bottom)); scrollbar-width: none; overscroll-behavior: contain; }
 :root[data-phone] .bgs-page > .lab-gallery-main::-webkit-scrollbar { display: none; }
+/* A row is as tall as its cards say, never the other way round: the grid and the search's list measure differently (useCatalogVirtualRows). */
+:root[data-phone] .bg-catalog-row { align-content: start; }
 
 /* BeatCard: as wide as its column; no play symbol and no tag row; BPM and key always in sight (there is no pointer to hover with). */
 :root[data-phone] .bg-catalog-track .bg-card { width: 100%; }
-:root[data-phone] .bg-catalog-track .bg-card-cover > div:first-child { width: 100% !important; height: 100% !important; } /* the artwork carries the desktop's 150 px inline */
-:root[data-phone] .bg-card .bg-card-cover { -webkit-touch-callout: none; }
 :root[data-phone] .bg-card:hover .bg-card-cover { transform: none; } /* a tap leaves :hover behind */
 :root[data-phone] .bg-card:not([data-playing]) .bg-card-cover::after, :root[data-phone] .bg-card:not([data-playing]) .bg-card-cover > .bg-icon { display: none; }
 :root[data-phone] .bg-card .bg-card-meta { opacity: 1; }

@@ -51,6 +51,23 @@ it("fuera de desarrollo el interruptor oculta la presentación de teléfono, sal
   expect(marked()).toBe(true);
 });
 
+it("?phone-ui=1 enciende el interruptor en ese dispositivo, ?phone-ui=0 lo apaga, y la dirección queda limpia", async () => {
+  vi.stubEnv("DEV", false);
+  stubPhoneMedia({ phone: true });
+  history.replaceState(null, "", "/library?folder=f1&phone-ui=1#top");
+  expect((await load()).said()).toBe("phone");
+  expect(location.pathname + location.search + location.hash).toBe("/library?folder=f1#top");
+
+  // It stays on for the visits that follow, until it is turned off the same way.
+  vi.resetModules();
+  expect((await load()).said()).toBe("phone");
+  history.replaceState(null, "", "/?phone-ui=0");
+  vi.resetModules();
+  expect((await load()).said()).toBe("desktop");
+  expect(location.pathname + location.search).toBe("/");
+  expect(localStorage.getItem("beatgaler:phone-ui")).toBeNull();
+});
+
 it("el Publisher se rechaza en un teléfono también con el interruptor apagado", async () => {
   vi.stubEnv("DEV", false);
   const media = stubPhoneMedia({ phone: true });

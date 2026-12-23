@@ -5,6 +5,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GlassObject, Overlay } from "../../src/design-system/components";
 import { PushPage } from "../../src/design-system/PushPage";
+import { useAppShortcuts } from "../../src/app/useAppShortcuts";
 import { finger, mount, stubPhoneMedia } from "./phoneMedia";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -61,6 +62,50 @@ it("teléfono: solo se arrastra desde los 56 px de arriba, nunca desde un campo 
   drag(120, 300, 1000, object.querySelector("input")!);
   drag(120, 300, 1000, object.querySelector("button")!);
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("teléfono: una zona marcada del contenido también tira de la hoja, hacia arriba o abajo; de lado el gesto es de la zona", () => {
+  stubPhoneMedia();
+  const { onClose, object, drag } = sheet();
+  const zone = object.querySelector("p")!;
+  zone.setAttribute("data-sheet-pull", "");
+  act(() => { finger("pointerdown", zone, 180, 400, 0); finger("pointermove", window, 380, 430, 500); finger("pointermove", window, 380, 700, 900); });
+  expect(object.style.transform).toBe(""); // it began sideways: the sheet stays, however far down the finger ends
+  act(() => finger("pointerup", window, 380, 700, 910));
+  expect(onClose).not.toHaveBeenCalled();
+  drag(400, 200, 1000, zone);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("teléfono: Escape cierra solo la capa de delante: la última hoja y, sin hojas, la última página", () => {
+  stubPhoneMedia();
+  const page = vi.fn(), inner = vi.fn(), under = vi.fn(), over = vi.fn();
+  const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  const layers = (sheets: boolean, pages = true) => <>
+    {sheets && <Overlay onClose={under}><GlassObject title="Player" /></Overlay>}
+    {pages && <PushPage title="Profile" onBack={page}><PushPage title="Account" onBack={inner}><p>Me</p></PushPage></PushPage>}
+    {sheets && <Overlay onClose={over}><GlassObject title="Queue" /></Overlay>}
+  </>;
+  // Two pages that open together (the profile straight on its plans): the inner one is in front.
+  const { show } = mount(layers(true));
+  escape();
+  expect([over, under, inner, page].map((close) => close.mock.calls.length)).toEqual([1, 0, 0, 0]);
+  show(layers(false));
+  escape();
+  expect([over, under, inner, page].map((close) => close.mock.calls.length)).toEqual([1, 0, 1, 0]);
+});
+
+it("teléfono: con una capa abierta, el Escape de la app (cerrarlo todo) espera; sin capas, vuelve", () => {
+  stubPhoneMedia();
+  const closeAll = vi.fn(), noop = () => {};
+  const Shortcuts = () => { useAppShortcuts({ togglePauseRef: { current: noop }, clearSelection: closeAll, setDrawer: noop, setShowAdd: noop, setShowSettings: noop, closeQueue: noop, setShowUpload: noop }); return null; };
+  mount(<Shortcuts />);
+  const { onClose, unmount } = sheet();
+  act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect([onClose.mock.calls.length, closeAll.mock.calls.length]).toEqual([1, 0]);
+  unmount();
+  act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect(closeAll).toHaveBeenCalledTimes(1);
 });
 
 it("teléfono: quien se niega a cerrar recupera su hoja", () => {

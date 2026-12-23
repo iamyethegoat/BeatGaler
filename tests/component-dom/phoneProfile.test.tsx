@@ -34,8 +34,13 @@ it("the profile lists its places in order; a place is a page over it and Escape 
   await escape();
   expect(host.querySelectorAll(".bg-push-page:not([data-leaving])")).toHaveLength(1);
   expect(onClose).not.toHaveBeenCalled();
+  // «Log out» is said once: the row of the profile, not also a button of the Account page.
+  await act(async () => { row(host, "Account").click(); });
+  expect(host.querySelectorAll(".bg-push-page")).toHaveLength(2);
+  expect(Array.from(host.querySelectorAll(".bg-push-page .bg-push-page button")).filter(button => button.textContent?.includes("Log out"))).toHaveLength(0);
+  await escape();
   await act(async () => { row(host, "Log out").click(); });
-  expect(onDisconnectTelegram).toHaveBeenCalled();
+  expect(onDisconnectTelegram).toHaveBeenCalledTimes(1);
 });
 
 it("the audio picker asks for several files when told to", async () => {

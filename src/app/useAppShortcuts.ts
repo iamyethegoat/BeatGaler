@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { MutableRefObject } from "react";
+import { phoneLayerOpen } from "../design-system/phoneLayers";
 
 type AppShortcutsOptions = {
   togglePauseRef: MutableRefObject<() => void>;
@@ -33,12 +34,15 @@ export function useAppShortcuts(options: AppShortcutsOptions) {
       if (e.key === "Escape") {
         (document.activeElement as HTMLElement | null)?.blur();
         window.getSelection()?.removeAllRanges();
-        options.clearSelection();
-        options.setDrawer(null);
-        options.setShowAdd(false);
-        options.setShowSettings(false);
-        options.closeQueue();
-        options.setShowUpload(null);
+        // Phone: with a sheet or a page open, Escape closes the one in front, alone (phoneLayers.ts).
+        if (!phoneLayerOpen()) {
+          options.clearSelection();
+          options.setDrawer(null);
+          options.setShowAdd(false);
+          options.setShowSettings(false);
+          options.closeQueue();
+          options.setShowUpload(null);
+        }
       }
       if (e.key === "Tab" || e.key.startsWith("Arrow")) focusByKeyboard = true;
       const owned = Boolean(target?.closest(SPACE_OWNERS));

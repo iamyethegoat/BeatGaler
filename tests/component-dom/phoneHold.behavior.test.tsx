@@ -112,6 +112,16 @@ it("mover el dedo tras levantar cierra el menú y lleva la tarjeta; soltarla en 
   expect(liftedCard()).toBeNull();
 });
 
+it("la carpeta de la fila de arriba recibe el beat igual que la de la bandeja", async () => {
+  const g = await gallery();
+  const pile = document.querySelector<HTMLElement>(`.bgp-folders [data-folder-card="${F1}"]`)!;
+  hold("g2");
+  expect(carryTo("g2", pile.querySelector(".bg-card") ?? pile)).toMatchObject({ carrying: true });
+  expect(pile.hasAttribute("data-drop-over")).toBe(false); // the mark leaves with the finger
+  await flush();
+  expect(g.ola4.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g2"] });
+});
+
 it("un beat soltado sobre otro abre «New folder» con los dos", async () => {
   const g = await gallery();
   hold("g0");

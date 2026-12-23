@@ -10,6 +10,7 @@
 //    and the beat follows it (as the picture the menu lifted, when it gives one). Presses beside the screen's edges are the browser's.
 // No interface of its own beyond the lifted picture (beatDrag.css); what a drop does is the caller's (`drop`).
 import { useEffect, useRef, type RefObject } from "react";
+import { SIDE_PX } from "../../../design-system/usePointerGesture";
 import "./beatDrag.css";
 
 const HOLD_MS = 320;
@@ -17,8 +18,6 @@ const MOVE_PX = 8;
 /** Near this many pixels of the scroller's top or bottom edge, a lifted beat scrolls it, faster the closer it is. */
 const EDGE_PX = 80;
 const EDGE_SPEED = 18;
-/** Phone: a press this close to the screen's sides is the browser's «back». */
-const SIDE_PX = 24;
 /** After a finger lets go, its click may come this much later. */
 const TOUCH_CLICK_MS = 400;
 

@@ -22,7 +22,9 @@ export interface GestureHandlers {
   edgeGuard?: boolean;
 }
 
-const SLOP_PX = 8, EDGE_PX = 24, HOLD_MS = 320, STOPPED_MS = 90;
+/** A press this close to the screen's sides is the browser's «back». */
+export const SIDE_PX = 24;
+const SLOP_PX = 8, HOLD_MS = 320, STOPPED_MS = 90;
 
 /** Reads gestures on `ref`'s element; `null` handlers turn it off. */
 export function usePointerGesture(ref: RefObject<HTMLElement | null>, handlers: GestureHandlers | null): void {
@@ -37,7 +39,7 @@ export function usePointerGesture(ref: RefObject<HTMLElement | null>, handlers: 
     const down = (e: PointerEvent) => {
       const h = latest.current;
       if (!h || active || e.button) return;
-      if (h.edgeGuard && (e.clientX < EDGE_PX || e.clientX > window.innerWidth - EDGE_PX)) return;
+      if (h.edgeGuard && (e.clientX < SIDE_PX || e.clientX > window.innerWidth - SIDE_PX)) return;
       const g: Gesture = { held: false, moved: false, lock: false };
       if (h.start?.(e, g) === false) return;
       active = g;

@@ -176,7 +176,9 @@ export default function SettingsPanel(props: Props) {
     {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}
   </div>} />;
 
-  const accountPane = <AccountPane model={account} plans={plans} profile={phone ? undefined : props.profile} onViewPlans={() => setActive("plan")} onLogOut={() => void onDisconnectTelegram()} />;
+  const logOut = () => void onDisconnectTelegram();
+  // Phone: the profile's link and «Log out» are on the profile page itself.
+  const accountPane = <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} {...(phone ? null : { profile: props.profile, onLogOut: logOut })} />;
 
   const preferencesPane = <Pane title="Preferences">
     <List>
@@ -237,7 +239,7 @@ export default function SettingsPanel(props: Props) {
             <List>
               <Row title="Privacy Policy" onClick={link("/privacy")} />
               <Row title="Terms of Service" onClick={link("/terms")} />
-              <Row title="Log out" onClick={() => void onDisconnectTelegram()} />
+              <Row title="Log out" onClick={logOut} />
             </List>
           </div>
           {active && <PushPage onBack={() => setActive(null)}>{panes[active]}</PushPage>}

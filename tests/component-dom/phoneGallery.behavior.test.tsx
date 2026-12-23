@@ -49,13 +49,23 @@ function gallery(over: Partial<GalleryChromeScope> = {}) {
   return { ...view, ...spies, header: view.host.querySelector<HTMLElement>("header")!, rows: view.host.querySelector<HTMLElement>("[data-library-scroll]")! };
 }
 
-it("cabecera: ☰, buscar y la cuenta; los tags, las carpetas y los Quick Packs van en las filas de arriba de la página", () => {
+it("cabecera: ☰, ordenar, buscar y la cuenta; los tags, las carpetas y los Quick Packs van en las filas de arriba de la página", () => {
   const { header, rows } = gallery();
-  expect(names(header)).toEqual(["Sections", "Search beats", "Me"]);
+  expect(names(header)).toEqual(["Sections", "Sort beats", "Search beats", "Me"]);
   expect(named("trap", header)).toBeNull();
   expect(named("trap", rows)).not.toBeNull();
   expect([...rows.querySelectorAll("[data-folder-card]")].map((card) => [card.getAttribute("data-folder-card"), card.textContent])).toEqual([["f1", "Late nights"], ["shared-folder:g1", "From a friend"]]);
   expect(rows.textContent).toContain("Quick Packs");
+});
+
+it("ordenar abre el menú de la computadora: elegir otro orden lo pide ascendente y repetir el actual lo invierte", () => {
+  const setSortBy = vi.fn();
+  const { header } = gallery({ sortBy: "name", sortOrder: "asc", setSortBy });
+  tap(labelled("Sort beats", header));
+  const item = (name: string) => [...header.querySelectorAll<HTMLElement>("[role^='menuitem']")].find((entry) => entry.textContent?.trim() === name)!;
+  tap(item("BPM"));
+  tap(item("Name"));
+  expect(setSortBy.mock.calls).toEqual([["bpm", "asc"], ["name", "desc"]]);
 });
 
 it("☰ abre Library, People y Store (pronto), sin Packs; People lleva a People y cierra la hoja", () => {
@@ -82,7 +92,7 @@ it("buscar: el campo ocupa la cabecera, lo escrito es la búsqueda real y la pá
   tap(labelled("Back", header));
   expect(setSearch).toHaveBeenLastCalledWith("");
   expect(document.documentElement.hasAttribute("data-phone-search")).toBe(false);
-  expect(names(header)).toEqual(["Sections", "Search beats", "Me"]);
+  expect(names(header)).toEqual(["Sections", "Sort beats", "Search beats", "Me"]);
 });
 
 it("una búsqueda que ya venía puesta abre el buscador", () => {
@@ -99,7 +109,7 @@ it("seleccionando solo queda «Done», que termina la selección; en una carpeta
   expect(selecting.finishSelection).toHaveBeenCalledTimes(1);
   selecting.unmount();
   const folder = gallery({ onBack: vi.fn() });
-  expect(names(folder.header)).toEqual(["Back", "Search beats", "Me"]);
+  expect(names(folder.header)).toEqual(["Back", "Sort beats", "Search beats", "Me"]);
 });
 
 it("la foto de la cuenta abre el perfil: sin menú y sin «Upgrade»; el punto de no leídos sigue", () => {

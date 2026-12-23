@@ -91,6 +91,7 @@ it("grande: play, buscar en la barra, aleatorio, repetir y deslizar la portada",
 it("grande: tirar de la portada hacia abajo lo cierra; un poco, no", () => {
   const { host, mini, tap, swipe, sheet } = player();
   tap(mini);
+  Object.defineProperty(host.querySelector(".bg-object")!, "offsetHeight", { value: 800 });
   swipe(host.querySelector(".bgp-cover")!, 200, 0, { down: 40 });
   expect(sheet()).not.toBeNull();
   expect(host.querySelector<HTMLElement>(".bg-object")!.style.transform).toBe("");

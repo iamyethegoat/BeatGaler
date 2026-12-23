@@ -356,7 +356,7 @@ function BeatCard({
           onPlay(beat);
         }}
       >
-        <Artwork beat={beat} size={150} gallery />
+        <Artwork beat={beat} size={150} gallery fill={phone} />
         <Icon name={playing ? "pause" : "play"} />
         {(working || visualUploadComplete) && (
           <span className="bg-card-busy" data-state={working ? "busy" : "done"}
