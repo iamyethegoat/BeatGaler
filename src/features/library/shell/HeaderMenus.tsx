@@ -15,7 +15,7 @@ export interface AccountLook {
   /** No profile yet (or left halfway): the dot on the button and «Create profile» in the menu. */ needsProfile: boolean;
   /** New pieces not seen yet: the dot too. */ fresh: boolean;
   onCreate: () => void;
-  /** «Invite friends»: copies the link. `trail`: how far this month (1/3). */ onInvite?: () => void; inviteTrail?: string | null;
+  /** «Invite friends»: opens its screen. `trail`: how far this month (1/3). */ onInvite?: () => void; inviteTrail?: string | null;
 }
 
 /** Places: where the product can take you. */

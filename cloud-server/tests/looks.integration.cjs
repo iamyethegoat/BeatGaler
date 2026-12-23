@@ -337,7 +337,7 @@ test('invitaciones por @: cuentan cuando la cuenta invitada tiene el correo veri
   const v0 = (await looks.me(host)).version;
   // 1) Reclama sin cumplir: queda pendiente; 4 beats y el correo no bastan; el 5.º beat la hace contar.
   const a = await user();
-  assert.deepEqual(await looks.claimInvite(a, `@${code.toUpperCase()}`), { claimed: true, counted: false });
+  assert.deepEqual(await looks.claimInvite(a, `@${code.toUpperCase()}`), { claimed: true, counted: false, freeMonth: true });
   let me = await looks.me(host);
   assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth, me.invite.pending], [0, 0, 1], 'crear la cuenta ya no basta');
   await verifyEmail(a); await uploads(a, 4);
@@ -352,7 +352,7 @@ test('invitaciones por @: cuentan cuando la cuenta invitada tiene el correo veri
   // 2) Sube 5 beats sin verificar: cuenta al verificar el correo.
   const b = await user();
   await uploads(b, 5);
-  assert.deepEqual(await looks.claimInvite(b, code), { claimed: true, counted: false });
+  assert.deepEqual(await looks.claimInvite(b, code), { claimed: true, counted: false, freeMonth: true });
   assert.equal((await looks.me(host)).invite.joined, 1, 'sin correo verificado no cuenta');
   await verifyEmail(b);
   assert.equal((await looks.me(host)).invite.joined, 2, 'al verificar el correo cuenta');
@@ -360,12 +360,12 @@ test('invitaciones por @: cuentan cuando la cuenta invitada tiene el correo veri
   const c = await user();
   await pool.query("INSERT INTO provider_identities(id, user_id, provider, provider_subject) VALUES ($1, $2, 'google', $1)", [`pi-${c}`, c]);
   await uploads(c, 5);
-  assert.deepEqual(await looks.claimInvite(c, code), { claimed: true, counted: true });
+  assert.deepEqual(await looks.claimInvite(c, code), { claimed: true, counted: true, freeMonth: true });
   me = await looks.me(host);
   assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 3]);
   assert.ok(me.items.some((it) => it.id === p[3] && it.source === 'MILESTONE'));
   // Trampas.
-  assert.deepEqual(await looks.claimInvite(a, code), { claimed: false, counted: false }, 'una por cuenta');
+  assert.deepEqual(await looks.claimInvite(a, code), { claimed: false, counted: false, freeMonth: false }, 'una por cuenta');
   await rejectsCode(looks.claimInvite(host, code), 'INVITE_NOT_VALID');
   await rejectsCode(looks.claimInvite(await user(), 'nobody_here'), 'INVITE_NOT_FOUND');
   await rejectsCode(looks.claimInvite(await user(), '!!'), 'INVITE_NOT_FOUND');
@@ -399,7 +399,7 @@ test('el conteo se reinicia cada mes (UTC) y los premios rotan; lo ganado se que
   assert.deepEqual([me.invite.joined, me.invite.joinedThisMonth], [3, 0], 'el mes nuevo empieza en 0');
   assert.deepEqual(me.invite.tiers.map((t) => t.item.id), [next[1], next[3], next[10]], 'las piezas del mes rotan');
   assert.ok(before.every((id) => me.items.some((it) => it.id === id)), 'nadie pierde lo ganado');
-  assert.deepEqual(await looks.claimInvite(await realUser(), 'goat_host'), { claimed: true, counted: true });
+  assert.deepEqual(await looks.claimInvite(await realUser(), 'goat_host'), { claimed: true, counted: true, freeMonth: true });
   me = await looks.me(host);
   assert.equal(me.invite.joinedThisMonth, 1);
   assert.ok(me.items.some((it) => it.id === next[1]), 'el premio de 1 de este mes');
@@ -425,7 +425,7 @@ test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo 
   await pool.query("UPDATE catalog_public_profiles SET handle = 'goat_new' WHERE user_id = $1", [host]);
   assert.equal((await looks.me(host)).invite.joined, 4, 'las 3 del mes pasado y 1 de este');
   await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
-  assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true, counted: false });
+  assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true, counted: false, freeMonth: true });
 });
 
 test('la paleta para la Web: los 48 tonos del sorteo (fondo y silueta) y las piezas dibujadas activas, sin nada de ninguna cuenta', async () => {

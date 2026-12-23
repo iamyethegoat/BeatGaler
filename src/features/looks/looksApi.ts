@@ -19,7 +19,9 @@ export interface InviteState {
   handle: string | null; joined: number; month: string; joinedThisMonth: number; resetsAt: string;
   tiers: { target: number; item: LookPiece; owned: boolean }[];
   /** Came in with the link and do not count yet (0112: they count with a verified email and 5 beats uploaded). */
-  pending?: number; qualify?: { verifiedEmail: boolean; beats: number };
+  pending?: number;
+  /** Friends who subscribed, and the free months they earned you (one each, at most 12 a year). */
+  paid?: number; monthsEarned?: number; qualify?: { verifiedEmail: boolean; beats: number };
 }
 export interface LooksMe {
   created: boolean; setup: "NONE" | "STARTED" | "DONE"; version: string; layers: LookLayer[]; equipped: Partial<Record<LookSlot, string>>;
@@ -58,7 +60,7 @@ export function createLooksApi(options: CatalogHttpOptions) {
     equip: (version: string, changes: Partial<Record<LookSlot, string | null>>) =>
       request<{ version: string; layers: LookLayer[]; equipped: Partial<Record<LookSlot, string>> }>("PUT", "/me", { version, changes }),
     seen: () => request<{ seen: number }>("POST", "/me/seen"),
-    claimInvite: (handle: string) => request<{ claimed: boolean; counted?: boolean }>("POST", "/me/invite", { handle }),
+    claimInvite: (handle: string) => request<{ claimed: boolean; counted?: boolean; /** The free month a friend gets for joining with a link. */ freeMonth?: boolean }>("POST", "/me/invite", { handle }),
     palette: () => request<LooksPalette>("GET", "/palette"),
     users: (ids: readonly string[]) => request<{ looks: Record<string, { layers: LookLayer[] }> }>("GET", `/users?ids=${encodeURIComponent(ids.join(","))}`)
       .then((body) => body.looks),
