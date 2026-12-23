@@ -125,7 +125,7 @@ export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxN
           </button>
         </List>
         {error && <p className="bgo-error" role="alert">{sanitizeUserVisibleText(error)}</p>}
-        <p className="bgo-note">You can also drop one MP3 or WAV directly into your library.</p>
+        {!phone && <p className="bgo-note">You can also drop one MP3 or WAV directly into your library.</p>}
       </GlassObject>
     </ObjectLayer>
   );

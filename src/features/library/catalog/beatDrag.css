@@ -10,5 +10,4 @@
 :root[data-beat-drag], :root[data-beat-drag] * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .bg-card[data-lifted] { opacity: .42; transition: opacity var(--bg-fast, 160ms) var(--bg-ease, ease); }
 [data-drop-over] { transform: scale(1.06); transition: transform var(--bg-fast, 160ms) var(--bg-ease, ease); }
-[data-drop-over] .bg-pile, [data-drop-over].bg-card .bg-pile { outline: 2px solid var(--bg-text-1); outline-offset: 3px; border-radius: 10px; }
 @media (prefers-reduced-motion: reduce) { .bg-beat-ghost-cover { animation: none; transform: none; } [data-drop-over] { transform: none; } }

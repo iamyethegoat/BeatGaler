@@ -169,6 +169,7 @@
   width: 36px; height: 168px; padding: 14px 0; border: 1px solid transparent; border-radius: var(--bg-r-pill);
   display: flex; align-items: center; justify-content: center;
 }
+.bg-playbar-volume-popover[data-closed] { visibility: hidden; }
 .bg-playbar-volume-slider { position: relative; width: 3px; height: 140px; }
 .bg-playbar-volume-slider > i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 2px; }
 .bg-playbar-volume-slider > i:nth-child(1) { top: 0; background: rgba(var(--playbar-ink), .2); }

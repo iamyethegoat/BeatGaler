@@ -166,6 +166,8 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
     };
     const draw = () => {
       const g = gl;
+      // A closed popover keeps the glass it last drew; it is drawn again the moment it opens (`data-closed` leaves).
+      if (host.dataset.studioMaterial === "ready" && host.hasAttribute("data-closed")) return;
       if (disposed || !g || !ctx || !visible || !renderer || !texture || g.isContextLost()) return;
       const { preset, timestamp } = material();
       const bounds = canvas.getBoundingClientRect();
@@ -226,6 +228,7 @@ export default function PlaybarMaterial({ hostRef }: { hostRef: RefObject<HTMLDi
     if (scroller) mutation.observe(scroller, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
     // The theme changes the scene's colour and the tint.
     mutation.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    mutation.observe(host, { attributes: true, attributeFilter: ["data-closed"] });
     window.addEventListener("resize", refresh);
     window.addEventListener("scroll", refresh, { capture: true, passive: true });
     document.addEventListener("load", refresh, true);

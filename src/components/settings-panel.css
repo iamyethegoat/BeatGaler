@@ -96,7 +96,10 @@
 .bgst-price > small { color: rgba(255, 255, 255, .6); font-size: 14px; }
 /* A discounted price: the full price struck through and the saving as a solid pill, right under the price. */
 .bgst-plan > .bgst-plan-saving { margin: -14px 0 18px; display: flex; align-items: center; gap: 10px; font-size: 14px; color: rgba(255, 255, 255, .6); }
-.bgst-plan-saving > s { text-decoration-thickness: 1.5px; }
+/* A yearly price shows per month; this line says what is charged each year. */
+.bgst-plan > .bgst-plan-billed { margin: -14px 0 18px; font-size: 13px; }
+.bgst-plan > .bgst-plan-billed + .bgst-plan-saving { margin-top: -6px; }
+.bgst-plan-saving > s { text-decoration-thickness: 1.5px; color: var(--bg-red); }
 .bgst-plan-saving > b { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; color: #0b0b0c; background: #7ee2a8; }
 .bgst-plan > ul { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 9px; font-weight: 600; flex: 1; align-content: start; }
 .bgst-plan > ul > li { display: flex; align-items: center; gap: 10px; }

@@ -1,7 +1,8 @@
 /** Visual QA only (excluded from the production build): the real Gallery shell over the catalog's doubles with folders and
  * the profile on, answered in the page by the doubles of the tests (tests/helpers). No accounts, Cloud calls or user data;
  * covers are the procedural background of each beat.
- * `?open=folder|add|public|profile` leaves that screen open.
+ * `?open=folder|add|public|profile` leaves that screen open; `&latency=<ms>` then makes every list answer that late (to see a
+ * change of place while it loads).
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -71,3 +72,4 @@ if (open === "profile") {
   (await find(menuItem("Settings"))).click();
   if (!asked.has("row")) (await find(button("Edit profile"))).click();
 }
+if (asked.has("latency")) api.fake.setLatency(Number(asked.get("latency")));

@@ -25,6 +25,29 @@ describe("catalogQueryStore · a new query keeps the cards on show", () => {
     expect(emptyPublishes).toEqual([]);
   });
 
+  it("the cards on show say which query they answer until the new block swaps them (a folder's head follows them)", async () => {
+    const api = createCatalogFakeApi({ n: 300 });
+    const store = createCatalogQueryStore({ api, accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    const gallery = store.getSnapshot().filters;
+    const folder = { ...gallery, folder: "F1" };
+    const mixed: string[] = [];
+    // Whatever is published, `shownFilters` moves only together with the cards.
+    let last = store.getSnapshot();
+    store.subscribe(() => { const s = store.getSnapshot(); if (s.blocks === last.blocks && s.shownFilters !== last.shownFilters) mixed.push(s.status); last = s; });
+    api.fake.hold();
+    const pending = store.setQuery(folder);
+    await settle();
+    expect([store.getSnapshot().previous, store.getSnapshot().filters, store.getSnapshot().shownFilters]).toEqual([true, folder, gallery]);
+    api.fake.release(); await pending; await settle();
+    expect([store.getSnapshot().previous, store.getSnapshot().shownFilters]).toEqual([false, folder]);
+    // A query that fails leaves nothing of the previous one: neither its cards nor its place.
+    api.fake.setFailure({ kind: "offline" });
+    await store.setQuery(gallery); await settle();
+    expect([store.getSnapshot().blocks.length, store.getSnapshot().shownFilters]).toEqual([0, gallery]);
+    expect(mixed).toEqual([]);
+  });
+
   it("a beat present in both orders keeps its object, so its card is not drawn again", async () => {
     const api = createCatalogFakeApi({ n: 100 });
     const store = createCatalogQueryStore({ api, accountId: "A" });

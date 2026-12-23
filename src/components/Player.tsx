@@ -487,8 +487,8 @@ export default function Player({
             <VolumeIcon volume={volume} />
           </button>
 
-          {showVolume && (
-            <div ref={volumePopoverRef} className="bg-playbar-volume-popover" style={{ "--playbar-volume": volume } as React.CSSProperties}>
+          {/* Always mounted: its glass is built once with the bar, so opening it shows the finished glass (it is only hidden while closed). */}
+          <div ref={volumePopoverRef} className="bg-playbar-volume-popover" data-closed={showVolume ? undefined : ""} style={{ "--playbar-volume": volume } as React.CSSProperties}>
               <PlaybarMaterial hostRef={volumePopoverRef} />
               {/* Custom vertical slider: track, fill, thumb, and the real (invisible) range input over them. */}
               <div className="bg-playbar-volume-slider">
@@ -497,7 +497,6 @@ export default function Player({
                   onChange={(e) => onVolumeChange(Number(e.target.value))} />
               </div>
             </div>
-          )}
         </div>
 
         {showQueue && (
