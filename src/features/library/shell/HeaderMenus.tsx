@@ -34,12 +34,12 @@ export function PlacesMenu({ onProfile }: { onProfile?: () => void }) {
 export type AccountAction = "settings" | "logout";
 /** The account's corner of a header: «Upgrade» (only with `onUpgrade`, that is while a plan above the current one exists) and
  *  the account button with its menu. One element, so every header that shows the account shows the same corner. */
-export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, onProfile, onAction, look }: {
+export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, onProfile, onOpen, onAction, look }: {
   /** Opens the plans; absent at the top plan or while the plan is not known. */ onUpgrade?: () => void;
   /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
   moderationUnread?: number;
   onProfile?: () => void;
-  /** Phone: the picture opens the profile page instead of this menu (F2). */ onOpen?: () => void;
+  /** Phone: the picture opens the profile page; no menu and no «Upgrade» here (both are on that page). */ onOpen?: () => void;
   onAction: (action: AccountAction) => void;
   /** Ola 8, with the server's pictures. */ look?: AccountLook | null;
 }) {
@@ -63,15 +63,18 @@ export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, 
     if (id === "invite") { look?.onInvite?.(); return; }
     onAction(id as AccountAction);
   };
+  /** The account's button: the picture (or the symbol) with its dot. */
+  const face = (onClick: () => void, menu?: { "aria-haspopup": "menu"; "aria-expanded": boolean }) => <span className="bgs-account">
+    {look && look.layers.length
+      ? <button type="button" className="bgl-look-button" aria-label="Account" {...menu} onClick={onClick}><ProfileLook layers={look.layers} size={44} /></button>
+      : <Button float icon="user" label="Account" {...menu} onClick={onClick} />}
+    {(unread > 0 || look?.needsProfile || look?.fresh) && <i className="bgs-account-dot" aria-label={unread > 0 ? "Unread notices" : look?.needsProfile ? "Create your profile" : "New pieces"} />}
+  </span>;
+  if (onOpen) return face(onOpen);
   return (<>
     {onUpgrade && <Button float icon="card" onClick={onUpgrade}>Upgrade</Button>}
     <MenuButton label="Account" align="right" onPick={pick} items={items}>
-      {(open, toggle) => <span className="bgs-account">
-        {look && look.layers.length
-          ? <button type="button" className="bgl-look-button" aria-label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><ProfileLook layers={look.layers} size={44} /></button>
-          : <Button float icon="user" label="Account" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
-        {(unread > 0 || look?.needsProfile || look?.fresh) && <i className="bgs-account-dot" aria-label={unread > 0 ? "Unread notices" : look?.needsProfile ? "Create your profile" : "New pieces"} />}
-      </span>}
+      {(open, toggle) => face(toggle, { "aria-haspopup": "menu", "aria-expanded": open })}
     </MenuButton>
   </>);
 }

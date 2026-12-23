@@ -59,28 +59,39 @@ export interface GalleryChromeScope {
   sharedTag?: FixedTag | null;
 }
 
-/** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
-export default memo(GalleryChrome);
-
-function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
+/** The Tag Bar of a Gallery header, on the scope's filters: the desktop header's middle, the phone's row above the grid. */
+export function GalleryTags({scope}: {scope: GalleryChromeScope}) {
   const { includedTags, excludedTags, allTags, tagColors, handleTagClick, clearTagFilters, openTagRename } = scope;
   const filters = useMemo(() => Object.fromEntries([
     ...Array.from(includedTags as Set<string>, name => [name, "include"]),
     ...Array.from(excludedTags as Set<string>, name => [name, "exclude"]),
   ]) as Record<string, "include" | "exclude">, [includedTags, excludedTags]);
+  return <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
+    onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} fixed={scope.sharedTag} />;
+}
+
+/** What opens over any Gallery header: People, with its own header (`places` and the account), and the Inbox over either. */
+export function GalleryLayers({scope, places}: {scope: GalleryChromeScope; places: ReactNode}) {
   const { place } = useSocialView();
-  const { account } = scope;
+  return <>
+    {place === "people" && <PeoplePlace header={<GalleryHeader>{places}{scope.account}</GalleryHeader>} />}
+    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} onCoworkAccepted={scope.refreshShared} />
+  </>;
+}
+
+/** Memo: the page re-renders often (store, selection, playback); the header and its Tag Bar only when their scope changes. */
+export default memo(GalleryChrome);
+
+function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
+  const places = <PlacesMenu onProfile={scope.onProfile} />;
   return <>
     <GalleryHeader>
-      {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : <PlacesMenu onProfile={scope.onProfile} />}
-      <TagNavigation tags={allTags} filters={filters} onCycleTag={(tag, altKey) => handleTagClick(tag, {altKey})}
-        onClear={clearTagFilters} tagColors={tagColors} onRename={openTagRename} fixed={scope.sharedTag} />
+      {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : places}
+      <GalleryTags scope={scope} />
       <GalleryTools search={scope.search} onSearchChange={scope.setSearch} sort={scope.sortBy} order={scope.sortOrder} onSortChange={scope.setSortBy} selecting={scope.selectMode}
         onToggleSelect={() => scope.selectMode ? scope.finishSelection() : scope.toggleSelection(null, false, scope.displayedBeats)} />
-      {account}
+      {scope.account}
     </GalleryHeader>
-    {/* People covers the Gallery with its own header (Places and the account); the Inbox opens over either. */}
-    {place === "people" && <PeoplePlace header={<GalleryHeader><PlacesMenu onProfile={scope.onProfile} />{account}</GalleryHeader>} />}
-    <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} onCoworkAccepted={scope.refreshShared} />
+    <GalleryLayers scope={scope} places={places} />
   </>;
 }
