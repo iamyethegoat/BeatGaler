@@ -45,7 +45,7 @@ function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: bool
   );
 }
 
-function Goal({ goal }: { goal: LockedGoal }) {
+export function Goal({ goal }: { goal: LockedGoal }) {
   const piece = goal.items[0];
   const progress = Math.min(goal.progress, goal.target);
   return (

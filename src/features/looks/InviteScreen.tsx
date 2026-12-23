@@ -1,12 +1,18 @@
-// «Invite friends» (the account menu): the free months earned so far, what inviting gives, and the link to copy or share.
+// «Invite friends» (the account menu): the free months earned so far, what inviting gives, the profile pieces inviting unlocks and how far
+// along they are (the same cards as in the editor), and the link to copy or share.
 // The friend gets a free month for joining; one free month for you for each friend who subscribes (0115); a friend counts once they verify their email and upload 5 beats (0112).
 import { useEffect, useState } from "react";
 import { Button, Icon } from "../../design-system/components";
 import { inviteAddress } from "./inviteLink";
-import type { InviteState } from "./looksApi";
+import { Goal } from "./LookEditor";
+import type { InviteState, LockedGoal } from "./looksApi";
+import { SlideRow } from "./SlideRow";
 import "./looks.css";
 
-export function InviteScreen({ invite, handle }: { invite: InviteState; handle: string }) {
+/** The goals a friend moves forward (INVITES_*): the pieces inviting unlocks. */
+export const inviteGoals = (locked: readonly LockedGoal[]) => locked.filter((goal) => goal.metric.startsWith("INVITES_"));
+
+export function InviteScreen({ invite, handle, goals = [] }: { invite: InviteState; handle: string; goals?: readonly LockedGoal[] }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (!copied) return; const timer = window.setTimeout(() => setCopied(false), 1800); return () => window.clearTimeout(timer); }, [copied]);
   const address = inviteAddress(handle);
@@ -33,6 +39,10 @@ export function InviteScreen({ invite, handle }: { invite: InviteState; handle: 
           <small className="bgl-inv-rule">They count once they verify their email and upload {beats} {beats === 1 ? "beat" : "beats"}</small></div>
       </div>
       <small className="bgl-inv-numbers">{invite.joined} invited · {invite.paid ?? 0} subscribed</small>
+      {goals.length > 0 && <div className="bgl-inv-goals">
+        <span className="bgo-label bgl-label">Unlock by inviting</span>
+        <SlideRow label="Unlock by inviting" rowKey="invite-unlock">{goals.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
+      </div>}
       <div className="bgl-inv-link"><span>{address}</span><Button size={36} onClick={copy}>{copied ? "Copied" : "Copy"}</Button></div>
       <Button variant="primary" size={48} onClick={share}>Share invite</Button>
     </div>

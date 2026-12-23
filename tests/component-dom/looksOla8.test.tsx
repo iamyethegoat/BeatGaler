@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileLook } from "../../src/features/looks/ProfileLook";
 import { LookEditor, goalText, pieceLayers } from "../../src/features/looks/LookEditor";
-import { InviteScreen } from "../../src/features/looks/InviteScreen";
+import { InviteScreen, inviteGoals } from "../../src/features/looks/InviteScreen";
 import { previewLayers, type LookLayer, type LookPiece, type LooksApi, type LooksMe } from "../../src/features/looks/looksApi";
 import { captureInviteLink, claimPendingInvite, inviteHandleOf, pendingInvite } from "../../src/features/looks/inviteLink";
 import { ROLL_TOTAL_MS, rollPlan, rollPosition, wallPictures } from "../../src/features/looks/CreateProfileFlow";
@@ -149,6 +149,17 @@ describe("LookEditor", () => {
     await click(button("Share invite"));
     expect(share).toHaveBeenCalledWith({ url: "https://beatgaler.com/i/goat_host" });
     delete (navigator as { share?: unknown }).share;
+  });
+  it("«Invite friends» also shows the profile pieces inviting unlocks, with their progress, and nothing else", async () => {
+    const beats = { milestoneId: "BEATS_10", metric: "BEATS_UPLOADED", target: 10, progress: 4, items: [HAT] };
+    const goals = inviteGoals([...makeMe().locked, beats]);
+    expect(goals.map((goal) => goal.milestoneId)).toEqual(["INVITE_3"]);
+    await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" goals={goals} />);
+    expect(host.querySelector(".bgl-inv-goals .bgl-label")!.textContent).toBe("Unlock by inviting");
+    expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
+    expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
+    await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" />);
+    expect(host.querySelector(".bgl-inv-goals")).toBeNull();
   });
   it("an older answer without the new counts reads as nothing earned yet", async () => {
     await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" />);

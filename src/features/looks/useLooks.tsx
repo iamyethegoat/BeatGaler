@@ -11,7 +11,7 @@ import { profileRefusalOf } from "../profile/myProfileApi";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { CreateProfileFlow, type FlowStep } from "./CreateProfileFlow";
 import { LookEditor } from "./LookEditor";
-import { InviteScreen } from "./InviteScreen";
+import { InviteScreen, inviteGoals } from "./InviteScreen";
 import { claimPendingInvite } from "./inviteLink";
 import { UnlockLayer } from "./UnlockLayer";
 import { revealGroups } from "./PieceReveal";
@@ -106,7 +106,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     </ObjectLayer>}
     {inviting && me.invite && inviteHandle && <ObjectLayer kind="share" onClose={() => setInviting(false)}>
       <GlassObject size="small" labelledBy="bgl-inv-title" onClose={() => setInviting(false)}>
-        <InviteScreen invite={me.invite} handle={inviteHandle} />
+        <InviteScreen invite={me.invite} handle={inviteHandle} goals={inviteGoals(me.locked)} />
       </GlassObject>
     </ObjectLayer>}
   </>);
