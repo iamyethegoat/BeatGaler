@@ -7,7 +7,6 @@ import type { CSSProperties } from "react";
 import { Button, Icon } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { isLooksError, previewLayers, REQUIRED, TAB_OF, type InviteState, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
-import { inviteAddress } from "./inviteLink";
 import { SlideRow } from "./SlideRow";
 
 const TABS: readonly { value: LookTab; label: string }[] = [
@@ -37,17 +36,6 @@ export function goalText(goal: Pick<LockedGoal, "metric" | "target">): string {
   if (goal.metric === "INVITES_PAID") return goal.target === 1 ? "A friend you invite gets a plan" : `${goal.target} friends you invite get a plan`;
   return "Keep using BeatGaler";
 }
-/** When an invite counts (owner, 19-dic): the friend verifies their email and uploads 5 beats. */
-export function inviteRule(invite: Pick<InviteState, "qualify">): string {
-  const beats = invite.qualify?.beats ?? 5;
-  return `A friend counts with a verified email and ${beats} ${beats === 1 ? "beat" : "beats"}.`;
-}
-/** One free month for each friend who subscribes: how many came, how many pay and what that earned (the rest have not subscribed yet). */
-export function inviteMonths(invite: Pick<InviteState, "joined" | "paid" | "monthsEarned">): string {
-  const paid = invite.paid ?? 0, months = invite.monthsEarned ?? 0;
-  return `${invite.joined} invited · ${paid} subscribed · ${months} free ${months === 1 ? "month" : "months"}`;
-}
-
 function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: boolean; isNew?: boolean; onPick: () => void }) {
   return (
     <button type="button" className="bgl-thumb" aria-pressed={on} aria-label={piece ? piece.name : "None"} title={piece ? piece.name : "None"} onClick={onPick}>
@@ -71,31 +59,10 @@ function Goal({ goal }: { goal: LockedGoal }) {
   );
 }
 
-export function InviteRow({ me, onCopied }: { me: LooksMe; onCopied?: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const invite = me.invite;
-  useEffect(() => { if (!copied) return; const timer = window.setTimeout(() => setCopied(false), 1800); return () => window.clearTimeout(timer); }, [copied]);
-  if (!invite?.handle) return null;
-  const address = inviteAddress(invite.handle);
-  const copy = () => {
-    void navigator.clipboard?.writeText(`https://${address}`).then(() => { setCopied(true); onCopied?.(); }, () => setCopied(false));
-  };
-  return (
-    <div className="bgl-invite">
-      <span className="bgl-invite-icon"><Icon name="gift" /></span>
-      <div><b>Invite friends</b><small>{address}</small>
-        <small className="bgl-invite-months">Earn 1 free month for every friend who subscribes.</small>
-        <small className="bgl-invite-months">{inviteMonths(invite)}</small>
-        <small className="bgl-invite-rule">{inviteRule(invite)}</small></div>
-      <Button size={36} onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
-    </div>
-  );
-}
-
-export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished, onStale, onCopied }: {
+export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished, onStale }: {
   api: LooksApi; me: LooksMe; handle: string | null; line?: string | null;
   /** The last step of «Create profile»: «Go to profile» instead of Save. */ finish?: boolean;
-  onSaved: (next: Pick<LooksMe, "version" | "layers" | "equipped">) => void; onFinished?: () => void; onStale: () => void; onCopied?: () => void;
+  onSaved: (next: Pick<LooksMe, "version" | "layers" | "equipped">) => void; onFinished?: () => void; onStale: () => void;
 }) {
   const owned = me.items;
   const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
@@ -172,7 +139,6 @@ export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished,
           <span className="bgo-label bgl-label">Unlock</span>
           <SlideRow label="Unlock" rowKey="unlock">{me.locked.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
         </>}
-        <InviteRow me={me} onCopied={onCopied} />
         {problem && <p className="bgo-error" role="alert">{problem}</p>}
         <div className="bgo-foot">
           {finish

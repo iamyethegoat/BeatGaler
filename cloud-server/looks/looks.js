@@ -262,7 +262,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
         ON CONFLICT (invitee_id) DO NOTHING`, [userId, inviter.user_id])).rowCount === 1;
       if (claimed) await client.query('SELECT look_invite_qualify($1)', [userId]);
       const counted = claimed && (await client.query('SELECT joined_at IS NOT NULL AS c FROM look_invites WHERE invitee_id = $1', [userId])).rows[0].c;
-      return { claimed, counted };
+      // 0115: quien entra con un link recibe 1 mes de Producer, una vez por cuenta.
+      const freeMonth = claimed && (await client.query('SELECT referral_welcome($1) AS given', [userId])).rows[0].given;
+      return { claimed, counted, freeMonth };
     });
   }
 

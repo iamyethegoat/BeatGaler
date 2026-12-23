@@ -3,6 +3,7 @@ SET LOCAL lock_timeout = '5s';
 
 -- Meses gratis por invitar (decisión del dueño, 23-dic): cuando una cuenta invitada paga por primera vez (pedido con importe > 0),
 -- quien la invitó gana 1 mes. Se acumulan; tope de 12 en doce meses seguidos. Una fila por cuenta invitada (idempotente).
+-- La invitada recibe además su propio mes al reclamar el link (referral_welcome).
 --   PENDING   quien invitó paga con el proveedor: falta mover su próximo cobro un mes (billing-referral-rewards.js, fuera de la transacción).
 --   GRANTED   el mes ya es suyo (concesión en entitlements, source 'referral', source_key = la cuenta invitada).
 --   REFUNDED  el pedido de la invitada se reembolsó por completo: sin mes (ni cuenta para el tope).
@@ -25,6 +26,25 @@ CREATE TABLE referral_rewards (
 CREATE INDEX referral_rewards_inviter_idx ON referral_rewards(inviter_id, created_at);
 CREATE INDEX referral_rewards_pending_idx ON referral_rewards(next_attempt_at) WHERE state = 'PENDING';
 
+-- Dónde empieza un mes regalado: detrás de lo que la cuenta ya tenga (otra concesión vigente o lo ya pagado), o ahora. Así se encadenan.
+CREATE FUNCTION referral_chain_start(p_user text) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT greatest(now(), max(x.e)) FROM (
+    SELECT expires_at AS e FROM entitlements WHERE user_id = p_user AND plan_id <> 'free' AND revoked_at IS NULL AND expires_at > now()
+    UNION ALL
+    SELECT paid_through FROM billing_subscription_state WHERE user_id = p_user AND access_invalidated_at IS NULL AND paid_through > now()) x
+$$;
+
+-- Quien entra con el link de alguien también recibe 1 mes de Producer (decisión del dueño, 23-dic), una vez por cuenta: lo llama el
+-- reclamo de la invitación (looks.js) en su misma transacción. → true si lo recibió ahora.
+CREATE FUNCTION referral_welcome(p_invitee text) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE s timestamptz := referral_chain_start(p_invitee);
+BEGIN
+  INSERT INTO entitlements(id, user_id, plan_id, source, source_key, starts_at, expires_at)
+    VALUES ('invited:' || p_invitee, p_invitee, 'paid_entry', 'invited', 'invite', s, s + interval '1 month')
+    ON CONFLICT DO NOTHING;
+  RETURN FOUND;
+END $$;
+
 -- Concede el mes pendiente de esta invitada (idempotente). → true si lo concedió ahora.
 --   Sin fechas: quien invitó no paga (o dejó de pagar): plan Producer un mes, detrás de lo que ya tenga (otra concesión o lo ya pagado),
 --   para que los meses se encadenen.
@@ -35,10 +55,7 @@ BEGIN
   SELECT * INTO r FROM referral_rewards WHERE invitee_id = p_invitee AND state = 'PENDING' FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;
   IF s IS NULL THEN
-    SELECT greatest(now(), max(x.e)) INTO s FROM (
-      SELECT expires_at AS e FROM entitlements WHERE user_id = r.inviter_id AND plan_id <> 'free' AND revoked_at IS NULL AND expires_at > now()
-      UNION ALL
-      SELECT paid_through FROM billing_subscription_state WHERE user_id = r.inviter_id AND access_invalidated_at IS NULL AND paid_through > now()) x;
+    s := referral_chain_start(r.inviter_id);
   ELSE
     plan := coalesce((SELECT plan_id FROM billing_subscription_state WHERE user_id = r.inviter_id AND plan_id <> 'free'), plan);
   END IF;

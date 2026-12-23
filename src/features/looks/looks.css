@@ -54,14 +54,23 @@
 .bgl-goal-bar > i { display: block; height: 100%; width: calc(var(--p) * 100%); border-radius: 2px; background: var(--bg-text-1); }
 .bgl-goal > em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
 
-.bgl-invite { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: var(--bg-r-24); background: var(--bg-fill-1); }
-.bgl-invite-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); flex: none; }
-.bgl-invite > div { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.bgl-invite b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
-.bgl-invite small { font-size: 12px; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bgl-invite small:first-of-type { color: var(--bg-text-2); }
-.bgl-invite small.bgl-invite-months { white-space: normal; }
-.bgl-invite small.bgl-invite-months + .bgl-invite-months { color: var(--bg-text-2); }
+/* «Invite friends»: the months earned as a scoreboard (each digit in its own glass box), what inviting gives, and the link. */
+.bgl-inv { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 8px 8px; text-align: center; }
+.bgl-inv-label { font-size: 11px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: var(--bg-text-3); }
+.bgl-inv-count { display: flex; gap: 8px; }
+.bgl-inv-count b { width: 64px; height: 84px; display: grid; place-items: center; border-radius: var(--bg-r-16); font-size: 52px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bg-text-1); background: var(--bg-glass-float); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+.bgl-inv h2 { margin: 8px 24px 4px; font-size: 22px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; color: var(--bg-text-1); }
+.bgl-inv-how { align-self: stretch; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--bg-r-24); background: var(--bg-fill-1); text-align: left; }
+.bgl-inv-how + .bgl-inv-how { margin-top: -4px; }
+.bgl-inv-how > span { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); flex: none; }
+.bgl-inv-how > div { display: grid; gap: 1px; min-width: 0; }
+.bgl-inv-how b { font-size: 14px; font-weight: 600; color: var(--bg-text-1); }
+.bgl-inv-how small { font-size: 13px; color: var(--bg-text-2); }
+.bgl-inv-how small.bgl-inv-rule { font-size: 11px; color: var(--bg-text-3); margin-top: 2px; }
+.bgl-inv-numbers { font-size: 13px; color: var(--bg-text-2); }
+.bgl-inv-link { align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border-radius: var(--bg-r-24); background: var(--bg-well); box-shadow: var(--bg-sunk); }
+.bgl-inv-link > span { flex: 1; min-width: 0; text-align: left; font-size: 14px; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-inv > .bg-btn[data-variant="primary"] { align-self: stretch; }
 
 /* The editor as an object over the Gallery (Edit profile → picture): the Edit width. */
 .bgo-layer .bg-object:has(> .bgl-editor) { width: 908px; }

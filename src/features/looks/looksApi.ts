@@ -60,7 +60,7 @@ export function createLooksApi(options: CatalogHttpOptions) {
     equip: (version: string, changes: Partial<Record<LookSlot, string | null>>) =>
       request<{ version: string; layers: LookLayer[]; equipped: Partial<Record<LookSlot, string>> }>("PUT", "/me", { version, changes }),
     seen: () => request<{ seen: number }>("POST", "/me/seen"),
-    claimInvite: (handle: string) => request<{ claimed: boolean; counted?: boolean }>("POST", "/me/invite", { handle }),
+    claimInvite: (handle: string) => request<{ claimed: boolean; counted?: boolean; /** The free month a friend gets for joining with a link. */ freeMonth?: boolean }>("POST", "/me/invite", { handle }),
     palette: () => request<LooksPalette>("GET", "/palette"),
     users: (ids: readonly string[]) => request<{ looks: Record<string, { layers: LookLayer[] }> }>("GET", `/users?ids=${encodeURIComponent(ids.join(","))}`)
       .then((body) => body.looks),

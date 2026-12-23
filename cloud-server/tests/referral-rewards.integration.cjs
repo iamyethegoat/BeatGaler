@@ -215,6 +215,37 @@ test('reembolso total de la invitada: el mes pendiente no se concede y la conces
   assert.equal((await rewards(host)).filter((r) => r.state === 'GRANTED').length, 12);
 });
 
+test('quien entra con el link de alguien recibe 1 mes de Producer, una vez; si ya tiene acceso, empieza detrás; el de quien invitó llega cuando paga', async () => {
+  const host = await user();
+  // El link es el @ del perfil público de quien invita.
+  const [handle, doorId] = [`h${host.replace(/[^a-z0-9]/g, '')}`, `door-${crypto.randomUUID()}`];
+  await pool.query('INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ($1, $2, $3)', [`v-${host}`, host, `-100${crypto.randomInt(1e9, 9e9)}`]);
+  await pool.query('INSERT INTO catalog_libraries(user_id, vault_id) VALUES ($1, $2)', [host, `v-${host}`]);
+  await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [host, doorId]);
+  await pool.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [host, `pf-${crypto.randomUUID()}`, handle, doorId]);
+  const own = async (id) => (await pool.query(`SELECT *, (expires_at = starts_at + interval '1 month') AS one_month FROM entitlements
+    WHERE user_id = $1 AND source = 'invited'`, [id])).rows;
+  const friend = await user();
+  assert.deepEqual(await looks.claimInvite(friend, handle), { claimed: true, counted: false, freeMonth: true });
+  assert.deepEqual(await looks.claimInvite(friend, handle), { claimed: false, counted: false, freeMonth: false });
+  const [month, ...more] = await own(friend);
+  assert.equal(more.length, 0);
+  assert.deepEqual([month.plan_id, month.source_key, month.one_month], ['paid_entry', 'invite', true]);
+  assert.ok(near(month.starts_at, new Date()));
+  assert.deepEqual(await rewards(host), []); // entrar no da mes a quien invitó: solo pagar
+
+  const beta = await user();
+  await pool.query(`INSERT INTO entitlements(id, user_id, plan_id, source, source_key, starts_at, expires_at)
+    VALUES ($1, $2, 'paid_entry', 'beta', 'beta', now() - interval '1 day', $3)`, [`beta:${beta}`, beta, at(10)]);
+  await looks.claimInvite(beta, handle);
+  assert.ok(near((await own(beta))[0].starts_at, at(10)));
+
+  // Su primer pago (tras el mes gratis) premia a quien la invitó, cuando su invitación ya cuenta.
+  await pool.query('UPDATE look_invites SET joined_at = now() WHERE invitee_id = $1', [friend]);
+  await deliver(friend, { start: at(31), end: at(61) });
+  assert.deepEqual((await rewards(host)).map((r) => r.state), ['GRANTED']);
+});
+
 test('quien paga antes de que su invitación cuente: el mes llega cuando cuenta', async () => {
   const host = await user();
   const friend = await invited(host, { counted: false });
