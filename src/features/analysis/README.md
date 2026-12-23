@@ -2,7 +2,7 @@
 
 Propone BPM y tonalidad al añadir un beat. Corre **entero en el navegador** (Worker + WebAssembly): ningún byte pasa por el Cloud.
 
-**Estado (2026-12-23):** módulo terminado y probado, **sin conectar a ninguna pantalla**. Lo conecta Bulk Upload.
+**Estado (2026-12-23):** conectado a Bulk Upload (`src/features/import/bulk/`), **solo el BPM** (`hearKey: false`): con beats reales el BPM sale exacto en 114 de 130 y la tonalidad en 8 de 32.
 
 ## Uso
 

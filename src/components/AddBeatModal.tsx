@@ -18,9 +18,11 @@ interface Props {
   maxNameChars?: number;
   /** Archivo soltado (arrastrar y soltar): entra por el MISMO flujo que «Choose MP3 or WAV» (validación de nombre incluida). */
   initialFile?: File;
+  /** Offers to add a whole folder. */
+  onChooseFolder?: () => void;
 }
 
-export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxNameChars, initialFile }: Props) {
+export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxNameChars, initialFile, onChooseFolder }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [pending, setPending] = useState<{ candidate: PlatformImportCandidate; draft: string } | null>(null);
@@ -112,9 +114,13 @@ export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxN
             <span className="bgo-addbox"><Icon name="plus" /></span>
             <span className="bg-row-text"><b>{importing ? "Preparing beat…" : "Choose MP3 or WAV"}</b><small>WAV imports include an automatic 320 kbps MP3 for playback.</small></span>
           </button>
+          {onChooseFolder && <button type="button" className="bg-row" data-size="large" data-hover="" disabled={importing} onClick={onChooseFolder}>
+            <span className="bgo-addbox"><Icon name="folder" /></span>
+            <span className="bg-row-text"><b>Choose a folder</b><small>Add all your beats at once.</small></span>
+          </button>}
         </List>
         {error && <p className="bgo-error" role="alert">{sanitizeUserVisibleText(error)}</p>}
-        <p className="bgo-note">You can also drop one MP3 or WAV directly into your library.</p>
+        <p className="bgo-note">{onChooseFolder ? "You can also drop them directly into your library." : "You can also drop one MP3 or WAV directly into your library."}</p>
       </GlassObject>
     </ObjectLayer>
   );

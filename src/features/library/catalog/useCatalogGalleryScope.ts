@@ -21,6 +21,7 @@ import { errorNotice } from "../../../lib/notice";
 import { useGalleryPlans } from "./useGalleryPlans";
 import { publisherEnabled, publisherFitsScreen, PUBLISHER_NEEDS_COMPUTER } from "../../publishing/publisherSwitch";
 import { createImportSession, importFailureMessage, importLandsAtTop, projectPendingCards } from "./catalogImportSession";
+import { useBulkImport } from "./useBulkImport";
 import { useStableActions } from "../../../lib/useStableActions";
 
 export interface CatalogGalleryScopeOptions {
@@ -126,7 +127,8 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const { residentIds, pendingCards } = useMemo(() => projectPendingCards([...guestCards, ...pendingImports], snapshot.blocks),
     [guestCards, pendingImports, snapshot.blocks]);
   useEffect(() => { importSession.noteResident(residentIds); }, [importSession, residentIds]);
-  useEffect(() => { services.mainPack?.setBatchOpen(batchOpen); }, [services.mainPack, batchOpen, review, uploads.length]);
+  const folder = useBulkImport({ api: services.api, plan: plans.current, mutations, onImported: importEvents.onImported, refreshLibrary: refreshAfterMutation });
+  useEffect(() => { services.mainPack?.setBatchOpen(batchOpen || folder.uploading); }, [services.mainPack, batchOpen, folder.uploading, review, uploads.length]);
   useEffect(() => { if (!snapshot.provisional) void importSession.resumePending(); }, [importSession, snapshot.provisional]);
 
   // ---- sesión ----
@@ -170,7 +172,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },
     rename: { tagRename, busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0), open: interactionStore.openRename, setNewTag: interactionStore.setRenameTarget, onContinue: () => { void interactionStore.previewRename(); }, back: interactionStore.backRename, cancel: interactionStore.closeRename, confirm: confirmTagRename, },
     downloads: { cloudFiles, busyId: downloadBusy, downloaded, open: downloads.openDownloads, close: downloads.closeDownloads, download: downloads.downloadKind },
-    imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, saveReview, uploads, pendingCards },
+    imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, saveReview, uploads, pendingCards, folder },
     editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, saveDrawerToCatalog, commitDrawerCloudMutation, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop },
     settings: { entry: settingsEntry, setShowSettings, openPlans, plans, onCapacityChanged },
     connectionState, cloudSessionVerified, loading, notice: notice ?? uploadNotice ?? interaction.selection.notice ?? null,

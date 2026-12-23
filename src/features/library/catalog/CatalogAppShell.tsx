@@ -55,6 +55,7 @@ import { useLooks } from "../../looks/useLooks";
 import { takeProfileIntent } from "../../looks/profileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
+import { BulkWindow } from "../../import/bulk/BulkWindow";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
 
 /** Whether the account signs in with X (Edit profile: its @ may be its X username). */
@@ -130,9 +131,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
     onDrop: (event) => {
       const action = routeDrop(event);
       if (action.type === "alert") { void appAlert({ title: action.title, message: action.message }); return; }
-      if (action.type !== "import" && shared.refusesDrop(action.beatId)) return; // Ola 6: a friend's beat changes only through Edit
-      if (actions.rejectOfflineMutation(action.type === "import" ? "Importing beats" : "Updating a beat")) return;
+      if (action.type !== "import" && action.type !== "bulk" && shared.refusesDrop(action.beatId)) return; // Ola 6: a friend's beat changes only through Edit
+      if (actions.rejectOfflineMutation(action.type === "import" || action.type === "bulk" ? "Importing beats" : "Updating a beat")) return;
       if (action.type === "import") { setDroppedFile(action.file); scope.imports.setShowAdd(true); }
+      else if (action.type === "bulk") void scope.imports.folder.bulk.read(action.files);
       else if (action.type === "replace-audio") void scope.editor.replaceAudioByDrop(action.beatId, action.file);
       else if (action.type === "artwork-file") void scope.editor.replaceArtworkByDrop(action.beatId, [{ kind: "file", file: action.file }]);
       else void scope.editor.replaceArtworkByDrop(action.beatId, action.sources);
@@ -318,7 +320,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {PublisherPanel && publishing && (
         <Suspense fallback={null}><PublisherPanel beats={publishing} accountId={accountId} catalog={services} hidden={Boolean(scope.settings.entry)} onSeePlans={() => scope.settings.openPlans("video_limit")} onClose={() => setPublishing(null)} /></Suspense>
       )}
-      {scope.imports.showAdd && <AddBeatModal key={droppedFile ? "drop" : "pick"} initialFile={droppedFile ?? undefined} onClose={closeAdd} onAdd={scope.imports.addBeatsAndReview} existingBeats={[]} />}
+      {scope.imports.showAdd && <AddBeatModal key={droppedFile ? "drop" : "pick"} initialFile={droppedFile ?? undefined} onClose={closeAdd} onAdd={scope.imports.addBeatsAndReview} existingBeats={[]}
+        onChooseFolder={scope.imports.folder.chooseFolder ? () => { closeAdd(); void scope.imports.folder.chooseFolder!(); } : undefined} />}
+      {(!scope.settings.entry || scope.imports.folder.uploading) && <BulkWindow bulk={scope.imports.folder.bulk} state={scope.imports.folder.state} limits={scope.imports.folder.limits} lifted={Boolean(currentBeat)}
+        onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? actions.openUpgrade : null} />}
       {scope.imports.review && !drawer && (
         <Drawer beat={scope.imports.review.beat} mode="edit" tagSuggestions={scope.filters.tagSuggestions} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
           onClose={scope.imports.cancelReview} onSkipCurrent={scope.imports.cancelReview} onSkipAll={scope.imports.cancelImport} isReviewNameTaken={() => false}

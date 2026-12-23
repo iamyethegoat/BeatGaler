@@ -9,7 +9,7 @@ vi.mock("../../src/features/auth/webSession", async (original) => ({ ...(await o
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const plan = (uploadProject: boolean) => ({ effective_plan_id: uploadProject ? "paid_entry" : "free", entitlements: { upload_project: uploadProject } });
+const plan = (uploadProject: boolean) => ({ effective_plan_id: uploadProject ? "paid_entry" : "free", entitlements: { upload_project: uploadProject }, quotas: { max_beats: null, max_project_zip_bytes: null } });
 const project = () => new File([new Uint8Array(64)], "session.zip", { type: "application/zip" });
 
 let h: EditHarness | undefined;
