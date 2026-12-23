@@ -69,6 +69,11 @@
 .bgl-inv-how small.bgl-inv-rule { font-size: 11px; color: var(--bg-text-3); margin-top: 2px; }
 .bgl-inv-numbers { font-size: 13px; color: var(--bg-text-2); }
 .bgl-inv-goals { align-self: stretch; min-width: 0; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.bgl-goal-row { width: auto; grid-template-columns: 40px 1fr auto; gap: 2px 12px; padding: 12px 16px; }
+.bgl-goal-row > .bgl-goal-face { grid-column: 1; grid-row: 1 / span 3; align-self: center; width: 40px; height: 40px; margin: 0; }
+.bgl-goal-row > .bgl-goal-face > .bgl-look { width: 40px; height: 40px; }
+.bgl-goal-row > b, .bgl-goal-row > small { grid-column: 2 / 4; }
+.bgl-goal-row > small { margin-bottom: 4px; }
 .bgl-inv-link { align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border-radius: var(--bg-r-24); background: var(--bg-well); box-shadow: var(--bg-sunk); }
 .bgl-inv-link > span { flex: 1; min-width: 0; text-align: left; font-size: 14px; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bgl-inv > .bg-btn[data-variant="primary"] { align-self: stretch; }

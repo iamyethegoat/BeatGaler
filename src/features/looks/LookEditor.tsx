@@ -45,11 +45,12 @@ function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: bool
   );
 }
 
-export function Goal({ goal }: { goal: LockedGoal }) {
+/** A locked goal as a card (the editor's sliding row), or as a list row (`row`: «Invite friends»). */
+export function Goal({ goal, row }: { goal: LockedGoal; row?: boolean }) {
   const piece = goal.items[0];
   const progress = Math.min(goal.progress, goal.target);
   return (
-    <div className="bgl-goal">
+    <div className={row ? "bgl-goal bgl-goal-row" : "bgl-goal"}>
       <span className="bgl-goal-face">{piece && <ProfileLook layers={pieceLayers(piece)} size={48} />}<i><Icon name="lock" /></i></span>
       <b>{[...new Set(goal.items.map((item) => item.name.replace(/\s*\([^)]*\)$/, "")))].join(" · ")}</b>
       <small>{goalText(goal)}</small>
