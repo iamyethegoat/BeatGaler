@@ -800,9 +800,19 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         if (kinds) { params.push(kinds); kindSql = ' AND kind = ANY($2::text[])'; }
         // T12: paréntesis explícitos; sin ellos el filtro de tipos solo aplicaba a los leases vencidos y un claim por tipo reclamaba cualquier QUEUED.
         // T19-N: una corrida de restore sin reconciliar (HELD/BLOCKED) apaga el reclamo de jobs en toda la instancia (§11: workers apagados).
-        const picked = (await client.query(`SELECT job_id FROM catalog_jobs WHERE ((state = 'QUEUED' AND next_attempt_at <= now()) OR (state = 'LEASED' AND lease_until <= now()))${kindSql}
+        // Por turnos entre bibliotecas: dentro de una, por orden de llegada; lo que ya tiene en marcha le gasta turno. A igual turno decide el azar:
+        // con la antigüedad, dos lotes grandes dejarían esperando a quien acaba de subir un beat. `ready` se repite sobre la fila bloqueada
+        // porque otro worker puede haberla tomado entre la lectura y el bloqueo.
+        const ready = "((state = 'QUEUED' AND next_attempt_at <= now()) OR (state = 'LEASED' AND lease_until <= now()))";
+        const picked = (await client.query(`WITH busy AS (
+            SELECT user_id, count(*) AS running FROM catalog_jobs WHERE state = 'LEASED' AND lease_until > now() GROUP BY user_id
+          ), queue AS (
+            SELECT q.job_id, coalesce(b.running, 0) + row_number() OVER (PARTITION BY q.user_id ORDER BY q.next_attempt_at, q.created_at) AS turn
+            FROM (SELECT job_id, user_id, next_attempt_at, created_at FROM catalog_jobs WHERE ${ready}${kindSql}) q LEFT JOIN busy b USING (user_id)
+          )
+          SELECT job_id FROM catalog_jobs JOIN queue USING (job_id) WHERE ${ready}
           AND NOT EXISTS (SELECT 1 FROM catalog_restore_runs r WHERE r.status <> 'RECONCILED')
-          ORDER BY next_attempt_at, created_at LIMIT $1 FOR UPDATE SKIP LOCKED`, params)).rows.map((r) => r.job_id);
+          ORDER BY turn, random() LIMIT $1 FOR UPDATE OF catalog_jobs SKIP LOCKED`, params)).rows.map((r) => r.job_id);
         const claimed = [];
         for (const jobId of picked) {
           const r = await client.query(`UPDATE catalog_jobs SET state = 'LEASED', lease_owner = $2, lease_generation = lease_generation + 1, lease_until = now() + make_interval(secs => $3), attempts = attempts + 1
@@ -836,7 +846,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     const withJitter = Math.round(base * (0.5 + jitter() * 0.5));
     return Math.max(withJitter, retryAfterMs);
   }
-  async function failJob({ jobId, lease, error, transient = true, retryAfterMs = 0 } = {}) {
+  // `waited`: el job no llegó a intentarse (su biblioteca estaba ocupada): vuelve a la cola sin gastar intento.
+  async function failJob({ jobId, lease, error, transient = true, retryAfterMs = 0, waited = false } = {}) {
     // Fencing atómico: lectura y actualización en una transacción con el job bloqueado (FOR UPDATE) y el lease repetido en el WHERE del UPDATE.
     let client = null;
     try {
@@ -844,10 +855,10 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       await client.query('BEGIN');
       const j = (await client.query('SELECT attempts, user_id, kind, operation_id FROM catalog_jobs WHERE job_id = $1 AND state = \'LEASED\' AND lease_owner = $2 AND lease_generation = $3::bigint FOR UPDATE', [jobId, lease.owner, lease.generation])).rows[0];
       if (!j) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: failure ignored', { job_id: jobId });
-      const blocked = !transient || j.attempts >= JOB_TRANSIENT_FAILURES_TO_BLOCK;
-      const delay = backoffMs(j.attempts, retryAfterMs);
-      const r = await client.query(`UPDATE catalog_jobs SET state = $2, lease_owner = NULL, lease_until = NULL, last_error = $3, next_attempt_at = now() + make_interval(secs => $4) WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $5 AND lease_generation = $6::bigint RETURNING state, next_attempt_at`,
-        [jobId, blocked ? 'BLOCKED' : 'QUEUED', String(error ?? '').slice(0, 1000), delay / 1000, lease.owner, lease.generation]);
+      const blocked = !waited && (!transient || j.attempts >= JOB_TRANSIENT_FAILURES_TO_BLOCK);
+      const delay = waited ? retryAfterMs : backoffMs(j.attempts, retryAfterMs);
+      const r = await client.query(`UPDATE catalog_jobs SET state = $2, lease_owner = NULL, lease_until = NULL, last_error = $3, next_attempt_at = now() + make_interval(secs => $4), attempts = attempts - $7::int WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $5 AND lease_generation = $6::bigint RETURNING state, next_attempt_at`,
+        [jobId, blocked ? 'BLOCKED' : 'QUEUED', String(error ?? '').slice(0, 1000), delay / 1000, lease.owner, lease.generation, waited ? 1 : 0]);
       if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: failure ignored', { job_id: jobId });
       if (blocked && j.kind === 'OPERATION_STEP' && j.operation_id) {
         await client.query(`UPDATE catalog_operations SET status = 'BLOCKED'

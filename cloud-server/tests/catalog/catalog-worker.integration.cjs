@@ -182,6 +182,32 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
   } finally { await wpool.end(); }
 }));
 
+test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos workers no repiten job; diez esperas no gastan intentos', () => withDb(async (pool) => {
+  const big = await nativeLibrary(pool); const small = await nativeLibrary(pool); const { ops } = modules(pool, 10);
+  await pool.query(`INSERT INTO catalog_jobs(job_id, user_id, kind, next_attempt_at, created_at)
+    SELECT 'big-' || i, $1, 'TRANSFER_VERIFY', now() - interval '1 hour' + make_interval(secs => i), now() FROM generate_series(1, 500) i`, [big.userId]);
+  await pool.query("INSERT INTO catalog_jobs(job_id, user_id, kind) VALUES ('small-1', $1, 'TRANSFER_VERIFY')", [small.userId]);
+  const first = await ops.claimJobs({ owner: 'a', limit: 2 });
+  assert.deepEqual(first.map((j) => j.jobId).sort(), ['big-1', 'small-1'], 'el recién llegado entra en la primera pasada, y cada biblioteca va en orden');
+  await ops.completeJob({ jobId: 'small-1', lease: first.find((j) => j.jobId === 'small-1').lease });
+  // con un trabajo ya en marcha, el lote grande cede el turno
+  await pool.query("INSERT INTO catalog_jobs(job_id, user_id, kind) VALUES ('small-2', $1, 'TRANSFER_VERIFY')", [small.userId]);
+  assert.deepEqual((await ops.claimJobs({ owner: 'a', limit: 1 })).map((j) => j.jobId), ['small-2']);
+  // a la vez: nadie recibe el mismo job
+  const both = (await Promise.all(['b', 'c', 'd'].map((owner) => ops.claimJobs({ owner, limit: 10 })))).flat().map((j) => j.jobId);
+  assert.ok(both.length >= 10);
+  assert.equal(new Set(both).size, both.length);
+  const [busy] = await ops.claimJobs({ owner: 'e', limit: 1 });
+  let lease = busy.lease;
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await ops.failJob({ jobId: busy.jobId, lease, error: 'LIBRARY_BUSY', transient: true, waited: true })).state, 'QUEUED');
+    await pool.query("UPDATE catalog_jobs SET next_attempt_at = now() - interval '2 hours' WHERE job_id = $1", [busy.jobId]);
+    const [again] = await ops.claimJobs({ owner: 'e', limit: 1 });
+    assert.deepEqual([again.jobId, again.attempts], [busy.jobId, 1]);
+    lease = again.lease;
+  }
+}));
+
 test('caídas en cada frontera: antes/después de claim, tras despacho sin recibo (cancel → RECONCILE → 0 coincidencias = incierto, 1 = adopta), tras recibo, tras commit (replay) — recuperación determinista sin reenvío', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };

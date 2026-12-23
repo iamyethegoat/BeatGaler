@@ -36,7 +36,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   let stopped = true; let timer = null; let loopPromise = null; let wake = null;
   const running = new Map(); // jobId → { userId, kind, startedAt }
   const perLibrary = new Map(); // userId → count de efectos externos en curso
-  const metrics = { claimed: 0, done: 0, failed: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0, abandonedExpired: 0 };
+  const metrics = { claimed: 0, done: 0, failed: 0, waited: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0, abandonedExpired: 0 };
   let lastSweepAt = -Infinity;
 
   // Contexto de biblioteca (era/época) para las llamadas de módulo: se lee en una consulta corta; nunca se retiene conexión.
@@ -187,7 +187,8 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (error && error.code === 'LEASE_FENCED') { metrics.fenced++; return { jobId: job.jobId, outcome: 'fenced' }; }
       const transient = isTransient(error);
       try {
-        const f = await operations.failJob({ jobId: job.jobId, lease: job.lease, error: `${error?.code || 'ERROR'}: ${error?.message || error}`, transient, retryAfterMs: retryAfterOf(error) });
+        const f = await operations.failJob({ jobId: job.jobId, lease: job.lease, error: `${error?.code || 'ERROR'}: ${error?.message || error}`, transient, retryAfterMs: retryAfterOf(error), waited: error?.code === 'LIBRARY_BUSY' });
+        if (error?.code === 'LIBRARY_BUSY') { metrics.waited++; return { jobId: job.jobId, outcome: 'wait' }; }
         if (f.state === 'BLOCKED') metrics.blocked++; else metrics.failed++;
         log('[catalog-worker] job failed', { jobId: job.jobId, kind: job.kind, code: error?.code, transient, state: f.state });
         return { jobId: job.jobId, outcome: f.state === 'BLOCKED' ? 'blocked' : 'retry', error: error?.code };
