@@ -64,7 +64,8 @@ function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
   return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...pile].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} onContext={onMenu} />;
 }
 
-type Picking = { beats: readonly Beat[]; count: number; bulk: boolean; insideId: string | null };
+/** `ids`: every beat being added (`beats` are the ones this page can show); `create`: it opens on «New folder». */
+type Picking = { beats: readonly Beat[]; ids: readonly string[]; count: number; bulk: boolean; insideId: string | null; create?: boolean };
 
 export function useGalleryFolders({ api, folderId, open, filtering, selection, profile, visibility = false, revision, notify, refreshLibrary, loadArtwork, folderOfBeat, onInvite, requireProfile }: {
   api: CatalogFoldersApi | null; /** The open folder (the query's `folder`). */ folderId: string | null; open: (folderId: string | null) => void;
@@ -139,7 +140,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const pick = useCallback((beats: readonly Beat[], count: number, bulk: boolean) => {
     if (beats.length !== count || count > FOLDER_BATCH_MAX) { current.current.notify(errorNotice("Select the beats one by one to add them to a folder.")); return; }
     const inside = current.current.folderId;
-    setPicking({ beats, count, bulk, insideId: inside });
+    setPicking({ beats, ids: beats.map((beat) => beat.id), count, bulk, insideId: inside });
     // One beat among the results of a search may be in a folder already: the picker marks it.
     if (!inside && count === 1) void current.current.folderOfBeat(beats[0].id).then((insideId) => setPicking((now) => (now && now.beats === beats ? { ...now, insideId } : now)), () => {});
   }, []);
@@ -164,7 +165,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
     code === "FOLDER_NAME_TAKEN" ? "You already have a folder with that name."
     : code === "FOLDER_LIMIT" ? `A library holds up to ${Number((error as CatalogApiError).detail.max)} folders.`
     : "Couldn't add to the folder. Try again.";
-  const ids = () => picking!.beats.map((beat) => beat.id);
+  const ids = () => [...picking!.ids];
 
   const setVisibility = (target: CatalogFolder, visibility: FolderVisibility) => {
     // Private is the safe direction: it happens at once. Public asks first.
@@ -218,7 +219,7 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
   const piles = api && folders && !folderId && !filtering ? folders : [];
   const layer: ReactNode = api && (picking ? (
     <ObjectLayer kind="share" onClose={() => setPicking(null)}>
-      <FolderPickerObject showVisibility={visibility} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={(item) => covers.urlOf(pileOfFolder(item)[0])}
+      <FolderPickerObject showVisibility={visibility} create={picking.create} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={(item) => covers.urlOf(pileOfFolder(item)[0])}
         onAdd={(target) => { void run((a, idempotencyKey) => a.addItems(target.folderId, ids(), { idempotencyKey }), () => placed(target.name), addRefusal); }}
         onCreate={(name) => { void run((a, idempotencyKey) => a.create({ name, beatIds: ids(), idempotencyKey }), () => placed(name), addRefusal); }}
         onClose={() => setPicking(null)} />
@@ -238,12 +239,21 @@ export function useGalleryFolders({ api, folderId, open, filtering, selection, p
       if (fromSelection) current.current.selection.finish();
     }, addRefusal);
   };
+  // Every folder of mine takes a beat, wherever it is drawn (a pile, a chip of the phone's tray), except the open one: its beats are in it.
+  const droppable = api && folders ? folders.filter((item) => item.folderId !== folderId) : [];
   return {
     /** A folder is open: the Gallery shows its beats under `head`. */
     inFolder: Boolean(api && folderId),
     /** One of my folder piles on screen, by its id (a drop place); null for anything else. */
-    dropTarget: (id: string) => (api && piles.some((item) => item.folderId === id) ? id : null),
+    dropTarget: (id: string) => (api && droppable.some((item) => item.folderId === id) ? id : null),
     drop: (id: string, beatIds: readonly string[], fromSelection: boolean) => { const target = folders?.find((item) => item.folderId === id); if (target) dropInto(target, beatIds, fromSelection); },
+    /** Phone: the folders a carried beat can go into (the drag tray draws them: the piles only live at the top of the Gallery). */
+    list: droppable,
+    /** Phone: beats dropped on one another, or on «New folder»: the picker, open on the new folder's name. */
+    createWith: (beatIds: readonly string[], fromSelection: boolean) => {
+      if (beatIds.length > FOLDER_BATCH_MAX) { current.current.notify(errorNotice("Select the beats one by one to add them to a folder.")); return; }
+      setPicking({ beats: [], ids: beatIds, count: beatIds.length, bulk: fromSelection, insideId: null, create: true });
+    },
     /** The first read came back (or failed): the piles it will draw are known. */
     settled: !api || folders !== null || tried,
     head,
