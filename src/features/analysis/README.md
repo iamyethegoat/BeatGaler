@@ -1,0 +1,63 @@
+# Análisis de BPM y tonalidad
+
+Propone BPM y tonalidad al añadir un beat. Corre **entero en el navegador** (Worker + WebAssembly): ningún byte pasa por el Cloud.
+
+**Estado (2026-12-23):** módulo terminado y probado, **sin conectar a ninguna pantalla**. Lo conecta Bulk Upload.
+
+## Uso
+
+```ts
+import { suggestBeatFacts } from "../analysis/suggestBeatFacts";
+
+const { bpm, key } = await suggestBeatFacts({ file, fileName, tags: { bpm: metadata.bpm, key: metadata.key }, signal });
+// bpm: { value: "140", source: "tags" | "filename" | "audio", review: false, alternatives: ["70"] } | null
+```
+
+- Prioridad: etiquetas del archivo → nombre del archivo → audio. Si las etiquetas o el nombre ya lo dicen todo, no se descarga ni ejecuta ningún modelo.
+- `value` ya sale normalizado para el catálogo (`cm`, `F#`, `140`).
+- `review: true` = mostrarlo como dudoso. `alternatives` = opciones de un clic (mitad/doble, segunda tonalidad).
+- No rechaza por un archivo que no se pueda analizar (el campo queda `null`); solo rechaza si se aborta `signal`.
+- Se puede llamar para todos los archivos a la vez: el audio se analiza **de uno en uno**.
+
+## Cómo conectarlo en Bulk Upload
+
+1. **No meterlo en `hydrated`** (`src/platform/webImport.ts`): la revisión y el guardado esperan esa promesa y se frenarían. Llamarlo después, por separado, con su propio estado por fila.
+2. `file`: para un MP3, el original. Para un WAV, el MASTER ya convertido (`preparedFiles(id)`): evita tener dos WAV decodificados en memoria. `fileName`: siempre el nombre original.
+3. `signal`: abortar al quitar la fila o cancelar el lote.
+4. Rellenar solo si el campo sigue vacío **y** el usuario no lo ha tocado, aunque lo haya dejado vacío a propósito.
+5. **La subida nunca espera al análisis.** Si el beat se guarda antes, aplicar el resultado con un PATCH normal (`expectedVersion`) solo si el campo sigue vacío; ante conflicto, no insistir.
+6. Un beat con `review` se puede guardar igual: es un aviso, no un bloqueo.
+7. En teléfono, para empezar, solo etiquetas y nombre (`readFilenameHints`): la primera vez con audio se descargan unos 20 MB.
+
+UI mínima: valor con marca de «detected», opción de mitad/doble junto al BPM y un filtro de los que hay que revisar. Seguir `AGENTS.md`.
+
+Pruebas que faltan al conectar: lote mixto, cancelar a mitad, editar mientras analiza, y guardar antes de que termine.
+
+## Modelos
+
+| Archivo | Origen | Licencia |
+|---|---|---|
+| `beats.onnx`, `mel.onnx` | Beat This! small | MIT |
+| `key.onnx` | OpenKeyScan 3 | MIT |
+
+Avisos completos en `models/LICENSES.txt`. Se regeneran con `scripts/analysis/build_models.py`. Beat This! avisa que parte de su material de entrenamiento tiene derechos de autor: riesgo bajo, pero no nulo.
+
+## Decisiones provisionales (ajustar con beats reales)
+
+- **85–170 BPM** (`tempo.ts`): 70 se propone como 140. Un boom bap a 80 saldrá 160; para eso está la mitad.
+- **Umbrales de `review`** (`REVIEW_BELOW`): BPM 0.8, tonalidad 0.6.
+
+```
+node scripts/analysis/benchmark.mjs "<carpeta de beats>" --out resultados.csv
+```
+
+La verdad sale del nombre de cada archivo o de `--truth verdad.csv` (`file,bpm,key`). Meta: BPM ≥ 95 %, tonalidad exacta ≥ 75 %.
+
+**Medido hasta hoy, solo con 24 beats sintéticos:** BPM 24/24, tonalidad 22/24. Con la progresión i-VI-III-VII, 15 de 18 menores salieron como su relativa mayor (Cm → D#). Prueba que el código funciona, **no** la precisión con trap real.
+
+## Pendiente: modelos propios de tonalidad y BPM
+
+1. Correr el benchmark con unos 200 beats reales. Ese grupo queda reservado: **nunca** se entrena con él.
+2. Reunir beats con BPM y tonalidad correctos, propios o de productores que den permiso expreso. No usar audio de usuarios sin ese permiso.
+3. Tonalidad primero (código de entrenamiento de Keysh, MIT; **no** sus pesos, que son no comerciales). BPM después, solo si el benchmark lo pide.
+4. Un modelo nuevo entra solo si gana al actual en el grupo reservado. Se cambia el `.onnx` y, si cambia su entrada, `signal.ts`.

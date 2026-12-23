@@ -47,6 +47,7 @@
     "@polar-sh/checkout": "^0.6.0",
     "jszip": "3.10.1",
     "mediabunny": "1.66.5",
+    "onnxruntime-web": "1.31.1",
     "posthog-js": "^1.457.11",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
