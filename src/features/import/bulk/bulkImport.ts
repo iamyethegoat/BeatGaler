@@ -1,5 +1,5 @@
 // Adding a whole folder of beats: read it, show what was found, and add it beat by beat with the normal import.
-// A beat never waits for the others, nor for the analysis: the BPM it lacks is listened for once it is in, one beat at a time.
+// A beat never waits for the others, nor for the analysis: the BPM and key it lacks are listened for once it is in, one beat at a time.
 // Two beats travel at a time. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
 import { sleep } from "../../../lib/async";
 import { cleanTags, validateBpm, validateMusicKey } from "../../../lib/metadataValidation";
@@ -46,9 +46,9 @@ export interface BulkState {
   leftOut: readonly LeftOut[];
   used: number;
   added: number;
-  /** Whether to listen for the BPM that no file or name says. */
+  /** Whether to listen for the BPM and key that no file or name says. */
   detect: boolean;
-  /** Beats already added whose BPM is still being listened for. */
+  /** Beats already added whose BPM or key is still being listened for. */
   listening: number;
   /** Beats of this upload that are finished, one way or the other. */
   settled: number;
@@ -168,17 +168,18 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
     return { ending: { end: "failed", why }, notes: [] };
   }
 
-  function listenTo(beat: BulkBeat, beatId: string) {
+  function listenTo(beat: BulkBeat, beatId: string, known: Facts) {
     // The file on disk, never the MP3 made from it: hundreds of beats waiting their turn would fill the memory.
     const file = source.files.get((beat.mp3 ?? beat.wav)!)!;
     update({ listening: state.listening + 1 });
     turn = turn.then(async () => {
       if (life.signal.aborted) return;
       try {
-        // The key heard is still wrong too often: only the file and its name say it.
-        const { bpm } = await listen({ file, fileName: "", tags: { bpm: "", key: "" }, hearKey: false, signal: life.signal });
+        const { bpm, key } = await listen({ file, fileName: "", tags: { bpm: known.bpm, key: known.key }, signal: life.signal });
         // Nobody reviews these one by one: what the analysis is not sure of stays empty.
-        if (bpm && !bpm.review) { await ports.online(); await ports.fillDetails(beatId, { bpm: bpm.value, key: "" }); refreshSoon(); }
+        const sure = (fact: typeof bpm) => fact?.source === "audio" && !fact.review ? fact.value : "";
+        const heard = { bpm: sure(bpm), key: sure(key) };
+        if (heard.bpm || heard.key) { await ports.online(); await ports.fillDetails(beatId, heard); refreshSoon(); }
       } catch { /* the beat simply stays without it */ }
       if (life.signal.aborted) return;
       update({ listening: state.listening - 1 });
@@ -214,7 +215,7 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
         if (ending.end === "added") {
           ports.onImported();
           refreshSoon();
-          if (detect && ending.beatId && known && !known.bpm) listenTo(beat, ending.beatId);
+          if (detect && ending.beatId && known && !(known.bpm && known.key)) listenTo(beat, ending.beatId, known);
         }
         update({ settled: state.settled + 1, added: state.added + (ending.end === "added" ? 1 : 0), remaining: queue.filter((b) => left.has(b)), notes: [...state.notes, ...more.map((why) => ({ id: beat.id, name: beat.name, why }))] });
       }

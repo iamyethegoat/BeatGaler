@@ -73,8 +73,11 @@ describe("signal and key", () => {
   it("spells the 24 keys as the catalogue stores them", () => {
     expect(new Set(KEY_CLASSES).size).toBe(24);
     for (const key of KEY_CLASSES) expect(validateMusicKey(key)).toEqual({ valid: true, normalized: key });
-    const logits = new Float32Array(24); logits[4] = 9; logits[16] = 3;
-    expect(readKeyLogits(logits)).toMatchObject({ key: "cm", runnerUp: "D#" });
+    const logits = new Float32Array(24); logits[4] = 9; logits[16] = 8.9; logits[5] = 3;
+    // C minor and its relative D# are the same key: they add up, and the other option is a different one.
+    const read = readKeyLogits(logits);
+    expect(read).toMatchObject({ key: "cm", runnerUp: "gm" });
+    expect(read.confidence).toBeGreaterThan(0.98);
   });
   it("doesn't run a model on silence or on a sound of a few seconds", async () => {
     const run = vi.fn();

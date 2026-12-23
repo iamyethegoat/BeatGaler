@@ -33,10 +33,9 @@ const sameTempo = (a: number, b: number): boolean => {
 /**
  * Never rejects for a file it can't analyse (that field stays null); it rejects only when `signal` aborts.
  * `tags` are the values already read from the file: a valid one is final and saves the analysis.
- * `hearKey: false` leaves the key to the tags and the name: its model is neither downloaded nor run.
  */
 export async function suggestBeatFacts(
-  { file, fileName, tags, hearKey = true, signal }: { file: Blob; fileName: string; tags: { bpm: string; key: string }; hearKey?: boolean; signal?: AbortSignal },
+  { file, fileName, tags, signal }: { file: Blob; fileName: string; tags: { bpm: string; key: string }; signal?: AbortSignal },
   analyze: Analyze = analyzeOnDemand,
 ): Promise<BeatFactSuggestions> {
   const hints = readFilenameHints(fileName);
@@ -48,7 +47,7 @@ export async function suggestBeatFacts(
   let key = (tagKey.valid ? written(tagKey.normalized, "tags") : null) ?? written(hints.key, "filename");
 
   const doubtful = bpm?.source === "filename" && !hints.bpmIsExplicit;
-  const want = { tempo: !bpm || doubtful, key: hearKey && !key };
+  const want = { tempo: !bpm || doubtful, key: !key };
   if (!want.tempo && !want.key) return { bpm, key };
 
   let heard: AudioFacts = { tempo: null, key: null };

@@ -57,7 +57,7 @@ export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgr
     body = <Stage title="Something went wrong" text={state.error}>{choose(true)}</Stage>;
   } else if (state.phase === "ready") {
     const links = <div className="bg-list">
-      {total > 0 && fits && <Row hover={false} title="Find BPM" end={<Switch label="Find BPM" checked={state.detect} onChange={bulk.setDetect} />} />}
+      {total > 0 && fits && <Row hover={false} title="Find BPM and key" end={<Switch label="Find BPM and key" checked={state.detect} onChange={bulk.setDetect} />} />}
       {total > 0 && link("beats", "See the beats")}
       {state.leftOut.length > 0 && link("leftOut", `We left out ${count(state.leftOut.length, "file")}`)}
     </div>;
@@ -82,7 +82,7 @@ export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgr
   } else {
     const missing = state.remaining.length;
     body = (
-      <Stage title={state.full ? "Not enough space" : `${count(state.added, "beat")} added`} text={missing ? `${state.full ? `${count(state.added, "beat")} added. ` : ""}${count(missing, "beat")} not added.` : state.listening ? "Keep BeatGaler open while we find their BPM." : "They’re in your library."}
+      <Stage title={state.full ? "Not enough space" : `${count(state.added, "beat")} added`} text={missing ? `${state.full ? `${count(state.added, "beat")} added. ` : ""}${count(missing, "beat")} not added.` : state.listening ? "Keep BeatGaler open while we find their BPM and key." : "They’re in your library."}
         links={state.notes.length > 0 && <div className="bg-list">{link("notes", missing ? "See why" : `Good to know: ${state.notes.length.toLocaleString("en-US")}`)}</div>}>
         {state.full && onUpgrade ? <Button size={48} variant="primary" onClick={onUpgrade}>Upgrade</Button> : null}
         {missing > 0 && <Button size={48} variant={state.full && onUpgrade ? "normal" : "primary"} onClick={() => void bulk.start()}>Try again</Button>}

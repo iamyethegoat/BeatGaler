@@ -12,6 +12,7 @@ const MIN_SECONDS = 8;
 const BORDER = 6;
 const MELS = 128;
 
+/** `confidence` is that of the key and its relative together: C and Am are the same notes and count as the same key. `runnerUp` is never the relative. */
 export interface KeyEstimate { key: string; confidence: number; runnerUp: string }
 export interface AudioFacts { tempo: TempoEstimate | null; key: KeyEstimate | null }
 
@@ -30,7 +31,8 @@ export function readKeyLogits(logits: ArrayLike<number>): KeyEstimate {
   const weights = values.map((v) => Math.exp(v - top));
   const total = weights.reduce((a, b) => a + b, 0);
   const order = values.map((_, i) => i).sort((a, b) => values[b] - values[a]);
-  return { key: KEY_CLASSES[order[0]], confidence: weights[order[0]] / total, runnerUp: KEY_CLASSES[order[1]] };
+  const best = order[0], relative = (best + 12) % 24;
+  return { key: KEY_CLASSES[best], confidence: (weights[best] + weights[relative]) / total, runnerUp: KEY_CLASSES[order.find((i) => i !== best && i !== relative)!] };
 }
 
 /** `seconds` of the signal around the point `at` (0–1), or all of it when it is shorter. */

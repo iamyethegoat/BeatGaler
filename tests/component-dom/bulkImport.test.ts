@@ -203,25 +203,24 @@ describe("BPM y tonalidad por el audio", () => {
     bulk.hide();
     for (let left = 2; left >= 0; left--) { answer(); await vi.waitFor(() => expect(bulk.getSnapshot().listening).toBe(left)); await Promise.resolve(); }
     expect(ports.fillDetails).toHaveBeenCalledTimes(3);
-    expect(ports.fillDetails).toHaveBeenCalledWith("id-AAA", { bpm: "140", key: "" });
+    expect(ports.fillDetails).toHaveBeenCalledWith("id-AAA", { bpm: "140", key: "cm" });
   });
   it("no se analiza lo que ya dicen el nombre o el archivo, ni nada con el interruptor apagado", async () => {
     const named = setup({});
-    await named.bulk.read([f("Luna 140bpm.mp3"), f("Sol cm.mp3")]); await named.bulk.start();
+    await named.bulk.read([f("Luna 140bpm.mp3"), f("Sol Cm.mp3"), f("Mar 140bpm cm.mp3")]); await named.bulk.start();
     await vi.waitFor(() => expect(named.bulk.getSnapshot().listening).toBe(0));
-    expect(named.ports.listen).toHaveBeenCalledTimes(1);
-    expect(named.ports.listen).toHaveBeenCalledWith(expect.objectContaining({ hearKey: false }));
+    expect((named.ports.listen as ReturnType<typeof vi.fn>).mock.calls.map(([asked]) => asked.tags)).toEqual([{ bpm: "140", key: "" }, { bpm: "", key: "cm" }]);
     const off = setup({});
     await off.bulk.read([f("AAA.mp3")]); off.bulk.setDetect(false); await off.bulk.start();
     expect(off.ports.listen).not.toHaveBeenCalled();
   });
-  it("un BPM dudoso y la key oída se quedan vacíos, y un análisis que falla no estropea nada", async () => {
-    const listen = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue({ bpm: heard("140", true), key: heard("cm") });
+  it("lo dudoso se queda vacío, y un análisis que falla no estropea nada", async () => {
+    const listen = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue({ bpm: heard("140", true), key: heard("cm") }).mockResolvedValueOnce({ bpm: heard("140", true), key: heard("cm", true) });
     const { bulk, ports } = setup({ listen });
-    await bulk.read([f("AAA.mp3"), f("BBB.mp3")]); await bulk.start();
+    await bulk.read([f("AAA.mp3"), f("BBB.mp3"), f("CCC.mp3")]); await bulk.start();
     await vi.waitFor(() => expect(bulk.getSnapshot().listening).toBe(0));
-    expect(bulk.getSnapshot()).toMatchObject({ added: 2, remaining: [], notes: [] });
-    expect((ports.fillDetails as ReturnType<typeof vi.fn>).mock.calls).toEqual([]);
+    expect(bulk.getSnapshot()).toMatchObject({ added: 3, remaining: [], notes: [] });
+    expect((ports.fillDetails as ReturnType<typeof vi.fn>).mock.calls).toEqual([["id-CCC", { bpm: "", key: "cm" }]]);
   });
   it("nunca pisa lo que el dueño escribió mientras tanto", async () => {
     const patchBeat = vi.fn(async () => ({ status: "ok" }) as never), with_ = (beat: object) => ({ patchBeat, getBeat: async () => ({ state: "ACTIVE", version: "7", bpm: "", key: "", ...beat }) as never });

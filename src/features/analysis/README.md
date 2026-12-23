@@ -2,7 +2,7 @@
 
 Propone BPM y tonalidad al añadir un beat. Corre **entero en el navegador** (Worker + WebAssembly): ningún byte pasa por el Cloud.
 
-**Estado (2026-12-23):** conectado a Bulk Upload (`src/features/import/bulk/`), **solo el BPM** (`hearKey: false`): con beats reales el BPM sale exacto en 114 de 130 y la tonalidad en 8 de 32.
+**Estado (2026-12-23):** conectado a Bulk Upload (`src/features/import/bulk/`), BPM y tonalidad. Lo dudoso (`review`) se deja vacío.
 
 ## Uso
 
@@ -45,19 +45,18 @@ Avisos completos en `models/LICENSES.txt`. Se regeneran con `scripts/analysis/bu
 ## Decisiones provisionales (ajustar con beats reales)
 
 - **90,5–181 BPM** (`tempo.ts`): 70 se propone como 140. Medido contra el tempo de 135 proyectos: con 85–170 fallaban los beats de 170–180, que salían a la mitad. A cambio, un boom bap a 80 o 90 saldrá al doble; para eso está la mitad. Examen reservado (200 beats con su proyecto, leído una vez): 171 de 187 exactos (91,4 %; 95 %: 87–95 %) donde el audio lleva de verdad el tempo del proyecto; 172 de 200 (86 %) sin descartar los 13 en los que no.
-- **Umbrales de `review`** (`REVIEW_BELOW`): BPM 0.8, tonalidad 0.6.
+- **Una tonalidad y su relativa cuentan como la misma** (decisión del propietario, 2026-12-23): C y Am tienen las mismas notas. Se guarda la que diga el modelo. Examen reservado (126 loops con tonalidad anotada, leído una vez): 105 aciertos (83,3 %; 95 %: 77–90 %); con el umbral de `review` se rellena el 90 % y acierta el 88 %. En 531 canciones completas de estilos variados: 76,5 %, y 84,5 % rellenando el 80 %. En 63 beats reales con proyecto, la tonalidad elegida es la que mejor encaja con sus notas en 53 (84 %).
+- **Umbrales de `review`** (`REVIEW_BELOW`): BPM 0.8, tonalidad 0.6 (sumando su relativa).
 
 ```
 node scripts/analysis/benchmark.mjs "<carpeta de beats>" --out resultados.csv
 ```
 
-La verdad sale del nombre de cada archivo o de `--truth verdad.csv` (`file,bpm,key`). Meta: BPM ≥ 95 %, tonalidad exacta ≥ 75 %.
+La verdad sale del nombre de cada archivo o de `--truth verdad.csv` (`file,bpm,key`). Meta: BPM ≥ 95 %, tonalidad ≥ 80 % contando la relativa como acierto.
 
 **Medido hasta hoy, solo con 24 beats sintéticos:** BPM 24/24, tonalidad 22/24. Con la progresión i-VI-III-VII, 15 de 18 menores salieron como su relativa mayor (Cm → D#). Prueba que el código funciona, **no** la precisión con trap real.
 
-## Pendiente: modelos propios de tonalidad y BPM
+## Pendiente
 
-1. Correr el benchmark con unos 200 beats reales. Ese grupo queda reservado: **nunca** se entrena con él.
-2. Reunir beats con BPM y tonalidad correctos, propios o de productores que den permiso expreso. No usar audio de usuarios sin ese permiso.
-3. Tonalidad primero (código de entrenamiento de Keysh, MIT; **no** sus pesos, que son no comerciales). BPM después, solo si el benchmark lo pide.
-4. Un modelo nuevo entra solo si gana al actual en el grupo reservado. Se cambia el `.onnx` y, si cambia su entrada, `signal.ts`.
+- BPM: los beats de 78–90 salen al doble. El examen reservado de BPM y el de tonalidad ya se leyeron: para confirmar otra mejora hace falta un grupo nuevo.
+- Un modelo de tonalidad distinto entra solo si gana al actual en un grupo reservado. No entrenar con audio de usuarios sin permiso expreso.

@@ -24,7 +24,7 @@ describe("BulkWindow", () => {
   it("dice cuántos hay, deja verlos y quitarlos, y sube", () => {
     const { bulk, press } = mount({});
     expect(host.textContent).toContain("2 beats");
-    press("Find BPM");
+    press("Find BPM and key");
     expect(bulk.setDetect).toHaveBeenCalledWith(false);
     press("See the beats"); press("Leave out Luna");
     expect(bulk.remove).toHaveBeenCalledWith("Luna");
