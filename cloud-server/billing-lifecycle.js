@@ -444,6 +444,18 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
     ]);
   }
 
+  // Meses gratis por invitar (0115): el primer pedido pagado con importe de una cuenta invitada premia a quien la invitó.
+  // Idempotente en SQL (una fila por invitada), así que reentregas y eventos en desorden no dan otro mes.
+  if (projection.status === 'succeeded' && projection.amountMinor > 0) {
+    await client.query('SELECT referral_order_paid($1,$2)', [userId, providerOrderId]);
+  } else if (projection.fullRefund) {
+    // Un reembolso solo anula el mes que aún no se aplicó; el ya concedido se queda (decisión del dueño: no se quitan meses).
+    await client.query(`
+      UPDATE referral_rewards SET state='CANCELED', updated_at=now()
+      WHERE invitee_id=$1 AND state='PENDING' AND period_to IS NULL
+    `, [userId]);
+  }
+
   if (providerCheckoutId && ['succeeded','partially_refunded','refunded'].includes(projection.status)) {
     await client.query(`
       UPDATE billing_checkout_requests

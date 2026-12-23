@@ -60,7 +60,8 @@
 .bgl-invite b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
 .bgl-invite small { font-size: 12px; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bgl-invite small:first-of-type { color: var(--bg-text-2); }
-.bgl-invite small.bgl-invite-rule { white-space: normal; margin-top: 2px; }
+.bgl-invite small.bgl-invite-rule, .bgl-invite small.bgl-invite-months { white-space: normal; margin-top: 2px; }
+.bgl-invite small.bgl-invite-months + .bgl-invite-months { margin-top: 0; color: var(--bg-text-2); }
 
 /* The editor as an object over the Gallery (Edit profile → picture): the Edit width. */
 .bgo-layer .bg-object:has(> .bgl-editor) { width: 908px; }

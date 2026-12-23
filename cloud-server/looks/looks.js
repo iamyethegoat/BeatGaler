@@ -90,6 +90,7 @@ const INVITES_SQL = `SELECT (SELECT handle FROM catalog_public_profiles WHERE us
     count(*) FILTER (WHERE joined_at IS NOT NULL)::int AS joined, count(*) FILTER (WHERE paid_at IS NOT NULL)::int AS paid,
     count(*) FILTER (WHERE joined_at >= look_month_start(now()))::int AS joined_month,
     count(*) FILTER (WHERE joined_at IS NULL)::int AS pending, look_invite_qualify_beats() AS qualify_beats,
+    (SELECT count(*)::int FROM referral_rewards r WHERE r.inviter_id = $1 AND r.state IN ('PENDING', 'GRANTED')) AS months_earned,
     to_char(look_month_start(now()) AT TIME ZONE 'UTC', 'YYYY-MM') AS month, look_month_start(now()) + interval '1 month' AS resets_at
   FROM look_invites WHERE inviter_id = $1`;
 // Los premios de este mes (0111 look_invite_picks) y si ya los tienes.
@@ -131,8 +132,9 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
     // Tu link de invitación y cuántas cuentan (solo con perfil creado: se ve en Edit profile, junto a los candados).
     // El link es tu @ (handle de tu perfil público); sin @ todavía, handle null y la Web no muestra el link.
     // pending: quienes entraron con tu link y aún no cuentan (0112: cuentan con el correo verificado y 5 beats subidos).
+    // monthsEarned: meses gratis ganados (0115: uno por cada invitada que pagó, tope 12 al año).
     const invite = profile ? { handle: inv.handle, joined: inv.joined, paid: inv.paid, month: inv.month, joinedThisMonth: inv.joined_month, resetsAt, tiers,
-      pending: inv.pending, qualify: { verifiedEmail: true, beats: inv.qualify_beats } } : null;
+      pending: inv.pending, monthsEarned: inv.months_earned, qualify: { verifiedEmail: true, beats: inv.qualify_beats } } : null;
     // Sin perfil, la versión es 0 más las piezas que ya tiene, para que el ETag cambie cuando llega una.
     return {
       invite,

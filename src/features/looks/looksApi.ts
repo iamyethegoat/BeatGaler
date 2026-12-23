@@ -19,7 +19,9 @@ export interface InviteState {
   handle: string | null; joined: number; month: string; joinedThisMonth: number; resetsAt: string;
   tiers: { target: number; item: LookPiece; owned: boolean }[];
   /** Came in with the link and do not count yet (0112: they count with a verified email and 5 beats uploaded). */
-  pending?: number; qualify?: { verifiedEmail: boolean; beats: number };
+  pending?: number;
+  /** Friends who subscribed, and the free months they earned you (one each, at most 12 a year). */
+  paid?: number; monthsEarned?: number; qualify?: { verifiedEmail: boolean; beats: number };
 }
 export interface LooksMe {
   created: boolean; setup: "NONE" | "STARTED" | "DONE"; version: string; layers: LookLayer[]; equipped: Partial<Record<LookSlot, string>>;

@@ -2,13 +2,14 @@
 
 const crypto = require('crypto');
 const { createBillingLifecycle, createBillingProviderActionWorker } = require('./billing-lifecycle');
+const { createReferralRewardWorker } = require('./billing-referral-rewards');
 
 const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_BATCH_SIZE = 25;
 
 function createLifecycleWorker({ pool, adapter, inbox, pollMs = DEFAULT_POLL_MS, batchSize = DEFAULT_BATCH_SIZE,
   onError = () => {}, onProcessed = () => {}, lifecycleFactory = createBillingLifecycle,
-  actionWorkerFactory = createBillingProviderActionWorker } = {}) {
+  actionWorkerFactory = createBillingProviderActionWorker, referralWorkerFactory = createReferralRewardWorker } = {}) {
   if (!pool || !inbox || inbox.provider !== 'polar' || adapter?.provider !== 'polar' ||
       !['sandbox', 'production'].includes(adapter.environment) || inbox.environment !== adapter.environment ||
       !Number.isInteger(pollMs) || pollMs < 100 || !Number.isInteger(batchSize) || batchSize < 1) {
@@ -16,6 +17,8 @@ function createLifecycleWorker({ pool, adapter, inbox, pollMs = DEFAULT_POLL_MS,
   }
   const lifecycle = lifecycleFactory({ adapter });
   const actions = actionWorkerFactory({ pool, adapter });
+  // Meses gratis por invitar (0115): solo con un adaptador que sepa mover el cobro; sin él quedan pendientes.
+  const referrals = typeof adapter.rescheduleSubscriptionRenewal === 'function' ? referralWorkerFactory({ pool, adapter }) : null;
   const workerId = `lifecycle_${crypto.randomUUID()}`;
   let running = false;
   let timer = null;
@@ -41,6 +44,12 @@ function createLifecycleWorker({ pool, adapter, inbox, pollMs = DEFAULT_POLL_MS,
       let result;
       try { result = await actions.processNext({ workerId }); }
       catch (error) { report('action', error?.code || 'BILLING_ACTION_PROCESS_FAILED'); break; }
+      if (!result) break;
+    }
+    for (let rewards = 0; referrals && rewards < batchSize && running; rewards += 1) {
+      let result;
+      try { result = await referrals.processNext(); }
+      catch (error) { report('referral', error?.code || 'BILLING_REFERRAL_REWARD_FAILED'); break; }
       if (!result) break;
     }
     return { events, providerActions };

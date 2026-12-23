@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileLook } from "../../src/features/looks/ProfileLook";
-import { LookEditor, goalText, pieceLayers } from "../../src/features/looks/LookEditor";
+import { InviteRow, LookEditor, goalText, inviteMonths, pieceLayers } from "../../src/features/looks/LookEditor";
 import { previewLayers, type LookLayer, type LookPiece, type LooksApi, type LooksMe } from "../../src/features/looks/looksApi";
 import { captureInviteLink, claimPendingInvite, inviteHandleOf, pendingInvite } from "../../src/features/looks/inviteLink";
 import { ROLL_TOTAL_MS, rollPlan, rollPosition, wallPictures } from "../../src/features/looks/CreateProfileFlow";
@@ -125,6 +125,15 @@ describe("LookEditor", () => {
     expect(host.querySelector(".bgl-invite")!.textContent).toContain("beatgaler.com/i/goat_host");
     expect(host.querySelector(".bgl-invite")!.textContent).toContain("1 this month · 2 on the way");
     expect(host.querySelector(".bgl-invite-rule")!.textContent).toBe("A friend counts once they verify their email and upload 5 beats.");
+  });
+  it("the invite row says what inviting earns: one free month for each friend who subscribes, and the count so far", async () => {
+    const me = makeMe();
+    await render(<InviteRow me={{ ...me, invite: { ...me.invite!, joined: 5, paid: 2, monthsEarned: 2 } }} />);
+    const lines = Array.from(host.querySelectorAll(".bgl-invite-months")).map((line) => line.textContent);
+    expect(lines).toEqual(["Earn 1 free month for every friend who subscribes.", "5 invited · 2 subscribed · 3 not yet · 2 free months earned"]);
+    expect(inviteMonths({ joined: 1, paid: 1, monthsEarned: 1 })).toBe("1 invited · 1 subscribed · 0 not yet · 1 free month earned");
+    // An older server answer without the new counts still reads as nothing earned yet.
+    expect(inviteMonths({ joined: 1 })).toBe("1 invited · 0 subscribed · 1 not yet · 0 free months earned");
   });
   it("a piece alone sits on a plain silhouette; a light one on a dark silhouette", () => {
     expect(pieceLayers(HAT).map((l) => l.slot)).toEqual(["BACKGROUND", "SILHOUETTE", "HAT"]);

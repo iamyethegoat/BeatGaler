@@ -42,6 +42,11 @@ export function inviteRule(invite: Pick<InviteState, "qualify">): string {
   const beats = invite.qualify?.beats ?? 5;
   return `A friend counts once they verify their email and upload ${beats} ${beats === 1 ? "beat" : "beats"}.`;
 }
+/** One free month for each friend who subscribes: how many came, how many pay and what that earned. */
+export function inviteMonths(invite: Pick<InviteState, "joined" | "paid" | "monthsEarned">): string {
+  const paid = invite.paid ?? 0, months = invite.monthsEarned ?? 0;
+  return `${invite.joined} invited · ${paid} subscribed · ${Math.max(0, invite.joined - paid)} not yet · ${months} free ${months === 1 ? "month" : "months"} earned`;
+}
 const resetDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: boolean; isNew?: boolean; onPick: () => void }) {
@@ -81,7 +86,9 @@ export function InviteRow({ me, onCopied }: { me: LooksMe; onCopied?: () => void
       <span className="bgl-invite-icon"><Icon name="gift" /></span>
       <div><b>Invite friends</b><small>{address}</small>
         <small>{[`${invite.joinedThisMonth} this month`, invite.pending ? `${invite.pending} on the way` : null, `starts again ${resetDay(invite.resetsAt)}`].filter(Boolean).join(" · ")}</small>
-        <small className="bgl-invite-rule">{inviteRule(invite)}</small></div>
+        <small className="bgl-invite-rule">{inviteRule(invite)}</small>
+        <small className="bgl-invite-months">Earn 1 free month for every friend who subscribes.</small>
+        <small className="bgl-invite-months">{inviteMonths(invite)}</small></div>
       <Button size={36} onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
     </div>
   );
