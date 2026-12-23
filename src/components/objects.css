@@ -177,3 +177,11 @@ button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-files .bg-row-text > small { flex: 1; min-width: 0; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-right > .bgo-error { margin: 12px 0 0; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-foot { margin-top: auto; padding-top: var(--g); }
+
+/* Phone: the beat's editor is a full-height sheet with one column: cover, then name and facts in two columns. */
+:root[data-phone] .bgo-beat, :root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 0 4px; --cover: 160px; }
+:root[data-phone] .bgo-beat .bgo-beat-cover, :root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-cover { width: 160px; height: 160px; margin: 0 auto; }
+:root[data-phone] .bgo-beat h2 { font-size: 26px; margin-right: 0; }
+:root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-name { width: 100%; }
+:root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit], :root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-facts[data-edit][data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:root[data-phone] .bgo-layer[data-kind="beat"] .bg-scrim > .bg-object, :root[data-phone] .bgo-layer[data-kind="beat"] .bg-object:has(.bgo-beat) { width: 100%; height: calc(100dvh - var(--safe-top) - 8px); max-height: none; }

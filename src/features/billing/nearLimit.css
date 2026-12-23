@@ -2,3 +2,8 @@
 .bg-floating-notices.bgl-near-limit { top: auto; bottom: 24px; }
 .bg-floating-notices.bgl-near-limit.is-lifted { bottom: 104px; }
 .bgl-near-limit .bg-floating-notice > .bg-btn { flex: none; }
+
+/* Phone: a card at the bottom, over the small player. */
+:root[data-phone] .bg-floating-notices.bgl-near-limit { left: 12px; right: 12px; bottom: calc(12px + var(--safe-bottom)); transform: none; }
+:root[data-phone] .bg-floating-notices.bgl-near-limit.is-lifted { bottom: calc(84px + var(--safe-bottom)); }
+:root[data-phone] .bgl-near-limit .bg-floating-notice { width: 100%; max-width: none; }

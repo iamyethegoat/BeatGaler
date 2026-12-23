@@ -118,3 +118,13 @@
   .bgst-settings > nav > button { flex: none; white-space: nowrap; }
   .bgst-plans { grid-template-columns: 1fr; }
 }
+
+/* Phone: Settings is the profile page (PushPage). Grouped glass rows under the picture; the panes pushed from it fill the page. */
+:root[data-phone] .bgst-phone { display: grid; gap: 16px; padding: 0 16px calc(24px + var(--safe-bottom)); }
+:root[data-phone] .bgst-me { display: grid; justify-items: center; gap: 10px; padding: 8px 0 4px; }
+:root[data-phone] .bgst-me > h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.3px; }
+:root[data-phone] .bgst-me > div { display: flex; gap: 8px; }
+:root[data-phone] .bgst-phone .bg-list { border-radius: var(--bg-r-24); background: var(--bg-fill-1); overflow: hidden; }
+:root[data-phone] .bg-push-page > .bgst-pane { padding: 0 16px calc(24px + var(--safe-bottom)); }
+:root[data-phone] .bg-push-page .bgst-pane > header { margin: 0 0 12px; }
+:root[data-phone] .bg-push-page .bgst-body { overflow: visible; }
