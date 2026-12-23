@@ -3,6 +3,7 @@
 const { createExternalWaitLock } = require('./postgres-external-wait');
 const { admitSession } = require('./identity-admission');
 const { textRequirer } = require('./billing-safe-log');
+const { discountOpen, isBetaTester } = require('./beta-testers');
 
 const crypto = require('crypto');
 
@@ -270,9 +271,10 @@ function createPersistentCheckoutService({
     if ((seen !== null && !Number.isSafeInteger(seen)) || (seen === null && offer.priceFromProvider)) {
       throw new PersistentCheckoutError('The price shown is required.', 'BILLING_CHECKOUT_INVALID_REQUEST');
     }
-    if (seen !== null && seen !== offer.amountMinor) {
-      throw new PersistentCheckoutError('The price changed. Check it and try again.', 'BILLING_OFFER_PRICE_CHANGED');
-    }
+    // Inside the beta discount window an offer may have a second price, for beta testers alone (decided under the lock below).
+    const betaPrice = discountOpen(new Date(now()).getTime()) && typeof adapter.betaPrice === 'function' ? adapter.betaPrice(offer.id) : null;
+    const priceChanged = () => new PersistentCheckoutError('The price changed. Check it and try again.', 'BILLING_OFFER_PRICE_CHANGED');
+    if (seen !== null && seen !== offer.amountMinor && seen !== betaPrice?.amountMinor) throw priceChanged();
 
     const requestHash = checkoutRequestHash({
       offerId: offer.id,
@@ -351,6 +353,10 @@ function createPersistentCheckoutService({
         );
       }
 
+      // Whoever held a beta place pays the beta price inside the window; nobody else can be charged it, whatever the page sent.
+      const betaTester = Boolean(betaPrice) && await isBetaTester(client, userId);
+      if (seen !== null && seen !== (betaTester ? betaPrice.amountMinor : offer.amountMinor)) throw priceChanged();
+
       await client.query(`
         INSERT INTO billing_checkout_requests(
           user_id,request_id,offer_id,request_hash_sha256,provider,provider_environment,state,created_at,updated_at
@@ -363,6 +369,7 @@ function createPersistentCheckoutService({
           offerId: offer.id,
           userId,
           email,
+          betaTester,
           successUrl: normalizedSuccessUrl,
           returnUrl: normalizedReturnUrl,
         }));

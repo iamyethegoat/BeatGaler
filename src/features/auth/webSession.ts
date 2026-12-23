@@ -34,6 +34,8 @@ export interface BeatGalerPlanPrice {
   amount_minor: number; currency: string; interval: BeatGalerBillingInterval | null; offer_id: string | null;
   /** A discounted price: the full price in Polar, and whether the discount is only for the first year. */
   list_amount_minor?: number; discount_first_year?: boolean;
+  /** What a beta tester pays inside the beta discount window, and (once that price is the one shown) when the window closes. */
+  beta_amount_minor?: number; discount_until?: number;
 }
 export interface BeatGalerPlanDefinition {
   id: BeatGalerPlanId;
@@ -77,6 +79,10 @@ export interface BeatGalerAccount {
       max_simultaneous_sessions?: number | null;
     };
     referral?: { rewarded_referrals_per_month: number; reward_plan_id: string; reward_days: number };
+    /** Only for a beta tester (now or once): the beta's dates. The discount window is [discount_from, discount_until). */
+    beta?: { ends_at: number; notice_from: number; discount_from: number; discount_until: number };
+    /** Only for BeatGaler's owner: Settings shows the row that creates beta links. */
+    beta_links?: boolean;
     access?: {
       commercialPlanId: BeatGalerPlanId;
       commercialAccessPlanId?: BeatGalerPlanId | null;
@@ -383,6 +389,36 @@ export async function getBeatGalerCurrentPlan(): Promise<NonNullable<BeatGalerAc
   const result = await fetchJson(`${base}/plans/me`, { headers, credentials: "include" });
   if (!result?.plan?.effective_plan_id) throw new Error("Current plan is unavailable.");
   return result.plan;
+}
+
+/** Redeems a personal beta link (beatgaler.com/beta/<code>) for this account. Asking again gives the same answer. */
+export async function claimBeatGalerBeta(code: string): Promise<{ result: "ok" | "invalid" | "ended"; until: number }> {
+  const token = getBeatGalerAuthToken();
+  if (!token) throw new Error("Session expired. Sign in again.");
+  const beta = (await authRequest("/billing/beta/claim", { code }, token))?.beta;
+  if (!["ok", "invalid", "ended"].includes(beta?.result)) throw new Error("The beta is unavailable.");
+  return { result: beta.result, until: Number(beta.until) };
+}
+
+export interface BeatGalerBetaLink { code: string; created_at: number; used: boolean; used_by: string | null }
+
+/** The owner's beta links, newest first (asked only for the account whose plan says `beta_links`). */
+export async function listBeatGalerBetaLinks(): Promise<BeatGalerBetaLink[]> {
+  const token = getBeatGalerAuthToken();
+  if (!token) throw new Error("Session expired. Sign in again.");
+  const headers: Record<string, string> = {};
+  if (token !== BROWSER_SESSION_SENTINEL) headers.Authorization = `Bearer ${token}`;
+  const result = await fetchJson(`${await resolveBeatGalerCloudApi()}/billing/beta/links`, { headers, credentials: "include" });
+  return Array.isArray(result?.links) ? result.links : [];
+}
+
+/** Creates one more personal beta link (the owner only). */
+export async function createBeatGalerBetaLink(): Promise<BeatGalerBetaLink> {
+  const token = getBeatGalerAuthToken();
+  if (!token) throw new Error("Session expired. Sign in again.");
+  const link = (await authRequest("/billing/beta/links", {}, token))?.link;
+  if (typeof link?.code !== "string") throw new Error("The link could not be created.");
+  return link;
 }
 
 export async function listBeatGalerSessions(): Promise<BeatGalerSessionInfo[]> {

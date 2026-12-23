@@ -1,3 +1,4 @@
+import { betaDate } from "./betaLink";
 import type { BeatGalerAccount, BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId, BeatGalerPlanPrice } from "../auth/webSession";
 
 export type CurrentPlan = NonNullable<BeatGalerAccount["plan"]>;
@@ -11,6 +12,25 @@ export function canUpgrade(plan: CurrentPlan | null): boolean {
   return plan !== null && plan.effective_plan_id !== "highest_paid";
 }
 
+/** Where a beta tester who does not pay yet is in the beta's calendar: its last two weeks ("ending"), the days the beta
+ *  discount can be used ("discount"), or neither. Null for anyone else. */
+export function betaPhase(plan: Pick<CurrentPlan, "beta" | "base_plan_id"> | null, now: number): "ending" | "discount" | null {
+  const beta = plan?.beta;
+  if (!beta || plan.base_plan_id !== "free") return null;
+  if (now >= beta.notice_from && now <= beta.ends_at) return "ending";
+  return now >= beta.discount_from && now < beta.discount_until ? "discount" : null;
+}
+
+/** The catalog a person is shown: inside the discount window, a beta tester gets the beta price of each offer that has one,
+ *  against its full price, as a discount that ends with the window. Galer Cloud charges the same (and only them). */
+export function betaCatalog(catalog: BeatGalerPlanDefinition[], plan: CurrentPlan | null, now: number): BeatGalerPlanDefinition[] {
+  if (betaPhase(plan, now) !== "discount" || !catalog.some(item => (item.prices ?? [item.price]).some(price => price?.beta_amount_minor))) return catalog;
+  const until = plan!.beta!.discount_until;
+  const shown = (price: BeatGalerPlanPrice): BeatGalerPlanPrice => price.beta_amount_minor
+    ? { ...price, amount_minor: price.beta_amount_minor, list_amount_minor: price.list_amount_minor ?? price.amount_minor, discount_first_year: true, discount_until: until } : price;
+  return catalog.map(item => ({ ...item, ...(item.price ? { price: shown(item.price) } : {}), ...(item.prices ? { prices: item.prices.map(shown) } : {}) }));
+}
+
 export function planStatus(plan: CurrentPlan, catalog: BeatGalerPlanDefinition[]): string[] {
   const access = plan.access;
   if (!access) return plan.effective_until ? [`Access through ${date(plan.effective_until)}`] : [];
@@ -21,6 +41,8 @@ export function planStatus(plan: CurrentPlan, catalog: BeatGalerPlanDefinition[]
     if (billing.graceUntil) lines.push(`Your ${plan.label} access remains active during the grace period until ${date(billing.graceUntil)}.`);
   } else if (billing.cancelAtPeriodEnd && access.commercialAccessPlanId === plan.effective_plan_id && billing.paidThrough) {
     lines.push(`Canceled — access remains until ${date(billing.paidThrough)}`);
+  } else if (plan.access_source === "beta_tester" && plan.effective_until) {
+    lines.push(`Beta tester · ${plan.label} free until ${betaDate(plan.effective_until)}`);
   } else if (plan.effective_plan_id !== "free" && plan.effective_until) {
     lines.push(`Access through ${date(plan.effective_until)}`);
   }
@@ -64,13 +86,14 @@ export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): bo
 
 /** A discounted price as the card shows it: the full price struck through and the saving in dollars, exact to the cent (Polar's
  *  payment page charges the same). `saving` is per charge: a year for a yearly price, a month for a monthly one. Null without a discount. */
-export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; saving: string; firstYear: boolean } | null {
+export function planDiscount(plan: BeatGalerPlanDefinition, interval: BeatGalerBillingInterval): { before: string; saving: string; firstYear: boolean; /** Its last day, when it has one: «Apr 14». */ ends?: string } | null {
   const price = planOffer(plan, interval);
   const list = price?.list_amount_minor;
   if (!price || price.currency !== "usd" || !list || list <= price.amount_minor) return null;
   // A yearly price is shown per month like the price itself, so the struck price compares with it; rounded down so it never overstates the saving.
   const before = interval === "year" ? Math.floor(list / 12) : list;
-  return { before: `USD ${(before / 100).toFixed(2)}`, saving: `USD ${((list - price.amount_minor) / 100).toFixed(2)}`, firstYear: price.discount_first_year === true };
+  return { before: `USD ${(before / 100).toFixed(2)}`, saving: `USD ${((list - price.amount_minor) / 100).toFixed(2)}`, firstYear: price.discount_first_year === true,
+    ...(price.discount_until ? { ends: betaDate(price.discount_until - 1, false) } : {}) };
 }
 
 const PER: Record<BeatGalerBillingInterval, string> = { month: "/ month", year: "/ year" };

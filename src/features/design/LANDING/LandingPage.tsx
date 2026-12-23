@@ -3,6 +3,7 @@ import { openInApp } from "../../../app/inAppNavigation";
 import { campaignProps, track } from "../../analytics/analytics";
 import "../shared/tokens.css";
 import "./landing.css";
+import { BetaTag } from "../../../design-system/BetaTag";
 import { SiteFooter } from "./SiteFooter";
 import cover1 from "./covers/cover-01.jpg";
 import cover2 from "./covers/cover-02.jpg";
@@ -167,7 +168,7 @@ export default function LandingPage({ behind = false }: { behind?: boolean }) {
   useEffect(() => { if (!behind) track("landing_viewed", campaignProps(window.location.search, document.referrer)); }, [behind]);
   return <div className="bg-design lab-landing-page" {...(behind ? BEHIND : PUBLIC)}>
     <header className="lab-landing-header">
-      <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer</a>
+      <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer<BetaTag /></a>
     </header>
     <main>
     <div className="lab-landing-hero">

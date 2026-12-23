@@ -8,6 +8,7 @@ const {
   FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS, FAIR_USE_QUICK_PACK_BEATS,
 } = require('./plan-definitions');
 const { publicPlanState } = require('./plans');
+const { betaDates } = require('./beta-testers');
 
 function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
   const source = access.accessSources
@@ -62,7 +63,7 @@ function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
 async function readUserAccess(db, userId, clock) {
   const subscription = (await db.query('SELECT * FROM billing_subscription_state WHERE user_id=$1', [userId])).rows[0] || null;
   const grants = (await db.query('SELECT * FROM entitlements WHERE user_id=$1 ORDER BY starts_at,id', [userId])).rows;
-  return { subscription, access: resolveBillingAccess({ subscription, grants, now: clock() }) };
+  return { subscription, grants, access: resolveBillingAccess({ subscription, grants, now: clock() }) };
 }
 
 // Catalog quotas. A commercial quota without limit (null) is admitted up to the fair-use cap: the catalog never runs without a ceiling.
@@ -97,10 +98,12 @@ function createAccessRuntime({ pool = null, now = Date.now } = {}) {
   }
   async function resolveUserPlan(user) {
     if (!db) return publicPlanState(user); // JSON-only legacy development mode.
-    const { subscription, access } = await load(user);
+    const { subscription, grants, access } = await load(user);
     const initialCheckoutAllowed = !subscription?.provider_subscription_id ||
       (subscription.ended_at && new Date(subscription.ended_at).getTime() <= now());
-    return publicPlanFromAccess(access, Boolean(initialCheckoutAllowed));
+    const beta = betaDates(grants);
+    // `beta`: only for a beta tester (now or once), with the dates the Web's beta notices and prices follow.
+    return { ...publicPlanFromAccess(access, Boolean(initialCheckoutAllowed)), ...(beta ? { beta } : {}) };
   }
   return Object.freeze({
     usesPostgres: Boolean(db),

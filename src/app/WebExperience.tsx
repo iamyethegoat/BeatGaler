@@ -4,6 +4,7 @@ import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
 import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
 import { captureInviteLink } from "../features/looks/inviteLink";
+import { captureBetaLink } from "../features/billing/betaLink";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
@@ -35,6 +36,8 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
 function entryPath() {
   // Ola 8: an invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
   captureInviteLink(window.location, window.history);
+  // The beta link (/beta) likewise: the place is claimed once there is an account.
+  captureBetaLink(window.location, window.history);
   const path = window.location.pathname.replace(/\/$/, "") || "/";
   const remembered = hasPossibleWebSession();
   if (!(path === "/" && (remembered || new URLSearchParams(window.location.search).has("bgPage"))) && !(path === "/create" && remembered)) return path;

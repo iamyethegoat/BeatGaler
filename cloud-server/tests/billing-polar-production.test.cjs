@@ -217,3 +217,8 @@ test('production startup fails closed on provider identity and remote mapping mi
   }) });
   assert.deepEqual(await runtime.initialize(), { ready: false, failureCode: 'WEB_BILLING_MAPPING_MISMATCH' });
 });
+
+test('production reads the optional beta discount of the environment in use', () => {
+  assert.equal(readPolarProductionConfig(environment()).betaDiscountId, null);
+  assert.equal(readPolarProductionConfig({ ...environment(), POLAR_BETA_DISCOUNT_ID: 'production-beta-discount' }).betaDiscountId, 'production-beta-discount');
+});

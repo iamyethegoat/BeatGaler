@@ -267,6 +267,18 @@
       [401,"webJson",{"error":"string"}],
       [503,"webNoStore",{"code":"string","error":"string"}]
     ],
+    "POST /billing/beta/claim": [
+      [401,"webJson",{"error":"string"}],
+      [503,"webNoStore",{"code":"string","error":"string"}]
+    ],
+    "GET /billing/beta/links": [
+      [401,"webJson",{"error":"string"}],
+      [404,"webNoStore",{"code":"string","error":"string"}]
+    ],
+    "POST /billing/beta/links": [
+      [401,"webJson",{"error":"string"}],
+      [404,"webNoStore",{"code":"string","error":"string"}]
+    ],
     "POST /image/fetch": [
       [401,"webJson",{"error":"string"}],
       [400,"webJson",{"error":"string"}]
