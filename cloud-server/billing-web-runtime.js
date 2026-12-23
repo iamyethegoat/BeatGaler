@@ -29,6 +29,8 @@ class WebBillingUnavailableError extends Error {
 const publicPrice = (offer, currency) => ({
   amount_minor: offer.amountMinor, currency, interval: offer.interval, offer_id: offer.id,
   ...(offer.listMinor > offer.amountMinor ? { list_amount_minor: offer.listMinor, discount_first_year: Boolean(offer.firstYearOnly) } : {}),
+  // What a beta tester pays inside the beta discount window (the Web shows it only to them; the checkout checks who buys).
+  ...(offer.betaMinor ? { beta_amount_minor: offer.betaMinor } : {}),
 });
 
 // `prices`: one entry per interval the plan can be bought with (monthly first). A yearly price shows only while its Polar
@@ -135,11 +137,16 @@ function createWebBillingRuntime({ env = requiredEnv(), adapterFactory = createP
       if (ready && !refreshing && now() - pricesReadAt >= PROVIDER_PRICE_TTL_MS) {
         refreshing = adapter.refreshOfferPrices().catch(() => {}).finally(() => { pricesReadAt = now(); refreshing = null; });
       }
-      return publicPlanCatalog(catalog, offer => {
+      const sold = offer => {
         if (!offer.salesEnabled) return null;
         if (!offer.priceFromProvider) return ready ? (offer.checkoutReady ? offer : null) : offer.interval === 'month' ? offer : null;
         const price = ready && offer.checkoutReady ? adapter.offerPrice(offer.id) : null;
         return price ? { ...offer, amountMinor: price.amountMinor, listMinor: price.listMinor, firstYearOnly: price.firstYearOnly } : null;
+      };
+      return publicPlanCatalog(catalog, offer => {
+        const shown = sold(offer);
+        const beta = shown && ready && typeof adapter.betaPrice === 'function' ? adapter.betaPrice(offer.id) : null;
+        return beta ? { ...shown, betaMinor: beta.amountMinor } : shown;
       }).map(plan => ({ ...plan, checkout_available: ready && plan.prices.length > 0 }));
     },
     /** Waits for a background price read, if one runs (tests and the preflight). */

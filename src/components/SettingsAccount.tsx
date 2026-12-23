@@ -9,6 +9,7 @@ import {
   reauthenticateBeatGalerPassword, reauthenticateBeatGalerProvider, resendBeatGalerEmailChange, startBeatGalerEmailChange,
   type BeatGalerAccount, type OAuthProvider,
 } from "../features/auth/webSession";
+import { BetaLinks } from "../features/billing/BetaLinks";
 import { planStatus } from "../features/billing/billingPresentation";
 import { profileAddress } from "../features/profile/myProfileApi";
 import type { Plans } from "../features/billing/usePlans";
@@ -268,6 +269,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
           note={plans.current ? <><span data-testid="account-current-plan">{plans.current.label}</span>{planStatusLines.map(line => ` · ${line}`).join("")}</>
             : plans.currentLoading ? "Checking…" : "Unavailable"}
           end={<Button size={36} onClick={onViewPlans}>View plans</Button>} />
+        {plans.current?.beta_links && <BetaLinks />}
         {account && <AccountSecurityActions model={m} account={account} />}
       </List>
 

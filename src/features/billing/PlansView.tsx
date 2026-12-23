@@ -70,7 +70,7 @@ export default function PlansView({ plans, entry, reason }: Props) {
               <b>{isCurrent ? <><span data-testid="settings-current-plan">{plan.label}</span><CurrentTag /></> : plan.label}</b>{line && <span>{line}</span>}
               {price && <div className="bgst-price"><b>{price.currency && <small>{price.currency} </small>}{price.amount}</b>{price.per && <small>{" "}{price.per}</small>}</div>}
               {price?.billed && <span className="bgst-plan-billed">{price.billed}</span>}
-              {discount && <span className="bgst-plan-saving"><s aria-label={`Full price ${discount.before}`}>{discount.before}</s><b>Save {discount.saving}</b>{interval === "year" ? (discount.firstYear ? " the first year" : " a year") : " a month"}</span>}
+              {discount && <span className="bgst-plan-saving"><s aria-label={`Full price ${discount.before}`}>{discount.before}</s><b>Save {discount.saving}</b>{interval === "year" ? (discount.firstYear ? " the first year" : " a year") : " a month"}{discount.ends && ` — ends ${discount.ends}`}</span>}
               <ul>{planFeatures(plan).map(feature => <li key={feature}><Icon name="check" />{feature}</li>)}</ul>
               {isCurrent ? <>
                 {status.length > 0 && <p className="bgst-plan-note">{status.join(" · ")}</p>}

@@ -156,6 +156,22 @@ test('a Polar discount reaches the catalog with its full price, so the card show
   assert.deepEqual(year[2], { amount_minor: 11999, currency: 'usd', interval: 'year', offer_id: 'highest_paid_annual_v1' });
 });
 
+test('the beta price of an offer reaches the catalog beside its normal price; an offer without one is unchanged', async () => {
+  const yearly = { paid_entry_annual_v1: { amountMinor: 4900, listMinor: 8388, firstYearOnly: true }, highest_paid_annual_v1: 11999 };
+  const beta = { paid_entry_monthly_v1: { amountMinor: 210, listMinor: 699 }, paid_entry_annual_v1: { amountMinor: 2516, listMinor: 8388 } };
+  const runtime = createWebBillingRuntime({ env: yearlyEnv(), adapterFactory: input => ({ ...fakeAdapter(input, { yearly }), betaPrice: offerId => beta[offerId] || null }) });
+  // Before Polar is verified nothing of the provider shows, the beta price included.
+  assert.equal(runtime.planCatalog().some(plan => plan.prices.some(price => 'beta_amount_minor' in price)), false);
+  await runtime.initialize();
+  const [, entry, highest] = runtime.planCatalog();
+  assert.deepEqual(entry.prices, [
+    { amount_minor: 699, currency: 'usd', interval: 'month', offer_id: 'paid_entry_monthly_v1', beta_amount_minor: 210 },
+    { amount_minor: 4900, currency: 'usd', interval: 'year', offer_id: 'paid_entry_annual_v1', list_amount_minor: 8388, discount_first_year: true, beta_amount_minor: 2516 },
+  ]);
+  assert.equal(entry.price.beta_amount_minor, 210);
+  assert.equal(highest.prices.some(price => 'beta_amount_minor' in price), false);
+});
+
 test('a half-configured or duplicate yearly product stops billing; a yearly price that cannot be read only hides yearly', async () => {
   for (const [testEnv, code] of [
     [{ ...yearlyEnv(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry' }, 'POLAR_SANDBOX_MAPPING_DUPLICATE'],

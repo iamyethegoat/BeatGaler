@@ -3,13 +3,18 @@
 // más, se quedan allí y se muestran los planes; cuando vuelve a haber sitio se reintenta, como el beat rechazado.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlansEntry, PlansSource } from "../../billing/checkout";
+import { betaClaimNotice } from "../../billing/betaLink";
 import { usePlans } from "../../billing/usePlans";
+import type { Notice } from "../../../lib/notice";
 import { track } from "../../analytics/analytics";
 import type { GuestMigrationPorts } from "../../guest/guestMigration";
 import { useGuestMigration } from "../../guest/useGuestMigration";
 
-export function useGalleryPlans(accountId: string, guest: { /** La galería ya muestra lo que el servidor confirma. */ ready: boolean; importBeat: GuestMigrationPorts["importBeat"]; refresh: () => unknown }) {
+export function useGalleryPlans(accountId: string, guest: { /** La galería ya muestra lo que el servidor confirma. */ ready: boolean; importBeat: GuestMigrationPorts["importBeat"]; refresh: () => unknown; /** El aviso de la galería. */ notify: (notice: Notice) => void }) {
   const plans = usePlans(accountId);
+  // Quien llegó por un enlace de beta se entera de lo que pasó con él (un lugar, enlace no válido, beta terminada).
+  const notify = useRef(guest.notify); notify.current = guest.notify;
+  useEffect(() => { if (plans.betaClaim) notify.current(betaClaimNotice(plans.betaClaim)); }, [plans.betaClaim]);
   const [entry, setEntry] = useState<{ plans?: PlansEntry } | null>(plans.returnEntry && { plans: plans.returnEntry });
   const setShowSettings = useCallback((show: boolean) => setEntry(show ? {} : null), []);
   const openPlans = useCallback((source: PlansSource) => setEntry({ plans: { source } }), []);

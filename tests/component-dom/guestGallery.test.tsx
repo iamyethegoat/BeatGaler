@@ -44,7 +44,8 @@ describe("galería de invitado", () => {
     await open();
     expect(host.querySelector(".bg-catalog-status")?.textContent).toContain("Empty Gallery");
     // La misma cabecera que la Gallery real, con los controles del invitado: inicio, Log in y Sign up.
-    expect([...host.querySelectorAll(".bgs-header a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["beat galer", "/"], ["Log in", "/gallery"], ["Sign up", "/signup"]]);
+    // The name carries the small «Beta» label (owner, 23-dic).
+    expect([...host.querySelectorAll(".bgs-header a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["beat galerBeta", "/"], ["Log in", "/gallery"], ["Sign up", "/signup"]]);
     expect(host.querySelectorAll("[data-card]")).toHaveLength(0);
     expect(button("Add beat")).toBeDefined();
     expect(fetcher).not.toHaveBeenCalled();

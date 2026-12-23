@@ -1,10 +1,11 @@
 // Plan de la cuenta, catálogo de planes, compra y portal del suscriptor. Una sola copia por galería: la crea el shell y Settings la recibe.
 // La compra vive aquí y no en la pantalla de planes para que cerrarla no interrumpa la confirmación de un pago.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
 import { track } from "../analytics/analytics";
+import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
-import { planOffer, type CurrentPlan } from "./billingPresentation";
+import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
 import { awaitPaidPlan, openCheckout, plansEntryOnReturn } from "./checkout";
 
 export function usePlans(accountId: string) {
@@ -20,6 +21,8 @@ export function usePlans(accountId: string) {
   // «confirming»: Polar cobró y se espera al servidor. «active»: el servidor confirmó el plan. «delayed»: sigue sin confirmarlo tras la espera.
   const [payment, setPayment] = useState<"confirming" | "active" | "delayed" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The answer to the beta link this device kept (a place, full, ended), once it was claimed. */
+  const [betaClaim, setBetaClaim] = useState<BetaClaim | null>(null);
   // Vuelta de Polar por redirección: se resuelve una vez, al crear la galería.
   const [returnEntry] = useState(plansEntryOnReturn);
   const paid = useRef<(plan: CurrentPlan) => boolean>((plan) => plan.effective_plan_id !== "free");
@@ -85,12 +88,20 @@ export function usePlans(accountId: string) {
 
   useEffect(() => {
     mounted.current = true;
-    void (returnEntry?.billingReturn === "checkout" ? confirmPayment() : refreshCurrent());
+    // A beta link kept on this device is claimed first, so the plan read next already has the place.
+    void claimPendingBeta((code) => claimBeatGalerBeta(code)).then((claim) => {
+      if (!mounted.current) return;
+      if (claim) setBetaClaim(claim);
+      void (returnEntry?.billingReturn === "checkout" ? confirmPayment() : refreshCurrent());
+    });
     return () => { mounted.current = false; };
   }, []);
 
+  // Inside the beta discount window a beta tester sees, and buys at, the beta prices.
+  const shownCatalog = useMemo(() => betaCatalog(catalog, current, Date.now()), [catalog, current]);
+
   return {
-    current, currentLoading, currentError, catalog, catalogLoading, catalogError, portalAvailable, portalBusy, buying, payment, error, returnEntry,
+    current, currentLoading, currentError, catalog: shownCatalog, catalogLoading, catalogError, portalAvailable, portalBusy, buying, payment, error, returnEntry, betaClaim,
     refreshCurrent, refreshCatalog, refreshPortal, confirmPayment, buy, openPortal,
   };
 }

@@ -6,6 +6,7 @@ const {
   createCommercialCatalog,
   getCheckoutReadyOffer,
 } = require('./billing-commercial-catalog');
+const { BETA } = require('./beta-testers');
 
 const POLAR_PROVIDER = 'polar';
 const POLAR_ENVIRONMENT = 'sandbox';
@@ -34,6 +35,8 @@ const ENV = Object.freeze({
 const PRODUCTION_ENV = Object.freeze(Object.fromEntries(
   Object.entries(ENV).map(([key, name]) => [key, name.replace('POLAR_SANDBOX_', 'POLAR_PRODUCTION_')]),
 ));
+/** Optional: the Polar discount of beta testers (beta-testers.js), of the environment in use. Unset: no beta discount. */
+const BETA_DISCOUNT_ENV = 'POLAR_BETA_DISCOUNT_ID';
 /** The environment variable that holds one identifier of one offer: `POLAR_<SANDBOX|PRODUCTION>_<OFFER>_<PRODUCT|PRICE>_ID`. */
 function offerEnvName(environment, offerId, field) {
   return `POLAR_${environment === POLAR_PRODUCTION_ENVIRONMENT ? 'PRODUCTION' : 'SANDBOX'}_${OFFER_ENV[offerId][field]}`;
@@ -115,6 +118,7 @@ function readPolarSandboxConfig(env = requiredEnv()) {
     accessToken: requiredText(env[ENV.accessToken], ENV.accessToken),
     webhookSecret: optionalText(env[ENV.webhookSecret]),
     organizationId: optionalText(env[ENV.organizationId]),
+    betaDiscountId: optionalText(env[BETA_DISCOUNT_ENV]),
     providerMappings,
   });
 }
@@ -150,6 +154,7 @@ function readPolarProductionConfig(env = requiredEnv()) {
     accessToken: values.accessToken,
     webhookSecret: values.webhookSecret,
     organizationId: values.organizationId,
+    betaDiscountId: optionalText(env[BETA_DISCOUNT_ENV]),
     providerMappings,
   });
 }
@@ -296,24 +301,29 @@ function validateProviderProductForOffer({ product, offer, organizationId = null
 // The automatic discount of a yearly product: a Polar discount without a code (a code is for the buyer to type), limited to
 // that product, live now and with redemptions left. With several, the buyer gets the largest. `listMinor` is the product's
 // full price; the saving never goes over it. `firstYearOnly`: the discount does not come back at renewal.
+/** What a Polar discount takes off a full price now, never more than the price; null when it is not live or takes nothing. */
+function discountSaving(discount, { currency, listMinor, at }) {
+  if (!discount) return null;
+  if (discount.starts_at && Date.parse(discount.starts_at) > at) return null;
+  if (discount.ends_at && Date.parse(discount.ends_at) <= at) return null;
+  if (Number.isSafeInteger(discount.max_redemptions) && discount.redemptions_count >= discount.max_redemptions) return null;
+  let saveMinor = null;
+  if (discount.type === 'percentage' && Number.isSafeInteger(discount.basis_points)) {
+    saveMinor = Math.round(listMinor * discount.basis_points / 10_000);
+  } else if (discount.type === 'fixed') {
+    const fixed = discount.amounts?.[currency] ?? (String(discount.currency || '').toLowerCase() === currency ? discount.amount : null);
+    saveMinor = Number.isSafeInteger(fixed) ? fixed : null;
+  }
+  return Number.isSafeInteger(saveMinor) && saveMinor > 0 ? Math.min(saveMinor, listMinor) : null;
+}
+
 function activeDiscount(discounts, { productId, currency, listMinor, at }) {
   let best = null;
   for (const discount of Array.isArray(discounts) ? discounts : []) {
     if (!discount || discount.code || !Array.isArray(discount.products) ||
         !discount.products.some(product => String(product?.id || product) === productId)) continue;
-    if (discount.starts_at && Date.parse(discount.starts_at) > at) continue;
-    if (discount.ends_at && Date.parse(discount.ends_at) <= at) continue;
-    if (Number.isSafeInteger(discount.max_redemptions) && discount.redemptions_count >= discount.max_redemptions) continue;
-    let saveMinor = null;
-    if (discount.type === 'percentage' && Number.isSafeInteger(discount.basis_points)) {
-      saveMinor = Math.round(listMinor * discount.basis_points / 10_000);
-    } else if (discount.type === 'fixed') {
-      const fixed = discount.amounts?.[currency] ?? (String(discount.currency || '').toLowerCase() === currency ? discount.amount : null);
-      saveMinor = Number.isSafeInteger(fixed) ? fixed : null;
-    }
-    if (!Number.isSafeInteger(saveMinor) || saveMinor <= 0) continue;
-    saveMinor = Math.min(saveMinor, listMinor);
-    if (best && best.saveMinor >= saveMinor) continue;
+    const saveMinor = discountSaving(discount, { currency, listMinor, at });
+    if (saveMinor === null || (best && best.saveMinor >= saveMinor)) continue;
     best = { id: String(discount.id), saveMinor, firstYearOnly: discount.duration !== 'forever' };
   }
   return best;
@@ -430,13 +440,31 @@ function createPolarAdapter(options = {}, extend = null) {
     const verified = (options.validateProduct || validateProviderProductForOffer)({ product, offer, organizationId: config.organizationId });
     if (!offer.priceFromProvider) return verified;
     const listMinor = verified.amountMinor;
-    const discount = activeDiscount(await readDiscounts(),
+    // The beta discount is for beta testers alone, never the automatic one of an offer.
+    const discount = activeDiscount((await readDiscounts()).filter(item => String(item?.id) !== config.betaDiscountId),
       { productId: offer.providerMapping.productId, currency: offer.currency, listMinor, at: now() });
     const net = discount ? polarNet.get(`${verified.priceId}:${discount.id}`) ?? listMinor - discount.saveMinor : listMinor;
     const entry = Object.freeze({ priceId: verified.priceId, listMinor, amountMinor: net, discountId: discount?.id ?? null,
       firstYearOnly: Boolean(discount?.firstYearOnly), checkedAt: now() });
     providerPrices.set(offer.id, entry);
     return Object.freeze({ ...verified, amountMinor: net, listMinor, discountId: entry.discountId });
+  }
+  // Beta testers (beta-testers.js): the Polar discount named in POLAR_BETA_DISCOUNT_ID, read with the prices. It gives the
+  // Producer offers a second price, shown and charged only to a beta tester inside the discount window (the checkout
+  // service decides who and when). `betaNet`: Polar's own figure for an offer when its rounding differed from ours.
+  let betaDiscount = null;
+  const betaNet = new Map();
+  function betaPrice(offerId) {
+    const offer = catalog.offers[offerId];
+    if (!betaDiscount || !offer?.checkoutReady || offer.planId !== BETA.planId) return null;
+    const read = offer.priceFromProvider ? providerPrices.get(offer.id) : null;
+    const [listMinor, currentMinor] = offer.priceFromProvider ? [read?.listMinor, read?.amountMinor] : [offer.amountMinor, offer.amountMinor];
+    if (!Number.isSafeInteger(listMinor)) return null;
+    const saveMinor = discountSaving(betaDiscount, { currency: offer.currency, listMinor, at: now() });
+    if (saveMinor === null) return null;
+    const amountMinor = betaNet.get(offer.id) ?? listMinor - saveMinor;
+    // Never a beta price above the price everyone gets (a larger automatic discount on the same offer).
+    return amountMinor < currentMinor ? Object.freeze({ amountMinor, listMinor }) : null;
   }
   function pricedOffer(offer) {
     if (!offer.priceFromProvider) return offer;
@@ -457,6 +485,9 @@ function createPolarAdapter(options = {}, extend = null) {
       return pricedOffer(getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId')));
     },
 
+    /** What a beta tester pays for an offer while the beta discount is live in Polar: { amountMinor, listMinor }, or null. */
+    betaPrice,
+
     /** A yearly offer's last-read Polar price, `null` before it was read or after it failed. */
     offerPrice(offerId) {
       return providerPrices.get(offerId) || null;
@@ -464,6 +495,8 @@ function createPolarAdapter(options = {}, extend = null) {
 
     /** Reads again the Polar price of each configured yearly offer; one that cannot be read stops selling until it can. */
     async refreshOfferPrices() {
+      betaDiscount = config.betaDiscountId
+        ? (await readDiscounts()).find(item => String(item?.id) === config.betaDiscountId) || null : null;
       for (const offer of Object.values(catalog.offers)) {
         if (!offer.priceFromProvider || !offer.checkoutReady) continue;
         try { await validateOffer(offer); } catch { providerPrices.delete(offer.id); }
@@ -485,7 +518,8 @@ function createPolarAdapter(options = {}, extend = null) {
       return validateOffer(offer);
     },
 
-    async createCheckout({ offerId, userId, email = null, successUrl, returnUrl }) {
+    // `betaTester`: the checkout service says this buyer pays the beta price (betaPrice), if the offer has one.
+    async createCheckout({ offerId, userId, email = null, successUrl, returnUrl, betaTester = false }) {
       const offer = pricedOffer(getCheckoutReadyOffer(catalog, requiredText(offerId, 'offerId')));
       const verified = await validateOffer(offer);
       // Never charge another amount than the one shown: a price changed in Polar since it was last read stops this checkout,
@@ -503,8 +537,6 @@ function createPolarAdapter(options = {}, extend = null) {
         // La Web abre el pago encima de su página: Polar solo se comunica con el origen al que vuelve la compra (ya validado por el servicio de checkout).
         embed_origin: new URL(successUrl).origin,
         allow_trial: false,
-        // The yearly offer's automatic discount, which Polar's payment page shows against the full price.
-        ...(verified.discountId ? { discount_id: verified.discountId } : {}),
         metadata: {
           beatgaler_user_id: externalCustomerId,
           beatgaler_offer_id: offer.id,
@@ -513,11 +545,19 @@ function createPolarAdapter(options = {}, extend = null) {
           beatgaler_provider_price_id: verified.priceId,
         },
       };
-      const checkout = await call('POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', () => checkoutCreate(body));
+      // The beta discount for a beta tester; otherwise the yearly offer's automatic discount. Polar's payment page shows
+      // either against the full price.
+      const beta = betaTester ? betaPrice(offer.id) : null;
+      // The beta price the buyer was shown is gone (Polar ended the discount a moment ago): nothing is opened at another price.
+      if (betaTester && !beta) throw new PolarSandboxConfigError(`Polar beta price for ${offer.id} is gone.`, 'BILLING_OFFER_PRICE_CHANGED');
+      const shownMinor = beta ? beta.amountMinor : offer.amountMinor;
+      const discountId = beta ? config.betaDiscountId : verified.discountId;
+      const checkout = await call('POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', () => checkoutCreate(discountId ? { ...body, discount_id: discountId } : body));
       // Polar computes the amount itself. A payment page that would ask for another amount than the one shown is not handed
       // out (it expires unused); Polar's figure is kept so the plans screen shows exactly what Polar charges.
-      if (Number.isSafeInteger(checkout?.net_amount) && checkout.net_amount !== offer.amountMinor) {
-        if (offer.priceFromProvider && verified.discountId) {
+      if (Number.isSafeInteger(checkout?.net_amount) && checkout.net_amount !== shownMinor) {
+        if (beta) betaNet.set(offer.id, checkout.net_amount);
+        else if (offer.priceFromProvider && verified.discountId) {
           polarNet.set(`${verified.priceId}:${verified.discountId}`, checkout.net_amount);
           await validateOffer(getCheckoutReadyOffer(catalog, offer.id)).catch(() => providerPrices.delete(offer.id));
         }

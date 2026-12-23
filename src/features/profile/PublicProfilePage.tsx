@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { publicCopy } from "./publicCopy";
+import { BetaTag } from "../../design-system/BetaTag";
 import { Button, MenuButton } from "../../design-system/components";
 import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
@@ -228,7 +229,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     <GalleryHeader>
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} />
-          : <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={event => { event.preventDefault(); onNavigate("/"); }}>beat galer</a>}
+          : <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={event => { event.preventDefault(); onNavigate("/"); }}>beat galer<BetaTag /></a>}
       {tags.length ? <nav className="bgs-tags" aria-label="Tags"><div className="bgs-tags-track">
         <button type="button" className="bgs-tag" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
         {tags.map(label => <button type="button" className="bgs-tag" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
