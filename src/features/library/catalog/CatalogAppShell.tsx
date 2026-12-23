@@ -337,7 +337,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
-          me={phone ? { look: accountLook, onCustomize: looks.openEditor } : undefined}
+          me={phone ? { look: accountLook, onCustomize: looks.openEditor, beats: snapshot.totalLibrary } : undefined}
           profile={profile.handle && profile.edit ? { handle: profile.handle, onEdit: () => { scope.settings.setShowSettings(false); profile.edit!(); } } : undefined} />
       )}
       {drawer && (
