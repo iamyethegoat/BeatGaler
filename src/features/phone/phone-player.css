@@ -49,7 +49,12 @@
 :root[data-phone] .bgp-sheet .bg-playbar-seek[data-dragging] > div { transform: scaleY(1.9); }
 :root[data-phone] .bgp-times { display: flex; justify-content: space-between; margin-top: -4px; font-size: 11px; font-weight: 600; color: var(--bg-text-3); }
 
-:root[data-phone] .bgp-play { width: 84px; height: 84px; flex: none; margin: 10px auto 12px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+:root[data-phone] .bgp-transport { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 12px; }
+:root[data-phone] .bgp-transport > button:not(.bgp-play) { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 14px; display: grid; place-items: center; background: transparent; color: var(--bg-text-1);
+  transition: transform 140ms var(--bg-ease), opacity 200ms; }
+:root[data-phone] .bgp-transport > button:not(.bgp-play):active { transform: scale(.86); }
+:root[data-phone] .bgp-transport > button:disabled { opacity: .3; }
+:root[data-phone] .bgp-play { width: 84px; height: 84px; flex: none; margin: 0; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
   background: transparent; color: var(--bg-text-1); transition: transform 140ms var(--bg-ease), background-color 200ms; }
 :root[data-phone] .bgp-play:active { transform: scale(.86); background: var(--bg-fill-1); }
 :root[data-phone] .bgp-play > .bg-icon { width: 52px; height: 52px; }

@@ -32,7 +32,7 @@ function player(over: Partial<ComponentProps<typeof PhonePlayer>> = {}) {
   return { ...view, props, on, mini, button, click, swipe, tap, sheet, show: (next: Partial<typeof props>) => view.show(<PhonePlayer {...props} {...next} />) };
 }
 
-it("pequeño: título, play/pausa y «+», sin botones de anterior ni siguiente; tocarlo abre el grande", () => {
+it("pequeño: título, play/pausa y «+», sin botones de anterior ni siguiente; tocarlo abre el grande, que sí los tiene junto a play", () => {
   const { host, mini, on, button, click, tap, sheet } = player();
   expect(mini.textContent).toContain("midnight drive");
   expect(host.querySelector('button[aria-label="Next"], button[title="Next"], button[aria-label="Previous"], button[title="Previous"]')).toBeNull();
@@ -43,7 +43,11 @@ it("pequeño: título, play/pausa y «+», sin botones de anterior ni siguiente;
   expect(on.onAddBeat).toHaveBeenCalledTimes(1);
   tap(mini);
   expect(sheet()).not.toBeNull();
-  expect(on.onNext).not.toHaveBeenCalled();
+  // el grande: aleatorio · anterior · play · siguiente · repetir en una fila
+  expect([...sheet()!.querySelectorAll(".bgp-transport > button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Shuffle", "Previous", "Pause", "Next", "Repeat"]);
+  expect(on.onNext).not.toHaveBeenCalled(); // tapping the capsule does not change the beat
+  click(button("Next")); click(button("Previous"));
+  expect(on.onNext).toHaveBeenCalledTimes(1); expect(on.onPrev).toHaveBeenCalledTimes(1);
 });
 
 it("pequeño: deslizar a la izquierda pasa al siguiente y a la derecha al anterior; poco o desde el borde, nada", () => {

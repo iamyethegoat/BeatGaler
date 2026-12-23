@@ -1,5 +1,5 @@
 // The player on a phone, on the desktop playbar's own wiring (PlayerProps): a small glass capsule over the Gallery and, on a tap,
-// the large player as a sheet. There are no previous/next buttons: the title (small) and the cover (large) are swiped sideways.
+// the large player as a sheet. The title (small) and the cover (large) also swipe sideways to the previous or next beat.
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { Artwork } from "../../components/ui";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
@@ -9,6 +9,8 @@ import { usePointerGesture } from "../../design-system/usePointerGesture";
 import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
 import type { AudioClock } from "../../hooks/useAudio";
 import queuePng from "../../assets/player-icons/music.note.list.png";
+import backwardFillPng from "../../assets/player-icons/backward.fill.png";
+import forwardFillPng from "../../assets/player-icons/forward.fill.png";
 import quietPng from "../../assets/player-icons/speaker.fill.png";
 import loudPng from "../../assets/player-icons/speaker.3.fill.png";
 import { PhoneMenuSheet } from "./PhoneMenuSheet";
@@ -119,7 +121,13 @@ export function PhonePlayer(props: PlayerProps) {
               </div>
               <PlaybarSeek barRef={seek} clock={clock} progress={progress} onSeek={onSeek} />
               {clock && <Times clock={clock} />}
-              <button type="button" className="bgp-play" aria-label={toggle} onClick={onToggle}><Icon name={toggleIcon} /></button>
+              <div className="bgp-transport">
+                <button type="button" aria-label="Shuffle" aria-pressed={shuffleEnabled} disabled={controlsDisabled} onClick={onToggleShuffle}><ShuffleIcon active={shuffleEnabled} /></button>
+                <button type="button" aria-label="Previous" disabled={controlsDisabled} onClick={onPrev}><PlaybarSymbol src={backwardFillPng} size={30} /></button>
+                <button type="button" className="bgp-play" aria-label={toggle} onClick={onToggle}><Icon name={toggleIcon} /></button>
+                <button type="button" aria-label="Next" disabled={controlsDisabled} onClick={onNext}><PlaybarSymbol src={forwardFillPng} size={30} /></button>
+                <button type="button" aria-label="Repeat" aria-pressed={repeatMode !== "off"} disabled={controlsDisabled} onClick={onCycleRepeat}><RepeatIcon mode={repeatMode} /></button>
+              </div>
               {canSetVolume && (
                 <label className="bgp-volume" style={{ "--v": volume } as CSSProperties}>
                   <PlaybarSymbol src={quietPng} size={18} />
@@ -128,8 +136,6 @@ export function PhonePlayer(props: PlayerProps) {
                 </label>
               )}
               <div className="bgp-foot">
-                <button type="button" aria-label="Shuffle" aria-pressed={shuffleEnabled} disabled={controlsDisabled} onClick={onToggleShuffle}><ShuffleIcon active={shuffleEnabled} /></button>
-                <button type="button" aria-label="Repeat" aria-pressed={repeatMode !== "off"} disabled={controlsDisabled} onClick={onCycleRepeat}><RepeatIcon mode={repeatMode} /></button>
                 <button type="button" aria-label="Queue" aria-pressed={showQueue} disabled={controlsDisabled} onClick={onToggleQueue}><PlaybarSymbol src={queuePng} size={22} /></button>
               </div>
             </div>
