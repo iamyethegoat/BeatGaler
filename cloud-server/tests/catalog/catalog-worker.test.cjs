@@ -19,7 +19,7 @@ function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
     async claimJobs({ owner, limit }) { const out = []; for (const j of jobs) { if (out.length >= limit) break; if (j.state !== 'QUEUED') continue; j.state = 'LEASED'; gen++; j.lease = { owner, generation: String(gen) }; out.push({ ...j, lease: j.lease }); } log.push(['claim', out.map((j) => j.jobId)]); return out; },
     async renewJobLease({ jobId, lease }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); log.push(['renew', jobId]); return {}; },
     async completeJob({ jobId, lease }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); j.state = 'DONE'; log.push(['done', jobId]); return {}; },
-    async failJob({ jobId, lease, error, transient, retryAfterMs, waited }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); if (waited) { j.state = 'QUEUED'; log.push(['wait', jobId, retryAfterMs]); return { state: j.state }; } j.attempts = (j.attempts || 0) + 1; j.state = !transient || j.attempts >= 8 ? 'BLOCKED' : 'QUEUED'; log.push(['fail', jobId, transient, retryAfterMs, error]); return { state: j.state }; },
+    async failJob({ jobId, lease, error, transient, retryAfterMs, waited }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); if (waited) { j.state = 'QUEUED'; log.push(['wait', jobId]); return { state: j.state }; } j.attempts = (j.attempts || 0) + 1; j.state = !transient || j.attempts >= 8 ? 'BLOCKED' : 'QUEUED'; log.push(['fail', jobId, transient, retryAfterMs, error]); return { state: j.state }; },
     async enqueueJob({ jobId, kind, payload, userId, operationId }) { if (jobs.some((j) => j.jobId === jobId)) { log.push(['duplicate', jobId]); throw Object.assign(new Error('dup'), { detail: { sqlstate: '23505' } }); } jobs.push({ jobId, kind, payload, userId, operationId, state: 'QUEUED' }); log.push(['enqueue', kind, jobId]); return { jobId }; },
     async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation, a.evidence.documentId]); return verify ? verify(a) : { verified: true, ready: true }; },
     async putReceipt(a) { log.push(['receipt', a.partKey, a.receipt.messageId]); return {}; },
@@ -160,7 +160,7 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   const r2 = await w2.runOnce();
   assert.equal(maxInflight, 1, 'un efecto externo por biblioteca');
   assert.deepEqual(r2.find((x) => x.jobId === 'y'), { jobId: 'y', outcome: 'wait' });
-  assert.deepEqual(g.log.filter((l) => l[0] === 'wait'), [['wait', 'y', 2000]], 'esperar turno no gasta intento');
+  assert.deepEqual(g.log.filter((l) => l[0] === 'wait'), [['wait', 'y']], 'esperar turno no gasta intento');
   assert.equal(w2.metrics.waited, 1);
 });
 

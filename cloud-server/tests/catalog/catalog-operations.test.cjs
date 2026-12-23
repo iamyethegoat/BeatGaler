@@ -239,8 +239,8 @@ test('failJob: el séptimo fallo transitorio reencola el job y conserva la opera
 
 test('failJob: esperar turno devuelve el intento y nunca bloquea', async () => {
   const fake = fakeJobFailure({ attempts: 8 });
-  const waited = await fake.fail('job1', true, { waited: true, retryAfterMs: 2000 });
-  assert.deepEqual([waited.state, waited.delayMs, fake.stored().jobs.job1.attempts], ['QUEUED', 2000, 7]);
+  const waited = await fake.fail('job1', true, { waited: true });
+  assert.deepEqual([waited.state, waited.delayMs, fake.stored().jobs.job1.attempts], ['QUEUED', 0, 7]);
   assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
 });
 

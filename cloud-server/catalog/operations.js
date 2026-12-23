@@ -846,7 +846,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     const withJitter = Math.round(base * (0.5 + jitter() * 0.5));
     return Math.max(withJitter, retryAfterMs);
   }
-  // `waited`: el job no llegó a intentarse (su biblioteca estaba ocupada): vuelve a la cola sin gastar intento.
+  // `waited`: su biblioteca estaba ocupada; no es un fallo: vuelve a su sitio en la cola sin gastar intento.
   async function failJob({ jobId, lease, error, transient = true, retryAfterMs = 0, waited = false } = {}) {
     // Fencing atómico: lectura y actualización en una transacción con el job bloqueado (FOR UPDATE) y el lease repetido en el WHERE del UPDATE.
     let client = null;
@@ -856,8 +856,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       const j = (await client.query('SELECT attempts, user_id, kind, operation_id FROM catalog_jobs WHERE job_id = $1 AND state = \'LEASED\' AND lease_owner = $2 AND lease_generation = $3::bigint FOR UPDATE', [jobId, lease.owner, lease.generation])).rows[0];
       if (!j) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: failure ignored', { job_id: jobId });
       const blocked = !waited && (!transient || j.attempts >= JOB_TRANSIENT_FAILURES_TO_BLOCK);
-      const delay = waited ? retryAfterMs : backoffMs(j.attempts, retryAfterMs);
-      const r = await client.query(`UPDATE catalog_jobs SET state = $2, lease_owner = NULL, lease_until = NULL, last_error = $3, next_attempt_at = now() + make_interval(secs => $4), attempts = attempts - $7::int WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $5 AND lease_generation = $6::bigint RETURNING state, next_attempt_at`,
+      const delay = waited ? 0 : backoffMs(j.attempts, retryAfterMs);
+      const r = await client.query(`UPDATE catalog_jobs SET state = $2, lease_owner = NULL, lease_until = NULL, last_error = $3, next_attempt_at = CASE WHEN $7::int = 1 THEN next_attempt_at ELSE now() + make_interval(secs => $4) END, attempts = attempts - $7::int WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $5 AND lease_generation = $6::bigint RETURNING state, next_attempt_at`,
         [jobId, blocked ? 'BLOCKED' : 'QUEUED', String(error ?? '').slice(0, 1000), delay / 1000, lease.owner, lease.generation, waited ? 1 : 0]);
       if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: failure ignored', { job_id: jobId });
       if (blocked && j.kind === 'OPERATION_STEP' && j.operation_id) {

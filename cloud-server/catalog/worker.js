@@ -54,7 +54,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   // Efecto remoto: nunca dentro de una transacción ni con cliente del pool retenido (C1.5). Límite por biblioteca.
   async function remote(userId, fn) {
     const inLib = perLibrary.get(userId) || 0;
-    if (inLib >= o.perLibraryConcurrency) throw new WorkerJobError('LIBRARY_BUSY', 'another external effect is running for this library', { transient: true, retryAfterMs: 2000 });
+    if (inLib >= o.perLibraryConcurrency) throw new WorkerJobError('LIBRARY_BUSY', 'another external effect is running for this library', { transient: true });
     perLibrary.set(userId, inLib + 1); metrics.remoteCalls++;
     try { return await fn(); } finally { const n = (perLibrary.get(userId) || 1) - 1; if (n <= 0) perLibrary.delete(userId); else perLibrary.set(userId, n); }
   }

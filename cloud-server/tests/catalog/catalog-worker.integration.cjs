@@ -195,13 +195,14 @@ test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos 
   assert.deepEqual((await ops.claimJobs({ owner: 'a', limit: 1 })).map((j) => j.jobId), ['small-2']);
   // a la vez: nadie recibe el mismo job
   const both = (await Promise.all(['b', 'c', 'd'].map((owner) => ops.claimJobs({ owner, limit: 10 })))).flat().map((j) => j.jobId);
-  assert.ok(both.length >= 10);
+  assert.equal(both.length, 30);
   assert.equal(new Set(both).size, both.length);
+  // quien espera conserva su sitio: ni gasta intento ni se va detrás de los que llegaron después
+  await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL WHERE state = 'LEASED'");
   const [busy] = await ops.claimJobs({ owner: 'e', limit: 1 });
   let lease = busy.lease;
   for (let i = 0; i < 10; i++) {
     assert.equal((await ops.failJob({ jobId: busy.jobId, lease, error: 'LIBRARY_BUSY', transient: true, waited: true })).state, 'QUEUED');
-    await pool.query("UPDATE catalog_jobs SET next_attempt_at = now() - interval '2 hours' WHERE job_id = $1", [busy.jobId]);
     const [again] = await ops.claimJobs({ owner: 'e', limit: 1 });
     assert.deepEqual([again.jobId, again.attempts], [busy.jobId, 1]);
     lease = again.lease;
