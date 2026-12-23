@@ -32,6 +32,8 @@
 
 /* A page without the Gallery's controls (the visitor's gallery): the name at the start, its own actions at the end. */
 .bgs-brand { margin-right: auto; color: var(--bg-text-1); font-size: 26px; font-weight: 730; letter-spacing: -.085em; line-height: 1; text-decoration: none; }
+/* The guest Gallery on a phone has no room beside the name (its header is as narrow as the grid): the «Beta» label stays on the Landing. */
+@media (max-width: 520px) { [data-guest-gallery] .bgs-brand .bg-beta { display: none; } }
 .bgs-add.bg-btn { position: fixed; z-index: 45; left: 50%; bottom: 24px; transform: translateX(-50%); }
 .bgs-add.bg-btn[data-pressed] { transform: translateX(-50%) scale(.94); }
 

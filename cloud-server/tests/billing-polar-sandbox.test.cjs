@@ -359,3 +359,89 @@ test('discounts that cannot be read leave the full price; Polar\'s own rounding 
   assert.equal(opened.id, 'co_1');
 });
 
+
+// Beta testers: the discount named in POLAR_BETA_DISCOUNT_ID gives the Producer offers a second price (betaPrice), which a
+// checkout marked `betaTester` charges. Who is a beta tester, and when, is the checkout service's decision.
+const BETA_AT = Date.parse('2027-04-02T12:00:00Z');
+const betaDiscount = fields => discount({ id: 'dis_beta', basis_points: 7000, duration: 'repeating', products: [{ id: 'prod_paid' }, { id: 'prod_entry_year' }], ...fields });
+const betaAdapter = (calls, { beta = 'dis_beta', items = () => [betaDiscount()], net = () => undefined, at = () => BETA_AT } = {}) => {
+  calls.created = [];
+  return createPolarSandboxAdapter({
+    config: readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_PAID_ENTRY_ANNUAL_PRODUCT_ID: 'prod_entry_year', ...(beta ? { POLAR_BETA_DISCOUNT_ID: beta } : {}) }),
+    client: Object.assign(fakeClient(calls), {
+      products: { list: async () => ({ items: [] }), get: async id => (id === 'prod_entry_year' ? yearProduct([usd('price_full', 8388)]) : fakeClient({}).products.get(id)) },
+      discounts: { list: async () => ({ items: items() }) },
+      checkouts: { create: async input => (calls.created.push(input.discount_id ?? null), { id: `co_${calls.created.length}`, url: 'https://sandbox.polar.sh/checkout/co', net_amount: net(input) }) },
+    }),
+    webhooks: { validateEvent: async () => ({ type: 'order.paid' }) },
+    now: at,
+  });
+};
+const monthlyInput = { ...checkoutInput, offerId: 'paid_entry_monthly_v1' };
+
+test('the beta discount gives Producer, monthly and yearly, a beta price; Studio has none', async () => {
+  const a = betaAdapter({});
+  assert.equal(a.betaPrice('paid_entry_monthly_v1'), null); // not read yet
+  await a.refreshOfferPrices();
+  assert.deepEqual(a.betaPrice('paid_entry_monthly_v1'), { amountMinor: 210, listMinor: 699 });
+  assert.deepEqual(a.betaPrice('paid_entry_annual_v1'), { amountMinor: 2516, listMinor: 8388 });
+  assert.equal(a.betaPrice('highest_paid_monthly_v1'), null);
+  assert.equal(a.betaPrice('highest_paid_annual_v1'), null);
+  assert.equal(a.betaPrice('nope'), null);
+  // It is never the automatic discount of the offer, even limited to its product and without a code.
+  assert.deepEqual(pick(a.offerPrice('paid_entry_annual_v1')), { listMinor: 8388, amountMinor: 8388, discountId: null, firstYearOnly: false });
+});
+
+test('a checkout marked betaTester carries the beta discount and its price; any other checkout does not', async () => {
+  const calls = {};
+  const a = betaAdapter(calls, { net: input => (input.discount_id === 'dis_beta' ? (input.product_price_id === 'price_full' ? 2516 : 210) : undefined) });
+  await a.refreshOfferPrices();
+  await a.createCheckout({ ...monthlyInput, betaTester: true });
+  await a.createCheckout({ ...checkoutInput, betaTester: true });
+  await a.createCheckout(monthlyInput);
+  await a.createCheckout({ ...checkoutInput, betaTester: false });
+  // An offer without a beta price is never opened as a beta checkout.
+  await assert.rejects(() => a.createCheckout({ ...monthlyInput, offerId: 'highest_paid_monthly_v1', betaTester: true }), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.deepEqual(calls.created, ['dis_beta', 'dis_beta', null, null]);
+});
+
+test('no beta price without the variable, once Polar ends the discount, or when it cannot be read', async () => {
+  const calls = {};
+  assert.equal(readPolarSandboxConfig(env()).betaDiscountId, null);
+  const unset = betaAdapter(calls, { beta: null });
+  await unset.refreshOfferPrices();
+  assert.equal(unset.betaPrice('paid_entry_monthly_v1'), null);
+  await assert.rejects(() => unset.createCheckout({ ...monthlyInput, betaTester: true }), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  await unset.createCheckout(monthlyInput);
+  assert.deepEqual(calls.created, [null]);
+
+  let at = BETA_AT;
+  const dated = betaAdapter({}, { items: () => [betaDiscount({ starts_at: '2027-04-01T00:00:00Z', ends_at: '2027-04-15T00:00:00Z' })], at: () => at });
+  await dated.refreshOfferPrices();
+  assert.equal(dated.betaPrice('paid_entry_monthly_v1').amountMinor, 210);
+  at = Date.parse('2027-04-15T00:00:00Z');
+  assert.equal(dated.betaPrice('paid_entry_monthly_v1'), null);
+  at = Date.parse('2027-03-31T23:00:00Z');
+  assert.equal(dated.betaPrice('paid_entry_monthly_v1'), null);
+
+  const gone = betaAdapter({}, { items: () => [] });
+  await gone.refreshOfferPrices();
+  assert.equal(gone.betaPrice('paid_entry_annual_v1'), null);
+});
+
+test('a beta price is never above the price everyone gets, and Polar\'s own rounding wins over ours', async () => {
+  // The yearly offer shows 49.00 to everyone (its automatic 41.58 %); a beta discount of 30 % would be 58.72: no beta price.
+  const small = betaAdapter({}, { items: () => [discount(), betaDiscount({ basis_points: 3000 })] });
+  await small.refreshOfferPrices();
+  assert.equal(small.offerPrice('paid_entry_annual_v1').amountMinor, 4900);
+  assert.equal(small.betaPrice('paid_entry_annual_v1'), null);
+  assert.equal(small.betaPrice('paid_entry_monthly_v1').amountMinor, 489);
+
+  // Polar charges 2517 where we computed 2516: that payment page is not handed out, and 2517 is shown and charged next.
+  const calls = {};
+  const a = betaAdapter(calls, { net: input => (input.discount_id === 'dis_beta' ? 2517 : undefined) });
+  await a.refreshOfferPrices();
+  await assert.rejects(() => a.createCheckout({ ...checkoutInput, betaTester: true }), { code: 'BILLING_OFFER_PRICE_CHANGED' });
+  assert.equal(a.betaPrice('paid_entry_annual_v1').amountMinor, 2517);
+  assert.equal((await a.createCheckout({ ...checkoutInput, betaTester: true })).id, 'co_2');
+});

@@ -1,5 +1,5 @@
 // Ola 8: the account's BeatGaler picture where the Gallery needs it: the account button and its menu («Create profile» until it is made,
-// then the picture; «Invite friends»), «Create profile» (also when something is about to be public without a profile), the picture
+// then the picture; «Invite friends», its own screen), «Create profile» (also when something is about to be public without a profile), the picture
 // editor from Edit profile, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +11,8 @@ import { profileRefusalOf } from "../profile/myProfileApi";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { CreateProfileFlow, type FlowStep } from "./CreateProfileFlow";
 import { LookEditor } from "./LookEditor";
-import { claimPendingInvite, inviteAddress } from "./inviteLink";
+import { InviteScreen } from "./InviteScreen";
+import { claimPendingInvite } from "./inviteLink";
 import { UnlockLayer } from "./UnlockLayer";
 import { revealGroups } from "./PieceReveal";
 import type { LooksApi, LooksMe, LooksPalette } from "./looksApi";
@@ -26,6 +27,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   const [palette, setPalette] = useState<LooksPalette | null>(null);
   const [flow, setFlow] = useState<FlowStep | null>(null);
   const [editing, setEditing] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const ticket = useRef(0);
   const refresh = useCallback(async () => {
     if (!api) return null;
@@ -37,7 +39,10 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   useEffect(() => {
     if (!api) return;
     // An invite kept from a link counts as soon as this account exists (owner, 19-dic); then the picture is read.
-    void claimPendingInvite(api.claimInvite).finally(() => { void refresh(); });
+    // Whoever joins with a link gets a free month of Producer, said once as it is given.
+    void claimPendingInvite(async (handle) => {
+      if ((await api.claimInvite(handle)).freeMonth) notify(successNotice("You got 1 free month of Producer"));
+    }).finally(() => { void refresh(); });
     const again = () => { if (document.visibilityState === "visible") void refresh(); };
     document.addEventListener("visibilitychange", again);
     return () => { ticket.current++; document.removeEventListener("visibilitychange", again); };
@@ -84,11 +89,9 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     }
   }, [profileApi, profile]);
 
-  const copyInvite = useCallback(() => {
-    const handle = me?.invite?.handle ?? profile.handle;
-    if (!handle) return;
-    void navigator.clipboard?.writeText(`https://${inviteAddress(handle)}`).then(() => notify(successNotice("Invite link copied")), () => undefined);
-  }, [me, profile.handle, notify]);
+  const inviteHandle = me?.invite?.handle ?? profile.handle;
+  /** «Invite friends»: the screen with the months earned and the link; the counts are read again as it opens. */
+  const openInvite = useCallback(() => { setInviting(true); void refresh(); }, [refresh]);
 
   const layer = api && me && (<>
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}
@@ -98,8 +101,12 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     {editing && me.created && <ObjectLayer kind="share" onClose={() => setEditing(false)}>
       <GlassObject size="large" title={undefined} labelledBy={undefined} onClose={() => setEditing(false)}>
         <LookEditor api={api} me={me} handle={profile.handle} line={profile.current?.line ?? null} onStale={() => { void refresh(); }}
-          onCopied={() => notify(successNotice("Invite link copied"))}
           onSaved={(next) => { setMe((now) => (now ? { ...now, ...next } : now)); setEditing(false); notify(successNotice("Saved")); void refresh(); }} />
+      </GlassObject>
+    </ObjectLayer>}
+    {inviting && me.invite && inviteHandle && <ObjectLayer kind="share" onClose={() => setInviting(false)}>
+      <GlassObject size="small" labelledBy="bgl-inv-title" onClose={() => setInviting(false)}>
+        <InviteScreen invite={me.invite} handle={inviteHandle} />
       </GlassObject>
     </ObjectLayer>}
   </>);
@@ -113,7 +120,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     created,
     openCreate,
     openEditor: created ? openEditor : undefined,
-    copyInvite: done && (me?.invite?.handle ?? profile.handle) ? copyInvite : undefined,
+    openInvite: done && me?.invite && inviteHandle ? openInvite : undefined,
     /** Invites this month toward the first prize still to get (for the menu: «1/3»). */
     inviteProgress: me?.invite ? (() => {
       const next = me.invite.tiers.find((tier) => !tier.owned);

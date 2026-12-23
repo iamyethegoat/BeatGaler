@@ -185,8 +185,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   }, [profile.current, profile.edit, looks.needsProfile, looks.openCreate]);
   const accountLook = useMemo<AccountLook | null>(() => looks.enabled && looks.me ? {
     layers: looks.me.layers, needsProfile: looks.needsProfile, fresh: looks.me.newCount > 0, onCreate: looks.openCreate,
-    onInvite: looks.copyInvite, inviteTrail: looks.inviteProgress,
-  } : null, [looks.enabled, looks.me, looks.needsProfile, looks.openCreate, looks.copyInvite, looks.inviteProgress]);
+    onInvite: looks.openInvite, inviteTrail: looks.inviteProgress,
+  } : null, [looks.enabled, looks.me, looks.needsProfile, looks.openCreate, looks.openInvite, looks.inviteProgress]);
   const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility">) => {
     setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, ...change } } : open);
   }, [setDrawer]);
