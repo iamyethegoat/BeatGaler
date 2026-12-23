@@ -150,11 +150,9 @@ function createBetaService({ pool, env = {}, now = Date.now }) {
   });
 }
 
-let current = null;
-
-/** Mounts the beta routes on the Cloud's app, on the configured service. → the handlers (planOf wraps /plans/me). */
-function mountBetaRoutes(app, { getUser }) {
-  const handlers = createBetaHandlers({ getUser, service: () => current });
+/** Mounts the beta routes on the Cloud's app. `service()`: the configured one (access-runtime). → the handlers (planOf wraps /plans/me). */
+function mountBetaRoutes(app, { getUser, service }) {
+  const handlers = createBetaHandlers({ getUser, service });
   app.post('/billing/beta/claim', handlers.claim);
   app.get('/billing/beta/links', handlers.links);
   app.post('/billing/beta/links', handlers.create);
@@ -173,5 +171,4 @@ module.exports = {
   createBetaHandlers,
   createBetaService,
   mountBetaRoutes,
-  configure: ({ pool = null, env = {} } = {}) => { current = typeof pool?.connect === 'function' ? createBetaService({ pool, env }) : null; },
 };

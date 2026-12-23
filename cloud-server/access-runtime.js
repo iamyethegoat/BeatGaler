@@ -8,7 +8,8 @@ const {
   FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS, FAIR_USE_QUICK_PACK_BEATS,
 } = require('./plan-definitions');
 const { publicPlanState } = require('./plans');
-const { betaDates } = require('./beta-testers');
+const { betaDates, createBetaService } = require('./beta-testers');
+const { getRuntimeEnv } = require('./runtime-env');
 
 function publicPlanFromAccess(access, initialCheckoutAllowed = false) {
   const source = access.accessSources
@@ -86,7 +87,7 @@ function projectAllowance(access) {
   return { maxBytes };
 }
 
-function createAccessRuntime({ pool = null, now = Date.now } = {}) {
+function createAccessRuntime({ pool = null, now = Date.now, env = {} } = {}) {
   const db = typeof pool?.query === 'function' ? pool : null;
   function load(user) {
     const userId = String(user?.id || '').trim();
@@ -107,6 +108,8 @@ function createAccessRuntime({ pool = null, now = Date.now } = {}) {
   }
   return Object.freeze({
     usesPostgres: Boolean(db),
+    // Beta links and their redemption (beta-testers.js) live with the plan grants they create; null without PostgreSQL.
+    beta: db && typeof db.connect === 'function' ? createBetaService({ pool: db, env, now }) : null,
     resolveUserAccess,
     resolveUserPlan,
     catalogAccess: async userId => catalogLimits(await resolveUserAccess({ id: userId })),
@@ -121,7 +124,8 @@ module.exports = {
   catalogLimits,
   projectAllowance,
   createAccessRuntime,
-  configure: ({ pool = null } = {}) => { runtime = createAccessRuntime({ pool }); },
+  configure: ({ pool = null } = {}) => { runtime = createAccessRuntime({ pool, env: getRuntimeEnv() }); },
+  beta: () => runtime.beta,
   usesPostgresAccess: () => runtime.usesPostgres,
   resolveUserAccess: user => runtime.resolveUserAccess(user),
   resolveUserPlan: user => runtime.resolveUserPlan(user),

@@ -22,7 +22,6 @@ const { proveAccountOAuthCookie } = require("./account-oauth-routes");
 const { createAccountComposition, publicRegistrationOpen } = require("./cloud-account-composition");
 const { createCloudStorage } = require("./cloud-storage-composition");
 const accessRuntime = require("./access-runtime");
-const betaTesters = require("./beta-testers");
 const webBillingRuntime = require("./billing-web-runtime");
 const webCheckoutRuntime = require("./billing-web-checkout-runtime");
 const webPortalRuntime = require("./billing-web-portal-runtime");
@@ -122,7 +121,6 @@ async function start(boot) {
   }
   configureRuntimeDependencies({ pool, postgresRequired: Boolean(pool) });
   accessRuntime.configure({ pool });
-  betaTesters.configure({ pool, env });
 
   // One storage lifecycle over the vaults of the authority (SQL rows only since Ola 2): A and B provision through it.
   const storage = createCloudStorage({ vaults: identity.port.vaults });

@@ -307,7 +307,7 @@ app.get("/plans/catalog", createPlanCatalogHandler({
 }));
 
 // /billing/beta/*: redeeming a beta link, and the owner's links (the plan tells the Web who the owner is).
-const betaRoutes = require("./beta-testers").mountBetaRoutes(app, { getUser: sessionUser });
+const betaRoutes = require("./beta-testers").mountBetaRoutes(app, { getUser: sessionUser, service: accessRuntime.beta });
 app.get("/plans/me", createPlanMeHandler({ getUser: sessionUser, resolveUserPlan: betaRoutes.planOf(accessRuntime.resolveUserPlan) }));
 
 const webCheckoutHandlers = createCheckoutHandlers({ getUser: sessionUser, getActor: actorOf, currentCheckout: webCheckoutRuntime.current });
