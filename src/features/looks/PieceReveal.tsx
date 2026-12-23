@@ -1,20 +1,14 @@
 // Ola 8: the screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
 // the account already had (the headphones of its first beat, a gift…), and over the Gallery whenever a piece is unlocked later (a goal,
-// the month's piece). The piece floats alone and large over your picture, with its name and why you got it; «Put it on» wears it.
+// the month's piece). The piece shows whole, worn on your picture, in the same round frame as the small previews (never cropped to the piece: a dark piece alone would vanish on the dark screen), with its name and why you got it; «Put it on» wears it.
 // Pieces given together (the headphones light and dark) are one screen with a choice between them.
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { playLookSound } from "./lookSounds";
-import { scopeIds, usePiece } from "./lookAssets";
-import { headPaint, previewLayers, type LookLayer, type LookPiece, type OwnedPiece } from "./looksApi";
+import { previewLayers, type LookLayer, type OwnedPiece } from "./looksApi";
 import "./looks.css";
 
-/** Where each kind of piece sits in the 1024 frame, so it shows large and centred on its own. */
-const FRAME: Partial<Record<LookPiece["slot"], string>> = {
-  HAT: "215 -50 500 500", HEAD: "212 148 600 600", EARS: "212 148 600 600", EYES: "262 248 500 500", NECK: "212 500 600 600",
-};
-const FULL = "0 0 1024 1024";
 /** Pieces of the start (the draw) and the welcome need no screen of their own, beyond the Beta Hat's own step. */
 const QUIET_SOURCES = new Set(["STARTER", "WELCOME"]);
 const plainName = (name: string) => name.replace(/\s*\([^)]*\)$/, "");
@@ -52,18 +46,6 @@ export function revealGroups(items: readonly OwnedPiece[], only: (item: OwnedPie
   return [...groups.values()];
 }
 
-/** The piece alone, drawn from its file in its own frame; a piece that takes the head's colour takes the account's. */
-function PieceAlone({ piece, layers }: { piece: LookPiece; layers: readonly LookLayer[] }) {
-  const svg = piece.asset.kind === "SVG" ? piece.asset.src : null;
-  const markup = usePiece(svg);
-  if (!svg) return <ProfileLook layers={previewLayers([], { [piece.slot]: piece })} size={300} className="bgl-reveal-alone" />;
-  return (
-    <svg className="bgl-reveal-alone" viewBox={FRAME[piece.slot] ?? FULL} aria-hidden="true">
-      {markup && <g color={headPaint(layers)} dangerouslySetInnerHTML={{ __html: scopeIds(markup, `alone-${piece.id}`) }} />}
-    </svg>
-  );
-}
-
 const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function PieceReveal({ group, layers, onPutOn, onDone, onSkip }: {
@@ -93,7 +75,7 @@ export function PieceReveal({ group, layers, onPutOn, onDone, onSkip }: {
     <div className="bgl-flow-center bgl-reveal">
       <div className="bgl-reveal-stage" data-on={on ? "" : undefined}>
         <ProfileLook layers={on ? withIt : under} size={300} className="bgl-reveal-under" />
-        <PieceAlone piece={choice} layers={layers} />
+        <ProfileLook layers={withIt} size={300} className="bgl-reveal-alone" />
         <i className="bgl-sparkle" style={{ left: "18%", top: "14%" }} /><i className="bgl-sparkle" style={{ right: "16%", top: "30%" }} /><i className="bgl-sparkle" style={{ left: "26%", bottom: "20%" }} />
       </div>
       <b className="bgl-reveal-title">{group.title}</b>

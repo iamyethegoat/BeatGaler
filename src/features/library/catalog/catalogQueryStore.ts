@@ -64,6 +64,9 @@ export interface CatalogStoreSnapshot {
   /** The blocks on show belong to the previous query (another sort, filter or reload) while the first block of the current one
    *  loads: the Gallery keeps them in place instead of going empty, and swaps them in one go when the new block arrives. */
   previous: boolean;
+  /** The filters of the query the blocks on show answer: `filters`, except while `previous` (then still the previous query's). What
+   *  goes around the cards (a folder's head, the piles) follows these, so it changes in the same publish as the cards. */
+  shownFilters: CatalogQueryFilters;
   metrics: CatalogStoreMetrics;
 }
 
@@ -120,7 +123,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
 
   const base = (filters: CatalogQueryFilters, sort: CatalogSort, order: CatalogOrder): CatalogStoreSnapshot => ({
     status: "idle", accountId, context: null, filters, sort, order, queryKey: filtersKey(filters, sort, order), queryGeneration: generation, revision: null, totalMatched: null, totalLibrary: null,
-    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false, edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false, previous: false,
+    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false, edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false, previous: false, shownFilters: filters,
     metrics: { ...metrics },
   });
   let snapshot: CatalogStoreSnapshot = base(options.initialFilters ?? DEFAULT_FILTERS, options.initialSort ?? "rating", "asc");
@@ -137,8 +140,10 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     metrics.inflight = Object.values(inflight).filter(Boolean).length;
     metrics.maxInflight = Math.max(metrics.maxInflight, metrics.inflight);
     const first = blocks[0]; const last = blocks[blocks.length - 1];
+    // The cards change hands only when blocks are published that are not the previous query's.
+    const shownFilters = patch.blocks && !(patch.previous ?? snapshot.previous) ? patch.filters ?? snapshot.filters : snapshot.shownFilters;
     snapshot = {
-      ...snapshot, ...patch, blocks,
+      ...snapshot, ...patch, blocks, shownFilters,
       firstOrdinal: first ? first.startOrdinal : 0,
       endOrdinal: last ? last.startOrdinal + last.items.length : 0,
       hasBefore: first ? first.previousCursor !== null : false,

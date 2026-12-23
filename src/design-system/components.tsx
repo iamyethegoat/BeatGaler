@@ -1,10 +1,11 @@
 import { useContextMenu } from "./useContextMenu";
+import { inFront, usePhoneSheet } from "./phoneLayers";
 import { useCoverThumb } from "../lib/coverThumbs";
 import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
 // One component per function. Looks come from system.css; here is only structure and behaviour.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
 
 /* Symbols: one set, 20×20, same stroke. `play` is filled and shifted left so its weight sits in the centre. */
 const ICONS = {
@@ -216,14 +217,21 @@ export function GlassObject({ size = "medium", title, labelledBy, tint, onClose,
     </div>
   );
 }
-/** The object over the page: a light veil that closes it when clicked, and Escape. */
-export function Overlay({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+/** Escape closes the layer `ref` is; on a phone, only while it is the one in front (phoneLayers.ts). */
+export function useEscape(ref: RefObject<HTMLElement | null>, onClose: () => void) {
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && inFront(ref.current)) onClose(); };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
-  return <div className="bg-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</div>;
+  }, [ref, onClose]);
+}
+/** The object over the page: a light veil that closes it when clicked, and Escape. On a phone it is a sheet: it rises from the
+ *  bottom and is pulled down to close (phoneLayers.ts, phone.css). */
+export function Overlay({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const scrim = useRef<HTMLDivElement>(null);
+  useEscape(scrim, onClose);
+  usePhoneSheet(scrim, onClose);
+  return <div ref={scrim} className="bg-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</div>;
 }
 
 export const List = ({ children, style }: { children: ReactNode; style?: CSSProperties }) => <div className="bg-list" style={style}>{children}</div>;

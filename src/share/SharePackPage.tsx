@@ -60,7 +60,8 @@ const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAA
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 
 const noteOf = (beat: ShareBeat) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
-const isPhone = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+/** A touch device (a phone or an iPad): less memory to build the ZIP in. */
+const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
  *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */
@@ -209,6 +210,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
     void loadPlayer().catch(() => {});
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
+  useEffect(() => { document.title = `${page.title} — BeatGaler`; }, [page.title]);
   const tracks = useMemo(() => beats.map((beat) => ({ beatId: beat.beatId, title: beat.name, artist: page.ownerName, artworkUrl: artwork(beat.beatId) })), [beats, page.ownerName, artwork]);
   const prepared = useRef<SharePlayer | null>(null);
   useEffect(() => {
@@ -295,7 +297,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const downloadAll = () => {
     if (zipping !== null) return;
     setZipping(0);
-    void packZip(page.title, beats, ports, { limitBytes: isPhone() ? ZIP_LIMIT_BYTES.phone : ZIP_LIMIT_BYTES.computer, onProgress: setZipping }).then((result) => {
+    void packZip(page.title, beats, ports, { limitBytes: lowMemoryDevice() ? ZIP_LIMIT_BYTES.phone : ZIP_LIMIT_BYTES.computer, onProgress: setZipping }).then((result) => {
       if (result.status === "done") { saveBlobWithBrowser(result.blob, result.filename); for (const beatId of result.beatIds) session.downloaded(beatId); }
       else if (result.status === "too-large") setToast({ text: "This pack is too big to download at once. Download each beat." });
     }, () => setToast({ text: `Couldn't download ${page.title}.` })).finally(() => setZipping(null));
