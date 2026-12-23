@@ -1,4 +1,5 @@
 import { useContextMenu } from "./useContextMenu";
+import { usePhoneSheet } from "./phoneLayers";
 import { useCoverThumb } from "../lib/coverThumbs";
 import { createPortal } from "react-dom";
 // BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
@@ -216,14 +217,20 @@ export function GlassObject({ size = "medium", title, labelledBy, tint, onClose,
     </div>
   );
 }
-/** The object over the page: a light veil that closes it when clicked, and Escape. */
-export function Overlay({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function useEscape(onClose: () => void) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
-  return <div className="bg-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</div>;
+}
+/** The object over the page: a light veil that closes it when clicked, and Escape. On a phone it is a sheet: it rises from the
+ *  bottom and is pulled down to close (phoneLayers.ts, phone.css). */
+export function Overlay({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const scrim = useRef<HTMLDivElement>(null);
+  useEscape(onClose);
+  usePhoneSheet(scrim, onClose);
+  return <div ref={scrim} className="bg-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</div>;
 }
 
 export const List = ({ children, style }: { children: ReactNode; style?: CSSProperties }) => <div className="bg-list" style={style}>{children}</div>;

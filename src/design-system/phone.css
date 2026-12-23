@@ -1,0 +1,45 @@
+/* BeatGaler on a phone: what the design system's own pieces need there. Every rule lives under :root[data-phone] (src/lib/phone.ts),
+   so a computer never reads any of it. Only transform and opacity move. */
+:root[data-phone] {
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px);
+  --spring: cubic-bezier(.32, .72, 0, 1);   /* pages and sheets: a fast start and a long, soft landing */
+  --pop: cubic-bezier(.34, 1.45, .64, 1);   /* lifts: a small overshoot */
+  --phone-move: .5s;                        /* phoneLayers.ts: LEAVE_MS */
+}
+@media (prefers-reduced-motion: reduce) { :root[data-phone] { --phone-move: 0s; } }
+
+/* The Gallery steps back under a sheet and aside under a page (the root's marks come from phoneLayers.ts). */
+:root[data-phone] [data-library-scroll] { transition: transform var(--phone-move) var(--spring), opacity var(--phone-move) var(--spring); }
+:root[data-phone][data-phone-sheet] [data-library-scroll] { transform: scale(.95); opacity: .7; }
+:root[data-phone][data-phone-page] [data-library-scroll] { transform: translateX(-26%); }
+
+/* Sheet: Overlay + GlassObject. It rises from the bottom, as wide as the screen; the veil is drawn apart so a pull can fade it alone.
+   The sign-in card is not a sheet (phoneLayers.ts: NOT_A_SHEET). */
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) { place-items: end stretch; padding: 0; overflow: hidden; background: none; animation: none; }
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *)::before { content: ""; position: absolute; inset: 0; background: var(--bg-scrim); opacity: calc(1 - var(--sheet-pull, 0));
+  animation: bg-fade var(--phone-move) var(--spring) backwards; transition: opacity var(--phone-move) var(--spring); }
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object { width: 100%; max-width: none; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 14px 14px 0 0; padding-bottom: calc(16px + var(--safe-bottom));
+  animation: bg-sheet-in var(--phone-move) var(--spring) backwards; transition: transform var(--phone-move) var(--spring); }
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object[data-size="large"] { height: calc(100dvh - var(--safe-top) - 8px); max-height: none; }
+/* The grabber: where the finger pulls the sheet from (its top 56 px). */
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object::before { content: ""; display: block; position: sticky; top: -6px; z-index: 3; width: 40px; height: 5px; margin: -6px auto 6px; border-radius: 3px; background: var(--bg-fill-4); }
+:root[data-phone] .bg-scrim[data-pulling]::before, :root[data-phone] .bg-scrim[data-pulling] > .bg-object { transition: none; }
+:root[data-phone] .bg-scrim[data-leaving] { pointer-events: none; }
+:root[data-phone] .bg-scrim[data-leaving]::before { animation: bg-phone-fade-out var(--phone-move) var(--spring) forwards; }
+:root[data-phone] .bg-scrim[data-leaving] > .bg-object { animation: bg-sheet-out var(--phone-move) var(--spring) forwards; }
+@keyframes bg-sheet-in { from { transform: translateY(100%); } }
+@keyframes bg-sheet-out { to { transform: translateY(100%); } }
+@keyframes bg-phone-fade-out { to { opacity: 0; } }
+
+/* Page: PushPage. Fixed to the whole screen, in from the right, above the header and the player and below the sheets. */
+:root[data-phone] .bg-push-page { position: fixed; inset: 0; z-index: 200; overflow-y: auto; overscroll-behavior: contain; background: var(--bg-page);
+  padding: 0 calc(16px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(16px + var(--safe-left)); box-shadow: -30px 0 60px rgba(0, 0, 0, .35);
+  animation: bg-page-in var(--phone-move) var(--spring) backwards; }
+:root[data-phone] .bg-push-page[data-leaving] { pointer-events: none; animation: bg-page-out var(--phone-move) var(--spring) forwards; }
+:root[data-phone] .bg-push-page-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: calc(10px + var(--safe-top)) 0 14px;
+  background: linear-gradient(var(--bg-page) 60%, transparent); }
+:root[data-phone] .bg-push-page-head > h2 { font-size: 17px; font-weight: 600; }
+@keyframes bg-page-in { from { transform: translateX(100%); } }
+@keyframes bg-page-out { to { transform: translateX(100%); } }
