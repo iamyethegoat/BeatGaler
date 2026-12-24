@@ -2,9 +2,11 @@ import type { CatalogStoreSnapshot } from "./catalogQueryStore";
 import type { Beat } from "../../../types";
 import type { appAlert } from "../../../lib/dialog";
 import { cleanTags } from "../../../lib/metadataValidation";
+import { reportError } from "../../analytics/analytics";
 import { errorNotice, infoNotice, progressNotice, sameNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { CatalogMutations, MutationProgress } from "./catalogMutations";
 import { pendingTransferNotice, readOutcome } from "./catalogBeatEditor";
+import { fillDetails, withHeard, type Facts } from "../../import/beatFacts";
 import { resolveImportPlan } from "./catalogImportPlan";
 import { aggregateUploadPercent, uploadPercent } from "./catalogUploadProgress";
 
@@ -47,10 +49,11 @@ export function importFailureMessage(error: unknown): string {
 }
 
 interface ImportSessionPorts {
-  mutations: Pick<CatalogMutations, "importBeat" | "resolvePendingTransfers" | "forgetOperation">;
+  mutations: Pick<CatalogMutations, "importBeat" | "resolvePendingTransfers" | "forgetOperation" | "getBeat" | "patchBeat">;
   importer: {
     fileForBeat(id: string): File | null;
     slotFilesForBeat(id: string): { MASTER?: File | Blob; WAV?: File | Blob; PROJECT?: File | Blob };
+    hearing(id: string): Promise<Facts> | null;
     releaseBeat(id: string): void;
   };
   clock: { setTimeout(callback: () => void, ms: number): void };
@@ -145,9 +148,20 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
       queue = queue.map((item) => item.beat.id === entry.beat.id ? { beat: next, hydrated: null } : item);
       const { review } = snapshot;
       if (review?.beat.id === entry.beat.id) update({ review: { ...review, beat: next } });
+      // The BPM and key its audio says arrive later, into the review if it is still open.
+      void importer.hearing(entry.beat.id)?.then((heard) => {
+        const { review } = snapshot;
+        if (review?.beat.id === entry.beat.id) update({ review: { ...review, beat: withHeard(review.beat, heard) } });
+      });
     }).catch((error) => {
       if (importer.fileForBeat(entry.beat.id)) void alert({ title: "Import failed", message: String(error), danger: true });
     });
+  }
+
+  /** The beat was saved before its audio was heard: it is filled in afterwards, only where it is still empty. */
+  function fillWhenHeard(hearing: Promise<Facts> | null, beatId: string | null | undefined) {
+    if (!hearing || !beatId) return;
+    void hearing.then((heard) => fillDetails(ports.mutations, beatId, heard)).then(ports.refreshLibrary, reportError);
   }
 
   function completeHandoff(uploadId: string, realId: string) {
@@ -180,6 +194,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     let begun: () => void = () => {};
     const begunP = new Promise<"started">((resolve) => { begun = () => resolve("started"); });
     const uploadId = updated.id;
+    const hearing = importer.hearing(reviewId);
     let percent = 0;
     let bytes = { uploadedBytes: 0, totalBytes: 0 };
     const job = mutations.importBeat({ beat: plan.beat, files: plan.files, onProgress: (progress) => {
@@ -210,7 +225,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
       }
       importer.releaseBeat(reviewId);
       update({ review: null, notice: reading.reading === "pending" ? pendingNotice(updated.name, reading.why) : importedNotice(updated.name) });
-      if (reading.reading !== "pending") ports.onImported();
+      if (reading.reading !== "pending") { ports.onImported(); fillWhenHeard(hearing, "beatId" in outcome! ? outcome.beatId : null); }
       refreshLibrary();
       return;
     }
@@ -238,6 +253,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
           clock.setTimeout(() => completeHandoff(uploadId, realId), 5000);
         }
         ports.onImported();
+        fillWhenHeard(hearing, realId);
         refreshLibrary();
         update({ uploads, pendingCards, notice: snapshot.notice?.tone === "error" ? snapshot.notice : importedNotice(updated.name) });
         return;

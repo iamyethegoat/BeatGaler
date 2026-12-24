@@ -16,6 +16,7 @@ import { CatalogBeatCard } from "../library/catalog/CatalogBeatCards";
 import { CatalogDropHint } from "../library/catalog/CatalogDropHint";
 import { routeDrop } from "../library/catalog/catalogDropRouting";
 import { useCatalogFileDrop } from "../library/catalog/useCatalogFileDrop";
+import { withHeard } from "../import/beatFacts";
 import { browserGuestBeatBox, GUEST_BOX_CAPACITY, guestAsBeat, guestPlayback, type GuestBeat, type GuestBeatBox, type GuestBeatMeta } from "./guestBeatBox";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { ObjectLayer } from "../../components/ObjectLayer";
@@ -101,11 +102,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const openAdd = () => { if (full) setAskAccount(true); else setShowAdd(true); };
   // A phone's picker gives several files at once: the first is this gallery's beat and wanting the others is wanting an account.
   const wantsMore = useRef(false);
-  const accept = ([beat, ...others]: Beat[]) => {
-    for (const other of others) platform.importer.releaseBeat(other.id);
-    wantsMore.current = others.length > 0;
-    closeAdd(); setReview(beat);
-  };
+  const acceptFirst = ([file]: File[]) => { wantsMore.current = true; setDropped(file); };
+  const accept = ([beat]: Beat[]) => { closeAdd(); setReview(beat); };
   const closeAdd = () => { setDropped(null); setShowAdd(false); };
   // An MP3 or WAV dropped anywhere away from a beat starts the same "Add beat" as the button.
   const drop = useCatalogFileDrop({
@@ -134,7 +132,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
     link.href = beat.playback_path; link.download = beat.mp3_path;
     link.click();
   };
-  const cancelReview = () => { if (review) platform.importer.releaseBeat(review.id); setReview(null); };
+  const cancelReview = () => { wantsMore.current = false; if (review) platform.importer.releaseBeat(review.id); setReview(null); };
 
   const save: WebDrawerSave = async (request) => {
     if (request.kind === "review") {
@@ -145,6 +143,11 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       // A WAV whose conversion already failed is not kept: the review shows why.
       if (!master) { const failure = platform.importer.preparationFailure(importId); if (failure) throw failure; }
       const guest = await box.add({ file: master ?? null, fileName: master?.name ?? "", wav: wav ? { file: wav, fileName: wav.name } : null, meta: metaOf(request.updated) });
+      // Saved before its audio was heard: filled in afterwards, only where it is still empty.
+      void platform.importer.hearing(importId)?.then(async (heard) => {
+        const now = (await box.list()).find((other) => other.id === guest.id);
+        if (now && (heard.bpm || heard.key)) { await box.update(now.id, { meta: withHeard(now.meta, heard) }); await refresh(); }
+      });
       if (master) platform.importer.releaseBeat(importId); else void keepMasterWhenReady(importId, guest.id);
       setReview(null);
       track("guest_beat_added", { position: (await box.list()).length });
@@ -205,9 +208,14 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       {/* With nothing playing there is no playbar to add from: its "+" floats alone in the same place. */}
       {!current && beats.length > 0 && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {drop.active && !drop.targetId && <CatalogDropHint bottom={current ? 86 : 24} onBeats={false} />}
-      {showAdd && <AddBeatModal key={dropped ? "drop" : "pick"} initialFile={dropped ?? undefined} onClose={closeAdd} existingBeats={[]} maxNameChars={BEAT_NAME_MAX}
-        onAdd={accept}
-        onCandidateHydrated={(beat) => setReview((now) => (now && now.id === beat.id ? beat : now))} />}
+      {showAdd && <AddBeatModal key={dropped ? "drop" : "pick"} initialFile={dropped ?? undefined} onClose={closeAdd} maxNameChars={BEAT_NAME_MAX}
+        onAdd={accept} onSeveral={acceptFirst}
+        onCandidateHydrated={(beat) => {
+          const show = (next: (review: Beat) => Beat) => setReview((now) => (now && now.id === beat.id ? next(now) : now));
+          show(() => beat);
+          // The BPM and key its audio says arrive later.
+          void platform.importer.hearing(beat.id)?.then((heard) => show((now) => withHeard(now, heard)));
+        }} />}
       {review && (
         <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
           onClose={cancelReview} onSkipCurrent={cancelReview} onSkipAll={cancelReview} isReviewNameTaken={() => false} maxNameChars={BEAT_NAME_MAX} onWebSave={save} onReleaseAudio={noop} />

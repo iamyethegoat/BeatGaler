@@ -16,6 +16,9 @@ export function pickFolder(): Promise<FolderFile[] | null> {
   });
 }
 
+/** Files chosen one by one: two may have the same name, so each has its own path. */
+export const pickedFiles = (files: readonly File[]): FolderFile[] => files.map((file, i) => ({ path: `${i}/${file.name}`, file }));
+
 /** What was dropped, if it is a folder or several files. Call it inside the drop event: the browser only lends its contents then. */
 export function droppedFolder(transfer: Pick<DataTransfer, "items" | "files">): Promise<FolderFile[]> | null {
   const entries = Array.from(transfer.items ?? [], (item) => item.webkitGetAsEntry?.() ?? null).filter((entry) => entry !== null);

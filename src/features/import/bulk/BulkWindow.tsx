@@ -37,7 +37,7 @@ export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgr
   const { fits, free } = roomFor(state, limits);
   const total = state.beats.length;
   const silentProjects = limits?.projects === false && state.beats.some((beat) => beat.project || beat.stems.length);
-  const choose = (primary: boolean) => <Button size={48} variant={primary ? "primary" : "normal"} onClick={onChooseFolder}>Choose another folder</Button>;
+  const choose = (primary: boolean) => <Button size={48} variant={primary ? "primary" : "normal"} onClick={state.picked ? bulk.hide : onChooseFolder}>{state.picked ? "Close" : "Choose another folder"}</Button>;
   const link = (to: Shelf, text: string) => <button type="button" className="bg-row bgu-link" data-hover="" onClick={() => setShelf(to)}><span className="bg-row-text"><b>{text}</b></span><Icon name="back" /></button>;
 
   let body;
@@ -57,13 +57,13 @@ export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgr
     body = <Stage title="Something went wrong" text={state.error}>{choose(true)}</Stage>;
   } else if (state.phase === "ready") {
     const links = <div className="bg-list">
-      {total > 0 && fits && <Row hover={false} title="Find BPM and key" end={<Switch label="Find BPM and key" checked={state.detect} onChange={bulk.setDetect} />} />}
+      {total > 0 && fits && !state.picked && <Row hover={false} title="Find BPM and key" end={<Switch label="Find BPM and key" checked={state.detect} onChange={bulk.setDetect} />} />}
       {total > 0 && link("beats", "See the beats")}
       {state.leftOut.length > 0 && link("leftOut", `We left out ${count(state.leftOut.length, "file")}`)}
     </div>;
-    if (!total) body = <Stage title="No new beats here" text="Choose a folder with MP3 or WAV files." links={state.leftOut.length > 0 && links}>{choose(true)}</Stage>;
+    if (!total) body = <Stage title="No new beats here" text={state.picked ? "They’re already in your library." : "Choose a folder with MP3 or WAV files."} links={state.leftOut.length > 0 && links}>{choose(true)}</Stage>;
     else if (!fits) body = (
-      <Stage title="Not enough space" text={`This folder has ${count(total, "beat")}. ${free ? `You have room for ${free.toLocaleString("en-US")}.` : "Your library is full."}`} links={links}>
+      <Stage title="Not enough space" text={`${state.picked ? "You chose" : "This folder has"} ${count(total, "beat")}. ${free ? `You have room for ${free.toLocaleString("en-US")}.` : "Your library is full."}`} links={links}>
         {onUpgrade && <Button size={48} variant="primary" onClick={onUpgrade}>Upgrade</Button>}{choose(!onUpgrade)}
       </Stage>
     );

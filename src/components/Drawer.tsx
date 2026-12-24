@@ -136,7 +136,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const isBulk = bulkCount > 1;
   const imgRef = useRef<HTMLInputElement>(null);
   const displayedBeatIdRef = useRef(beat.id);
-  const ratingEditedRef = useRef(false); // E86: el usuario ya eligió estrellas a mano (la hidratación del ID3 no las pisa)
+  // What the person already set by hand in a review: what is read from the file later does not overwrite it, not even if they left it empty.
+  const editedRef = useRef(new Set<"rating" | "bpm" | "key">());
   const [pendingWebEdit, setPendingWebEdit] = useState<PlatformBeatEditFiles>({});
   const tagColors = useTagColors();
   const bpmValidation = validateBpm(data.bpm);
@@ -160,22 +161,23 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     const slots = platform.importer.slotFilesForBeat(beat.id);
     setReviewSlotNames(Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name])));
     if (displayedBeatIdRef.current === beat.id) {
+      const arriving = <K extends "rating" | "bpm" | "key">(field: K, current: Beat): Beat[K] =>
+        !reviewInfo ? current[field] || beat[field] : editedRef.current.has(field) ? current[field] : beat[field] || current[field];
       setData(current => ({
         ...current,
         mp3_path: current.mp3_path || beat.mp3_path,
         playback_path: current.playback_path || beat.playback_path,
-        bpm: current.bpm || beat.bpm,
-        key: current.key || beat.key,
+        bpm: arriving("bpm", current),
+        key: arriving("key", current),
         tags: current.tags.length > 0 ? current.tags : beat.tags,
         image_base64: current.image_base64 || beat.image_base64,
         image_preview_base64: current.image_preview_base64 || beat.image_preview_base64,
-        // E86: las estrellas del ID3 llegan al hidratar la revisión; si el usuario ya las tocó, prevalece su elección.
-        rating: reviewInfo && !ratingEditedRef.current ? (beat.rating || current.rating) : current.rating,
+        rating: reviewInfo ? arriving("rating", current) : current.rating,
       }));
       return;
     }
     displayedBeatIdRef.current = beat.id;
-    ratingEditedRef.current = false;
+    editedRef.current.clear();
     setFresh(null);
     setClash(null);
     setData({ ...beat });
@@ -520,20 +522,20 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
                   <input id="bgo-beat-title" value={data.name} aria-label="Beat name" aria-invalid={duplicateNameError} onChange={e => { setData(d => ({ ...d, name: e.target.value })); if (duplicateNameError) { setDuplicateNameError(false); setError(null); } }} />
                 </label>
-                <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />
+                <StarsInput value={data.rating} onChange={v => { editedRef.current.add("rating"); setData(d => ({ ...d, rating: v })); }} />
                 {/* Without the price (a beat shared with me) BPM and Key take the whole line: the grid's edges stay where they are. */}
                 <div className="bgo-facts" data-edit="" data-cols={editLayout && !(owned && !copy) ? "2" : undefined}>
                   <label>
                     <small>BPM</small>
                     <span className="bg-field bgo-fact-field" data-invalid={bpmValidation.valid ? undefined : ""}>
-                      <input value={data.bpm} inputMode="decimal" aria-invalid={!bpmValidation.valid} onChange={e => setData(d => ({ ...d, bpm: e.target.value }))} onBlur={() => { const checked = validateBpm(data.bpm); if (checked.valid) setData(d => ({ ...d, bpm: checked.normalized })); }} />
+                      <input value={data.bpm} inputMode="decimal" aria-invalid={!bpmValidation.valid} onChange={e => { editedRef.current.add("bpm"); setData(d => ({ ...d, bpm: e.target.value })); }} onBlur={() => { const checked = validateBpm(data.bpm); if (checked.valid) setData(d => ({ ...d, bpm: checked.normalized })); }} />
                     </span>
                     {bpmValidation.valid === false && <em className="bgo-hint" data-tone="error">{bpmValidation.reason}</em>}
                   </label>
                   <label>
                     <small>Key</small>
                     <span className="bg-field bgo-fact-field" data-invalid={keyValidation.valid ? undefined : ""}>
-                      <input value={data.key} aria-invalid={!keyValidation.valid} onChange={e => setData(d => ({ ...d, key: e.target.value }))} onBlur={() => { const checked = validateMusicKey(data.key); if (checked.valid) setData(d => ({ ...d, key: checked.normalized })); }} />
+                      <input value={data.key} aria-invalid={!keyValidation.valid} onChange={e => { editedRef.current.add("key"); setData(d => ({ ...d, key: e.target.value })); }} onBlur={() => { const checked = validateMusicKey(data.key); if (checked.valid) setData(d => ({ ...d, key: checked.normalized })); }} />
                     </span>
                     {keyValidation.valid === false && <em className="bgo-hint" data-tone="error">{keyValidation.reason}</em>}
                   </label>

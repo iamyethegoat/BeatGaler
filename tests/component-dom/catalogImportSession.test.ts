@@ -219,3 +219,26 @@ it("retira la provisional a los 5000 ms si la real todavía no reside", async ()
   h.session.noteResident(new Set([beatId]));
   expect(h.setBusy.mock.calls.filter(([, , completed]) => completed)).toEqual([[beatId, false, true]]);
 });
+
+it("lo que se oye en el audio entra en la revisión abierta; si ya se guardó, en el beat, solo donde sigue vacío", async () => {
+  const h = setup();
+  let hear!: (found: { bpm: string; key: string }) => void;
+  h.importer.hearing.set("local_file_Otro", new Promise((resolve) => { hear = resolve; }));
+  h.session.cancelReview();
+  const beat = reviewBeat("Otro", { bpm: "150" });
+  h.importer.retain(beat.id, new File([new Uint8Array(16)], "otro.mp3", { type: "audio/mpeg" }));
+  h.session.open([beat], [Promise.resolve(beat)]);
+  const saving = h.session.save(beat);
+  await h.sendEntered.wait;
+  await saving;
+  const { beatId } = await h.settle();
+  expect(h.server.beats.get(beatId)).toMatchObject({ bpm: "150", key: "" });
+  hear({ bpm: "75", key: "am" });
+  await vi.waitFor(() => expect(h.server.beats.get(beatId)).toMatchObject({ bpm: "150", key: "am" }));
+
+  const open = reviewBeat("Abierto");
+  h.importer.retain(open.id, new File([new Uint8Array(16)], "abierto.mp3", { type: "audio/mpeg" }));
+  h.importer.hearing.set(open.id, Promise.resolve({ bpm: "140", key: "" }));
+  h.session.open([open], [Promise.resolve(open)]);
+  await vi.waitFor(() => expect(h.session.getSnapshot().review?.beat.bpm).toBe("140"));
+});
