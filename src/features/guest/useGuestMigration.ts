@@ -12,7 +12,7 @@ export function useGuestMigration({ accountId, ready, importBeat, onImported, on
   /** The gallery already shows what the server confirms. */
   ready: boolean;
   importBeat: GuestMigrationPorts["importBeat"];
-  onImported: () => void;
+  onImported: (count: number) => void;
   onLimit: () => void;
 }) {
   const ports = useRef({ importBeat, onImported, onLimit });
@@ -39,7 +39,7 @@ export function useGuestMigration({ accountId, ready, importBeat, onImported, on
           void appAlert({ title: "Import failed", message: `"${name}" could not be added to your account. ${reason}`, danger: true });
         } },
       (result) => {
-        if (result.imported.length) { track("guest_migration_completed", { beats: result.imported.length }); ports.current.onImported(); }
+        if (result.imported.length) { track("guest_migration_completed", { beats: result.imported.length }); ports.current.onImported(result.imported.length); }
         // Counted once, however many retries follow; the reason tells a full plan from something to retry.
         if (result.waiting && !failureCounted) { failureCounted = true; track("guest_migration_failed", { beats: result.waiting, reason: result.limit ? "plan_limit" : "pending" }); }
         if (result.limit) ports.current.onLimit();

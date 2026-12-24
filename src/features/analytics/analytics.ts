@@ -30,11 +30,29 @@ const CONFIG: Partial<PostHogConfig> = {
 
 export type AnalyticsEvent =
   | "landing_viewed" | "create_gallery_clicked" | "login_clicked"
-  | "signup_started" | "signup_completed" | "login_completed"
-  | "beat_added" | "beat_limit_reached" | "plans_viewed" | "checkout_started"
+  // El registro, paso a paso: se vio el formulario, se envió, llegó a la pantalla del código, terminó o falló (`step` y `reason`).
+  | "signup_viewed" | "signup_started" | "signup_code_shown" | "signup_failed" | "signup_completed" | "login_completed"
+  // Volver: la galería de la cuenta abierta, una vez por carga, con cuántos beats tiene (`beats`, por tramos).
+  | "gallery_opened"
+  // Usarla. `place`: «guest» o «gallery». `beat_added` dice de dónde vino (`source`: single, folder, guest) y con cuántos queda (`beats`).
+  | "add_opened" | "review_opened" | "beat_added" | "beat_played" | "beat_shared"
+  | "folder_read" | "folder_finished"
+  | "beat_limit_reached" | "plans_viewed" | "checkout_started" | "checkout_ended"
   // Entrada sin registro (O2-7). Solo cuentan pasos: nunca llevan nombres ni datos de un beat.
   | "guest_gallery_opened" | "guest_beat_added" | "guest_second_beat_attempted" | "guest_migration_completed" | "guest_migration_failed";
 export type AnalyticsProps = Record<string, string | number | boolean>;
+
+/** Cuántos beats, por tramos: el 1 y el 2 se distinguen; de ahí en adelante basta el tamaño de la biblioteca. */
+export function beatsRange(count: number): string {
+  if (count <= 2) return String(Math.max(0, count));
+  return count <= 5 ? "3-5" : count <= 20 ? "6-20" : count <= 100 ? "21-100" : "100+";
+}
+
+/** El código de un fallo conocido («SIGNUP_CODE_INVALID»), nunca su texto: un mensaje puede traer lo que la persona escribió. */
+export function failureReason(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(code) ? code : "UNKNOWN";
+}
 
 export interface AnalyticsClient {
   capture(event: string, props?: AnalyticsProps): unknown;

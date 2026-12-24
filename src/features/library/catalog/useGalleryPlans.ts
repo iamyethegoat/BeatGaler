@@ -6,11 +6,11 @@ import type { PlansEntry, PlansSource } from "../../billing/checkout";
 import { betaClaimNotice } from "../../billing/betaLink";
 import { usePlans } from "../../billing/usePlans";
 import type { Notice } from "../../../lib/notice";
-import { track } from "../../analytics/analytics";
+import { beatsRange, track } from "../../analytics/analytics";
 import type { GuestMigrationPorts } from "../../guest/guestMigration";
 import { useGuestMigration } from "../../guest/useGuestMigration";
 
-export function useGalleryPlans(accountId: string, guest: { /** La galería ya muestra lo que el servidor confirma. */ ready: boolean; importBeat: GuestMigrationPorts["importBeat"]; refresh: () => unknown; /** El aviso de la galería. */ notify: (notice: Notice) => void }) {
+export function useGalleryPlans(accountId: string, guest: { /** La galería ya muestra lo que el servidor confirma. */ ready: boolean; importBeat: GuestMigrationPorts["importBeat"]; refresh: () => unknown; /** Cuántos beats tiene la biblioteca; null si aún no se sabe. */ libraryBeats: () => number | null; /** El aviso de la galería. */ notify: (notice: Notice) => void }) {
   const plans = usePlans(accountId);
   // Quien llegó por un enlace de beta se entera de lo que pasó con él (un lugar, enlace no válido, beta terminada).
   const notify = useRef(guest.notify); notify.current = guest.notify;
@@ -21,8 +21,13 @@ export function useGalleryPlans(accountId: string, guest: { /** La galería ya m
   // Qué reintentar cuando vuelve a haber sitio; lo fija quien importa.
   const retryBlocked = useRef<() => void>(() => {});
   // Lo que la importación cuenta: un beat guardado, o que el plan no admite más.
-  const importEvents = { onImported: () => track("beat_added"), onBeatLimit: () => { track("beat_limit_reached"); openPlans("beat_limit"); } };
-  const guestBeats = useGuestMigration({ accountId, ready: guest.ready, importBeat: guest.importBeat, onImported: () => { importEvents.onImported(); void guest.refresh(); }, onLimit: importEvents.onBeatLimit });
+  const imported = (source: "single" | "folder" | "guest", count = 1) => {
+    const before = guest.libraryBeats();
+    // De una carpeta entran varios a la vez y la cifra va por detrás: lo dice `folder_finished`.
+    track("beat_added", { source, ...(before === null || source === "folder" ? {} : { beats: beatsRange(before + count) }) });
+  };
+  const importEvents = { onImported: () => imported("single"), onFolderImported: () => imported("folder"), onBeatLimit: () => { track("beat_limit_reached"); openPlans("beat_limit"); } };
+  const guestBeats = useGuestMigration({ accountId, ready: guest.ready, importBeat: guest.importBeat, onImported: (count) => { imported("guest", count); void guest.refresh(); }, onLimit: importEvents.onBeatLimit });
   const retryGuestBeats = useRef(guestBeats.again); retryGuestBeats.current = guestBeats.again;
   // Vuelve a haber sitio (plan de pago confirmado o papelera vacía): la pantalla de planes que se abrió sola se cierra y el beat rechazado se guarda.
   const onCapacityChanged = useCallback(() => {

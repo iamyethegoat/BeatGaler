@@ -22,7 +22,7 @@ import { AuthField, AuthNote, AuthSpinner, SubmitButton } from "./authEntryParts
 import { sanitizeUserVisibleText } from "../../lib/userVisibleError";
 import { setActiveWebAccountId } from "./activeWebAccount";
 import { formatSignupVerificationCode } from "./signupVerificationCode";
-import { forgetAccount, identifyAccount, track } from "../analytics/analytics";
+import { failureReason, forgetAccount, identifyAccount, track } from "../analytics/analytics";
 
 type Phase = "login" | "register" | "signup-verify" | "mfa" | "reset-request" | "reset-complete" | "offline";
 /** Log in and create account start with two buttons; "Continue with email" becomes the field, and continuing reveals the rest of the form. */
@@ -163,7 +163,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
           setSignupId(result.signup_id);
           setPhase("signup-verify");
         }
-      } else setAccount(result);
+      } else { track("signup_completed", { method: "email" }); setAccount(result); }
     }).catch(() => {});
   }, [checking, account, phase]);
 
@@ -232,6 +232,12 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     const frame = requestAnimationFrame(() => setEntered(true));
     return () => cancelAnimationFrame(frame);
   }, [entryShown]);
+
+  // Medición: hasta dónde llega quien se registra.
+  useEffect(() => {
+    if (entryShown && phase === "register") track("signup_viewed");
+    else if (entryShown && phase === "signup-verify") track("signup_code_shown");
+  }, [entryShown, phase]);
 
   useEffect(() => { if (account?.id) onAuthenticated?.(); }, [account?.id, onAuthenticated]);
   // Medición: solo viaja el identificador de la cuenta. Enlaza lo que el visitante hizo antes de entrar en esta misma carga de página.
@@ -311,6 +317,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
         }
       } else { track("signup_completed", { method: "email" }); setAccount(result); }
     } catch (errorValue) {
+      track("signup_failed", { method: "email", step: "form", reason: failureReason(errorValue) });
       setError(humanError(errorValue));
     } finally { setBusy(false); }
   };
@@ -335,7 +342,10 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
         else setNotice("Account setup is still in progress. Retry status shortly.");
       }
       else { track("signup_completed", { method: "email" }); setAccount(result); }
-    } catch (errorValue) { setError(humanError(errorValue)); }
+    } catch (errorValue) {
+      track("signup_failed", { method: "email", step: "code", reason: failureReason(errorValue) });
+      setError(humanError(errorValue));
+    }
     finally { setBusy(false); }
   };
 
@@ -357,10 +367,10 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     try {
       const result = await resumeBeatGalerSignup(signupId);
       if ('signup_pending' in result) {
-        if (result.status === "ACTIVE") { setPhase("login"); setNotice("Your account is ready. Log in with your email."); }
+        if (result.status === "ACTIVE") { track("signup_completed", { method: "email" }); setPhase("login"); setNotice("Your account is ready. Log in with your email."); }
         else setNotice("Account setup is still in progress.");
       }
-      else setAccount(result);
+      else { track("signup_completed", { method: "email" }); setAccount(result); }
     } catch (errorValue) { setError(humanError(errorValue)); }
     finally { setBusy(false); }
   };
@@ -402,6 +412,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     // Medición: con un proveedor externo, registro o inicio de sesión se distinguen por la pantalla desde la que se pulsó.
     const signingUp = phase === "register";
     if (signingUp) track("signup_started", { method: provider });
+    const failed = (reason: string) => { if (signingUp) track("signup_failed", { method: provider, step: "provider", reason }); };
     try {
       const started = await startWebOAuth(provider);
       if (!started.authorizationUrl || !started.flowId) throw new Error("Could not start provider sign-in. Try again.");
@@ -409,6 +420,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
       const popup = window.open(started.authorizationUrl, "beatgaler-oauth", "popup,width=540,height=720,resizable=yes,scrollbars=yes");
       oauthPopup.current = popup;
       if (!popup) {
+        failed("POPUP_BLOCKED");
         setOauthState("blocked");
         setBusy(false);
         return;
@@ -417,11 +429,13 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
       const startedAt = Date.now();
       while (Date.now() - startedAt < 10 * 60 * 1000) {
         if (oauthCancelled.current) {
+          failed("CANCELLED");
           setOauthState("cancelled");
           setNotice("Provider sign-in cancelled. You can retry whenever you are ready.");
           return;
         }
         if (popup.closed) {
+          failed("POPUP_CLOSED");
           setOauthState("cancelled");
           setNotice("Provider window closed before sign-in finished. Retry to continue.");
           return;
@@ -435,9 +449,11 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
         setAccount(user);
         return;
       }
+      failed("TIMEOUT");
       setOauthState("error");
       setError("Provider sign-in timed out. Retry to start a fresh sign-in.");
     } catch (errorValue) {
+      failed(failureReason(errorValue));
       setOauthState("error");
       setError(humanError(errorValue));
     } finally {

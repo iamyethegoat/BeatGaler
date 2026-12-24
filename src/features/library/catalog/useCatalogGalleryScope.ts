@@ -47,7 +47,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const [artworkUrls, setArtworkUrls] = useState<Record<string, string>>({});
   const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot;
   const { refreshAfterMutation, reloadLibrary } = querySession;
-  const { plans, entry: settingsEntry, setShowSettings, openPlans, onCapacityChanged, retryBlocked, requireProjectUpload, importEvents, guestCards } = useGalleryPlans(accountId, { ready: !snapshot.provisional, importBeat: mutations.importBeat, refresh: refreshAfterMutation, notify: (notice) => setNotice(notice) });
+  const { plans, entry: settingsEntry, setShowSettings, openPlans, onCapacityChanged, retryBlocked, requireProjectUpload, importEvents, guestCards } = useGalleryPlans(accountId, { ready: !snapshot.provisional, libraryBeats: () => snapshotRef.current.provisional ? null : snapshotRef.current.totalLibrary, importBeat: mutations.importBeat, refresh: refreshAfterMutation, notify: (notice) => setNotice(notice) });
   const importPorts = useRef({ mutations, refreshLibrary: refreshAfterMutation }); importPorts.current = { mutations, refreshLibrary: refreshAfterMutation };
   const [importSession] = useState(() => createImportSession({
     get mutations() { return importPorts.current.mutations; },
@@ -123,7 +123,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const { residentIds, pendingCards } = useMemo(() => projectPendingCards([...guestCards, ...pendingImports], snapshot.blocks),
     [guestCards, pendingImports, snapshot.blocks]);
   useEffect(() => { importSession.noteResident(residentIds); }, [importSession, residentIds]);
-  const folder = useBulkImport({ api: services.api, plan: plans.current, mutations, onImported: importEvents.onImported, refreshLibrary: refreshAfterMutation });
+  const folder = useBulkImport({ api: services.api, plan: plans.current, mutations, onImported: importEvents.onFolderImported, refreshLibrary: refreshAfterMutation });
   useEffect(() => { services.mainPack?.setBatchOpen(batchOpen || folder.uploading); }, [services.mainPack, batchOpen, folder.uploading, review, uploads.length]);
   useEffect(() => { if (!snapshot.provisional) void importSession.resumePending(); }, [importSession, snapshot.provisional]);
 
