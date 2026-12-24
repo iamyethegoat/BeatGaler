@@ -87,7 +87,7 @@ test('topes: el visitante y el origen que pasan de su tope → 429; la puerta y 
     await assert.rejects(visitors.reserveLease(visit(1, { door: 3 })), (e) => code('SESSION_LEASE_LIMIT', 'VISITOR_CAP')(e) && e.status === 429 && e.detail.max === VISITOR_CAPS.perVisitor);
     // origen: visitantes desde la misma IP hasta el tope; el siguiente no
     for (let i = 0; i < VISITOR_CAPS.perOrigin; i++) await visitors.reserveLease(visit(100 + i, { door: 5, origin: 7 }));
-    await assert.rejects(visitors.reserveLease(visit(200, { door: 5, origin: 7 })), (e) => code('SESSION_LEASE_LIMIT', 'ORIGIN_CAP')(e) && e.status === 429);
+    await assert.rejects(visitors.reserveLease(visit(999, { door: 5, origin: 7 })), (e) => code('SESSION_LEASE_LIMIT', 'ORIGIN_CAP')(e) && e.status === 429);
   });
   await withDb(async (pool) => {
     const { visitors } = clocked(pool, { perBotCap: VISITOR_CAPS.perDoor });
