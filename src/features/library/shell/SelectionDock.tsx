@@ -7,12 +7,13 @@ import { PhoneMenuSheet } from "../../phone/PhoneMenuSheet";
 import type { SoonFeature } from "../../comingSoon";
 import { PACK_BEATS_MIN } from "../../sharing/sharesApi";
 
-export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onSend, onEdit, onUpload, onTrash }: {
+export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onSell, onSend, onEdit, onUpload, onTrash }: {
   onSend?: () => void;
   /** Phone: three actions in sight and the rest under «···»; the count goes up beside the header's «Done». */ compact?: boolean;
   count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
   /** Present where the server has folders. */ onAddToFolder?: () => void;
-  /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void; onEdit: () => void;
+  /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void;
+  /** Present where the store is on. */ onSell?: () => void; onEdit: () => void;
   /** Absent where this build has no Publisher. */ onUpload?: () => void; onTrash: () => void;
 }) {
   const [more, setMore] = useState(false);
@@ -30,7 +31,7 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
   const packSoon = onQuickPack ? undefined : "quickPacks";
   if (compact) {
     // The rest, as a sheet. «Upload to YouTube» is left out: the Publisher does not open on a phone.
-    const rest: Record<string, (() => void) | undefined> = { all: onSelectAll, pack: onQuickPack, edit: onEdit };
+    const rest: Record<string, (() => void) | undefined> = { all: onSelectAll, sell: onSell, pack: onQuickPack, edit: onEdit };
     return <>
       <div className="bgs-dock-count">{total}</div>
       <div className="bgs-dock" data-compact="" role="toolbar" aria-label="Selection">
@@ -39,6 +40,7 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
       </div>
       {more && <PhoneMenuSheet title={`${count} selected`} onClose={() => setMore(false)} onPick={(id) => rest[id]?.()} items={[
         { id: "all", label: "Select All", icon: "select" },
+        ...(onSell ? [{ id: "sell", label: "Sell", icon: "tag" as const, disabled: off() }] : []),
         soonUnless(!packSoon, { id: "pack", label: "Quick Pack", icon: "pack", disabled: off(PACK_BEATS_MIN) }),
         { id: "edit", label: "Edit", icon: "edit", disabled: off() },
         soonItem("bulkDownload", { id: "download", label: "Download", icon: "download" }),
@@ -50,6 +52,7 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
       {total}
       <Button className="bgs-dock-all" variant="ghost" onClick={onSelectAll}>Select All</Button>
       {folder}
+      {onSell && action("tag", "Sell", onSell)}
       {action("pack", "Quick Pack", onQuickPack, packSoon, PACK_BEATS_MIN)}
       {send}
       {action("edit", "Edit", onEdit)}

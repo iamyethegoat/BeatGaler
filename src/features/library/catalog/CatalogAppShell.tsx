@@ -54,6 +54,7 @@ import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
 import { takeMyProfileRequest } from "../../profile/myProfileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
+import { useSelling } from "../../store/seller/useSelling";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
 import { usePhone } from "../../../lib/phone";
@@ -193,6 +194,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   }, [setDrawer]);
   const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, mutations: services.mutations, profile, requireProfile,
     rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation, onSaved: onSharingSaved });
+  // Ola 7: selling beats (Settings → Selling, «For sale» in Edit, «Sell» on a selection), where the store is on.
+  const selling = useSelling({ service: services.selling ?? null, accountId, mutations: services.mutations, handle: profile.handle, requireProfile,
+    makePublic: useCallback((beat: Beat) => visibility.save(beat, "PUBLIC"), [visibility.save]), rejectOffline: actions.rejectOfflineMutation, settings: { open: Boolean(scope.settings.entry), show: actions.setShowSettings },
+    closeEdit: useCallback(() => setDrawer(null), [setDrawer]), startSelecting: () => { if (!selectMode) actions.toggleSelection(null, false); }, finishSelection: actions.finishSelection, refresh: actions.refreshAfterMutation, notify: actions.notify });
   const moderation = useOwnerModeration({
     accountId,
     api: services.moderation,
@@ -292,7 +297,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {packs.header || <Chrome scope={chromeScope} />}
       {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} onCoworkAccepted={refreshShared} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
-        <SelectionDock compact={phone} onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
+        <SelectionDock compact={phone} onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack} onSell={selling.onBulkSell}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename.tagRename && (
@@ -341,7 +346,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
-          me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
+          selling={selling.place} me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
           profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, onOpen: () => { scope.settings.setShowSettings(false); profile.open!(); } } : undefined} />
       )}
       {drawer && (
@@ -351,7 +356,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          bulkVisibility={services.visibility}
+          bulkVisibility={services.visibility} renderSale={selling.renderSale}
           // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
           onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
@@ -374,6 +379,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       </ObjectLayer>}
       {phone && <DragTray folders={folders} />}
       {visibility.layer}
+      {selling.layer}
       {folders.layer}
       {sharedFolders.layer}
       {invite.layer}

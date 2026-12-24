@@ -243,7 +243,7 @@ async function saveFiles(deps: DrawerSaveDeps, detail: Detail, { original: shown
   try {
     outcome = await deps.mutations.replaceBeat({
       ...target, updated, onProgress, files: {
-        master: files.MASTER ?? null, wav: files.WAV ?? null, project,
+        master: files.MASTER ?? null, wav: files.WAV ?? null, stems: files.STEMS ?? null, project,
         artwork: artworkChanged(shown, updated) ? (deps.dataUrlToFile ?? dataUrlToFile)(String(updated.image_base64), updated.name) : null,
       },
     });
@@ -272,8 +272,7 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput | { mode:
     const patch = await deps.mutations.patchBeat({ ...target, patch: { ...metadataPatch(original, updated), artwork: null } });
     const first = readDrawer(patch, deps.errorMessage, updated.name);
     if (first.reading !== "success") return first;
-    const { MASTER, WAV, PROJECT } = input.files;
-    if (!MASTER && !WAV && !PROJECT) return { ...first, artworkRemoved: true };
+    if (!Object.values(input.files).some(Boolean)) return { ...first, artworkRemoved: true };
 
     let second;
     try {

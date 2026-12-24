@@ -10,18 +10,18 @@ import { saveBlobWithBrowser } from "../../../lib/saveBlob";
 // La Gallery guarda con el mismo enlace de descarga que la página de un enlace compartido (src/lib/saveBlob.ts).
 export { saveBlobWithBrowser };
 
-export type DownloadKind = "MP3" | "WAV" | "PROJECT" | "ALL";
-const ROLE_OF: Record<Exclude<DownloadKind, "ALL">, string> = { MP3: "MASTER", WAV: "WAV", PROJECT: "PROJECT" };
+export type DownloadKind = "MP3" | "WAV" | "STEMS" | "PROJECT" | "ALL";
+const ROLE_OF: Record<Exclude<DownloadKind, "ALL">, string> = { MP3: "MASTER", WAV: "WAV", STEMS: "STEMS", PROJECT: "PROJECT" };
 
 /** Archivos vigentes (en un slot actual) que corresponden al tipo pedido. */
 export function filesForDownload(kind: DownloadKind, files: CatalogBeatFile[]): CatalogBeatFile[] {
   const current = files.filter((f) => f.current && f.status !== "DELETED");
-  return kind === "ALL" ? current.filter((f) => ["MASTER", "WAV", "PROJECT"].includes(f.role)) : current.filter((f) => f.role === ROLE_OF[kind]).slice(0, 1);
+  return kind === "ALL" ? current.filter((f) => ["MASTER", "WAV", "STEMS", "PROJECT"].includes(f.role)) : current.filter((f) => f.role === ROLE_OF[kind]).slice(0, 1);
 }
 
 export function safeDownloadName(file: Pick<CatalogBeatFile, "filename" | "role">, beatName: string): string {
   const raw = (file.filename || "").trim();
-  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(raw)?.[0] ?? (file.role === "WAV" ? ".wav" : file.role === "PROJECT" ? ".zip" : ".mp3");
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(raw)?.[0] ?? (file.role === "WAV" ? ".wav" : file.role === "PROJECT" || file.role === "STEMS" ? ".zip" : ".mp3");
   const base = (raw ? raw.replace(/\.[A-Za-z0-9]{1,8}$/, "") : beatName).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim() || "beat";
   return `${base}${ext}`;
 }

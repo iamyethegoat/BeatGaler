@@ -36,7 +36,7 @@ export interface PlatformCloudUploadProgress {
 }
 
 export interface PlatformCloudCommitProgress extends PlatformCloudUploadProgress {
-  stage: "preparing" | "master" | "wav" | "artwork" | "project" | "library";
+  stage: "preparing" | "master" | "wav" | "stems" | "artwork" | "project" | "library";
 }
 
 export interface PlatformCloudDataPort {
@@ -44,7 +44,7 @@ export interface PlatformCloudDataPort {
   disconnect(): Promise<void>;
 }
 
-export type PlatformBeatEditSlotKind = "MASTER" | "WAV" | "PROJECT";
+export type PlatformBeatEditSlotKind = "MASTER" | "WAV" | "STEMS" | "PROJECT";
 export type PlatformBeatEditFiles = Partial<Record<PlatformBeatEditSlotKind, File>>;
 
 export interface PlatformBeatEditorPort {

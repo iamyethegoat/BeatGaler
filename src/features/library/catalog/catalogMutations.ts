@@ -16,10 +16,10 @@ import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type Catalo
 import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
 import { fileKeyToText } from "./catalogFileCipher";
 
-export type MutationStage = "preparing" | "master" | "wav" | "artwork" | "project" | "library";
+export type MutationStage = "preparing" | "master" | "wav" | "stems" | "artwork" | "project" | "library";
 export interface MutationProgress { stage: MutationStage; uploadedBytes: number; totalBytes: number }
-export interface TransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null; /** What a PROJECT ZIP made here holds; without it, a ZIP is taken as it comes. */ projectFlags?: PreparedTransferFiles["projectFlags"] }
-export interface PreparedTransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null; projectFlags?: { openable: boolean; hasFlp: boolean; hasAls: boolean; hasSamples: boolean } | null }
+export interface TransferFiles { master?: File | null; wav?: File | null; /** A ZIP, as it comes: a file of its own next to the WAV. */ stems?: File | null; artwork?: File | null; project?: File | null; /** What a PROJECT ZIP made here holds; without it, a ZIP is taken as it comes. */ projectFlags?: PreparedTransferFiles["projectFlags"] }
+export interface PreparedTransferFiles { master?: File | null; wav?: File | null; stems?: File | null; artwork?: File | null; project?: File | null; projectFlags?: { openable: boolean; hasFlp: boolean; hasAls: boolean; hasSamples: boolean } | null }
 export type PatchOutcome =
   | { status: "ok"; beat: CatalogBeatDto | null; profile?: { handle: string; created: true }; revision: string; noop: boolean; operationId: string; replay: boolean }
   | { status: "conflict"; currentVersion: string | null; expectedVersion: string; error: CatalogApiError }
@@ -113,6 +113,7 @@ const INFLIGHT = new Set(["PREPARED", "TRANSFERRING", "VERIFYING", "READY"]);
 const UNRESOLVED = new Set([...INFLIGHT, "RECONCILE"]);
 const importNameKey = (name: string) => name.trim().toLowerCase() || "untitled";
 const OPERATION_PENDING_MESSAGE = "An earlier upload of this beat is still being confirmed. It is not sent again to avoid a duplicate: wait for it to finish (the beat will appear if it was received).";
+const FIRST_STEMS_SLOT = "FILES:1";
 const RESERVATION_RENEW_MS = 5 * 60_000;
 
 export function createCatalogMutations(options: CatalogMutationsOptions) {
@@ -231,9 +232,19 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   // ---- import / reemplazo por operaciones C7 ----
   interface UploadSlot { file: File; stage: MutationStage; role: TransferRole; slotKey: string; partKey: string; mime: string }
   interface SealedSlot extends UploadSlot { spec: TransferPartSpec; cipher: PartCipher }
-  function uploadSlots(prepared: PreparedTransferFiles): UploadSlot[] {
+  function uploadSlots(prepared: PreparedTransferFiles, stemsSlot = FIRST_STEMS_SLOT): UploadSlot[] {
     const slot = (file: File | null | undefined, stage: MutationStage, role: TransferRole, slotKey: string, mime: string): UploadSlot[] => (file ? [{ file, stage, role, slotKey, partKey: `${slotKey}:0`, mime: file.type || mime }] : []);
-    return [...slot(prepared.master, "master", "MASTER", "MASTER", "audio/mpeg"), ...slot(prepared.wav, "wav", "WAV", "FILES:0", "audio/wav"), ...slot(prepared.artwork, "artwork", "ARTWORK", "ARTWORK", "image/png"), ...slot(prepared.project, "project", "PROJECT", "PROJECT", "application/zip")];
+    return [...slot(prepared.master, "master", "MASTER", "MASTER", "audio/mpeg"), ...slot(prepared.wav, "wav", "WAV", "FILES:0", "audio/wav"), ...slot(prepared.stems, "stems", "STEMS", stemsSlot, "application/zip"), ...slot(prepared.artwork, "artwork", "ARTWORK", "ARTWORK", "image/png"), ...slot(prepared.project, "project", "PROJECT", "PROJECT", "application/zip")];
+  }
+  /** The slot of this beat's stems: the one that has them, or the first free one (the WAV's is FILES:0 and an older beat may use others). */
+  async function stemsSlotOf(beatId: string): Promise<string> {
+    const files = (await commands.listBeatFiles(beatId, options.signal)).filter((file) => file.current && file.slot?.startsWith("FILES:"));
+    const theirs = files.find((file) => file.role === "STEMS")?.slot;
+    if (theirs) return theirs;
+    const taken = new Set(files.map((file) => file.slot));
+    let n = 1;
+    while (taken.has(`FILES:${n}`)) n++;
+    return `FILES:${n}`;
   }
   const wipe = (keys: readonly SlotKey[]) => { for (const k of keys) k.raw.fill(0); };
   /**
@@ -340,7 +351,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     const patch = metadataPatch(original, updated);
     assertBeatNameWithinLimit(patch.name);
     const prepared = await prepareFiles(files, updated.name || original.name);
-    const slots = uploadSlots(prepared);
+    const slots = uploadSlots(prepared, prepared.stems ? await stemsSlotOf(beatId) : undefined);
     // Sin archivos nuevos → metadata-only → PATCH (nunca una operación de transferencia vacía).
     if (slots.length === 0) return patchBeat({ beatId, expectedVersion, patch });
     await assertNoUnresolvedTransfer((r) => r.kind === "REPLACE" && r.beatId === beatId);
