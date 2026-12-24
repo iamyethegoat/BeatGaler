@@ -83,7 +83,7 @@ describe("F2 11.2 complete Auth UI", () => {
     await act(async () => button(host, "Back to log in")?.click());
     expect(host.querySelector<HTMLInputElement>("#auth-login-identifier")?.value).toBe("producer@example.test");
     await act(async () => button(host, "Sign up")?.click());
-    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your account");
+    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create account");
     expect(host.querySelector("#auth-register-email")).toBeNull();
     await continueWithEmail(host, "#auth-register-email", "producer@example.test");
     expect(host.querySelector<HTMLInputElement>("#auth-register-email")?.autocomplete).toBe("email");
@@ -105,7 +105,7 @@ describe("F2 11.2 complete Auth UI", () => {
   it("opens the Landing signup destination directly without exposing the private application", async () => {
     const onAuthenticated = vi.fn();
     const { host, root } = await renderGate({initialPhase: "register", onAuthenticated});
-    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your account");
+    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create account");
     expect(host.querySelector('[data-testid="app"]')).toBeNull();
     expect(onAuthenticated).not.toHaveBeenCalled();
     await act(async () => root.unmount()); host.remove();

@@ -306,9 +306,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
           setSignupId(result.signup_id);
           setSignupCode("");
           setPhase("signup-verify");
-          setNotice(result.recovered
-            ? "Your signup is ready to continue. Enter the code from your email, or select Resend code for a new one."
-            : "If this address is eligible, a verification code will arrive shortly.");
+          if (result.recovered) setNotice("Your signup is ready to continue. Enter the code from your email, or select Resend code for a new one.");
         } else {
           setPhase("login");
           setNotice("If this address is eligible, verification instructions will arrive shortly.");
@@ -484,7 +482,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
 
 
   const registering = phase === "register";
-  const title = registering ? "Create your account"
+  const title = registering ? "Create account"
     : phase === "signup-verify" ? "Check your email"
     : phase === "mfa" ? "Two-step verification"
       : phase === "reset-request" ? "Reset your password"
@@ -524,7 +522,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
             <h1 ref={headingRef} tabIndex={-1} id="beatgaler-auth-title" className="bg-auth-title">{title}</h1>
             <p className="bg-auth-subtitle">
               {registering ? "A private place for your beats."
-                : phase === "signup-verify" ? "Enter the code we sent to finish creating your account."
+                : phase === "signup-verify" ? "If this email can be used, a 6-digit code is on its way."
                 : phase === "mfa" ? "Use your authenticator or one unused recovery code."
                   : phase === "reset-request" ? "We will send reset instructions without revealing whether an account exists."
                       : phase === "reset-complete" ? "Enter the 6-digit code from the email and set a new password."
