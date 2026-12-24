@@ -41,7 +41,9 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
   const changed = clean !== current;
   const coolingUntil = profile?.handleChangeAvailableAt && Date.parse(profile.handleChangeAvailableAt) > Date.now() ? profile.handleChangeAvailableAt : null;
   const locked = Boolean(coolingUntil || profile?.held);
-  const shaped = HANDLE.test(clean) && !clean.includes("..") && (xConnected || FOUR_NUMBERS.test(clean));
+  const wellFormed = HANDLE.test(clean) && !clean.includes("..");
+  // With X the server says whether an @ without numbers is this account's X username.
+  const shaped = wellFormed && (xConnected || FOUR_NUMBERS.test(clean));
   const known = check?.handle === clean ? check.result : null;
   useEffect(() => {
     if (!changed || !shaped) return;
@@ -58,7 +60,8 @@ export function EditProfileObject({ api, read, xConnected, onSaved, onStale, onC
   const hint: { text: string; tone?: "ok" | "bad" } =
     profile?.held ? { text: "Hidden from others after a report. Its link can't change now." }
     : coolingUntil ? { text: `You can change it again on ${day(coolingUntil)}.` }
-    : badShape ? { text: xConnected ? "Letters, numbers, dots or _" : "Letters, numbers, dots or _, then your 4 numbers", tone: "bad" }
+    : badShape ? { text: !xConnected ? "Letters, numbers, dots or _, then your 4 numbers"
+      : wellFormed ? "Add 4 numbers at the end. Only your X username goes without them." : "Letters, numbers, dots or _", tone: "bad" }
     : !changed ? { text: "Your link today" }
     : known === "taken" ? { text: "Taken", tone: "bad" }
     : known === "free" ? { text: "Available", tone: "ok" }

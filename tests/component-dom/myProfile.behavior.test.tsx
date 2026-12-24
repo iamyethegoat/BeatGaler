@@ -177,6 +177,15 @@ describe("Edit profile", () => {
     expect(digits.save().disabled).toBe(true);
   });
 
+  it("with X, another name without the 4 numbers says what is missing, not that it has characters it does not have", async () => {
+    const o = mountObject({ xConnected: true, profile: profileOf({ handle: "purp", xVerified: true }) });
+    type(o.link(), "purpbeats");
+    await wait(CHECK_MS + 80);
+    expect(o.hint().textContent).toBe("Add 4 numbers at the end. Only your X username goes without them.");
+    type(o.link(), "purp beats");
+    expect(o.hint().textContent).toBe("Letters, numbers, dots or _");
+  });
+
   it("opens the Coming soon notice and offers no file picker", () => {
     const o = mountObject();
     expect(o.el.querySelector('input[type="file"]')).toBeNull();
