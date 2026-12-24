@@ -10,6 +10,7 @@ import { openInApp } from "../../app/inAppNavigation";
 import { track } from "../analytics/analytics";
 import { appAlert } from "../../lib/dialog";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
+import { usePhone } from "../../lib/phone";
 import { platform } from "../../platform";
 import type { Beat } from "../../types";
 import { CatalogBeatCard } from "../library/catalog/CatalogBeatCards";
@@ -23,6 +24,7 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { Brand } from "../../design-system/Brand";
 import { Button, GlassObject } from "../../design-system/components";
 import "../library/catalog/catalog-gallery.css";
+import { PhonePlayer } from "../phone/PhonePlayer";
 import "../phone/phone-gallery.css";
 
 const noop = () => {};
@@ -38,6 +40,9 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [dropped, setDropped] = useState<File | null>(null);
   const audio = useAudio();
+  // The Gallery's own two players: the computer's bar does not fit a phone.
+  const phone = usePhone();
+  const Playbar = phone ? PhonePlayer : Player;
 
   const refresh = useCallback(async () => setStored([...(await box.list())]), [box]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -121,7 +126,6 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
     setCurrentId(beat.id);
     audio.play(beat.id, [beat.playback_path]);
   };
-  const step = (by: number) => { if (current && beats.length > 1) play(beats[(beats.indexOf(current) + by + beats.length) % beats.length]); };
   const remove = async (beat: Beat) => {
     if (!window.confirm(`Remove ${beat.name}? It only exists in this browser.`)) return;
     await box.remove(beat.id);
@@ -175,7 +179,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
         {stored !== null && beats.length === 0 && (
           <div className="bg-catalog-status">
             <b>Empty Gallery</b>
-            <p>Drop an MP3 or WAV here, or choose a file. No account needed.</p>
+            <p>{phone ? "Choose an MP3 or WAV." : "Drop an MP3 or WAV here, or choose a file."} No account needed.</p>
             <Button icon="plus" onClick={openAdd}>Add beat</Button>
           </div>
         )}
@@ -187,7 +191,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
                   playing={audio.state.playingId === beat.id && audio.state.isPlaying} selected={false} selectedCount={0} selectMode={false}
                   onBulkEdit={noop} onBulkDelete={noop} onPlay={play}
                   onEdit={(b) => setDrawer({ beatId: b.id, mode: "edit" })}
-                  onDelete={(b) => void remove(b)} onAddToQueue={play} onCloudFiles={download} onToggleSelect={noop} />
+                  onDelete={(b) => void remove(b)} onCloudFiles={download} onToggleSelect={noop} />
               </div>
             ))}
           </div>
@@ -225,11 +229,12 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
           playing={audio.state.playingId === opened.id && audio.state.isPlaying} onPlay={play} onDownload={download} />
       )}
       {current && (
-        <Player beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
-          showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
-          onToggle={audio.togglePause} onSeek={audio.seek} onPrev={() => step(-1)} onNext={() => step(1)} onVolumeChange={audio.setVolume}
+        // One beat: nothing to shuffle, skip to or queue.
+        <Playbar beat={current} playing={audio.state.isPlaying} clock={audio.clock} volume={audio.state.volume} queue={[]} currentIndex={-1}
+          showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off" controlsDisabled
+          onToggle={audio.togglePause} onSeek={audio.seek} onPrev={noop} onNext={noop} onVolumeChange={audio.setVolume}
           onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} onAddBeat={openAdd}
-          onEdit={(b) => setDrawer({ beatId: b.id, mode: "edit" })} onDelete={(b) => void remove(b)} onAddToQueue={noop} />
+          onEdit={(b) => setDrawer({ beatId: b.id, mode: "edit" })} onDelete={(b) => void remove(b)} />
       )}
     </div>
   );

@@ -101,7 +101,7 @@ function ContextMenu({ anchor, actions, onClose }: {
 export function playbarActions({ beat, menuActions, onEdit, onAddToQueue, onDelete }: Pick<PlayerProps, "beat" | "menuActions" | "onEdit" | "onAddToQueue" | "onDelete">): readonly PlaybarAction[] {
   return menuActions ?? [
     { id: "edit", label: "Edit", icon: "edit", run: () => onEdit?.(beat) },
-    { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue?.(beat) },
+    ...(onAddToQueue ? [{ id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) } as const] : []),
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete?.(beat) },
   ];
 }
