@@ -180,6 +180,8 @@ describe("Settings commercial truth", () => {
 
   it.each([
     ["the payment provider does not answer", { code: "BILLING_CHECKOUT_UNVERIFIED" }, /couldn't check your earlier checkout\. Please try again in a minute/],
+    ["the payment provider is busy", { code: "BILLING_CHECKOUT_RATE_LIMITED", state: "FAILED" }, /try again in a minute/],
+    ["the payment provider refuses the email", { code: "BILLING_CHECKOUT_EMAIL_REJECTED", state: "FAILED" }, /email can't be used for payments\. Change it in Settings/],
     ["the last checkout never opened", { code: "BILLING_CHECKOUT_AMBIGUOUS" }, /didn't open, and you weren't charged\. Please try again tomorrow/],
   ])("says what to do, and lets try again, when %s", async (_case, answer, message) => {
     api.checkout.mockRejectedValue(Object.assign(new Error("internal server text"), answer));

@@ -81,7 +81,18 @@ function safeProviderErrorCode(error) {
   return /^[A-Z0-9_:-]{1,128}$/.test(code) ? code : 'BILLING_CHECKOUT_PROVIDER_FAILED';
 }
 
+// What to tell the buyer when Polar answered with a refusal (4xx): nothing was created. Null for anything else (an outage, a
+// timeout or a 5xx never says whether it was).
+function providerRejection(error) {
+  const { statusCode, error: body } = error?.cause ?? {};
+  if (!(statusCode >= 400 && statusCode < 500)) return null;
+  if (statusCode === 429) return 'BILLING_CHECKOUT_RATE_LIMITED';
+  const fields = Array.isArray(body?.detail) ? body.detail : [];
+  return fields.some(item => item?.loc?.includes?.('customer_email')) ? 'BILLING_CHECKOUT_EMAIL_REJECTED' : 'BILLING_CHECKOUT_PROVIDER_REJECTED';
+}
+
 function providerFailureCouldHaveCreatedCheckout(error) {
+  if (providerRejection(error)) return false;
   const code = safeProviderErrorCode(error);
   if (code === 'POLAR_SANDBOX_PRODUCT_GET_FAILED') return false;
   if (code === 'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH') return false;
@@ -113,6 +124,8 @@ function createPersistentCheckoutService({
   adapter,
   allowedCallbackOrigins,
   providerCallTimeoutMs = 20_000,
+  // Asking about an earlier checkout holds one of the few connections kept for provider waits, and can simply be repeated.
+  providerReadTimeoutMs = 5_000,
   now = () => new Date(),
 } = {}) {
   if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') {
@@ -142,20 +155,20 @@ function createPersistentCheckoutService({
       'BILLING_CHECKOUT_CONFIG_INVALID',
     );
   }
-  if (!Number.isInteger(providerCallTimeoutMs) || providerCallTimeoutMs < 1) {
-    throw new PersistentCheckoutError('providerCallTimeoutMs is invalid.', 'BILLING_CHECKOUT_CONFIG_INVALID');
+  if ([providerCallTimeoutMs, providerReadTimeoutMs].some(ms => !Number.isInteger(ms) || ms < 1)) {
+    throw new PersistentCheckoutError('Provider timeouts are invalid.', 'BILLING_CHECKOUT_CONFIG_INVALID');
   }
 
   const withLock = createExternalWaitLock(externalWaitPool, 'hashtextextended($1, 0)');
   const withUserLock = (userId, action) => withLock(`beatgaler:billing-checkout:${userId}`, action);
 
-  async function raceProvider(promise) {
+  async function raceProvider(promise, timeoutMs = providerCallTimeoutMs) {
     let timer = null;
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new PersistentCheckoutError(
         'Checkout provider result is uncertain.',
         'BILLING_CHECKOUT_PROVIDER_TIMEOUT',
-      )), providerCallTimeoutMs);
+      )), timeoutMs);
       timer.unref?.();
     });
     try {
@@ -280,15 +293,17 @@ function createPersistentCheckoutService({
     }
     let checkout = null;
     let cause = null;
-    try { checkout = await raceProvider(adapter.getCheckout(row.provider_checkout_id)); }
+    try { checkout = await raceProvider(adapter.getCheckout(row.provider_checkout_id), providerReadTimeoutMs); }
     catch (error) { cause = error; }
-    switch (checkout?.status) {
+    // Polar marks its expired checkouts every few minutes; until then one past its time still says "open".
+    const status = checkout?.status === 'open' && checkout.expires_at && new Date(checkout.expires_at) <= now() ? 'expired' : checkout?.status;
+    switch (status) {
       case 'open': return true;
       case 'confirmed':
       case 'succeeded': throw paymentProcessing(row);
       case 'expired':
       case 'failed':
-        await closeAttempt(client, row, `POLAR_CHECKOUT_${checkout.status.toUpperCase()}`);
+        await closeAttempt(client, row, `POLAR_CHECKOUT_${status.toUpperCase()}`);
         return false;
       default: throw new PersistentCheckoutError('The previous checkout could not be checked. Try again.',
         'BILLING_CHECKOUT_UNVERIFIED', { requestId: row.request_id, state: row.state }, cause);
@@ -370,6 +385,7 @@ function createPersistentCheckoutService({
       );
       if (existing && !UNRESOLVED_STATES.includes(existing.state)) throw closedRequest(existing.state);
 
+      let replaced = null;
       const unresolved = rows.find(row => UNRESOLVED_STATES.includes(row.state));
       if (unresolved) {
         const open = await settleUnresolved(client, unresolved);
@@ -380,13 +396,14 @@ function createPersistentCheckoutService({
         }
         // Another plan or price replaces it. Its page can still be paid, and that payment is applied like any other; Polar refuses
         // a second subscription of the same customer (the setting this needs is in BILLING-RECONCILIATION.md).
-        if (open) await closeAttempt(client, unresolved, 'BILLING_CHECKOUT_REPLACED');
+        if (open) replaced = unresolved;
       }
 
       // Whoever held a beta place pays the beta price inside the window; nobody else can be charged it, whatever the page sent.
       const betaTester = Boolean(betaPrice) && await isBetaTester(client, userId);
       if (seen !== null && seen !== (betaTester ? betaPrice.amountMinor : offer.amountMinor)) throw priceChanged();
 
+      if (replaced) await closeAttempt(client, replaced, 'BILLING_CHECKOUT_REPLACED');
       await client.query(`
         INSERT INTO billing_checkout_requests(
           user_id,request_id,offer_id,request_hash_sha256,provider,provider_environment,state,created_at,updated_at
@@ -412,12 +429,19 @@ function createPersistentCheckoutService({
           SET state=$3, last_error_code=$4, updated_at=now()
           WHERE user_id=$1 AND request_id=$2 AND state='CREATING'
         `, [userId, requestId, nextState, errorCode]).catch(() => {});
+        // Nothing took its place: the checkout that was open can be used again.
+        if (replaced && !ambiguous) {
+          await client.query(`
+            UPDATE billing_checkout_requests SET state='OPEN', last_error_code=NULL, updated_at=now()
+            WHERE user_id=$1 AND request_id=$2 AND state='EXPIRED'
+          `, [userId, replaced.request_id]).catch(() => {});
+        }
         throw new PersistentCheckoutError(
           ambiguous
             ? 'Checkout provider result is uncertain and must be reconciled.'
             : 'Checkout could not be created.',
           ambiguous ? 'BILLING_CHECKOUT_AMBIGUOUS'
-            : errorCode === 'BILLING_OFFER_PRICE_CHANGED' ? errorCode : 'BILLING_CHECKOUT_PROVIDER_REJECTED',
+            : errorCode === 'BILLING_OFFER_PRICE_CHANGED' ? errorCode : providerRejection(error) ?? 'BILLING_CHECKOUT_PROVIDER_REJECTED',
           { requestId, state: nextState },
           error,
         );

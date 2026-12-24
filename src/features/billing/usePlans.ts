@@ -13,6 +13,8 @@ const CHECKOUT_PROBLEMS: Record<string, string> = {
   BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED: "Use Subscriber management to change your plan.",
   BILLING_OFFER_PRICE_CHANGED: "The price just changed. Check the new price and try again.",
   BILLING_CHECKOUT_UNVERIFIED: "We couldn't check your earlier checkout. Please try again in a minute.",
+  BILLING_CHECKOUT_RATE_LIMITED: "Checkout is busy right now. Please try again in a minute.",
+  BILLING_CHECKOUT_EMAIL_REJECTED: "Your account email can't be used for payments. Change it in Settings and try again.",
   // Its link never reached anyone, so it cannot have been paid; the server lets go of it after a day.
   BILLING_CHECKOUT_AMBIGUOUS: "Your last checkout didn't open, and you weren't charged. Please try again tomorrow.",
 };

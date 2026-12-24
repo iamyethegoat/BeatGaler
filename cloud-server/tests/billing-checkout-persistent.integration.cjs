@@ -12,6 +12,7 @@ const {
   createPersistentCheckoutService,
 } = require('../billing-checkout-persistent');
 
+const { POLAR_SDK_ENTRY, PolarSandboxAdapterError } = require('../billing-polar-sandbox');
 const { createBetaLink, redeemBetaLink } = require('../beta-testers');
 
 const ADMIN_URL = process.env.BILLING_CHECKOUT_TEST_ADMIN_URL || '';
@@ -60,7 +61,7 @@ function adapterHarness({
       async createCheckout(input) {
         calls.push(input);
         if (createDelayMs) await delay(createDelayMs);
-        if (createError) throw createError;
+        if (polar.createError ?? createError) throw polar.createError ?? createError;
         providerCheckoutSequence += 1;
         const sequence = providerCheckoutSequence;
         return {
@@ -71,7 +72,7 @@ function adapterHarness({
       async getCheckout(id) {
         polar.reads.push(id);
         const status = typeof polar.status === 'function' ? await polar.status(id) : polar.status;
-        return { id, status };
+        return { id, status, expires_at: polar.expiresAt };
       },
       async getCustomerByExternalId(userId) {
         return { id: `polar_customer_${userId}` };
@@ -86,6 +87,7 @@ function makeService(pool, externalWaitPool, adapter, options = {}) {
     adapter,
     allowedCallbackOrigins: ['https://app.beatgaler.test'],
     providerCallTimeoutMs: options.providerCallTimeoutMs || 500,
+    ...(options.providerReadTimeoutMs ? { providerReadTimeoutMs: options.providerReadTimeoutMs } : {}),
   });
 }
 
@@ -407,7 +409,8 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
     await t.test('while Polar does not answer, or answers something unknown, nothing is created and a retry works', async () => {
       const userId = await newUser('polar_down');
       const h = adapterHarness();
-      const service = makeService(pool, externalWaitPool, h.adapter, { providerCallTimeoutMs: 40 });
+      // Asking about the old checkout has its own, shorter limit than creating one.
+      const service = makeService(pool, externalWaitPool, h.adapter, { providerCallTimeoutMs: 60_000, providerReadTimeoutMs: 40 });
       await service.createSession(checkoutInput(userId, 'request_down_001'));
       const next = checkoutInput(userId, 'request_down_002', 'highest_paid_monthly_v1');
       for (const answer of [() => { throw new Error('polar down'); }, () => new Promise(() => {}), 'something_new', undefined]) {
@@ -571,6 +574,64 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       );
       assert.equal(retry.state, 'OPEN');
       assert.equal(retryHarness.calls.length, 1);
+    });
+
+    // Polar's own answers, as the pinned SDK and the adapter give them.
+    const sdk = require('@polar-sh/sdk');
+    const { errors } = require(POLAR_SDK_ENTRY);
+    const adapterError = cause => new PolarSandboxAdapterError('Polar sandbox request failed.', 'POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', cause);
+    const validation = field => new errors.HTTPValidationError(422, { detail: [{ loc: ['body', field], msg: 'invalid', type: 'value_error' }] });
+
+    await t.test('a refusal from Polar creates nothing and blocks nobody; an outage stays AMBIGUOUS', async () => {
+      const userId = await newUser('refused');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      for (const [index, [cause, code]] of [
+        [new sdk.PolarRateLimitError(429, 30), 'BILLING_CHECKOUT_RATE_LIMITED'],
+        [validation('customer_email'), 'BILLING_CHECKOUT_EMAIL_REJECTED'],
+        [validation('success_url'), 'BILLING_CHECKOUT_PROVIDER_REJECTED'],
+        [new sdk.PolarClientError(403, 'Forbidden'), 'BILLING_CHECKOUT_PROVIDER_REJECTED'],
+      ].entries()) {
+        h.polar.createError = adapterError(cause);
+        const error = await service.createSession(checkoutInput(userId, `request_refused_${index}`)).catch(caught => caught);
+        assert.deepEqual([error.code, error.details.state], [code, 'FAILED']);
+      }
+      h.polar.createError = null;
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_refused_ok'))).state, 'OPEN');
+
+      for (const cause of [new sdk.PolarServerError(503, 'down'), new sdk.PolarNetworkError('reset')]) {
+        const other = await newUser('outage');
+        const down = adapterHarness({ createError: adapterError(cause) });
+        await expectCode(makeService(pool, externalWaitPool, down.adapter).createSession(checkoutInput(other, 'request_outage_001')),
+          'BILLING_CHECKOUT_AMBIGUOUS');
+      }
+    });
+
+    await t.test('a refusal while changing plan leaves the checkout that was open as it was', async () => {
+      const userId = await newUser('refused_change');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const input = checkoutInput(userId, 'request_keep_001');
+      const open = await service.createSession(input);
+      h.polar.createError = adapterError(new sdk.PolarRateLimitError(429));
+      await expectCode(service.createSession(checkoutInput(userId, 'request_keep_002', 'highest_paid_monthly_v1')), 'BILLING_CHECKOUT_RATE_LIMITED');
+      assert.equal((await service.createSession(input)).url, open.url);
+      h.polar.createError = null;
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_keep_003', 'highest_paid_monthly_v1'))).recovered, false);
+      assert.deepEqual((await statesOf(userId)).map(row => row.state), ['EXPIRED', 'FAILED', 'OPEN']);
+    });
+
+    await t.test('a checkout past its time is not handed out even if Polar still calls it open', async () => {
+      const userId = await newUser('past_time');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const input = checkoutInput(userId, 'request_past_001');
+      await service.createSession(input);
+      h.polar.expiresAt = new Date(Date.now() + 60_000).toISOString();
+      assert.equal((await service.createSession(input)).recovered, true);
+      h.polar.expiresAt = new Date(Date.now() - 1_000).toISOString();
+      await expectCode(service.createSession(input), 'BILLING_CHECKOUT_EXPIRED');
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_past_002'))).recovered, false);
     });
 
     await t.test('restart recovers OPEN from PostgreSQL without calling provider again', async () => {
