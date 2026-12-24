@@ -1,7 +1,7 @@
 // Tienda, lado del productor: capturas de Settings → Selling, «For sale» en Edit, «Sell» sobre una selección, las ventas y el aviso del
 // Inbox y borrar la cuenta, en computadora (1440×900) y teléfono (390×844 y 320×640), oscuro y claro, sobre tests/visual/folders.html con `looks=1&store=…`
 // (la Gallery real con dobles; ni Stripe ni Galer Cloud). Todo local.
-// Uso: node scripts/prueba-manual/sonda-vender.mjs <carpeta de salida fuera del repo> <carpeta temporal> [pc|tel|mini|licencias-pc|licencias-tel|licencias-mini|…-claro]
+// Uso: node scripts/prueba-manual/sonda-vender.mjs <carpeta de salida fuera del repo> <carpeta temporal> [pc|tel|mini|licencias-pc|licencias-tel|licencias-mini|…-claro|paypal-tel|paypal-pc]
 import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
@@ -34,7 +34,7 @@ async function session(name, [width, height], phone, run) {
       await sleep(900);
       await browser.saveScreenshot(path.join(OUT, `${name}-${label}.png`));
       // Lo que se sale de su caja dentro de lo que añade la tienda (texto cortado o desbordado).
-      const out = await browser.execute(() => [...document.querySelectorAll('.bgsl-window *, .bgsl-row *, .bgsl-setup *, .bgsl-licenses *, .bgsl-stripe *, .bgs-dock')].filter((node) => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0)
+      const out = await browser.execute(() => [...document.querySelectorAll('.bgsl-window *, .bgsl-row *, .bgsl-setup *, .bgsl-licenses *, .bgsl-pay *, .bgs-dock')].filter((node) => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0)
         .map((node) => `${node.className || node.tagName}:${node.scrollWidth}>${node.clientWidth}`).slice(0, 6));
       console.log(`${name}-${label}`, out.length ? `desborda ${JSON.stringify(out)}` : '');
     },
@@ -156,6 +156,18 @@ async function licenses(t) {
   await t.settings();
   await t.shot('28-aceptar-en-settings');
 }
+/** Un productor de un país que cobra con PayPal. */
+async function paypal(t) {
+  await t.open(page('none', '&paypal=1'));
+  await t.settings();
+  await t.browser.execute(() => { const s = document.querySelector('.bg-country select'); s.value = 'AR'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+  await t.shot('30-conectar');
+  await t.open(page('READY', '&paypal=1'));
+  await t.settings();
+  await t.shot('31-listo');
+  await t.tap('.bgst button', 'Sales');
+  await t.shot('32-sales');
+}
 const only = process.argv[4];
 const runs = {
   pc: () => session('pc', [1440, 900], false, (t) => tour(t)),
@@ -166,6 +178,8 @@ const runs = {
     const name = `licencias-${device}${theme === 'light' ? '-claro' : ''}`;
     return [name, () => session(name, size, phone, async (t) => { await t.browser.url(page('READY')); await t.theme(theme); await licenses({ ...t, phone }); })];
   }))),
+  'paypal-tel': () => session('paypal-tel', [390, 844], true, (t) => paypal({ ...t, phone: true })),
+  'paypal-pc': () => session('paypal-pc', [1440, 900], false, paypal),
   mini: () => session('mini', [320, 640], true, (t) => tour({ ...t, phone: true }, { short: true })),
 };
 try { for (const [name, run] of Object.entries(runs)) if (!only || only.split(',').includes(name)) await run().catch((error) => { console.error(name, 'falló:', String(error?.message ?? error).slice(0, 300)); process.exitCode = 1; }); }

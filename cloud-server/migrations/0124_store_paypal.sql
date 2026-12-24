@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Ola 7 · PayPal as the second payment provider of the store (docs/plans/tienda/CONTRATO.md §2). Additive: every row that exists is
+-- Ola 7 · PayPal as the second payment provider of the store (docs/plans/tienda/CONTRATO.md §13). Additive: every row that exists is
 -- STRIPE and behaves as before. A producer has one provider, given by their country; their orders keep it for ever.
 ALTER TABLE store_sellers ADD COLUMN provider text NOT NULL DEFAULT 'STRIPE' CHECK (provider IN ('STRIPE', 'PAYPAL'));
 ALTER TABLE store_sellers DROP CONSTRAINT store_sellers_provider_account_id_check;

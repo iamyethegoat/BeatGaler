@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la bandeja de avisos de la tienda (CONTRATO §6), de Stripe Connect y de PayPal: recibir primero, procesar después. Aquí están
+// Ola 7 · la bandeja de avisos de la tienda (CONTRATO §8 y §13), de Stripe Connect y de PayPal: recibir primero, procesar después. Aquí están
 // la bandeja y lo que significa cada aviso de Stripe; lo de PayPal, en paypal-orders.js; lo que un pago le hace a un pedido, en payments.js.
 //  - receive: comprueba la firma del cuerpo tal como llegó y guarda el evento una vez (su id es la clave). Sin firma válida no se guarda nada.
 //  - processOnce: toma el evento pendiente más antiguo, aplica su efecto y lo cierra. Un fallo lo deja para más tarde (espera creciente);

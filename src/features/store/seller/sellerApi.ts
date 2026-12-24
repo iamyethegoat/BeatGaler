@@ -2,16 +2,18 @@
 // this shows.
 import { createStoreRequest, type StoreAccountOptions } from "../accountRequest";
 import type { FileClass, LicenseTier } from "../licenses";
-import { COUNTRY_CLOSED } from "../countries";
+import { COUNTRY_CLOSED, guessCountry } from "../countries";
 import { storeRefusal } from "../storeClient";
 
 export type SellerState = "ONBOARDING" | "RESTRICTED" | "READY" | "SIGNATURE_REQUIRED" | "COUNTRY_NOT_AVAILABLE" | "DISCONNECTED" | "CLOSED";
+/** Who pays the producer: one, by their country. */
+export type Provider = "Stripe" | "PayPal";
 export interface Seller {
-  state: SellerState; country: string; legalName: string; chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean;
+  provider: "STRIPE" | "PAYPAL"; state: SellerState; country: string; legalName: string; chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean;
   signedAt: string | null; signedTermsVersion: string | null;
 }
 export interface SellerStatus {
-  seller: Seller | null; feeBps: number; currency: string; paymentsConfigured: boolean; /** ISO codes where producers can sell. */ sellerCountries: string[];
+  seller: Seller | null; feeBps: number; currency: string; paymentsConfigured: boolean; /** ISO codes where producers can sell. */ sellerCountries: string[]; /** Of those, the ones paid by PayPal; the rest, by Stripe. */ paypalCountries: string[];
   sellerTerms: { version: string; sha256: string };
 }
 export interface BeatListing {
@@ -36,8 +38,10 @@ export function createSellerApi(options: StoreAccountOptions) {
     status: () => request<SellerStatus>("GET", "/seller"),
     /** Reads the account again in Stripe (on the way back from it). */
     refresh: () => request<SellerStatus>("POST", "/seller/refresh"),
-    /** The producer's signature of the store terms, and the address where Stripe goes on: none if the account can already be paid. Can be repeated. */
+    /** The producer's signature of the store terms, and the address where Stripe or PayPal goes on: none if the account can already be paid. Can be repeated. */
     connect: (input: { country: string; legalName: string; termsVersion: string }) => request<{ url: string | null }>("POST", "/seller/onboarding", { ...input, accept: true }),
+    /** Back from PayPal: it says which account it is. */
+    finishPaypal: (back: { code: string; state: string }) => request<SellerStatus>("POST", "/seller/paypal", back),
     listing: (beatId: string, signal?: AbortSignal) => request<BeatListing>("GET", listingPath(beatId), undefined, signal),
     /** Leaves exactly these licenses on sale; none takes the beat off sale. */
     sell: (beatId: string, tiers: ListingTiers, { includeProject = false, samples }: SaleOptions = {}) => request<BeatListing>("PUT", listingPath(beatId), { tiers, includeProject, samples }),
@@ -46,16 +50,30 @@ export function createSellerApi(options: StoreAccountOptions) {
 }
 export type SellerApi = ReturnType<typeof createSellerApi>;
 
+/** The country of this producer, or the one their browser suggests if it is open; "" when it is not known. */
+export function countryOf({ seller, sellerCountries }: SellerStatus): string {
+  const country = seller?.country ?? guessCountry(sellerCountries);
+  return seller || sellerCountries.includes(country) ? country : "";
+}
+export const paidBy = (seller: Seller): Provider => (seller.provider === "PAYPAL" ? "PayPal" : "Stripe");
+/** Who pays in that country; null while it is not known and there are two. */
+export function providerOf({ seller, sellerCountries, paypalCountries }: SellerStatus, country: string): Provider | null {
+  if (seller) return paidBy(seller);
+  if (sellerCountries.includes(country)) return paypalCountries.includes(country) ? "PayPal" : "Stripe";
+  return !paypalCountries.length ? "Stripe" : paypalCountries.length === sellerCountries.length ? "PayPal" : null;
+}
+
 /** What the producer still has to do in Settings → Selling before anyone can buy; undefined when there is nothing. */
 export interface SellerStep { title: string; note: string; action: string; /** «… to start selling». */ todo: string }
-export function sellerStep(state: SellerState | "NONE"): SellerStep | undefined {
+export function sellerStep(state: SellerState | "NONE", provider: Provider | null): SellerStep | undefined {
   if (state === "READY") return undefined;
+  const connect = provider ? `Connect ${provider}` : "Connect your payments";
   return state === "SIGNATURE_REQUIRED" ? { title: "New Store Terms", note: "Nobody can buy until you accept them", action: "Review", todo: "Accept the new Store Terms" }
-    : { title: "Connect Stripe", note: "Nobody can buy until you do", action: "Connect", todo: "Connect Stripe" };
+    : { title: connect, note: "Nobody can buy until you do", action: "Connect", todo: connect };
 }
 
 /** What went wrong, in the producer's words. */
-export function sellerErrorText(error: unknown): string {
+export function sellerErrorText(error: unknown, by: Provider | null = null): string {
   const { code, detail: { reason, provider } } = storeRefusal(error);
   if (reason === "LEGAL_NAME") return "Write your full legal name.";
   if (reason === "COUNTRY") return "Choose your country.";
@@ -66,7 +84,9 @@ export function sellerErrorText(error: unknown): string {
     TERMS_CHANGED: "The Store Terms changed. Read them and try again.",
     BEAT_NOT_PUBLIC: "Only public beats can be for sale.",
     STORE_PAYMENTS_UNAVAILABLE: "Payments aren't available right now. Try again later.",
-    PAYMENT_PROVIDER_UNAVAILABLE: "Stripe didn't answer. Try again in a moment.",
+    PAYMENT_PROVIDER_UNAVAILABLE: `${by ?? "Your payment account"} didn't answer. Try again in a moment.`,
+    PAYPAL_LOGIN_EXPIRED: "That took too long. Connect PayPal again.",
+    ACCOUNT_IN_USE: "That PayPal already sells on BeatGaler. Use another one.",
     RATE_LIMITED: "Too many tries. Wait a moment.",
   } as Record<string, string>)[code];
   if (text) return text;

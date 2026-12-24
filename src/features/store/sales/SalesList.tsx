@@ -1,14 +1,15 @@
-// What was sold, newest first. A plain list: the balance, the payouts and the refunds are Stripe's, one press away.
+// What was sold, newest first. A plain list: the balance, the payouts and the refunds are in Stripe or PayPal, one press away.
 import { useEffect, useState } from "react";
 import { Button, List, Row } from "../../../design-system/components";
 import { licenseName, money } from "../licenses";
-import type { Sale, SellerApi } from "../seller/sellerApi";
+import type { Provider, Sale, SellerApi } from "../seller/sellerApi";
 
+const ACCOUNT: Record<Provider, string> = { Stripe: "https://dashboard.stripe.com/", PayPal: "https://www.paypal.com/" };
 /** Anything that is not a plain paid sale is said. */
 const STATE: Record<string, string> = { DISPUTED: "Disputed", REFUNDED: "Refunded", REVOKED: "Canceled" };
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: new Date(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
-export function SalesList({ api, onOpenStripe }: { api: Pick<SellerApi, "sales">; onOpenStripe: () => void }) {
+export function SalesList({ api, provider }: { api: Pick<SellerApi, "sales">; provider: Provider }) {
   const [sales, setSales] = useState<Sale[] | "failed" | null>(null);
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -18,7 +19,7 @@ export function SalesList({ api, onOpenStripe }: { api: Pick<SellerApi, "sales">
     return () => controller.abort();
   }, [api, reads]);
   return <>
-    <div className="bgsl-money"><span>Balance, payouts and refunds</span><Button size={36} icon="out" onClick={onOpenStripe}>Open Stripe</Button></div>
+    <div className="bgsl-money"><span>Balance, payouts and refunds</span><Button size={36} icon="out" onClick={() => { window.open(ACCOUNT[provider], "_blank", "noreferrer"); }}>Open {provider}</Button></div>
     <List>
       {sales === null ? <Row hover={false} title="Loading…" />
         : sales === "failed" ? <Row hover={false} title="Couldn't read your sales" end={<Button size={36} onClick={() => setReads((n) => n + 1)}>Try again</Button>} />

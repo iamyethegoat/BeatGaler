@@ -12,7 +12,7 @@ import { BeatSale, type BeatSaleEdit } from "./BeatSale";
 import { bulkText, sellBeats } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
 import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
-import { sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
+import { countryOf, providerOf, sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
 import { SellingPane, type SellingView } from "./SellingPane";
 import { SellMany, type Pending } from "./SellWindow";
 import { onOpenSales, takeStoreReturn } from "./storeReturn";
@@ -33,13 +33,18 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   const [bulk, setBulk] = useState(false);
   const [termsLater, setTermsLater] = useState(false);
   const [returned] = useState(takeStoreReturn);
+  const [failed, setFailed] = useState<string>();
   const { show, open: settingsOpen } = settings;
   const openSelling = useCallback((next: SellingView) => { setView(next); setFirst(true); show(true); }, [show]);
 
-  // The store is on if it answers. Coming back from Stripe, the account is read again there.
+  // The store is on if it answers. Coming back from Stripe the account is read again there; from PayPal, it is connected now.
+  const back = useRef<Promise<SellerStatus>>(undefined);
   useEffect(() => {
     let live = true;
-    if (service) void (returned ? service.refresh().catch(() => service.status()) : service.status())
+    if (!service) return undefined;
+    const comeBack = (paypal = returned?.paypal) => (paypal ? service.finishPaypal(paypal) : service.refresh())
+      .catch((cause) => { if (paypal) setFailed(sellerErrorText(cause, "PayPal")); return service.status(); });
+    void (returned ? back.current ??= comeBack() : service.status())
       .then((next) => { if (live) { setStatus(next); if (returned) openSelling("setup"); } }, () => {});
     return () => { live = false; };
   }, [service, returned, openSelling]);
@@ -48,22 +53,23 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   const on = Boolean(service && status && (status.seller || status.sellerCountries.length));
   useEffect(() => (on ? onOpenSales(() => openSelling("sales")) : undefined), [on, openSelling]);
 
+  const provider = status && providerOf(status, countryOf(status));
   const address = handle ? profileAddress(handle) : "your public profile";
   const say = useCallback((text: string) => notify(successNotice(text)), [notify]);
   const connect = useCallback(() => { closeEdit(); openSelling("setup"); }, [closeEdit, openSelling]);
   const renderSale = useMemo(() => service && on ? (edit: BeatSaleEdit) => (
-    <BeatSale key={edit.beat.id} {...edit} api={service} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={say} />
-  ) : undefined, [service, on, accountId, address, makePublic, connect, say]);
+    <BeatSale key={edit.beat.id} {...edit} api={service} provider={provider} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={say} />
+  ) : undefined, [service, on, provider, accountId, address, makePublic, connect, say]);
   const onBulkSell = useMemo(() => on ? () => { if (!rejectOffline("Selling beats")) setBulk(true); } : undefined, [on, rejectOffline]);
   if (!service || !status || !on) return { layer: null };
 
-  const step = sellerStep(status.seller?.state ?? "NONE");
+  const step = sellerStep(status.seller?.state ?? "NONE", provider);
   // Who was already selling finds out here that the store stopped, not when a sale doesn't come: once per visit, over the Gallery.
   const { seller } = status;
   const terms = seller?.state === "SIGNATURE_REQUIRED" && seller.chargesEnabled && !termsLater && !settingsOpen && !bulk;
   return {
     renderSale, onBulkSell,
-    place: { first, pane: <SellingPane accountId={accountId} api={service} status={status} onStatus={setStatus} view={view} onView={setView}
+    place: { first, pane: <SellingPane accountId={accountId} api={service} status={status} onStatus={setStatus} view={view} onView={setView} failed={failed}
       requireProfile={requireProfile && (() => { if (!requireProfile()) return false; show(false); return true; })}
       onChooseBeats={() => { show(false); startSelecting(); }} /> },
     layer: terms ? <ObjectLayer kind="meta" onClose={() => setTermsLater(true)}>

@@ -219,6 +219,60 @@ describe("Settings → Selling", () => {
     await press(byText("Open Stripe"));
     expect(open.mock.calls[0][0]).toMatch(/^https:\/\/dashboard\.stripe\.com/);
   });
+  it("a country paid by PayPal: the same form, with one option and its name; the money is in PayPal", async () => {
+    const h = await pane({ countries: ["MX", "AR"], paypal: ["AR"] });
+    const country = document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!;
+    write(country, "MX");
+    expect(byText("Connect Stripe")).toBeDefined();
+    write(country, "AR");
+    expect(document.body.textContent).toContain("straight to your PayPal");
+    expect(document.body.textContent).not.toContain("Stripe");
+    write(document.querySelector<HTMLInputElement>('input[autocomplete="name"]')!, "Alex Rivera");
+    await press(document.querySelector('.bgsl-accept input'));
+    await press(byText("Connect PayPal"));
+    expect(h.go).toHaveBeenCalledWith("https://www.paypal.com/signin/authorize?state=paypal-1");
+  });
+  it("who is paid by PayPal opens PayPal from the sales", async () => {
+    await pane({ seller: sellerOf("READY", { provider: "PAYPAL", country: "AR" }), sales: [sale()] });
+    expect(document.body.textContent).toContain("Straight to your PayPal");
+    await press(byText("Sales"));
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await press(byText("Open PayPal"));
+    expect(open.mock.calls[0][0]).toBe("https://www.paypal.com/");
+  });
+});
+
+describe("back from PayPal", () => {
+  const store = { seller: null, countries: ["AR"], paypal: ["AR"] };
+  it("connects the account that PayPal says, opens Selling on «Ready to sell» and cleans the address", async () => {
+    window.history.replaceState(null, "", "/gallery?code=C1&state=paypal-1&scope=openid&keep=1");
+    const g = await mountGallery({ ...store, trips: [["paypal-1", { country: "AR" }]] });
+    expect(g.server.calls[0]).toMatchObject({ method: "POST", path: "/seller/paypal", body: { code: "C1", state: "paypal-1" } });
+    expect(document.body.textContent).toContain("Ready to sell");
+    expect(document.body.textContent).toContain("Straight to your PayPal");
+    expect(window.location.search).toBe("?keep=1");
+  });
+  it("too late: it says so over the form, ready to try again", async () => {
+    window.history.replaceState(null, "", "/gallery?code=C1&state=paypal-old");
+    await mountGallery(store);
+    expect(document.body.textContent).toContain("That took too long. Connect PayPal again.");
+    expect(byText("Connect PayPal")).toBeDefined();
+    expect(window.location.search).toBe("");
+  });
+  it("who said no in PayPal is back in the form, and nothing is connected", async () => {
+    window.history.replaceState(null, "", "/gallery?error=access_denied&state=paypal-1");
+    const g = await mountGallery({ ...store, trips: [["paypal-1", { country: "AR" }]] });
+    expect(g.server.calls.map((call) => call.path)).not.toContain("/seller/paypal");
+    expect(byText("Connect PayPal")).toBeDefined();
+    expect(window.location.search).toBe("");
+  });
+  it("in Edit, what is missing has its name", async () => {
+    const g = await mountGallery(store);
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale") ?? byText("Save prices"));
+    expect(saleRow()!.textContent).toContain("Connect PayPal to start selling");
+  });
 });
 
 describe("back from Stripe and «View» in the Inbox", () => {

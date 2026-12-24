@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · los pedidos que se pagan con PayPal (CONTRATO §2). El comprador aprueba en PayPal y cobra este servidor. Todo pasa por `look`:
+// Ola 7 · los pedidos que se pagan con PayPal (CONTRATO §13). El comprador aprueba en PayPal y cobra este servidor. Todo pasa por `look`:
 // lee la orden en PayPal, que es la verdad, y hace el siguiente paso. La llaman la página del pedido al volver, los avisos de PayPal y la
 // pasada de cada minuto (por si cerró la pestaña); da igual cuál llegue primero o cuántas veces.
 //  - Solo se cobra lo que se puede entregar. Antes de cobrar, con el pedido bloqueado: sigue vivo, la exclusiva es suya y sus archivos

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · lo que un pago le hace a un pedido (CONTRATO §2 y §6), igual para Stripe y para PayPal: cobrado, devuelto, disputado, disputa
+// Ola 7 · lo que un pago le hace a un pedido (CONTRATO §6 y §13), igual para Stripe y para PayPal: cobrado, devuelto, disputado, disputa
 // cerrada. webhooks.js y paypal-orders.js traducen lo que dice su proveedor a estos hechos:
 //   { account, session, payment, amountMinor, currency, billingCountry, billingRegion }
 // Lo que dice el proveedor se comprueba contra el pedido: cuenta que cobra, página de pago, importe y moneda. Si no coincide, el pedido no
