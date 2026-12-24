@@ -30,10 +30,10 @@ const whop = createWhopClient({ apiKey, mode: 'sandbox', fetchImpl: sandboxOnly 
 let failed = 0;
 const check = (ok, text) => { if (!ok) failed++; console.log(`${ok ? 'OK   ' : 'FALLO'} ${text}`); };
 
-// Con impuesto aparte: centavos de impuesto sobre el precio, según Whop.
-async function taxFor(session, country, postal_code) {
-  const res = await sandboxOnly(`${API_BASE.sandbox}/variants/${session}/calculate_tax`, { method: 'POST', signal: AbortSignal.timeout(15_000),
-    headers: { authorization: `Bearer ${apiKey}`, 'api-version-date': API_VERSION, 'content-type': 'application/json' }, body: JSON.stringify({ address: { country, postal_code } }) });
+// Lo que la tienda no pide nunca y aquí hace falta ver.
+async function raw(method, path, body) {
+  const res = await sandboxOnly(`${API_BASE.sandbox}${path}`, { method, signal: AbortSignal.timeout(15_000), body: body && JSON.stringify(body),
+    headers: { authorization: `Bearer ${apiKey}`, 'api-version-date': API_VERSION, ...(body ? { 'content-type': 'application/json' } : {}) } });
   if (!res.ok) throw new Error(`HTTP_${res.status}`);
   return res.json();
 }
@@ -56,6 +56,9 @@ async function probe() {
   const facts = await whop.retrieveAccount(account);
   check(facts.taxed, 'Whop se encarga del impuesto y lo suma al precio');
   console.log(`      Estado para la tienda: ${facts.state} (una cuenta sin verificar debe decir ACTION)`);
+  const a = await raw('GET', `/accounts/${account}`);
+  console.log(`      status=${a.status} tarjeta=${a.capabilities?.accept_card_payments} persona=${a.verification?.individual?.status ?? null} empresa=${a.verification?.business?.status ?? null}`);
+  check(a.negative_balance_liability === 'whop', `saldo negativo a cargo de Whop (${a.negative_balance_liability})`);
   if (!values.cuenta) check(facts.state === 'ACTION', 'sin identidad verificada no se vende');
   const web = 'https://example.com';
   const link = await whop.createAccountLink({ account, useCase: 'account_onboarding', refreshUrl: `${web}/?store=onboarding-refresh`, returnUrl: `${web}/?store=onboarding-return` });
@@ -67,7 +70,7 @@ async function probe() {
   try {
     for (const [country, [postal, rate]] of Object.entries(RATES)) {
       try {
-        const tax = await taxFor(page.id, country, postal);
+        const tax = await raw('POST', `/variants/${page.id}/calculate_tax`, { address: { country, postal_code: postal } });
         check(tax.status === 'calculated' && tax.subtotal === PRICE_MINOR && tax.tax_amount === Math.round(PRICE_MINOR * rate / 100), `${country}: ${rate} % esperado → ${tax.tax_amount} centavos sobre ${tax.subtotal} (${tax.status})`);
       } catch (error) { check(false, `${country}: ${error.message}`); }
     }
