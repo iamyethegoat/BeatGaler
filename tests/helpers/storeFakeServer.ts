@@ -1,6 +1,6 @@
 // The producer's side of /store/v1 as the contract tells it (docs/plans/tienda/CONTRATO.md), in memory: for the component tests and the
 // visual fixture. `beats` says which files and visibility each beat has; the rest of the catalog is another double's.
-import { LICENSES, missingFiles, type FileClass, type LicenseTier, type Samples } from "../../src/features/store/licenses";
+import { LICENSES, missingFiles, type FileClass, type LicenseTier } from "../../src/features/store/licenses";
 import type { Sale, Seller, SellerState } from "../../src/features/store/seller/sellerApi";
 
 const SUGGESTED: Record<LicenseTier, number> = { BASIC: 2900, PREMIUM: 4900, TRACKOUT: 9900, UNLIMITED: 19900, EXCLUSIVE: 49900 };
@@ -13,7 +13,7 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
   /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[]; /** Where the producer goes on. */ stripeUrl?: string;
 }) {
   const listings = new Map<string, { tiers: Partial<Record<LicenseTier, number>>; includeProject: boolean }>();
-  const samples = new Map<string, Samples>();
+  const samples = new Map<string, boolean>();
   const calls: { method: string; path: string; body: Record<string, unknown> | null; headers: Headers }[] = [];
   const state = { seller };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -21,7 +21,7 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
   const status = () => ({ seller: state.seller, feeBps: 0, currency: "usd", paymentsConfigured: payments, sellerCountries: countries, sellerTerms: { version: "v2", sha256: "f".repeat(64) } });
   const listing = (beatId: string) => {
     const beat = beats(beatId)!, saved = listings.get(beatId), sold = Boolean(beat.soldExclusive);
-    return { listing: { beatId, public: beat.public, soldExclusive: sold, samples: samples.get(beatId) ?? null, tiers: LICENSES.filter(({ tier }) => saved?.tiers[tier]).map((license) => {
+    return { listing: { beatId, public: beat.public, soldExclusive: sold, samples: samples.get(beatId) ?? false, tiers: LICENSES.filter(({ tier }) => saved?.tiers[tier]).map((license) => {
       const { tier, needs, extras } = license, missing = missingFiles(license, beat.classes);
       return { tier, priceMinor: saved!.tiers[tier]!, includeProject: tier === "EXCLUSIVE" && saved!.includeProject, files: [...needs, ...extras.filter((file) => beat.classes.includes(file))], missing, available: !missing.length && !sold && beat.public && state.seller?.state === "READY" };
     }) }, sellerState: state.seller?.state ?? "NONE", suggested: SUGGESTED };
@@ -50,8 +50,7 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
       const tiers = Object.entries(body?.tiers as Record<string, { priceMinor?: number }>).map(([tier, value]) => [tier, value.priceMinor ?? SUGGESTED[tier as LicenseTier]]);
       if (tiers.length && !beats(beatId)!.public) return refuse(409, "BEAT_NOT_PUBLIC");
       listings.set(beatId, { tiers: Object.fromEntries(tiers), includeProject: body?.includeProject === true });
-      const said = body?.samples as { which?: string } | null | undefined;
-      if (said !== undefined) samples.set(beatId, said && { which: said.which === undefined ? samples.get(beatId)?.which ?? null : said.which.trim() || null });
+      if (typeof body?.samples === "boolean") samples.set(beatId, body.samples);
     }
     return json(200, listing(beatId));
   }

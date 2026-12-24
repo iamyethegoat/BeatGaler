@@ -140,7 +140,7 @@ async function licenses(t) {
   await one('g29', '20-un-beat-con-todo');
   await one('g28', '21-un-beat-mp3-y-wav');
   await one('g39', '22-un-beat-solo-mp3');
-  await one('g29', '23-con-samples', async () => { await t.tap('.bgsl-window [aria-label^="Contains samples"]'); await t.type('.bgsl-window input[aria-label="Which samples?"]', 'Nina Simone, Sinnerman'); await t.bottom(); });
+  await one('g29', '23-con-samples', async () => { await t.tap('.bgsl-window [aria-label="Contains uncleared samples"]'); await t.bottom(); });
   await t.open(page('READY'));
   await t.select(['g29', 'g34', 'g39', 'g28', 'g38']);
   await t.sell();

@@ -1,3 +1,0 @@
-/* A calm warning, on the license sheet and on the order. */
-.bgs-samples { align-self: stretch; margin: 0; padding: 12px 14px; border-radius: var(--bg-r-12); background: color-mix(in srgb, var(--bg-yellow) 14%, transparent); font-size: 13px; line-height: 1.45; color: var(--bg-text-1); }
-.bgs-samples > span { display: block; margin-top: 4px; color: var(--bg-text-2); overflow-wrap: anywhere; }

@@ -24,7 +24,7 @@ const FILES: Order["files"] = [
 ];
 const order = (over: Partial<Order> = {}): Order => ({
   orderId: "o1", status: "PAID", delivered: true, available: true, beatId: "b1", beatName: "Night Drive", bpm: 92, key: "D minor", tier: "PREMIUM", licenseName: "Premium", amountMinor: 4900,
-  seller: { handle: "maya", name: "Maya Sample" }, claimed: false, license: { samples: null }, terms: { text: "# Beat License Agreement" }, files: FILES, ...over,
+  seller: { handle: "maya", name: "Maya Sample" }, claimed: false, license: { samples: false }, terms: { text: "# Beat License Agreement" }, files: FILES, ...over,
 });
 const pending = order({ status: "PENDING", delivered: false, available: false, files: [] });
 const notFound = () => new ShareApiError(404, "NOT_FOUND", null, {});
@@ -56,9 +56,9 @@ async function open(answers: (Order | Error)[], { canceled = false, save = vi.fn
   return { openOrder, save };
 }
 
-it("an order of a beat with uncleared samples keeps saying it, with their names; one without them doesn't", async () => {
-  await open([order({ license: { samples: { which: "Nina Simone, Sinnerman" } } })]);
-  expect(page()).toContain("Contains uncleared samples. Clear them before you release your song on Spotify or anywhere else.Samples: Nina Simone, Sinnerman");
+it("an order of a beat with uncleared samples keeps saying it; one without them doesn't", async () => {
+  await open([order({ license: { samples: true } })]);
+  expect(page()).toContain("Contains uncleared samples");
   act(() => root.unmount()); root = createRoot(host);
   await open([order()]);
   expect(page()).not.toContain("samples");
@@ -102,7 +102,7 @@ it("a confirmation that takes long says the page can be closed", async () => {
 });
 
 it("a canceled payment: nothing charged, the same payment or another license; from another tab, only the way back to the beat", async () => {
-  rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", files: ["MP3", "WAV"], samples: null, account: false });
+  rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", files: ["MP3", "WAV"], samples: false, account: false });
   await open([pending], { canceled: true });
   expect(page()).toContain("You weren't charged.");
   expect(button("Continue to payment")).toBeTruthy();

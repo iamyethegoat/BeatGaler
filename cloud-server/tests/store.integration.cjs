@@ -239,38 +239,35 @@ test('samples sin limpiar: se declaran al vender, el comprador los ve y los acep
   const other = await s.forSale(A, 'Clean', { BASIC: null });
   const put = (beatId, samples, tiers = { BASIC: {}, EXCLUSIVE: {} }) => s.store.putListing({ ...hdrOf(A), beatId, tiers, ...(samples !== undefined && { samples }) }).then((r) => r.listing.samples);
   const offer = (beatId) => s.store.offer({ handle: A.handle, beatId, limitKey: 'o' });
-  assert.deepEqual([(await offer(beat)).samples, (await s.store.getListing({ userId: A.userId, beatId: beat })).listing.samples], [null, null], 'nothing declared');
+  assert.deepEqual([(await offer(beat)).samples, (await s.store.getListing({ userId: A.userId, beatId: beat })).listing.samples], [false, false], 'nothing declared');
 
-  // Declarar: con cuáles o sin decirlo; sin mandar el dato, se queda; apagarlo lo borra.
-  const which = 'Nina Simone, Sinnerman';
-  assert.deepEqual([await put(beat, { which: ` Nina Simone, \n| {Sinnerman} ` }), await put(beat, undefined), await put(beat, {})], [{ which }, { which }, { which }]);
-  assert.deepEqual([await put(beat, { which: '' }), await put(beat, null), await put(beat, {}), await put(beat, { which })], [{ which: null }, null, { which: null }, { which }]);
-  for (const bad of [true, 'yes', [], { which: 5 }, { which: 'x'.repeat(201) }]) await rejects(put(beat, bad), 'INPUT_INVALID', (e) => e.detail.reason === 'SAMPLES');
-  assert.equal(await put(beat, undefined, {}).then((v) => v.which), which, 'it survives taking the beat off sale');
+  // Declarar; sin mandar el dato, se queda como estaba, también al quitarlo de la venta; apagarlo lo borra.
+  assert.deepEqual([await put(beat, true), await put(beat, undefined), await put(beat, false), await put(beat, true), await put(beat, true), await put(beat, undefined, {})], [true, true, false, true, true, true]);
+  for (const bad of [null, 'yes', 1, {}]) await rejects(put(beat, bad), 'INPUT_INVALID', (e) => e.detail.reason === 'SAMPLES');
   await put(beat, undefined);
 
   const seen = await offer(beat);
-  assert.deepEqual([seen.samples, seen.licenses.map((l) => l.highlights[0]), (await offer(other)).samples], [{ which }, ['Contains uncleared samples.', 'Contains uncleared samples.'], null]);
-  assert.match((await s.store.termsPreview({ handle: A.handle, beatId: beat, tier: 'BASIC', limitKey: 'o' })).text, /Contains uncleared samples.*Nina Simone, Sinnerman/);
+  assert.deepEqual([seen.samples, seen.licenses.map((l) => l.highlights[0]), (await offer(other)).samples], [true, ['Contains uncleared samples.', 'Contains uncleared samples.'], false]);
+  assert.match((await s.store.termsPreview({ handle: A.handle, beatId: beat, tier: 'BASIC', limitKey: 'o' })).text, /Contains uncleared samples/);
 
-  // Quien tenía la hoja abierta sin el aviso (o con otro) no paga sin verlo.
+  // Quien tenía la hoja abierta sin el aviso no paga sin verlo.
   const orders = async () => (await one('SELECT count(*)::int AS n FROM store_orders')).n;
   const before = await orders();
-  for (const samples of [null, undefined, { which: null }, { which: 'Something else' }]) await rejects(s.buy(A, beat, 'BASIC', 2900, { samples }), 'SAMPLES_CHANGED', (e) => assert.deepEqual(e.detail.samples, { which }) ?? true);
-  await rejects(s.buy(A, other, 'BASIC', 2900, { samples: { which } }), 'SAMPLES_CHANGED', (e) => e.detail.samples === null);
+  for (const samples of [false, undefined, 'yes']) await rejects(s.buy(A, beat, 'BASIC', 2900, { samples }), 'SAMPLES_CHANGED', (e) => e.detail.samples === true);
+  await rejects(s.buy(A, other, 'BASIC', 2900, { samples: true }), 'SAMPLES_CHANGED', (e) => e.detail.samples === false);
   assert.equal(await orders(), before, 'a refusal leaves nothing behind');
 
   const order = await s.buy(A, beat, 'BASIC', 2900);
   await s.pay(order);
   const frozen = await orderRow(order.orderId);
-  assert.match(frozen.terms_text, /gives no rights in the samples[\s\S]*Nina Simone, Sinnerman/);
+  assert.match(frozen.terms_text, /gives no rights in the samples/);
   // Cambiarla después no toca lo ya comprado.
-  await put(beat, null);
+  await put(beat, false);
   const opened = (await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order;
-  assert.deepEqual([opened.license.samples, opened.terms.text, opened.license.highlights[0]], [{ which }, frozen.terms_text, 'Contains uncleared samples.']);
+  assert.deepEqual([opened.license.samples, opened.terms.text, opened.license.highlights[0]], [true, frozen.terms_text, 'Contains uncleared samples.']);
   const clean = await s.buy(A, beat, 'BASIC', 2900);
   await s.pay(clean);
-  assert.deepEqual([(await s.delivery.open({ token: s.tokenOf(clean), originKey: 'o' })).order.license.samples, /uncleared samples/.test((await orderRow(clean.orderId)).terms_text)], [null, false]);
+  assert.deepEqual([(await s.delivery.open({ token: s.tokenOf(clean), originKey: 'o' })).order.license.samples, /uncleared samples/.test((await orderRow(clean.orderId)).terms_text)], [false, false]);
 });
 
 test('paso a la v2: quien firmó la v1 no vende hasta aceptar, sin volver a Stripe; lo que se estaba pagando y los pedidos v1 siguen como estaban', async () => {
@@ -291,7 +288,7 @@ test('paso a la v2: quien firmó la v1 no vende hasta aceptar, sin volver a Stri
   await s.pay(paying);
   assert.equal((await orderRow(paying.orderId)).status, 'PAID', 'who was already paying gets the beat');
   const old = (await s.delivery.open({ token: s.tokenOf(done), originKey: 'o' })).order;
-  assert.deepEqual([old.terms.version, old.terms.text, old.license.samples, old.files.length > 0], ['v1', '# v1 contract', null, true]);
+  assert.deepEqual([old.terms.version, old.terms.text, old.license.samples, old.files.length > 0], ['v1', '# v1 contract', false, true]);
 
   // Aceptar es un paso: sin enlace de Stripe, y sus precios siguen ahí.
   assert.deepEqual(await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v2' }), { url: null });
@@ -766,6 +763,9 @@ test('HTTP: bandera apagada → 404 en todo; encendida → oferta pública, chec
     const greedy = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, files: ['MP3', 'WAV', 'STEMS'] } });
     assert.deepEqual([greedy.status, greedy.body.code, greedy.body.detail.files], [409, 'FILES_CHANGED', ['MP3']]);
     assert.equal((await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, files: undefined } })).body.detail.reason, 'FILES');
+    // Una pestaña de antes de la v2 no manda los archivos ni los samples: se le dice que cambiaron los términos.
+    const old = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, termsVersion: 'v1', files: undefined } });
+    assert.deepEqual([old.status, old.body.code, old.body.detail.termsVersion], [409, 'TERMS_CHANGED', 'v2']);
     const bought = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: input });
     assert.deepEqual([bought.status, Object.keys(bought.body).sort()], [200, ['checkoutUrl', 'orderId', 'orderPath']]);
     const row = await orderRow(bought.body.orderId);

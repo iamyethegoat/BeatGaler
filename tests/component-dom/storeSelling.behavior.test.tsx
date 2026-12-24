@@ -200,7 +200,7 @@ describe("Settings → Selling", () => {
   });
   it("new Store Terms: it says nobody can buy and what is new; one box and one button open the store again, without going to Stripe", async () => {
     const h = await pane({ seller: sellerOf("SIGNATURE_REQUIRED") });
-    expect(document.body.textContent).toMatch(/Nobody can buy your beats until you accept them.*beats with samples you haven't cleared, if you say so/);
+    expect(document.body.textContent).toMatch(/Accept the new Store Terms to sell again\. Beats can now be sold with uncleared samples, and Unlimited and Exclusive without stems\./);
     expect(document.body.textContent).toContain("with my legal name, Alex Rivera");
     expect(byText("Accept")!.disabled).toBe(true);
     await press(document.querySelector('input[type="checkbox"]'));
@@ -244,7 +244,7 @@ describe("«For sale» in Edit", () => {
     await g.openEdit("g0");
     await press(toggle("For sale"));
     await press(byText("Put on sale"));
-    expect(g.puts()).toEqual([["/beats/g0/listing", { tiers: { BASIC: { priceMinor: 2900 }, PREMIUM: { priceMinor: 4900 }, TRACKOUT: { priceMinor: 9900 }, UNLIMITED: { priceMinor: 19900 } }, includeProject: false, samples: null }]]);
+    expect(g.puts()).toEqual([["/beats/g0/listing", { tiers: { BASIC: { priceMinor: 2900 }, PREMIUM: { priceMinor: 4900 }, TRACKOUT: { priceMinor: 9900 }, UNLIMITED: { priceMinor: 19900 } }, includeProject: false, samples: false }]]);
     expect(saleRow()!.textContent).toContain("From $29 · 4 licenses");
     await press(toggle("For sale"));
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
@@ -256,7 +256,7 @@ describe("«For sale» in Edit", () => {
     await press(toggle("For sale"));
     expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: Needs the WAV [blocked]", "Trackout: Needs the WAV and stems [blocked]", "Unlimited: Needs the WAV [blocked]", "Exclusive: Needs the WAV [blocked]"]);
     await press(byText("Put on sale"));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC"]), includeProject: false, samples: null });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC"]), includeProject: false, samples: false });
     expect(saleRow()!.textContent).toContain("From $29 · 1 license");
   });
   it("MP3 and WAV: Unlimited and Exclusive are sold without stems, crossed out; only Trackout is blocked", async () => {
@@ -267,7 +267,7 @@ describe("«For sale» in Edit", () => {
     expect(crossedOut()).toEqual(["UNLIMITED", "EXCLUSIVE"]);
     await press(toggle("Sell Exclusive"));
     await press(byText("Put on sale"));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED", "EXCLUSIVE"]), includeProject: false, samples: null });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED", "EXCLUSIVE"]), includeProject: false, samples: false });
     expect(saleRow()!.textContent).toContain("4 licenses");
   });
   it("adding the file from its line brings the license back as it usually is, also on a beat already on sale; Save is still needed", async () => {
@@ -280,7 +280,7 @@ describe("«For sale» in Edit", () => {
     expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: MP3, WAV [on]", "Trackout: Needs stems [blocked]", "Unlimited: MP3, WAV, no stems [on]", "Exclusive: MP3, WAV, no stems [off]"]);
     expect(document.body.textContent).toContain("Save the beat to add the WAV.");
     await press(byText("Save", document.querySelector(".bgsl-window")!));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED"]), includeProject: false, samples: null });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED"]), includeProject: false, samples: false });
   });
   it("a private beat is made public first, said and by one press; without Stripe the prices are kept and it says what is missing", async () => {
     const g = await mountGallery({ seller: null });
@@ -295,28 +295,23 @@ describe("«For sale» in Edit", () => {
 });
 
 describe("beats with samples that are not cleared", () => {
-  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Which samples?"]');
-  const SAMPLES = "Contains samples that are not cleared";
-  it("off at first; on, it can say which ones, and what the producer signs changes; the beat remembers it", async () => {
+  const SAMPLES = "Contains uncleared samples";
+  it("one switch, off at first and with nothing else to fill in; the beat remembers it", async () => {
     const g = await mountGallery();
     await g.openEdit("g0");
     await press(toggle("For sale"));
     expect(toggle(SAMPLES)!.getAttribute("aria-checked")).toBe("false");
-    expect(field()).toBeNull();
-    expect(document.body.textContent).toContain("it has no uncleared samples.");
+    expect(document.body.textContent).toContain("except any samples declared here.");
     await press(toggle(SAMPLES));
-    expect(document.body.textContent).toContain("Buyers will be told about the samples.");
-    expect(document.body.textContent).not.toMatch(/no uncleared samples|royalty/i);
-    write(field()!, "Nina Simone, Sinnerman");
     await press(byText("Put on sale"));
-    expect(g.puts().at(-1)![1]).toMatchObject({ samples: { which: "Nina Simone, Sinnerman" } });
+    expect(g.puts().at(-1)![1]).toMatchObject({ samples: true });
     await press(byText("Prices"));
-    expect([toggle(SAMPLES)!.getAttribute("aria-checked"), field()!.value]).toEqual(["true", "Nina Simone, Sinnerman"]);
+    expect(toggle(SAMPLES)!.getAttribute("aria-checked")).toBe("true");
     await press(toggle(SAMPLES));
     await press(byText("Save", document.querySelector(".bgsl-window")!));
-    expect(g.puts().at(-1)![1]).toMatchObject({ samples: null });
+    expect(g.puts().at(-1)![1]).toMatchObject({ samples: false });
   });
-  it("on a selection, one switch for all and no line to fill in; off, it does not erase what a beat already said", async () => {
+  it("on a selection, the same switch for all; off, it does not erase what a beat already said", async () => {
     const g = await mountGallery();
     await g.select("g0", "g1");
     await press(byText("Sell"));
@@ -325,9 +320,8 @@ describe("beats with samples that are not cleared", () => {
     await g.select("g0", "g1");
     await press(byText("Sell"));
     await press(toggle(SAMPLES));
-    expect(field()).toBeNull();
     await press(byText("Put 2 beats on sale"));
-    expect(g.puts().slice(-2).map(([, body]) => (body as { samples: unknown }).samples)).toEqual([{}, {}]);
+    expect(g.puts().slice(-2).map(([, body]) => (body as { samples: unknown }).samples)).toEqual([true, true]);
   });
 });
 

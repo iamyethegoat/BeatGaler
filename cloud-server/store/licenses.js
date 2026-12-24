@@ -5,7 +5,7 @@
 // Cada productor pone el precio de cada licencia en cada beat; aquí solo está el sugerido.
 // Los archivos: `needs` son los que el beat debe tener para que la licencia se venda; `extras`, los que van incluidos si el beat los tiene.
 //
-// `samples`: lo que el productor declaró de ese beat: null (nada sin limpiar) o { which: cuáles | null }.
+// `samples`: si el productor declaró que ese beat lleva samples sin limpiar.
 //
 // El texto del contrato es store/license-v2.en.md (lo que hay entre INICIO y FIN); las condiciones de la tienda, store/store-terms.en.md.
 // v2 (24-dic-2026) añade los beats con samples sin limpiar; los pedidos v1 conservan su texto. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
@@ -102,7 +102,6 @@ const TEXT = Object.freeze({
   // [sin samples declarados, con samples sin limpiar]
   samples: Object.freeze({
     label: ['None that need to be cleared', 'Contains uncleared samples. See section 9'],
-    named: 'Named by the Licensor:',
     notice: '**The Beat contains uncleared samples. The Licensee must clear them before releasing the New Song. Section 9 explains it, and it applies before everything else in this agreement.**',
     contentId: '**Until the samples are cleared, the Licensee may not register the New Song in any of these systems or earn money from videos of it.**',
     rights: ['they made the Beat or have all the rights needed to grant this license;', 'they made everything in the Beat except the uncleared samples, or have all the rights needed to license it;'],
@@ -141,7 +140,7 @@ function limitLines(tier) {
 const FILE_LABEL = Object.freeze({ MP3: 'MP3', WAV: 'WAV', STEMS: 'Track stems', PROJECT: 'Project file' });
 
 // Lo que la Web pinta de una licencia (hoja «Choose a license»). No lleva precio: el precio es del beat (offer). `files`: los de filesOf.
-function summaryOf(tier, { files, sellerCountry = null, samples = null } = {}) {
+function summaryOf(tier, { files, sellerCountry = null, samples = false } = {}) {
   const l = licenseOf(tier);
   const term = termOf(tier, sellerCountry);
   return {
@@ -157,7 +156,7 @@ function countryName(code) {
 
 // El contrato de una venta (Markdown), ya rellenado, con su huella. `files`: los de filesOf; `date`: el momento de la aceptación del comprador; `sellerSignedAt`:
 // cuándo firmó el productor las condiciones; `samples`: lo declarado de ese beat; `priorLicenses`: licencias anteriores de ese beat que siguen vivas (solo sale en la exclusiva).
-function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0, samples = null } = {}) {
+function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0, samples = false } = {}) {
   const l = licenseOf(tier);
   const text = (v, field) => {
     if (typeof v !== 'string' || !v.trim() || /[{}|\r\n]/.test(v)) throw new TypeError(`renderTerms: ${field} must be a one-line text without braces`);
@@ -170,7 +169,6 @@ function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sel
   for (const [d, field] of [[date, 'date'], [sellerSignedAt, 'sellerSignedAt']]) if (!Number.isFinite(new Date(d ?? NaN).getTime())) throw new TypeError(`renderTerms: ${field} must be a valid date`);
   const x = l.limits.exclusive ? 1 : 0;
   const s = samples ? 1 : 0;
-  const named = samples?.which ? ` ${TEXT.samples.named} ${text(samples.which, 'samples').replace(/\.$/, '')}.` : '';
   const values = {
     license_name: l.name, version: TERMS_VERSION, exclusivity: x ? 'Exclusive license' : 'Non-exclusive license', exclusivity_lower: x ? 'an exclusive' : 'a non-exclusive',
     order_id: text(orderId, 'orderId'), date: new Date(date).toISOString().slice(0, 10),
@@ -180,9 +178,9 @@ function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sel
     exclusive_clause: TEXT.exclusiveClause[x], prior_licenses: String(priorLicenses), upgrade_note: TEXT.upgradeNote,
     limits: x ? TEXT.noLimits : limitLines(tier).map((line) => `- ${line}`).join('\n'), term_clause: termOf(tier, sellerCountry).clause,
     writer_share: String(COMMON.writerSharePercent), content_id: TEXT.contentId[l.limits.contentId],
-    samples: `${TEXT.samples.label[s]}${named && `.${named}`}`, rights_promise: TEXT.samples.rights[s], samples_promise: TEXT.samples.promise[s], claim_clause: TEXT.samples.claim[s],
+    samples: TEXT.samples.label[s], rights_promise: TEXT.samples.rights[s], samples_promise: TEXT.samples.promise[s], claim_clause: TEXT.samples.claim[s],
     samples_notice: s ? `\n\n${TEXT.samples.notice}` : '', samples_content_id: s ? ` ${TEXT.samples.contentId}` : '',
-    samples_clause: s ? `\n\n${TEXT.samples.clause[0]}${named}\n\n${TEXT.samples.clause[1]}` : '',
+    samples_clause: s ? `\n\n${TEXT.samples.clause[0]}\n\n${TEXT.samples.clause[1]}` : '',
     seller_signed_at: stamp(sellerSignedAt), buyer_signed_at: stamp(date),
   };
   let out = x ? TEMPLATE.replace(LIMITS_REST_RE, '') : TEMPLATE;

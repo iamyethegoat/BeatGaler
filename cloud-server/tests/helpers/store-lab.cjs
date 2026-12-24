@@ -101,7 +101,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
   // Lo que un comprador ve en la hoja: los archivos que hoy trae esa licencia en ese beat y los samples declarados.
   const seen = async (lib, beatId, tier) => {
     const listing = (await svc.store.getListing({ userId: lib.userId, beatId }).catch(() => null))?.listing;
-    return { files: listing?.tiers.find((t) => t.tier === tier)?.files ?? [], samples: listing?.samples ?? null };
+    return { files: listing?.tiers.find((t) => t.tier === tier)?.files ?? [], samples: listing?.samples ?? false };
   };
   const buy = async (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, ...await seen(lib, beatId, tier), termsVersion: licenses.TERMS_VERSION, accept: true,
     legalName: 'Bo Buyer', country: 'us', email: 'bo@buyer.invalid', ip: '203.0.113.9', ua: 'test-agent', limitKey: `k-${crypto.randomUUID()}`, ...over });

@@ -1,7 +1,7 @@
 // Ola 7: the producer's side of /store/v1 (docs/plans/tienda/CONTRATO.md). With the store off every route answers 404 and nothing of
 // this shows.
 import { createStoreRequest, type StoreAccountOptions } from "../accountRequest";
-import type { FileClass, LicenseTier, Samples } from "../licenses";
+import type { FileClass, LicenseTier } from "../licenses";
 import { COUNTRY_CLOSED } from "../countries";
 import { storeRefusal } from "../storeClient";
 
@@ -16,14 +16,14 @@ export interface SellerStatus {
 }
 export interface BeatListing {
   listing: {
-    beatId: string; public: boolean; soldExclusive: boolean; samples: Samples;
+    beatId: string; public: boolean; soldExclusive: boolean; /** It has samples that are not cleared. */ samples: boolean;
     tiers: { tier: LicenseTier; priceMinor: number; includeProject: boolean; /** What the buyer gets. */ files: FileClass[]; /** What the beat needs to be sold with this license. */ missing: FileClass[]; available: boolean }[];
   };
   sellerState: SellerState | "NONE";
 }
 export type ListingTiers = Partial<Record<LicenseTier, { priceMinor: number }>>;
-/** `samples`: null = none; with an object, it has them (`which` absent: what it already said stays); absent = as it was. */
-export interface SaleOptions { includeProject?: boolean; samples?: { which?: string } | null }
+/** `samples`: whether it contains uncleared samples; absent = as it was. */
+export interface SaleOptions { includeProject?: boolean; samples?: boolean }
 export interface Sale {
   orderId: string; status: "PAID" | "DISPUTED" | "REFUNDED" | "REVOKED" | string; beatId: string; beatName: string; tier: string;
   amountMinor: number; currency: string; buyerName: string; paidAt: string;

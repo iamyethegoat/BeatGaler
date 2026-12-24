@@ -45,8 +45,7 @@ const withProject = LICENSES.map((item) => (item.tier === 'EXCLUSIVE' ? { ...ite
 const noStems = LICENSES.filter((item) => item.tier !== 'TRACKOUT').map((item) => ({ ...item, files: item.files.filter((file) => file !== 'STEMS') }));
 /** b1–b2: las cinco; b3 y b5: solo Basic y Premium; b4: exclusiva vendida; b6: sin stems; b7: con samples sin limpiar; el resto no se vende. */
 const sold = new Set(['b4']);
-const SAMPLES = { which: 'Nina Simone, “Sinnerman” (0:12)' };
-const samplesOf = (id) => (id === 'b7' ? SAMPLES : null);
+const samplesOf = (id) => id === 'b7';
 const forSale = (id) => (sold.has(id) ? [] : id === 'b1' || id === 'b7' ? LICENSES : id === 'b6' ? noStems : id === 'b2' ? withProject : id === 'b3' || id === 'b5' ? LICENSES.slice(0, 2) : []);
 const CONTRACT = path.join(ROOT, 'cloud-server', 'store', 'license-v2.en.md');
 function contract(l, buyer, beat) {
@@ -114,7 +113,7 @@ function sellerStore(route, body) {
   const licenses = onSale();
   if (route === 'public/prices') return { currency: 'usd', prices: licenses.length ? { g29: { fromMinor: Math.min(...licenses.map((item) => item.priceMinor)), soldExclusive: false } } : {} };
   if (!licenses.length) throw gone();
-  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: null, termsVersion: 'v2', priorLicenses: 0, buyerCountries: ['US', 'MX'], licenses };
+  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: false, termsVersion: 'v2', priorLicenses: 0, buyerCountries: ['US', 'MX'], licenses };
   const l = licenses.find((item) => item.tier === body.tier);
   if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v2', text: contract(l, '[Your legal name]', AFTERGLOW.name) };
   if (route !== 'public/checkout' || body.priceMinor !== l.priceMinor) throw new Refused(409, 'PRICE_CHANGED', { priceMinor: l.priceMinor });
@@ -238,8 +237,8 @@ const SHOTS = [
   ['14-sin-stems', '/maya/b/b6?buy', [seen('.bgb-tier b')]],
   ['15-sin-stems-pagar', '/maya/b/b6?buy=UNLIMITED', [seen('.bgb-gist')]],
   ['16-samples-licencias', '/maya/b/b7?buy', [seen('.bgb-tier b')]],
-  ['17-samples-pagar', '/maya/b/b7?buy=UNLIMITED', [seen('.bgs-samples')]],
-  ['18-samples-pedido', `/o/${T('Samples')}`, [seen('.bgs-samples'), seen('.bgb-order-head img')]],
+  ['17-samples-pagar', '/maya/b/b7?buy=UNLIMITED', [seen('.bgb-gist')]],
+  ['18-samples-pedido', `/o/${T('Samples')}`, [seen('.bgb-order-head img')]],
   ['08-falta-un-dato', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(1) button'), tap('.bgb-pay [type="submit"]')]],
   ['09-pais-cerrado', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(1) button'), async (b) => { await b.$('[name="country"]').selectByAttribute('value', 'JP'); }]],
   ['10-precio-cambiado', '/maya', failing('Price Sample')],

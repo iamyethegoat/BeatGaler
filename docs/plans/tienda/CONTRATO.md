@@ -19,7 +19,7 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 
 - Se ofrece una licencia solo si: el beat es público, no es una copia, el vendedor está `READY`, no hay exclusiva vendida y **el beat tiene los archivos que esa licencia necesita** (`MASTER` = MP3; `FILES:n` con rol `WAV` o `STEMS`; `PROJECT`). Lo que se incluye «si lo tiene» nunca impide vender: `files` dice exactamente lo que recibe el comprador, igual en la oferta, el contrato, el pedido y la entrega.
 - Importe, archivos, vendedor y contrato los fija el servidor. El cliente manda lo que eligió y lo que vio; si ya no coincide, 409.
-- **Samples sin limpiar.** El productor declara, beat por beat, si lleva samples sin limpiar y, si quiere, cuáles (`store_beat_samples`). Se puede vender así: el comprador lo ve antes de pagar y dentro de lo que acepta, el contrato licencia solo lo que es del productor y no se puede publicar la canción (ni usar Content ID) hasta limpiarlos. El pedido congela lo declarado; cambiarlo después no toca compras hechas. Los sonidos royalty-free no cuentan.
+- **Samples sin limpiar.** El productor declara, beat por beat, si lleva samples sin limpiar (`store_beat_samples`). Se puede vender así: el comprador ve «Contains uncleared samples» antes de pagar y en su pedido, y el contrato que acepta lo explica: licencia solo lo que es del productor y no se puede publicar la canción (ni usar Content ID) hasta limpiarlos. El pedido congela lo declarado; cambiarlo después no toca compras hechas. Los sonidos royalty-free no cuentan.
 
 ## 2. Textos legales (borradores, sin abogado)
 
@@ -64,7 +64,7 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 | `GET /seller/sales` | `{ sales: [{ orderId, status, beatId, beatName, tier, amountMinor, feeMinor, currency, buyerName, buyerUserId, paidAt, closedAt }] }` |
 | `GET /listings` | `{ currency, listings: [{ beatId, fromMinor, tiers: [tier] }] }` (mis beats con precio) |
 | `GET /beats/:beatId/listing` | `{ listing: Listing, sellerState, suggested: { tier: priceMinor } }` |
-| `PUT /beats/:beatId/listing` | `{ tiers: { BASIC: { priceMinor? }, … }, includeProject?, samples? }` → como el GET. Deja a la venta exactamente esas licencias (`{}` = ninguna). Sin `priceMinor`, el sugerido. `samples`: `{ which? }` = lleva samples sin limpiar (sin `which`, se queda lo que ya decía); `null` = no lleva; ausente = como estaba. |
+| `PUT /beats/:beatId/listing` | `{ tiers: { BASIC: { priceMinor? }, … }, includeProject?, samples? }` → como el GET. Deja a la venta exactamente esas licencias (`{}` = ninguna). Sin `priceMinor`, el sugerido. `samples` (booleano): si lleva samples sin limpiar; ausente = como estaba. |
 | `POST /checkout` | `Checkout` → `{ orderId, checkoutUrl, orderPath }` (`email` opcional: por defecto el de la cuenta) |
 | `GET /orders` | `{ orders: [{ orderId, status, beatId, beatName, bpm, key, tier, amountMinor, currency, sellerHandle, createdAt, paidAt, delivered, copyBeatId, orderPath }] }` (mis compras) |
 | `GET /orders/:orderId/license` | `{ orderId, status, termsVersion, sha256, text }` (comprador con cuenta o vendedor) |
@@ -73,8 +73,8 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 - **Saber si la tienda está encendida** (sin peticiones que den 404): `GET /catalog/v1/context` → `capabilities.store: true`, y `GET /catalog/v1/public/profiles/:handle` → `capabilities: { store: true }` junto a `profile` y `viewer`. Con la tienda apagada la clave no aparece.
 - **Poner en venta muchos beats:** `PUT /beats/:beatId/listing` no tiene límite de peticiones propio; cientos de beats, una petición por beat y 4 a la vez, pasan (se turnan en la biblioteca del dueño).
 - `Seller`: `{ state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
-- `Samples`: `null` (nada sin limpiar) o `{ which: texto | null }` (hasta 200 caracteres, una línea).
-- `Listing`: `{ beatId, public, soldExclusive, samples: Samples, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que esa licencia necesita y el beat no tiene; `PUT` las admite (un archivo puede estar subiéndose) y la licencia no se ofrece hasta que estén.
+- `samples`, aquí y en `Offer`, `License` y `Order`: `true` si el productor declaró samples sin limpiar.
+- `Listing`: `{ beatId, public, soldExclusive, samples, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que esa licencia necesita y el beat no tiene; `PUT` las admite (un archivo puede estar subiéndose) y la licencia no se ofrece hasta que estén.
 - `Checkout`: `{ handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email? }`. `priceMinor`, `files`, `samples` y `termsVersion` son lo que el comprador vio.
 
 ## 5. Rutas públicas — `/store/v1/public`
@@ -91,7 +91,7 @@ Sin cookie ni CSRF, como `/share/v1`: siempre `POST`, JSON, cabecera `X-BeatGale
 | `orders/access` | `{ token, slots: [slot] (1..16) }` → `{ items: [{ slot, access \| null }] }`. `access` es el mismo DTO que recibe un dueño (clave incluida). Un slot fuera de la licencia → `null`. |
 | `orders/session`, `orders/session/stop`, `orders/session/report` | como en `/share/v1`, con `token` del pedido: arrienda el bot de solo lectura para descargar. |
 
-- `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, samples: Samples, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
+- `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, samples, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
 - `License`: `{ tier, name, files, samples, priceMinor, suggestedPriceMinor, term, highlights: [frase], limits: {…}, termsVersion }`. `term` y `highlights` salen del mismo dato que el contrato: pintarlos tal cual. `term` nunca dice «perpetual».
 - `Order`: `{ orderId, status, delivered, available, beatId, beatName, bpm, key, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses, samples }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }] }`. `files` viene vacío si `available` es falso. `beatId` es el id público del beat (el mismo del perfil); `bpm` es número o `null` y `key` texto o `null`, fijados al crear el pedido.
 - Rutas de la Web reservadas como @: `store` y `copyright` (`catalog/handle-rules.js`). `/o/` y `/store-terms` no pueden ser un @ por su forma (3 a 20 caracteres, sin guiones).
