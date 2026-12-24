@@ -13,7 +13,7 @@ import "./selling.css";
 
 export type SellingView = "setup" | "sales";
 const STRIPE_DASHBOARD = "https://dashboard.stripe.com/";
-export const openStripe = () => { window.open(STRIPE_DASHBOARD, "_blank", "noreferrer"); };
+const openStripe = () => { window.open(STRIPE_DASHBOARD, "_blank", "noreferrer"); };
 
 export interface SellingPaneProps {
   accountId: string; api: SellerApi; status: SellerStatus; onStatus: (status: SellerStatus) => void; view: SellingView; onView: (view: SellingView) => void;

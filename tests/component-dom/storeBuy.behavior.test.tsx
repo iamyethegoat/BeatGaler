@@ -19,7 +19,7 @@ const beat = (beatId: string, name = beatId): PublicBeat => ({
   beatId, name, bpm: 92, key: "D minor", tags: [], color: null, color2: null, artwork: null, publishedOn: "2026-12-16", price: null, owner: { handle: "maya" },
 });
 const license = (tier: LicenseTier, name: string, priceMinor: number, more: Partial<License> = {}): License => ({
-  tier, name, priceMinor, files: ["MP3"], term: "10 years", highlights: ["Audio streams: 100,000."],
+  tier, name, priceMinor, files: ["MP3"], term: "10 years",
   limits: { audioStreams: 100_000, sales: 2_000, musicVideos: 1, videoStreams: 0, exclusive: false }, ...more,
 });
 const EXCLUSIVE = license("EXCLUSIVE", "Exclusive", 49900, { files: ["MP3", "WAV", "STEMS", "PROJECT"], limits: { audioStreams: null, sales: null, musicVideos: null, videoStreams: null, exclusive: true } });

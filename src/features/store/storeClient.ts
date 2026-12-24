@@ -6,7 +6,7 @@ import { ShareApiError, shareVisitor, type MediaSlot, type ShareApi, type ShareM
 
 /** `null` = sin límite. */
 export interface LicenseLimits { audioStreams: number | null; sales: number | null; musicVideos: number | null; videoStreams: number | null; exclusive: boolean }
-export interface License { tier: LicenseTier; name: string; files: FileClass[]; priceMinor: number; term: string; highlights: string[]; limits: LicenseLimits }
+export interface License { tier: LicenseTier; name: string; files: FileClass[]; priceMinor: number; term: string; limits: LicenseLimits }
 export interface Offer {
   beatId: string; name: string; seller: { handle: string; name: string }; soldExclusive: boolean; termsVersion: string; buyerCountries: string[];
   /** Licencias anteriores de este beat que siguen vivas: se dice antes de pagar una exclusiva. */ priorLicenses: number; licenses: License[];

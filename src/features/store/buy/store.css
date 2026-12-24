@@ -12,6 +12,8 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bg-card-line:has(> .bgb-price) { height: 22px; }
 /* On a row (a folder): it opens the line under the name, as on a card. */
 .bg-row-text > small:has(> :is(.bgb-price, .bgb-sold)) { display: flex; align-items: center; gap: 8px; margin-top: 3px; overflow: visible; }
+/* On the narrowest phones BPM and key only show when they fit whole beside it. */
+@media (max-width: 359px) { .bg-row-text > small:has(> :is(.bgb-price, .bgb-sold)) { flex-wrap: wrap; height: 20px; overflow: hidden; } }
 /* In the beat's own window. */
 .bgb-buy { margin: 16px 0 0; }
 .bgb-buy.bgb-price { height: 28px; padding: 0 12px 1px; font-size: 13px; }
