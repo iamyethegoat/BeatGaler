@@ -15,6 +15,8 @@ const NOTIFICATION_KINDS = Object.freeze({
   PACK_ACTIVITY: kindRow(30, true),
   LOOK_GIFT: kindRow(90, false), // Ola 8 (0110): una pieza para la foto, regalada por el dueño de BeatGaler
   LOOK_UNLOCK: kindRow(90, false), // Ola 8 (0113): una pieza desbloqueada (una meta cumplida o la pieza del mes)
+  SALE: kindRow(90, false), // Ola 7 (0120): vendiste una licencia
+  PURCHASE_READY: kindRow(90, false), // Ola 7 (0120): tu compra está lista
 });
 
 const MAX_ACTORS = 3;

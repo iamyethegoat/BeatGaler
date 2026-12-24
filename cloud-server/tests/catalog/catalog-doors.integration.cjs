@@ -38,6 +38,7 @@ const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createShareStore } = require('../../catalog/share-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
 const { catalogLimits } = require('../../access-runtime.js');
+const { purchaseDoor } = require('../helpers/catalog-copies-lab.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
@@ -424,7 +425,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     assert.equal((await pool.query('SELECT state FROM catalog_cowork WHERE grant_id=$1', [via.grantId])).rows[0].state, 'CLOSED');
 
     // A purchase (the sale flow is a later wave): the buyer gets the stems; anyone else, not even the MP3.
-    await create(A, { kind: 'PURCHASE', mode: 'RESTRICTED', memberUserIds: [V.userId] });
+    await purchaseDoor(pool, m, A, beatA, [V.userId]);
     assert.equal((await ask({ slotKey: 'FILES:0' })).fileId, wav.fileId, 'a buyer gets the stems');
     assert.equal((await ask()).slotKey, 'MASTER');
     await hidden({ viewerId: B.userId, slotKey: 'FILES:0' }, 'purchase, not the buyer');
@@ -494,25 +495,25 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
 
   // Idempotencia: misma clave y mismo contenido → el mismo resultado sin otra puerta; otro contenido → 409. Un tipo sin token no guarda hash.
   const k1 = key();
-  const first = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE' });
+  const first = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'INBOX' });
   assert.match(first.door.doorId, /^door-[0-9a-f-]{36}$/);
   assert.deepEqual((await pool.query('SELECT token_hash, token_kek_version FROM access_doors WHERE door_id = $1', [first.door.doorId])).rows, [{ token_hash: null, token_kek_version: null }]);
-  const again = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE' });
+  const again = await ds.createDoor({ ...base, idempotencyKey: k1, kind: 'INBOX' });
   assert.deepEqual([again.replay, again.door, again.beatCount, 'doorToken' in again], [true, first.door, 1, false]);
-  await rejects(ds.createDoor({ ...base, idempotencyKey: k1, kind: 'PURCHASE', expiresAt: new Date(Date.now() + 86400000).toISOString() }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
+  await rejects(ds.createDoor({ ...base, idempotencyKey: k1, kind: 'INBOX', expiresAt: new Date(Date.now() + 86400000).toISOString() }), 'IDEMPOTENCY_MISMATCH', (e) => e.status === 409);
   assert.equal(await doorsOf(A), 1);
   assert.deepEqual((await pool.query('SELECT beat_id, position FROM access_door_beats WHERE door_id = $1', [first.door.doorId])).rows, [{ beat_id: beatA, position: 0 }]);
 
-  // Reglas de cada tipo en la guardia de 0054 (BGN04 → 409) y en la tabla de tipos (400); PACK y LINK son de share-store (KIND_MANAGED)
-  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PURCHASE', mode: 'OPEN' }), 'CATALOG_NATIVE_RULE', (e) => e.status === 409 && e.detail.sqlstate === 'BGN04');
+  // Reglas de cada tipo en la guardia de 0054 (BGN04 → 409) y en la tabla de tipos (400); PACK y LINK son de share-store y PURCHASE de la tienda (KIND_MANAGED)
+  await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'INBOX', mode: 'OPEN' }), 'CATALOG_NATIVE_RULE', (e) => e.status === 409 && e.detail.sqlstate === 'BGN04');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'VIP' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PROFILE', mode: 'OPEN' }), 'INPUT_INVALID', (e) => e.detail.reason === 'BEAT_IDS');
-  for (const kind of ['PACK', 'LINK', 'COWORK']) await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind, mode: 'OPEN' }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND_MANAGED');
+  for (const kind of ['PACK', 'LINK', 'COWORK', 'PURCHASE']) for (const mode of ['OPEN', 'RESTRICTED']) await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind, mode }), 'INPUT_INVALID', (e) => e.detail.reason === 'KIND_MANAGED');
   await rejects(ds.createDoor({ ...base, idempotencyKey: key(), kind: 'INBOX', beatIds: [beatA, 'b-missing'] }), 'NOT_FOUND');
   assert.deepEqual([await doorsOf(A), await doorsOf(B)], [1, 0], 'nothing half-written');
 
   // Miembros y versión de la puerta (If-Match)
-  const cow = await ds.createDoor({ ...base, idempotencyKey: key(), kind: 'PURCHASE', mode: 'RESTRICTED' });
+  const cow = await ds.createDoor({ ...base, idempotencyKey: key(), kind: 'INBOX', mode: 'RESTRICTED' });
   const member = (over) => ({ ...hdrOf(A), idempotencyKey: key(), doorId: cow.door.doorId, memberUserId: B.userId, ...over });
   await rejects(ds.addMember(member({ expectedVersion: '2' })), 'VERSION_CONFLICT', (e) => e.status === 409 && e.detail.current_version === '1');
   const km = key();
@@ -537,7 +538,7 @@ test('S6b órdenes del dueño: idempotencia, versión, guardia BGN04 de cada tip
 
   // Aislamiento y época
   await rejects(ds.revokeDoor({ ...hdrOf(B), idempotencyKey: key(), doorId: first.door.doorId, expectedVersion: '1' }), 'NOT_FOUND');
-  await rejects(ds.createDoor({ ...base, epoch: '999', idempotencyKey: key(), kind: 'PURCHASE' }), 'CATALOG_EPOCH_STALE');
+  await rejects(ds.createDoor({ ...base, epoch: '999', idempotencyKey: key(), kind: 'INBOX' }), 'CATALOG_EPOCH_STALE');
   assert.equal((await pool.query("SELECT state FROM access_doors WHERE door_id = $1", [first.door.doorId])).rows[0].state, 'ACTIVE', "B did not touch A's door");
   const requests = (await pool.query('SELECT owner_user_id, count(*)::int AS n FROM access_door_requests GROUP BY owner_user_id')).rows;
   assert.deepEqual(requests, [{ owner_user_id: A.userId, n: 9 }], 'one stored result per applied command; none for rejected ones');

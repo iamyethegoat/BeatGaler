@@ -36,6 +36,14 @@ const EMAIL_TEMPLATES = Object.freeze({
     intro: 'The sign-in email on your BeatGaler account was changed. If you did not make this change, secure your account and contact support.',
     requiresToken: false,
   }),
+  // Ola 7 · el enlace personal de una compra (store/delivery.js): el «token» es la URL del pedido.
+  store_purchase: Object.freeze({
+    name: 'STORE_PURCHASE',
+    heading: 'Your purchase is ready',
+    subject: 'Your BeatGaler purchase',
+    intro: 'Thanks for your purchase. Open this personal link to download your files and your license. Keep it private: anyone with the link can download them:',
+    requiresToken: true,
+  }),
   // Ola 4 · avisos de denuncias (moderation-mail.js). Sin datos de la otra parte: el contacto es solo a través de BeatGaler.
   ...moderationTemplates({
     moderation_report_received: ['REPORT_RECEIVED', 'We received your report', "Thanks. We'll review it and let you know what we decide."],
