@@ -67,6 +67,14 @@ async function readUserAccess(db, userId, clock) {
   return { subscription, grants, access: resolveBillingAccess({ subscription, grants, now: clock() }) };
 }
 
+// What anyone may see of an account's plan on its public profile: the name of a paid plan (null on Free: it is not said) and whether
+// it is a beta tester today. Nothing about payments, dates or sources.
+async function publicPlanTag(db, userId, clock = Date.now) {
+  const { grants, access } = await readUserAccess(db, userId, clock);
+  const beta = betaDates(grants);
+  return { label: access.effectivePlanId === 'free' ? null : access.label, betaTester: Boolean(beta && clock() <= beta.ends_at) };
+}
+
 // Catalog quotas. A commercial quota without limit (null) is admitted up to the fair-use cap: the catalog never runs without a ceiling.
 function catalogLimits(access) {
   return {
@@ -121,6 +129,7 @@ let runtime = createAccessRuntime();
 
 module.exports = {
   readUserAccess,
+  publicPlanTag,
   catalogLimits,
   projectAllowance,
   createAccessRuntime,

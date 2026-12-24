@@ -1,8 +1,9 @@
 // Ola 8: the picture editor (DISENO-OLA8 §14, approved «A»): the picture large on the left, as the cover in Edit (Ola 6); on the
 // right one tab per layer, only the layers the account has pieces for; the row «Yours» slides sideways with a soft edge; «Unlock»
-// shows, with a lock, what a goal gives and how far along it is; and the invite link. Touching a piece changes the picture at once.
-// It is the last step of «Create profile» too, with «Go to profile» in place of Save (no X: everything is already kept).
-import { useEffect, useMemo, useState } from "react";
+// shows, with a lock, what a goal gives and how far along it is. Touching a piece changes the picture at once.
+// Two places use it: «My profile» (its pieces, kept by that window's one Save) and the last step of «Create profile» (LookEditor,
+// with «Go to profile»).
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { Button, Icon } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
@@ -45,11 +46,12 @@ function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: bool
   );
 }
 
-function Goal({ goal }: { goal: LockedGoal }) {
+/** A locked goal as a card («Create profile»), or as a short row (`row`: «My profile»). */
+export function Goal({ goal, row }: { goal: LockedGoal; row?: boolean }) {
   const piece = goal.items[0];
   const progress = Math.min(goal.progress, goal.target);
   return (
-    <div className="bgl-goal">
+    <div className={row ? "bgl-goal bgl-goal-row" : "bgl-goal"}>
       <span className="bgl-goal-face">{piece && <ProfileLook layers={pieceLayers(piece)} size={48} />}<i><Icon name="lock" /></i></span>
       <b>{[...new Set(goal.items.map((item) => item.name.replace(/\s*\([^)]*\)$/, "")))].join(" · ")}</b>
       <small>{goalText(goal)}</small>
@@ -59,19 +61,13 @@ function Goal({ goal }: { goal: LockedGoal }) {
   );
 }
 
-export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished, onStale }: {
-  api: LooksApi; me: LooksMe; handle: string | null; line?: string | null;
-  /** The last step of «Create profile»: «Go to profile» instead of Save. */ finish?: boolean;
-  onSaved: (next: Pick<LooksMe, "version" | "layers" | "equipped">) => void; onFinished?: () => void; onStale: () => void;
+/** The pieces being tried on before they are kept: what the picture would be, and the one save of what changed. */
+export function useLookDraft({ api, me, onSaved, onStale }: {
+  api: LooksApi; me: LooksMe; onSaved: (next: Pick<LooksMe, "version" | "layers" | "equipped">) => void; onStale: () => void;
 }) {
-  const owned = me.items;
-  const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
-  const [tab, setTab] = useState<LookTab>(tabs[0]?.value ?? "BACKGROUND");
   const [draft, setDraft] = useState<Partial<Record<LookSlot, LookPiece | null>>>({});
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const byId = useMemo(() => new Map(owned.map((item) => [item.id, item])), [owned]);
-  const wearing = (slot: LookSlot): string | null => (slot in draft ? draft[slot]?.id ?? null : me.equipped[slot] ?? null);
+  const wearing = useCallback((slot: LookSlot): string | null => (slot in draft ? draft[slot]?.id ?? null : me.equipped[slot] ?? null), [draft, me.equipped]);
   const layers = useMemo(() => previewLayers(me.layers, draft), [me.layers, draft]);
   const changed = Object.entries(draft).some(([slot, piece]) => (piece?.id ?? null) !== (me.equipped[slot as LookSlot] ?? null));
   // The dot of new pieces goes out once the editor has been seen.
@@ -85,14 +81,11 @@ export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished,
     }
     setDraft((now) => ({ ...now, [slot]: piece }));
   };
-  const inTab = owned.filter((item) => TAB_OF[item.slot] === tab);
-  const single = tab !== "ACCESSORY" && tab !== "EXTRA";
-  const optional = single && !REQUIRED.includes(tab as LookSlot);
-
+  /** Keeps what changed; false when it could not (the problem says why). */
   const save = async (): Promise<boolean> => {
     if (!changed) return true;
     const changes = Object.fromEntries(Object.entries(draft).map(([slot, piece]) => [slot, piece?.id ?? null]));
-    setBusy(true); setProblem(null);
+    setProblem(null);
     try {
       const next = await api.equip(me.version, changes);
       setDraft({});
@@ -102,49 +95,70 @@ export function LookEditor({ api, me, handle, line, finish, onSaved, onFinished,
       if (isLooksError(error, "LOOK_VERSION_CONFLICT")) { onStale(); setProblem("Your picture changed somewhere else. Try again."); }
       else setProblem("Couldn't save. Try again.");
       return false;
-    } finally {
-      setBusy(false);
     }
   };
-  const done = async () => {
-    if (!(await save())) return;
-    setBusy(true);
-    try { await api.finish(); onFinished?.(); }
-    catch { setProblem("Couldn't finish. Try again."); }
-    finally { setBusy(false); }
-  };
+  return { layers, changed, problem, clearProblem: () => setProblem(null), wearing, pick, save };
+}
+export type LookDraft = ReturnType<typeof useLookDraft>;
 
+/** The layer tabs, «Yours» and «Unlock» (`rows`: the locked goals as short rows). */
+export function LookPieces({ me, draft, rows }: { me: LooksMe; draft: LookDraft; rows?: boolean }) {
+  const goals = me.locked;
+  const owned = me.items;
+  const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
+  const [tab, setTab] = useState<LookTab>(tabs[0]?.value ?? "BACKGROUND");
+  const { wearing, pick } = draft;
+  const inTab = owned.filter((item) => TAB_OF[item.slot] === tab);
+  const single = tab !== "ACCESSORY" && tab !== "EXTRA";
+  const optional = single && !REQUIRED.includes(tab as LookSlot);
+  return (<>
+    {tabs.length > 1 && <SlideRow label="Layers" rowKey="tabs" className="bgl-tabs">
+      {tabs.map((option) => <button type="button" key={option.value} className="bgl-tab" aria-pressed={option.value === tab}
+        onClick={() => { setTab(option.value); draft.clearProblem(); }}>{option.label}</button>)}
+    </SlideRow>}
+    <span className="bgo-label bgl-label">Yours</span>
+    <SlideRow label="Yours" rowKey={tab}>
+      {optional && <Thumb piece={null} on={!wearing(tab as LookSlot)} onPick={() => pick(tab as LookSlot, null)} />}
+      {inTab.map((item: OwnedPiece) => {
+        const on = wearing(item.slot) === item.id;
+        return <Thumb key={item.id} piece={item} on={on} isNew={item.isNew}
+          onPick={() => (single ? pick(item.slot, item) : pick(item.slot, on ? null : item))} />;
+      })}
+    </SlideRow>
+    {goals.length > 0 && <>
+      <span className="bgo-label bgl-label">Unlock</span>
+      <SlideRow label="Unlock" rowKey="unlock">{goals.map((goal) => <Goal key={goal.milestoneId} goal={goal} row={rows} />)}</SlideRow>
+    </>}
+  </>);
+}
+
+/** The last step of «Create profile»: the picture, its pieces and «Go to profile», which keeps them and finishes. */
+export function LookEditor({ api, me, handle, line, onSaved, onFinished, onStale }: {
+  api: LooksApi; me: LooksMe; handle: string | null; line?: string | null;
+  onSaved: (next: Pick<LooksMe, "version" | "layers" | "equipped">) => void; onFinished: () => void; onStale: () => void;
+}) {
+  const draft = useLookDraft({ api, me, onSaved, onStale });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const done = async () => {
+    setBusy(true); setProblem(null);
+    try {
+      if (!(await draft.save())) return;
+      try { await api.finish(); onFinished(); } catch { setProblem("Couldn't finish. Try again."); }
+    } finally { setBusy(false); }
+  };
+  const shown = draft.problem ?? problem;
   return (
-    <div className="bgl-editor" data-finish={finish ? "" : undefined}>
+    <div className="bgl-editor">
       <div className="bgl-editor-left">
-        <ProfileLook layers={layers} size={380} label="Your picture" className="bgl-editor-look" />
+        <ProfileLook layers={draft.layers} size={380} label="Your picture" className="bgl-editor-look" />
         {handle && <b className="bgl-editor-name">@{handle}</b>}
         {line && <small className="bgl-editor-line">{line}</small>}
       </div>
       <div className="bgl-editor-right">
-        {tabs.length > 1 && <SlideRow label="Layers" rowKey="tabs" className="bgl-tabs">
-          {tabs.map((option) => <button type="button" key={option.value} className="bgl-tab" aria-pressed={option.value === tab}
-            onClick={() => { setTab(option.value); setProblem(null); }}>{option.label}</button>)}
-        </SlideRow>}
-        <span className="bgo-label bgl-label">Yours</span>
-        <SlideRow label="Yours" rowKey={tab}>
-          {optional && <Thumb piece={null} on={!wearing(tab as LookSlot)} onPick={() => pick(tab as LookSlot, null)} />}
-          {inTab.map((item: OwnedPiece) => {
-            const on = wearing(item.slot) === item.id;
-            return <Thumb key={item.id} piece={byId.get(item.id) ?? item} on={on} isNew={item.isNew}
-              onPick={() => (single ? pick(item.slot, item) : pick(item.slot, on ? null : item))} />;
-          })}
-        </SlideRow>
-        {me.locked.length > 0 && <>
-          <span className="bgo-label bgl-label">Unlock</span>
-          <SlideRow label="Unlock" rowKey="unlock">{me.locked.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
-        </>}
-        {problem && <p className="bgo-error" role="alert">{problem}</p>}
-        <div className="bgo-foot">
-          {finish
-            ? <Button variant="primary" size={48} disabled={busy} onClick={() => { void done(); }}>Go to profile</Button>
-            : <Button variant="primary" size={48} disabled={busy || !changed} onClick={() => { void save(); }}>Save</Button>}
-        </div>
+        <LookPieces me={me} draft={draft} />
+        {shown && <p className="bgo-error" role="alert">{shown}</p>}
+        <div className="bgo-foot"><Button variant="primary" size={48} disabled={busy} onClick={() => { void done(); }}>Go to profile</Button></div>
       </div>
     </div>
   );

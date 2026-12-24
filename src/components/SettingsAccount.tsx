@@ -11,6 +11,8 @@ import {
 } from "../features/auth/webSession";
 import { BetaLinks } from "../features/billing/BetaLinks";
 import { planStatus } from "../features/billing/billingPresentation";
+import { ProfileLook } from "../features/looks/ProfileLook";
+import type { LookLayer } from "../features/looks/looksApi";
 import { profileAddress } from "../features/profile/myProfileApi";
 import type { Plans } from "../features/billing/usePlans";
 import AccountSecurityActions from "./AccountSecurityActions";
@@ -176,8 +178,11 @@ export function useAccountSettings() {
 }
 export type AccountSettings = ReturnType<typeof useAccountSettings>;
 
+/** The owner's profile in Settings: its @, its picture (with the server's pictures) and the way to «My profile». */
+export interface SettingsProfile { handle: string; layers?: readonly LookLayer[]; onOpen: () => void }
+
 export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
-  model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: { handle: string; onEdit: () => void };
+  model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
   onViewPlans: () => void; /** Absent on a phone: «Log out» is a row of the profile page. */ onLogOut?: () => void;
 }) {
   const m = model;
@@ -206,7 +211,8 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
         </FormBlock>}
         <PlaceStatus status={m.status} place="x" />
 
-        {profile && <Row hover={false} title="Profile" note={profileAddress(profile.handle)} end={<Button size={36} onClick={profile.onEdit}>Edit profile</Button>} />}
+        {profile && <Row hover={false} title={<span className="bgst-profile">{profile.layers?.length ? <ProfileLook layers={profile.layers} size={28} /> : null}Profile</span>}
+          note={profileAddress(profile.handle)} end={<Button size={36} onClick={profile.onOpen}>My profile</Button>} />}
 
         <Row hover={false} title="Email" note={account?.email || "Not connected"}
           end={<Button size={36} data-account-open="email" aria-expanded={emailOpen} onClick={() => m.toggle("email")}>{account && !account.email ? "Add email" : "Change"}</Button>} />

@@ -1,4 +1,5 @@
 import type { LookLayer } from "../looks/looksApi";
+import type { PlanTag } from "./PlanTags";
 import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } from "../../share/shareApi";
 
 export interface PublicProfile {
@@ -10,6 +11,8 @@ export interface PublicProfile {
   publicFolders: number;
   /** Ola 8: the owner's BeatGaler picture, where the server has pictures. */
   look?: { layers: LookLayer[] } | null;
+  /** The owner's plan by name, where the server says it. */
+  plan?: PlanTag | null;
 }
 export interface PublicBeat {
   beatId: string;

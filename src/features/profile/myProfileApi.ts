@@ -1,6 +1,6 @@
 // Ola 4 · W5: client of the owner's profile (/catalog/v1/me/profile, DISENO-OLA4 §2.2 and §2.8, with the owner's decisions
-// of §8). The @ is the account's X username when X is connected; any other ends in 4 numbers. It can change once every
-// 30 days and the old one is free at once. The profile is written with a precondition: `If-None-Match: *` the first time
+// of §8). The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
+// BeatGaler gave the account, which never change: only the name before them does, once every 30 days, and the old one is free at once. The profile is written with a precondition: `If-None-Match: *` the first time
 // (it does not exist yet) and `If-Match: W/"p-<version>"` afterwards.
 import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
 import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
@@ -50,6 +50,8 @@ export type ProfileRefusal =
   | { kind: "cooldown"; retryAt: string | null }
   | { kind: "taken" }
   | { kind: "digits" }
+  /** The @ is the account's X username: it does not change. */
+  | { kind: "locked" }
   | { kind: "format" }
   | { kind: "line" }
   | { kind: "held" }
@@ -62,7 +64,7 @@ export function profileRefusalOf(error: unknown): ProfileRefusal {
   if (code === "HANDLE_UNAVAILABLE") return { kind: "taken" };
   if (code === "PROFILE_HELD") return { kind: "held" };
   if (status === 412 || status === 428 || code === "VERSION_CONFLICT") return { kind: "changed" };
-  if (code === "INPUT_INVALID") return detail.reason === "HANDLE_DIGITS" ? { kind: "digits" } : detail.reason === "HANDLE_FORMAT" ? { kind: "format" } : detail.reason === "LINE" ? { kind: "line" } : { kind: "other" };
+  if (code === "INPUT_INVALID") return detail.reason === "HANDLE_DIGITS" ? { kind: "digits" } : detail.reason === "HANDLE_LOCKED" ? { kind: "locked" } : detail.reason === "HANDLE_FORMAT" ? { kind: "format" } : detail.reason === "LINE" ? { kind: "line" } : { kind: "other" };
   return { kind: "other" };
 }
 

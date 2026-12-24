@@ -52,7 +52,7 @@ import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
 import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
-import { takeProfileIntent } from "../../looks/profileIntent";
+import { takeMyProfileRequest } from "../../profile/myProfileIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
@@ -62,7 +62,8 @@ import { PhonePlayer } from "../../phone/PhonePlayer";
 import { DragTray } from "../../phone/DragTray";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
 
-/** Whether the account signs in with X (Edit profile: its @ may be its X username). */
+/** Whether the account signs in with X («My profile»: its @ is its X username). */
+const openPublicProfile = (handle: string) => window.location.assign(publicProfilePath({ handle }));
 const readXConnected = () => getBeatGalerAccountInfo().then((account) => Boolean(account.providers?.x?.connected));
 
 // P-1: the Publisher is loaded only in a development build with its switch on; production never includes it. The
@@ -126,7 +127,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const sharedOpen = Boolean(drawer && shared.isShared(drawer.beat.id));
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
-  const planName = scope.settings.plans.current?.label ?? null;
+  const currentPlan = scope.settings.plans.current;
+  const planName = currentPlan?.label ?? null;
   const packRoute = usePackRoute();
   const selectOnly = useCallback((beat: Beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); }, [actions]);
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
@@ -158,37 +160,34 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const upgradable = canUpgrade(scope.settings.plans.current);
   // Ola 4: las carpetas (pilas delante de la rejilla, carpeta abierta, «Add to folder») y el perfil del dueño, solo si el servidor los anuncia.
   const filtering = search.trim() !== "" || includedTags.size > 0 || excludedTags.size > 0 || scope.filters.sharedOnly;
-  // Ola 8: the BeatGaler picture (with the server's capability): «Create profile», the editor, invites.
+  // Ola 8: the BeatGaler picture (with the server's capability): «Create profile», what «My profile» edits, invites.
   const looksProfile = useRef<{ handle: string | null; current: { line: string } | null; refresh: () => Promise<unknown> }>({ handle: null, current: null, refresh: async () => null });
   const looks = useLooks({ api: services.looks ?? null, profileApi: services.profile ?? null, profile: {
     get handle() { return looksProfile.current.handle; }, get current() { return looksProfile.current.current; }, refresh: () => looksProfile.current.refresh(),
-  }, notify: actions.notify, onFinished: (handle) => { if (handle) window.location.assign(publicProfilePath({ handle })); } });
+  }, notify: actions.notify, onFinished: (handle) => { if (handle) openPublicProfile(handle); } });
   useEffect(() => { setOwnerLooksSource(services.looks ?? null); }, [services.looks]);
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true),
-    picture: looks.enabled ? { layers: looks.me?.layers ?? [], onEdit: looks.openEditor ?? looks.openCreate } : null });
+    onOpenGallery: openPublicProfile, look: looks.picture, plan: currentPlan && { label: currentPlan.effective_plan_id === "free" ? null : currentPlan.label, betaTester: Boolean(currentPlan.beta && Date.now() <= currentPlan.beta.ends_at) } });
   looksProfile.current = { handle: profile.handle, current: profile.current, refresh: profile.refresh };
-  // Ola 8: «Edit profile» or «Customize» pressed on your own public page opens here, once, as soon as it can.
-  const [pageIntent] = useState(takeProfileIntent);
-  const profileIntent = useRef(pageIntent);
+  // «My profile» pressed on your own public page opens here, once, as soon as it can.
+  const [pageAsked] = useState(takeMyProfileRequest);
+  const pageRequest = useRef(pageAsked);
   useEffect(() => {
-    const intent = profileIntent.current;
-    const open = intent === "customize" ? looks.openEditor : intent === "edit" ? profile.edit : undefined;
-    if (!open) return;
-    profileIntent.current = null;
-    open();
-  }, [looks.openEditor, profile.edit]);
+    if (!pageRequest.current || !profile.open) return;
+    pageRequest.current = false;
+    profile.open();
+  }, [profile.open]);
   const requireProfile = useMemo(() => looks.needsProfile ? () => { looks.openCreate(); return true; } : undefined, [looks.needsProfile, looks.openCreate]);
-  const openProfile = useMemo(() => {
+  // «Public gallery» (Places): your gallery as others see it; while there is none to see (no profile yet, or hidden after a report), «My profile».
+  const openPublicGallery = useMemo(() => {
     if (looks.needsProfile) return looks.openCreate;
     const owner = profile.current;
-    return owner && !owner.held
-      ? () => window.location.assign(publicProfilePath({ handle: owner.handle }))
-      : profile.edit;
-  }, [profile.current, profile.edit, looks.needsProfile, looks.openCreate]);
+    return owner && !owner.held ? () => openPublicProfile(owner.handle) : profile.open;
+  }, [profile.current, profile.open, looks.needsProfile, looks.openCreate]);
   const accountLook = useMemo<AccountLook | null>(() => looks.enabled && looks.me ? {
     layers: looks.me.layers, needsProfile: looks.needsProfile, fresh: looks.me.newCount > 0, onCreate: looks.openCreate,
-    onInvite: looks.openInvite, inviteTrail: looks.inviteProgress,
-  } : null, [looks.enabled, looks.me, looks.needsProfile, looks.openCreate, looks.openInvite, looks.inviteProgress]);
+    onInvite: looks.copyInvite, inviteTrail: looks.inviteProgress,
+  } : null, [looks.enabled, looks.me, looks.needsProfile, looks.openCreate, looks.copyInvite, looks.inviteProgress]);
   const onSharingSaved = useCallback((id: string, change: Pick<Beat, "visibility">) => {
     setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, ...change } } : open);
   }, [setDrawer]);
@@ -206,9 +205,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   });
   // The account's corner of every header (Gallery, People, a pack page): «Upgrade» while a higher plan exists, the picture and its menu.
   const accountMenu = useMemo(() => <AccountMenu onUpgrade={upgradable ? actions.openUpgrade : undefined} notices={Boolean(moderation.inboxNotices)}
-    moderationUnread={moderation.unread} onProfile={openProfile} look={accountLook} onOpen={phone ? () => actions.setShowSettings(true) : undefined}
+    moderationUnread={moderation.unread} onProfile={profile.open} look={accountLook} onOpen={phone ? () => actions.setShowSettings(true) : undefined}
     onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} />,
-  [upgradable, actions, moderation.inboxNotices, moderation.unread, openProfile, accountLook, phone]);
+  [upgradable, actions, moderation.inboxNotices, moderation.unread, profile.open, accountLook, phone]);
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
   // A shared folder open is a folder too: my piles step aside.
@@ -262,9 +261,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const chromeScope = useMemo<GalleryChromeScope>(() => ({
     acquireInbox: services.media.acquireInbox, inboxFile: services.media.inboxFile, cowork: services.cowork ?? null, pauseGallery: audio.isPlaying ? scope.transport.togglePause : undefined,
     ...actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, displayedBeats: NO_BEATS,
-    account: accountMenu, inboxNotices: moderation.inboxNotices, onProfile: openProfile,
+    account: accountMenu, inboxNotices: moderation.inboxNotices, onPublicGallery: openPublicGallery,
     onBack: folders.inFolder ? leaveFolder : sharedFolders.inFolder ? leaveSharedFolder : undefined, clearTagFilters, sharedTag: shared.sharedTag, refreshShared,
-  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, accountMenu, moderation.inboxNotices, openProfile, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
+  }), [services.media, services.cowork, audio.isPlaying, scope.transport.togglePause, actions, includedTags, excludedTags, allTags, tagColors, search, sortBy, sortOrder, selectMode, accountMenu, moderation.inboxNotices, openPublicGallery, folders.inFolder, leaveFolder, sharedFolders.inFolder, leaveSharedFolder, clearTagFilters, shared.sharedTag, refreshShared]);
   // Ola 6 · Edit on one's own beat: the conflict window (B) and, where the server keeps it, the version history under the fields.
   // A shared beat's Edit is the same window: its save and conflict window come from its grant (shared.editOf), its history through the grant.
   const ownerEdit = useOwnerBeatEdit({ services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy,
@@ -342,8 +341,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
-          me={phone ? { look: accountLook, onCustomize: looks.openEditor, beats: snapshot.totalLibrary } : undefined}
-          profile={profile.handle && profile.edit ? { handle: profile.handle, onEdit: () => { scope.settings.setShowSettings(false); profile.edit!(); } } : undefined} />
+          me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
+          profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, onOpen: () => { scope.settings.setShowSettings(false); profile.open!(); } } : undefined} />
       )}
       {drawer && (
         <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.tagSuggestions}

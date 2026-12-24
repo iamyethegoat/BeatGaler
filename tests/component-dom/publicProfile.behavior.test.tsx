@@ -80,6 +80,19 @@ async function open(path: string) {
 }
 
 describe("public profile", () => {
+  it("says the plan the account is on beside its name, when the server tells it, and nothing when it does not", async () => {
+    const page = (plan?: { label: string; betaTester: boolean }) => vi.fn(async () => Response.json({ profile: { ...profile, publicBeats: 0, publicFolders: 0, ...(plan ? { plan } : {}) }, viewer: { isOwner: false } }));
+    vi.stubGlobal("fetch", page({ label: "Producer", betaTester: true }));
+    await open("/mika");
+    expect(host.querySelector("h1")?.textContent).toBe("mika");
+    expect([...host.querySelectorAll(".bgp-name .bg-chip")].map(chip => chip.textContent)).toEqual(["Producer", "Beta tester"]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    vi.stubGlobal("fetch", page());
+    await open("/mika");
+    expect(host.querySelector(".bgp-name")?.textContent).toBe("mika");
+  });
+
   it.each([false, true])("shows the identity and empty state when isOwner is %s", async isOwner => {
     const fetcher = vi.fn(async () => Response.json({
       profile: { ...profile, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner },
