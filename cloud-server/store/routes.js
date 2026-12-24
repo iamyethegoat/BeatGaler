@@ -107,8 +107,8 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
   return router;
 }
 
-// Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
+// Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
+const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]
@@ -120,7 +120,7 @@ function storeRoutes({ store, delivery }) {
     ['get', '/seller/sales', (_req, userId) => store.sales({ userId })],
     ['get', '/listings', (_req, userId) => store.myListings({ userId })],
     ['get', '/beats/:beatId/listing', (req, userId) => store.getListing({ userId, beatId: req.params.beatId })],
-    ['put', '/beats/:beatId/listing', (req, userId) => store.putListing({ userId, ...fence(req), beatId: req.params.beatId, tiers: bodyOf(req).tiers, includeProject: bodyOf(req).includeProject ?? false })],
+    ['put', '/beats/:beatId/listing', (req, userId) => store.putListing({ userId, ...fence(req), beatId: req.params.beatId, tiers: bodyOf(req).tiers, includeProject: bodyOf(req).includeProject ?? false, samples: bodyOf(req).samples })],
     ['post', '/checkout', (req, userId) => store.checkout({ ...checkoutInput(bodyOf(req)), buyerUserId: userId, ip: req.ip, ua: req.get('user-agent'), limitKey: `user:${userId}` })],
     ['get', '/orders', (_req, userId) => store.myOrders({ userId })],
     ['get', '/orders/:orderId/license', (req, userId) => store.license({ userId, orderId: req.params.orderId })],

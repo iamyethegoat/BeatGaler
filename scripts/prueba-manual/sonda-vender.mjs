@@ -1,7 +1,7 @@
 // Tienda, lado del productor: capturas de Settings → Selling, «For sale» en Edit, «Sell» sobre una selección, las ventas y el aviso del
 // Inbox y borrar la cuenta, en computadora (1440×900) y teléfono (390×844 y 320×640), oscuro y claro, sobre tests/visual/folders.html con `looks=1&store=…`
 // (la Gallery real con dobles; ni Stripe ni Galer Cloud). Todo local.
-// Uso: node scripts/prueba-manual/sonda-vender.mjs <carpeta de salida fuera del repo> <carpeta temporal> [pc|tel|mini]
+// Uso: node scripts/prueba-manual/sonda-vender.mjs <carpeta de salida fuera del repo> <carpeta temporal> [pc|tel|mini|licencias-pc|licencias-tel|licencias-mini|…-claro]
 import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
@@ -128,12 +128,44 @@ async function tour(t, { short = false } = {}) {
   await t.browser.execute(() => document.querySelector('[data-account-form="delete"]').scrollIntoView({ block: 'center' }));
   await t.shot('17-borrar-cuenta');
 }
+/** Las licencias según los archivos, los samples y las condiciones nuevas: `licencias-<equipo>`. */
+async function licenses(t) {
+  const one = async (id, label, then) => {
+    await t.open(page('READY'));
+    await t.edit(id);
+    await t.tap('.bgsl-row [role="switch"]');
+    await then?.();
+    await t.shot(label);
+  };
+  await one('g29', '20-un-beat-con-todo');
+  await one('g28', '21-un-beat-mp3-y-wav');
+  await one('g39', '22-un-beat-solo-mp3');
+  await one('g29', '23-con-samples', async () => { await t.tap('.bgsl-window [aria-label^="Contains samples"]'); await t.type('.bgsl-window input[aria-label="Which samples?"]', 'Nina Simone, Sinnerman'); await t.bottom(); });
+  await t.open(page('READY'));
+  await t.select(['g29', 'g34', 'g39', 'g28', 'g38']);
+  await t.sell();
+  await t.shot('24-varios-mezclados');
+  await t.bottom();
+  await t.shot('25-varios-mezclados-abajo');
+  await t.open(page('READY'));
+  await t.settings();
+  await t.shot('26-tus-precios');
+  await t.open(page('SIGNATURE_REQUIRED'));
+  await t.shot('27-aceptar-condiciones');
+  await t.tap('.bg-object [aria-label="Close"]');
+  await t.settings();
+  await t.shot('28-aceptar-en-settings');
+}
 const only = process.argv[4];
 const runs = {
   pc: () => session('pc', [1440, 900], false, (t) => tour(t)),
   'pc-claro': () => session('pc-claro', [1440, 900], false, async (t) => { await t.browser.url(page('READY')); await t.theme('light'); await tour(t, { short: true }); }),
   tel: () => session('tel', [390, 844], true, (t) => tour({ ...t, phone: true })),
   'tel-claro': () => session('tel-claro', [390, 844], true, async (t) => { await t.browser.url(page('READY')); await t.theme('light'); await tour({ ...t, phone: true }, { short: true }); }),
+  ...Object.fromEntries([['pc', [1440, 900], false], ['tel', [390, 844], true], ['mini', [320, 640], true]].flatMap(([device, size, phone]) => ['dark', 'light'].map((theme) => {
+    const name = `licencias-${device}${theme === 'light' ? '-claro' : ''}`;
+    return [name, () => session(name, size, phone, async (t) => { await t.browser.url(page('READY')); await t.theme(theme); await licenses({ ...t, phone }); })];
+  }))),
   mini: () => session('mini', [320, 640], true, (t) => tour({ ...t, phone: true }, { short: true })),
 };
 try { for (const [name, run] of Object.entries(runs)) if (!only || only.split(',').includes(name)) await run().catch((error) => { console.error(name, 'falló:', String(error?.message ?? error).slice(0, 300)); process.exitCode = 1; }); }

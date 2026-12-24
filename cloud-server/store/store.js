@@ -5,9 +5,9 @@
 // Reglas:
 //  - Cada productor cobra con SU cuenta de Stripe (cargo directo). BeatGaler no toca el dinero; su comisión es licenses.PLATFORM_FEE_BPS (0).
 //  - Solo se vende un beat que sale en público (public-visibility.publicBeatSql), de un productor con la cuenta lista, y solo las licencias
-//    cuyos archivos existen de verdad en el beat. Un beat privado, en la papelera o retirado deja de venderse sin borrar sus precios.
+//    cuyos archivos necesarios existen de verdad en el beat (licenses.missingFiles); los extras (stems, proyecto) se incluyen si los hay. Un beat privado, en la papelera o retirado deja de venderse sin borrar sus precios.
 //  - Importe, licencia, archivos y texto del contrato los fija el servidor al crear el pedido; del cliente solo se acepta lo que eligió
-//    (beat, licencia) y lo que vio (precio y versión de los términos), para negarse si ya no coincide.
+//    (beat, licencia) y lo que vio (precio, archivos y versión de los términos), para negarse si ya no coincide.
 //  - Exclusiva: una reserva única por beat dentro de la transacción que crea el pedido; dos compradores a la vez → uno recibe 409.
 //  - El pedido no depende del vendedor (sin claves foráneas): sobrevive a que borre el beat o la cuenta.
 // Sin esperas externas dentro de una transacción: Stripe se llama entre dos transacciones cortas.
@@ -61,6 +61,17 @@ function emailOf(raw) {
   if (email.length > 320 || !EMAIL_RE.test(email)) throw inputInvalid('EMAIL');
   return email;
 }
+// Los samples sin limpiar que declara el productor (o que vio el comprador): null = ninguno; { which } = los hay, y cuáles si lo dijo.
+// `which` va dentro del contrato: una línea, sin los signos con que se escribe (llaves, barras de tabla, marcas de Markdown).
+const SAMPLES_MAX = 200;
+function samplesOf(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw) || !['undefined', 'string'].includes(typeof (raw.which ?? undefined))) throw inputInvalid('SAMPLES');
+  const which = (raw.which ?? '').normalize('NFC').replace(/[{}|<>*_`[\]\\]/g, ' ').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  if (which.length > SAMPLES_MAX) throw inputInvalid('SAMPLES', { max: SAMPLES_MAX });
+  return { which: which || null };
+}
+const sameSamples = (a, b) => Boolean(a) === Boolean(b) && (a?.which ?? null) === (b?.which ?? null);
 function tierOf(raw) {
   if (!licenses.isTier(raw)) throw inputInvalid('TIER', { tiers: licenses.TIERS });
   return raw;
@@ -115,6 +126,7 @@ const BEAT_FACTS_SQL = `SELECT b.beat_id, b.version::text AS version, b.legacy_j
   FROM catalog_beats b LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
   WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = ANY($3::text[]) AND b.state = 'ACTIVE'`;
 const LISTINGS_SQL = 'SELECT beat_id, tier, price_minor, include_project FROM store_listings WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
+const SAMPLES_SQL = 'SELECT beat_id, which FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
 // Exclusiva vendida (expires_at NULL) o reservada todavía.
 const HOLDS_SQL = 'SELECT beat_id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)';
 const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, charges_enabled, payouts_enabled, details_submitted, disconnected_at,
@@ -158,8 +170,8 @@ function countryOf(raw) {
 // Las licencias de un beat tal como están guardadas y si hoy se pueden vender. → [{ tier, priceMinor, includeProject, files, missing, available }]
 function tiersOf(rows, classes, { sold, ready, isPublic }) {
   return rows.map((r) => {
-    const files = licenses.filesOf(r.tier, { includeProject: r.include_project });
-    const missing = files.filter((f) => !classes.includes(f));
+    const files = licenses.filesOf(r.tier, classes, { includeProject: r.include_project });
+    const missing = licenses.missingFiles(r.tier, classes);
     return { tier: r.tier, priceMinor: r.price_minor, includeProject: r.include_project, files, missing, available: missing.length === 0 && !sold && ready && isPublic };
   }).sort((a, b) => licenses.TIERS.indexOf(a.tier) - licenses.TIERS.indexOf(b.tier));
 }
@@ -209,17 +221,18 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       throw error;
     }
   }
-  // Hechos de venta de unos beats del vendedor, en su instantánea. → Map(beatId → { name, version, isPublic, isCopy, sold, tiers })
+  // Hechos de venta de unos beats del vendedor, en su instantánea. → Map(beatId → { name, version, isPublic, isCopy, sold, samples, tiers })
   async function saleFacts(client, uid, gen, beatIds) {
     const seller = (await client.query(SELLER_SQL, [uid])).rows[0] || null;
     const beats = (await client.query(BEAT_FACTS_SQL, [uid, gen, beatIds])).rows;
     const listings = (await client.query(LISTINGS_SQL, [uid, beatIds])).rows;
+    const samples = new Map((await client.query(SAMPLES_SQL, [uid, beatIds])).rows.map((r) => [r.beat_id, { which: r.which }]));
     const country = seller ? seller.country : null;
     const sold = new Set((await client.query(HOLDS_SQL, [uid, beatIds, new Date(now())])).rows.filter((h) => h.expires_at === null).map((h) => h.beat_id));
     const out = new Map();
     for (const b of beats) {
       const meta = nameOfDoc(b.legacy_json);
-      out.set(b.beat_id, { ...meta, country, version: b.version, isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), classes: b.classes,
+      out.set(b.beat_id, { ...meta, country, version: b.version, isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), classes: b.classes, samples: samples.get(b.beat_id) ?? null,
         tiers: tiersOf(listings.filter((l) => l.beat_id === b.beat_id), b.classes, { sold: sold.has(b.beat_id), ready: sellerReady(seller), isPublic: b.is_public === true }) });
     }
     return { seller, beats: out };
@@ -234,7 +247,8 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     return { seller: sellerDto(s), feeBps: licenses.PLATFORM_FEE_BPS, currency: licenses.CURRENCY, paymentsConfigured: Boolean(stripe),
       sellerCountries: [...new Set([...sellerCountries, ...(own || [])])].sort(), sellerTerms: licenses.SELLER_TERMS };
   }
-  // POST /store/v1/seller/onboarding {country, legalName, accept: true, termsVersion} → la URL del alta de Stripe. Es la FIRMA del productor:
+  // POST /store/v1/seller/onboarding {country, legalName, accept: true, termsVersion} → { url } del alta de Stripe, o { url: null } si su
+  // cuenta ya cobra (solo vuelve a firmar). Es la FIRMA del productor:
   // guarda la versión y la huella de las condiciones (licenses.SELLER_TERMS), la fecha, la IP y el navegador. Repetible: reutiliza la
   // cuenta conectada y renueva la firma (así se vuelve a firmar cuando cambian las condiciones). El país no cambia después.
   async function startOnboarding({ userId, country, legalName, accept, termsVersion, ip = null, ua = null } = {}) {
@@ -282,6 +296,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       }
       await pool.query(`UPDATE store_sellers SET legal_name = $2, terms_version = $3, terms_sha256 = $4, signed_at = $5::timestamptz, signed_ip = $6, signed_ua = $7, closed_at = NULL, updated_at = now()
         WHERE user_id = $1`, [userId, name, ...signature]);
+      if (s.charges_enabled && !s.disconnected_at) return { url: null };
     }
     try {
       const link = await api.createAccountLink({ account: s.provider_account_id, refreshUrl: `${webOrigin}/?store=onboarding-refresh`, returnUrl: `${webOrigin}/?store=onboarding-return` });
@@ -306,7 +321,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
 
   // ---------- precios de un beat (dueño) ----------
   const listingDto = (beatId, f) => ({
-    beatId, public: f.isPublic, soldExclusive: f.sold,
+    beatId, public: f.isPublic, soldExclusive: f.sold, samples: f.samples,
     tiers: f.tiers.map(({ tier, priceMinor, includeProject, files, missing, available }) => ({ tier, priceMinor, includeProject, files, missing, available })),
   });
   // GET /store/v1/beats/:beatId/listing
@@ -319,11 +334,13 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       return { listing: listingDto(beatId, f), sellerState: sellerState(seller), suggested: Object.fromEntries(licenses.TIERS.map((t) => [t, licenses.licenseOf(t).suggestedPriceMinor])) };
     });
   }
-  // PUT /store/v1/beats/:beatId/listing {tiers: {BASIC: {priceMinor}, …}, includeProject?}: deja a la venta exactamente esas licencias
+  // PUT /store/v1/beats/:beatId/listing {tiers: {BASIC: {priceMinor}, …}, includeProject?, samples?}: deja a la venta exactamente esas licencias
   // (ninguna = el beat deja de venderse). Sin precio, el sugerido. Solo beats propios, públicos y que no sean copias.
-  async function putListing({ userId, era, epoch, beatId, tiers, includeProject = false } = {}) {
+  // samples: null = no lleva samples sin limpiar; { which } = los lleva (sin `which`, se queda lo que ya decía); ausente = como estaba.
+  async function putListing({ userId, era, epoch, beatId, tiers, includeProject = false, samples } = {}) {
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers) || typeof includeProject !== 'boolean') throw inputInvalid('TIERS');
+    const declared = samplesOf(samples);
     const rows = Object.entries(tiers).filter(([, v]) => v !== null && v !== undefined).map(([tier, v]) => {
       tierOf(tier);
       if (typeof v !== 'object' || Array.isArray(v)) throw inputInvalid('TIERS');
@@ -337,6 +354,11 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       for (const r of rows) {
         await client.query('INSERT INTO store_listings(owner_user_id, beat_id, tier, price_minor, include_project) VALUES ($1, $2, $3, $4, $5)',
           [uid, beatId, r.tier, r.price, r.tier === 'EXCLUSIVE' && includeProject]);
+      }
+      if (samples === null) await client.query('DELETE FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = $2', [uid, beatId]);
+      else if (declared) {
+        await client.query(`INSERT INTO store_beat_samples(owner_user_id, beat_id, which) VALUES ($1, $2, $3)
+          ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET which = CASE WHEN $4 THEN excluded.which ELSE store_beat_samples.which END, updated_at = now()`, [uid, beatId, declared.which, samples.which !== undefined]);
       }
     });
     return getListing({ userId, beatId });
@@ -388,11 +410,11 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     take('offer', limitKey);
     const { profile, seller, f } = await offerFacts(handle, beatId);
     return {
-      beatId, name: f.name, seller: { handle: profile.handle, name: seller ? seller.legal_name : null, country: f.country }, currency: licenses.CURRENCY, soldExclusive: f.sold,
+      beatId, name: f.name, seller: { handle: profile.handle, name: seller ? seller.legal_name : null, country: f.country }, currency: licenses.CURRENCY, soldExclusive: f.sold, samples: f.samples,
       termsVersion: licenses.TERMS_VERSION, buyerCountries: [...buyerCountries].sort(),
       // Licencias anteriores de este beat que siguen vivas: quien compra la exclusiva lo ve antes de pagar.
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n,
-      licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { includeProject: t.includeProject, sellerCountry: f.country }), priceMinor: t.priceMinor })),
+      licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { files: t.files, sellerCountry: f.country, samples: f.samples }), priceMinor: t.priceMinor })),
     };
   }
   // POST /store/v1/public/terms {handle, beatId, tier} → el contrato de esa licencia tal como quedará, con el nombre del comprador y el número por rellenar.
@@ -402,24 +424,27 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const { profile, seller, f } = await offerFacts(handle, beatId);
     const t = f.tiers.find((x) => x.tier === tier && x.available);
     if (!t) throw notFound('license');
-    const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country,
-      sellerSignedAt: seller.signed_at, buyerName: '[Your legal name]', beatTitle: titleOf(f.name), priceMinor: t.priceMinor, date: now(), orderId: '[assigned at checkout]',
+    const terms = licenses.renderTerms({ tier, files: t.files, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country,
+      sellerSignedAt: seller.signed_at, buyerName: '[Your legal name]', beatTitle: titleOf(f.name), priceMinor: t.priceMinor, date: now(), orderId: '[assigned at checkout]', samples: f.samples,
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n });
     return { tier, termsVersion: terms.version, text: terms.text };
   }
 
   // ---------- comprar ----------
   // POST /store/v1/checkout (con sesión) y /store/v1/public/checkout (sin cuenta):
-  //   {handle, beatId, tier, priceMinor, termsVersion, accept: true, legalName, country, email?} → { orderId, checkoutUrl, orderPath }
+  //   {handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?} → { orderId, checkoutUrl, orderPath }
   // country: el país que declara el comprador; fuera de la lista de países abiertos (o con la lista vacía) → 409 COUNTRY_NOT_AVAILABLE.
-  // priceMinor y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, TERMS_CHANGED) y nada se crea.
-  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, termsVersion, accept, legalName, country, email = null, ip = null, ua = null, limitKey } = {}) {
+  // priceMinor, files, samples y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, FILES_CHANGED,
+  // SAMPLES_CHANGED, TERMS_CHANGED) y nada se crea. Así nadie acepta unos stems que ya no están ni unos samples de los que no se enteró.
+  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, files, samples, termsVersion, accept, legalName, country, email = null, ip = null, ua = null, limitKey } = {}) {
     const api = payments();
     take('checkout', limitKey);
     tierOf(tier);
     if (accept !== true) throw inputInvalid('ACCEPT_REQUIRED');
     const buyerName = legalNameOf(legalName);
     priceOf(priceMinor);
+    if (!Array.isArray(files)) throw inputInvalid('FILES');
+    const samplesSeen = samplesOf(samples);
     const buyerCountry = countryOf(country);
     if (!buyerCountries.has(buyerCountry)) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'BUYER' });
     let buyerEmail = email === null || email === undefined ? null : emailOf(email);
@@ -432,15 +457,17 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (f.sold) throw conflict('SOLD_EXCLUSIVE', 'this beat was sold exclusively');
     if (!t || !t.available) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
     if (t.priceMinor !== priceMinor) throw conflict('PRICE_CHANGED', 'the price changed', { priceMinor: t.priceMinor });
+    if (files.length !== t.files.length || !t.files.every((file) => files.includes(file))) throw conflict('FILES_CHANGED', 'the files of this license changed', { files: t.files });
+    if (!sameSamples(samplesSeen, f.samples)) throw conflict('SAMPLES_CHANGED', 'the samples declared for this beat changed', { samples: f.samples });
 
     const orderId = randomUUID();
     const at = new Date(now());
     const { token, tokenHash, kekVersion } = tokens.tokenFor(orderId);
     const beatTitle = titleOf(f.name);
     const priorLicenses = (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, at])).rows[0].n;
-    const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
-      buyerName, beatTitle, priceMinor: t.priceMinor, date: at, orderId, priorLicenses });
-    const license = { ...licenses.summaryOf(tier, { includeProject: t.includeProject, sellerCountry: seller.country }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
+    const terms = licenses.renderTerms({ tier, files: t.files, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
+      buyerName, beatTitle, priceMinor: t.priceMinor, date: at, orderId, priorLicenses, samples: f.samples });
+    const license = { ...licenses.summaryOf(tier, { files: t.files, sellerCountry: seller.country, samples: f.samples }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
       ...(tier === 'EXCLUSIVE' && { priorLicenses }), beat: beatFactsOf(f) };
     const fee = licenses.feeOf(t.priceMinor);
 

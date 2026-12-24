@@ -6,6 +6,7 @@ import { Button, Icon, Segmented } from "../../../design-system/components";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED, guessCountry } from "../countries";
 import { SalesList } from "../sales/SalesList";
+import { AcceptTerms, TermsBox } from "./AcceptTerms";
 import { LicenseRows } from "./LicenseRows";
 import { keepMyPrices, readMyPrices } from "./prices";
 import { sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
@@ -72,9 +73,7 @@ function StripeSetup({ api, status, seller, onStatus, requireProfile, go = (url)
     if (requireProfile?.()) return;
     void run(async () => {
       const { url } = await api.connect({ country, legalName: legalName.trim(), termsVersion: status.sellerTerms.version });
-      // Only the new terms were missing: the account was already good, so there is nothing to do in Stripe.
-      if (seller?.state === "SIGNATURE_REQUIRED") { const next = await api.refresh(); onStatus(next); if (next.seller?.state === "READY") return; }
-      go(url);
+      if (url) go(url); else onStatus(await api.status()); // Stripe had already said yes
     });
   };
   const again = () => void run(async () => { onStatus(await api.refresh()); setBusy(false); });
@@ -93,18 +92,17 @@ function StripeSetup({ api, status, seller, onStatus, requireProfile, go = (url)
     <FormStatus error={error} />
   </div>;
 
-  const signing = seller !== null;
+  if (seller) return <AcceptTerms {...{ api, status, seller, onStatus, go }} />;
   return (
     <form className="bgsl-setup" onSubmit={(event) => { event.preventDefault(); if (!busy) connect(); }}>
-      <p className="bgsl-lead">{signing ? "The Store Terms changed. Accept them to keep selling." : <>Buyers pay you straight to your Stripe. BeatGaler takes {status.feeBps / 100}%.</>}</p>
-      {!signing && <div className="bgsl-fields">
+      <p className="bgsl-lead">Buyers pay you straight to your Stripe. BeatGaler takes {status.feeBps / 100}%.</p>
+      <div className="bgsl-fields">
         <CountryField value={country} onChange={setCountry} codes={status.sellerCountries} other={{ value: OTHER, label: "Another country" }} placeholder="Your country" />
         <SettingsField placeholder="Legal name" value={legalName} onChange={setLegalName} autoComplete="name" maxLength={120} required />
-      </div>}
+      </div>
       {country === OTHER ? <p className="bgsl-lead" role="status">{COUNTRY_CLOSED}</p> : <>
-        <label className="bgst-check bgsl-accept"><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
-          <span>I am at least 18 and I agree to the <a href="/store-terms" target="_blank" rel="noreferrer">Store Terms</a>. I sign every license sold from my store with the legal name above.</span></label>
-        <Button type="submit" variant="primary" size={48} disabled={busy || !accepted || !country || legalName.trim().length < 2}>{busy ? "Opening Stripe…" : signing ? "Accept" : "Connect Stripe"}</Button>
+        <TermsBox accepted={accepted} onChange={setAccepted} />
+        <Button type="submit" variant="primary" size={48} disabled={busy || !accepted || !country || legalName.trim().length < 2}>{busy ? "Opening Stripe…" : "Connect Stripe"}</Button>
       </>}
       <FormStatus error={error} />
     </form>
