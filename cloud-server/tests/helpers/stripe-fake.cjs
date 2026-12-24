@@ -5,11 +5,14 @@
 const crypto = require('crypto');
 
 const VERSION = '2026-12-16.endive';
-const UNAVAILABLE = new Set(['KP', 'CU', 'RU', 'VE']);
+const UNAVAILABLE = new Set(['KP', 'CU', 'RU', 'VE', 'ZA']);
+// Aquí la cuenta se crea y hasta da enlace de alta, pero su capacidad de cobro nace «unsupported» y no cambia.
+const NEVER_CHARGES = new Set(['AR']);
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 const fail = (status, error) => reply(status, { error });
 const capability = (status) => ({ status, status_details: status === 'restricted' ? [{ code: 'requirements_past_due', resolution: 'provide_info' }]
-  : status === 'pending' ? [{ code: 'requirements_pending_verification', resolution: 'no_resolution' }] : [] });
+  : status === 'pending' ? [{ code: 'requirements_pending_verification', resolution: 'no_resolution' }]
+    : status === 'unsupported' ? [{ code: 'unsupported_country', resolution: 'no_resolution' }] : [] });
 
 // → { fetch, accounts (Map id → cuenta), calls, set(id, 'active' | 'restricted' | 'pending') }
 // Una cuenta nace «restricted» (faltan los datos del productor) y pasa a «active» cuando se abre su enlace de alta: aquí, al crearlo.
@@ -41,7 +44,7 @@ function createStripeFake() {
       const again = [...accounts.values()].find((a) => a.idempotencyKey && a.idempotencyKey === headers['idempotency-key']);
       if (again) return reply(200, { id: again.id, object: 'v2.core.account', applied_configurations: ['merchant'], configuration: null, identity: null });
       const account = { id: id('acct_1T'), country, displayName: body.display_name ?? null, dashboard: body.dashboard, responsibilities: body.defaults?.responsibilities,
-        metadata: body.metadata || {}, status: 'restricted', idempotencyKey: headers['idempotency-key'] || null };
+        metadata: body.metadata || {}, status: NEVER_CHARGES.has(country) ? 'unsupported' : 'restricted', idempotencyKey: headers['idempotency-key'] || null };
       accounts.set(account.id, account);
       // Como el real: lo que no se pide con `include` sale null.
       return reply(200, { id: account.id, object: 'v2.core.account', applied_configurations: ['merchant'], configuration: null, identity: null, dashboard: account.dashboard, display_name: account.displayName });
@@ -54,7 +57,7 @@ function createStripeFake() {
       if (body.use_case?.type !== 'account_onboarding' || unknown || !flow.refresh_url) {
         return fail(400, { code: 'invalid_fields', message: `Some fields in the request were invalid: 'use_case.account_onboarding.${unknown || 'refresh_url'}: ${unknown ? 'Unknown field.' : 'Required.'}'` });
       }
-      account.status = 'active';
+      if (account.status !== 'unsupported') account.status = 'active';
       return reply(200, { object: 'v2.core.account_link', account: account.id, url: `https://connect.stripe.test/setup/s/${account.id}/${id('l')}`, use_case: body.use_case });
     }
     const read = /^GET \/v2\/core\/accounts\/(acct_[A-Za-z0-9]+)$/.exec(route);

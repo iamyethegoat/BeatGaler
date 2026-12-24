@@ -156,4 +156,4 @@ function createStoreRouter({ services = null, authenticate, getActor, log = () =
   return router;
 }
 
-module.exports = { STORE_PREFIX, PUBLIC_PREFIX, WEBHOOK_PATH, BODY_LIMIT_BYTES, createStorePublicRouter, createStoreRouter, storeRoutes };
+module.exports = { BODY_LIMIT_BYTES, createStorePublicRouter, createStoreRouter };

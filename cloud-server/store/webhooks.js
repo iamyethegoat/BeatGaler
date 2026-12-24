@@ -232,4 +232,4 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
   return Object.freeze({ receive, processOnce, drain, settle, configured: Boolean(secret) });
 }
 
-module.exports = { MAX_ATTEMPTS, MAX_BODY_BYTES, HANDLED, NotReady, retryDelayMs, createStoreWebhooks };
+module.exports = { MAX_ATTEMPTS, MAX_BODY_BYTES, createStoreWebhooks };

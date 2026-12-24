@@ -86,14 +86,17 @@ test('cliente de Stripe: la cuenta del productor por Accounts v2 (alta, enlace, 
       configuration: { merchant: { capabilities: { card_payments: { requested: true } } } }, defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } }, metadata: { beatgaler_user_id: 'u1' } }]);
   assert.equal((await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' })).id, id, 'the same producer never gets two accounts');
   // Recién creada: faltan los datos del productor. Tras el alta cobra; en revisión ni cobra ni se le pide nada.
-  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, country: 'MX' });
+  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, country: 'MX', countrySupported: true });
   assert.deepEqual(fake.calls.at(-1).query, { 'include[0]': 'configuration.merchant', 'include[1]': 'identity' });
   const link = await stripe.createAccountLink({ account: id, refreshUrl: 'https://beatgaler.com/?store=onboarding-refresh', returnUrl: 'https://beatgaler.com/?store=onboarding-return' });
   assert.match(link.url, /^https:\/\/connect\.stripe\.test\/setup\//);
   assert.deepEqual(fake.calls.at(-1).body, { account: id, use_case: { type: 'account_onboarding', account_onboarding: { refresh_url: 'https://beatgaler.com/?store=onboarding-refresh', return_url: 'https://beatgaler.com/?store=onboarding-return' } } });
-  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true, country: 'MX' });
+  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true, country: 'MX', countrySupported: true });
   fake.set(id, 'pending');
-  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: true, country: 'MX' });
+  assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: true, country: 'MX', countrySupported: true });
+  // Un país en el que la cuenta se crea pero no podrá cobrar.
+  const ar = await stripe.createAccount({ country: 'AR', userId: 'u-ar', displayName: 'X Y' });
+  assert.deepEqual(await stripe.retrieveAccount(ar.id), { id: ar.id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: true, country: 'AR', countrySupported: false });
   // Todas las llamadas llevan la misma versión, también las de /v1 sobre la cuenta.
   await stripe.refundPayment({ account: id, paymentIntent: 'pi_1', orderId: 'ord-1' });
   assert.deepEqual([...new Set(fake.calls.slice(1).map((c) => c.headers['stripe-version']))], [API_VERSION]);
@@ -108,7 +111,6 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
   let reply = () => ({ ok: true, status: 200, json: async () => ({ id: 'obj_1', url: 'https://stripe.test/u' }) });
   const fetchImpl = async (url, init) => { calls.push({ url, ...init, form: Object.fromEntries(new URLSearchParams(init.body || '')) }); return reply(); };
   const stripe = createStripeClient({ secretKey, fetchImpl });
-  assert.equal(stripe.livemode, false);
 
   const order = { account: 'acct_1A', orderId: 'ord-1', amountMinor: 4900, currency: 'usd', productName: 'Haze — Premium license', customerEmail: 'bo@buyer.invalid', successUrl: 'https://beatgaler.com/o/t', cancelUrl: 'https://beatgaler.com/o/t?canceled=1', expiresAt: new Date(1_800_000_000_000) };
   assert.deepEqual(await stripe.createCheckoutSession(order), { id: 'obj_1', url: 'https://stripe.test/u' });

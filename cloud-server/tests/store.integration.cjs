@@ -399,9 +399,24 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await rejects(s.store.startOnboarding({ userId: N.userId, country: 'FR', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([s.stripe.accounts.length, (await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n], [0, 0]);
   // Un país de nuestra lista en el que Stripe no abre cuentas: el mismo aviso, dicho por Stripe, y no queda vendedor a medias.
-  const wide = shop({ sellers: 'MX,VE' });
-  await rejects(wide.store.startOnboarding({ userId: N.userId, country: 'VE', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE', (e) => e.status === 409 && e.detail.role === 'SELLER' && e.detail.provider === true);
+  // (VE: Stripe no crea la cuenta; AR: la crea pero no la dejará cobrar.)
+  const wide = shop({ sellers: 'MX,VE,AR' });
+  for (const country of ['VE', 'AR']) {
+    await rejects(wide.store.startOnboarding({ userId: N.userId, country, legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE', (e) => e.status === 409 && e.detail.role === 'SELLER' && e.detail.provider === true);
+  }
   assert.equal((await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n, 0);
+  // Un productor concreto puede vender desde un país que sigue cerrado para los demás: solo él y solo desde ese país.
+  const handleOf = async (lib) => (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
+  const O = await nativeLibrary(pool);
+  await createLibraryTx({ pool, authority: s.m.a, variant: 'test' }).mutate(O.userId, { era: O.era, epoch: O.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
+  const own = shop({ sellers: 'US', handles: ` @${(await handleOf(O)).toUpperCase()}:mx , nobody:MX` });
+  const sign = (lib, country) => own.store.startOnboarding({ userId: lib.userId, country, legalName: 'Own Seller', accept: true, termsVersion: 'v1' });
+  await rejects(sign(N, 'MX'), 'COUNTRY_NOT_AVAILABLE');
+  await rejects(sign(O, 'FR'), 'COUNTRY_NOT_AVAILABLE');
+  assert.deepEqual([(await own.store.sellerStatus({ userId: O.userId })).sellerCountries, (await own.store.sellerStatus({ userId: N.userId })).sellerCountries], [['MX', 'US'], ['US']]);
+  await sign(O, 'MX');
+  assert.equal((await own.store.refreshSeller({ userId: O.userId })).seller.state, 'READY');
+  assert.equal((await shop({ sellers: 'US' }).store.sellerStatus({ userId: O.userId })).seller.state, 'COUNTRY_NOT_AVAILABLE', 'without the exception the same seller is closed again');
   const A = await s.seller('Ana Seller', 'mx'); const U = await s.seller('Uma Seller', 'us');
   const sig = await one('SELECT terms_version, terms_sha256, signed_at, signed_ip, signed_ua FROM store_sellers WHERE user_id = $1', [A.userId]);
   assert.deepEqual([sig.terms_version, sig.terms_sha256, sig.signed_ip, sig.signed_ua, sig.signed_at instanceof Date], ['v1', licenses.SELLER_TERMS.sha256, '198.51.100.7', 'seller-agent', true]);

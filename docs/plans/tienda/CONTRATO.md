@@ -1,12 +1,12 @@
 # Tienda de beats (Ola 7) — contrato del servidor
 
-**Estado:** base de servidor en `local/limpieza-tienda-20261224`, detrás de `BEATGALER_STORE_ENABLED` (apagada por defecto: toda ruta de la tienda responde 404 y nada más cambia). Probado con dobles de Stripe y de Telegram; nada contra servicios reales. La Web y la subida de stems no están aquí.
+**Estado:** servidor completo detrás de `BEATGALER_STORE_ENABLED` (apagada por defecto: toda ruta de la tienda responde 404 y nada más cambia). Probado con dobles; contra Stripe real, solo en modo de prueba y solo lo que dice §11. Cómo abrirla: [APERTURA.md](APERTURA.md).
 
 Este documento es lo que la Web necesita para construirse en paralelo. Si algo no cuadra con el código, manda el código (`cloud-server/store/`).
 
 ## 1. Modelo
 
-- Cada productor cobra con **su cuenta de Stripe** (Connect, tipo Standard, cargo directo). BeatGaler no toca el dinero. Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
+- Cada productor cobra con **su cuenta de Stripe** (Connect, cuenta v2 con panel completo, cargo directo). BeatGaler no toca el dinero. Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
 - 5 licencias fijas. El productor elige cuáles vende en cada beat y a qué precio (centavos de USD, 100–1 000 000).
 
 | tier | sugerido | archivos | plazo |
@@ -36,6 +36,7 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | Secreto del endpoint de webhooks de Connect. Sin él: el webhook responde 503. |
 | `BEATGALER_STORE_BUYER_COUNTRIES` | Países abiertos a compradores (ISO de 2 letras, comas). **Vacía = nadie compra.** |
 | `BEATGALER_STORE_SELLER_COUNTRIES` | Países abiertos a vendedores. **Vacía = nadie vende.** |
+| `BEATGALER_STORE_SELLER_HANDLES` | Vendedores concretos fuera de esa lista: `handle:PAÍS` separados por comas. Solo salta nuestra lista; Stripe sigue decidiendo. Vacía = sin excepciones. |
 | `BILLING_WEB_ORIGIN` | Ya existe. Origen de la Web para las páginas de vuelta. |
 
 **Producción:** las dos claves de Stripe no se escriben en ningún archivo. Con `BEATGALER_STORE_ENABLED=true`, `deploy/aws/beatgaler-start.sh cloud` las lee del secreto `beatgaler/prod/stripe` de Secrets Manager, un JSON con `STRIPE_SECRET_KEY` y `STRIPE_CONNECT_WEBHOOK_SECRET`; si falta el secreto o una de las dos, el Cloud no arranca y dice cuál. Con la tienda apagada no lo consulta. La clave de prueba va aparte (`beatgaler/test/stripe`) y producción nunca la lee.
@@ -46,7 +47,7 @@ Las dos listas de países son independientes y son decisión del propietario; no
 
 **Si la tarjeta es de un país cerrado y distinto del declarado** — propuesta, la más simple: la venta sigue y queda anotada (`COUNTRY_MISMATCH` en `store_order_events`, con los dos países) para que el operador la vea. No se devuelve el dinero solo: una tarjeta extranjera no prueba dónde vive el comprador, y el cobro ya está hecho en la cuenta del productor. La alternativa (devolución automática) usa el mismo camino que la segunda exclusiva; es decisión del propietario.
 
-**Cuentas conectadas.** Se crean con la API de cuentas v1 y propiedades `controller` (pérdidas = Stripe, comisiones de Stripe = la cuenta, panel completo, requisitos = Stripe), que es el equivalente de Standard. La documentación de Stripe recomienda la API v2 a las plataformas nuevas, pero no la exige: migrar es opcional y v1 con `controller` sigue admitida ([controller properties](https://docs.stripe.com/connect/migrate-to-controller-properties), [Accounts v2](https://docs.stripe.com/connect/accounts-v2)). Aviso de esa misma página: una integración nueva puede tener que activar el soporte de la API v1 en su panel antes de usarla; si la primera alta en modo de prueba falla por eso, se activa ahí. El cargo directo con la cabecera `Stripe-Account` es igual en las dos ([direct charges](https://docs.stripe.com/connect/direct-charges)). La documentación pública no confirma por escrito el caso de plataforma en México con cuentas de otros países: se apoya en la respuesta de soporte de Stripe al propietario y hay que comprobarlo en modo de prueba con una cuenta de otro país.
+**Cuentas conectadas (Accounts v2).** Stripe rechaza `POST /v1/accounts` en plataformas nuevas, así que no hay camino v1. La cuenta se crea con `POST /v2/core/accounts` (configuración `merchant`, pagos con tarjeta pedidos, panel completo, comisiones y pérdidas a cargo de Stripe y de la cuenta, nombre visible obligatorio para Checkout), el enlace de alta con `POST /v2/core/account_links` y el estado se lee con `GET /v2/core/accounts/:id`. El cobro (`/v1/checkout/sessions`) y la devolución (`/v1/refunds`) siguen siendo v1 con la cabecera `Stripe-Account`: funcionan igual sobre una cuenta v2. Toda llamada lleva una sola versión de API: `2026-12-16.endive` (`store/stripe.js`). `account.updated` solo avisa: el estado se relee siempre de Stripe. Si Stripe no abre cuentas en ese país, o la abre pero nunca dejará cobrar con tarjeta, el alta responde 409 `COUNTRY_NOT_AVAILABLE` con `detail: { role: 'SELLER', provider: true }` y no se guarda nada que venda.
 
 **Productores que ya tienen Stripe.** El alta actual (crear la cuenta conectada y enviar al productor al alta alojada por Stripe) es el camino que Stripe recomienda. Quien ya usa Stripe entra con su mismo usuario y puede reutilizar los datos de su negocio en vez de escribirlos otra vez ([hosted onboarding](https://docs.stripe.com/connect/hosted-onboarding)), pero el resultado es **una cuenta nueva bajo su mismo usuario**, no su cuenta de siempre; la documentación no dice que se pueda enlazar la existente por este camino. Conectar la cuenta que ya existe solo se puede con OAuth ([OAuth para Standard](https://docs.stripe.com/connect/oauth-standard-accounts)), que sigue disponible pero Stripe «no recomienda para plataformas nuevas». **No se ha cambiado de camino**, por dos razones: con OAuth la plataforma recibe acceso de lectura y escritura a toda la cuenta del productor (sus otros cobros y clientes incluidos), y añade piezas (un identificador de cliente, una vuelta con código y su comprobación). La pantalla «Connect Stripe» no cambia. Si el propietario prefiere OAuth, lo que cambiaría: `POST /seller/onboarding` devolvería la URL de autorización de Stripe y haría falta una ruta nueva de vuelta que canjee el código; el resto (cargo directo, webhooks, estados) queda igual. Por comprobar en modo de prueba: qué ve exactamente un productor que ya tiene cuenta.
 
@@ -56,7 +57,7 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 
 | Ruta | Cuerpo → respuesta |
 |---|---|
-| `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO], sellerTerms: { version, sha256 } }` |
+| `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO] (los abiertos más los de mi excepción, si tengo), sellerTerms: { version, sha256 } }` |
 | `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y da un enlace nuevo. `country` solo cuenta la primera vez. |
 | `POST /seller/refresh` | → como `GET /seller`, tras releer la cuenta en Stripe (al volver del alta). |
 | `GET /seller/sales` | `{ sales: [{ orderId, status, beatId, beatName, tier, amountMinor, feeMinor, currency, buyerName, buyerUserId, paidAt, closedAt }] }` |
@@ -111,7 +112,7 @@ Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOK
 |---|---|---|
 | `NOT_FOUND` | 404 | Bandera apagada, beat no público, enlace inexistente, lo ajeno |
 | `INPUT_INVALID` | 400 | `detail.reason`: `TIER`, `PRICE`, `LEGAL_NAME`, `EMAIL`, `COUNTRY`, `ACCEPT_REQUIRED`, `SLOTS`… |
-| `COUNTRY_NOT_AVAILABLE` | 409 | `detail.role`: `BUYER` o `SELLER` |
+| `COUNTRY_NOT_AVAILABLE` | 409 | `detail.role`: `BUYER` o `SELLER`; con `detail.provider: true`, es Stripe quien no admite ese país |
 | `PRICE_CHANGED` / `TERMS_CHANGED` | 409 | Lo que vio ya no vale (`detail` trae el valor actual) |
 | `NOT_FOR_SALE` / `SOLD_EXCLUSIVE` / `EXCLUSIVE_UNAVAILABLE` | 409 | Licencia no ofrecida / exclusiva vendida / otro la está comprando ahora |
 | `OWN_BEAT` / `PROFILE_REQUIRED` / `BEAT_NOT_PUBLIC` | 409 | Comprarse a sí mismo / vender sin perfil público / poner precio a un beat privado |
@@ -158,7 +159,7 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 1. En el panel de Stripe, en modo de prueba, activar **Connect** en la cuenta de la plataforma.
 2. Copiar la clave secreta de prueba a `STRIPE_SECRET_KEY`.
-3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect) hacia `https://<cloud>/webhooks/stripe-connect` con los nueve eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
+3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect), con la versión de API `2026-12-16.endive`, hacia `https://<cloud>/webhooks/stripe-connect` con los nueve eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
 4. Poner `BEATGALER_DOORS_ENABLED=true`, `BEATGALER_STORE_ENABLED=true`, las dos listas de países y `BILLING_WEB_ORIGIN` (el origen de la Web que se prueba).
 5. Aplicar la migración 0120 (la aplica el arranque normal del Cloud).
 6. Con una cuenta que tenga perfil público: `POST /store/v1/seller/onboarding`, terminar el alta de Stripe con sus datos de prueba, volver y `POST /store/v1/seller/refresh` hasta ver `READY`.
@@ -167,9 +168,16 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 Ningún valor de estos va al repositorio.
 
+**Comprobado contra Stripe real (modo de prueba, plataforma en México, 24-dic-2026):** `POST /v1/accounts` rechazado; alta v2, enlace de alta y lectura de estado; sesión de Checkout con cargo directo creada sobre una cuenta v2; el servidor de la tienda creando vendedor y enlace, rechazando un país sin servicio y recibiendo avisos reales firmados (`account.updated` aplicado, los demás ignorados). **Sin comprobar:** una cuenta que llegue a poder cobrar, un pago con tarjeta de prueba, el pedido pagado, la devolución y la repetición del aviso. El alta alojada de Stripe pide un captcha: tiene que terminarla una persona.
+
+**Países de vendedor vistos en modo de prueba** (crear · enlace · tarjeta):
+- Se crean, dan enlace y quedan a falta de terminar el alta (podrán cobrar): US, MX, CA, GB, DE, FR, ES, IT, NL, IE, SE, NO, CH, JP, AU, NZ, SG, BR.
+- Se crean y dan enlace, pero Stripe marca la tarjeta como no admitida en el país (nunca cobrarán; el servidor los rechaza): AR, CR, EC, PY, CO, CL, PE.
+- No se pueden crear: ZA, IN, VE, RU, CU, KP.
+
 ## 12. Pendiente y límites conocidos
 
-- Sin probar con Stripe ni con Galer Cloud reales.
+- Sin un cobro real de prueba (ver §11) y sin probar con Galer Cloud real.
 - Subida de stems (fuera de esta porción): sin ella no hay Trackout, Unlimited ni Exclusive.
 - Sin PDF del contrato: se entrega el texto.
 - La plantilla dice «a exclusive» en la sección 1 de la exclusiva (viene así del texto legal).
