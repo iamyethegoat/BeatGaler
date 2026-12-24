@@ -1,200 +1,122 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openInApp } from "../../../app/inAppNavigation";
+import { useAppTheme } from "../../../components/appTheme";
+import { BetaTag } from "../../../design-system/BetaTag";
 import { campaignProps, track } from "../../analytics/analytics";
 import "../shared/tokens.css";
 import "./landing.css";
-import { BetaTag } from "../../../design-system/BetaTag";
+import { Orbit } from "./Orbit";
+import { PlanLines } from "./PlanLines";
 import { SiteFooter } from "./SiteFooter";
-import cover1 from "./covers/cover-01.jpg";
-import cover2 from "./covers/cover-02.jpg";
-import cover3 from "./covers/cover-03.jpg";
-import cover4 from "./covers/cover-04.jpg";
-import cover5 from "./covers/cover-05.jpg";
-import cover6 from "./covers/cover-06.jpg";
-import cover7 from "./covers/cover-07.jpg";
-import cover8 from "./covers/cover-08.jpg";
-import cover9 from "./covers/cover-09.jpg";
-import cover10 from "./covers/cover-10.jpg";
-import cover11 from "./covers/cover-11.jpg";
-import cover12 from "./covers/cover-12.jpg";
-import cover13 from "./covers/cover-13.jpg";
-import cover14 from "./covers/cover-14.jpg";
-import cover15 from "./covers/cover-15.jpg";
-import cover16 from "./covers/cover-16.jpg";
-import cover17 from "./covers/cover-17.jpg";
-import cover18 from "./covers/cover-18.jpg";
-import cover19 from "./covers/cover-19.jpg";
-import cover20 from "./covers/cover-20.jpg";
-import cover21 from "./covers/cover-21.avif";
-import cover22 from "./covers/cover-22.avif";
-import cover23 from "./covers/cover-23.avif";
-import cover24 from "./covers/cover-24.avif";
-const COVER_ART = [cover1, cover2, cover3, cover4, cover5, cover6, cover7, cover8, cover9, cover10, cover11, cover12, cover13, cover14, cover15, cover16, cover17, cover18, cover19, cover20, cover21, cover22, cover23, cover24];
-const ORBIT_IDS = Array.from({ length: 24 }, (_, i) => "landing-orbit-" + String(i + 1).padStart(2, "0"));
 
-// The ring's turn outlives the component: the Landing behind the entry object (log in / create account) continues where the Landing left it.
-let orbitAngle = 0;
+// Real screens of the app with a sample library: name-theme.webp, at twice the size they are shown.
+const SHOTS = import.meta.glob<string>("./shots/*.webp", { eager: true, import: "default" });
 
-function Orbit({ stopped }: { stopped: boolean }) {
-  const stage = useRef<HTMLDivElement>(null);
-  const cards = useRef<Array<HTMLDivElement | null>>([]);
-  const pausedByUser = useRef(stopped);
-  const refresh = useRef<() => void>(() => {});
-  useEffect(() => { pausedByUser.current = stopped; refresh.current(); }, [stopped]);
-
-  useEffect(() => {
-    const element = stage.current;
-    if (!element) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let paused = reduced.matches || pausedByUser.current || document.hidden;
-    let frame = 0;
-    let angle = orbitAngle;
-    let last: number | null = null;
-    let pointer: { x: number; y: number } | null = null;
-    let initialized = false;
-    const positions = ORBIT_IDS.map(() => ({ x: 0, y: 0 }));
-    const onPointerMove = (event: PointerEvent) => {
-      if (paused || event.pointerType === "touch") return;
-      const bounds = element.getBoundingClientRect();
-      pointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-      if (paused) paint(performance.now());
-    };
-    const onPointerLeave = () => { pointer = null; if (paused) paint(performance.now()); };
-    element.addEventListener("pointermove", onPointerMove, { passive: true });
-    element.addEventListener("pointerleave", onPointerLeave, { passive: true });
-
-    // The geometry follows the user's original circular landing, with a tighter
-    // ellipse and a much shallower size difference between back and front covers.
-    const paint = (time: number) => {
-      if (last === null) last = time;
-      const elapsed = Math.min(time - last, 45);
-      last = time;
-      if (!paused) orbitAngle = angle += elapsed * 0.000075;
-      const w = element.clientWidth;
-      const h = element.clientHeight;
-      const mobile = w <= 720;
-      const count = mobile ? 15 : ORBIT_IDS.length;
-      const size = mobile ? Math.min(105, Math.max(72, w * 0.23)) : Math.min(144, Math.max(104, w * 0.097));
-      const rx = Math.min(w * (mobile ? 0.39 : 0.325), mobile ? 242 : 480);
-      const ry = Math.min(h * (mobile ? 0.34 : 0.32), mobile ? 248 : 276);
-      const cy = h * (mobile ? 0.46 : 0.43);
-
-      cards.current.forEach((card, index) => {
-        if (!card) return;
-        if (index >= count) { card.style.display = "none"; return; }
-        card.style.display = "block";
-        const theta = index * Math.PI * 2 / count + angle - Math.PI / 2;
-        const co = Math.cos(theta);
-        const si = Math.sin(theta);
-        const depth = (si + 1) / 2;
-        // 0.79–1.06 instead of 0.54–1.09: the rear covers never become tiny.
-        const scale = 0.79 + depth * 0.27;
-        const tilt = mobile ? -0.065 : -0.15;
-        const dx = co * rx;
-        const dy = si * ry;
-        let x = w / 2 + dx * Math.cos(tilt) - dy * Math.sin(tilt);
-        let y = cy + dx * Math.sin(tilt) + dy * Math.cos(tilt);
-        // Original landing: covers gently repel away from the pointer.
-        if (pointer && !reduced.matches) {
-          const deltaX = x - pointer.x;
-          const deltaY = y - pointer.y;
-          const distance = Math.hypot(deltaX, deltaY);
-          const reach = mobile ? 120 : 205;
-          if (distance > 0.01 && distance < reach) {
-            const force = (1 - distance / reach) ** 2 * (mobile ? 45 : 105);
-            x += deltaX / distance * force;
-            y += deltaY / distance * force;
-          }
-        }
-        const position = positions[index];
-        if (!initialized) { position.x = x; position.y = y; }
-        else { position.x += (x - position.x) * 0.19; position.y += (y - position.y) * 0.19; }
-        const rotation = -co * (mobile ? 12 : 18);
-        card.style.width = size + "px";
-        card.style.height = size + "px";
-        card.style.transform = `translate3d(${position.x - size / 2}px,${position.y - size / 2}px,0) rotateY(${rotation}deg) rotateZ(${-co * 4}deg) scale(${scale})`;
-        card.style.zIndex = String(Math.floor(depth * 15) + 1);
-        card.style.opacity = String(0.57 + depth * 0.4);
-        card.style.filter = `brightness(${0.73 + depth * 0.28})`;
-      });
-      initialized = true;
-      if (!paused) frame = requestAnimationFrame(paint);
-    };
-    const stopForMotion = (event: { matches: boolean }) => {
-      cancelAnimationFrame(frame);
-      paused = event.matches || pausedByUser.current || document.hidden;
-      if (!paused) { last = null; frame = requestAnimationFrame(paint); }
-      else { cancelAnimationFrame(frame); paint(performance.now()); }
-    };
-    const visibility = () => stopForMotion({ matches: reduced.matches });
-    refresh.current = visibility;
-    document.addEventListener("visibilitychange", visibility);
-    reduced.addEventListener("change", stopForMotion);
-    frame = requestAnimationFrame(paint);
-    const resize = new ResizeObserver(() => { if (paused) paint(performance.now()); });
-    resize.observe(element);
-    return () => {
-      cancelAnimationFrame(frame);
-      reduced.removeEventListener("change", stopForMotion);
-      document.removeEventListener("visibilitychange", visibility);
-      resize.disconnect();
-      element.removeEventListener("pointermove", onPointerMove);
-      element.removeEventListener("pointerleave", onPointerLeave);
-      refresh.current = () => {};
-    };
-  }, []);
-
-  const pictures = useMemo(() => ORBIT_IDS.map((id, index) => ({ id, src: COVER_ART[index] })), []);
-
-  return (
-    <div ref={stage} className="lab-landing-orbit" aria-hidden="true">
-      {pictures.map((picture, i) => (
-        <div key={picture.id} ref={node => { cards.current[i] = node; }} className="lab-landing-cover">
-          {picture.src && <img src={picture.src} alt="" draggable={false} />}
-        </div>
-      ))}
-    </div>
-  );
+/** A screen of the app in the theme in use. The screens visitors open are always dark, so those have one version. */
+function useShot() {
+  const [theme] = useAppTheme();
+  return (name: string) => SHOTS[`./shots/${name}-${theme}.webp`] ?? SHOTS[`./shots/${name}.webp`];
 }
 
+interface Feature { id: string; title: string; text: ReactNode; alt: string; width: number; height: number; /** Takes the whole row on a computer. */ wide?: boolean; /** A phone's screen, drawn as one. */ phone?: boolean; /** Hangs from the top, with its text below. */ hang?: boolean }
+
+/** What the page shows, in order. A new section is a new entry and its screen in `shots/`. */
+const FEATURES: Feature[] = [
+  { id: "folder", wide: true, width: 1280, height: 1040, title: "Drop the whole folder.",
+    text: "Add your beats folder on your computer. BPM and key are found for you, and on paid plans each project stays with its beat.",
+    alt: "Adding a folder: 15 beats ready to add, with Find BPM and key on" },
+  { id: "tags", phone: true, width: 780, height: 1133, title: "Find the right one.",
+    text: "Tap a tag, or search by name.",
+    alt: "The gallery on a phone, showing only the beats tagged trap" },
+  { id: "player", phone: true, hang: true, width: 780, height: 1400, title: "Listen anywhere.",
+    text: "What you add on the computer plays on your phone.",
+    alt: "The player on a phone" },
+  { id: "link", phone: true, width: 780, height: 1267, title: "Send a link. They press play.",
+    text: "One beat or a whole pack. They don’t need an account.",
+    alt: "A shared pack of five beats, as the person who gets the link sees it" },
+  { id: "profile", width: 1080, height: 990, title: "Your own page.",
+    text: "beatgaler.com/you, with only the beats you make public.",
+    alt: "A producer’s public page with their beats" },
+];
+
+function TryButton({ from, size = 48, hidden = false }: { from: "hero" | "header" | "end"; size?: 36 | 48; hidden?: boolean }) {
+  return <a className="bg-btn" data-variant="primary" data-size={size} href="/create" tabIndex={hidden ? -1 : undefined} aria-hidden={hidden || undefined}
+    onClick={(event) => { track("create_gallery_clicked", { from }); openInApp(event); }}>Try it free</a>;
+}
 
 const PUBLIC = { "data-public-page-ready": "true" };
 // React 18 does not know the `inert` prop: the attribute is written as text.
 const BEHIND = { inert: "", "aria-hidden": true };
 
-/** `behind`: the Landing as the still backdrop of the entry object; it is not a visit to the Landing and nothing in it can be reached. */
+const Brand = () => <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer<BetaTag /></a>;
+
+/** `behind`: only the ring of covers, as the still backdrop of the entry object; it is not a visit to the Landing and nothing in it can be reached. */
 export default function LandingPage({ behind = false }: { behind?: boolean }) {
+  return behind
+    ? <div className="bg-root bg-design lab-landing-page" {...BEHIND}><header className="lab-landing-header"><Brand /></header><Orbit stopped={false} /></div>
+    : <Landing />;
+}
+
+function Landing() {
+  const shot = useShot();
   const [stopped, setStopped] = useState(false);
-  useEffect(() => { if (!behind) track("landing_viewed", campaignProps(window.location.search, document.referrer)); }, [behind]);
-  return <div className="bg-design lab-landing-page" {...(behind ? BEHIND : PUBLIC)}>
-    <header className="lab-landing-header">
-      <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer<BetaTag /></a>
+  // The header offers the button only once the first one is out of sight.
+  const [past, setPast] = useState(false);
+  const cta = useRef<HTMLDivElement>(null);
+  useEffect(() => { track("landing_viewed", campaignProps(window.location.search, document.referrer)); }, []);
+  useEffect(() => {
+    if (!cta.current || typeof IntersectionObserver !== "function") return;
+    const sight = new IntersectionObserver(([entry]) => setPast(!entry.isIntersecting && entry.boundingClientRect.top < 0));
+    sight.observe(cta.current);
+    return () => sight.disconnect();
+  }, []);
+
+  return <div className="bg-root bg-design lab-landing-page" {...PUBLIC}>
+    <header className="lab-landing-header" data-past={past || undefined}>
+      <Brand />
+      <nav aria-label="Account">
+        <a className="bg-btn" data-variant="bare" data-size="36" href="/gallery" onClick={(event) => { track("login_clicked", { from: "header" }); openInApp(event); }}>Log in</a>
+        <TryButton from="header" size={36} hidden={!past} />
+      </nav>
     </header>
     <main>
-    <div className="lab-landing-hero">
-      <Orbit stopped={stopped} />
-      <div className="lab-center-scrim" aria-hidden="true" />
-      <section className="lab-landing-center" aria-labelledby="lab-hero-title">
-        <h1 id="lab-hero-title">BeatGaler</h1>
-        <p>A gallery for your music.</p>
-        <a className="lab-button lab-button--primary lab-button--hero lab-button--pill lab-create" href="/create" onClick={(event) => { track("create_gallery_clicked"); openInApp(event); }}>
-          <span className="lab-button__content"><span className="lab-button__label">Create Galer</span><span className="lab-button__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></span></span>
-        </a>
-        <a className="lab-login" href="/gallery" onClick={(event) => { track("login_clicked"); openInApp(event); }}>Log in</a>
-      </section>
-      <button className="lab-orbit-pause" type="button" aria-pressed={stopped} onClick={() => setStopped(value => !value)}>{stopped ? "Resume motion" : "Pause motion"}</button>
-        <a className="lab-landing-scroll" href="#about" aria-label="Learn about BeatGaler"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></a>
-      </div>
-      <section id="about" className="lab-landing-about" aria-labelledby="lab-about-title">
-        <h2 id="lab-about-title">Your music, organized.</h2>
-        <p className="lab-about-intro">BeatGaler is a cloud-based gallery for music producers to store, organize, play and share their beats.</p>
-        <div className="lab-about-features">
-          <section><h3>Keep your beats together.</h3><p>Upload your music, organize it with tags and metadata, and find the right beat in your gallery.</p></section>
-          <section><h3>Share your own gallery.</h3><p>Keep a personal gallery of your music, with cover art and playback. Public profiles and sharing are in development.</p></section>
-          <section><h3>Publish to YouTube.</h3><p>We are developing optional YouTube publishing so producers can authorize access to their channel and publish beats as videos.</p><p>The YouTube publishing feature is not yet publicly available. It will require your permission. Read our <a href="/privacy">Privacy Policy</a> for how Google and YouTube data is used.</p></section>
+      <section className="lab-landing-hero" aria-labelledby="lab-hero-title">
+        <div className="lab-landing-center">
+          <h1 id="lab-hero-title">All your beats, in one place.</h1>
+          <p><span>Store, find, play and share them.</span> <span>Made for producers.</span></p>
+          <div ref={cta} className="lab-landing-cta"><TryButton from="hero" /><small>No account needed</small></div>
+        </div>
+        <div className="lab-landing-stage">
+          <Orbit stopped={stopped} />
+          <picture>
+            <source media="(max-width: 720px)" srcSet={shot("gallery-phone")} width={780} height={1688} />
+            <img className="lab-landing-device" src={shot("gallery")} width={1840} height={1185} alt="A producer’s gallery in BeatGaler, with a beat playing" fetchPriority="high" />
+          </picture>
+          <button className="lab-orbit-pause" type="button" aria-label={stopped ? "Resume motion" : "Pause motion"} onClick={() => setStopped(value => !value)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={stopped ? "M8 5v14l11-7z" : "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"} /></svg>
+          </button>
         </div>
       </section>
 
+      <div className="lab-features">
+        {FEATURES.map(({ id, title, text, alt, width, height, wide, phone, hang }) => (
+          <section key={id} className="lab-feature" data-wide={wide || undefined} data-phone={phone || undefined} data-hang={hang || undefined}>
+            <div><h2>{title}</h2><p>{text}</p></div>
+            <img src={shot(id)} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
+          </section>
+        ))}
+      </div>
+
+      <section className="lab-landing-end" aria-labelledby="lab-end-title">
+        <h2 id="lab-end-title">Start with one beat.</h2>
+        <TryButton from="end" />
+        <PlanLines />
+      </section>
+
+      <section id="about" className="lab-landing-about" aria-label="About BeatGaler">
+        <p>BeatGaler is a cloud-based gallery for music producers to store, organize, play and share their beats.</p>
+        <section><h3>Publish to YouTube.</h3><p>We are developing optional YouTube publishing so producers can authorize access to their channel and publish beats as videos.</p><p>The YouTube publishing feature is not yet publicly available. It will require your permission. Read our <a href="/privacy">Privacy Policy</a> for how Google and YouTube data is used.</p></section>
+      </section>
     </main>
     <SiteFooter/>
   </div>;

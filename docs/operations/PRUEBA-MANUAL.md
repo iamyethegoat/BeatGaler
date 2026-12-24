@@ -50,7 +50,7 @@ Al terminar muestra dos direcciones `https://…:5174`: una para el teléfono (l
 
 ## Entrar sin cuenta y pasar los beats a una cuenta nueva
 
-1. Abre `/create` (o «Create Galer» en la portada). Sale una galería vacía, sin registro.
+1. Abre `/create` (o «Try it free» en la portada). Sale una galería vacía, sin registro.
 2. Añade un MP3 o WAV (botón o soltándolo). Se reproduce y se puede editar. Recarga: sigue ahí.
 3. Intenta añadir otro (botón o soltando un archivo): no se abre el selector ni se lee el archivo; sale, en el centro, «Create your account to add more beats».
 4. Pulsa «Sign up», rellena el formulario y escribe el código de 6 cifras de la bandeja de correo.
