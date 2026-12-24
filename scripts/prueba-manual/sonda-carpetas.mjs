@@ -1,5 +1,5 @@
 // Ola 4 · W2/W5: capturas de la Gallery con carpetas, de «My profile», de una pieza recién desbloqueada y de un beat arrastrado sobre otro,
-// en computadora (1440×1000) y lo que toca en teléfono (390×844), sobre el fixture tests/visual/folders.html.
+// en computadora (1440×1000) y, lo que cambia ahí, en teléfono (390×844), sobre el fixture tests/visual/folders.html.
 // Todo local y con dobles: ningún Cloud, ninguna cuenta y ningún proveedor de almacenamiento.
 // Uso: node scripts/prueba-manual/sonda-carpetas.mjs <carpeta de salida fuera del repo> [nombres,separados,por,comas]
 import fs from 'node:fs';
@@ -22,11 +22,11 @@ const server = await createServer({ root: ROOT, mode: 'web', envDir: path.join(T
 await server.listen();
 const { chromedriver, chromeBinary } = localChromeOptions();
 
-/** Un beat levantado con el ratón y llevado sobre otro; `drop`: además se suelta. */
-const dragOnto = (drop) => async (browser) => {
+/** Un beat levantado (con el ratón, o manteniendo el dedo) y llevado sobre otro; `drop`: además se suelta. */
+const dragOnto = (drop, pointerType = 'mouse', cards = [1, 4]) => async (browser) => {
   const at = (n) => browser.execute((n) => { const box = document.querySelectorAll('[data-beat-card-id] .bg-card-cover')[n].getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }; }, n);
-  const from = await at(1), to = await at(4);
-  const mouse = browser.action('pointer', { parameters: { pointerType: 'mouse' } }).move(from).down().move({ x: from.x + 30, y: from.y, duration: 80 }).move({ ...to, duration: 400 }).pause(400);
+  const from = await at(cards[0]), to = await at(cards[1]);
+  const mouse = browser.action('pointer', { parameters: { pointerType } }).move(from).down().pause(pointerType === 'touch' ? 600 : 0).move({ x: from.x + 30, y: from.y, duration: 80 }).move({ ...to, duration: 400 }).pause(400);
   await (drop ? mouse.up().perform() : mouse.perform(true));
   await sleep(drop ? 1500 : 300);
 };
@@ -35,7 +35,7 @@ const pieces = (phone) => PIECES.map((id) => [`${phone ? 'telefono-' : ''}pieza-
 const SHOTS = {
   computadora: [['w2-gallery-folders', ''], ['w2-folder-head', '?open=folder'], ['w2-add-to-folder', '?open=add'], ['w2-make-public-folder', '?open=public'], ['w5-my-profile', '?open=profile&looks=1'], ['w5-settings-row', '?open=profile&row=1&looks=1'],
     ['beat-sobre-beat', '', dragOnto(false)], ['beat-sobre-beat-soltado', '', dragOnto(true)], ...pieces(false)],
-  telefono: pieces(true),
+  telefono: [['telefono-beat-sobre-beat', '', dragOnto(false, 'touch', [0, 1])], ['telefono-beat-sobre-beat-soltado', '', dragOnto(true, 'touch', [0, 1])], ...pieces(true)],
 };
 try {
   for (const [device, shots] of Object.entries(SHOTS)) {
@@ -59,6 +59,7 @@ try {
         await sleep(2500);
         await act?.(browser);
         await browser.saveScreenshot(path.join(OUT, `${name}.png`));
+        if (act) await browser.releaseActions();
         const logs = (await browser.getLogs('browser')).filter((l) => l.level === 'SEVERE').map((l) => l.message.slice(0, 300));
         console.log(name, logs.slice(0, 5));
       }

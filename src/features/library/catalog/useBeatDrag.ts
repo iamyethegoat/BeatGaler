@@ -1,4 +1,4 @@
-// Ola pendientes · press and hold a beat to drop it on a folder or a Quick Pack (owner's decision, 2026-12-19).
+// Ola pendientes · press and hold a beat to drop it on a folder or a Quick Pack (owner's decision, 2026-12-19), or on another beat.
 //  - Touch and pen: hold still (HOLD_MS), then the beat lifts and follows the finger; moving before that is a scroll, as always. A hold
 //    released without moving leaves the long-press menu to the browser.
 //  - Mouse: a hold, or a press that moves past MOVE_PX, lifts it (the cover never drags a ghost of its own: BeatCard stops dragstart).
@@ -82,7 +82,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
       // A beat is never dropped on itself.
       const target = named?.kind === "beat" && drag.ids.includes(named.id) ? null : named;
       const over = target && node ? node.closest("[data-pack], [data-folder-card], [data-new-folder], [data-beat-card-id]") : null;
-      if (over !== drag.over) { drag.over?.removeAttribute("data-drop-over"); over?.setAttribute("data-drop-over", ""); drag.over = over; }
+      if (over !== drag.over) { drag.over?.removeAttribute("data-drop-over"); if (target) over?.setAttribute("data-drop-over", target.kind); drag.over = over; }
       drag.target = target;
     };
     const edgeScroll = () => {
