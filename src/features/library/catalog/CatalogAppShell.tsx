@@ -380,7 +380,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {profile.layer}
       {looks.layer}
       {moderation.layer}
-      {upgradable && <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={actions.openUpgrade} lifted={Boolean(currentBeat)} />}
+      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={actions.openUpgrade} lifted={Boolean(currentBeat)} />
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>

@@ -17,6 +17,8 @@ import { betaAddress, betaClaimNotice, betaDate, captureBetaLink, claimPendingBe
 import { betaCatalog, betaPhase, planDiscount, planPrice, planStatus } from "../../src/features/billing/billingPresentation";
 import { BetaLinks } from "../../src/features/billing/BetaLinks";
 import { NearLimitNotice, betaNotice } from "../../src/features/billing/NearLimitNotice";
+import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
+import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import LandingPage from "../../src/features/design/LANDING/LandingPage";
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
@@ -31,7 +33,7 @@ const httpError = (status: number) => Object.assign(new Error("refused"), { stat
 
 type Plan = NonNullable<BeatGalerAccount["plan"]>;
 const plan = (overrides: Partial<Plan> = {}): Plan => ({
-  base_plan_id: "free", effective_plan_id: "paid_entry", label: "Producer", effective_until: UNTIL, access_source: "beta_tester", beta: DATES, initial_checkout_allowed: true,
+  base_plan_id: "free", effective_plan_id: "highest_paid", label: "Studio", effective_until: UNTIL, access_source: "beta_tester", beta: DATES, initial_checkout_allowed: true,
   entitlements: { upload_project: true, bulk_youtube_upload: "none", early_access: false },
   quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000, youtube_uploads_per_day: null, youtube_uploads_per_month: null },
   access: {
@@ -107,15 +109,15 @@ describe("a personal beta link", () => {
   it("says what happened: a place until the end date, a link that is not valid, or a beta that ended", () => {
     expect(betaDate(UNTIL)).toBe("Mar 31, 2027");
     expect(betaDate(DATES.discount_until - 1, false)).toBe("Apr 14");
-    expect(betaClaimNotice({ result: "ok", until: UNTIL })).toEqual({ tone: "success", text: "You're a beta tester. Producer is free until Mar 31, 2027." });
+    expect(betaClaimNotice({ result: "ok", until: UNTIL })).toEqual({ tone: "success", text: "You're a beta tester. Studio is free until Mar 31, 2027." });
     expect(betaClaimNotice({ result: "invalid", until: UNTIL })).toEqual({ tone: "info", text: "This beta link was already used or isn't valid." });
     expect(betaClaimNotice({ result: "ended", until: UNTIL })).toEqual({ tone: "info", text: "The beta has ended." });
   });
 });
 
 describe("the plan of a beta tester", () => {
-  it("reads «Beta tester · Producer free until Mar 31, 2027»; any other access keeps its own line", () => {
-    expect(planStatus(plan(), [])).toEqual(["Beta tester · Producer free until Mar 31, 2027"]);
+  it("reads «Beta tester · Studio free until Mar 31, 2027»; any other access keeps its own line", () => {
+    expect(planStatus(plan(), [])).toEqual(["Beta tester · Studio free until Mar 31, 2027"]);
     expect(planStatus(plan({ access_source: "welcome" }), [])).toEqual([expect.stringContaining("Access through")]);
     expect(planStatus(plan({ access_source: "paid" }), [])).toEqual([expect.stringContaining("Access through")]);
   });
@@ -136,8 +138,8 @@ describe("the beta's calendar", () => {
 
   it("the notice says the end date, then the discount and its last day", () => {
     expect(betaNotice(plan(), at("2027-03-17T12:00:00Z"))).toBeNull();
-    expect(betaNotice(plan(), at("2027-03-18T12:00:00Z"))).toEqual({ id: "beta-ending", text: "Your beta ends Mar 31 — keep Producer at 70% off" });
-    expect(betaNotice(afterBeta(), at("2027-04-01T12:00:00Z"))).toEqual({ id: "beta-discount", text: "70% off your first year — ends Apr 14" });
+    expect(betaNotice(plan(), at("2027-03-18T12:00:00Z"))).toEqual({ id: "beta-ending", text: "Your beta ends Mar 31 — then 70% off your first year, billed yearly" });
+    expect(betaNotice(afterBeta(), at("2027-04-01T12:00:00Z"))).toEqual({ id: "beta-discount", text: "70% off your first year, billed yearly — ends Apr 14" });
     expect(betaNotice(afterBeta(), at("2027-04-15T12:00:00Z"))).toBeNull();
     expect(betaNotice(afterBeta({ beta: undefined }), at("2027-04-01T12:00:00Z"))).toBeNull();
   });
@@ -148,14 +150,14 @@ describe("the beta's calendar", () => {
     show("2027-03-10T00:00:00Z", plan());
     expect(host.textContent).toBe("");
     show("2027-03-20T00:00:00Z", plan(), 95);
-    expect(host.querySelector("[role=status]")?.textContent).toContain("Your beta ends Mar 31 — keep Producer at 70% off");
+    expect(host.querySelector("[role=status]")?.textContent).toContain("Your beta ends Mar 31 — then 70% off your first year, billed yearly");
     await click("See plans");
     expect(onUpgrade).toHaveBeenCalledTimes(1);
     // Closed: the limit's own notice takes its place, and the next beta notice still shows when its day comes.
     expect(host.querySelector("[role=status]")?.textContent).toContain("95 of 100 beats used.");
     expect(button("Upgrade")).toBeTruthy();
     show("2027-04-02T00:00:00Z", afterBeta());
-    expect(host.querySelector("[role=status]")?.textContent).toContain("70% off your first year — ends Apr 14");
+    expect(host.querySelector("[role=status]")?.textContent).toContain("70% off your first year, billed yearly — ends Apr 14");
     await act(async () => { (host.querySelector('[aria-label="Dismiss"]') as HTMLElement).click(); });
     expect(host.textContent).toBe("");
     act(() => root.unmount()); root = createRoot(host);
@@ -168,21 +170,22 @@ describe("the beta price on the plans", () => {
   const catalog: BeatGalerPlanDefinition[] = [
     { id: "free", label: "Free", price: { amount_minor: 0, currency: "usd", interval: null, offer_id: null }, prices: [], entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0 } },
     { id: "paid_entry", label: "Producer", entitlements: { upload_project: true, early_access: false }, quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000 },
-      price: { amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry", beta_amount_minor: 210 },
-      prices: [{ amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry", beta_amount_minor: 210 },
+      price: { amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry" },
+      prices: [{ amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry" },
         { amount_minor: 4900, list_amount_minor: 8388, discount_first_year: true, currency: "usd", interval: "year", offer_id: "entry_year", beta_amount_minor: 2516 }] },
-    { id: "highest_paid", label: "Studio", price: { amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" }, prices: [{ amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" }], entitlements: { upload_project: true, early_access: true }, quotas: { max_beats: null, max_project_zip_bytes: 1_900_000_000 } },
+    { id: "highest_paid", label: "Studio", price: { amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" }, prices: [{ amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" },
+      { amount_minor: 14388, currency: "usd", interval: "year", offer_id: "highest_year", beta_amount_minor: 4316 }], entitlements: { upload_project: true, early_access: true }, quotas: { max_beats: null, max_project_zip_bytes: 1_900_000_000 } },
   ];
   const inWindow = at("2027-04-02T12:00:00Z");
 
   it("inside the window a beta tester sees the beta price against the full one, the saving in dollars and its last day", () => {
     const shown = betaCatalog(catalog, afterBeta(), inWindow);
-    expect(planPrice(shown[1], "month")).toBe("USD 2.10 / month");
-    expect(planDiscount(shown[1], "month")).toEqual({ before: "USD 6.99", saving: "USD 4.89", firstYear: true, ends: "Apr 14" });
     expect(planPrice(shown[1], "year")).toBe("USD 25.16 / year");
     expect(planDiscount(shown[1], "year")).toEqual({ before: "USD 6.99", saving: "USD 58.72", firstYear: true, ends: "Apr 14" });
-    expect(shown[1].price?.amount_minor).toBe(210);
-    expect(shown[2]).toEqual(catalog[2]); // Studio has no beta price
+    expect(planPrice(shown[2], "year")).toBe("USD 43.16 / year");
+    expect(planDiscount(shown[2], "year")).toEqual({ before: "USD 11.99", saving: "USD 100.72", firstYear: true, ends: "Apr 14" });
+    // Polar gives no beta price by the month: the normal one, without a discount.
+    for (const [item, price] of [[shown[1], "USD 6.99 / month"], [shown[2], "USD 11.99 / month"]] as const) expect([planPrice(item, "month"), planDiscount(item, "month")]).toEqual([price, null]);
     expect(shown[0]).toEqual(catalog[0]);
   });
 
@@ -264,6 +267,14 @@ describe("the Gallery of someone who came through a beta link", () => {
     await h.flush();
     expect(h.scope().notice).toEqual({ tone: "info", text });
     expect(h.scope().settings.plans.current?.effective_plan_id).toBe("free");
+  });
+
+  it("a beta tester on Studio, with no higher plan to go to, is still told that the beta ends", async () => {
+    vi.setSystemTime(at("2027-03-20T12:00:00Z")); installDomPolyfills();
+    api.plan.mockResolvedValue(plan({ quotas: { max_beats: null, max_project_zip_bytes: 1_900_000_000 } as Plan["quotas"] }));
+    h = await mountEditHarness({}, (props) => <CatalogAppShell {...props} />);
+    await h.flush();
+    expect(document.querySelector(".bgl-near-limit")?.textContent).toContain("Your beta ends Mar 31 — then 70% off your first year, billed yearly");
   });
 
   it("without a link nothing is redeemed and nothing is said", async () => {
