@@ -243,6 +243,8 @@ const SHOTS = [
   ['24-cancelado', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), ...fill('Sam Sample'), tap('.bgb-pay [type="submit"]'), tap('a[href*="canceled"]'), seen('.bgb-order-acts')]],
   ['25-devuelto', `/o/${T('REFUNDED')}`, [seen('.bgb-order-head')]],
   ['26-no-existe', `/o/${T('Nowhere')}`, [seen('.sm-gone')]],
+  ['27-copyright', '/copyright', [seen('.lab-legal-content')]],
+  ['28-store-terms', '/store-terms', [seen('.lab-legal-content')]],
   ['30-comprado-en-la-gallery', '/tests/visual/copies.html?copy=object&store', [seen('.bgb-owned')]],
   ['31-tarjeta-licensed', '/tests/visual/gallery.html?copy&store', [seen('.bgb-licensed'), async (b) => { await b.execute(() => document.querySelector('.bgb-licensed').scrollIntoView({ block: 'center' })); }], 'pc'],
 ];
