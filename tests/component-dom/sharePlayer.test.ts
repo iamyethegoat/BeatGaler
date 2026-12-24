@@ -10,25 +10,9 @@ import { PREFIX_BYTES, mp3MediaSource, type MediaSourceCtor } from "../../src/fe
 import { PLAIN_CHUNK_BYTES } from "../../src/features/library/catalog/catalogFileCipher";
 import { bytesOf } from "../helpers/testUtils";
 import { sameBytes } from "../helpers/bge1Fixture";
+import { FakeManagedMediaSource, FakeMediaSource } from "../helpers/fakeMediaSource";
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-const concat = (parts: Uint8Array[]) => { const o = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { o.set(p, at); at += p.length; } return o; };
-
-class FakeSourceBuffer extends EventTarget {
-  updating = false;
-  constructor(private readonly log: Uint8Array[]) { super(); }
-  appendBuffer(b: Uint8Array) { this.log.push(new Uint8Array(b).slice()); this.updating = true; setTimeout(() => { this.updating = false; this.dispatchEvent(new Event("updateend")); }, 0); }
-}
-class FakeMediaSource extends EventTarget {
-  static isTypeSupported = (type: string) => type === "audio/mpeg";
-  readonly requiresDisableRemotePlayback: boolean = false;
-  readyState: "closed" | "open" | "ended" = "closed"; duration = NaN; appended: Uint8Array[] = []; ended = false;
-  addSourceBuffer() { return new FakeSourceBuffer(this.appended); }
-  endOfStream() { this.readyState = "ended"; this.ended = true; }
-  /** Como Safari: ManagedMediaSource no se abre en un audio sin `disableRemotePlayback`. */
-  attach(audio: FakeAudio) { if (this.requiresDisableRemotePlayback && !audio.disableRemotePlayback) return; queueMicrotask(() => { this.readyState = "open"; this.dispatchEvent(new Event("sourceopen")); }); }
-}
-class FakeManagedMediaSource extends FakeMediaSource { override readonly requiresDisableRemotePlayback = true; }
 
 class FakeAudio extends EventTarget {
   paused = true; currentTime = 0; duration = NaN; disableRemotePlayback = false;
@@ -100,7 +84,7 @@ describe("sharePlayer", () => {
     await vi.waitFor(() => expect((mms as FakeMediaSource).ended).toBe(true));
     const appended = (mms as FakeMediaSource).appended;
     expect(appended[0].length).toBe(PREFIX_BYTES); // el prefijo precargado va primero
-    expect(sameBytes(concat(appended), file)).toBe(true);
+    expect(sameBytes((mms as FakeMediaSource).all(), file)).toBe(true);
     expectContiguous(k.reads, "b0", file.length); // ningún byte se pide dos veces
   });
 
@@ -114,7 +98,7 @@ describe("sharePlayer", () => {
     expect(ms).toBeInstanceOf(FakeMediaSource);
     expect(k.player.state().mode).toBe("mse");
     await vi.waitFor(() => expect(ms.ended).toBe(true));
-    expect(sameBytes(concat(ms.appended), file)).toBe(true);
+    expect(sameBytes(ms.all(), file)).toBe(true);
   });
 
   it("sin MSE: suena un Blob de ~512 KiB y, con el archivo entero, cambia src conservando la posición; el tramo agotado no pasa de canción", async () => {

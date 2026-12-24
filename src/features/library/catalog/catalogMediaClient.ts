@@ -17,7 +17,7 @@
 //  - Eventos autoritativos (reemplazo/trash/denegación) → `invalidate(beatId)`; cambio de cuenta/logout → `teardown()` libera todo.
 //  - Arranque rápido del audio: una sola petición de concesión por archivo aunque la pidan a la vez Play y la precarga; el prefijo local
 //    se lee en paralelo a la concesión cuando el manifiesto MAIN ya dio el hash del archivo, y solo se usa si la concesión confirma hash y
-//    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (sin Telegram ni arriendos).
+//    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (el prefijo que no está en este navegador se lee de Telegram una vez, de fondo, y se guarda).
 //  - Ola 6: `acquireGranted(grant)`/`grantedFile(grant)` leen con una concesión pedida en cada uso por quien llama (Inbox, una versión
 //    anterior del historial, un beat de Cowork con su grantId): nunca la caché de concesiones, portadas ni MAIN.
 import { CatalogApiError } from "./catalogApi";
@@ -28,7 +28,7 @@ import { BGE1_SCHEME, cipherSizeOf, importFileKeyText } from "./catalogFileCiphe
 import type { PrefixCache, PrefixEntry } from "./catalogPrefixCache";
 import type { ArtworkCache } from "./catalogArtworkCache";
 import type { MainManifest, MainPackApi, MainTicket } from "./catalogMainPack";
-import { PREFIX_BYTES, createMseSink, feedStream, mseSupportsMp3, type FeedResult, type StreamSink } from "./catalogStreamSource";
+import { PREFIX_BYTES, createMseSink, feedStream, mp3MediaSource, type FeedResult, type StreamSink } from "./catalogStreamSource";
 import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
 import { abortError, trimOldest } from "../../../lib/async";
 
@@ -315,14 +315,16 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
   /** The whole file of a received beat, read and checked part by part (for a download). */
   const inboxFile = (ownerId: string, beatId: string, slot: "MASTER" | "ARTWORK", signal: AbortSignal) => grantedFile(inboxGrant(ownerId, beatId, slot), signal);
 
+  /** MP3 en un navegador con MSE (`MediaSource`, o `ManagedMediaSource` en iPhone): suena por streaming desde el prefijo. */
+  const streams = (a: MediaAccess) => (/^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "")) && (options.mseSupported ?? (() => mp3MediaSource() !== null))();
   async function streamGrant(a: MediaAccess, note: ReturnType<typeof notePlay>, signal: AbortSignal | undefined,
     fallback: () => Promise<MediaLease>): Promise<MediaLease & { stream?: Promise<FeedResult> }> {
     note.set({ beat: a.beatId, accessMs: note.elapsed() });
-    const isMp3 = /^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "");
     const kept = recent.get(a.cacheKey);
     if (kept) { note.set({ mode: "recent" }); recent.delete(a.cacheKey); recent.set(a.cacheKey, kept); metrics.recentHits++; const url = createURL(kept.blob); let done = false; return { url, cacheKey: a.cacheKey, bytes: kept.blob.size, release() { if (done) return; done = true; revokeURL(url); } }; }
-    if (!isMp3 || !(options.mseSupported ?? mseSupportsMp3)()) { note.set({ mode: "full" }); return fallback(); }
+    if (!streams(a)) { note.set({ mode: "full" }); return fallback(); }
     const sha = a.plainSha256; const size = a.plainSize;
+    if (sha) await prefixLoading.get(sha)?.promise; // la precarga ya lo está leyendo: se espera en vez de pedirlo otra vez
     const prefix = sha ? await takePrefix(sha, size) : null; // solo el del hash y tamaño que confirma la concesión
     note.set({ mode: "stream", prefix: prefix ? "hit" : sha ? "miss" : "none" });
     let firstAppendMs: number | undefined;
@@ -357,11 +359,23 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     const hit = p ? await p : null;
     return hit && hit.fileSize === size ? hit.bytes : null;
   }
-  /** Precarga de la siguiente canción (Next sin esperas): concesión (con su clave ya importada) y prefijo local en memoria. Sin Telegram. */
+  const prefixLoading = new Map<string, { promise: Promise<void> }>(); // hash del archivo → lectura de su prefijo en curso (precarga)
+  /**
+   * Precarga de la siguiente canción (Next sin esperas): concesión (con su clave ya importada) y prefijo en memoria. El prefijo que no está en
+   * este navegador se lee de Telegram una sola vez, de fondo, y se guarda como el del streaming; un fallo no importa (Next lo leerá).
+   */
   async function prefetch(fileId: string): Promise<void> {
     const hinted = knownSha.get(fileId); if (hinted) warmPrefix(hinted);
     const a = await access(fileId);
-    if (a.plainSha256 && !recent.has(a.cacheKey)) warmPrefix(a.plainSha256);
+    const sha = a.plainSha256;
+    if (!sha || !prefixCache || recent.has(a.cacheKey) || !streams(a)) return;
+    await shareInFlight(prefixLoading, sha, () => ({ promise: (async () => {
+      warmPrefix(sha);
+      if ((await warm.get(sha))?.fileSize === a.plainSize) return;
+      const bytes = await readPlainRange(a, 0, Math.min(PREFIX_BYTES, a.plainSize), undefined, "background");
+      if (!(await prefixCache.put({ account, fileSha256: sha, fileSize: a.plainSize, bytes, source: "stream" }).catch(() => false))) return;
+      warm.delete(sha); warmPrefix(sha);
+    })().catch(() => {}) })).promise;
   }
   // E75/Ola 2 — MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación) y la lectura del prefijo de un pendiente.
   // Los bytes van navegador ↔ Telegram. La clave del MAIN llega con el manifiesto y se importa aquí, como la de un archivo.
@@ -463,7 +477,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     for (const e of objects.values()) { revokeURL(e.url); metrics.urlsRevoked++; }
     for (const v of artwork.values()) revokeURL(v.url);
     for (const waiting of artworkQueue.splice(0)) waiting.drop(artworkAborted());
-    objects.clear(); artwork.clear(); artworkLoading.clear(); accessCache.clear(); accessLoading.clear(); knownSha.clear(); warm.clear(); inflight.clear();
+    objects.clear(); artwork.clear(); artworkLoading.clear(); accessCache.clear(); accessLoading.clear(); knownSha.clear(); warm.clear(); prefixLoading.clear(); inflight.clear();
     metrics.artworkRunning = 0;
     metrics.urlsAlive = 0; metrics.leasesActive = 0; metrics.artworkBytes = 0; metrics.artworkEntries = 0;
     account = options.accountId();
