@@ -116,7 +116,7 @@ describe("Settings → Selling", () => {
     const h = await pane();
     const connect = () => byText("Connect Stripe")!;
     expect(connect().disabled).toBe(true);
-    expect(document.body.textContent).toContain("BeatGaler gets its own account under it");
+    expect(document.querySelector(".bgsl-licenses")).toBeNull(); // the prices come once there is someone to pay
     write(document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!, "MX");
     write(document.querySelector<HTMLInputElement>('input[placeholder="Legal name"]')!, " Alex Rivera ");
     expect(connect().disabled).toBe(true); // the terms are not accepted yet
@@ -207,12 +207,16 @@ describe("«For sale» in Edit", () => {
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
     expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
   });
-  it("a missing file is a button in its own license and does not stop the rest", async () => {
+  it("each missing file has its own row, with what needs it and «Add», and does not stop the rest", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
     await press(toggle("For sale"));
-    const line = (tier: string) => document.querySelector(`[data-license="${tier}"] small`)!.textContent;
-    expect([line("BASIC"), line("PREMIUM"), line("TRACKOUT"), line("EXCLUSIVE")]).toEqual(["MP3", "MP3, Add WAV", "MP3, Add WAV, Add stems", "MP3, WAV, stems"]);
+    const adds = () => [...document.querySelectorAll<HTMLButtonElement>('.bgsl-window button[aria-label^="Add "]')].map((button) => button.closest(".bg-row")!.textContent);
+    expect(adds()).toEqual(["WAVPremium and up need itAdd", "StemsTrackout and up need itAdd"]);
+    // Without the licenses that bring them there is nothing to add; one left alone is named alone.
+    await press(toggle("Sell Trackout"));
+    await press(toggle("Sell Unlimited"));
+    expect(adds()).toEqual(["WAVPremium needs itAdd"]);
     await press(byText("Put on sale"));
     expect(saleRow()!.textContent).toContain("From $29 · 1 license");
   });
@@ -220,7 +224,7 @@ describe("«For sale» in Edit", () => {
     const g = await mountGallery({ seller: null });
     await g.openEdit("g2");
     await press(toggle("For sale"));
-    expect(document.body.textContent).toContain("Only public beats are sold");
+    expect(document.body.textContent).toMatch(/It will show on beatgaler\.com\/alex.*rights to sell it/);
     await press(byText("Make public and sell"));
     expect(g.patches).toEqual(["g2"]);
     expect(g.puts()).toHaveLength(1);
@@ -229,12 +233,11 @@ describe("«For sale» in Edit", () => {
 });
 
 describe("«Sell» on a selection", () => {
-  it("says what each license lacks and how many are private; one press puts them all on sale", async () => {
+  it("says how many lack a file and how many are private; one press puts them all on sale", async () => {
     const g = await mountGallery();
     await g.select("g0", "g1", "g2");
     await press(byText("Sell"));
-    const line = (tier: string) => document.querySelector(`[data-license="${tier}"] small`)!.textContent;
-    expect([line("BASIC"), line("PREMIUM"), line("TRACKOUT")]).toEqual(["MP3", "MP3, WAV · 1 without WAV", "MP3, WAV, stems · 2 without stems"]);
+    expect(document.body.textContent).toContain("1 without WAV, 2 without stemsThose licenses start when you add the files");
     expect(document.body.textContent).toContain("Make 1 beat public");
     await press(byText("Put 3 beats on sale"));
     await flush();

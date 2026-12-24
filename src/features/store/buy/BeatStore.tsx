@@ -80,6 +80,12 @@ function useShelf(beatId: string) {
   return { price: shelf?.prices[beatId], buy: shelf?.buy ?? null };
 }
 
+/** Whether this visitor can buy the beat: then «Buy» is its window's one strong button. */
+export function useForSale(beatId: string): boolean {
+  const { price, buy } = useShelf(beatId);
+  return Boolean(buy && price && !price.soldExclusive && price.fromMinor !== null);
+}
+
 /** On a card: «from $29». It opens the licenses; on your own profile it only says the price. */
 export function BeatPrice({ beat }: { beat: PublicBeat }) {
   const { price, buy } = useShelf(beat.beatId);

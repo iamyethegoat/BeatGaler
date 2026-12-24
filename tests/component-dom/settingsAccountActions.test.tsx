@@ -292,7 +292,7 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     await mount();
     await click("Delete");
     const form = host.querySelector<HTMLElement>('[data-account-form="delete"]')!;
-    expect(form.textContent).toContain("Your paid plan ends now. No more charges, and no refund for the time left.");
+    expect(form.textContent).toContain("Your paid plan ends now: no more charges, no refund for the time left.");
     expect(form.textContent).toContain("We keep your username, payment records and stored files.");
     expect(form.textContent).not.toContain("sign up again");
     expect(form.querySelectorAll("input")).toHaveLength(1);

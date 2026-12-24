@@ -18,7 +18,7 @@ export function SalesList({ api, onOpenStripe }: { api: Pick<SellerApi, "sales">
     return () => controller.abort();
   }, [api, reads]);
   return <>
-    <div className="bgsl-money"><span>Balance, payouts and refunds are in your Stripe.</span><Button size={36} icon="out" onClick={onOpenStripe}>Open Stripe</Button></div>
+    <div className="bgsl-money"><span>Balance, payouts and refunds</span><Button size={36} icon="out" onClick={onOpenStripe}>Open Stripe</Button></div>
     <List>
       {sales === null ? <Row hover={false} title="Loading…" />
         : sales === "failed" ? <Row hover={false} title="Couldn't read your sales" end={<Button size={36} onClick={() => setReads((n) => n + 1)}>Try again</Button>} />

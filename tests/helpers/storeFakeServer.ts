@@ -9,9 +9,9 @@ export interface FakeStoreBeat { public: boolean; classes: FileClass[]; soldExcl
 export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ state, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY", payoutsEnabled: state === "READY",
   detailsSubmitted: state === "READY" || state === "RESTRICTED", signedAt: "2026-12-24T00:00:00.000Z", signedTermsVersion: state === "SIGNATURE_REQUIRED" ? "v0" : "v1", ...change });
 
-export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY", stripeRefuses = [] }: {
+export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY", stripeRefuses = [], stripeUrl = "https://connect.stripe.com/setup/s/test" }: {
   seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; payments?: boolean;
-  /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[];
+  /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[]; /** Where the producer goes on. */ stripeUrl?: string;
 }) {
   const listings = new Map<string, { tiers: Partial<Record<LicenseTier, number>>; includeProject: boolean }>();
   const calls: { method: string; path: string; body: Record<string, unknown> | null; headers: Headers }[] = [];
@@ -41,7 +41,7 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
       if (body?.accept !== true) return refuse(400, "INPUT_INVALID", { reason: "ACCEPT_REQUIRED" });
       if (stripeRefuses.includes(String(body.country))) return refuse(409, "COUNTRY_NOT_AVAILABLE", { role: "SELLER", provider: true });
       state.seller = sellerOf("ONBOARDING", { country: String(body.country), legalName: String(body.legalName) });
-      return json(200, { url: "https://connect.stripe.com/setup/s/test" });
+      return json(200, { url: stripeUrl });
     }
     const beatId = decodeURIComponent(/^\/beats\/([^/]+)\/listing$/.exec(path)?.[1] ?? "");
     if (!beatId || !beats(beatId)) return refuse(404, "NOT_FOUND");

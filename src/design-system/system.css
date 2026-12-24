@@ -163,7 +163,6 @@ a.bg-btn { text-decoration: none; }
 .bg-stars > button:hover > svg[data-off] { opacity: .4; }
 .bg-stars > button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 1px; border-radius: 2px; }
 .bg-card-meta { margin-left: auto; font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
-.bg-card-price { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--bg-green); }
 .bg-card-tags { display: flex; align-items: center; gap: 5px; margin-top: 6px; height: 20px; }
 .bg-tagdot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
 .bg-chip[data-tinted] { background: color-mix(in srgb, var(--tint) 26%, var(--bg-fill-1)); color: color-mix(in srgb, var(--tint) 30%, var(--bg-text-1)); }

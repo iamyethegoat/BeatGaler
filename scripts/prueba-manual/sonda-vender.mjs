@@ -84,11 +84,11 @@ async function tour(t, { short = false } = {}) {
   await t.type('.bgsl-fields input', 'Alex Rivera');
   await t.browser.execute(() => { const s = document.querySelector('.bg-country select'); s.value = 'MX'; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.bgsl-accept input').click(); });
   await t.shot('02-selling-listo-para-stripe');
-  await t.bottom();
-  await t.shot('03-selling-precios');
   await t.open(page('ONBOARDING', '&return=1'));
   await sleep(1000);
-  await t.shot('04-vuelta-de-stripe-ready');
+  await t.shot('03-vuelta-de-stripe');
+  await t.bottom();
+  await t.shot('04-tus-precios');
   await t.tap('.bgst button', 'Sales');
   await t.shot('05-sales');
   if (!short) { await t.open(page('RESTRICTED')); await t.settings(); await t.shot('06-stripe-revisando'); }

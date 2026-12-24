@@ -14,6 +14,8 @@ import { selectFilteredAndSortedBeats } from "../../src/features/library/library
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
 import type { SortKey } from "../../src/features/library/librarySelectors";
 import type { Beat } from "../../src/types";
+import { createBuyerApi } from "../../src/features/store/buyerApi";
+import { purchases } from "../../src/features/store/orders/purchases";
 import "../../src/styles/design-foundations.css";
 
 const names = ["Night Drive", "Amethyst", "Blue Hour", "Slow Motion", "Afterglow", "Velvet", "Orbit", "Dawn"];
@@ -28,6 +30,8 @@ const beats = Array.from({length:24},(_,i)=>({
   ...(i===9&&new URLSearchParams(window.location.search).has("copy")?{copy:{}}:{}),
 })) as Beat[];
 const noop=()=>{};
+// `&store`: with the account's purchases, from the store's doubles (scripts/prueba-manual/sonda-tienda-compra.mjs).
+if (new URLSearchParams(window.location.search).has("store")) purchases.open(createBuyerApi());
 if (new URLSearchParams(window.location.search).has("noWebgl")) {
   const original=HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext=function(type:any,...args:any[]):any {

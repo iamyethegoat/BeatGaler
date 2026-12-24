@@ -96,17 +96,17 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
   const paid = !["PENDING", "EXPIRED"].includes(order.status);
   return <Shell>
     {wait ? <Head title={wait.title} text={wait.text} busy={wait.busy} /> : <Head title="Purchased" text="Your files are ready." cover={cover} />}
-    <p className="bgb-order-what"><b>{order.beatName}</b><span>{order.licenseName} license · {money(order.amountMinor)} · <a href={`/${order.seller.handle}`}>@{order.seller.handle}</a></span></p>
+    <p className="bgb-order-what"><b>{order.beatName}</b><span>{order.licenseName} license · {money(order.amountMinor)} · <a href={`/${handle}`}>@{handle}</a></span></p>
     {ready && insideApp() && <InsideApp />}
     {paid && <List>
       {ready && order.files.filter(file => file.slot !== "ARTWORK").map(file => <FileRow key={file.slot} file={file} save={progress => files.save(order, file, progress)} />)}
-      <Row large hover={false} title="License agreement" note="Your contract with the producer" end={<Button size={36} onClick={() => setReading(true)}>Read</Button>} />
+      <Row large hover={false} title="License" note={`Your contract with @${handle}`} end={<Button size={36} onClick={() => setReading(true)}>Read</Button>} />
     </List>}
     {order.status === "EXPIRED" && <div className="bgb-order-acts"><a className="bg-btn" data-variant="primary" data-size="48" href={beatPath}>Back to the beat</a></div>}
     {ready && (order.claimed || started?.account
-      ? <div className="bgb-order-keep"><div><b>It's in your Gallery</b><small>Play it and download it whenever you want.</small></div><a className="bg-btn" href="/gallery">Open</a></div>
-      : <div className="bgb-order-keep"><div><b>Keep it in your Gallery</b><small>Free. Play it and download it whenever you want.</small></div><a className="bg-btn" href={`/save#order=${token}`}>Save</a></div>)}
-    {ready && <p className="bgb-order-fine">We also emailed you this link. Keep it private: anyone who has it can download your files.</p>}
+      ? <div className="bgb-order-keep"><div><b>It's in your Gallery</b><small>Play it whenever you want.</small></div><a className="bg-btn" href="/gallery">Open</a></div>
+      : <div className="bgb-order-keep"><div><b>Keep it in your Gallery</b><small>Free. Play it whenever you want.</small></div><a className="bg-btn" data-size="36" href={`/save#order=${token}`}>Save</a></div>)}
+    {ready && <p className="bgb-order-fine">This link is also in your email. Keep it private: it opens your files.</p>}
   </Shell>;
 }
 
@@ -137,7 +137,7 @@ function FileRow({ file, save }: { file: OrderFile; save: (onProgress: (done: nu
 function InsideApp() {
   const [copied, setCopied] = useState(false);
   return <div className="bgb-order-keep" data-tone="warn"><div><b>Open this page in your browser</b><small>This app can't save files. Copy the link and paste it in Safari or Chrome.</small></div>
-    <Button onClick={() => { void navigator.clipboard.writeText(window.location.origin + window.location.pathname).then(() => setCopied(true), () => {}); }}>{copied ? "Copied" : "Copy link"}</Button></div>;
+    <Button size={36} onClick={() => { void navigator.clipboard.writeText(window.location.origin + window.location.pathname).then(() => setCopied(true), () => {}); }}>{copied ? "Copied" : "Copy link"}</Button></div>;
 }
 
 /** Called by the light entry (src/share/main.tsx) for `/o/<token>`. */

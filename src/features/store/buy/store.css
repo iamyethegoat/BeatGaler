@@ -11,7 +11,7 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-sold { font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
 .bg-card-line:has(> .bgb-price) { height: 22px; }
 /* On a row (a folder): it opens the line under the name, as on a card. */
-.bg-row-text > small:has(> .bgb-price) { display: flex; align-items: center; gap: 8px; margin-top: 3px; overflow: visible; }
+.bg-row-text > small:has(> :is(.bgb-price, .bgb-sold)) { display: flex; align-items: center; gap: 8px; margin-top: 3px; overflow: visible; }
 /* In the beat's own window. */
 .bgb-buy { margin: 16px 0 0; }
 .bgb-buy.bgb-price { height: 28px; padding: 0 12px 1px; font-size: 13px; }
@@ -25,18 +25,18 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-beat h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; overflow-wrap: anywhere; }
 .bgb-beat small { font-size: 13px; color: var(--bg-text-3); }
 
-/* A license: what it is and what it costs, the files it brings, and its limits in one line. */
+/* A license: what it is and what it costs, the files it brings and its limits, a line each. */
 .bgb-tiers { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .bgb-tier { width: 100%; min-height: 72px; padding: 12px; border: 0; border-radius: var(--bg-r-16); background: none; color: var(--bg-text-1); font: inherit; text-align: left; cursor: pointer;
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; transition: background-color var(--bg-fast) var(--bg-ease); }
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; transition: background-color var(--bg-fast) var(--bg-ease); }
 .bgb-tier > b { font-size: 15px; font-weight: 600; }
 .bgb-tier > strong { font-size: 15px; font-weight: 600; color: var(--bg-green); }
 .bgb-tier > small { grid-column: 1 / -1; font-size: 13px; color: var(--bg-text-2); }
+.bgb-tier > small + small { color: var(--bg-text-3); }
 .bgb-tier[aria-current] { background: var(--bg-fill-2); }
 .bgb-tier:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: -2px; }
 @media (hover: hover) { button.bgb-tier:not([aria-current]):hover { background: var(--bg-fill-1); } }
 .bgb-wait { display: block; background: var(--bg-fill-1); cursor: default; }
-.bgb-files { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 
 /* The chosen license and its few fields. */
 .bgb-pay { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 16px 16px 8px 24px; }
@@ -44,7 +44,7 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-pay-head > h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; }
 .bgb-pay-head > strong { font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; color: var(--bg-green); }
 .bgb-back, .bgb-narrow { display: none; }
-.bgb-highlights { align-self: stretch; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 20px; font-size: 13px; color: var(--bg-text-2); }
+.bgb-gist { margin: 0; font-size: 14px; line-height: 1.6; color: var(--bg-text-2); }
 .bgb-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg-text-1); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .bgb-link:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; border-radius: 4px; }
 .bgb-pay > form { align-self: stretch; margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
@@ -53,7 +53,6 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-pay .bg-field > :is(input, select) { font-size: 16px; }
 .bgb-accept { display: flex; gap: 12px; padding: 6px 4px; font-size: 13px; line-height: 1.45; color: var(--bg-text-2); cursor: pointer; }
 .bgb-accept > input { flex: none; width: 22px; height: 22px; margin: -1px 0 0; accent-color: var(--bg-primary); cursor: pointer; }
-.bgb-accept .bgb-link { display: inline; }
 .bgb-accept a { color: var(--bg-text-1); font-weight: 600; text-underline-offset: 3px; }
 .bgb-pay form > .bg-btn { width: 100%; }
 .bgb-notice { margin: 0; padding: 10px 14px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); color: var(--bg-text-1); font-size: 13px; line-height: 1.4; }
@@ -78,7 +77,6 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
   .bgb-pay-head > :is(h3, strong) { font-size: 22px; letter-spacing: -.4px; }
   .bgb-back { display: inline-flex; margin-left: -8px; }
   .bgb-narrow { display: block; }
-  .bgb-highlights { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .bgb-pay > form { margin-top: 4px; }
   .bgb-pay[data-reading] { height: calc(100dvh - 90px); max-height: none; }
 }

@@ -14,7 +14,7 @@
 .bgb-order-acts { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .bgb-order-acts > .bg-btn { justify-content: center; }
 /* The invitation to keep it, and the warning of a browser that can't save: one line each, with its one button. */
-.bgb-order-keep { display: flex; align-items: center; gap: 16px; padding: 14px 16px 14px 20px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
+.bgb-order-keep { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
 .bgb-order-keep > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .bgb-order-keep b { font-weight: 600; }
 .bgb-order-keep small { font-size: 13px; line-height: 1.4; color: var(--bg-text-2); }

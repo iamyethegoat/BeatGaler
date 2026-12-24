@@ -3,26 +3,25 @@
 // The server sets the amount, the files and the contract: here we only send what the buyer saw, and if it no longer holds the server says so.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { OverLayer } from "../../../components/ObjectLayer";
-import { Button, Chip, Field, GlassObject } from "../../../design-system/components";
+import { Button, Field, GlassObject } from "../../../design-system/components";
 import { LicenseText } from "../orders/LicenseText";
 import type { BuyerApi } from "../buyerApi";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED, guessCountry } from "../countries";
-import { FILE_NAME, money, type FileClass, type LicenseTier } from "../licenses";
+import { filesText, money, type LicenseTier } from "../licenses";
 import { isStoreNotFound, storeRefusal, type License, type Offer, type StoreClient } from "../storeClient";
 import { buyerDraft, buyPath, isPaymentUrl, keepBuyerDraft, rememberPurchase, startedPurchase, type BuyerDraft, type StartedPurchase } from "./startedPurchase";
 import type { PublicBeat } from "../../profile/publicProfileApi";
 
 const short = (count: number) => new Intl.NumberFormat("en-US", { notation: "compact" }).format(count);
 
-/** What sets a license apart, in one line; the whole list is on its own side. */
+/** What sets a license apart, in one line; everything else is in the license itself. */
 function limitsLine({ limits }: License): string {
-  if (limits.exclusive) return "No limits. Nobody else can buy it after you";
+  if (limits.exclusive) return "No limits, and nobody else can buy it";
   if (limits.audioStreams === null || limits.sales === null) return "Unlimited streams, sales and videos";
   const videos = limits.musicVideos === null ? "unlimited videos" : `${limits.musicVideos} ${limits.musicVideos === 1 ? "video" : "videos"}`;
   return `${short(limits.audioStreams)} streams · ${short(limits.sales)} sales · ${videos}`;
 }
-const Files = ({ files }: { files: FileClass[] }) => <span className="bgb-files">{files.map(file => <Chip small key={file}>{FILE_NAME[file]}</Chip>)}</span>;
 
 type Problem = { text: string; /** The field to go back to. */ field?: "legalName" | "email" | "country" | "accept" };
 /** What the buyer sent does not hold, before sending it; null when it does. */
@@ -62,8 +61,8 @@ export default function LicenseSheet({ client, buyer, handle, beat, tier, signed
       <ul className="bgb-tiers" aria-label="Licenses" aria-busy={!offer}>
         {offer?.licenses.map(item => <li key={item.tier}>
           <button type="button" className="bgb-tier" aria-current={item.tier === license?.tier ? "true" : undefined} onClick={() => choose(item.tier)}>
-            <b>{item.name}</b><Files files={item.files} /><strong>{money(item.priceMinor)}</strong>
-            <small>{limitsLine(item)}</small>
+            <b>{item.name}</b><strong>{money(item.priceMinor)}</strong>
+            <small>{filesText(item.files)}</small><small>{limitsLine(item)}</small>
           </button>
         </li>) ?? [0, 1, 2].map(index => <li key={index}><i className="bgb-tier bgb-wait" /></li>)}
       </ul>
@@ -162,8 +161,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
   const termsLink = <a href="/store-terms" target="_blank" rel="noopener">Store Terms</a>;
   return <section className="bgb-pay" aria-label={`${license.name} license`}>
     <div className="bgb-pay-head"><Button className="bgb-back" variant="bare" size={36} icon="back" label="All licenses" onClick={back} /><h3>{license.name}</h3><strong>{money(license.priceMinor)}</strong></div>
-    <Files files={license.files} />
-    <ul className="bgb-highlights">{license.highlights.map(line => <li key={line}>{line.replace(/\.$/, "")}</li>)}</ul>
+    <p className="bgb-gist">{filesText(license.files)}<br />{limitsLine(license)}{license.limits.videoStreams === 0 && ", not monetized"}<br />{license.term}</p>
     <button type="button" className="bgb-link" onClick={readLicense}>Read the full license</button>
     <form ref={form} noValidate onSubmit={pay}>
       <Field label="Full legal name" placeholder="Full legal name" name="legalName" autoComplete="name" maxLength={120} value={draft.legalName} onChange={legalName => change({ legalName })} />
@@ -173,7 +171,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
       {license.tier === "EXCLUSIVE" && offer.priorLicenses > 0 && <p className="bgb-fine">{offer.priorLicenses === 1 ? "1 earlier license of this beat stays valid until it ends." : `${offer.priorLicenses} earlier licenses of this beat stay valid until they end.`}</p>}
       <label className="bgb-accept">
         <input type="checkbox" name="accept" checked={accept} onChange={event => { setNotice(""); setAccept(event.target.checked); }} />
-        <span>I am at least 18 and I agree to the <button type="button" className="bgb-link" onClick={readLicense}>{license.name} license</button> with @{handle} and the {termsLink}.</span>
+        <span>I am at least 18 and I agree to the {license.name} license with @{handle} and the {termsLink}.</span>
       </label>
       {notice && <p className="bgb-notice" role="alert">{notice}</p>}
       <Button type="submit" variant="primary" size={48} disabled={busy || countryClosed}>{busy ? "Opening payment…" : `Pay ${money(license.priceMinor)}`}</Button>

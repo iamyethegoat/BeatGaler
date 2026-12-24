@@ -1,73 +1,71 @@
 // «Sell»: the one window that puts beats on sale, whether it is the beat open in Edit or a whole selection. Its licenses come filled in,
-// so most of the time it is one press.
+// so most of the time it is one press. What is still missing goes under them, a row each with what solves it.
 import { useState, type ReactNode } from "react";
 import { Button, GlassObject, List, Row, Switch } from "../../../design-system/components";
 import { LicenseRows } from "./LicenseRows";
-import type { FileClass, LicenseTier } from "../licenses";
+import { FILE_NAME, LICENSES, type FileClass } from "../licenses";
 import { anyOn, type Prices } from "./prices";
+import type { SaleBeat } from "./selectedBeats";
 import "./selling.css";
 
-export const RIGHTS = "I made this beat or have all the rights to sell it, including any samples.";
-export const RIGHTS_MANY = "I made these beats or have all the rights to sell them, including any samples.";
+const beatsWord = (n: number) => `${n} beat${n === 1 ? "" : "s"}`;
+/** The licenses for sale that bring this file. */
+const sellersOf = (prices: Prices, file: FileClass) => LICENSES.filter(({ tier, files }) => prices[tier].on && files.includes(file));
 
-/** Said while the producer is not ready: prices can be set already. */
-export const ConnectLine = ({ onConnect }: { onConnect: () => void }) => (
-  <div className="bgsl-connect"><span>Connect Stripe to get paid. Until then, buyers don't see your prices.</span><Button size={36} onClick={onConnect}>Connect Stripe</Button></div>
-);
+function SellWindow({ title, prices, onChange, project, connect, rows, fine, error, busy, ready, action, onSell, onClose }: {
+  title: string; prices: Prices; onChange: (prices: Prices) => void; project?: boolean; /** Only while the producer can't be paid yet. */ connect?: () => void;
+  rows: ReactNode[]; fine: string; error: string | null; busy: boolean; ready: boolean; action: string; onSell: () => void; onClose?: () => void;
+}) {
+  if (connect) rows = [...rows, <Row key="connect" hover={false} title="Connect Stripe" note="Nobody can buy until you do" end={<Button size={36} disabled={busy} onClick={connect}>Connect</Button>} />];
+  return <GlassObject size="small" title={title} onClose={onClose}>
+    <div className="bgsl-window">
+      <LicenseRows prices={prices} onChange={onChange} project={project} />
+      {rows.some(Boolean) && <List>{rows}</List>}
+      {error && <p className="bgo-error" role="alert">{error}</p>}
+      <Button className="bgo-wide" variant="primary" size={48} disabled={busy || !ready || !anyOn(prices)} onClick={onSell}>{action}</Button>
+      <p className="bgsl-fine">{fine}</p>
+    </div>
+  </GlassObject>;
+}
 
-export function SellOne({ name, initial, onSale, isPublic, address, project, connect, busy, error, missingOf, onSell, onClose }: {
-  name: string; initial: Prices; /** Already on sale: its prices are being changed. */ onSale: boolean; isPublic: boolean; /** Where it shows once public. */ address: string;
+export function SellOne({ initial, onSale, isPublic, address, project, connect, busy, error, files, onAddFile, onSell, onClose }: {
+  initial: Prices; /** Already on sale: its prices are being changed. */ onSale: boolean; isPublic: boolean; /** Where it shows once public. */ address: string;
   /** The beat has a project: whether Exclusive includes it. Absent without one. */ project?: boolean;
-  connect?: () => void; busy: boolean; error: string | null; /** How a file the beat lacks is shown; nothing if it has it. */ missingOf: (file: FileClass) => ReactNode;
+  connect?: () => void; busy: boolean; error: string | null; /** Whether the beat has each file, or gets it with Edit's Save. */ files: Record<FileClass, boolean | "on Save">; onAddFile: (file: FileClass) => void;
   onSell: (prices: Prices, includeProject: boolean) => void; onClose: () => void;
 }) {
   const [prices, setPrices] = useState(initial);
   const [includeProject, setIncludeProject] = useState(project ?? false);
-  return (
-    <GlassObject size="small" title={onSale ? "Prices" : "Sell this beat"} onClose={busy ? undefined : onClose}>
-      <div className="bgsl-window">
-        <LicenseRows prices={prices} onChange={setPrices} fileOf={missingOf} project={includeProject} />
-        {project !== undefined && prices.EXCLUSIVE.on && <List><Row hover={false} title="Project with Exclusive" note="The buyer also gets your project file" end={<Switch label="Include the project with Exclusive" checked={includeProject} onChange={setIncludeProject} />} /></List>}
-        {connect && <ConnectLine onConnect={connect} />}
-        {!isPublic && <p className="bgo-text">Only public beats are sold. <b>{name}</b> will show on <b>{address}</b>.</p>}
-        <p className="bgo-text">{RIGHTS}</p>
-        {error && <p className="bgo-error" role="alert">{error}</p>}
-        <Button className="bgo-wide" variant="primary" size={48} disabled={busy || !anyOn(prices)} onClick={() => onSell(prices, project !== undefined && includeProject)}>
-          {busy ? "Saving…" : !isPublic ? "Make public and sell" : onSale ? "Save" : "Put on sale"}</Button>
-      </div>
-    </GlassObject>
-  );
+  const missing = (["MP3", "WAV", "STEMS"] as const).filter((file) => files[file] !== true && sellersOf(prices, file).length);
+  const needs = (file: FileClass) => { const [first, ...more] = sellersOf(prices, file); return more.length ? `${first.name} and up need it` : `${first.name} needs it`; };
+  return <SellWindow title={onSale ? "Prices" : "Sell this beat"} prices={prices} onChange={setPrices} project={includeProject} connect={connect} error={error} busy={busy} ready onClose={busy ? undefined : onClose}
+    rows={[
+      ...missing.map((file) => <Row key={file} hover={false} title={FILE_NAME[file]} note={files[file] ? "Added when you save the beat" : needs(file)}
+        end={files[file] ? undefined : <Button size={36} label={`Add ${FILE_NAME[file]}`} onClick={() => onAddFile(file)}>Add</Button>} />),
+      project !== undefined && prices.EXCLUSIVE.on && <Row key="project" hover={false} title="Project" note="Include it with Exclusive" end={<Switch label="Include the project with Exclusive" checked={includeProject} onChange={setIncludeProject} />} />,
+    ]}
+    action={busy ? "Saving…" : !isPublic ? "Make public and sell" : onSale ? "Save" : "Put on sale"} onSell={() => onSell(prices, project !== undefined && includeProject)}
+    fine={`${isPublic ? "" : `It will show on ${address}. `}I made this beat or have all the rights to sell it, including any samples.`} />;
 }
 
-export type Lacking = Partial<Record<FileClass, number>>;
-export function SellMany({ initial, count, privateCount, copies, lacking, address, connect, progress, error, onSell, onClose }: {
-  initial: Prices; /** The producer's own beats of the selection; null while they are read. */ count: number | null; privateCount: number; /** Saved copies of other people's beats, never sold. */ copies: number;
-  /** How many beats lack each file. */ lacking: Lacking; address: string; connect?: () => void; /** Beats done, while they are being put on sale. */ progress: number | null; error: string | null;
+export function SellMany({ initial, beats, copies, connect, progress, error, onSell, onClose }: {
+  initial: Prices; /** The producer's own beats of the selection; null while they are read. */ beats: readonly SaleBeat[] | null; /** Saved copies of other people's beats, never sold. */ copies: number;
+  connect?: () => void; /** Beats done, while they are being put on sale. */ progress: number | null; error: string | null;
   onSell: (prices: Prices, makePublic: boolean) => void; onClose: () => void;
 }) {
   const [prices, setPrices] = useState(initial);
   const [makePublic, setMakePublic] = useState(true);
-  const going = count === null ? 0 : makePublic ? count : count - privateCount;
-  const beats = (n: number) => `${n} beat${n === 1 ? "" : "s"}`;
+  const hidden = beats?.filter((beat) => !beat.public).length ?? 0;
+  const going = beats ? beats.length - (makePublic ? 0 : hidden) : 0;
   const busy = progress !== null;
-  const lackingOf = (tier: LicenseTier) => {
-    const need = tier === "BASIC" ? 0 : Math.max(lacking.WAV ?? 0, tier === "PREMIUM" ? 0 : lacking.STEMS ?? 0);
-    const file = tier === "PREMIUM" || (lacking.STEMS ?? 0) < (lacking.WAV ?? 0) ? "WAV" : "stems";
-    return need ? <span className="bgsl-missing">{need === count ? `no ${file} yet` : `${need} without ${file}`}</span> : null;
-  };
-  return (
-    <GlassObject size="small" title={count === null ? "Sell" : `Sell ${beats(count)}`} onClose={onClose}>
-      <div className="bgsl-window">
-        <LicenseRows prices={prices} onChange={setPrices} noteOf={lackingOf} />
-        {Boolean(lacking.WAV || lacking.STEMS) && <p className="bgo-text">A license goes on sale by itself when you add its missing file in Edit.</p>}
-        {privateCount > 0 && <List><Row hover={false} wrap title={`Make ${beats(privateCount)} public`} note={<>Only public beats are sold. They will show on {address}</>}
-          end={<Switch label="Make the private beats public" checked={makePublic} disabled={busy} onChange={setMakePublic} />} /></List>}
-        {connect && <ConnectLine onConnect={connect} />}
-        <p className="bgo-text">{RIGHTS_MANY}{copies > 0 && ` ${copies === 1 ? "1 saved copy is" : `${copies} saved copies are`} left out.`}</p>
-        {error && <p className="bgo-error" role="alert">{error}</p>}
-        <Button className="bgo-wide" variant="primary" size={48} disabled={busy || !going || !anyOn(prices)} onClick={() => onSell(prices, makePublic)}>
-          {busy ? `${progress} of ${going} on sale…` : count === null ? "Reading your selection…" : going ? `Put ${beats(going)} on sale` : "No public beats to sell"}</Button>
-      </div>
-    </GlassObject>
-  );
+  const lacks = (file: FileClass, has: (beat: SaleBeat) => boolean) => (sellersOf(prices, file).length ? beats?.filter((beat) => !has(beat)).length ?? 0 : 0);
+  const without = [[lacks("WAV", (beat) => beat.hasWav), "WAV"], [lacks("STEMS", (beat) => beat.hasStems), "stems"]].flatMap(([n, file]) => (n ? [`${n} without ${file}`] : [])).join(", ");
+  return <SellWindow title={beats ? `Sell ${beatsWord(beats.length)}` : "Sell"} prices={prices} onChange={setPrices} connect={connect} error={error} busy={busy} ready={going > 0} onClose={onClose}
+    rows={[
+      hidden > 0 && <Row key="public" hover={false} title={`Make ${beatsWord(hidden)} public`} note="Only public beats are sold"
+        end={<Switch label="Make the private beats public" checked={makePublic} disabled={busy} onChange={setMakePublic} />} />,
+      without && <Row key="files" hover={false} wrap title={without} note="Those licenses start when you add the files" />,
+    ]}
+    action={busy ? `${progress} of ${going} on sale…` : !beats ? "Reading your selection…" : going ? `Put ${beatsWord(going)} on sale` : "No public beats to sell"} onSell={() => onSell(prices, makePublic)}
+    fine={`I made these beats or have all the rights to sell them, including any samples.${copies ? ` ${copies === 1 ? "1 saved copy is" : `${copies} saved copies are`} left out.` : ""}`} />;
 }

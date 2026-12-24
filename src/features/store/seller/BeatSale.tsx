@@ -1,6 +1,6 @@
 // «For sale» inside Edit: one row under the cover with its switch. On opens the window with the licenses already filled in; off takes the
 // beat off sale at once. The row itself opens the window to change prices.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { Beat } from "../../../types";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
@@ -35,6 +35,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
   const isPublic = beat.visibility === "PUBLIC" || Boolean(listing?.public);
   const ready = known?.sellerState === "READY";
   const has: Record<FileClass, boolean> = { MP3: Boolean(beat.assets?.master), WAV: beat.has_wav, STEMS: beat.has_stems, PROJECT: Boolean(beat.assets?.project) };
+  const files = Object.fromEntries((Object.keys(SLOT) as FileClass[]).map((file) => [file, has[file] || (pending[SLOT[file]] ? "on Save" : false)])) as Record<FileClass, boolean | "on Save">;
 
   const save = async (tiers: ReturnType<typeof listingTiers>, includeProject = false) => {
     setBusy(true); setError(null);
@@ -54,11 +55,6 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
     setOpen(false);
     onConnect();
   };
-  /** A missing file is the button that adds it, in its own place. */
-  const missingOf = (file: FileClass): ReactNode => has[file] ? null
-    : pending[SLOT[file]] ? <span className="bgsl-missing">{fileWord(file)} on Save</span>
-    : <button type="button" className="bgsl-add" onClick={() => onPickFile(SLOT[file])}>Add {fileWord(file)}</button>;
-
   const available = listing?.tiers.filter((tier) => tier.available) ?? [];
   const waiting = listing && onSale && !available.length ? listing.tiers.find((tier) => tier.missing.length)?.missing[0] : undefined;
   const status = read === null ? "…" : !listing ? "Couldn't read its prices"
@@ -73,12 +69,12 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
   return (
     <section className="bgsl-row" aria-label="For sale" data-prevent-enter-save="true">
       <List>
-        <Row hover={usable} title="For sale" note={<span data-tone={available.length ? "money" : onSale ? "warn" : undefined}>{status}</span>} onClick={openWindow}
+        <Row hover={usable} title="For sale" note={<span data-tone={available.length ? "money" : undefined}>{status}</span>} onClick={openWindow}
           end={<span onClick={(event) => event.stopPropagation()}>{onSale && usable && <Button variant="ghost" onClick={openWindow}>Prices</Button>}<Switch label="For sale" checked={onSale && !listing?.soldExclusive} disabled={!usable} onChange={(on) => { if (on) openWindow(); else void save({}); }} /></span>} />
       </List>
       {open && listing && <OverLayer onClose={() => { if (!busy) setOpen(false); }}>
-        <SellOne name={beat.name} initial={onSale ? pricesOf(listing.tiers, prices()) : prices()} onSale={onSale} isPublic={isPublic} address={address}
-          project={has.PROJECT ? listing.tiers.some((tier) => tier.includeProject) : undefined} connect={ready ? undefined : () => void connect()} busy={busy} error={error} missingOf={missingOf}
+        <SellOne initial={onSale ? pricesOf(listing.tiers, prices()) : prices()} onSale={onSale} isPublic={isPublic} address={address}
+          project={has.PROJECT ? listing.tiers.some((tier) => tier.includeProject) : undefined} connect={ready ? undefined : () => void connect()} busy={busy} error={error} files={files} onAddFile={(file) => onPickFile(SLOT[file])}
           onSell={(chosen, includeProject) => void save(listingTiers(chosen), includeProject)} onClose={() => setOpen(false)} />
       </OverLayer>}
     </section>

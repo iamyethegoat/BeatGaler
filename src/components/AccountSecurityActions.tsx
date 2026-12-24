@@ -109,10 +109,9 @@ export default function AccountSecurityActions({ model: m, account, plan }: { mo
       <Row hover={false} title="Delete account"
         end={<Button size={36} variant="danger" disabled={busy} aria-expanded={m.openForm === "delete"} onClick={() => { setTypedName(""); m.toggle("delete"); }}>Delete</Button>} />
       {m.openForm === "delete" && <FormBlock name="delete">
-        <FormNote tone="warn">You lose your beats, folders, links and profile right away. This can't be undone.</FormNote>
-        {paying && <FormNote>Your paid plan ends now. No more charges, and no refund for the time left.</FormNote>}
-        <FormNote>Download what you want to keep first. Copies other people saved stay with them.</FormNote>
-        <FormNote>We keep your {account.email && "email, "}username, payment records and stored files. None of it shows in BeatGaler.{account.email && " You can't sign up again with this email."}</FormNote>
+        <FormNote tone="warn">You lose your beats, folders, links and profile right away. This can't be undone. Download what you want to keep first.</FormNote>
+        {paying && <FormNote>Your paid plan ends now: no more charges, no refund for the time left.</FormNote>}
+        <FormNote>We keep your {account.email && "email, "}username, payment records and stored files. Copies other people saved stay with them.{account.email && " You can't sign up again with this email."}</FormNote>
         {/* With a password it confirms; without one, the name, and then the provider asks. */}
         {identity || <SettingsField placeholder={`Type ${name}`} value={typedName} onChange={setTypedName} autoComplete="off" />}
         <FormActions>

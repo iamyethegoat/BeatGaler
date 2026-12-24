@@ -19,6 +19,7 @@ export const licenseTitle = (tier: string) => `${licenseName(tier)} license`;
 export const FILE_NAME: Readonly<Record<FileClass, string>> = { MP3: "MP3", WAV: "WAV", STEMS: "Stems", PROJECT: "Project" };
 /** The same inside a sentence: «MP3, WAV, stems». */
 export const fileWord = (file: FileClass) => (file === "STEMS" || file === "PROJECT" ? FILE_NAME[file].toLowerCase() : file);
+export const filesText = (files: readonly FileClass[]) => files.map(fileWord).join(", ");
 
 /** «$29», «$29.50», «$1,200»: always US dollars. */
 export const money = (minor: number) => `$${(minor / 100).toLocaleString("en-US", { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;

@@ -1,7 +1,7 @@
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Button, Chip, GlassObject } from "../../design-system/components";
 import type { PublicBeat } from "./publicProfileApi";
-import { BuyBeat } from "../store/buy/BeatStore";
+import { BuyBeat, useForSale } from "../store/buy/BeatStore";
 
 export interface VisitorActions {
   signedIn: boolean;
@@ -20,13 +20,14 @@ export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isO
 export function VisitorBeatObject({ beat, cover, tagColors, onClose, onEdit, onPlay, onDownload, onSaveCopy, onReport, saving }: {
   beat: PublicBeat; cover?: string; /** By normalised name. */ tagColors: Readonly<Record<string, string>>; /** The owner's own beat, opened by its link. */ onEdit?: () => void; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
 }) {
+  const forSale = useForSale(beat.beatId);
   return <ObjectLayer kind="beat" onClose={onClose}>
     <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose}>
       <div className="bgo-beat">
         <div className="bgo-beat-left">
           <div className="bgo-beat-cover">{cover && <img src={cover} alt="" />}</div>
           <div className="bgo-acts">
-            <Button size={36} variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
+            <Button size={36} variant={forSale ? undefined : "primary"} icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
             {onEdit && <Button size={36} icon="edit" onClick={onEdit}>Edit</Button>}
             {onDownload && <Button size={36} icon="download" label="Download" onClick={onDownload} />}
             {onSaveCopy && <Button size={36} disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}

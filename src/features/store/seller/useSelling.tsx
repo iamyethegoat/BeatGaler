@@ -59,14 +59,14 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
     place: { first, pane: <SellingPane accountId={accountId} api={service} status={status} onStatus={setStatus} view={view} onView={setView}
       requireProfile={requireProfile && (() => { if (!requireProfile()) return false; show(false); return true; })}
       onChooseBeats={() => { show(false); startSelecting(); }} /> },
-    layer: bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} address={address} requireProfile={requireProfile} connect={ready ? undefined : connect}
+    layer: bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={ready ? undefined : connect}
       onClose={() => setBulk(false)} onDone={(notice) => { setBulk(false); finishSelection(); refresh(); notify(notice); }} />,
   };
 }
 
 /** «Sell» on a selection: reads every beat of it, says what will happen and does it. */
-function BulkSell({ service, mutations, accountId, address, requireProfile, connect, onClose, onDone }: {
-  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; address: string; requireProfile?: () => boolean; connect?: () => void;
+function BulkSell({ service, mutations, accountId, requireProfile, connect, onClose, onDone }: {
+  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: () => void;
   onClose: () => void; onDone: (notice: Notice) => void;
 }) {
   const [all, setAll] = useState<SaleBeat[] | null>(null);
@@ -81,7 +81,6 @@ function BulkSell({ service, mutations, accountId, address, requireProfile, conn
     return () => { closed.current = true; controller.abort(); };
   }, [service]);
   const mine = useMemo(() => all?.filter((beat) => !beat.copy) ?? null, [all]);
-  const lacking = { WAV: mine?.filter((beat) => !beat.hasWav).length, STEMS: mine?.filter((beat) => !beat.hasStems).length };
   const sell = async (prices: Prices, publish: boolean) => {
     const beats = mine?.filter((beat) => beat.public || publish) ?? [];
     if (beats.some((beat) => !beat.public) && requireProfile?.()) { onClose(); return; }
@@ -94,8 +93,8 @@ function BulkSell({ service, mutations, accountId, address, requireProfile, conn
   };
   return (
     <ObjectLayer kind="meta" onClose={onClose}>
-      <SellMany initial={initial} count={mine?.length ?? null} privateCount={mine?.filter((beat) => !beat.public).length ?? 0} copies={(all?.length ?? 0) - (mine?.length ?? 0)} lacking={lacking}
-        address={address} connect={connect && (() => { onClose(); connect(); })} progress={progress} error={error} onSell={(prices, publish) => void sell(prices, publish)} onClose={onClose} />
+      <SellMany initial={initial} beats={mine} copies={(all?.length ?? 0) - (mine?.length ?? 0)}
+        connect={connect && (() => { onClose(); connect(); })} progress={progress} error={error} onSell={(prices, publish) => void sell(prices, publish)} onClose={onClose} />
     </ObjectLayer>
   );
 }

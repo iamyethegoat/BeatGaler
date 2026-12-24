@@ -36,12 +36,6 @@
 .bgo-hint[data-tone="error"], .bgo-error { color: var(--bg-red); }
 .bgo-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 22px; }
 .bgo-chips > small { font-size: 12px; color: var(--bg-text-3); }
-.bgo-visibility { position: relative; }
-.bgo-visibility > .bgo-visibility-save {
-  position: absolute; z-index: 1; bottom: calc(100% + 4px); inset-inline-start: 0; width: 50%;
-}
-.bgo-visibility[data-privacy="PUBLIC"] > .bgo-visibility-save { inset-inline-start: 50%; }
-.bgo-line { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .bgo-off { display: inline-flex; opacity: .5; pointer-events: none; }
 .bgo-beat .bg-list { margin-bottom: 8px; }
 .bgo-pending { color: var(--bg-yellow); }

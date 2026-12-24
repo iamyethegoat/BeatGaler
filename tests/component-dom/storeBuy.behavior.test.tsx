@@ -145,7 +145,7 @@ async function fillIn({ email = true } = {}) {
 it("compares the licenses at a glance: files, limits and price; and the exclusive says what it is", async () => {
   await sheet();
   const rows = [...document.querySelectorAll(".bgb-tiers button")].map(item => item.textContent);
-  expect(rows).toEqual(["BasicMP3$29100K streams · 2K sales · 1 video", "PremiumMP3WAV$49.50100K streams · 2K sales · 1 video", "ExclusiveMP3WAVStemsProject$499No limits. Nobody else can buy it after you"]);
+  expect(rows).toEqual(["Basic$29MP3100K streams · 2K sales · 1 video", "Premium$49.50MP3, WAV100K streams · 2K sales · 1 video", "Exclusive$499MP3, WAV, stems, projectNo limits, and nobody else can buy it"]);
 });
 
 it("without an account: sends what the buyer saw and wrote, remembers the purchase and leaves for the payment page", async () => {

@@ -68,4 +68,7 @@
   .bgp-name > h1 { font-size: 28px; }
   .bgp .bgo-beat { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
-@media (max-width: 359px) { .bgp .bgs-header:has(.bg-brand) .bgs-tools > [aria-label="Copy link"] { display: none; } }
+@media (max-width: 359px) {
+  .bgp .bgs-header:has(.bg-brand) .bgs-tools > [aria-label="Copy link"] { display: none; }
+  .bgp .bgs-header:has(.bg-brand) :is(.bgs-header-row, .bgs-tools) { column-gap: 6px; }
+}
