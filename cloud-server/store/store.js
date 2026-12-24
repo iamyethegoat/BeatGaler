@@ -119,6 +119,11 @@ const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, ch
     terms_version, signed_at, closed_at
   FROM store_sellers WHERE user_id = $1`;
 
+// Lo que el pedido enseña del beat además del nombre: BPM (número) y tonalidad, o null.
+function beatFactsOf({ bpm, key }) {
+  const n = Number(bpm);
+  return { bpm: bpm !== '' && bpm !== null && Number.isFinite(n) && n > 0 ? n : null, key: typeof key === 'string' && key.trim() ? key.trim().slice(0, 32) : null };
+}
 // El título del beat en una línea, apto para el contrato (sin llaves ni barras de tabla).
 const titleOf = (name) => name.replace(/[{}|\r\n]/g, ' ');
 const nameOfDoc = (legacyJson) => {
@@ -398,7 +403,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
       buyerName, beatTitle, priceMinor: t.priceMinor, date: at, orderId, priorLicenses });
     const license = { ...licenses.summaryOf(tier, { includeProject: t.includeProject, sellerCountry: seller.country }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
-      ...(tier === 'EXCLUSIVE' && { priorLicenses }) };
+      ...(tier === 'EXCLUSIVE' && { priorLicenses }), beat: beatFactsOf(f) };
     const fee = licenses.feeOf(t.priceMinor);
 
     await sharedTx(pool, 'store', async (client) => {
@@ -461,9 +466,9 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   async function myOrders({ userId }) {
     const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, currency, license_json, created_at, paid_at, delivered_at, copy_beat_id, token_kek_version
       FROM store_orders WHERE buyer_user_id = $1 AND status <> 'EXPIRED' ORDER BY created_at DESC LIMIT ${LIST_MAX}`, [userId])).rows;
-    return { orders: rows.map((r) => ({
-      orderId: r.order_id, status: r.status, beatName: r.beat_name, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
-      sellerHandle: JSON.parse(r.license_json).sellerHandle ?? null, createdAt: iso(r.created_at), paidAt: iso(r.paid_at), delivered: r.delivered_at !== null,
+    return { orders: rows.map((r) => ({ r, l: JSON.parse(r.license_json) })).map(({ r, l }) => ({
+      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
+      sellerHandle: l.sellerHandle ?? null, createdAt: iso(r.created_at), paidAt: iso(r.paid_at), delivered: r.delivered_at !== null,
       copyBeatId: r.copy_beat_id, orderPath: orderPath(tokens.tokenFor(r.order_id, r.token_kek_version).token),
     })) };
   }

@@ -25,6 +25,8 @@ const { createModerationCli } = require('../operator/moderation-cli');
 const { prepareLab, modules, nativeLibrary, hdrOf, drain, sharing, linkFor, currentFile, key, sha } = require('./helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 const { storeLab, SECRET, WEB } = require('./helpers/store-lab.cjs');
+const { createPublicGallery } = require('../catalog/public-gallery');
+const { createCursorSigner } = require('../catalog/cursor');
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-cloud-tests --integration) is required');
@@ -79,6 +81,14 @@ test('comprar sin cuenta: precio y archivos los fija el servidor; firma, repetic
 
   // Sin pagar: el enlace muestra el pedido, pero no hay archivos.
   assert.deepEqual([(await s.delivery.open({ token, originKey: 'o' })).order.status, slotsOf(await s.delivery.open({ token, originKey: 'o' }))], ['PENDING', []]);
+  // El pedido dice qué beat es con el id que usa el perfil público, su BPM (número) y su tonalidad (aquí no tiene).
+  const shown = (await s.delivery.open({ token, originKey: 'o' })).order;
+  assert.deepEqual([shown.beatId, shown.bpm, shown.key], [beat, 140, null]);
+  // El perfil público anuncia la tienda solo cuando está encendida.
+  const galleryWith = (store) => createPublicGallery({ pool, libraryTx: createLibraryTx({ pool, authority: s.m.a, variant: 'public' }), sharedMedia: { issueSharedAccessMany: async () => [] },
+    cursorSigner: createCursorSigner({ keys: [{ kid: 'k1', secret: crypto.randomBytes(32) }] }), store });
+  const [withStore, without] = [await galleryWith(true).profile({ handle: A.handle }), await galleryWith(false).profile({ handle: A.handle })];
+  assert.deepEqual([withStore.capabilities, 'capabilities' in without, withStore.profile.handle], [{ store: true }, false, A.handle]);
   await rejects(s.delivery.access({ token, slots: ['MASTER'], originKey: 'o' }), 'ORDER_NOT_AVAILABLE');
 
   // Webhook: sin firma válida no entra nada.
@@ -150,7 +160,7 @@ test('comprar con cuenta: copia comprada que no cuenta en el límite; el vendedo
   assert.deepEqual([await plays(B.userId, copy.beatId, 'MASTER'), await plays(B.userId, copy.beatId, 'FILES:0')], [true, true]);
   assert.deepEqual(await one('SELECT via_kind, purchase_order_id::text AS o, source_owner_id FROM catalog_beat_copies WHERE user_id = $1 AND beat_id = $2', [B.userId, copy.beatId]), { via_kind: 'PURCHASE', o: order.orderId, source_owner_id: A.userId });
   assert.deepEqual((await pool.query("SELECT DISTINCT reason FROM catalog_key_holds WHERE holder_user_id = $1 AND state = 'ACTIVE'", [B.userId])).rows, [{ reason: 'PURCHASED' }]);
-  assert.deepEqual((await s.store.myOrders({ userId: B.userId })).orders.map((o) => [o.orderId, o.status, o.copyBeatId, o.orderPath]), [[order.orderId, 'PAID', copy.beatId, order.orderPath]]);
+  assert.deepEqual((await s.store.myOrders({ userId: B.userId })).orders.map((o) => [o.orderId, o.status, o.copyBeatId, o.orderPath, o.beatId, o.bpm, o.key]), [[order.orderId, 'PAID', copy.beatId, order.orderPath, beat, 140, null]]);
   assert.deepEqual((await s.store.sales({ userId: A.userId })).sales.map((x) => [x.orderId, x.amountMinor, x.feeMinor]), [[order.orderId, 4900, 0]]);
   // La compra no ocupa el límite de copias del plan: con límite 1, todavía guarda una copia gratis.
   const limited = modules(pool, { maxCopies: 1 }).copies;
