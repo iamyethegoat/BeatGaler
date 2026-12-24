@@ -217,6 +217,7 @@ try {
           await browser.execute(() => sessionStorage.clear());
           await browser.url(APP + route);
           for (const step of steps) await step(browser);
+          if (route.startsWith('/tests/visual/')) await browser.execute((value) => { document.documentElement.dataset.theme = value; }, theme); // esas páginas no leen el tema guardado
         };
         // Vite prepara dependencias la primera vez que aparecen y recarga la página a medias: un segundo intento, y si falla se dice.
         try { await open().catch(open); } catch (error) { problems.push(`${id}: ${String(error.message).split('\n')[0]}`); }
