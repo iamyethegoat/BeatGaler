@@ -82,9 +82,12 @@ test('cliente de Stripe: la cuenta del productor por Accounts v2 (alta, enlace, 
   const { id } = await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' });
   assert.match(id, /^acct_/);
   assert.deepEqual([fake.calls.at(-1).route, fake.calls.at(-1).headers['stripe-version'], fake.calls.at(-1).headers['idempotency-key'], fake.calls.at(-1).headers['stripe-account'], fake.calls.at(-1).body],
-    ['POST /v2/core/accounts', API_VERSION, 'bg-seller-u1', undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
+    ['POST /v2/core/accounts', API_VERSION, `bg-seller-${crypto.createHash('sha256').update(JSON.stringify(['u1', 'mx', 'Ana Seller'])).digest('hex')}`, undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
       configuration: { merchant: { capabilities: { card_payments: { requested: true } } } }, defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } }, metadata: { beatgaler_user_id: 'u1' } }]);
   assert.equal((await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' })).id, id, 'the same producer never gets two accounts');
+  // Otro país u otro nombre es otra petición para Stripe (repetir la clave con otro cuerpo sería un error suyo).
+  const keyOf = async (input) => { await stripe.createAccount(input).catch(() => {}); return fake.calls.at(-1).headers['idempotency-key']; };
+  assert.equal(new Set([await keyOf({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' }), await keyOf({ country: 'US', userId: 'u1', displayName: 'Ana Seller' }), await keyOf({ country: 'MX', userId: 'u1', displayName: 'Ana S.' })]).size, 3);
   // Recién creada: faltan los datos del productor. Tras el alta cobra; en revisión ni cobra ni se le pide nada.
   assert.deepEqual(await stripe.retrieveAccount(id), { id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, country: 'MX', countrySupported: true });
   assert.deepEqual(fake.calls.at(-1).query, { 'include[0]': 'configuration.merchant', 'include[1]': 'identity' });
@@ -119,6 +122,7 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
     c.form['metadata[beatgaler_order_id]'], c.form['payment_intent_data[metadata][beatgaler_order_id]'], c.form.client_reference_id, c.form.expires_at],
   ['acct_1A', 'bg-order-ord-1', `Bearer ${secretKey}`, 'payment', '4900', 'usd', 'ord-1', 'ord-1', 'ord-1', '1800000000']);
   assert.ok(!Object.keys(c.form).some((k) => k.includes('application_fee')), 'commission 0 sends no fee');
+  assert.deepEqual(Object.entries(c.form).filter(([k]) => k.startsWith('payment_method_types')), [['payment_method_types[0]', 'card']], 'card only: the payment is known at once');
   await stripe.createCheckoutSession({ ...order, feeMinor: 490 });
   assert.equal(calls.at(-1).form['payment_intent_data[application_fee_amount]'], '490', 'the single switch for a future commission');
   await stripe.refundPayment({ account: 'acct_1A', paymentIntent: 'pi_1', orderId: 'ord-1' });
@@ -131,4 +135,14 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
   await assert.rejects(stripe.retrieveAccount('acct_1A'), (e) => e.code === 'NETWORK' && e.retryable && !e.message.includes('sk_test'));
   await assert.rejects(stripe.createCheckoutSession({ ...order, account: 'acct_1A/../x' }), (e) => e.code === 'ACCOUNT_INVALID');
   assert.throws(() => createStripeClient({ secretKey: 'pk_test_notasecretkey' }));
+});
+
+test('correo de una compra: el enlace del pedido es un enlace, no un código, y no dice «si no lo pediste»', () => {
+  const { renderAccountEmail } = require('../account-email-ses');
+  const url = 'https://beatgaler.com/o/AAAAAAAAAAAAAAAAAAAAAA';
+  const mail = renderAccountEmail('store_purchase', url);
+  assert.ok(mail.html.includes(`<a href="${url}"`) && mail.text.includes(url));
+  assert.doesNotMatch(mail.html + mail.text, /did not request|letter-spacing:6px/);
+  // Los correos con código siguen igual.
+  assert.match(renderAccountEmail('password_reset', '123456').html, /letter-spacing:6px[^>]*>123456</);
 });

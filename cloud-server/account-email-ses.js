@@ -41,8 +41,9 @@ const EMAIL_TEMPLATES = Object.freeze({
     name: 'STORE_PURCHASE',
     heading: 'Your purchase is ready',
     subject: 'Your BeatGaler purchase',
-    intro: 'Thanks for your purchase. Open this personal link to download your files and your license. Keep it private: anyone with the link can download them:',
+    intro: 'Thanks for your purchase. Open your personal link to download your files and your license. Keep it private: anyone with the link can download them.',
     requiresToken: true,
+    link: 'Open your purchase', // el «token» es una URL: se pinta como enlace, no como código
   }),
   // Ola 4 · avisos de denuncias (moderation-mail.js). Sin datos de la otra parte: el contacto es solo a través de BeatGaler.
   ...moderationTemplates({
@@ -78,10 +79,12 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-// Diseño único de los correos de cuenta: centrado, sin enlaces ni botones.
-function layoutHtml({ heading, intro, token, notes }) {
+// Diseño único de los correos de cuenta: centrado. Solo el de una compra lleva un enlace (link: su texto; token: la URL).
+function layoutHtml({ heading, intro, token, notes, link = null }) {
   const noteHtml = notes.map((note, index) => `<p style="margin:0 0 ${index === notes.length - 1 ? 38 : 22}px;font-size:${index === 0 ? 15 : 14}px;line-height:23px;color:#6b7280;">${escapeHtml(note)}</p>`).join('');
-  const tokenHtml = token ? `<div style="margin:0 0 30px;font-size:42px;line-height:50px;font-weight:700;letter-spacing:6px;color:#111111;white-space:nowrap;">${token}</div>` : '';
+  const tokenHtml = token && link
+    ? `<p style="margin:0 0 30px;font-size:16px;line-height:24px;"><a href="${token}" style="color:#111111;font-weight:700;text-decoration:underline;">${escapeHtml(link)}</a></p>`
+    : token ? `<div style="margin:0 0 30px;font-size:42px;line-height:50px;font-weight:700;letter-spacing:6px;color:#111111;white-space:nowrap;">${token}</div>` : '';
   return `<!doctype html>
 <html>
 <body style="margin:0;padding:0;background-color:#ffffff;color:#111111;font-family:Arial,Helvetica,sans-serif;">
@@ -158,6 +161,10 @@ function renderAccountEmail(kind, token, expiresAt) {
   }
   if (kind === 'email_verification') return renderVerificationEmail(template, rawToken);
   const safeToken = escapeHtml(rawToken);
+  if (template.link) {
+    return { template_name: template.name, subject: template.subject, text: `${template.intro}\n\n${rawToken}`,
+      html: layoutHtml({ heading: template.heading, intro: template.intro, token: safeToken, notes: [], link: template.link }) };
+  }
   return {
     template_name: template.name,
     subject: template.subject,

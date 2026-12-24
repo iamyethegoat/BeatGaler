@@ -19,6 +19,7 @@ const { catalogLimits } = require('../access-runtime.js');
 const { buildStoreServices } = require('../store');
 const { createStoreRouter, createStorePublicRouter } = require('../store/routes');
 const { signPayload } = require('../store/stripe');
+const { createStoreWebhooks } = require('../store/webhooks');
 const licenses = require('../store/licenses');
 const { createModerationDesk } = require('../catalog/moderation');
 const { createModerationCli } = require('../operator/moderation-cli');
@@ -200,11 +201,12 @@ test('exclusiva: dos compradores a la vez → una sola reserva; quien paga segun
   const beat = await s.forSale(A, 'Only one', { BASIC: null, EXCLUSIVE: 60000 }, { stems: true });
   assert.deepEqual((await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses.map((l) => l.tier), ['BASIC', 'EXCLUSIVE']);
 
+  const basicBefore = await s.buy(A, beat, 'BASIC', 2900, { legalName: 'Slow Payer' }); // empezó a pagar una Basic antes de venderse la exclusiva
   const race = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => s.buy(A, beat, 'EXCLUSIVE', 60000, { legalName: `Buyer ${i}` })));
   const won = race.filter((r) => r.status === 'fulfilled').map((r) => r.value);
   assert.equal(won.length, 1, 'one reservation');
   for (const r of race.filter((x) => x.status === 'rejected')) assert.equal(r.reason.code, 'EXCLUSIVE_UNAVAILABLE');
-  assert.deepEqual([s.stripe.sessions.length, (await one("SELECT count(*)::int AS n FROM store_orders WHERE tier = 'EXCLUSIVE'")).n], [1, 1], 'the losers leave no order and no payment page');
+  assert.deepEqual([s.stripe.sessions.length - 1, (await one("SELECT count(*)::int AS n FROM store_orders WHERE tier = 'EXCLUSIVE'")).n], [1, 1], 'the losers leave no order and no payment page');
 
   // La reserva caduca sin pago; otro comprador llega; después pagan LOS DOS: la exclusiva es del primero que paga y al otro se le devuelve.
   await pool.query("UPDATE store_exclusive_holds SET expires_at = now() - interval '1 minute' WHERE order_id = $1", [won[0].orderId]);
@@ -218,6 +220,12 @@ test('exclusiva: dos compradores a la vez → una sola reserva; quien paga segun
   const loser = rows.find((r) => r.status === 'REVOKED'); const winner = rows.find((r) => r.status === 'PAID');
   assert.deepEqual([loser.refund_state, loser.delivered_at, winner.delivered_at !== null], ['DONE', null, true]);
   assert.deepEqual(s.stripe.refunds.map((r) => [r.orderId, r.account]), [[loser.id, A.account]]);
+  // La Basic que se paga con la exclusiva ya vendida: no se entrega y se devuelve, como la segunda exclusiva.
+  await s.pay(basicBefore);
+  const slow = await orderRow(basicBefore.orderId);
+  assert.deepEqual([slow.status, slow.refund_state, slow.delivered_at, s.stripe.refunds.at(-1).orderId], ['REVOKED', 'DONE', null, basicBefore.orderId]);
+  assert.equal((await one("SELECT count(*)::int AS n FROM store_order_events WHERE order_id = $1 AND kind = 'EXCLUSIVE_ALREADY_SOLD'", [basicBefore.orderId])).n, 1);
+  await rejects(s.delivery.access({ token: s.tokenOf(basicBefore), slots: ['MASTER'], originKey: 'o' }), 'ORDER_NOT_AVAILABLE');
   assert.deepEqual(await one('SELECT order_id::text AS id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2', [A.userId, beat]), { id: winner.id, expires_at: null });
 
   // Vendida: el beat ya no ofrece ninguna licencia.
@@ -260,6 +268,21 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   const other = await s.seller('Other Seller');
   assert.deepEqual((await s.send('charge.refunded', { ...charge, refunded: true }, { account: other.account })).results.map((r) => r.outcome), ['IGNORED']);
   assert.equal((await orderRow(order.orderId)).status, 'PAID');
+  // El vendedor crea EN SU CUENTA otro cargo con el id de este pedido en los metadatos y lo devuelve (o se lo disputan): no es el pago del
+  // pedido, así que la compra sigue en pie.
+  const forged = { id: 'ch_forged', payment_intent: 'pi_forged_by_seller', metadata: { beatgaler_order_id: order.orderId } };
+  assert.deepEqual((await s.send('charge.refunded', { ...forged, refunded: true }, opts)).results.map((r) => r.outcome), ['IGNORED']);
+  assert.deepEqual((await s.send('charge.dispute.closed', { id: 'dp_f', ...forged, status: 'lost' }, opts)).results.map((r) => [r.outcome, r.code]), [['RETRY', 'PAYMENT_UNKNOWN']]);
+  assert.equal((await orderRow(order.orderId)).status, 'PAID');
+  assert.deepEqual(await accessOf(s, token, ['MASTER', 'FILES:0']), ['MASTER:yes', 'FILES:0:yes']);
+  // Un aviso del otro modo de Stripe (de prueba, con la clave real) se anota y no hace nada, aunque la firma valga.
+  const live = createStoreWebhooks({ store: s.store, delivery: s.delivery, secret: SECRET, livemode: true });
+  const testBody = Buffer.from(JSON.stringify({ id: 'evt_testmode_1', type: 'charge.refunded', livemode: false, account: opts.account, data: { object: { ...charge, refunded: true } } }));
+  assert.equal((await live.receive({ rawBody: testBody, signatureHeader: signPayload({ rawBody: testBody, secret: SECRET }) })).handled, false);
+  assert.deepEqual([(await one("SELECT state FROM store_webhook_events WHERE event_id = 'evt_testmode_1'")).state, (await orderRow(order.orderId)).status], ['IGNORED', 'PAID']);
+  // De un aviso se guarda solo lo que la tienda lee: ni el correo, ni el nombre, ni la calle del comprador.
+  await s.send('checkout.session.completed', { ...paid, customer_email: 'bo@buyer.invalid', customer_details: { email: 'bo@buyer.invalid', name: 'Bo Buyer', address: { country: 'US', state: 'CA', line1: '1 Secret St', postal_code: '94103' } } }, { ...opts, id: 'evt_private_1' });
+  assert.equal((await one("SELECT payload::text AS p FROM store_webhook_events WHERE event_id = 'evt_private_1'")).p.match(/buyer\.invalid|Bo Buyer|Secret St|94103/), null);
   // Devolución total: pedido cerrado, enlace sin archivos, retenciones liberadas; la copia pierde el WAV y conserva el MP3.
   assert.deepEqual((await s.send('charge.refunded', { ...charge, refunded: true }, opts)).results.map((r) => r.outcome), ['PROCESSED']);
   assert.equal((await orderRow(order.orderId)).status, 'REFUNDED');
@@ -283,6 +306,10 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   assert.equal((await orderRow(lost.orderId)).status, 'REVOKED');
   await rejects(s.delivery.access({ token: s.tokenOf(lost), slots: ['MASTER'], originKey: 'o' }), 'ORDER_NOT_AVAILABLE');
   const stale = await s.buy(A, beat, 'PREMIUM', 4900);
+  // Solo su página de pago, en la cuenta de su vendedor, caduca un pedido.
+  assert.deepEqual((await s.send('checkout.session.expired', { id: s.stripe.sessions.at(-1).id, metadata: { beatgaler_order_id: stale.orderId } }, { account: other.account })).results.map((r) => r.outcome), ['IGNORED']);
+  assert.deepEqual((await s.send('checkout.session.expired', { id: 'cs_test_another', metadata: { beatgaler_order_id: stale.orderId } }, opts)).results.map((r) => r.outcome), ['IGNORED']);
+  assert.equal((await orderRow(stale.orderId)).status, 'PENDING');
   await s.send('checkout.session.expired', { id: s.stripe.sessions.at(-1).id, metadata: { beatgaler_order_id: stale.orderId } }, opts);
   assert.equal((await orderRow(stale.orderId)).status, 'EXPIRED');
   await s.pay(stale);
@@ -292,14 +319,33 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   // Un tipo de evento que la tienda no usa se anota sin su contenido.
   await s.send('customer.created', { id: 'cus_1', email: 'someone@else.invalid' }, opts);
   assert.deepEqual(await one("SELECT state, payload::text AS payload FROM store_webhook_events WHERE event_type = 'customer.created'"), { state: 'IGNORED', payload: '{}' });
-  // Un pedido sin pagar caduca solo y la página de pago que falla no deja pedido abierto.
+  // Un pedido sin pagar lo cierra el aviso de Stripe; por si no llega, caduca solo a los 4 días (más de lo que Stripe reintenta un aviso,
+  // para no convertir un «pagado» tardío en devolución). La página de pago que falla no deja pedido abierto.
   const idle = await s.buy(A, beat, 'PREMIUM', 4900);
-  await pool.query("ALTER TABLE store_orders DISABLE TRIGGER USER; UPDATE store_orders SET created_at = now() - interval '3 hours' WHERE order_id = '" + idle.orderId + "'; ALTER TABLE store_orders ENABLE TRIGGER USER");
+  await pool.query("ALTER TABLE store_orders DISABLE TRIGGER USER; UPDATE store_orders SET created_at = now() - interval '3 days' WHERE order_id = '" + idle.orderId + "'; ALTER TABLE store_orders ENABLE TRIGGER USER");
+  assert.equal(await s.store.sweep(), 0);
+  await pool.query("ALTER TABLE store_orders DISABLE TRIGGER USER; UPDATE store_orders SET created_at = now() - interval '5 days' WHERE order_id = '" + idle.orderId + "'; ALTER TABLE store_orders ENABLE TRIGGER USER");
   assert.equal(await s.store.sweep(), 1);
   assert.equal((await orderRow(idle.orderId)).status, 'EXPIRED');
   s.stripe.failNext = new (require('../store/stripe').StripeError)('account_invalid', { status: 400 });
   await rejects(s.buy(A, beat, 'PREMIUM', 4900), 'PAYMENT_PROVIDER_UNAVAILABLE');
   assert.equal((await one("SELECT count(*)::int AS n FROM store_orders WHERE status = 'PENDING'")).n, 0);
+
+  // Cobrado y sin poder entregar: el vendedor manda el beat a la papelera mientras el comprador paga. Tras unos intentos la venta se anula
+  // y el dinero vuelve solo; queda en el historial del pedido.
+  const goneBeat = await s.forSale(A, 'Gone', { BASIC: null });
+  const gone = await s.buy(A, goneBeat, 'BASIC', 2900);
+  const gv = (await one('SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, goneBeat])).v;
+  await s.m.cmd.trashBeats({ ...hdrOf(A), idempotencyKey: key(), items: [{ beatId: goneBeat, expectedVersion: gv }] });
+  const refundsBefore = s.stripe.refunds.length;
+  const goneEvent = await s.pay(gone);
+  const tries = goneEvent.results.map((r) => r.outcome);
+  for (let i = 0; i < 3; i++) tries.push(...(await s.retryNow()).filter((r) => r.eventId === goneEvent.id).map((r) => r.outcome));
+  assert.deepEqual(tries, ['RETRY', 'RETRY', 'RETRY', 'PROCESSED']);
+  const goneRow = await orderRow(gone.orderId);
+  assert.deepEqual([goneRow.status, goneRow.refund_state, goneRow.delivered_at, s.stripe.refunds.slice(refundsBefore).map((r) => r.orderId)], ['REVOKED', 'DONE', null, [gone.orderId]]);
+  assert.deepEqual((await pool.query('SELECT kind FROM store_order_events WHERE order_id = $1 ORDER BY event_seq', [gone.orderId])).rows.map((r) => r.kind), ['CHECKOUT_STARTED', 'PAID', 'DELIVERY_FAILED', 'AUTO_REFUNDED']);
+  assert.deepEqual([(await s.delivery.open({ token: s.tokenOf(gone), originKey: 'o' })).order.available, s.mails.some((m) => m.token.endsWith(gone.orderPath))], [false, false]);
 });
 
 test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; sin cuenta lista, beat privado o tienda desconectada no se vende', async () => {
@@ -353,6 +399,9 @@ test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; si
   assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller.state, 'DISCONNECTED');
   await rejects(s.buy(A, beat, 'BASIC', 2900), 'NOT_FOR_SALE');
   assert.equal((await s.store.offer({ handle: Z.handle, beatId: zBeat, limitKey: 'o' })).licenses.length, 1, 'the other seller is untouched');
+  // Vuelve a conectar: en cuanto Stripe dice que cobra, deja de estar desconectado.
+  assert.equal((await s.store.refreshSeller({ userId: A.userId })).seller.state, 'READY');
+  assert.ok((await s.buy(A, beat, 'BASIC', 2900)).orderId);
 });
 
 test('lo que ya existía no cambia: un enlace y una copia guardada dan los mismos archivos antes y después de vender; nadie abre a mano una puerta PURCHASE', async () => {
@@ -417,6 +466,11 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await sign(O, 'MX');
   assert.equal((await own.store.refreshSeller({ userId: O.userId })).seller.state, 'READY');
   assert.equal((await shop({ sellers: 'US' }).store.sellerStatus({ userId: O.userId })).seller.state, 'COUNTRY_NOT_AVAILABLE', 'without the exception the same seller is closed again');
+  // Una clave de Stripe ausente, mal formada o de prueba en producción no impide arrancar: la tienda monta con los pagos cerrados y lo dice
+  // en el registro, sin mostrar la clave.
+  const boot = (env) => { const logs = []; const svc = buildStoreServices({ pool, authority: s.m.a, keyring: testKeyring(), fileKeys: s.m.fileKeys, webOrigin: WEB, env, log: (l) => logs.push(l) }); svc.stop(); return [svc.paymentsConfigured, logs.length, logs.join().includes('0123456789')]; };
+  assert.deepEqual([boot({}), boot({ STRIPE_SECRET_KEY: 'not-a-key-0123456789' }), boot({ STRIPE_SECRET_KEY: 'sk_test_0123456789' }), boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_0123456789' }),
+    boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_live_0123456789' })], [[false, 0, false], [false, 1, false], [true, 0, false], [false, 1, false], [true, 0, false]]);
   // Apertura, paso 1: ningún país abierto y solo el @ del propietario. La tienda arranca, él vende, y a cualquier otro se le dice claro.
   const step1 = shop({ sellers: '', handles: `${await handleOf(O)}:MX` });
   const [mine, other] = [await step1.store.sellerStatus({ userId: O.userId }), await step1.store.sellerStatus({ userId: N.userId })];
@@ -494,6 +548,7 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const odd = await s.buy(A, beat, 'BASIC', 2900, { country: 'MX' });
   await charge(odd, 'FR'); // el cargo puede llegar antes que el «pagado»
   await s.send('checkout.session.completed', { ...s.paidEvent(odd)[0], customer_details: { address: { country: 'MX' } } }, { account: A.account });
+  await s.retryNow(); // el cargo esperaba a que el pedido tuviera su pago
   const facts = async (o) => { const r = await orderRow(o.orderId); return [r.buyer_country, r.billing_country, r.billing_region, r.card_country, r.status]; };
   assert.deepEqual([await facts(first), await facts(odd)], [['US', 'US', 'CA', 'US', 'PAID'], ['MX', 'MX', null, 'FR', 'PAID']]);
   assert.deepEqual((await pool.query("SELECT order_id::text AS id, detail_json FROM store_order_events WHERE kind = 'COUNTRY_MISMATCH'")).rows, [{ id: odd.orderId, detail_json: '{"declared":"MX","card":"FR"}' }]);

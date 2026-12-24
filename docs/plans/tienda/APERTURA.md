@@ -14,7 +14,7 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 ## 2. En AWS
 
-- Permiso del rol de la instancia: `secretsmanager:GetSecretValue` sobre `beatgaler/prod/stripe` (solo lectura, solo ese secreto). Sin él el Cloud no arranca con la tienda encendida y lo dice (`STOP: the store is on but the secret … cannot be read`).
+- Permiso del rol de la instancia: `secretsmanager:GetSecretValue` sobre `beatgaler/prod/stripe` (solo lectura, solo ese secreto). Sin él (o con el secreto mal formado, o con una clave que no sea real) el Cloud arranca igual, con los pagos cerrados, y lo dice en el registro (`WARNING: the store is on but…`, `store=no-payments`).
 - Variables en `/etc/beatgaler-production.env`:
 
 | Variable | Valor de apertura |
@@ -47,4 +47,4 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 ## 5. Cerrarla de golpe
 
-`BEATGALER_STORE_ENABLED=` (vacía) en `/etc/beatgaler-production.env` y reiniciar el Cloud. Todas las rutas de la tienda responden 404, la Web deja de enseñarla y el secreto de Stripe no se lee. No se pierde nada: pedidos, contratos y copias compradas siguen en la base. **Mientras esté cerrada no se entregan compras ni se procesan avisos** (Stripe los reintenta durante días; al reabrir, llegan). Para parar solo las ventas nuevas sin cortar las entregas, vaciar las dos listas de países en vez de apagar la bandera.
+`BEATGALER_STORE_ENABLED=` (vacía) en `/etc/beatgaler-production.env` y reiniciar el Cloud. Todas las rutas de la tienda responden 404, la Web deja de enseñarla y el secreto de Stripe no se lee. No se pierde nada: pedidos, contratos y copias compradas siguen en la base. **Mientras esté cerrada no se entregan compras ni se procesan avisos.** Stripe reintenta cada aviso hasta 3 días y un pedido sin pagar no caduca solo hasta los 4: si se reabre antes de 3 días, lo pagado durante el cierre se entrega al llegar su aviso. Pasados 3 días, Stripe deja de reintentar: esos pagos habría que reenviarlos desde el panel de Stripe o devolverlos a mano. Para parar solo las ventas nuevas sin cortar las entregas, vaciar las dos listas de países en vez de apagar la bandera.
