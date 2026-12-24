@@ -22,6 +22,7 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { BetaTag } from "../../design-system/BetaTag";
 import { Button, GlassObject } from "../../design-system/components";
 import "../library/catalog/catalog-gallery.css";
+import "../phone/phone-gallery.css";
 
 const noop = () => {};
 const metaOf = (beat: Beat): GuestBeatMeta => ({
@@ -40,6 +41,16 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const refresh = useCallback(async () => setStored([...(await box.list())]), [box]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { track("guest_gallery_opened"); }, []);
+  // How far the first beat gets: choosing a file, reviewing it (its id changes with each file), and playing it once saved.
+  const reviewId = review?.id ?? null;
+  useEffect(() => { if (showAdd) track("add_opened", { place: "guest" }); }, [showAdd]);
+  useEffect(() => { if (reviewId) track("review_opened", { place: "guest" }); }, [reviewId]);
+  const played = useRef(false);
+  useEffect(() => {
+    if (!audio.state.isPlaying || played.current) return;
+    played.current = true;
+    track("beat_played", { place: "guest" });
+  }, [audio.state.isPlaying]);
   // Asking for the account is the step the funnel counts as "wanted a second beat".
   useEffect(() => { if (askAccount) track("guest_second_beat_attempted"); }, [askAccount]);
 
@@ -88,6 +99,13 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
 
   // With a beat already here, the next one asks for the account before any file is chosen, read or kept.
   const openAdd = () => { if (full) setAskAccount(true); else setShowAdd(true); };
+  // A phone's picker gives several files at once: the first is this gallery's beat and wanting the others is wanting an account.
+  const wantsMore = useRef(false);
+  const accept = ([beat, ...others]: Beat[]) => {
+    for (const other of others) platform.importer.releaseBeat(other.id);
+    wantsMore.current = others.length > 0;
+    closeAdd(); setReview(beat);
+  };
   const closeAdd = () => { setDropped(null); setShowAdd(false); };
   // An MP3 or WAV dropped anywhere away from a beat starts the same "Add beat" as the button.
   const drop = useCatalogFileDrop({
@@ -131,6 +149,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       setReview(null);
       track("guest_beat_added", { position: (await box.list()).length });
       await refresh();
+      if (wantsMore.current) { wantsMore.current = false; setAskAccount(true); }
     } else if (request.kind === "edit") {
       if (Object.keys(request.files).length) throw new Error("Create your account to add more files to a beat.");
       await box.update(request.original.id, { meta: metaOf(request.updated) });
@@ -187,7 +206,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       {!current && beats.length > 0 && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {drop.active && !drop.targetId && <CatalogDropHint bottom={current ? 86 : 24} onBeats={false} />}
       {showAdd && <AddBeatModal key={dropped ? "drop" : "pick"} initialFile={dropped ?? undefined} onClose={closeAdd} existingBeats={[]} maxNameChars={BEAT_NAME_MAX}
-        onAdd={([beat]) => { closeAdd(); setReview(beat); }}
+        onAdd={accept}
         onCandidateHydrated={(beat) => setReview((now) => (now && now.id === beat.id ? beat : now))} />}
       {review && (
         <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}

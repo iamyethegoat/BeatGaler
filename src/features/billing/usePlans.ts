@@ -2,7 +2,7 @@
 // La compra vive aquí y no en la pantalla de planes para que cerrarla no interrumpa la confirmación de un pago.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
-import { track } from "../analytics/analytics";
+import { failureReason, track } from "../analytics/analytics";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
 import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
@@ -67,11 +67,14 @@ export function usePlans(accountId: string) {
     setBuying(plan.id); setError(null);
     track("checkout_started", { plan: plan.id, interval });
     try {
-      if (await openCheckout(accountId, { id: price.offer_id, amountMinor: price.amount_minor }) !== "paid") return;
+      const ended = await openCheckout(accountId, { id: price.offer_id, amountMinor: price.amount_minor });
+      track("checkout_ended", { plan: plan.id, interval, outcome: ended });
+      if (ended !== "paid") return;
       paid.current = (next) => next.effective_plan_id === plan.id;
       await confirmPayment();
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
+      track("checkout_ended", { plan: plan.id, interval, outcome: "failed", reason: failureReason(e) });
       // The yearly price changed in Polar since the screen loaded: nothing was charged; show the new one.
       if (code === "BILLING_OFFER_PRICE_CHANGED") void refreshCatalog();
       setError(code === "BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED" ? "Use Subscriber management to change your plan."

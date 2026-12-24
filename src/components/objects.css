@@ -179,6 +179,9 @@ button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-right > .bgo-error { margin: 12px 0 0; }
 .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-foot { margin-top: auto; padding-top: var(--g); }
 
+/* Phone: the review's three actions fit side by side on the narrowest screens. */
+:root[data-phone] .bgo-beat[data-review] .bgo-foot { gap: 0; }
+:root[data-phone] .bgo-beat[data-review] .bgo-foot > .bg-btn[data-variant="bare"] { padding: 0 8px; margin-left: -4px; }
 /* Phone: the beat's editor is a full-height sheet with one column: cover, then name and facts in two columns. */
 :root[data-phone] .bgo-beat, :root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 0 4px; --cover: 160px; }
 :root[data-phone] .bgo-beat .bgo-beat-cover, :root[data-phone] .bgo-beat[data-mode="edit"]:not([data-review]) .bgo-beat-cover { width: 160px; height: 160px; margin: 0 auto; }

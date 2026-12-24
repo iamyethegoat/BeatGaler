@@ -23,6 +23,7 @@ import { Button } from "../../../design-system/components";
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
+import { useGalleryFunnel } from "./useGalleryFunnel";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { useOpenAskedBeat } from "./useOpenAskedBeat";
 import { useCatalogGalleryScope } from "./useCatalogGalleryScope";
@@ -60,6 +61,7 @@ import { usePhone } from "../../../lib/phone";
 import { PhoneChrome, PhoneTopRows } from "../../phone/PhoneChrome";
 import { PhonePlayer } from "../../phone/PhonePlayer";
 import { DragTray } from "../../phone/DragTray";
+import { track } from "../../analytics/analytics";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
 
 /** Whether the account signs in with X («My profile»: its @ is its X username). */
@@ -106,6 +108,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { snapshot, interaction, playback, audio, currentBeat, notice, actions } = scope;
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
+  useGalleryFunnel({ beats: snapshot.provisional ? null : snapshot.totalLibrary, adding: scope.imports.showAdd, reviewId: scope.imports.review?.beat.id ?? null, playing: audio.isPlaying, folder: scope.imports.folder });
   useOpenAskedBeat(services, setDrawer, actions.notify);
   // Ola 6: the folders friends share with me, next to mine (owner's face; Open, Leave), and a shared folder open as the same Gallery.
   const { search: searchText, includedTags: included, excludedTags: excluded, sharedOnly: sharedTagOn } = scope.filters;
@@ -331,7 +334,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {scope.imports.showAdd && <AddBeatModal key={droppedFile ? "drop" : "pick"} initialFile={droppedFile ?? undefined} onClose={closeAdd} onAdd={scope.imports.addBeatsAndReview} existingBeats={[]}
         onChooseFolder={scope.imports.folder.chooseFolder ? () => { closeAdd(); void scope.imports.folder.chooseFolder!(); } : undefined} />}
       {(!scope.settings.entry || scope.imports.folder.uploading) && <BulkWindow bulk={scope.imports.folder.bulk} state={scope.imports.folder.state} limits={scope.imports.folder.limits} lifted={Boolean(currentBeat)}
-        onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? actions.openUpgrade : null} />}
+        onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? () => scope.settings.openPlans("folder_limit") : null} />}
       {scope.imports.review && !drawer && (
         <Drawer beat={scope.imports.review.beat} mode="edit" tagSuggestions={scope.filters.tagSuggestions} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
           onClose={scope.imports.cancelReview} onSkipCurrent={scope.imports.cancelReview} onSkipAll={scope.imports.cancelImport} isReviewNameTaken={() => false}
@@ -370,7 +373,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>
         <SendToFriend beats={sending} send={send} onClose={() => setSending(null)}
-          onSent={() => { setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
+          onSent={() => { track("beat_shared", { how: "inbox" }); setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
       </ObjectLayer>}
       {phone && <DragTray folders={folders} />}
       {visibility.layer}
@@ -380,7 +383,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {profile.layer}
       {looks.layer}
       {moderation.layer}
-      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={actions.openUpgrade} lifted={Boolean(currentBeat)} />
+      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={() => scope.settings.openPlans("near_limit")} lifted={Boolean(currentBeat)} />
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>
