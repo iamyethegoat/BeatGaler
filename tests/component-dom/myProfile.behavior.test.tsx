@@ -37,6 +37,7 @@ const buttons = (scope: ParentNode = document) => [...scope.querySelectorAll("bu
 const byText = (text: string, scope: ParentNode = document) => buttons(scope).find((b) => b.textContent?.trim() === text);
 const menuItem = (label: string) => buttons().find((b) => b.getAttribute("role") === "menuitem" && b.textContent?.startsWith(label));
 const press = (node: Element | null | undefined) => { expect(node).toBeTruthy(); act(() => (node as HTMLElement).click()); };
+const shownAt = (scope: ParentNode) => { const row = scope.querySelector(".bgmp-name")!; return "@" + row.querySelector("input")!.value + (row.querySelector(".bgmp-digits")?.textContent ?? ""); };
 /** The window of that name, whether the name is its label or its own heading. */
 const dialog = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((item) =>
   (item.getAttribute("aria-label") ?? document.getElementById(item.getAttribute("aria-labelledby") ?? "")?.textContent) === label) ?? null;
@@ -92,7 +93,7 @@ describe("My profile", () => {
     expect(dialog("My profile")).not.toBeNull();
     // The large name is where it is written; the @ under it always carries the 4 numbers, which are not in any field.
     expect(o.name().value).toBe("purp");
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
+    expect(shownAt(o.el)).toBe("@purp4821");
     expect(o.unsaved()).toEqual([]);
     // Nothing is explained until there is something to say about the name.
     expect(o.hint().textContent).toBe("");
@@ -108,7 +109,7 @@ describe("My profile", () => {
     const o = mountWindow();
     type(o.name(), "Mika");
     expect(o.save()!.disabled).toBe(false);
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@mika4821");
+    expect(shownAt(o.el)).toBe("@mika4821");
     // What is not saved yet carries an asterisk: the name, not the line.
     expect(o.unsaved()).toEqual(["bgmp-name"]);
     expect(o.checks()).toEqual([]);
@@ -139,13 +140,13 @@ describe("My profile", () => {
     }
     await wait(CHECK_MS + 80);
     expect(o.checks()).toEqual([]);
-    // The @ under the picture stays the one of today while what is typed is not one.
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
+    // Whatever is typed, the account's 4 numbers stay after it.
+    expect(shownAt(o.el)).toMatch(/4821$/);
   });
 
   it("with X the @ is the X username: it is shown whole, cannot be written and nothing offers to change it", () => {
     const o = mountWindow({ xConnected: true, profile: profileOf({ handle: "purp", xVerified: true }), suggestion: "purp" });
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp");
+    expect(shownAt(o.el)).toBe("@purp");
     expect(o.name().value).toBe("purp");
     expect(o.name().disabled).toBe(true);
     expect(o.name().closest("label")!.title).toBe("Your X username. It can't be changed.");
@@ -165,7 +166,7 @@ describe("My profile", () => {
     const later = mountWindow({ xConnected: true, suggestion: "purpx" });
     expect(later.el.querySelector('button[aria-label="Connect with X"]')).toBeNull();
     press(byText("Use your X username @purpx", later.el));
-    expect(later.el.querySelector(".bgmp-at")!.textContent).toBe("@purpx");
+    expect(shownAt(later.el)).toBe("@purpx");
     expect(later.name().disabled).toBe(true);
     press(later.save());
     await flush(6);
@@ -209,7 +210,7 @@ describe("My profile", () => {
   it("the first save creates the profile with the @ the account was given: If-None-Match *", async () => {
     const o = mountWindow({ profile: null, suggestion: "mika0042" });
     expect(o.name().value).toBe("mika");
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@mika0042");
+    expect(shownAt(o.el)).toBe("@mika0042");
     expect(o.save()!.disabled).toBe(false);
     press(o.save());
     await flush(6);
@@ -269,7 +270,7 @@ describe("My profile", () => {
     const until = new Date(Date.now() + 5 * 86_400_000).toISOString();
     const o = mountWindow({ profile: profileOf({ handleChangeAvailableAt: until }) });
     expect(o.name().disabled).toBe(true);
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
+    expect(shownAt(o.el)).toBe("@purp4821");
     expect(o.hint().textContent).toBe(`You can change it again on ${new Date(until).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`);
     type(o.line(), "Still here");
     expect(o.save()!.disabled).toBe(false);
@@ -417,7 +418,7 @@ describe("Settings → Account follows the server's profile capability", () => {
     press(byText("Save", object));
     await flush(8);
     // Kept: the window stays, says the new @ and has nothing left to save.
-    expect(dialog("My profile")!.querySelector(".bgmp-at")!.textContent).toBe("@mika4821");
+    expect(shownAt(dialog("My profile")!)).toBe("@mika4821");
     expect(byText("Save", dialog("My profile")!)!.disabled).toBe(true);
     expect(dialog("My profile")!.querySelector('[aria-label="Not saved"]')).toBeNull();
     expect(g.ola4.of("PUT", "/me/profile")[0].headers["If-Match"]).toBe('W/"p-3"');

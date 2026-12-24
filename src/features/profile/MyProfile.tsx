@@ -134,7 +134,6 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
     }
   };
 
-  const shown = handleParts(shaped ? next : current);
   const said = draft?.problem ?? problem;
   const canTakeX = Boolean(xOffer && !coolingUntil && !profile?.held);
   /** What sits after a field: an asterisk while what it holds is not saved, the pencil while it can be written. */
@@ -147,24 +146,25 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
         <div className="bgmp-me">
           {look && draft ? <ProfileLook layers={draft.layers} size={380} label="Your picture" className="bgl-editor-look" />
             : <span className="bgmp-letter" aria-hidden="true">{current.slice(0, 1)}</span>}
+          {/* The name is the whole @, as Discord shows it: only the part before the account's 4 numbers is written. */}
+          <label className="bgmp-name" title={xName ? "Your X username. It can't be changed." : undefined}>
+            <span aria-hidden="true">@</span>
+            <input aria-label="Name" size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : xName ? current : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}
+              onChange={(event) => setName(event.target.value.toLowerCase())} />
+            {!(useX && xOffer) && !xName && <span className="bgmp-digits">{own.digits}</span>}
+            {mark(changed, !locked && !useX)}
+          </label>
+          <div className="bgmp-id"><PlanTags plan={plan} /></div>
+          <label className="bgmp-line">
+            <input aria-label="Line" size={Math.max(line.length, 10)} value={line} placeholder="Add a line" maxLength={LINE_MAX} onChange={(event) => setLine(event.target.value)} />
+            {mark(lineChanged, true)}
+          </label>
+          <hr className="bgmp-rule" />
           <div className="bgmp-go">
             {profile && !profile.held && <Button size={36} icon="grid" onClick={() => onOpenGallery(profile.handle)}>Open public gallery</Button>}
             {canTakeX ? <Button size={36} aria-pressed={useX} onClick={() => setUseX((on) => !on)}>{useX ? `Keep @${current}` : `Use your X username @${xOffer}`}</Button>
               : !xConnected && !xName && onConnectX && <Button size={36} aria-label="Connect with X" title="Get your real @: your X username, without numbers" onClick={onConnectX}>Connect with<Icon name="xlogo" /></Button>}
           </div>
-          <label className="bgmp-name" title={xName ? "Your X username. It can't be changed." : undefined}>
-            <input aria-label="Name" size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : xName ? current : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}
-              onChange={(event) => setName(event.target.value)} />
-            {mark(changed, !locked && !useX)}
-          </label>
-          <div className="bgmp-id">
-            <span className="bgmp-at">@{shown.name}{shown.digits}</span>
-            <PlanTags plan={plan} />
-          </div>
-          <label className="bgmp-line">
-            <input aria-label="Line" size={Math.max(line.length, 10)} value={line} placeholder="Add a line" maxLength={LINE_MAX} onChange={(event) => setLine(event.target.value)} />
-            {mark(lineChanged, true)}
-          </label>
         </div>
         {look && draft && <div className="bgmp-side">
           <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} rows /></div>
