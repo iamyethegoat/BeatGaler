@@ -41,7 +41,8 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
     return () => { live = false; };
   }, [service, returned, openSelling]);
   useEffect(() => { if (!settingsOpen) setFirst(false); }, [settingsOpen]);
-  const on = Boolean(service && status);
+  // Nobody is told about a store they can't sell in: with no country open to this account and nothing started, it is as if it were off.
+  const on = Boolean(service && status && (status.seller || status.sellerCountries.length));
   useEffect(() => (on ? onOpenSales(() => openSelling("sales")) : undefined), [on, openSelling]);
 
   const address = handle ? profileAddress(handle) : "your public profile";
@@ -51,7 +52,7 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
     <BeatSale key={edit.beat.id} {...edit} api={service} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={say} />
   ) : undefined, [service, on, accountId, address, makePublic, connect, say]);
   const onBulkSell = useMemo(() => on ? () => { if (!rejectOffline("Selling beats")) setBulk(true); } : undefined, [on, rejectOffline]);
-  if (!service || !status) return { layer: null };
+  if (!service || !status || !on) return { layer: null };
 
   const ready = status.seller?.state === "READY";
   return {

@@ -95,6 +95,19 @@ describe("the store is off", () => {
     expect(byText("Sell")).toBeUndefined();
     expect(g.server.calls).toEqual([]);
   });
+  it("on, but with no country open to this account: it is told nothing about selling", async () => {
+    const other = await mountGallery({ seller: null, countries: [] });
+    await other.openEdit("g1");
+    expect(saleRow()).toBeNull();
+    await press(document.querySelector('[data-beat-object] ~ * [aria-label="Close"], [aria-label="Close"]'));
+    await other.select("g0");
+    expect(byText("Sell")).toBeUndefined();
+  });
+  it("who already sells keeps selling even with no country open", async () => {
+    const mine = await mountGallery({ countries: [] });
+    await mine.openEdit("g1");
+    expect(saleRow()).not.toBeNull();
+  });
 });
 
 describe("Settings → Selling", () => {
