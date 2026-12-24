@@ -333,7 +333,7 @@ export function PileCover({ src, slot }: { src: string | null | undefined; slot:
 export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
   const menu = useContextMenu();
   return (
-    <article className="bg-card" {...menu(onContext)}>
+    <article className="bg-card" {...menu(onContext && ((x, y) => onContext(x, y)))}>
       <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
         {covers.slice(0, 3).map((cover, index) => <PileCover key={index} src={cover} slot={PILE_CARD_PX} />)}
       </button>
