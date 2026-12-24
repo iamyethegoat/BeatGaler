@@ -5,8 +5,17 @@ import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, t
 import { failureReason, track } from "../analytics/analytics";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
-import { betaCatalog, checkoutProblem, planOffer, type CurrentPlan } from "./billingPresentation";
+import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
 import { awaitPaidPlan, openCheckout, plansEntryOnReturn } from "./checkout";
+
+/** Why a checkout did not open and what to do, by the server's code. */
+const CHECKOUT_PROBLEMS: Record<string, string> = {
+  BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED: "Use Subscriber management to change your plan.",
+  BILLING_OFFER_PRICE_CHANGED: "The price just changed. Check the new price and try again.",
+  BILLING_CHECKOUT_UNVERIFIED: "We couldn't check your earlier checkout. Please try again in a minute.",
+  // Its link never reached anyone, so it cannot have been paid; the server lets go of it after a day.
+  BILLING_CHECKOUT_AMBIGUOUS: "Your last checkout didn't open, and you weren't charged. Please try again tomorrow.",
+};
 
 export function usePlans(accountId: string) {
   const [current, setCurrent] = useState<CurrentPlan | null>(null);
@@ -81,9 +90,9 @@ export function usePlans(accountId: string) {
       if (code === "BILLING_CHECKOUT_PAYMENT_PROCESSING") {
         paid.current = (next) => next.initial_checkout_allowed === false;
         await confirmPayment();
-      } else setError(checkoutProblem(e, catalog));
+      } else setError(CHECKOUT_PROBLEMS[String(code)] ?? "Checkout could not be opened. Please try again later.");
     } finally { setBuying(null); }
-  }, [accountId, catalog, confirmPayment, refreshCatalog]);
+  }, [accountId, confirmPayment, refreshCatalog]);
 
   const openPortal = useCallback(async () => {
     setPortalBusy(true); setError(null);

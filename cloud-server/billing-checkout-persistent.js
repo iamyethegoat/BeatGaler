@@ -249,8 +249,8 @@ function createPersistentCheckoutService({
       'BILLING_CHECKOUT_PAYMENT_PROCESSING', { requestId: row.request_id, state: row.state });
   }
 
-  // Closes an attempt that can no longer be paid. If its state moved meanwhile, a payment arrived: nothing else is opened.
-  async function closeUnpaid(client, row, reason) {
+  // Closes an attempt so another can be created. If its state moved meanwhile, a payment arrived: nothing else is opened.
+  async function closeAttempt(client, row, reason) {
     const closed = await client.query(`
       UPDATE billing_checkout_requests
       SET state='EXPIRED', last_error_code=$3, updated_at=now()
@@ -259,13 +259,13 @@ function createPersistentCheckoutService({
     if (closed.rowCount !== 1) throw paymentProcessing(row);
   }
 
-  // What Polar says now about the user's unresolved attempt: its checkout when it can still be paid, or null once closed here.
+  // Whether Polar still holds the user's unresolved attempt open. One that ended without a payment is closed here.
   // Paid, being paid or unknown never lets another checkout be created. Like the creation, it waits outside any transaction.
   async function settleUnresolved(client, row) {
     if (!row.provider_checkout_id) {
       if (now() - new Date(row.created_at) > LOST_CHECKOUT_MS) {
-        await closeUnpaid(client, row, 'BILLING_CHECKOUT_LOST');
-        return null;
+        await closeAttempt(client, row, 'BILLING_CHECKOUT_LOST');
+        return false;
       }
       await client.query(`
         UPDATE billing_checkout_requests
@@ -283,13 +283,13 @@ function createPersistentCheckoutService({
     try { checkout = await raceProvider(adapter.getCheckout(row.provider_checkout_id)); }
     catch (error) { cause = error; }
     switch (checkout?.status) {
-      case 'open': return checkout;
+      case 'open': return true;
       case 'confirmed':
       case 'succeeded': throw paymentProcessing(row);
       case 'expired':
       case 'failed':
-        await closeUnpaid(client, row, `POLAR_CHECKOUT_${checkout.status.toUpperCase()}`);
-        return null;
+        await closeAttempt(client, row, `POLAR_CHECKOUT_${checkout.status.toUpperCase()}`);
+        return false;
       default: throw new PersistentCheckoutError('The previous checkout could not be checked. Try again.',
         'BILLING_CHECKOUT_UNVERIFIED', { requestId: row.request_id, state: row.state }, cause);
     }
@@ -373,19 +373,14 @@ function createPersistentCheckoutService({
       const unresolved = rows.find(row => UNRESOLVED_STATES.includes(row.state));
       if (unresolved) {
         const open = await settleUnresolved(client, unresolved);
+        if (!open && unresolved === existing) throw closedRequest('EXPIRED');
         // The same purchase (offer, price, addresses) goes back to its open checkout, also from another tab or browser.
         if (open && unresolved.request_hash_sha256 === requestHash) {
           return deliver(client, actor, first, publicRow(unresolved, { recovered: true }));
         }
-        // Another purchase waits: with two payable checkouts the user could be charged twice.
-        if (open) {
-          throw new PersistentCheckoutError(
-            'Another checkout of this user can still be paid.',
-            'BILLING_CHECKOUT_UNRESOLVED_EXISTS',
-            { requestId: unresolved.request_id, state: unresolved.state, offerId: unresolved.offer_id, expiresAt: open.expires_at },
-          );
-        }
-        if (unresolved === existing) throw closedRequest('EXPIRED');
+        // Another plan or price replaces it. Its page can still be paid, and that payment is applied like any other; Polar refuses
+        // a second subscription of the same customer (the setting this needs is in BILLING-RECONCILIATION.md).
+        if (open) await closeAttempt(client, unresolved, 'BILLING_CHECKOUT_REPLACED');
       }
 
       // Whoever held a beta place pays the beta price inside the window; nobody else can be charged it, whatever the page sent.

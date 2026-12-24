@@ -38,7 +38,7 @@ function adapterHarness({
 } = {}) {
   const calls = [];
   // What Polar answers about any checkout already created: a status, or a function that decides (or fails) when asked.
-  const polar = { status: 'open', reads: [], expiresAt: '2026-12-25T15:40:00Z' };
+  const polar = { status: 'open', reads: [] };
   return {
     calls,
     polar,
@@ -71,7 +71,7 @@ function adapterHarness({
       async getCheckout(id) {
         polar.reads.push(id);
         const status = typeof polar.status === 'function' ? await polar.status(id) : polar.status;
-        return { id, status, expires_at: polar.expiresAt };
+        return { id, status };
       },
       async getCustomerByExternalId(userId) {
         return { id: `polar_customer_${userId}` };
@@ -262,10 +262,12 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       assert.equal(h.calls.length, 1);
       const otherPlan = await invoke(handlers.create, { authUser: { id: userA },
         body: { offerId: 'highest_paid_monthly_v1', requestId: 'request_route_002' } });
-      assert.equal(otherPlan.statusCode, 409);
-      assert.deepEqual([otherPlan.body.code, otherPlan.body.offerId, otherPlan.body.expiresAt],
-        ['BILLING_CHECKOUT_UNRESOLVED_EXISTS', 'paid_entry_monthly_v1', h.polar.expiresAt]);
-      assert.doesNotMatch(JSON.stringify(otherPlan.body), /polar\.test/);
+      assert.equal(otherPlan.statusCode, 200);
+      assert.equal(otherPlan.body.checkout.offerId, 'highest_paid_monthly_v1');
+      h.polar.status = 'confirmed';
+      const paying = await invoke(handlers.create, { authUser: { id: userA }, body: { ...body, requestId: 'request_route_003' } });
+      assert.deepEqual([paying.statusCode, paying.body.code], [409, 'BILLING_CHECKOUT_PAYMENT_PROCESSING']);
+      assert.doesNotMatch(JSON.stringify(paying.body), /polar\.test/);
       for (const extra of [{ userId: userB }, { productId: 'fake' }, { priceId: 'fake' },
         { amount: 1 }, { currency: 'EUR' }, { successUrl: 'https://attacker.example/' }]) {
         const rejected = await invoke(handlers.create, { authUser: { id: userA }, body: { ...body, ...extra } });
@@ -279,7 +281,7 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       assert.equal(unauthenticated.statusCode, 401);
     });
 
-    await t.test('two tabs with different requestIds cannot expose two unresolved checkouts', async () => {
+    await t.test('two tabs with different requestIds leave one unresolved checkout: the same plan shares it, another plan replaces it', async () => {
       const userId = await newUser('two_tabs');
       const h = adapterHarness({ createDelayMs: 40 });
       const service = makeService(pool, externalWaitPool, h.adapter);
@@ -289,13 +291,15 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       const same = service.createSession(checkoutInput(userId, 'request_tab_002'));
       const other = service.createSession(checkoutInput(userId, 'request_tab_003', 'highest_paid_monthly_v1'));
 
-      // The same plan gets the link that is already open; another plan waits.
-      const [a, b] = await Promise.all([first, same, expectCode(other, 'BILLING_CHECKOUT_UNRESOLVED_EXISTS')]);
+      const [a, b, c] = await Promise.all([first, same, other]);
       assert.equal(b.checkoutId, a.checkoutId);
-      assert.deepEqual([a.recovered, b.recovered], [false, true]);
-      assert.equal(h.calls.length, 1);
-      const rows = await pool.query('SELECT state FROM billing_checkout_requests WHERE user_id=$1', [userId]);
-      assert.deepEqual(rows.rows, [{ state: 'OPEN' }]);
+      assert.notEqual(c.checkoutId, a.checkoutId);
+      assert.deepEqual([a.recovered, b.recovered, c.recovered], [false, true, false]);
+      assert.equal(h.calls.length, 2);
+      const rows = await pool.query('SELECT offer_id,state FROM billing_checkout_requests WHERE user_id=$1 ORDER BY state', [userId]);
+      assert.deepEqual(rows.rows, [
+        { offer_id: 'paid_entry_monthly_v1', state: 'EXPIRED' }, { offer_id: 'highest_paid_monthly_v1', state: 'OPEN' },
+      ]);
     });
 
     const statesOf = async userId => (await pool.query(
@@ -342,18 +346,44 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       assert.equal(h.calls.length, 2);
     });
 
-    await t.test('an open checkout blocks another plan, saying which one and until when, and stays as it was', async () => {
+    await t.test('choosing another plan, or another price, with a checkout open gives the new one at once; going back works too', async () => {
       const userId = await newUser('other_plan');
       const h = adapterHarness();
+      let entryPrice = 699;
+      const base = h.adapter.getCheckoutOffer;
+      h.adapter.getCheckoutOffer = id => ({ ...base(id), amountMinor: id.startsWith('highest') ? 1199 : entryPrice });
       const service = makeService(pool, externalWaitPool, h.adapter);
-      await service.createSession(checkoutInput(userId, 'request_plan_001'));
-      const error = await service.createSession(checkoutInput(userId, 'request_plan_002', 'highest_paid_monthly_v1')).catch(caught => caught);
-      assert.equal(error.code, 'BILLING_CHECKOUT_UNRESOLVED_EXISTS');
-      assert.deepEqual(error.details, {
-        requestId: 'request_plan_001', state: 'OPEN', offerId: 'paid_entry_monthly_v1', expiresAt: h.polar.expiresAt,
-      });
-      assert.equal(h.calls.length, 1);
-      assert.deepEqual((await statesOf(userId)).map(row => row.state), ['OPEN']);
+      const buy = (requestId, offerId, amountMinor) => {
+        const input = checkoutInput(userId, requestId, offerId);
+        return service.createSession({ ...input, request: { ...input.request, amountMinor } });
+      };
+      const entry = await buy('request_plan_001', 'paid_entry_monthly_v1', 699);
+      const highest = await buy('request_plan_002', 'highest_paid_monthly_v1', 1199);
+      assert.equal(highest.recovered, false);
+      assert.notEqual(highest.url, entry.url);
+      // The Web remembers the first request of each plan: a replaced one says it is closed and a new one is made.
+      await expectCode(buy('request_plan_001', 'paid_entry_monthly_v1', 699), 'BILLING_CHECKOUT_EXPIRED');
+      await buy('request_plan_003', 'paid_entry_monthly_v1', 699);
+      entryPrice = 799;
+      const repriced = await buy('request_plan_004', 'paid_entry_monthly_v1', 799);
+      assert.equal(repriced.recovered, false);
+      assert.equal(h.calls.length, 4);
+      const replaced = { state: 'EXPIRED', last_error_code: 'BILLING_CHECKOUT_REPLACED' };
+      assert.deepEqual(await statesOf(userId), [
+        { request_id: 'request_plan_001', ...replaced }, { request_id: 'request_plan_002', ...replaced },
+        { request_id: 'request_plan_003', ...replaced }, { request_id: 'request_plan_004', state: 'OPEN', last_error_code: null },
+      ]);
+    });
+
+    await t.test('two clicks at once on another plan with a checkout open create one', async () => {
+      const userId = await newUser('two_clicks_open');
+      const h = adapterHarness({ createDelayMs: 20 });
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      await service.createSession(checkoutInput(userId, 'request_open_001'));
+      const [a, b] = await Promise.all(['request_open_002', 'request_open_002'].map(requestId =>
+        service.createSession(checkoutInput(userId, requestId, 'highest_paid_monthly_v1'))));
+      assert.equal(a.url, b.url);
+      assert.equal(h.calls.length, 2);
     });
 
     for (const status of ['confirmed', 'succeeded']) {
@@ -417,7 +447,7 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
         } finally { client.release(); }
       };
       // It lands while Polar is being asked, whatever Polar answers.
-      for (const answer of ['succeeded', 'expired']) {
+      for (const answer of ['succeeded', 'expired', 'open']) {
         const userId = await newUser(`race_${answer}`);
         const h = adapterHarness();
         const service = makeService(pool, externalWaitPool, h.adapter);

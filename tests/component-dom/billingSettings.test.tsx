@@ -179,10 +179,6 @@ describe("Settings commercial truth", () => {
   });
 
   it.each([
-    ["another plan's checkout is still open", { code: "BILLING_CHECKOUT_UNRESOLVED_EXISTS", offerId: "highest", expiresAt: "2026-12-25T15:40:00Z" },
-      /You already started a checkout for Studio\. Finish that one, or wait until .*2[456].* to choose another plan\./],
-    ["the open checkout is for an offer no longer shown", { code: "BILLING_CHECKOUT_UNRESOLVED_EXISTS", offerId: "gone" },
-      /You already started a checkout\. Finish that one, or wait until tomorrow to choose another plan\./],
     ["the payment provider does not answer", { code: "BILLING_CHECKOUT_UNVERIFIED" }, /couldn't check your earlier checkout\. Please try again in a minute/],
     ["the last checkout never opened", { code: "BILLING_CHECKOUT_AMBIGUOUS" }, /didn't open, and you weren't charged\. Please try again tomorrow/],
   ])("says what to do, and lets try again, when %s", async (_case, answer, message) => {

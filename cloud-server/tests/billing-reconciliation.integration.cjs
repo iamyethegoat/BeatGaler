@@ -376,6 +376,28 @@ test('Billing V1 reconciliation repairs only authoritative provider facts and lo
       assert.equal(new Date(row.paid_through).toISOString(), '2026-10-01T00:00:00.000Z');
     });
 
+    await t.test('pending sweep applies a replaced checkout paid without its webhook, and keeps two paid ones open for the operator', async () => {
+      const replace = (userId, age = '1 hour') => pool.query(`UPDATE billing_checkout_requests
+        SET state='EXPIRED',last_error_code='BILLING_CHECKOUT_REPLACED',updated_at=now()-$2::interval WHERE user_id=$1`, [userId, age]);
+      const one = await fixture('replaced_one', { local: false });
+      const both = await fixture('replaced_two', { local: false });
+      const old = await fixture('replaced_past', { local: false });
+      for (const f of [one, both, old]) await insertCheckout(pool, { userId: f.userId, checkoutId: `co_${f.userId}` });
+      await replace(one.userId); await replace(both.userId); await replace(old.userId, '49 hours');
+      provider.ordersByUser.get(one.userId)[0].checkout_id = `co_${one.userId}`;
+      provider.subscriptionsByUser.get(both.userId).push(subFixture({ id: 'sub_replaced_two_b', customerId: both.customerId, plan: 'highest_paid' }));
+
+      emitted.length = 0;
+      await service.runPendingSweep({ limit: 100, sweepId: 'pending:replaced' });
+      assert.equal((await subscriptionState(pool, one.userId)).plan_id, 'paid_entry');
+      assert.equal((await pool.query('SELECT state FROM billing_checkout_requests WHERE user_id=$1', [one.userId])).rows[0].state, 'COMPLETED');
+      assert.deepEqual((await exceptionRows(pool, both.userId)).map(row => [row.reason, row.state]), [['MULTIPLE_SUBSCRIPTIONS_UNEXPECTED', 'OPEN']]);
+      assert.ok(emitted.some(entry => entry.eventType === 'reconciliation_mismatch' && entry.reason === 'MULTIPLE_SUBSCRIPTIONS_UNEXPECTED'));
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM billing_provider_actions WHERE user_id=$1', [both.userId])).rows[0].n, 0);
+      // Polar let go of it a day ago: it is not asked about any more.
+      assert.equal(await subscriptionState(pool, old.userId), null);
+    });
+
     await t.test('commercial sweep is bounded and exposes a cursor instead of requiring provider lookup on every request', async () => {
       const summary = await service.runCommercialSweep({ limit: 2, sweepId: 'daily:test' });
       assert.equal(summary.checkedCount, 2);
