@@ -87,6 +87,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     lib.handle = (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
     const link = await svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
     assert.match(link.url, /^https:\/\/connect\.stripe\.test\//);
+    assert.deepEqual([stripe.accounts.at(-1).handle, stripe.accounts.at(-1).profileUrl], [lib.handle, `${WEB}/${lib.handle}`], 'the account is born with the public profile as its website');
     assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
     lib.account = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [lib.userId])).provider_account_id;
     return lib;

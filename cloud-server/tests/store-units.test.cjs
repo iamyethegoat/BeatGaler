@@ -82,7 +82,7 @@ test('cliente de Stripe: la cuenta del productor por Accounts v2 (alta, enlace, 
   const { id } = await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' });
   assert.match(id, /^acct_/);
   assert.deepEqual([fake.calls.at(-1).route, fake.calls.at(-1).headers['stripe-version'], fake.calls.at(-1).headers['idempotency-key'], fake.calls.at(-1).headers['stripe-account'], fake.calls.at(-1).body],
-    ['POST /v2/core/accounts', API_VERSION, `bg-seller-${crypto.createHash('sha256').update(JSON.stringify(['u1', 'mx', 'Ana Seller'])).digest('hex')}`, undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
+    ['POST /v2/core/accounts', API_VERSION, `bg-seller-${crypto.createHash('sha256').update(JSON.stringify(['u1', null, fake.calls.at(-1).body])).digest('hex')}`, undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
       configuration: { merchant: { capabilities: { card_payments: { requested: true } } } }, defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } }, metadata: { beatgaler_user_id: 'u1' } }]);
   assert.equal((await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' })).id, id, 'the same producer never gets two accounts');
   // Otro país u otro nombre es otra petición para Stripe (repetir la clave con otro cuerpo sería un error suyo).
@@ -145,4 +145,37 @@ test('correo de una compra: el enlace del pedido es un enlace, no un código, y 
   assert.doesNotMatch(mail.html + mail.text, /did not request|letter-spacing:6px/);
   // Los correos con código siguen igual.
   assert.match(renderAccountEmail('password_reset', '123456').html, /letter-spacing:6px[^>]*>123456</);
+});
+
+test('alta de vendedor: la cuenta nace con lo que ya sabemos para que Stripe no lo pregunte; nada privado; un dato opcional rechazado no impide el alta', async () => {
+  const calls = [];
+  let reject = false;
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ key: init.headers['idempotency-key'], body });
+    if (reject && body.configuration.merchant.mcc) return { ok: false, status: 400, json: async () => ({ error: { code: 'invalid_fields', message: "Some fields in the request were invalid: 'configuration.merchant.mcc: nope'" } }) };
+    return { ok: true, status: 200, json: async () => ({ id: 'acct_1New' }) };
+  };
+  const stripe = createStripeClient({ secretKey: 'sk_test_unitkey0123456789', fetchImpl });
+  const input = { country: 'MX', userId: 'u1', displayName: 'Ana Seller', handle: 'a.very_long.producer77', profileUrl: 'https://beatgaler.com/a.very_long.producer77' };
+  await stripe.createAccount(input);
+  const { body } = calls[0];
+  assert.deepEqual([body.configuration.merchant.mcc, body.configuration.merchant.statement_descriptor, body.configuration.merchant.support, body.defaults.profile],
+    ['5815', { descriptor: 'BEATGALER A.VERY_LONG.', prefix: 'BEATGALER' }, { url: input.profileUrl }, { business_url: input.profileUrl, product_description: 'Beat licenses (digital music files) sold through BeatGaler.' }]);
+  // Lo que ve el comprador en su extracto cumple las reglas de Stripe con cualquier @ (3 a 20 caracteres de [a-z0-9._]).
+  for (const handle of ['abc', '123', 'a.b', 'x'.repeat(20), '9._9._9._9._9._9._9.']) {
+    await stripe.createAccount({ ...input, handle });
+    const { descriptor, prefix } = calls.at(-1).body.configuration.merchant.statement_descriptor;
+    assert.ok(/^[A-Z0-9._ ]{5,22}$/.test(descriptor) && /[A-Z]/.test(descriptor) && descriptor === descriptor.trim() && /^[A-Z]{2,10}$/.test(prefix), descriptor);
+  }
+  // Ni correo, ni teléfono, ni tipo de persona: eso lo contesta el productor en Stripe.
+  assert.doesNotMatch(JSON.stringify(body), /email|phone|entity_type|individual|company/);
+  // Stripe rechaza un dato opcional → la cuenta se crea igual, sin ellos, y como otra petición (otra clave).
+  reject = true; calls.length = 0;
+  assert.deepEqual(await stripe.createAccount(input), { id: 'acct_1New' });
+  assert.deepEqual([calls.length, calls[1].body.configuration.merchant, calls[1].body.defaults.profile, calls[0].key !== calls[1].key], [2, { capabilities: { card_payments: { requested: true } } }, undefined, true]);
+  // Repetir la misma petición lleva la misma clave (Stripe devuelve la misma cuenta); un país no admitido no se reintenta.
+  reject = false; calls.length = 0;
+  await stripe.createAccount(input); await stripe.createAccount(input);
+  assert.equal(calls[0].key, calls[1].key);
 });

@@ -592,7 +592,7 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const pending = (await pool.query("SELECT order_id::text AS id FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING' ORDER BY created_at", [A.userId])).rows.map((r) => r.id);
   assert.equal(pending.length, 2);
   for (let i = 0; i < 2; i++) await pool.query('SELECT store_close_seller($1)', [A.userId]); // repetirlo no cambia nada
-  assert.deepEqual((await pool.query("SELECT order_id::text AS id FROM store_order_events WHERE kind = 'EXPIRED' AND detail_json = '{\"reason\":\"SELLER_CLOSED\"}' ORDER BY event_seq")).rows.map((r) => r.id), pending);
+  assert.deepEqual((await pool.query("SELECT order_id::text AS id FROM store_order_events WHERE kind = 'EXPIRED' AND detail_json = '{\"reason\":\"SELLER_CLOSED\"}' ORDER BY event_seq")).rows.map((r) => r.id).sort(), [...pending].sort()); // el cierre no promete orden entre pedidos
   assert.deepEqual([(await s.store.sellerStatus({ userId: A.userId })).seller.state, (await s.store.myListings({ userId: A.userId })).listings,
     (await one("SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING'", [A.userId])).n,
     (await one('SELECT count(*)::int AS n FROM store_exclusive_holds WHERE seller_user_id = $1', [A.userId])).n], ['CLOSED', [], 0, 0]);
