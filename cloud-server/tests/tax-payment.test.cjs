@@ -51,7 +51,8 @@ function memoryStore() {
 }
 
 test('impuesto: los 27 países de la UE y Reino Unido, al centavo y a favor del comprador en la mitad exacta', () => {
-  const rules = createTaxRules({ taxed: new Set(Object.keys(RATES)) });
+  const every = new Set(Object.keys(RATES));
+  const rules = createTaxRules({ buyers: every, taxed: every });
   assert.equal(Object.keys(RATES).length, 28);
   assert.deepEqual(rules.quote('DE', 2900), { country: 'DE', name: 'VAT', rateBps: 1900, baseMinor: 2900, taxMinor: 551, totalMinor: 3451 });
   const tax = (country, base) => rules.quote(country, base).taxMinor;
@@ -67,12 +68,15 @@ test('países: sin configurar nada cambia; uno de la tabla no se abre sin impues
   const lines = [];
   const today = createTaxRules({ buyers: new Set(['US', 'MX']), log: (l) => lines.push(l) });
   assert.deepEqual([[...today.open], today.quote('US', 2900), lines], [['US', 'MX'], null, []]);
-  const rules = createTaxRules({ buyers: new Set(['US', 'DE', 'IC']), taxed: new Set(['FR', 'KR', 'US', 'MC', 'ZZ']), log: (l) => lines.push(l) });
+  const rules = createTaxRules({ buyers: new Set(['US', 'DE', 'FR', 'IC', 'KR', 'MC']), taxed: new Set(['FR', 'GB', 'KR', 'US', 'MC', 'ZZ']), log: (l) => lines.push(l) });
   assert.deepEqual([...rules.open].sort(), ['FR', 'US']);
-  assert.match(lines[0], /DE,IC,KR,MC,ZZ$/);
-  for (const country of ['DE', 'IC', 'KR', 'MC', 'ZZ', 'toString', undefined]) assert.throws(() => rules.quote(country, 2900), (e) => e.code === 'COUNTRY_NOT_AVAILABLE');
+  assert.match(lines[0], /DE,GB,IC,KR,MC,ZZ$/);
+  for (const country of ['DE', 'GB', 'IC', 'KR', 'MC', 'ZZ', 'toString', undefined]) assert.throws(() => rules.quote(country, 2900), (e) => e.code === 'COUNTRY_NOT_AVAILABLE');
   const all = [...Object.keys(RATES), ...WAITING, ...OWN_REGIME];
   assert.equal(createTaxRules({ buyers: new Set(all), taxed: new Set(['ZZ']) }).open.size, 0);
+  // Vaciar la lista de compradores cierra la tienda, haya o no países con impuesto.
+  const shut = createTaxRules({ taxed: new Set(['FR', 'GB']) });
+  assert.deepEqual([shut.open.size, shut.taxes, shut.countryAllowed('FR', 'US')], [0, [], false]);
   // Sin países con impuesto manda la lista de compradores, como siempre, y ninguna tarjeta estorba.
   const plain = createTaxRules({ buyers: new Set(['US', 'ES']) });
   assert.deepEqual([plain.active, [...plain.open], plain.taxes, plain.quote('ES', 2900), plain.countryAllowed('DE', 'US'), plain.countryAllowed(null, 'US')], [false, ['US', 'ES'], [], null, true, true]);

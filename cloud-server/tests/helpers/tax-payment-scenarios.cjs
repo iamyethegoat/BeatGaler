@@ -8,7 +8,7 @@ const { createTaxRules } = require('../../store/vat');
 const { createCardsFake } = require('./stripe-cards-fake.cjs');
 
 const MINUTE = 60_000;
-const rules = createTaxRules({ buyers: new Set(['US', 'MX']), taxed: new Set(['DE', 'FR', 'GB']) });
+const rules = createTaxRules({ buyers: new Set(['US', 'MX', 'DE', 'FR', 'GB']), taxed: new Set(['DE', 'FR', 'GB']) });
 
 // store: { rows, open({ tax, expiresAt }) → orderId, order(orderId, { status, refund_state? }), row(orderId), events(orderId) → [kind] }
 // → la tienda con un pedido alemán de 29 US$ abierto. final: cómo respondería la tienda al desenlace.
@@ -188,6 +188,56 @@ const SCENARIOS = {
     await never.pay(never.fake.card());
     await never.wait();
     await never.closed('CLOSED');
+  },
+  'el productor desconecta su cuenta con la licencia reservada y el impuesto cobrado: se espera un día; luego vuelve el impuesto, el pedido se cierra y queda avisado': async (store) => {
+    const cutAtCapture = async () => {
+      const w = await purchase(store);
+      w.fake.cut = (_n, route) => (route.includes('/capture') ? 'before' : null);
+      assert.equal((await w.pay(w.fake.card())).status, 'WAITING');
+      w.fake.cut = () => null;
+      w.fake.shut = true;
+      await w.wait(20 * 60);
+      assert.deepEqual([(await w.row()).state, w.fake.money()], ['FORWARD', { license: 0, tax: 551, held: 2900 }], 'it may still come back');
+      return w;
+    };
+    const gone = await cutAtCapture();
+    await gone.wait();
+    const row = await gone.row();
+    assert.deepEqual([row.state, row.problem, row.settled_at !== null, gone.finals, gone.fake.money().tax, gone.fake.kept()], ['CLOSED', 'LICENSE_UNREACHABLE', true, ['CLOSED'], 0, 0]);
+    assert.match(row.license_payment_id, /^pi_/, 'the operator sees which payment to look at');
+    assert.equal((await store.events(gone.orderId)).at(-1), 'LICENSE_UNREACHABLE');
+    assert.equal((await gone.pay(gone.fake.card())).status, 'CLOSED');
+    // La conecta otra vez a tiempo: la compra termina.
+    const back = await cutAtCapture();
+    back.fake.shut = false;
+    await back.wait();
+    await back.closed('COLLECTED');
+  },
+  'el impuesto falla con la cuenta del productor ya desconectada: no se da por cerrado hasta que pasa el plazo, por si vuelve': async (store) => {
+    const w = await purchase(store);
+    await w.pay(w.fake.card({ tax: 'confirm' }));
+    w.fake.bank((await w.ids()).tax, false);
+    w.fake.shut = true;
+    await w.wait(3 * 60);
+    w.fake.shut = false;
+    await w.wait();
+    await w.closed('CLOSED');
+    assert.notEqual((await w.row()).problem, 'LICENSE_UNREACHABLE');
+  },
+  'Stripe caído, o la clave de la plataforma rechazada, no es una cuenta perdida: nada se cierra sin saber de los dos pagos': async (store) => {
+    for (const how of ['before', '500', '401']) {
+      const w = await purchase(store);
+      w.fake.cut = (_n, route) => (route.includes('/capture') ? 'before' : null);
+      await w.pay(w.fake.card());
+      w.fake.cut = (_n, route) => (how !== '401' || route.endsWith('@seller') ? how : null);
+      await w.wait(4 * 24 * 60);
+      const row = await w.row();
+      assert.deepEqual([row.settled_at, row.state === 'FORWARD' || row.state === 'BACK'], [null, true], how);
+      w.fake.cut = () => null;
+      await w.wait();
+      await w.closed('CLOSED'); // tarde para cobrar: se suelta y se devuelve todo
+      assert.notEqual((await w.row()).problem, 'LICENSE_UNREACHABLE');
+    }
   },
   'el productor cobra la reserva por su cuenta: si el impuesto falla, se devuelve también la licencia': async (store) => {
     const w = await purchase(store);

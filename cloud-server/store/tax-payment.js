@@ -24,7 +24,7 @@ const CURRENCY = 'usd';
 const LEASE_MS = 120_000; // más que las llamadas a Stripe que caben entre dos guardados
 const LOOK_AGAIN_MS = 60_000; // esperando al banco del comprador
 const CARDS_MAX = 5; // tarjetas por pedido: quien prueba tarjetas robadas no tiene barra libre
-const CAPTURE_GRACE_MS = 24 * 3_600_000; // con el impuesto cobrado, cuánto se insiste en cobrar la licencia antes de devolverlo (la reserva dura días)
+const CAPTURE_GRACE_MS = 24 * 3_600_000; // caducado el pedido, cuánto se insiste con la cuenta del productor antes de devolver el impuesto (la reserva dura días)
 const retryDelayMs = (tries) => Math.min(3_600_000, 5_000 * 2 ** Math.min(tries, 12));
 const HELD = new Set(['requires_capture', 'succeeded']);
 
@@ -35,6 +35,8 @@ class GiveBack extends Error {
 const leaseLost = () => new CatalogQueryError('TAX_PAYMENT_BUSY', 409, 'someone else is working on this payment', {});
 // ¿Puede salir bien si se repite igual? 409: la petición anterior con esa clave aún está en marcha.
 const passing = (error) => error instanceof StripeError && (error.retryable || error.status === 409);
+// La cuenta del productor ya no nos deja entrar (se desconectó o la cerraron). Un 401 no lo es: ahí falla la clave de la plataforma.
+const shutOut = (error) => error instanceof StripeError && error.status === 403;
 const codeOf = (error) => String(error instanceof StripeError ? `STRIPE_${error.code}` : (error && error.code) || 'UNEXPECTED').toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
 
 // rows: createTaxRows. stripe: el cliente de store/stripe.js. countryAllowed(paísTarjeta, declarado): vat.createTaxRules.
@@ -45,6 +47,7 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
   const ms = () => new Date(now()).getTime();
   const at = (delay = 0) => new Date(ms() + delay);
   const late = (row) => ms() >= new Date(row.expires_at).getTime();
+  const pastGrace = (row) => ms() >= new Date(row.expires_at).getTime() + CAPTURE_GRACE_MS;
   const over = (row) => row.order_status !== 'PENDING' || late(row) || row.attempt >= CARDS_MAX;
 
   // Un pedido en exclusiva durante fn(job). job.row es siempre lo último guardado. → lo que ve el comprador
@@ -81,8 +84,9 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
           await job.save({ state: 'CLOSED', next_attempt_at: at() });
         } else if (state === 'FORWARD') {
           try { if (await forward(job) === 'WAIT') return void await job.save({ next_attempt_at: at(LOOK_AGAIN_MS) }); } catch (error) {
-            if (!(error instanceof GiveBack)) throw error;
-            await job.save({ state: 'BACK', problem: error.problem, tries: 0 });
+            const stuck = error instanceof StripeError && !passing(error) && pastGrace(job.row); // no hay forma de saber de la licencia, ni ya de cobrarla
+            if (!(error instanceof GiveBack) && !stuck) throw error;
+            await job.save({ state: 'BACK', problem: error.problem ?? 'CAPTURE_FAILED', tries: 0 });
           }
         } else if (state === 'BACK') await back(job);
         else return void await finish(job);
@@ -124,7 +128,7 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
         // Caducó, o la soltó el productor desde su panel.
         if (license.status !== 'requires_capture') throw new GiveBack('LICENSE_RELEASED');
         if (job.row.order_status !== 'PENDING') throw new GiveBack('ORDER_CLOSED');
-        if (ms() >= new Date(job.row.expires_at).getTime() + CAPTURE_GRACE_MS) throw new GiveBack('CAPTURE_FAILED');
+        if (pastGrace(job.row)) throw new GiveBack('CAPTURE_FAILED');
         license = await act('capturePayment', account, license.id);
         if (license.status === 'requires_capture') throw new GiveBack('CAPTURE_FAILED');
         continue;
@@ -174,7 +178,13 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
     const { row } = job;
     const refund = row.tax_payment_id ? await undo(row.order_id, null, row.tax_payment_id) : null;
     if (row.collected_at) return job.save({ state: 'REFUNDED', refunded_at: at(), tax_refund_id: refund, next_attempt_at: at(), last_error_code: null }, { event: 'TAX_REFUNDED' });
-    if (row.license_payment_id) await undo(row.order_id, row.seller_account_id, row.license_payment_id);
+    try { if (row.license_payment_id) await undo(row.order_id, row.seller_account_id, row.license_payment_id); } catch (error) {
+      if (!shutOut(error) || !pastGrace(row)) throw error;
+      // Sin entrada a esa cuenta no se puede soltar ni devolver nada en ella: una reserva caduca sola. El impuesto ya volvió; el pedido se cierra
+      // con el pago a la vista, para que el operador lo compruebe con el productor (store-taxes).
+      return job.save({ state: 'CLOSED', problem: 'LICENSE_UNREACHABLE', tries: 0, last_error_code: codeOf(error), next_attempt_at: at() },
+        { event: 'LICENSE_UNREACHABLE', detail: { license: row.license_payment_id, tax: row.tax_payment_id, refund } });
+    }
     // Los ids quedan en el historial del pedido; la fila queda lista para otra tarjeta (o se cierra en la vuelta siguiente).
     return job.save({ state: 'CARD', card_id: null, license_payment_id: null, tax_payment_id: null, tries: 0, last_error_code: null, next_attempt_at: new Date(row.expires_at) },
       { event: 'TAX_RELEASED', detail: { problem: row.problem, license: row.license_payment_id, tax: row.tax_payment_id, refund } });

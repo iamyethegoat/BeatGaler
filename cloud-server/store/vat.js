@@ -4,7 +4,7 @@
 //  - Fuentes, comprobadas el CHECKED_ON: UE, base de datos TEDB de la Comisión Europea (servicio VatRetrievalService, categoría STANDARD, los 27
 //    países) y la tabla de europa.eu/youreurope; Reino Unido, gov.uk/vat-rates. Un cambio de tasa es un cambio de esta tabla.
 //  - BEATGALER_STORE_TAX_COUNTRIES vacía: no hay impuestos y manda la lista de compradores, tal cual. Con algún país, todo falla cerrado: uno de la
-//    tabla solo se abre si está en esa lista; estar en la de compradores no basta. Uno sin tasa comprobada (WAITING) o con régimen propio
+//    tabla solo se abre si está en las dos listas; vaciar la de compradores cierra la tienda entera. Uno sin tasa comprobada (WAITING) o con régimen propio
 //    (OWN_REGIME) no se abre de ninguna manera.
 //  - Los importes, en centavos y solo aquí: la Web enseña lo que dice el servidor.
 const { CatalogQueryError } = require('../catalog/cursor');
@@ -33,15 +33,15 @@ const taxOf = (baseMinor, rateBps) => Math.floor((baseMinor * rateBps + 4_999) /
 
 // buyers, taxed: Set de ISO (BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_TAX_COUNTRIES). payable: false si hoy no se puede cobrar el
 // impuesto; esos países quedan cerrados.
-// → { active, open: Set de países donde se puede comprar, taxes: [{ country, name, rateBps }], carriesTax, quote, countryAllowed }
+// → { active, open: Set de países de compradores donde se puede comprar, taxes: [{ country, name, rateBps }], carriesTax, quote, countryAllowed }
 function createTaxRules({ buyers = new Set(), taxed = new Set(), payable = true, log = () => {} } = {}) {
   const active = taxed.size > 0;
   const known = (c) => active && (Object.hasOwn(RATES, c) || WAITING.includes(c) || OWN_REGIME.includes(c));
   const untaxed = [...buyers].filter((c) => !known(c));
-  const withTax = [...taxed].filter((c) => payable && Object.hasOwn(RATES, c)).sort();
+  const withTax = [...taxed].filter((c) => payable && buyers.has(c) && Object.hasOwn(RATES, c)).sort();
   const open = new Set([...untaxed, ...withTax]);
   const closed = [...new Set([...buyers, ...taxed])].filter((c) => !open.has(c));
-  if (closed.length) log(`[store] countries kept closed (they need a tax we can't charge): ${closed.sort().join(',')}`);
+  if (closed.length) log(`[store] countries kept closed (not in both lists, or they need a tax we can't charge): ${closed.sort().join(',')}`);
   const carriesTax = (country) => withTax.includes(country);
 
   // El impuesto de una licencia de ese precio para ese país; null si el país no lleva. Un país cerrado no llega aquí: es un error.

@@ -14,10 +14,11 @@ async function taxByQuarter(pool, { year, quarter } = {}) {
   return { from: range[0].toISOString(), to: range[1].toISOString(), currency: 'usd', sales, refunds };
 }
 
-/** Pagos con impuesto que la pasada periódica no consigue terminar (varios intentos ya) o cuyo impuesto nos quitó PayPal: alguien tiene que mirarlos en su proveedor. */
+/** Pagos con impuesto que la pasada periódica no consigue terminar (varios intentos ya), cuya licencia quedó en una cuenta de Stripe
+ * sin acceso, o cuyo impuesto nos quitó PayPal: alguien tiene que mirarlos en su proveedor. */
 async function unfinishedTaxes(pool) {
   const r = await pool.query(`SELECT order_id AS "orderId", provider, state, problem, tries, last_error_code AS error, license_payment_id AS "licensePayment", tax_payment_id AS "taxPayment", next_attempt_at AS "nextAttemptAt"
-    FROM store_order_taxes WHERE (settled_at IS NULL AND tries >= 3) OR (state = 'COLLECTED' AND problem = 'TAX_REVERSED') ORDER BY created_at LIMIT 100`);
+    FROM store_order_taxes WHERE (settled_at IS NULL AND tries >= 3) OR (state = 'COLLECTED' AND problem = 'TAX_REVERSED') OR (state = 'CLOSED' AND problem = 'LICENSE_UNREACHABLE') ORDER BY created_at LIMIT 100`);
   return r.rows;
 }
 

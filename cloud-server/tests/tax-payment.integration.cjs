@@ -51,7 +51,7 @@ test('la base no deja: cambiar el impuesto, ponerlo sobre otro precio o país, r
   const w = await purchase(store);
   const refuses = (sql, code = 'BGN04') => assert.rejects(pool.query(sql, [w.orderId]), (e) => e.code === code);
   for (const change of ["country = 'FR'", 'rate_bps = 1000', 'tax_minor = 100', 'base_minor = 100', 'expires_at = now()']) await refuses(`UPDATE store_order_taxes SET ${change} WHERE order_id = $1`);
-  const wrong = createTaxRules({ taxed: new Set(['DE']) }).quote('DE', 4900);
+  const wrong = createTaxRules({ buyers: new Set(['DE']), taxed: new Set(['DE']) }).quote('DE', 4900);
   await assert.rejects(sharedTx(pool, 'test', (client) => freezeTax(client, { orderId: w.orderId, tax: wrong, expiresAt: new Date() })), (e) => e.detail?.sqlstate === 'BGN04');
   await refuses("UPDATE store_order_taxes SET state = 'COLLECTED' WHERE order_id = $1", '23514');
   await w.pay(w.fake.card());
@@ -75,7 +75,7 @@ test('un pedido sin impuesto no nota nada: se paga, se devuelve y no aparece nin
 
 test('informe trimestral: ventas por país y tasa, y devoluciones con el trimestre de su venta', async () => {
   // Trimestres que no usa ninguna otra prueba.
-  const rules = createTaxRules({ taxed: new Set(['ES', 'GB']) });
+  const rules = createTaxRules({ buyers: new Set(['ES', 'GB']), taxed: new Set(['ES', 'GB']) });
   const sold = async (country, base, collected, refunded = null) => {
     const orderId = await store.open({ tax: rules.quote(country, base), expiresAt: new Date() });
     await pool.query("UPDATE store_order_taxes SET state = 'COLLECTED', license_payment_id = 'pi_1', tax_payment_id = 'pi_2', collected_at = $2, settled_at = now() WHERE order_id = $1", [orderId, collected]);
@@ -105,7 +105,7 @@ test('cobros a medias: solo los que llevan varios intentos sin salir', async () 
 });
 
 test('una venta con otro proveedor: su impuesto se apunta en la misma tabla, el informe lo suma y la pasada de Stripe no la toca', async () => {
-  const tax = createTaxRules({ taxed: new Set(['IT']) }).quote('IT', 2900);
+  const tax = createTaxRules({ buyers: new Set(['IT']), taxed: new Set(['IT']) }).quote('IT', 2900);
   const orderId = await store.open({ provider: 'PAYPAL', tax, expiresAt: new Date('2035-01-31T00:00:00Z') });
   const set = (sql) => pool.query(`UPDATE store_order_taxes SET ${sql} WHERE order_id = $1`, [orderId]);
   const stripeSees = async () => [await store.rows.take(orderId, { token: crypto.randomUUID(), now: new Date('2036-01-01T00:00:00Z'), until: new Date('2036-01-02T00:00:00Z') }),

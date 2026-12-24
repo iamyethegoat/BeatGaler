@@ -2,8 +2,9 @@
 // Los pagos con tarjeta de un Stripe de mentira, a nivel HTTP (un `fetch`), para el cliente real de store/stripe.js: clientes, tarjetas, pagos
 // (reservar, cobrar, soltar), devoluciones y claves de idempotencia, en la plataforma y en las cuentas de los productores. Las reglas son las de la
 // documentación de Stripe (24-dic-2026, versión 2026-12-16.endive); no sustituye a una prueba contra el entorno de pruebas real.
-//  - cut: (n, ruta) → 'before' (la petición no llega) | 'after' (llega, pero la respuesta se pierde) | '500' (Stripe falla sin hacer nada y, como el
+//  - cut: (n, ruta) → 'before' (la petición no llega) | 'after' (llega, pero la respuesta se pierde) | '401' (clave rechazada) | '500' (Stripe falla sin hacer nada y, como el
 //    real, repite ese 500 a la misma clave) | null.
+//  - shut: el productor desconectó su cuenta: todo lo que se pide en ella da 403.
 const KNOWN = { payment: ['amount', 'currency', 'allowed_payment_method_types', 'payment_method', 'customer', 'capture_method', 'description', 'metadata'], confirm: ['use_stripe_sdk'] };
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body) });
 const refuse = (status, code, type = 'invalid_request_error') => reply(status, { error: { code, type, message: code } });
@@ -118,8 +119,9 @@ function createCardsFake() {
     const asked = `${name}|${init.body}`;
     let res;
     if (key && saved.has(key)) res = saved.get(key).asked === asked ? saved.get(key).res : refuse(400, 'idempotency_error', 'idempotency_error');
+    else if (fake.shut && account !== PLATFORM) res = refuse(403, 'account_invalid');
     else {
-      res = cut === '500' ? refuse(500, 'api_error', 'api_error') : route(init.method, pathname, body, account);
+      res = cut === '500' ? refuse(500, 'api_error', 'api_error') : cut === '401' ? refuse(401, 'api_key_expired') : route(init.method, pathname, body, account);
       if (key) saved.set(key, { asked, res });
     }
     if (cut === 'after') throw new TypeError('fetch failed');
