@@ -38,6 +38,7 @@ import { publisherEnabled } from "../../publishing/publisherSwitch";
 import { useGallerySharing } from "../../sharing/useGallerySharing";
 import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
 import { InboxLayer } from "../../social/inbox/InboxObject";
+import { usePurchasesInGallery } from "../../store/orders/usePurchasesInGallery";
 import { useCoworkInvite } from "../../social/cowork/useCoworkInvite";
 import { useCoworkOpen } from "../../social/cowork/coworkOpen";
 import { AccountMenu } from "../shell/HeaderMenus";
@@ -107,6 +108,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   useOpenSavedCopy(services.mutations, setDrawer);
+  usePurchasesInGallery({ context, mutations: services.mutations, setDrawer, refresh: actions.refreshShared, notify: actions.notify });
   // Ola 6: the folders friends share with me, next to mine (owner's face; Open, Leave), and a shared folder open as the same Gallery.
   const { search: searchText, includedTags: included, excludedTags: excluded, sharedOnly: sharedTagOn } = scope.filters;
   const sharedFolderRefresh = useRef<() => void>(() => {});

@@ -15,6 +15,7 @@ import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import type { CatalogCopyTarget } from "../../library/catalog/catalogCommandsApi";
 import type { SaveCopyResult } from "../../library/catalog/catalogCopies";
 import type { CatalogCoworkApi } from "../../library/catalog/catalogCoworkApi";
+import { openPurchase } from "../../store/orders/usePurchasesInGallery";
 import { openCoworkInGallery } from "../cowork/coworkOpen";
 import { coworkErrorText } from "../cowork/coworkText";
 import { useCoworkAnswers } from "../cowork/useCoworkAnswers";
@@ -181,6 +182,7 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
           ) : (
             <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : row.image ?? null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
+                : row.orderId ? <Button size={36} variant="primary" onClick={() => { socialView.go("gallery"); onClose(); openPurchase(row.orderId!); }}>Open</Button>
                 : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (
                 <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>

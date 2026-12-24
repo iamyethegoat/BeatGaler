@@ -24,6 +24,8 @@ export interface InboxRowModel {
   /** BEAT_RECEIVED: what its download is tagged with. */
   beatBpm?: string;
   beatKey?: string;
+  /** PURCHASE_READY (Ola 7): the order whose beat «Open» shows in the Gallery. */
+  orderId?: string;
   canSave?: boolean;
   saved?: boolean;
   /** LOOK_UNLOCK / LOOK_GIFT (Ola 8): the piece's own drawing, in place of a person's picture. */
@@ -108,6 +110,12 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const image = asset && asset.kind === "SVG" && typeof asset.src === "string" && /^\/looks\/[a-z0-9-]+\.svg$/.test(asset.src) ? asset.src : undefined;
       const title: TitlePart[] = notice.kind === "LOOK_GIFT" ? ["BeatGaler gave you ", { bold: name }] : ["You unlocked ", { bold: name }];
       return { ...base, actor: null, title, note: "New for your picture", image };
+    }
+    case "PURCHASE_READY": {
+      // Ola 7: a beat I bought with this account: paid, with its files ready.
+      const orderId = text(notice.subject.orderId), tier = text(notice.subject.tier);
+      if (!orderId) return null;
+      return { ...base, actor: null, title: ["You bought ", { bold: text(notice.subject.name) || "a beat" }], note: `${tier ? `${tier[0]}${tier.slice(1).toLowerCase()} license · ` : ""}Your files are ready`, orderId };
     }
     default:
       return null;

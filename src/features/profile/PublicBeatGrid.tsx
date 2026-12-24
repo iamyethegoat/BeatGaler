@@ -4,6 +4,7 @@ import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } f
 import { pickCoverIds } from "../../design-system/pileCovers";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
+import { BeatPrice } from "../store/buy/BeatStore";
 
 /** A beat's cover: its picture once loaded; without one, the beat's own generated background (as in the Gallery). */
 export function publicCover(beat: PublicBeat, coverOf?: (beatId: string) => string | undefined) {
@@ -80,6 +81,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
         </div>
         <div className="bg-card-line">
           {/* No stars: they are personal and never shown on anything public (owner's decision, 2026-12-19). */}
+          <BeatPrice beat={beat} />
           <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>
         </div>
         <div className="bg-card-tags" aria-label={beat.tags.join(", ")}>

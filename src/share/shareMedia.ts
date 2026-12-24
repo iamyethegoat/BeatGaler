@@ -9,13 +9,13 @@
 //  - `artworkIdle`: las portadas van primero; lo que no corre prisa (la cabecera del primer beat) espera a que terminen, con un tope.
 import { BGE1_SCHEME, CIPHER_CHUNK_BYTES, PLAIN_CHUNK_BYTES, cipherSizeOf, importFileKeyText } from "../features/library/catalog/catalogFileCipher";
 import { WEB_CATALOG_READ_MAX_BYTES, type WebTransportCatalogReadInput } from "../features/cloud/webTransportWorkerProtocol";
-import type { ShareAccessItem, ShareApi, ShareMediaAccess, ShareSlot } from "./shareApi";
+import type { ShareAccessItem, ShareApi, ShareMediaAccess, MediaSlot } from "./shareApi";
 import type { ShareTransport } from "./shareTransport";
 
 export interface ShareFilePart { partIndex: number; plainSize: number; cipherSize: number; cipherSha256: string | null; documentId: string; chatId: string; messageId: number }
 /** Un archivo concedido, listo para leer: lo que el reproductor necesita (`ShareAudioAccess`) y la clave ya importada. */
 export interface ShareFile {
-  beatId: string; slot: ShareSlot; fileId: string; revision: string; cacheKey: string; filename: string | null; mime: string | null; plainSize: number; plainSha256: string | null;
+  beatId: string; slot: MediaSlot; fileId: string; revision: string; cacheKey: string; filename: string | null; mime: string | null; plainSize: number; plainSha256: string | null;
   keyId: string; key: CryptoKey; parts: ShareFilePart[];
 }
 export type ShareMediaErrorCode = "NOT_AVAILABLE" | "FILE_KEY_MISSING" | "MEDIA_SIZE_MISMATCH" | "MEDIA_HASH_MISMATCH";
@@ -25,11 +25,11 @@ export class ShareMediaError extends Error {
 
 export interface ShareMedia {
   /** Concesión vigente de (beat, ranura); la precarga de `open` sirve sin red. `NOT_AVAILABLE` si el enlace no la da. */
-  access(beatId: string, slot: ShareSlot, signal?: AbortSignal): Promise<ShareFile>;
+  access(beatId: string, slot: MediaSlot, signal?: AbortSignal): Promise<ShareFile>;
   /** Rango en claro del archivo. Por defecto con prioridad de audio (pasa delante de portadas y descargas). */
   read(file: ShareFile, offset: number, length: number, signal?: AbortSignal, priority?: "audio" | "background"): Promise<Uint8Array>;
-  /** El archivo entero, comprobado contra el SHA-256 de lo cifrado que fija PostgreSQL. */
-  download(file: ShareFile, signal?: AbortSignal): Promise<Blob>;
+  /** El archivo entero, comprobado contra el SHA-256 de lo cifrado que fija PostgreSQL. `onProgress`: la fracción leída (0–1). */
+  download(file: ShareFile, signal?: AbortSignal, onProgress?: (done: number) => void): Promise<Blob>;
   /** Portada descifrada (URL de objeto, viva hasta `close`); null si el beat no tiene o el enlace no la da. */
   artworkUrl(beatId: string, signal?: AbortSignal): Promise<string | null>;
   /** Se cumple cuando no queda ninguna portada pedida por cargar (las pedidas en este mismo turno cuentan), o pasados `capMs`. */
@@ -57,10 +57,10 @@ const ACCESS_TTL_MARGIN_MS = 30_000;
 /** Datos en claro de una llamada al Worker: como mucho 256 trozos BGE1. */
 const READ_BLOCK_PLAIN_BYTES = (WEB_CATALOG_READ_MAX_BYTES / CIPHER_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
 const abortError = () => new DOMException("The operation was aborted.", "AbortError");
-const keyOf = (beatId: string, slot: ShareSlot) => `${beatId}\n${slot}`;
+const keyOf = (beatId: string, slot: MediaSlot) => `${beatId}\n${slot}`;
 
 /** Clave importada y partes en orden, sin huecos y con el tamaño cifrado de BGE1; si no, nunca se lee nada. */
-async function importShareFile(beatId: string, slot: ShareSlot, wire: ShareMediaAccess): Promise<ShareFile> {
+async function importShareFile(beatId: string, slot: MediaSlot, wire: ShareMediaAccess): Promise<ShareFile> {
   const enc = wire.encryption;
   if (!enc || enc.scheme !== BGE1_SCHEME || typeof enc.key !== "string") throw new ShareMediaError("FILE_KEY_MISSING");
   const parts = [...(enc.parts ?? [])].sort((a, b) => a.partIndex - b.partIndex);
@@ -92,14 +92,14 @@ export function createShareMedia({
 }: ShareMediaOptions): ShareMedia {
   type Entry = { file: Promise<ShareFile>; expiresAt: number };
   const grants = new Map<string, Entry>();
-  let batch: Array<{ beatId: string; slot: ShareSlot; resolve(wire: ShareMediaAccess | null): void; reject(error: unknown): void }> = [];
+  let batch: Array<{ beatId: string; slot: MediaSlot; resolve(wire: ShareMediaAccess | null): void; reject(error: unknown): void }> = [];
   const artwork = new Map<string, Promise<string | null>>(); // cacheKey → URL de objeto
   const urls = new Set<string>();
   let closed = false;
   let artworkBusy = 0; // portadas pedidas que aún no terminan (con su concesión)
   const idleWaiters = new Set<() => void>();
 
-  function remember(beatId: string, slot: ShareSlot, wire: Promise<ShareMediaAccess | null>): Promise<ShareFile> {
+  function remember(beatId: string, slot: MediaSlot, wire: Promise<ShareMediaAccess | null>): Promise<ShareFile> {
     const key = keyOf(beatId, slot);
     const entry: Entry = { expiresAt: Infinity, file: null as never };
     entry.file = wire.then(found => {
@@ -128,7 +128,7 @@ export function createShareMedia({
     }
   }
 
-  function access(beatId: string, slot: ShareSlot, signal?: AbortSignal): Promise<ShareFile> {
+  function access(beatId: string, slot: MediaSlot, signal?: AbortSignal): Promise<ShareFile> {
     if (closed) return Promise.reject(new ShareMediaError("NOT_AVAILABLE"));
     const known = grants.get(keyOf(beatId, slot));
     if (known && known.expiresAt > now()) return withSignal(known.file, signal);
@@ -140,7 +140,7 @@ export function createShareMedia({
   }
 
   /** Rango en claro [offset, offset+length) de una parte, en llamadas de trozos enteros; `hash` solo con la parte entera. */
-  async function readPart(file: ShareFile, part: ShareFilePart, offset: number, length: number, priority: "audio" | "background", signal?: AbortSignal, hash = false): Promise<{ bytes: Uint8Array[]; sha256: string | null }> {
+  async function readPart(file: ShareFile, part: ShareFilePart, offset: number, length: number, priority: "audio" | "background", signal?: AbortSignal, hash = false, onRead?: (bytes: number) => void): Promise<{ bytes: Uint8Array[]; sha256: string | null }> {
     const out: Uint8Array[] = [];
     let position = Math.floor(offset / PLAIN_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
     let skip = offset - position;
@@ -163,6 +163,7 @@ export function createShareMedia({
       if (!bytes.byteLength) break;
       out.push(bytes);
       got += bytes.byteLength;
+      onRead?.(bytes.byteLength);
       position += result.buffer.byteLength;
       if (result.buffer.byteLength < ask) break;
     }
@@ -186,10 +187,12 @@ export function createShareMedia({
     return all;
   }
 
-  async function download(file: ShareFile, signal?: AbortSignal): Promise<Blob> {
+  async function download(file: ShareFile, signal?: AbortSignal, onProgress?: (done: number) => void): Promise<Blob> {
+    let done = 0;
+    const onRead = onProgress && ((bytes: number) => onProgress(Math.min(1, (done += bytes) / file.plainSize)));
     const blobs: Blob[] = [];
     for (const part of file.parts) {
-      const { bytes, sha256 } = await readPart(file, part, 0, part.plainSize, "background", signal, true);
+      const { bytes, sha256 } = await readPart(file, part, 0, part.plainSize, "background", signal, true, onRead);
       if (sha256 && part.cipherSha256 && sha256 !== part.cipherSha256) throw new ShareMediaError("MEDIA_HASH_MISMATCH");
       blobs.push(new Blob(bytes as BlobPart[]));
     }

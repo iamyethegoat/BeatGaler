@@ -64,7 +64,7 @@ has() { grep -qi "^$2" <<<"$1" || fail "$3 lacks «$2»"; }
 
 check_share_page() {
   local scheme="$1" port="$2" path response
-  for path in "/p/$token" "/l/$token"; do
+  for path in "/p/$token" "/l/$token" "/o/$token"; do
     response="$(get -H "Referer: https://beatgaler.com/l/$token" "$scheme://beatgaler.com:$port$path?utm=1")"
     has "$response" 'HTTP/[0-9.]* 200' "$path"
     grep -q 'share page' <<<"$response" || fail "$path does not serve share.html"
@@ -117,4 +117,4 @@ start_nginx "$repo_root/deploy/web/beatgaler.com.bootstrap.conf"
 check_share_page http "$http_port"
 check_log_masked beatgaler.com.bootstrap.conf
 
-echo 'PASS nginx-share: /p/ and /l/ serve share.html with noindex and no-referrer, gzip for static text only, token masked in the log'
+echo 'PASS nginx-share: /p/, /l/ and /o/ serve share.html with noindex and no-referrer, gzip for static text only, token masked in the log'

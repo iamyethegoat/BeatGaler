@@ -15,6 +15,7 @@ import { TagField } from "./TagField";
 import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } from "../design-system/components";
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
 import { userAvatar } from "../features/social/userAvatar";
+import { PurchasedLicense } from "../features/store/orders/Purchased";
 import { appConfirm } from "../lib/dialog";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { platform } from "../platform";
@@ -554,6 +555,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 {/* Until the detail says where it came from, the line keeps its place. */}
                 {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle })} alt="" />}
                   {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
+                {copy && <PurchasedLicense beatId={beat.id} />}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
                 {notice}

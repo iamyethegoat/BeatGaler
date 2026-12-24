@@ -1,0 +1,27 @@
+/* A purchase's page: the visitor's page of a link (share.css: bar, skeleton, spinner) with one centred column. In both themes. */
+:root[data-theme="light"]:has(.bgb-order) { color-scheme: light; background: var(--bg-page); }
+.bgb-order-body { position: relative; z-index: 1; width: min(480px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.bgb-order-head { display: grid; justify-items: center; text-align: center; padding-top: 16px; }
+.bgb-order-head > img { width: 148px; height: 148px; margin-bottom: 20px; border-radius: var(--bg-r-24); object-fit: cover; box-shadow: 0 30px 50px -28px #000; }
+:root[data-theme="light"] .bgb-order-head > img { box-shadow: 0 30px 50px -30px rgba(40, 50, 80, .45); }
+.bgb-order-head > .sm-spin { width: 28px; height: 28px; margin: 40px 0 24px; border-width: 3px; border-color: var(--bg-fill-3); border-top-color: var(--bg-text-1); }
+.bgb-order-head > h1 { margin: 0 8px 4px; font-size: 30px; font-weight: 600; letter-spacing: -.7px; line-height: 1.15; text-wrap: balance; }
+.bgb-order-head > p { margin: 0 16px; font-size: 15px; color: var(--bg-text-2); text-wrap: balance; }
+.bgb-order-what { margin: 0 8px; display: grid; justify-items: center; gap: 2px; text-align: center; font-size: 13px; color: var(--bg-text-3); }
+.bgb-order-what > b { font-size: 15px; font-weight: 600; color: var(--bg-text-1); overflow-wrap: anywhere; }
+.bgb-order-what a { color: inherit; }
+.bgb-order .bg-row { padding: 8px 8px 8px 16px; }
+.bgb-order-acts { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.bgb-order-acts > .bg-btn { justify-content: center; }
+/* The invitation to keep it, and the warning of a browser that can't save: one line each, with its one button. */
+.bgb-order-keep { display: flex; align-items: center; gap: 16px; padding: 14px 16px 14px 20px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
+.bgb-order-keep > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.bgb-order-keep b { font-weight: 600; }
+.bgb-order-keep small { font-size: 13px; line-height: 1.4; color: var(--bg-text-2); }
+.bgb-order-keep > .bg-btn { flex: none; }
+.bgb-order-keep[data-tone="warn"] { background: color-mix(in srgb, var(--bg-yellow) 14%, transparent); }
+.bgb-order-fine { margin: 0 12px; font-size: 12px; line-height: 1.5; text-align: center; color: var(--bg-text-3); text-wrap: balance; }
+/* Reading the contract: it takes the page. */
+.bgb-order-bar { display: flex; align-items: center; gap: 8px; }
+.bgb-order-bar > h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; }
+.bgb-order[data-reading] > .bgb-order-body { width: min(680px, 100%); }

@@ -22,6 +22,7 @@ import { FriendRequestButton } from "../social/FriendRequestButton";
 import type { ReportTarget } from "../moderation/reportApi";
 import type { ReportSubject } from "../moderation/ReportObject";
 import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
+import { BeatStore } from "../store/buy/BeatStore";
 import "./publicProfile.css";
 
 const Player = lazy(() => import("../../components/Player"));
@@ -225,7 +226,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const tags = !folder && !beat ? data.tags ?? [] : [];
   // The approved design (Studio's Gallery2 Visual, «profile»): the profile is a Gallery page. The Gallery's header — one row as wide
   // as the grid, with its tags in the middle — its grid of whole covers, and the hero with the picture over the picture's colours.
-  return <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page bgp" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
+  return <BeatStore handle={owner.handle} isOwner={isOwner} signedIn={visitor.signedIn} beat={beat} coverOf={item => publicCover(item, coverOf)}><div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page bgp" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
     <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} />
     <GalleryHeader>
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
@@ -295,5 +296,5 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         onClose={() => setSending(false)} onSent={() => { setSending(false); setToast(successNotice("Sent to Inbox")); }} />}
     </Suspense>
     <FloatingNotice notice={toast} onDismiss={() => setToast(null)} />
-  </div>;
+  </div></BeatStore>;
 }

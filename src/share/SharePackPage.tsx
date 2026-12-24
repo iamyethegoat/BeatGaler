@@ -65,7 +65,7 @@ const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(p
 
 /** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
  *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */
-function ShareBrand() {
+export function ShareBrand() {
   const { signedIn } = useVisitorLogin();
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">

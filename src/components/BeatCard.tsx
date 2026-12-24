@@ -15,6 +15,7 @@ import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
 import { OwnerFace } from "../features/social/ownerAvatar";
+import { LicensedMark } from "../features/store/orders/Purchased";
 import { PhoneHoldMenu } from "../features/phone/PhoneHoldMenu";
 import { usePhone } from "../lib/phone";
 import { Chip, Dot, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
@@ -398,6 +399,7 @@ function BeatCard({
       </div>
       <div className="bg-card-line">
         <Stars value={shownRating} onRate={rate} />
+        <LicensedMark beat={beat} />
         {owner && <OwnerFace className="bg-card-owner" owner={owner} />}
         {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>

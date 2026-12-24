@@ -2,6 +2,7 @@ import { useState } from "react";
 import AuthExperienceGate from "../auth/AuthExperienceGate";
 import { Button, GlassObject, Overlay } from "../../design-system/components";
 import { publicCopy } from "./publicCopy";
+import { ClaimOrder } from "../store/orders/ClaimOrder";
 
 function close() { window.location.replace("/gallery"); }
 
@@ -12,6 +13,8 @@ function SavePrompt() {
   const [saved, setSaved] = useState(false);
   const params = new URLSearchParams(window.location.hash.slice(1));
   const doorToken = params.get("door"), ownerId = params.get("owner"), beatId = params.get("beat");
+  const order = params.get("order");
+  if (order) return <ClaimOrder token={order} onClose={close} />;
   if (!doorToken || !ownerId || !beatId) return <main className="bg-root bg-public-note" data-public-page-ready="true">This link isn't available.</main>;
 
   // Opening a URL alone must never mutate the signed-in account.

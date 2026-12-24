@@ -1,0 +1,86 @@
+/* Buying on a public profile: the price of a card, and the window of licenses. Drawn first for a phone at 390 and 320; a computer sees both steps at
+   once, with the licenses in a sunk card as the uploader's list. Every value comes from the tokens. */
+
+/* The price: green, as everywhere. On a card it is a small pill; its finger area is larger than what is drawn. */
+.bgb-price { position: relative; flex: none; height: 20px; margin: 0; padding: 0 8px 1px; border: 0; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
+  color: var(--bg-green); background: color-mix(in srgb, var(--bg-green) 16%, transparent); }
+button.bgb-price { cursor: pointer; transition: background-color var(--bg-fast) var(--bg-ease); }
+button.bgb-price::after { content: ""; position: absolute; inset: -12px -8px; }
+button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
+@media (hover: hover) { button.bgb-price:hover { background: color-mix(in srgb, var(--bg-green) 28%, transparent); } }
+.bgb-sold { font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
+.bg-card-line:has(> .bgb-price) { height: 22px; }
+/* In the beat's own window. */
+.bgb-buy { margin: 16px 0 0; }
+.bgb-buy.bgb-price { height: 28px; padding: 0 12px 1px; font-size: 13px; }
+.bgb-buy.bgb-sold { font-size: 14px; }
+
+.bgb { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 8px; min-height: 560px; }
+.bgb-choose { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
+.bgb-beat { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.bgb-beat > :is(img, i) { flex: none; width: 56px; height: 56px; border-radius: var(--bg-r-12); object-fit: cover; background: var(--bg-fill-1); }
+.bgb-beat > div { min-width: 0; }
+.bgb-beat h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; overflow-wrap: anywhere; }
+.bgb-beat small { font-size: 13px; color: var(--bg-text-3); }
+
+/* A license: what it is and what it costs, the files it brings, and its limits in one line. */
+.bgb-tiers { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bgb-tier { width: 100%; min-height: 72px; padding: 12px; border: 0; border-radius: var(--bg-r-16); background: none; color: var(--bg-text-1); font: inherit; text-align: left; cursor: pointer;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; transition: background-color var(--bg-fast) var(--bg-ease); }
+.bgb-tier > b { font-size: 15px; font-weight: 600; }
+.bgb-tier > strong { font-size: 15px; font-weight: 600; color: var(--bg-green); }
+.bgb-tier > small { grid-column: 1 / -1; font-size: 13px; color: var(--bg-text-2); }
+.bgb-tier[aria-current] { background: var(--bg-fill-2); }
+.bgb-tier:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: -2px; }
+@media (hover: hover) { button.bgb-tier:not([aria-current]):hover { background: var(--bg-fill-1); } }
+.bgb-wait { display: block; background: var(--bg-fill-1); cursor: default; }
+.bgb-files { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
+/* The chosen license and its few fields. */
+.bgb-pay { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 16px 16px 8px 24px; }
+.bgb-pay-head { align-self: stretch; display: flex; align-items: center; gap: 12px; min-height: 36px; padding-right: 48px; }
+.bgb-pay-head > h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; }
+.bgb-pay-head > strong { font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; color: var(--bg-green); }
+.bgb-back, .bgb-narrow { display: none; }
+.bgb-highlights { align-self: stretch; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 20px; font-size: 13px; color: var(--bg-text-2); }
+.bgb-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg-text-1); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bgb-link:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; border-radius: 4px; }
+.bgb-pay > form { align-self: stretch; margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+.bgb-pay .bg-field { width: 100%; height: var(--bg-h-48); }
+/* 16px: a smaller field makes an iPhone zoom the page when it is touched. */
+.bgb-pay .bg-field > :is(input, select) { font-size: 16px; }
+.bgb-country > select { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; appearance: none; background: none; color: var(--bg-text-1); font: inherit; cursor: pointer; text-overflow: ellipsis; }
+.bgb-country[data-empty] > select { color: var(--bg-text-3); }
+.bgb-country > select > option { color: #16161a; background: #fff; }
+.bgb-country > .bg-icon { width: 16px; height: 16px; pointer-events: none; }
+.bgb-accept { display: flex; gap: 12px; padding: 6px 4px; font-size: 13px; line-height: 1.45; color: var(--bg-text-2); cursor: pointer; }
+.bgb-accept > input { flex: none; width: 22px; height: 22px; margin: -1px 0 0; accent-color: var(--bg-primary); cursor: pointer; }
+.bgb-accept .bgb-link { display: inline; }
+.bgb-accept a { color: var(--bg-text-1); font-weight: 600; text-underline-offset: 3px; }
+.bgb-pay form > .bg-btn { width: 100%; }
+.bgb-notice { margin: 0; padding: 10px 14px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); color: var(--bg-text-1); font-size: 13px; line-height: 1.4; }
+.bgb-fine { margin: 0; font-size: 12px; line-height: 1.45; color: var(--bg-text-3); }
+.bgb-choose > .bgb-fine { margin-top: auto; }
+/* Reading the contract takes the place of the form, with a scroll of its own. */
+.bgb-pay[data-reading] { max-height: min(720px, calc(100dvh - 80px)); }
+.bgb-pay[data-reading] > .bgb-license { flex: 1; align-self: stretch; }
+.bgb-message { min-height: 200px; margin: 0; padding: 24px; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; font-size: 16px; font-weight: 600; }
+.bgb-message > p { margin: 0; }
+
+/* A phone: two steps in the same window, each with the whole width. */
+@media (max-width: 760px) {
+  .bgb { grid-template-columns: minmax(0, 1fr); gap: 0; min-height: 0; }
+  .bgb[data-step="choose"] > .bgb-pay, .bgb[data-step="pay"] > .bgb-choose { display: none; }
+  .bgb-choose { padding: 0; background: none; }
+  .bgb-beat { padding-right: 48px; }
+  .bgb-tiers { margin: 0; gap: 8px; }
+  .bgb-tier, .bgb-tier[aria-current] { background: var(--bg-fill-1); padding: 12px 14px; }
+  .bgb-pay { padding: 0; }
+  .bgb-pay-head { gap: 8px; }
+  .bgb-pay-head > :is(h3, strong) { font-size: 22px; letter-spacing: -.4px; }
+  .bgb-back { display: inline-flex; margin-left: -8px; }
+  .bgb-narrow { display: block; }
+  .bgb-highlights { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .bgb-pay > form { margin-top: 4px; }
+  .bgb-pay[data-reading] { height: calc(100dvh - 90px); max-height: none; }
+}

@@ -55,8 +55,8 @@ function productiveTrustBoundaryPlugin() {
   };
 }
 
-// The links /p/<token> and /l/<token> open the share entry, as nginx does in production (deploy/web/beatgaler.com.conf).
-const SHARE_PATH_RE = /^\/[pl]\//;
+// The links /p/<token> and /l/<token>, and a purchase /o/<token>, open the share entry, as nginx does in production (deploy/web/beatgaler.com.conf).
+const SHARE_PATH_RE = /^\/[plo]\//;
 function shareEntryRewrite(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
     if (req.url && SHARE_PATH_RE.test(req.url)) req.url = "/share.html";

@@ -11,6 +11,8 @@ import type { ReportInput, SubmitReport } from "../features/moderation/reportFor
 export type ShareKind = "PACK" | "LINK";
 /** Un visitante solo pide el MP3 y su portada (stems y proyecto, solo con una compra). */
 export type ShareSlot = "MASTER" | "ARTWORK";
+/** Lo que puede entregar una compra (features/store): además, el WAV y los stems (`FILES:n`) y el proyecto. */
+export type MediaSlot = ShareSlot | "PROJECT" | `FILES:${number}`;
 
 export interface ShareFile { slot: ShareSlot; filename: string; mime: string; plainSize: number }
 export interface ShareBeat {
@@ -20,7 +22,7 @@ export interface ShareBeat {
 export interface SharePage { ownerId?: string; kind: ShareKind; /** LINK: el nombre del beat. */ title: string; ownerName: string | null; expiresAt: string | null; beats: ShareBeat[] }
 /** `media.toAccessDto` sin `epoch` ni `revisionLibrary`; `cacheKey = keyId:revision`. La clave llega en base64url. */
 export type ShareMediaAccess = Omit<MediaAccess, "encryption" | "epoch" | "revisionLibrary"> & { encryption: MediaEncryption<string> | null };
-export interface ShareAccessItem { beatId: string; slot: ShareSlot; /** null = no disponible. */ access: ShareMediaAccess | null }
+export interface ShareAccessItem { beatId: string; slot: MediaSlot; /** null = no disponible. */ access: ShareMediaAccess | null }
 export interface ShareOpen {
   page: SharePage;
   /** Arriendo VISITOR en RESERVED; null si el servidor está ocupado (entonces llega `sessionRetryAfterMs`). */
@@ -73,7 +75,7 @@ export interface ShareApi {
   session(input?: { sessionId?: string; tempAuthMetadata?: PreparedWebTempAuth["metadata"]; rebind?: boolean }): Promise<WebTransportSessionPublic>;
   stop(sessionId: string): Promise<{ released: boolean }>;
   report(sessionId: string, retryAfterMs: number): Promise<{ accepted: boolean }>;
-  access(items: { beatId: string; slot: ShareSlot }[]): Promise<{ items: ShareAccessItem[] }>;
+  access(items: { beatId: string; slot: MediaSlot }[]): Promise<{ items: ShareAccessItem[] }>;
   played(beatId: string): Promise<{ counted: boolean }>;
   /** Tras terminar una descarga: cuenta solo si la puerta deja descargar ese beat. */
   downloaded(beatId: string): Promise<{ counted: boolean }>;
