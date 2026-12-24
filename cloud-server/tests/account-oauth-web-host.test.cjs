@@ -163,6 +163,8 @@ test('H1: a Web host that differs from the callback host completes start → cal
   const finished = await returnToWeb(app, flow, first);
   assert.equal(finished.status, 200, finished.text);
   assert.match(finished.text, /Connected to BeatGaler/);
+  // A sign-in done in the Web's own tab goes on from here; the way back carries nothing of the flow.
+  assert.match(finished.text, /<a href="\/login">/);
   const delivered = await app.poll(flow);
   assert.equal(delivered.status, 200, delivered.text);
   assert.equal(delivered.body.linked, false);

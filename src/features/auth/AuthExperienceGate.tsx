@@ -44,6 +44,7 @@ function humanError(error: unknown): string {
 async function publicAuthRequest(path: string, body: Record<string, unknown>) {
   const base = await resolveBeatGalerCloudApi();
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`${base}${path}`, {
       method: "POST",
@@ -54,13 +55,13 @@ async function publicAuthRequest(path: string, body: Record<string, unknown>) {
       },
       body: JSON.stringify(body),
     });
+    text = await response.text();
   } catch (error) {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     throw Object.assign(new Error(offline ? "BeatGaler Cloud is offline. Check your connection and try again." : "Could not reach BeatGaler Cloud. Try again."), {
       code: offline ? "CLOUD_OFFLINE" : "CLOUD_UNREACHABLE",
     });
   }
-  const text = await response.text();
   let payload: any = {};
   try { payload = text ? JSON.parse(text) : {}; } catch { payload = { error: text }; }
   if (!response.ok) {
@@ -73,18 +74,63 @@ async function publicAuthRequest(path: string, body: Record<string, unknown>) {
   return payload;
 }
 
-async function startWebOAuth(provider: OAuthProvider) {
+/** How long a provider sign-in lasts, here and in the Cloud. */
+const OAUTH_WAIT_MS = 10 * 60 * 1000;
+const OAUTH_RETURN_KEY = "beatgaler:oauth-return:v1";
+/** A sign-in started at a provider. `from`: the page to go back to, when this same tab left for the provider. */
+type OAuthFlow = { provider: OAuthProvider; signingUp: boolean; flowId: string; startedAt: number; from?: string };
+type StartedOAuth = OAuthFlow & { authorizationUrl: string };
+
+async function startWebOAuth(provider: OAuthProvider, signingUp: boolean): Promise<StartedOAuth> {
   await settleBeatGalerLogout();
-  const base = await resolveBeatGalerCloudApi();
   const beatgalerUserId = await getBeatGalerInstallationId();
   // Said explicitly: without it, a session cookie this browser still holds turns the sign-in into "connect provider".
   const started = await publicAuthRequest("/auth/oauth/start", { provider, beatgalerUserId, purpose: "login" });
-  return {
-    base,
-    beatgalerUserId,
-    authorizationUrl: String(started.authorization_url || ""),
-    flowId: String(started.flow_id || ""),
-  };
+  if (!started.authorization_url || !started.flow_id) throw new Error("Could not start provider sign-in. Try again.");
+  return { provider, signingUp, flowId: String(started.flow_id), authorizationUrl: String(started.authorization_url), startedAt: Date.now() };
+}
+
+/** The account, once the provider sign-in is finished; null until then. The Cloud only answers the browser that started it (its HttpOnly cookie). */
+async function pollOAuth(flow: OAuthFlow): Promise<BeatGalerAccount | null> {
+  const result = await publicAuthRequest("/auth/oauth/poll", { flowId: flow.flowId, beatgalerUserId: await getBeatGalerInstallationId() });
+  if (result?.pending) return null;
+  forgetOAuthReturn();
+  if (flow.from) {
+    window.history.replaceState(null, "", flow.from);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  const user = await storeWebCookieSession(result);
+  track(flow.signingUp ? "signup_completed" : "login_completed", { method: flow.provider });
+  return user;
+}
+
+/** The network or the Cloud failed for a moment: the sign-in itself is still good. */
+function isPassingFailure(error: unknown): boolean {
+  const { code, status = 0 } = error as PublicAuthError;
+  return code === "CLOUD_OFFLINE" || code === "CLOUD_UNREACHABLE" || status === 429 || status > 500;
+}
+
+// This tab leaves for the provider: it keeps which sign-in to ask about when it is back. The flow id alone opens nothing.
+function rememberOAuthReturn({ provider, signingUp, flowId, startedAt }: OAuthFlow) {
+  const { pathname, search, hash } = window.location;
+  try { sessionStorage.setItem(OAUTH_RETURN_KEY, JSON.stringify({ provider, signingUp, flowId, startedAt, from: pathname + search + hash } satisfies OAuthFlow)); } catch { /* no storage: sign in again */ }
+}
+function forgetOAuthReturn() {
+  try { sessionStorage.removeItem(OAUTH_RETURN_KEY); } catch { /* nothing was kept */ }
+}
+
+/** The saved session or, back from the provider in this same tab, the one just earned there. */
+async function restoreAccount(): Promise<BeatGalerAccount | null> {
+  const restored = await restoreBeatGalerSession();
+  if (restored) return restored;
+  let flow: OAuthFlow | null = null;
+  try { flow = JSON.parse(sessionStorage.getItem(OAUTH_RETURN_KEY) ?? "null"); } catch { /* no storage */ }
+  if (!flow || Date.now() - flow.startedAt >= OAUTH_WAIT_MS) return null;
+  try { return await pollOAuth(flow); }
+  catch (error) {
+    if (!isPassingFailure(error)) forgetOAuthReturn();
+    throw error;
+  }
 }
 
 /**
@@ -120,9 +166,11 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [oauthState, setOauthState] = useState<OAuthState>("idle");
   const [oauthProvider, setOauthProvider] = useState<OAuthProvider | null>(null);
-  const [oauthUrl, setOauthUrl] = useState("");
-  const oauthCancelled = useRef(false);
+  const [oauthFlow, setOauthFlow] = useState<StartedOAuth | null>(null);
+  // Only the newest attempt may change what is shown: starting another one or cancelling leaves the earlier ones behind.
+  const oauthAttempt = useRef(0);
   const oauthPopup = useRef<Window | null>(null);
+  const [offline, setOffline] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -130,7 +178,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     const run = ++authRunRef.current;
     playTrace("AUTH_SESSION_START");
     const endRestore = playTraceSpan("AUTH_RESTORE");
-    void restoreBeatGalerSession()
+    void restoreAccount()
       .then(value => {
         endRestore("done", { auth_session: value ? "restored" : "signed_out", cancelled });
         if (!cancelled && run === authRunRef.current) {
@@ -153,11 +201,11 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   }, []);
 
   useEffect(() => {
-    if (checking || account || phase !== "login" || signupResumeChecked.current) return;
+    if (checking || account || (phase !== "login" && phase !== "register") || signupResumeChecked.current) return;
     signupResumeChecked.current = true;
     void resumeBeatGalerSignup().then(result => {
       if ('signup_pending' in result) {
-        if (result.status === "ACTIVE") setNotice("Your account is ready. Log in with your email.");
+        if (result.status === "ACTIVE") { setPhase("login"); setNotice("Your account is ready. Log in with your email."); }
         else if (result.signup_id) {
           setSignupId(result.signup_id);
           setPhase("signup-verify");
@@ -207,20 +255,17 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
 
   useEffect(() => {
     const online = () => {
-      if (phase === "offline") {
-        setNotice("Connection restored. You can retry now.");
-        setError(null);
-      }
+      setOffline(false);
+      setError(null);
+      if (phase === "offline") setNotice("Connection restored. You can retry now.");
     };
-    const offline = () => {
-      setPhase("offline");
-      setError("BeatGaler Cloud is offline. Your saved session was kept.");
-    };
+    // The step and what was typed stay: going to the mail app for the code often cuts the connection for a moment.
+    const lost = () => setOffline(true);
     window.addEventListener("online", online);
-    window.addEventListener("offline", offline);
+    window.addEventListener("offline", lost);
     return () => {
       window.removeEventListener("online", online);
-      window.removeEventListener("offline", offline);
+      window.removeEventListener("offline", lost);
     };
   }, [phase]);
 
@@ -401,66 +446,71 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     } finally { setBusy(false); }
   };
 
-  const beginOAuth = async (provider: OAuthProvider) => {
+  /** Signs in with a provider in its own window. `opened`: a link of the blocked notice is opening that page, so only its end is awaited. */
+  const beginOAuth = async (provider: OAuthProvider, opened?: StartedOAuth) => {
     if (busy) return;
-    setBusy(true); setError(null); setNotice(null); setOauthProvider(provider); setOauthState("opening"); setOauthUrl("");
-    oauthCancelled.current = false;
+    const attempt = ++oauthAttempt.current;
+    const replaced = () => attempt !== oauthAttempt.current;
+    setBusy(true); setError(null); setNotice(null); setOauthProvider(provider); setOauthState("opening");
     // Medición: con un proveedor externo, registro o inicio de sesión se distinguen por la pantalla desde la que se pulsó.
-    const signingUp = phase === "register";
-    if (signingUp) track("signup_started", { method: provider });
+    const signingUp = opened ? opened.signingUp : phase === "register";
+    if (signingUp && !opened) track("signup_started", { method: provider });
     const failed = (reason: string) => { if (signingUp) track("signup_failed", { method: provider, step: "provider", reason }); };
     try {
-      const started = await startWebOAuth(provider);
-      if (!started.authorizationUrl || !started.flowId) throw new Error("Could not start provider sign-in. Try again.");
-      setOauthUrl(started.authorizationUrl);
-      const popup = window.open(started.authorizationUrl, "beatgaler-oauth", "popup,width=540,height=720,resizable=yes,scrollbars=yes");
+      const flow = opened ?? await startWebOAuth(provider, signingUp);
+      if (replaced()) { failed("CANCELLED"); return; }
+      const popup = opened ? null : window.open(flow.authorizationUrl, "beatgaler-oauth", "popup,width=540,height=720,resizable=yes,scrollbars=yes");
       oauthPopup.current = popup;
-      if (!popup) {
+      if (!popup && !opened) {
         failed("POPUP_BLOCKED");
+        setOauthFlow(flow);
         setOauthState("blocked");
-        setBusy(false);
         return;
       }
       setOauthState("polling");
-      const startedAt = Date.now();
-      while (Date.now() - startedAt < 10 * 60 * 1000) {
-        if (oauthCancelled.current) {
-          failed("CANCELLED");
-          setOauthState("cancelled");
-          setNotice("Provider sign-in cancelled. You can retry whenever you are ready.");
+      for (;;) {
+        await new Promise(resolve => window.setTimeout(resolve, 900));
+        if (replaced()) { failed("CANCELLED"); return; }
+        if (Date.now() - flow.startedAt >= OAUTH_WAIT_MS) {
+          failed("TIMEOUT");
+          setOauthState("error");
+          setError("Provider sign-in timed out. Retry to start a fresh sign-in.");
           return;
         }
-        if (popup.closed) {
+        // Looked at before asking: whoever finishes and closes the window at once is signed in all the same.
+        const closed = popup?.closed;
+        const user = await pollOAuth(flow).catch(errorValue => {
+          if (!isPassingFailure(errorValue)) throw errorValue;
+          return undefined;
+        });
+        if (user) {
+          oauthPopup.current?.close();
+          setOauthState("idle");
+          setAccount(user);
+          return;
+        }
+        if (closed && user === null && !replaced()) {
           failed("POPUP_CLOSED");
           setOauthState("cancelled");
           setNotice("Provider window closed before sign-in finished. Retry to continue.");
           return;
         }
-        await new Promise(resolve => window.setTimeout(resolve, 900));
-        const result = await publicAuthRequest("/auth/oauth/poll", { flowId: started.flowId, beatgalerUserId: started.beatgalerUserId });
-        if (result?.pending) continue;
-        const user = await storeWebCookieSession(result);
-        popup.close();
-        track(signingUp ? "signup_completed" : "login_completed", { method: provider });
-        setAccount(user);
-        return;
       }
-      failed("TIMEOUT");
-      setOauthState("error");
-      setError("Provider sign-in timed out. Retry to start a fresh sign-in.");
     } catch (errorValue) {
       failed(failureReason(errorValue));
+      if (replaced()) return;
       setOauthState("error");
       setError(humanError(errorValue));
     } finally {
-      setBusy(false);
+      if (!replaced()) setBusy(false);
     }
   };
 
   const cancelOAuth = () => {
-    oauthCancelled.current = true;
+    oauthAttempt.current += 1;
     oauthPopup.current?.close();
     oauthPopup.current = null;
+    forgetOAuthReturn();
     setOauthState("cancelled");
     setBusy(false);
     setNotice("Provider sign-in cancelled. You can retry whenever you are ready.");
@@ -470,7 +520,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     if (busy) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      const restored = await restoreBeatGalerSession();
+      const restored = await restoreAccount();
       if (restored) setAccount(restored);
       else {
         setPhase("login");
@@ -506,8 +556,13 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
       <span><strong>Popup blocked.</strong> Allow popups and retry, open the provider in a new tab, or continue in this tab.</span>
       <div>
         <Button size={36} onClick={() => oauthProvider && void beginOAuth(oauthProvider)}>Retry popup</Button>
-        {oauthUrl && <a className="bg-btn" data-size="36" href={oauthUrl} target="_blank" rel="noreferrer">Open new tab</a>}
-        {oauthUrl && <Button size={36} onClick={() => window.location.assign(oauthUrl)}>Continue in this tab</Button>}
+        {oauthFlow && <a className="bg-btn" data-size="36" href={oauthFlow.authorizationUrl} target="_blank" rel="noreferrer" onClick={() => void beginOAuth(oauthFlow.provider, oauthFlow)}>Open new tab</a>}
+        {oauthFlow && <Button size={36} onClick={() => {
+          rememberOAuthReturn(oauthFlow);
+          // Awaited here too: Back may bring this very page again instead of loading a new one.
+          void beginOAuth(oauthFlow.provider, oauthFlow);
+          window.location.assign(oauthFlow.authorizationUrl);
+        }}>Continue in this tab</Button>}
       </div>
     </div>}
     {oauthState === "cancelled" && oauthProvider && <Button size={36} onClick={() => void beginOAuth(oauthProvider)}>Retry provider sign-in</Button>}
@@ -532,7 +587,8 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
 
             <div className="bg-auth-live" aria-live="polite" aria-atomic="true">
               {notice && <AuthNote tone="notice">{notice}</AuthNote>}
-              {error && <AuthNote tone="error">{error}</AuthNote>}
+              {offline ? <AuthNote tone="notice">You're offline. Nothing here is lost.</AuthNote>
+                : error && <AuthNote tone="error">{error}</AuthNote>}
             </div>
 
             {(phase === "login" || registering) && <form className="bg-auth-form" onSubmit={emailStep !== "rest" ? continueWithEmail : registering ? handleRegister : handleLogin}>

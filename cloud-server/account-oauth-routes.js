@@ -276,10 +276,11 @@ function createAccountOAuthRoutes(deps) {
       if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
       return res.status(status).type('html').send(
-        '<html><body><h2>BeatGaler sign-in failed</h2><p>Return to BeatGaler and try again.</p></body></html>');
+        '<html><body><h2>BeatGaler sign-in failed</h2><p><a href="/login">Return to BeatGaler</a> and try again.</p></body></html>');
     }
     if (changedUser) notifyRevoked(changedUser);
-    return res.type('html').send('<html><body><h2>Connected to BeatGaler</h2><p>You can close this window and return to the app.</p></body></html>');
+    // The link is for a sign-in done in the Web's own tab (popup blocked): the Web then collects it with this browser's cookie.
+    return res.type('html').send('<html><body><h2>Connected to BeatGaler</h2><p>You can close this window or <a href="/login">continue to BeatGaler</a>.</p></body></html>');
   });
 
   // H2: the owned poll. Before the IP quota (and so before the parser) only the cookies can say which flow this browser
