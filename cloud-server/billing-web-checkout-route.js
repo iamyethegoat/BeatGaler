@@ -14,10 +14,12 @@ function checkoutError(res, error) {
   const status = code === 'BILLING_CHECKOUT_INVALID_REQUEST' || code === 'BILLING_OFFER_UNKNOWN' ||
     code === 'BILLING_OFFER_DISABLED' || code === 'BILLING_OFFER_PROVIDER_UNCONFIGURED' ? 400
     : code === 'BILLING_CHECKOUT_REQUEST_CONFLICT' || code === 'BILLING_CHECKOUT_AMBIGUOUS' ||
-      code === 'BILLING_CHECKOUT_UNRESOLVED_EXISTS' || code === 'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED' ||
+      code === 'BILLING_CHECKOUT_UNRESOLVED_EXISTS' || code === 'BILLING_CHECKOUT_PAYMENT_PROCESSING' ||
+      code === 'BILLING_CHECKOUT_EXPIRED' || code === 'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED' ||
       code === 'BILLING_CHECKOUT_CUSTOMER_OWNERSHIP_MISMATCH' || code === 'BILLING_OFFER_PRICE_CHANGED' ? 409 : 503;
   const details = error.details && typeof error.details === 'object'
-    ? { requestId: error.details.requestId, state: error.details.state } : {};
+    ? { requestId: error.details.requestId, state: error.details.state,
+      offerId: error.details.offerId, expiresAt: error.details.expiresAt } : {};
   return res.status(status).json({ error: error.message, code, ...details });
 }
 

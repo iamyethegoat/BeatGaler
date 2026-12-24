@@ -82,6 +82,26 @@ export function planOffer(plan: BeatGalerPlanDefinition, interval: BeatGalerBill
   return prices.find(price => price.interval === interval) ?? null;
 }
 
+/** Why a checkout did not open, and what to do about it. `error` is Galer Cloud's answer. */
+export function checkoutProblem(error: unknown, catalog: BeatGalerPlanDefinition[]): string {
+  const { code, offerId, expiresAt } = (error ?? {}) as { code?: unknown; offerId?: unknown; expiresAt?: unknown };
+  switch (code) {
+    case "BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED": return "Use Subscriber management to change your plan.";
+    case "BILLING_OFFER_PRICE_CHANGED": return "The price just changed. Check the new price and try again.";
+    case "BILLING_CHECKOUT_UNVERIFIED": return "We couldn't check your earlier checkout. Please try again in a minute.";
+    // Its link never reached anyone, so it cannot have been paid; the server lets go of it after a day.
+    case "BILLING_CHECKOUT_AMBIGUOUS": return "Your last checkout didn't open, and you weren't charged. Please try again tomorrow.";
+    // Another plan's checkout can still be paid: it is finished, or it expires on its own.
+    case "BILLING_CHECKOUT_UNRESOLVED_EXISTS": {
+      const interval = (["month", "year"] as const).find(each => catalog.some(plan => planOffer(plan, each)?.offer_id === offerId));
+      const plan = interval && catalog.find(item => planOffer(item, interval)?.offer_id === offerId);
+      const until = typeof expiresAt === "string" ? new Date(expiresAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "tomorrow";
+      return `You already started a checkout${plan ? ` for ${plan.label}${interval === "year" ? " (yearly)" : ""}` : ""}. Finish that one, or wait until ${until} to choose another plan.`;
+    }
+    default: return "Checkout could not be opened. Please try again later.";
+  }
+}
+
 /** Some paid plan can be bought by the year: the plans screen then offers Monthly / Yearly. */
 export const yearlyAvailable = (catalog: readonly BeatGalerPlanDefinition[]): boolean => catalog.some(plan => planOffer(plan, "year") !== null);
 

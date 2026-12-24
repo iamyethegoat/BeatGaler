@@ -5,7 +5,7 @@ import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, t
 import { failureReason, track } from "../analytics/analytics";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
-import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
+import { betaCatalog, checkoutProblem, planOffer, type CurrentPlan } from "./billingPresentation";
 import { awaitPaidPlan, openCheckout, plansEntryOnReturn } from "./checkout";
 
 export function usePlans(accountId: string) {
@@ -77,11 +77,13 @@ export function usePlans(accountId: string) {
       track("checkout_ended", { plan: plan.id, interval, outcome: "failed", reason: failureReason(e) });
       // The yearly price changed in Polar since the screen loaded: nothing was charged; show the new one.
       if (code === "BILLING_OFFER_PRICE_CHANGED") void refreshCatalog();
-      setError(code === "BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED" ? "Use Subscriber management to change your plan."
-        : code === "BILLING_OFFER_PRICE_CHANGED" ? "The price just changed. Check the new price and try again."
-        : "Checkout could not be opened. Please try again later.");
+      // An earlier checkout was already paid (maybe for another plan): nothing else is sold, its plan is awaited.
+      if (code === "BILLING_CHECKOUT_PAYMENT_PROCESSING") {
+        paid.current = (next) => next.initial_checkout_allowed === false;
+        await confirmPayment();
+      } else setError(checkoutProblem(e, catalog));
     } finally { setBuying(null); }
-  }, [accountId, confirmPayment, refreshCatalog]);
+  }, [accountId, catalog, confirmPayment, refreshCatalog]);
 
   const openPortal = useCallback(async () => {
     setPortalBusy(true); setError(null);

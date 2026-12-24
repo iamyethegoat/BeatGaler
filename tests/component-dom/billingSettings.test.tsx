@@ -178,6 +178,39 @@ describe("Settings commercial truth", () => {
     await view.close();
   });
 
+  it.each([
+    ["another plan's checkout is still open", { code: "BILLING_CHECKOUT_UNRESOLVED_EXISTS", offerId: "highest", expiresAt: "2026-12-25T15:40:00Z" },
+      /You already started a checkout for Studio\. Finish that one, or wait until .*2[456].* to choose another plan\./],
+    ["the open checkout is for an offer no longer shown", { code: "BILLING_CHECKOUT_UNRESOLVED_EXISTS", offerId: "gone" },
+      /You already started a checkout\. Finish that one, or wait until tomorrow to choose another plan\./],
+    ["the payment provider does not answer", { code: "BILLING_CHECKOUT_UNVERIFIED" }, /couldn't check your earlier checkout\. Please try again in a minute/],
+    ["the last checkout never opened", { code: "BILLING_CHECKOUT_AMBIGUOUS" }, /didn't open, and you weren't charged\. Please try again tomorrow/],
+  ])("says what to do, and lets try again, when %s", async (_case, answer, message) => {
+    api.checkout.mockRejectedValue(Object.assign(new Error("internal server text"), answer));
+    const view = await mount(); await view.click("Plan");
+    const button = await view.click("Get Producer");
+    expect(view.host.querySelector('[data-tone="error"]')?.textContent).toMatch(message);
+    expect(view.host.textContent).not.toContain("internal server text");
+    expect(button.disabled).toBe(false);
+    await view.close();
+  });
+
+  it("waits for the plan, instead of selling another one, when an earlier checkout was already paid", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    api.checkout.mockRejectedValue(Object.assign(new Error("paid"), { code: "BILLING_CHECKOUT_PAYMENT_PROCESSING" }));
+    const view = await mount(); await view.click("Plan");
+    await view.click("Get Studio");
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(view.host.textContent).toContain("Confirming your plan");
+    expect(view.host.querySelector('[data-tone="error"]')).toBeNull();
+    // The plan that was paid is not the one just chosen.
+    api.plan.mockResolvedValue(plan("paid_entry", false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(view.host.textContent).toContain("Producer is active.");
+    expect(api.embed).not.toHaveBeenCalled();
+    await view.close();
+  });
+
   it("explains why the plans opened at the beat limit and offers to empty the trash only when it holds beats", async () => {
     const trashed = [{ id: "t1", beat_name: "Old beat" }, { id: "t2", beat_name: "Older beat" }];
     const trashSource = { listBeats: vi.fn(async () => [...trashed]), restoreBeat: vi.fn(), purgeBeats: vi.fn(async () => trashed.splice(0).length) };
