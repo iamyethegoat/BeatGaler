@@ -12,6 +12,7 @@ const {
   createPersistentCheckoutService,
 } = require('../billing-checkout-persistent');
 
+const { POLAR_SDK_ENTRY, PolarSandboxAdapterError } = require('../billing-polar-sandbox');
 const { createBetaLink, redeemBetaLink } = require('../beta-testers');
 
 const ADMIN_URL = process.env.BILLING_CHECKOUT_TEST_ADMIN_URL || '';
@@ -37,8 +38,11 @@ function adapterHarness({
   offerError = null,
 } = {}) {
   const calls = [];
+  // What Polar answers about any checkout already created: a status, or a function that decides (or fails) when asked.
+  const polar = { status: 'open', reads: [] };
   return {
     calls,
+    polar,
     adapter: {
       provider: 'polar',
       environment: 'sandbox',
@@ -57,13 +61,18 @@ function adapterHarness({
       async createCheckout(input) {
         calls.push(input);
         if (createDelayMs) await delay(createDelayMs);
-        if (createError) throw createError;
+        if (polar.createError ?? createError) throw polar.createError ?? createError;
         providerCheckoutSequence += 1;
         const sequence = providerCheckoutSequence;
         return {
           id: `polar_checkout_${sequence}`,
           url: `https://sandbox.polar.test/checkout/${sequence}`,
         };
+      },
+      async getCheckout(id) {
+        polar.reads.push(id);
+        const status = typeof polar.status === 'function' ? await polar.status(id) : polar.status;
+        return { id, status, expires_at: polar.expiresAt };
       },
       async getCustomerByExternalId(userId) {
         return { id: `polar_customer_${userId}` };
@@ -78,6 +87,7 @@ function makeService(pool, externalWaitPool, adapter, options = {}) {
     adapter,
     allowedCallbackOrigins: ['https://app.beatgaler.test'],
     providerCallTimeoutMs: options.providerCallTimeoutMs || 500,
+    ...(options.providerReadTimeoutMs ? { providerReadTimeoutMs: options.providerReadTimeoutMs } : {}),
   });
 }
 
@@ -252,6 +262,14 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       assert.equal(retried.body.checkout.checkoutId, created.body.checkout.checkoutId);
       assert.equal(retried.body.checkout.recovered, true);
       assert.equal(h.calls.length, 1);
+      const otherPlan = await invoke(handlers.create, { authUser: { id: userA },
+        body: { offerId: 'highest_paid_monthly_v1', requestId: 'request_route_002' } });
+      assert.equal(otherPlan.statusCode, 200);
+      assert.equal(otherPlan.body.checkout.offerId, 'highest_paid_monthly_v1');
+      h.polar.status = 'confirmed';
+      const paying = await invoke(handlers.create, { authUser: { id: userA }, body: { ...body, requestId: 'request_route_003' } });
+      assert.deepEqual([paying.statusCode, paying.body.code], [409, 'BILLING_CHECKOUT_PAYMENT_PROCESSING']);
+      assert.doesNotMatch(JSON.stringify(paying.body), /polar\.test/);
       for (const extra of [{ userId: userB }, { productId: 'fake' }, { priceId: 'fake' },
         { amount: 1 }, { currency: 'EUR' }, { successUrl: 'https://attacker.example/' }]) {
         const rejected = await invoke(handlers.create, { authUser: { id: userA }, body: { ...body, ...extra } });
@@ -265,18 +283,205 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       assert.equal(unauthenticated.statusCode, 401);
     });
 
-    await t.test('two tabs with different requestIds cannot expose two unresolved checkouts', async () => {
+    await t.test('two tabs with different requestIds leave one unresolved checkout: the same plan shares it, another plan replaces it', async () => {
       const userId = await newUser('two_tabs');
       const h = adapterHarness({ createDelayMs: 40 });
       const service = makeService(pool, externalWaitPool, h.adapter);
 
       const first = service.createSession(checkoutInput(userId, 'request_tab_001'));
       await delay(5);
-      const second = service.createSession(checkoutInput(userId, 'request_tab_002'));
+      const same = service.createSession(checkoutInput(userId, 'request_tab_002'));
+      const other = service.createSession(checkoutInput(userId, 'request_tab_003', 'highest_paid_monthly_v1'));
 
-      const firstResult = await first;
-      assert.equal(firstResult.state, 'OPEN');
-      await expectCode(second, 'BILLING_CHECKOUT_UNRESOLVED_EXISTS');
+      const [a, b, c] = await Promise.all([first, same, other]);
+      assert.equal(b.checkoutId, a.checkoutId);
+      assert.notEqual(c.checkoutId, a.checkoutId);
+      assert.deepEqual([a.recovered, b.recovered, c.recovered], [false, true, false]);
+      assert.equal(h.calls.length, 2);
+      const rows = await pool.query('SELECT offer_id,state FROM billing_checkout_requests WHERE user_id=$1 ORDER BY state', [userId]);
+      assert.deepEqual(rows.rows, [
+        { offer_id: 'paid_entry_monthly_v1', state: 'EXPIRED' }, { offer_id: 'highest_paid_monthly_v1', state: 'OPEN' },
+      ]);
+    });
+
+    const statesOf = async userId => (await pool.query(
+      'SELECT request_id,state,last_error_code FROM billing_checkout_requests WHERE user_id=$1 ORDER BY created_at,request_id', [userId])).rows;
+    const subscribe = (client, userId) => client.query(`
+      INSERT INTO billing_subscription_state(
+        user_id,provider,provider_environment,provider_subscription_id,offer_id,
+        plan_id,status,current_period_start,current_period_end,paid_through
+      ) VALUES ($1,'polar','sandbox',$2,'paid_entry_monthly_v1','paid_entry','active',now(),now()+interval '30 days',now()+interval '30 days')
+    `, [userId, `polar_sub_${userId}`]);
+
+    for (const status of ['expired', 'failed']) {
+      await t.test(`an abandoned checkout that Polar reports ${status} is closed and another plan can be bought`, async () => {
+        const userId = await newUser(`abandoned_${status}`);
+        const h = adapterHarness();
+        const service = makeService(pool, externalWaitPool, h.adapter);
+        const old = await service.createSession(checkoutInput(userId, 'request_old_001'));
+
+        h.polar.status = status;
+        const bought = await service.createSession(checkoutInput(userId, 'request_new_001', 'highest_paid_monthly_v1'));
+        assert.deepEqual(h.polar.reads, [old.checkoutId]);
+        assert.equal(bought.state, 'OPEN');
+        assert.equal(bought.recovered, false);
+        assert.equal(h.calls.length, 2);
+        assert.deepEqual(await statesOf(userId), [
+          { request_id: 'request_old_001', state: 'EXPIRED', last_error_code: `POLAR_CHECKOUT_${status.toUpperCase()}` },
+          { request_id: 'request_new_001', state: 'OPEN', last_error_code: null },
+        ]);
+      });
+    }
+
+    await t.test('repeating the request of an expired checkout never returns its dead link: it says so, and a new request opens one', async () => {
+      const userId = await newUser('stale_link');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const input = checkoutInput(userId, 'request_stale_001');
+      await service.createSession(input);
+
+      h.polar.status = 'expired';
+      await expectCode(service.createSession(input), 'BILLING_CHECKOUT_EXPIRED');
+      await expectCode(service.createSession(input), 'BILLING_CHECKOUT_EXPIRED');
+      assert.equal(h.calls.length, 1);
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_stale_002'))).recovered, false);
+      assert.equal(h.calls.length, 2);
+    });
+
+    await t.test('choosing another plan, or another price, with a checkout open gives the new one at once; going back works too', async () => {
+      const userId = await newUser('other_plan');
+      const h = adapterHarness();
+      let entryPrice = 699;
+      const base = h.adapter.getCheckoutOffer;
+      h.adapter.getCheckoutOffer = id => ({ ...base(id), amountMinor: id.startsWith('highest') ? 1199 : entryPrice });
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const buy = (requestId, offerId, amountMinor) => {
+        const input = checkoutInput(userId, requestId, offerId);
+        return service.createSession({ ...input, request: { ...input.request, amountMinor } });
+      };
+      const entry = await buy('request_plan_001', 'paid_entry_monthly_v1', 699);
+      const highest = await buy('request_plan_002', 'highest_paid_monthly_v1', 1199);
+      assert.equal(highest.recovered, false);
+      assert.notEqual(highest.url, entry.url);
+      // The Web remembers the first request of each plan: a replaced one says it is closed and a new one is made.
+      await expectCode(buy('request_plan_001', 'paid_entry_monthly_v1', 699), 'BILLING_CHECKOUT_EXPIRED');
+      await buy('request_plan_003', 'paid_entry_monthly_v1', 699);
+      entryPrice = 799;
+      const repriced = await buy('request_plan_004', 'paid_entry_monthly_v1', 799);
+      assert.equal(repriced.recovered, false);
+      assert.equal(h.calls.length, 4);
+      const replaced = { state: 'EXPIRED', last_error_code: 'BILLING_CHECKOUT_REPLACED' };
+      assert.deepEqual(await statesOf(userId), [
+        { request_id: 'request_plan_001', ...replaced }, { request_id: 'request_plan_002', ...replaced },
+        { request_id: 'request_plan_003', ...replaced }, { request_id: 'request_plan_004', state: 'OPEN', last_error_code: null },
+      ]);
+    });
+
+    await t.test('two clicks at once on another plan with a checkout open create one', async () => {
+      const userId = await newUser('two_clicks_open');
+      const h = adapterHarness({ createDelayMs: 20 });
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      await service.createSession(checkoutInput(userId, 'request_open_001'));
+      const [a, b] = await Promise.all(['request_open_002', 'request_open_002'].map(requestId =>
+        service.createSession(checkoutInput(userId, requestId, 'highest_paid_monthly_v1'))));
+      assert.equal(a.url, b.url);
+      assert.equal(h.calls.length, 2);
+    });
+
+    for (const status of ['confirmed', 'succeeded']) {
+      await t.test(`a checkout that Polar reports ${status} never lets another one be created`, async () => {
+        const userId = await newUser(`paying_${status}`);
+        const h = adapterHarness();
+        const service = makeService(pool, externalWaitPool, h.adapter);
+        const input = checkoutInput(userId, 'request_paid_001');
+        await service.createSession(input);
+        h.polar.status = status;
+        await expectCode(service.createSession(input), 'BILLING_CHECKOUT_PAYMENT_PROCESSING');
+        await expectCode(service.createSession(checkoutInput(userId, 'request_paid_002')), 'BILLING_CHECKOUT_PAYMENT_PROCESSING');
+        await expectCode(service.createSession(checkoutInput(userId, 'request_paid_003', 'highest_paid_monthly_v1')),
+          'BILLING_CHECKOUT_PAYMENT_PROCESSING');
+        assert.equal(h.calls.length, 1);
+        // The row stays unresolved: the webhook and the reconciliation still complete it.
+        assert.deepEqual((await statesOf(userId)).map(row => row.state), ['OPEN']);
+      });
+    }
+
+    await t.test('while Polar does not answer, or answers something unknown, nothing is created and a retry works', async () => {
+      const userId = await newUser('polar_down');
+      const h = adapterHarness();
+      // Asking about the old checkout has its own, shorter limit than creating one.
+      const service = makeService(pool, externalWaitPool, h.adapter, { providerCallTimeoutMs: 60_000, providerReadTimeoutMs: 40 });
+      await service.createSession(checkoutInput(userId, 'request_down_001'));
+      const next = checkoutInput(userId, 'request_down_002', 'highest_paid_monthly_v1');
+      for (const answer of [() => { throw new Error('polar down'); }, () => new Promise(() => {}), 'something_new', undefined]) {
+        h.polar.status = answer;
+        await expectCode(service.createSession(next), 'BILLING_CHECKOUT_UNVERIFIED');
+      }
+      assert.equal(h.calls.length, 1);
+      assert.deepEqual((await statesOf(userId)).map(row => row.state), ['OPEN']);
+      h.polar.status = 'expired';
+      assert.equal((await service.createSession(next)).state, 'OPEN');
+      assert.equal(h.calls.length, 2);
+    });
+
+    await t.test('two clicks at once on another plan after an expired checkout create one', async () => {
+      const userId = await newUser('two_clicks');
+      const h = adapterHarness({ createDelayMs: 20 });
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const old = await service.createSession(checkoutInput(userId, 'request_clicks_001'));
+      h.polar.status = id => (id === old.checkoutId ? 'expired' : 'open');
+      const results = await Promise.all(['request_clicks_002', 'request_clicks_002', 'request_clicks_003'].map(requestId =>
+        service.createSession(checkoutInput(userId, requestId, 'highest_paid_monthly_v1'))));
+      assert.equal(h.calls.length, 2);
+      assert.equal(new Set(results.map(result => result.url)).size, 1);
+      assert.deepEqual((await statesOf(userId)).map(row => row.state).sort(), ['EXPIRED', 'OPEN']);
+    });
+
+    await t.test('a payment applied while another plan is being requested leaves one subscription and no second checkout', async () => {
+      const other = 'highest_paid_monthly_v1';
+      // The webhook applies the payment (request completed and subscription added in one transaction), like billing-lifecycle.
+      const applyPayment = async userId => {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query("UPDATE billing_checkout_requests SET state='COMPLETED', completed_at=now() WHERE user_id=$1", [userId]);
+          await subscribe(client, userId);
+          await client.query('COMMIT');
+        } finally { client.release(); }
+      };
+      // It lands while Polar is being asked, whatever Polar answers.
+      for (const answer of ['succeeded', 'expired', 'open']) {
+        const userId = await newUser(`race_${answer}`);
+        const h = adapterHarness();
+        const service = makeService(pool, externalWaitPool, h.adapter);
+        await service.createSession(checkoutInput(userId, 'request_race_001'));
+        h.polar.status = async () => { await applyPayment(userId); return answer; };
+        await expectCode(service.createSession(checkoutInput(userId, 'request_race_002', other)), 'BILLING_CHECKOUT_PAYMENT_PROCESSING');
+        await expectCode(service.createSession(checkoutInput(userId, 'request_race_002', other)), 'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED');
+        assert.equal(h.calls.length, 1);
+        assert.deepEqual((await statesOf(userId)).map(row => row.state), ['COMPLETED']);
+      }
+      // It lands between the two reads of the request: no unresolved row is left, but the subscription is seen.
+      const userId = await newUser('race_reads');
+      const h = adapterHarness();
+      await makeService(pool, externalWaitPool, h.adapter).createSession(checkoutInput(userId, 'request_race_003'));
+      let applied = false;
+      const interleaved = { connect: async () => {
+        const client = await externalWaitPool.connect();
+        return { query: async (sql, values) => {
+          if (!applied && /FROM billing_(checkout_requests|subscription_state)/.test(sql)) {
+            const result = await client.query(sql, values);
+            applied = true;
+            await applyPayment(userId);
+            return result;
+          }
+          return client.query(sql, values);
+        }, release: error => client.release(error), on: (...args) => client.on(...args), off: (...args) => client.off(...args),
+        removeListener: (...args) => client.removeListener(...args) };
+      } };
+      await expectCode(makeService(pool, interleaved, h.adapter).createSession(checkoutInput(userId, 'request_race_004', other)),
+        'BILLING_CHECKOUT_SUBSCRIBER_PORTAL_REQUIRED');
+      assert.equal(applied, true);
       assert.equal(h.calls.length, 1);
     });
 
@@ -328,10 +533,19 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
 
       await expectCode(
         service.createSession(checkoutInput(userId, 'request_timeout_002')),
-        'BILLING_CHECKOUT_UNRESOLVED_EXISTS',
+        'BILLING_CHECKOUT_AMBIGUOUS',
       );
       assert.equal(h.calls.length, 1);
       await delay(90);
+
+      // Nobody received that link. While Polar could still hold it open nothing else is created; once expired, buying works again.
+      const age = hours => pool.query(`UPDATE billing_checkout_requests SET created_at=now() - make_interval(hours => $2)
+        WHERE user_id=$1 AND request_id='request_timeout_001'`, [userId, hours]);
+      await age(24);
+      await expectCode(service.createSession(checkoutInput(userId, 'request_timeout_002')), 'BILLING_CHECKOUT_AMBIGUOUS');
+      await age(26);
+      const retry = await makeService(pool, externalWaitPool, adapterHarness().adapter).createSession(checkoutInput(userId, 'request_timeout_002'));
+      assert.equal(retry.state, 'OPEN');
     });
 
     await t.test('definitive pre-create provider failure becomes FAILED, not AMBIGUOUS', async () => {
@@ -360,6 +574,64 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       );
       assert.equal(retry.state, 'OPEN');
       assert.equal(retryHarness.calls.length, 1);
+    });
+
+    // Polar's own answers, as the pinned SDK and the adapter give them.
+    const sdk = require('@polar-sh/sdk');
+    const { errors } = require(POLAR_SDK_ENTRY);
+    const adapterError = cause => new PolarSandboxAdapterError('Polar sandbox request failed.', 'POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', cause);
+    const validation = field => new errors.HTTPValidationError(422, { detail: [{ loc: ['body', field], msg: 'invalid', type: 'value_error' }] });
+
+    await t.test('a refusal from Polar creates nothing and blocks nobody; an outage stays AMBIGUOUS', async () => {
+      const userId = await newUser('refused');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      for (const [index, [cause, code]] of [
+        [new sdk.PolarRateLimitError(429, 30), 'BILLING_CHECKOUT_RATE_LIMITED'],
+        [validation('customer_email'), 'BILLING_CHECKOUT_EMAIL_REJECTED'],
+        [validation('success_url'), 'BILLING_CHECKOUT_PROVIDER_REJECTED'],
+        [new sdk.PolarClientError(403, 'Forbidden'), 'BILLING_CHECKOUT_PROVIDER_REJECTED'],
+      ].entries()) {
+        h.polar.createError = adapterError(cause);
+        const error = await service.createSession(checkoutInput(userId, `request_refused_${index}`)).catch(caught => caught);
+        assert.deepEqual([error.code, error.details.state], [code, 'FAILED']);
+      }
+      h.polar.createError = null;
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_refused_ok'))).state, 'OPEN');
+
+      for (const cause of [new sdk.PolarServerError(503, 'down'), new sdk.PolarNetworkError('reset')]) {
+        const other = await newUser('outage');
+        const down = adapterHarness({ createError: adapterError(cause) });
+        await expectCode(makeService(pool, externalWaitPool, down.adapter).createSession(checkoutInput(other, 'request_outage_001')),
+          'BILLING_CHECKOUT_AMBIGUOUS');
+      }
+    });
+
+    await t.test('a refusal while changing plan leaves the checkout that was open as it was', async () => {
+      const userId = await newUser('refused_change');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const input = checkoutInput(userId, 'request_keep_001');
+      const open = await service.createSession(input);
+      h.polar.createError = adapterError(new sdk.PolarRateLimitError(429));
+      await expectCode(service.createSession(checkoutInput(userId, 'request_keep_002', 'highest_paid_monthly_v1')), 'BILLING_CHECKOUT_RATE_LIMITED');
+      assert.equal((await service.createSession(input)).url, open.url);
+      h.polar.createError = null;
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_keep_003', 'highest_paid_monthly_v1'))).recovered, false);
+      assert.deepEqual((await statesOf(userId)).map(row => row.state), ['EXPIRED', 'FAILED', 'OPEN']);
+    });
+
+    await t.test('a checkout past its time is not handed out even if Polar still calls it open', async () => {
+      const userId = await newUser('past_time');
+      const h = adapterHarness();
+      const service = makeService(pool, externalWaitPool, h.adapter);
+      const input = checkoutInput(userId, 'request_past_001');
+      await service.createSession(input);
+      h.polar.expiresAt = new Date(Date.now() + 60_000).toISOString();
+      assert.equal((await service.createSession(input)).recovered, true);
+      h.polar.expiresAt = new Date(Date.now() - 1_000).toISOString();
+      await expectCode(service.createSession(input), 'BILLING_CHECKOUT_EXPIRED');
+      assert.equal((await service.createSession(checkoutInput(userId, 'request_past_002'))).recovered, false);
     });
 
     await t.test('restart recovers OPEN from PostgreSQL without calling provider again', async () => {

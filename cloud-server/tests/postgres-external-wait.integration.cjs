@@ -82,6 +82,7 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
         await gate.pause('checkout:' + userId);
         return { id: 'checkout_' + userId, url: 'https://sandbox.polar.test/checkout/' + userId };
       },
+      async getCheckout(id) { return { id, status: 'open' }; },
       async listSubscriptionsForUser({ userId }) { await gate.pause('reconcile:' + userId); return []; },
       async listOrdersForUser() { return []; },
       async verifyWebhook({ rawBody }) { return JSON.parse(rawBody.toString('utf8')); },

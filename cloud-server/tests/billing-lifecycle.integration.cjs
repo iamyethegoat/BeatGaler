@@ -913,6 +913,44 @@ test('Billing V1 durable lifecycle projects paid coverage, grace, plan changes a
       finally { await restarted.stop(); }
     });
 
+    // The buyer opened Producer, replaced it with Studio and paid the old page too (or only that one).
+    async function replacedCheckout(userId) {
+      await pool.query('INSERT INTO users(id,email) VALUES ($1,$2)', [userId, `${userId}@example.invalid`]);
+      await insertCheckout(pool, { userId, requestId: `${userId}_old`, offerId: 'paid_entry_monthly_v1', checkoutId: `co_${userId}_old` });
+      await pool.query("UPDATE billing_checkout_requests SET state='EXPIRED',last_error_code='BILLING_CHECKOUT_REPLACED' WHERE user_id=$1", [userId]);
+      await insertCheckout(pool, { userId, requestId: `${userId}_new`, offerId: 'highest_paid_monthly_v1', checkoutId: `co_${userId}_new` });
+      return async (which, plan) => {
+        const ids = { customerId: `cus_${userId}`, checkoutId: `co_${userId}_${which}`, plan, start: S0, end: S1 };
+        const subscriptionId = `sub_${userId}_${which}`;
+        const id = `order_${userId}_${which}`;
+        provider.subscriptions.set(subscriptionId, subFixture({ id: subscriptionId, ...ids }));
+        provider.orders.set(id, orderFixture({ id, subscriptionId, ...ids }));
+        return deliver({ eventId: `evt_${id}`, type: 'order.paid', timestamp: '2026-09-11T00:00:05.000Z',
+          data: { id, customer_id: ids.customerId, subscription_id: subscriptionId, checkout_id: ids.checkoutId, status: 'paid' } });
+      };
+    }
+    const checkoutStates = async userId => (await pool.query(
+      'SELECT request_id,state,last_error_code FROM billing_checkout_requests WHERE user_id=$1 ORDER BY request_id DESC', [userId])).rows;
+
+    await t.test('a replaced checkout paid afterwards gives the plan that was paid', async () => {
+      const pay = await replacedCheckout('life_replaced');
+      assert.equal((await pay('old', 'paid_entry')).state, 'PROCESSED');
+      assert.equal((await access(pool, 'life_replaced', '2026-09-12T00:00:00.000Z')).effectivePlanId, 'paid_entry');
+      assert.deepEqual((await checkoutStates('life_replaced'))[0],
+        { request_id: 'life_replaced_old', state: 'COMPLETED', last_error_code: null });
+    });
+
+    await t.test('with both checkouts paid the first one applied stays and the second is never dropped in silence', async () => {
+      const pay = await replacedCheckout('life_both');
+      assert.equal((await pay('new', 'highest_paid')).state, 'PROCESSED');
+      await assert.rejects(pay('old', 'paid_entry'), { code: 'BILLING_LIFECYCLE_MULTIPLE_SUBSCRIPTIONS' });
+      assert.equal((await access(pool, 'life_both', '2026-09-12T00:00:00.000Z')).effectivePlanId, 'highest_paid');
+      const event = (await pool.query("SELECT state,last_error_code FROM billing_webhook_events WHERE event_id='evt_order_life_both_old'")).rows[0];
+      assert.deepEqual(event, { state: 'FAILED', last_error_code: 'BILLING_LIFECYCLE_MULTIPLE_SUBSCRIPTIONS' });
+      assert.equal(provider.calls.revoke.some(id => id.includes('life_both')), false);
+      await pool.query("UPDATE billing_webhook_events SET next_attempt_at=NULL WHERE event_id='evt_order_life_both_old'");
+    });
+
     await t.test('trusted binding conflict still fails closed before lifecycle mutation', async () => {
       await pool.query(`
         INSERT INTO billing_customers(

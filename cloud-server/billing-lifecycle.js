@@ -454,6 +454,7 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
     await client.query('SELECT referral_refunded($1)', [userId]);
   }
 
+  // A replaced checkout (EXPIRED here) can still be paid from its old page: its payment completes it too.
   if (providerCheckoutId && ['succeeded','partially_refunded','refunded'].includes(projection.status)) {
     await client.query(`
       UPDATE billing_checkout_requests
@@ -463,7 +464,6 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
           last_error_code=NULL
       WHERE provider=$1 AND provider_environment=$2 AND provider_checkout_id=$3
         AND user_id=$4
-        AND state IN ('CREATING','OPEN','AMBIGUOUS','COMPLETED')
     `, [provider, environment, providerCheckoutId, userId]);
   }
 

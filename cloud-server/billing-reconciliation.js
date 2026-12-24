@@ -404,7 +404,8 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     const runId = optionalText(sweepId) || billingId('billing_pending_sweep', provider, environment, new Date().toISOString());
     const candidates = (await pool.query(`
       SELECT DISTINCT user_id FROM (
-        SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2 AND state IN ('CREATING','OPEN','AMBIGUOUS')
+        SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2
+          AND (state IN ('CREATING','OPEN','AMBIGUOUS') OR (last_error_code='BILLING_CHECKOUT_REPLACED' AND updated_at > now() - interval '48 hours'))
         UNION SELECT user_id FROM billing_subscription_state WHERE provider=$1 AND provider_environment=$2 AND status IN ('past_due','unpaid','incomplete')
         UNION SELECT resolved_user_id AS user_id FROM billing_webhook_events WHERE provider=$1 AND provider_environment=$2 AND state='FAILED' AND resolved_user_id IS NOT NULL
         UNION SELECT user_id FROM billing_reconciliation_exceptions WHERE state='OPEN' AND provider_snapshot->>'provider'=$1 AND provider_snapshot->>'environment'=$2

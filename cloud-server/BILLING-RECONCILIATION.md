@@ -2,7 +2,15 @@
 
 `server.js` configura el runtime con el mismo adapter Polar Sandbox validado de catálogo/checkout/lifecycle y sólo bajo autoridad PostgreSQL. Pending revisa hasta 50 usuarios por minuto; commercial revisa hasta 100 por cada 15 minutos. Ambas pasadas usan cursor por ID de usuario y se ejecutan sin overlap dentro del proceso. Al agotar una lista el cursor vuelve al principio. Reiniciar el servidor vuelve a recorrer la lista; las proyecciones son idempotentes. Otros procesos y el webhook serializan cada usuario con el mismo lock PostgreSQL, mantenido desde discovery hasta commit.
 
-Pending incluye checkout `CREATING`/`OPEN`/`AMBIGUOUS`, subscription `past_due`/`unpaid`/`incomplete`, webhook `FAILED` con usuario resuelto y excepciones `OPEN`. Un shutdown cancela timers, deja de tomar usuarios nuevos y espera la reconciliación en curso antes de cerrar el pool.
+Pending incluye checkout `CREATING`/`OPEN`/`AMBIGUOUS`, checkout reemplazado en las últimas 48 horas, subscription `past_due`/`unpaid`/`incomplete`, webhook `FAILED` con usuario resuelto y excepciones `OPEN`. Un shutdown cancela timers, deja de tomar usuarios nuevos y espera la reconciliación en curso antes de cerrar el pool.
+
+## Cambiar de plan con un pago abierto
+
+Quien abre un pago y elige otro plan (u otro precio) recibe el nuevo enseguida; el anterior queda `EXPIRED` con `last_error_code='BILLING_CHECKOUT_REPLACED'`. Polar mantiene un pago abierto 24 horas y no permite cancelarlo, así que la página vieja aún puede pagarse: ese cobro se aplica como cualquier otro y su fila pasa a `COMPLETED`.
+
+**Ajuste obligatorio en Polar:** la organización debe tener `allow_multiple_subscriptions=false` (comprobado en producción el 2026-12-24). Con él, Polar rechaza la segunda suscripción del mismo cliente; solo queda la posibilidad de pagar las dos páginas a la vez. El servidor no comprueba este ajuste: no activarlo.
+
+Si aun así hay dos suscripciones vivas, el usuario conserva la primera que se aplicó y no se cancela ni devuelve nada automáticamente. Queda una excepción `OPEN` con motivo `MULTIPLE_SUBSCRIPTIONS_UNEXPECTED` en `billing_reconciliation_exceptions`, su fila en `audit_events` y una línea `reconciliation_mismatch` en el registro en cada pasada, hasta que el operador cancele una y devuelva su cobro en Polar.
 
 La operación individual se ejecuta desde `cloud-server`:
 
