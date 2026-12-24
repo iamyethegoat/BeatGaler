@@ -9,12 +9,13 @@ export interface LicenseLimits { audioStreams: number | null; sales: number | nu
 export interface License { tier: LicenseTier; name: string; files: FileClass[]; priceMinor: number; term: string; limits: LicenseLimits }
 export interface Offer {
   beatId: string; name: string; seller: { handle: string; name: string }; soldExclusive: boolean; /** Lleva samples sin limpiar. */ samples: boolean; termsVersion: string; buyerCountries: string[];
+  /** Unión Europea y Reino Unido, si este beat se vende allí: el impuesto va aparte, no hay exclusiva y se acepta recibir ya los archivos. */ europeCountries: string[];
   /** Licencias anteriores de este beat que siguen vivas: se dice antes de pagar una exclusiva. */ priorLicenses: number; licenses: License[];
 }
 export interface BeatPrice { fromMinor: number | null; soldExclusive: boolean }
 export interface CheckoutInput {
   handle: string; beatId: string; tier: LicenseTier; priceMinor: number; /** Los que el comprador vio: si ya no son esos, 409 FILES_CHANGED. */ files: readonly FileClass[]; /** Si vio que lleva samples sin limpiar: 409 SAMPLES_CHANGED. */ samples: boolean; termsVersion: string; legalName: string; country: string;
-  /** Sin cuenta, obligatorio. */ email?: string;
+  /** Sin cuenta, obligatorio. */ email?: string; /** En Europa, obligatorio: quiere sus archivos ya y pierde los 14 días para arrepentirse. */ withdrawal?: true;
 }
 export interface Checkout { orderId: string; checkoutUrl: string; orderPath: string }
 
@@ -22,7 +23,7 @@ export type OrderStatus = "PENDING" | "PAID" | "DISPUTED" | "REFUNDED" | "REVOKE
 export interface OrderFile { slot: MediaSlot; role: string | null; filename: string; mime: string | null; plainSize: number }
 export interface Order {
   orderId: string; status: OrderStatus; delivered: boolean; available: boolean; /** El id público del beat, el de su perfil. */ beatId: string; beatName: string; bpm: number | null; key: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
-  seller: { handle: string; name: string }; claimed: boolean; license: { samples: boolean }; terms: { text: string }; files: OrderFile[];
+  seller: { handle: string; name: string }; claimed: boolean; /** Devuelto por la tienda: en camino o hecho. */ refund: "PENDING" | "DONE" | null; /** Fue porque la facturación o la tarjeta no eran del país elegido. */ countryMismatch: boolean; license: { samples: boolean }; terms: { text: string }; files: OrderFile[];
 }
 
 /** Lo que el servidor respondió, venga de la ruta pública (ShareApiError) o de la de la cuenta (CatalogApiError). Un fallo de red no tiene código. */
@@ -61,6 +62,8 @@ export function createStoreClient({ fetchImpl = (...args) => fetch(...args) }: {
     /** El contrato tal como quedará, con el nombre del comprador por rellenar (Markdown). */
     terms: (handle: string, beatId: string, tier: LicenseTier) => publicPost<{ text: string }>("terms", { handle, beatId, tier }),
     checkout: (input: CheckoutInput) => publicPost<Checkout>("checkout", { ...input, accept: true }),
+    /** Volver a pagar un pedido de Europa sin pagar: su página de pago, otra si aquella ya no sirve, o el pedido si ya se pagó. */
+    payAgain: (token: string) => publicPost<Pick<Checkout, "checkoutUrl" | "orderPath">>("orders/pay", { token }),
     openOrder: (token: string) => publicPost<{ order: Order }>("orders/open", { token }),
     /** Lo que el transporte y los archivos de un enlace piden, sobre un pedido (`beatId` solo identifica el archivo en la página). */
     orderMedia(token: string, visitor = shareVisitor()): Pick<ShareApi, "session" | "stop" | "report" | "access"> {

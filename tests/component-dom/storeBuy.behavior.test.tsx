@@ -24,7 +24,7 @@ const license = (tier: LicenseTier, name: string, priceMinor: number, more: Part
 });
 const EXCLUSIVE = license("EXCLUSIVE", "Exclusive", 49900, { files: ["MP3", "WAV", "STEMS", "PROJECT"], limits: { audioStreams: null, sales: null, musicVideos: null, videoStreams: null, exclusive: true } });
 const OFFER = {
-  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, samples: false, termsVersion: "v2", buyerCountries: ["US", "MX"], priorLicenses: 2,
+  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, samples: false, termsVersion: "v2", buyerCountries: ["US", "MX"], europeCountries: [] as string[], priorLicenses: 2,
   licenses: [license("BASIC", "Basic", 2900), license("PREMIUM", "Premium", 4950, { files: ["MP3", "WAV"] }), EXCLUSIVE],
 };
 const PAY = "https://pay.example.test/session", TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -188,15 +188,53 @@ it("what is missing is said one thing at a time, with the cursor on it, and noth
 it("a country where the store is not open says so and does not let pay", async () => {
   await sheet({}, { tier: "BASIC" });
   await write("country", "JP");
-  expect(page()).toContain("The store isn't available in your country yet.");
+  expect(page()).toContain("This beat isn't sold in your country yet.");
   expect(button("Pay $29")!.disabled).toBe(true);
   await write("country", "MX");
   expect(button("Pay $29")!.disabled).toBe(false);
 });
 
+const EUROPE = { ...OFFER, europeCountries: ["DE", "GB"] };
+it("in Europe the price goes without VAT, the 14 days are given up in their own box, and Exclusive is not sold", async () => {
+  const { client, leave } = await sheet({ offer: vi.fn(async () => EUROPE) }, { tier: "BASIC" });
+  await fillIn();
+  expect([Boolean(field("withdrawal")), Boolean(button("Pay $29"))]).toEqual([false, true]);
+  await write("country", "DE");
+  expect(page()).toContain("You'll see the total with VAT before you pay.");
+  await press("Pay $29 + VAT");
+  expect([alertText(), document.activeElement]).toEqual(["Tick the box to get your files now.", field("withdrawal")]);
+  await act(async () => { (field("withdrawal") as HTMLInputElement).click(); });
+  await press("Pay $29 + VAT");
+  expect(client.checkout.mock.calls.map(([input]) => [input.country, input.withdrawal])).toEqual([["DE", true]]);
+  expect(leave).toHaveBeenCalledWith(PAY);
+});
+it("Exclusive in Europe: says so and does not let pay; elsewhere it is sold as always", async () => {
+  await sheet({ offer: vi.fn(async () => EUROPE) }, { tier: "EXCLUSIVE" });
+  await write("country", "GB");
+  expect(page()).toContain("Exclusive isn't sold in Europe yet. Choose another license.");
+  expect([button("Pay $499 + VAT")!.disabled, field("withdrawal")]).toEqual([true, null]);
+  await write("country", "US");
+  expect(button("Pay $499")!.disabled).toBe(false);
+});
+it("back from a European payment page, the same order goes on in a page that works; if it can't, a new one is made", async () => {
+  const NEXT = "https://pay.example.test/again";
+  const payAgain = vi.fn().mockResolvedValueOnce({ checkoutUrl: NEXT, orderPath: `/o/${TOKEN}` }).mockRejectedValueOnce(refused(409, "ORDER_NOT_AVAILABLE"));
+  const { client, leave } = await sheet({ offer: vi.fn(async () => EUROPE), payAgain }, { tier: "BASIC" });
+  await fillIn();
+  await write("country", "DE");
+  await act(async () => { (field("withdrawal") as HTMLInputElement).click(); });
+  const back = () => act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+  for (let i = 0; i < 3; i++) { await press("Pay $29 + VAT"); await back(); }
+  expect(leave.mock.calls).toEqual([[PAY], [NEXT], [PAY]]);
+  expect([payAgain.mock.calls, client.checkout.mock.calls.length]).toEqual([[[TOKEN], [TOKEN]], 2]);
+  await write("legalName", "Another Name"); // another contract: another order
+  await press("Pay $29 + VAT");
+  expect([payAgain.mock.calls.length, client.checkout.mock.calls.length]).toEqual([2, 3]);
+});
+
 it.each([
   ["EXCLUSIVE_UNAVAILABLE", 409, {}, /Someone else is buying the exclusive/],
-  ["COUNTRY_NOT_AVAILABLE", 409, { role: "BUYER" }, /isn't available in your country/],
+  ["COUNTRY_NOT_AVAILABLE", 409, { role: "BUYER" }, /isn't sold in your country/],
   ["COUNTRY_NOT_AVAILABLE", 409, { role: "SELLER" }, /This producer can't sell right now/],
   ["OWN_BEAT", 409, {}, /your own beat/],
   ["INPUT_INVALID", 400, { reason: "EMAIL" }, /Check your email/],

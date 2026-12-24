@@ -25,6 +25,8 @@ const insideApp = () => /Instagram|FBAN|FBAV|musical_ly|BytedanceWebview|TikTok/
 
 /** What the page says of an order that has nothing to download; null when its files are ready. */
 function standing(order: Order, slow: boolean): { title: string; text: string; busy?: boolean } | null {
+  if (order.refund) return { title: order.refund === "DONE" ? "We refunded you" : "Your refund is on its way",
+    text: `${order.countryMismatch ? "Your billing country or card doesn't match the country you chose." : "This license couldn't be delivered."} The money goes back to your card${order.refund === "DONE" ? "" : "; it can take a few days"}.` };
   switch (order.status) {
     case "PENDING": return { busy: true, title: "Confirming your payment…", text: slow ? "It's taking longer than usual. You can close this page: we'll email you the link to your files." : "It takes a few seconds. Your files will show up here." };
     case "PAID":

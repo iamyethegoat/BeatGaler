@@ -158,6 +158,20 @@ describe("Settings → Selling", () => {
     expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
     expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
   });
+  it("Europe: off, nothing is said; on, one button leaves for Whop, which is checked again until it is ready", async () => {
+    await pane({ seller: sellerOf("READY") });
+    expect(document.body.textContent).not.toMatch(/Europe|Whop/);
+    const h = await pane({ seller: sellerOf("READY", { europe: "NONE" }) });
+    expect(document.body.textContent).toContain("We'll share your name and email with Whop.");
+    await press(byText("Turn on Europe"));
+    expect([h.server.calls.at(-1)!.path, h.go.mock.calls]).toEqual(["/seller/europe", [["https://whop.com/verify-identity/biz_test"]]]);
+    await pane({ seller: sellerOf("READY", { europe: "ACTION" }) });
+    expect(document.body.textContent).toContain("Finish on Whop");
+    await pane({ seller: sellerOf("READY", { europe: "CHECKING" }), afterWhop: "READY" });
+    expect(document.body.textContent).toContain("Whop is checking your details");
+    await press(byText("Check again"));
+    expect(document.body.textContent).toContain("Ready to sell in Europe");
+  });
   it("a country where the store is not open cannot go on", async () => {
     await pane();
     write(document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!, "OTHER");

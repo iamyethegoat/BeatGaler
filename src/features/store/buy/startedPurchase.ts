@@ -2,7 +2,7 @@
 // cerrar la pestaña. El pedido de verdad está en el servidor; sin esto la página del pedido funciona igual, solo ofrece menos caminos de vuelta.
 import type { FileClass, LicenseTier } from "../licenses";
 
-export interface StartedPurchase { orderPath: string; checkoutUrl: string; handle: string; beatId: string; tier: LicenseTier; files: readonly FileClass[]; samples: boolean; /** Se compró con la cuenta puesta. */ account: boolean }
+export interface StartedPurchase { orderPath: string; checkoutUrl: string; handle: string; beatId: string; tier: LicenseTier; files: readonly FileClass[]; samples: boolean; priceMinor: number; /** Se compró con la cuenta puesta. */ account: boolean }
 export interface BuyerDraft { legalName: string; email: string; country: string }
 
 const PURCHASE_KEY = "beatgaler:store-purchase:v1";
@@ -26,12 +26,12 @@ export function purchaseOfOrder(orderPath: string): StartedPurchase | null {
   const purchase = read<StartedPurchase>(PURCHASE_KEY);
   return purchase?.orderPath === orderPath ? purchase : null;
 }
-/** La compra de esta licencia ya empezada en esta pestaña: una exclusiva queda reservada para ella. `same`: con los mismos datos, archivos y samples, así
-    que se puede volver a su página de pago. */
-export function startedPurchase({ beatId, tier, files, samples }: Pick<StartedPurchase, "beatId" | "tier" | "files" | "samples">, draft: BuyerDraft): (StartedPurchase & { same: boolean }) | null {
+/** La compra de esta licencia ya empezada en esta pestaña: una exclusiva queda reservada para ella. `same`: con los mismos datos, precio, archivos y
+    samples, así que se puede volver a su página de pago. */
+export function startedPurchase({ beatId, tier, files, samples, priceMinor }: Omit<StartedPurchase, "orderPath" | "checkoutUrl" | "account">, draft: BuyerDraft): (StartedPurchase & { same: boolean }) | null {
   const purchase = read<StartedPurchase>(PURCHASE_KEY), before = buyerDraft();
   if (purchase?.beatId !== beatId || purchase.tier !== tier) return null;
-  return { ...purchase, same: String(purchase.files) === String(files) && purchase.samples === samples && before?.legalName === draft.legalName && before.country === draft.country && before.email === draft.email };
+  return { ...purchase, same: purchase.priceMinor === priceMinor && String(purchase.files) === String(files) && purchase.samples === samples && before?.legalName === draft.legalName && before.country === draft.country && before.email === draft.email };
 }
 export const buyerDraft = () => read<BuyerDraft>(DRAFT_KEY);
 export const keepBuyerDraft = (draft: BuyerDraft) => write(DRAFT_KEY, draft);

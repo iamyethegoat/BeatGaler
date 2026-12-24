@@ -6,8 +6,10 @@ import { COUNTRY_CLOSED } from "../countries";
 import { storeRefusal } from "../storeClient";
 
 export type SellerState = "ONBOARDING" | "RESTRICTED" | "READY" | "SIGNATURE_REQUIRED" | "COUNTRY_NOT_AVAILABLE" | "DISCONNECTED" | "CLOSED";
+/** Selling to the European Union and the United Kingdom, paid through Whop. `null`: not on offer. */
+export type EuropeState = "NONE" | "ACTION" | "CHECKING" | "READY";
 export interface Seller {
-  state: SellerState; country: string; legalName: string; chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean;
+  state: SellerState; europe: EuropeState | null; country: string; legalName: string; chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean;
   signedAt: string | null; signedTermsVersion: string | null;
 }
 export interface SellerStatus {
@@ -34,10 +36,12 @@ export function createSellerApi(options: StoreAccountOptions) {
   const listingPath = (beatId: string) => `/beats/${encodeURIComponent(beatId)}/listing`;
   return Object.freeze({
     status: () => request<SellerStatus>("GET", "/seller"),
-    /** Reads the account again in Stripe (on the way back from it). */
+    /** Reads the accounts again in Stripe and Whop (on the way back from them). */
     refresh: () => request<SellerStatus>("POST", "/seller/refresh"),
     /** The producer's signature of the store terms, and the address where Stripe goes on: none if the account can already be paid. Can be repeated. */
     connect: (input: { country: string; legalName: string; termsVersion: string }) => request<{ url: string | null }>("POST", "/seller/onboarding", { ...input, accept: true }),
+    /** Whop's own page: to be verified or, once ready, to withdraw the money. Can be repeated. */
+    europe: () => request<{ url: string }>("POST", "/seller/europe"),
     listing: (beatId: string, signal?: AbortSignal) => request<BeatListing>("GET", listingPath(beatId), undefined, signal),
     /** Leaves exactly these licenses on sale; none takes the beat off sale. */
     sell: (beatId: string, tiers: ListingTiers, { includeProject = false, samples }: SaleOptions = {}) => request<BeatListing>("PUT", listingPath(beatId), { tiers, includeProject, samples }),
@@ -66,7 +70,8 @@ export function sellerErrorText(error: unknown): string {
     TERMS_CHANGED: "The Store Terms changed. Read them and try again.",
     BEAT_NOT_PUBLIC: "Only public beats can be for sale.",
     STORE_PAYMENTS_UNAVAILABLE: "Payments aren't available right now. Try again later.",
-    PAYMENT_PROVIDER_UNAVAILABLE: "Stripe didn't answer. Try again in a moment.",
+    EMAIL_REQUIRED: "Add an email to your account first, in Settings.",
+    PAYMENT_PROVIDER_UNAVAILABLE: "The payment service didn't answer. Try again in a moment.",
     RATE_LIMITED: "Too many tries. Wait a moment.",
   } as Record<string, string>)[code];
   if (text) return text;

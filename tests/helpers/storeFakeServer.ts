@@ -5,12 +5,12 @@ import type { Sale, Seller, SellerState } from "../../src/features/store/seller/
 
 const SUGGESTED: Record<LicenseTier, number> = { BASIC: 2900, PREMIUM: 4900, TRACKOUT: 9900, UNLIMITED: 19900, EXCLUSIVE: 49900 };
 export interface FakeStoreBeat { public: boolean; classes: FileClass[]; soldExclusive?: boolean }
-export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ state, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY" || state === "SIGNATURE_REQUIRED", payoutsEnabled: state === "READY",
+export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ state, europe: null, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY" || state === "SIGNATURE_REQUIRED", payoutsEnabled: state === "READY",
   detailsSubmitted: state === "READY" || state === "RESTRICTED", signedAt: "2026-12-24T00:00:00.000Z", signedTermsVersion: state === "SIGNATURE_REQUIRED" ? "v1" : "v2", ...change });
 
-export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY", stripeRefuses = [], stripeUrl = "https://connect.stripe.com/setup/s/test" }: {
+export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY", stripeRefuses = [], stripeUrl = "https://connect.stripe.com/setup/s/test", afterWhop }: {
   seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; payments?: boolean;
-  /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[]; /** Where the producer goes on. */ stripeUrl?: string;
+  /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[]; /** Where the producer goes on. */ stripeUrl?: string; /** Europe once read again in Whop; absent, as it was. */ afterWhop?: Seller["europe"];
 }) {
   const listings = new Map<string, { tiers: Partial<Record<LicenseTier, number>>; includeProject: boolean }>();
   const samples = new Map<string, boolean>();
@@ -36,7 +36,8 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
     calls.push({ method, path, body, headers: new Headers(init?.headers) });
     if (path === "/seller") return json(200, status());
     if (path === "/seller/sales") return json(200, { sales });
-    if (path === "/seller/refresh") { if (state.seller) state.seller = { ...sellerOf(afterStripe), country: state.seller.country, legalName: state.seller.legalName }; return json(200, status()); }
+    if (path === "/seller/refresh") { if (state.seller) state.seller = { ...sellerOf(afterStripe), europe: afterWhop ?? state.seller.europe, country: state.seller.country, legalName: state.seller.legalName }; return json(200, status()); }
+    if (path === "/seller/europe") return state.seller?.europe ? json(200, { url: "https://whop.com/verify-identity/biz_test" }) : refuse(503, "STORE_PAYMENTS_UNAVAILABLE");
     if (path === "/seller/onboarding") {
       if (body?.accept !== true) return refuse(400, "INPUT_INVALID", { reason: "ACCEPT_REQUIRED" });
       if (stripeRefuses.includes(String(body.country))) return refuse(409, "COUNTRY_NOT_AVAILABLE", { role: "SELLER", provider: true });

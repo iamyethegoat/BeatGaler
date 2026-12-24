@@ -24,7 +24,7 @@ const FILES: Order["files"] = [
 ];
 const order = (over: Partial<Order> = {}): Order => ({
   orderId: "o1", status: "PAID", delivered: true, available: true, beatId: "b1", beatName: "Night Drive", bpm: 92, key: "D minor", tier: "PREMIUM", licenseName: "Premium", amountMinor: 4900,
-  seller: { handle: "maya", name: "Maya Sample" }, claimed: false, license: { samples: false }, terms: { text: "# Beat License Agreement" }, files: FILES, ...over,
+  seller: { handle: "maya", name: "Maya Sample" }, claimed: false, refund: null, countryMismatch: false, license: { samples: false }, terms: { text: "# Beat License Agreement" }, files: FILES, ...over,
 });
 const pending = order({ status: "PENDING", delivered: false, available: false, files: [] });
 const notFound = () => new ShareApiError(404, "NOT_FOUND", null, {});
@@ -122,13 +122,23 @@ it("canceled=1 left in the address of an order that was paid after all shows the
 
 it.each([
   [{ status: "DISPUTED" }, "Downloads are paused"], [{ status: "REFUNDED" }, "Refunded"], [{ status: "REVOKED" }, "This license has ended"],
-  [{ status: "PAID", available: false }, "Downloads are paused"],
+  [{ status: "PAID", available: false }, "Downloads are paused"], [{ status: "REVOKED", refund: "PENDING" }, "Your refund is on its way"], [{ status: "REVOKED", refund: "DONE" }, "We refunded you"],
 ] as const)("an order that is %o gives no files, but its contract can still be read", async (over, title) => {
   await open([order({ available: false, files: [], ...over })]);
   expect(host.querySelector("h1")!.textContent).toBe(title);
   expect(host.querySelector('[aria-label^="Download"]')).toBeNull();
   expect(button("Read")).toBeTruthy();
   expect(link("Save")).toBeUndefined();
+});
+
+it("a payment returned because of the country says why, and one that arrived late never says «you weren't charged»", async () => {
+  await open([order({ status: "REVOKED", refund: "DONE", countryMismatch: true, available: false, delivered: false, files: [] })]);
+  expect(page()).toContain("Your billing country or card doesn't match the country you chose.");
+  act(() => root.unmount());
+  root = createRoot(host);
+  await open([order({ status: "EXPIRED", refund: "PENDING", available: false, delivered: false, files: [] })]);
+  expect(page()).toContain("Your refund is on its way");
+  expect(page()).not.toContain("You weren't charged");
 });
 
 it("an expired payment and an address that does not exist", async () => {
