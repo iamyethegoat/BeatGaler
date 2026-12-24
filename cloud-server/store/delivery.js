@@ -19,6 +19,7 @@ const media = require('../catalog/media');
 const fileKeysMod = require('../catalog/file-keys');
 const { SOURCE_PARTS_SQL, freeName, lockSourceInTx, installFilesInTx } = require('../catalog/saved-copies');
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, refreshBeatTagFacets } = require('../catalog/beat-projection');
+const { isWhopAccount } = require('./whop');
 const { prependRank } = require('../catalog/operations');
 const licenses = require('./licenses');
 const { TOKEN_RE, conflict, orderHolder, orderPath, recordEvent } = require('./store');
@@ -27,8 +28,9 @@ const HOLD_GENERATION = 'order'; // las retenciones de un pedido no viven en nin
 const FREE_SLOTS = new Set(['MASTER', 'ARTWORK']); // lo que también da una copia guardada: un reembolso no lo retira
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
 const ORDER_COLUMNS = `order_id::text AS order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name,
-  amount_minor, fee_minor, currency, status, provider_session_id, provider_payment_id, terms_version, terms_sha256, terms_text, license_json, token_kek_version, refund_state, delivered_at,
-  source_version::text AS source_version, beat_meta_json, copy_beat_id, mail_sent_at, created_at, paid_at, closed_at`;
+  buyer_country, amount_minor, fee_minor, currency, status, provider_session_id, provider_payment_id, terms_version, terms_sha256, terms_text, license_json, token_kek_version, refund_state, delivered_at,
+  source_version::text AS source_version, beat_meta_json, copy_beat_id, mail_sent_at, created_at, paid_at, closed_at,
+  EXISTS (SELECT 1 FROM store_order_events e WHERE e.order_id = store_orders.order_id AND e.kind = 'COUNTRY_MISMATCH') AS country_mismatch`;
 const FILES_SQL = `SELECT f.slot_key, f.role, f.filename, f.mime, f.revision::text AS revision, f.size_bytes::text AS file_size, f.declared_sha256 AS file_declared,
     f.verified_sha256 AS file_verified, f.key_id::text AS key_id, f.scheme, f.plain_sha256, f.copy_file_id, h.wrapped_key, h.kek_version, h.state AS hold_state
   FROM store_order_files f LEFT JOIN catalog_key_holds h ON h.holder_user_id = $2 AND h.holder_generation_id = '${HOLD_GENERATION}' AND h.holder_file_id = f.slot_key
@@ -156,7 +158,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     try {
       const to = store.parts.emails.open(order.order_id, order.buyer_email_enc);
       const url = `${webOrigin}${orderPath(tokens.tokenFor(order.order_id, order.token_kek_version).token)}`;
-      await sendMail({ kind: 'store_purchase', to, token: url, idempotency_key: `store-order-${order.order_id}` }, { signal: AbortSignal.timeout(20_000) });
+      await sendMail({ kind: isWhopAccount(order.seller_account_id) ? 'store_purchase_europe' : 'store_purchase', to, token: url, idempotency_key: `store-order-${order.order_id}` }, { signal: AbortSignal.timeout(20_000) });
     } catch {
       log('[store] purchase mail failed');
       await pool.query('UPDATE store_orders SET mail_sent_at = NULL WHERE order_id = $1', [order.order_id]).catch(() => {});
@@ -182,7 +184,9 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   function orderDto(order, files, live) {
     const l = license(order);
     return {
-      orderId: order.order_id, status: order.status, delivered: Boolean(order.delivered_at), available: live, beatId: order.beat_id, beatName: order.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: order.tier, licenseName: l.name,
+      orderId: order.order_id, status: order.status, delivered: Boolean(order.delivered_at), available: live,
+      // Devuelto por la tienda: PENDING (en camino) | DONE, y si fue porque el país no encajaba.
+      refund: order.refund_state, countryMismatch: order.country_mismatch, beatId: order.beat_id, beatName: order.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: order.tier, licenseName: l.name,
       amountMinor: order.amount_minor, currency: order.currency, seller: { handle: l.sellerHandle ?? null, name: l.sellerName ?? null }, buyerName: order.buyer_legal_name,
       createdAt: new Date(order.created_at).toISOString(), paidAt: order.paid_at ? new Date(order.paid_at).toISOString() : null,
       claimed: order.copy_beat_id !== null, license: { files: l.files, limits: l.limits, term: l.term, highlights: l.highlights, priorLicenses: l.priorLicenses ?? null, samples: l.samples === true },

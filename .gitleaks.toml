@@ -51,9 +51,9 @@ paths = ['''^(src[\/]features[\/]analytics[\/]analytics\.ts|cloud-server[\/]bill
 regexes = ['''^\s*const PROJECT_KEY = ['"]phc_[A-Za-z0-9]{40,50}['"];\s*$''']
 
 [[allowlists]]
-description = "Fake Stripe keys and webhook secrets (sequential digits or 'fixture') used only by the store and start-script tests"
+description = "Fake Stripe and Whop keys and webhook secrets (sequential digits or 'fixture') used only by the store and start-script tests"
 targetRules = ["stripe-access-token", "generic-api-key"]
 condition = "AND"
 regexTarget = "secret"
-paths = ['''^cloud-server[\/]tests[\/](helpers[\/]store-lab\.cjs|store\.integration\.cjs|store-units\.test\.cjs|deploy-start-script\.test\.cjs)$''']
-regexes = ['''^(sk_(test|live)_0123456789|sk_test_(lab|unitkey)0123456789|sk_fixture_1|whsec_test_0123456789abcdef|whsec_fixture_2)$''']
+paths = ['''^cloud-server[\/]tests[\/](helpers[\/](store-lab|whop-fake)\.cjs|store\.integration\.cjs|store-units\.test\.cjs|deploy-start-script\.test\.cjs)$''']
+regexes = ['''^(sk_(test|live)_0123456789|sk_test_(lab|unitkey)0123456789|sk_fixture_1|whsec_test_0123456789abcdef|whsec_fixture_2|whop_lab_0123456789abcdef|whop_fixture_3|ws_test_0123456789abcdef|ws_fixture_4|ws_(0123456789abcdef){4})$''']

@@ -23,7 +23,7 @@ Comandos:
   action rp-… --note "…"                           Actuar: OPEN → ACTIONED y el objetivo queda oculto para todos menos su dueño.
   dismiss rp-… --note "…"                          Desestimar: OPEN → DISMISSED; el objetivo no cambia.
   lift mh-… --reason "…"                           Levantar una retirada: el objetivo vuelve a verse.
-  store-issues                                     Tienda: avisos de Stripe que no se pudieron aplicar (FAILED) y devoluciones sin terminar. Solo lectura.
+  store-issues                                     Tienda: avisos de pago que no se pudieron aplicar (FAILED), devoluciones sin terminar y pagos raros del último mes. Solo lectura.
   store-sales                                      Tienda: lo vendido en 12 meses por país del comprador (y estado en EE. UU.). Solo lectura.
   purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.

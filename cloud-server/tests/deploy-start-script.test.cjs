@@ -172,7 +172,8 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
   fs.writeFileSync(path.join(dir, 'node'), [
     '#!/bin/bash',
     'if [ "$1" = -e ]; then exec "$REAL_NODE" "$@"; fi',
-    'printf "%s\n" "key=${STRIPE_SECRET_KEY-unset}" "hook=${STRIPE_CONNECT_WEBHOOK_SECRET-unset}" "json=${STRIPE_JSON-unset}" started',
+    'printf "%s\n" "key=${STRIPE_SECRET_KEY-unset}" "hook=${STRIPE_CONNECT_WEBHOOK_SECRET-unset}" "json=${STORE_JSON-unset}" started',
+    '[ -z "$BEATGALER_STORE_EUROPE" ] || printf "%s\n" "europe=${WHOP_API_KEY-unset},${WHOP_WEBHOOK_SECRET-unset}"',
     '',
   ].join('\n'), { mode: 0o755 });
   // El doble de aws anota en stderr qué secreto le piden.
@@ -181,14 +182,15 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
     'cat() { echo fake-sha; }',
     'aws() { echo "asked:$4" >&2; case "$4" in',
     '  beatgaler/prod/stripe) [ "$STRIPE_SECRET" = MISSING ] && { echo "ResourceNotFoundException" >&2; return 254; }; printf %s "$STRIPE_SECRET";;',
+    '  beatgaler/prod/whop) printf %s "$WHOP_SECRET";;',
     '  beatgaler/prod/postgres) echo \'{"username":"u","password":"p","host":"db.invalid","port":5432}\';;',
     '  *) echo fake-secret;; esac; }',
-    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; BEATGALER_STORE_ENABLED="$STORE";; esac; }',
+    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; BEATGALER_STORE_ENABLED="$STORE"; export BEATGALER_STORE_EUROPE="$EUROPE";; esac; }',
     'builtin source "$@"',
   ].join('\n');
-  const run = (role, store, secret = '') => {
+  const run = (role, store, secret = '', { europe = '', whop = '' } = {}) => {
     const out = spawnSync(bashPath, ['-c', wrapper, 'test', script, role], { encoding: 'utf8',
-      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CREDENTIALS_DIRECTORY: path.join(dir, 'creds'), STORE: store, STRIPE_SECRET: secret,
+      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CREDENTIALS_DIRECTORY: path.join(dir, 'creds'), STORE: store, STRIPE_SECRET: secret, EUROPE: europe, WHOP_SECRET: whop,
         REAL_NODE: process.execPath.split(path.sep).join('/') } });
     return { ...out, asked: /^asked:beatgaler\/prod\/stripe$/m.test(out.stderr) };
   };
@@ -225,4 +227,13 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
     assert.deepEqual(bad.stdout.trim().split(/\r?\n/), ['key=unset', 'hook=unset', 'json=unset', 'started']);
     assert.doesNotMatch(bad.stderr, /sk_|whsec_/);
   }
+  // Europa va aparte: su secreto solo se pide con BEATGALER_STORE_EUROPE puesta (también «off»), y sin él lo demás cobra igual.
+  assert.doesNotMatch(on.stderr, /asked:beatgaler\/prod\/whop/);
+  const whop = JSON.stringify({ WHOP_API_KEY: 'whop_fixture_3', WHOP_WEBHOOK_SECRET: 'ws_fixture_4' });
+  for (const europe of ['on', 'off']) assert.match(run('cloud', 'true', good, { europe, whop }).stdout, /key=sk_fixture_1[^]*europe=whop_fixture_3,ws_fixture_4/);
+  assert.doesNotMatch(run('cloud', '', good, { europe: 'on', whop }).stderr, /asked:beatgaler\/prod\/whop/, 'the store is off');
+  const half = run('cloud', 'true', good, { europe: 'on', whop: JSON.stringify({ WHOP_API_KEY: 'whop_fixture_3' }) });
+  assert.match(half.stdout, /key=sk_fixture_1[^]*europe=unset,unset/);
+  assert.match(half.stderr, /WARNING: the store is on but beatgaler\/prod\/whop has no WHOP_WEBHOOK_SECRET[^\n]*starting with Europe off/);
+  assert.doesNotMatch(half.stderr, /_fixture_/);
 });

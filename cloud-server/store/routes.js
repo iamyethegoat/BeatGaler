@@ -2,19 +2,21 @@
 // Ola 7 · HTTP de la tienda (contrato: docs/plans/tienda/CONTRATO.md). Solo pegamento sobre store.js, delivery.js y webhooks.js.
 // Dos routers, los dos apagados con BEATGALER_STORE_ENABLED (services.store null → toda ruta responde 404):
 //  - público (createStorePublicRouter), montado ANTES del resolutor de sesión, como /share/v1: sin cookie ni CSRF, siempre POST con JSON y
-//    X-BeatGaler-Share: 1, Origin de la Web, parser propio de 16 KiB. Lleva también el webhook de Stripe Connect, que lee el cuerpo crudo.
+//    X-BeatGaler-Share: 1, Origin de la Web, parser propio de 16 KiB. Lleva también los webhooks de Stripe Connect y de Whop, que leen el cuerpo crudo.
 //  - con sesión (createStoreRouter): /store/v1, la misma sesión y CSRF que /catalog/v1.
 // El enlace de un pedido solo viaja en el cuerpo: nunca en la ruta ni en un log.
 
 const crypto = require('crypto');
 const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
-const { StripeError } = require('./stripe');
+const { PaymentError } = require('./payment-error');
 const { MAX_BODY_BYTES } = require('./webhooks');
 
 const STORE_PREFIX = '/store/v1';
 const PUBLIC_PREFIX = `${STORE_PREFIX}/public`;
-const WEBHOOK_PATH = '/webhooks/stripe-connect';
+const STRIPE_WEBHOOK_PATH = '/webhooks/stripe-connect';
+const WHOP_WEBHOOK_PATH = '/webhooks/whop';
+const WEBHOOK_PATHS = [STRIPE_WEBHOOK_PATH, WHOP_WEBHOOK_PATH];
 const BODY_LIMIT_BYTES = 16 * 1024;
 const NOT_FOUND = Object.freeze({ error: 'Not found', code: 'NOT_FOUND', detail: {} });
 
@@ -37,26 +39,30 @@ function sameHost(origin, host) {
 function createStorePublicRouter({ services = null, isAllowedOrigin = () => false, log = () => {} } = {}) {
   const router = express.Router();
   if (!services) {
-    router.use([PUBLIC_PREFIX, WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
+    router.use([PUBLIC_PREFIX, ...WEBHOOK_PATHS], (_req, res) => res.status(404).json(NOT_FOUND));
     return router;
   }
   const { store, delivery, webhooks, sessions } = services;
 
-  // Webhook: 2xx solo con el evento guardado; Stripe reintenta lo demás. El efecto se aplica después (bandeja), sin hacer esperar a Stripe.
-  router.post(WEBHOOK_PATH, express.raw({ type: () => true, limit: MAX_BODY_BYTES }), async (req, res) => {
+  // Webhook: 2xx solo con el evento guardado; el proveedor reintenta lo demás. El efecto se aplica después (bandeja), sin hacerle esperar.
+  const receivers = {
+    [STRIPE_WEBHOOK_PATH]: (req) => webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') }),
+    [WHOP_WEBHOOK_PATH]: (req) => webhooks.receiveWhop({ rawBody: req.body, headers: { id: req.get('webhook-id'), timestamp: req.get('webhook-timestamp'), signature: req.get('webhook-signature') } }),
+  };
+  for (const [path, receive] of Object.entries(receivers)) router.post(path, express.raw({ type: () => true, limit: MAX_BODY_BYTES }), async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const r = await webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') });
+      const r = await receive(req);
       if (r.handled && !r.duplicate) webhooks.drain().catch(() => {});
       return res.status(200).json({ received: true });
     } catch (error) {
-      if (error instanceof StripeError) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      if (error instanceof PaymentError) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
       if (error && error.code === 'WEBHOOK_UNAVAILABLE') return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
       log(`[store] webhook receive failed code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
     }
   });
-  router.use(WEBHOOK_PATH, (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
+  router.use(WEBHOOK_PATHS, (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
 
   // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
   const originSecret = crypto.randomBytes(32);
@@ -90,6 +96,11 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     offer: (b, key) => store.offer({ handle: b.handle, beatId: b.beatId, limitKey: key }),
     terms: (b, key) => store.termsPreview({ handle: b.handle, beatId: b.beatId, tier: b.tier, limitKey: key }),
     checkout: (b, key, req) => store.checkout({ ...checkoutInput(b), email: b.email, ip: req.ip, ua: req.get('user-agent'), limitKey: key }),
+    'orders/pay': async (b, key) => {
+      const page = await store.payAgain({ token: b.token, limitKey: key });
+      webhooks.drain().catch(() => {}); // por si ya estaba pagado
+      return page;
+    },
     'orders/open': (b, key) => delivery.open({ token: b.token, originKey: key }),
     'orders/access': (b, key, req) => delivery.access({ token: b.token, slots: b.slots, originKey: key, ip: req.ip, ua: req.get('user-agent') }),
     'orders/session': session('session'),
@@ -108,7 +119,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
 }
 
 // Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
+const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country, withdrawal: b.withdrawal });
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]
@@ -116,6 +127,7 @@ function storeRoutes({ store, delivery }) {
   return [
     ['get', '/seller', (_req, userId) => store.sellerStatus({ userId })],
     ['post', '/seller/onboarding', (req, userId) => store.startOnboarding({ userId, country: bodyOf(req).country, legalName: bodyOf(req).legalName, accept: bodyOf(req).accept, termsVersion: bodyOf(req).termsVersion, ip: req.ip, ua: req.get('user-agent') })],
+    ['post', '/seller/europe', (_req, userId) => store.startEurope({ userId })],
     ['post', '/seller/refresh', (_req, userId) => store.refreshSeller({ userId })],
     ['get', '/seller/sales', (_req, userId) => store.sales({ userId })],
     ['get', '/listings', (_req, userId) => store.myListings({ userId })],

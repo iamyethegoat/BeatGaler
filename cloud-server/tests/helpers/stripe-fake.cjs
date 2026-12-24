@@ -14,11 +14,12 @@ const capability = (status) => ({ status, status_details: status === 'restricted
   : status === 'pending' ? [{ code: 'requirements_pending_verification', resolution: 'no_resolution' }]
     : status === 'unsupported' ? [{ code: 'unsupported_country', resolution: 'no_resolution' }] : [] });
 
-// → { fetch, accounts (Map id → cuenta), calls, set(id, 'active' | 'restricted' | 'pending') }
+// → { fetch, accounts (Map id → cuenta), cards (Map pago → país de la tarjeta; si falta, US), calls, set(id, 'active' | 'restricted' | 'pending') }
 // Una cuenta nace «restricted» (faltan los datos del productor) y pasa a «active» cuando se abre su enlace de alta: aquí, al crearlo.
 function createStripeFake() {
   let n = 0;
   const accounts = new Map();
+  const cards = new Map();
   const calls = [];
   const id = (prefix) => `${prefix}${++n}${crypto.randomBytes(5).toString('hex')}`;
   async function fetch(url, init = {}) {
@@ -82,6 +83,11 @@ function createStripeFake() {
       const session = id('cs_test_a');
       return reply(200, { id: session, object: 'checkout.session', url: `https://checkout.stripe.test/c/pay/${session}`, status: 'open', payment_status: 'unpaid', amount_total: Number(body['line_items[0][price_data][unit_amount]']) });
     }
+    const intent = /^GET \/v1\/payment_intents\/(.+)$/.exec(route);
+    if (intent) {
+      if (!account) return fail(403, { code: 'account_invalid', type: 'invalid_request_error', message: 'The provided key does not have access to that account.' });
+      return reply(200, { id: intent[1], object: 'payment_intent', latest_charge: searchParams.get('expand[0]') === 'latest_charge' ? { object: 'charge', payment_method_details: { card: { country: cards.get(intent[1]) ?? 'US' } } } : 'ch_1' });
+    }
     if (route === 'POST /v1/refunds') {
       if (!account) return fail(403, { code: 'account_invalid', type: 'invalid_request_error', message: 'The provided key does not have access to that account.' });
       return reply(200, { id: id('re_'), object: 'refund', payment_intent: body.payment_intent, status: 'succeeded' });
@@ -89,7 +95,7 @@ function createStripeFake() {
     return fail(404, { type: 'invalid_request_error', message: `Unrecognized request URL (${route}).` });
   }
   const set = (accountId, status) => { accounts.get(accountId).status = status; };
-  return { fetch, accounts, calls, set, revoke: (accountId) => { accounts.get(accountId).revoked = true; } };
+  return { fetch, accounts, cards, calls, set, revoke: (accountId) => { accounts.get(accountId).revoked = true; } };
 }
 
 module.exports = { createStripeFake, VERSION };

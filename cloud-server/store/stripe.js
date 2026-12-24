@@ -1,6 +1,6 @@
 'use strict';
 // Ola 7 · Stripe Connect por HTTP (sin SDK): lo justo para que cada productor cobre con su propia cuenta (cargo directo).
-//  - createStripeClient: las cinco llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
+//  - createStripeClient: las llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
 //    errores; `fetchImpl` se inyecta (las pruebas usan un doble del cliente entero, no este módulo).
 //  - Cuenta conectada por Accounts v2 (Stripe rechaza POST /v1/accounts en plataformas nuevas), con la configuración «merchant»: las
 //    pérdidas las asume Stripe, las comisiones de Stripe las paga la cuenta, el alta la recoge Stripe y el productor tiene su panel
@@ -11,6 +11,7 @@
 // La tienda nunca guarda tarjetas, ni mueve dinero entre cuentas, ni tiene saldo propio.
 
 const crypto = require('crypto');
+const { PaymentError } = require('./payment-error');
 
 const API_BASE = 'https://api.stripe.com';
 const API_VERSION = '2026-12-16.endive';
@@ -18,14 +19,8 @@ const TIMEOUT_MS = 15_000;
 const SIGNATURE_TOLERANCE_S = 300;
 const ACCOUNT_RE = /^acct_[A-Za-z0-9]{1,64}$/;
 
-class StripeError extends Error {
-  constructor(code, { status = null, retryable = false } = {}) {
-    super(`stripe request failed (${code})`);
-    this.name = 'StripeError';
-    this.code = code;
-    this.status = status;
-    this.retryable = retryable;
-  }
+class StripeError extends PaymentError {
+  constructor(code, detail) { super('STRIPE', code, detail); }
 }
 
 // { a: { b: 1 }, c: [x] } → a[b]=1&c[0]=x (el formato de formulario de Stripe).
@@ -123,9 +118,14 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
       } });
       return { id: s.id, url: s.url };
     },
+    // El país que emitió la tarjeta de un pago, o null.
+    async cardCountry({ account, payment }) {
+      const p = await call('GET', `/v1/payment_intents/${encodeURIComponent(payment)}?expand[0]=latest_charge`, { account });
+      return p.latest_charge?.payment_method_details?.card?.country ?? null;
+    },
     // Devuelve entero el pago (la segunda venta de una misma exclusiva), en la cuenta del productor.
-    async refundPayment({ account, paymentIntent, orderId }) {
-      const r = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${orderId}`, body: { payment_intent: paymentIntent, metadata: { beatgaler_order_id: orderId } } });
+    async refundPayment({ account, payment, orderId }) {
+      const r = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${orderId}`, body: { payment_intent: payment, metadata: { beatgaler_order_id: orderId } } });
       return { id: r.id };
     },
   });

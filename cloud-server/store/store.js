@@ -4,13 +4,15 @@
 // webhooks.js; aquí nada entrega archivos.
 // Reglas:
 //  - Cada productor cobra con SU cuenta de Stripe (cargo directo). BeatGaler no toca el dinero; su comisión es licenses.PLATFORM_FEE_BPS (0).
+//  - Los compradores de la Unión Europea y el Reino Unido (whop.EUROPE) pagan siempre por la segunda cuenta del productor, en Whop, y nunca
+//    por Stripe. Solo si Europa está encendida y esa cuenta está lista; sin exclusivas ni beats con samples sin limpiar. El país decide la vía.
 //  - Solo se vende un beat que sale en público (public-visibility.publicBeatSql), de un productor con la cuenta lista, y solo las licencias
 //    cuyos archivos necesarios existen de verdad en el beat (licenses.missingFiles); los extras (stems, proyecto) se incluyen si los hay. Un beat privado, en la papelera o retirado deja de venderse sin borrar sus precios.
 //  - Importe, licencia, archivos y texto del contrato los fija el servidor al crear el pedido; del cliente solo se acepta lo que eligió
 //    (beat, licencia) y lo que vio (precio, archivos y versión de los términos), para negarse si ya no coincide.
 //  - Exclusiva: una reserva única por beat dentro de la transacción que crea el pedido; dos compradores a la vez → uno recibe 409.
 //  - El pedido no depende del vendedor (sin claves foráneas): sobrevive a que borre el beat o la cuenta.
-// Sin esperas externas dentro de una transacción: Stripe se llama entre dos transacciones cortas.
+// Sin esperas externas dentro de una transacción: Stripe y Whop se llaman entre dos transacciones cortas.
 
 const crypto = require('crypto');
 const { CatalogAuthorityError } = require('../catalog/authority');
@@ -21,7 +23,9 @@ const { publicBeatSql } = require('../catalog/public-visibility');
 const { createShareLimits } = require('../catalog/share-limits');
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope');
 const licenses = require('./licenses');
+const { PaymentError } = require('./payment-error');
 const { StripeError } = require('./stripe');
+const { EUROPE, isWhopAccount } = require('./whop');
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const ORDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -119,7 +123,7 @@ const SAMPLES_SQL = 'SELECT beat_id FROM store_beat_samples WHERE owner_user_id 
 // Exclusiva vendida (expires_at NULL) o reservada todavía.
 const HOLDS_SQL = 'SELECT beat_id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)';
 const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, charges_enabled, payouts_enabled, details_submitted, disconnected_at,
-    terms_version, signed_at, closed_at, (SELECT p.handle FROM catalog_public_profiles p WHERE p.user_id = store_sellers.user_id) AS handle
+    terms_version, signed_at, closed_at, europe_account_id, europe_state, (SELECT p.handle FROM catalog_public_profiles p WHERE p.user_id = store_sellers.user_id) AS handle
   FROM store_sellers WHERE user_id = $1`;
 
 // Lo que el pedido enseña del beat además del nombre: BPM (número) y tonalidad, o null.
@@ -166,13 +170,16 @@ function tiersOf(rows, classes, { sold, ready, isPublic }) {
 }
 
 // stripe: el cliente (store/stripe.js) o un doble con sus mismos métodos; null → vender y comprar responden 503 STORE_PAYMENTS_UNAVAILABLE.
+// whop: el cliente de store/whop.js o null. europeOpen: Europa se vende (apagada, lo ya cobrado se sigue atendiendo con whop).
 // webOrigin: el origen de la Web (las páginas a las que vuelve Stripe). delivery: store/delivery.js (el enlace de «mis compras»).
-// buyerCountries, sellerCountries: los países abiertos (Set de ISO); vacíos → nadie compra ni vende (falla cerrado).
+// buyerCountries, sellerCountries: los países abiertos (Set de ISO); vacíos → nadie compra ni vende (falla cerrado). Los de EUROPE
+// nunca cuentan como abiertos para Stripe, aunque estén en la lista.
 // sellerHandles: excepciones a sellerCountries (sellerExceptions); solo saltan ese filtro, nada más.
-function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyerCountries = new Set(), sellerCountries = new Set(), sellerHandles = new Map(), limits = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
+function createStore({ pool, authority, keyring, stripe = null, whop = null, europeOpen = false, webOrigin, buyerCountries: openCountries = new Set(), sellerCountries = new Set(), sellerHandles = new Map(), limits = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createStore requires a pool');
   if (!authority) throw new Error('createStore requires the catalog authority');
   if (typeof webOrigin !== 'string' || !/^https?:\/\/[^/]+$/.test(webOrigin)) throw new Error('createStore requires the Web origin');
+  const buyerCountries = new Set([...openCountries].filter((c) => !EUROPE.has(c)));
   const libraryTx = createLibraryTx({ pool, authority, variant: 'store' });
   const tokens = createOrderTokens({ keyring });
   const emails = createEmailBox({ keyring });
@@ -190,15 +197,19 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     return s.details_submitted ? 'RESTRICTED' : 'ONBOARDING';
   }
   const sellerReady = (s) => sellerState(s) === 'READY';
-  const sellerDto = (s) => (s ? { state: sellerState(s), country: s.country, legalName: s.legal_name, chargesEnabled: s.charges_enabled, payoutsEnabled: s.payouts_enabled,
+  // Europa de un productor: null (no se ofrece) | NONE | ACTION | CHECKING | READY.
+  const europeState = (s) => (europeOpen && whop && sellerReady(s) ? s.europe_state || 'NONE' : null);
+  const sellerDto = (s) => (s ? { state: sellerState(s), europe: europeState(s), country: s.country, legalName: s.legal_name, chargesEnabled: s.charges_enabled, payoutsEnabled: s.payouts_enabled,
     detailsSubmitted: s.details_submitted, signedAt: iso(s.signed_at), signedTermsVersion: s.terms_version } : null);
-  const payments = () => {
-    if (!stripe) throw new CatalogQueryError('STORE_PAYMENTS_UNAVAILABLE', 503, 'payments are not configured', {});
-    return stripe;
+  // El cliente que habla con esa cuenta (sin cuenta, Stripe).
+  const payments = (account = null) => {
+    const client = isWhopAccount(account) ? whop : stripe;
+    if (!client) throw new CatalogQueryError('STORE_PAYMENTS_UNAVAILABLE', 503, 'payments are not configured', {});
+    return client;
   };
   const providerError = (error) => {
-    if (!(error instanceof StripeError)) return error;
-    log(`[store] stripe code=${error.code}`);
+    if (!(error instanceof PaymentError)) return error;
+    log(`[store] ${error.provider.toLowerCase()} code=${error.code}`);
     return new CatalogQueryError('PAYMENT_PROVIDER_UNAVAILABLE', 502, 'the payment provider did not accept the request', { providerCode: error.code });
   };
   // La lectura del vendedor: lo que diga de su biblioteca (sin aprovisionar, en cuarentena) no se distingue de «no existe».
@@ -299,6 +310,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     let facts;
     try { facts = await payments().retrieveAccount(s.provider_account_id); } catch (error) { throw providerError(error); }
     await applyAccountFacts(pool, facts);
+    if (europeState(s) && s.europe_account_id) await syncEurope(s.europe_account_id, { repair: true }).catch(providerError); // si falla, lo de Stripe vale igual
     return sellerStatus({ userId });
   }
   // Los hechos de una cuenta conectada (leídos de Stripe) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
@@ -306,6 +318,43 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     return queryable.query(`UPDATE store_sellers SET charges_enabled = $2, payouts_enabled = $3, details_submitted = $4, updated_at = now(),
         disconnected_at = CASE WHEN $2 THEN NULL ELSE disconnected_at END
       WHERE provider_account_id = $1`, [facts.id, facts.chargesEnabled, facts.payoutsEnabled, facts.detailsSubmitted]);
+  }
+
+  // ---------- Europa ----------
+  // Lee la cuenta en Whop y anota si está lista. repair: activa el impuesto si aún no lo está (solo a petición del productor: hacerlo al
+  // recibir un aviso provocaría otro aviso). → el estado
+  async function syncEurope(account, { repair = false } = {}) {
+    let facts = await payments(account).retrieveAccount(account);
+    if (repair && !facts.taxed) {
+      await whop.enableTax(account);
+      facts = await whop.retrieveAccount(account);
+    }
+    await pool.query('UPDATE store_sellers SET europe_state = $2, updated_at = now() WHERE europe_account_id = $1', [account, facts.state]);
+    return facts.state;
+  }
+  // POST /store/v1/seller/europe → { url }: la página de Whop donde el productor se verifica o, si ya está listo, retira su dinero. Repetible.
+  async function startEurope({ userId }) {
+    if (!europeOpen || !whop) throw new CatalogQueryError('STORE_PAYMENTS_UNAVAILABLE', 503, 'payments are not configured', {});
+    let s = (await pool.query(SELLER_SQL, [userId])).rows[0] || null;
+    if (!sellerReady(s)) throw conflict('SELLER_NOT_READY', 'finish connecting Stripe first');
+    try {
+      if (!s.europe_account_id) {
+        const email = (await pool.query('SELECT email FROM users WHERE id = $1', [userId])).rows[0]?.email;
+        if (!email) throw conflict('EMAIL_REQUIRED', 'add an email to your account first');
+        const made = await whop.createAccount({ userId, email, displayName: s.legal_name, country: s.country });
+        await pool.query("UPDATE store_sellers SET europe_account_id = $2, europe_state = 'ACTION', updated_at = now() WHERE user_id = $1 AND europe_account_id IS NULL", [userId, made.id]);
+        s = (await pool.query(SELLER_SQL, [userId])).rows[0];
+      }
+      const account = s.europe_account_id;
+      const useCase = await syncEurope(account, { repair: true }) === 'READY' ? 'payouts_portal' : 'account_onboarding';
+      const { url } = await whop.createAccountLink({ account, useCase, refreshUrl: `${webOrigin}/?store=onboarding-refresh`, returnUrl: `${webOrigin}/?store=onboarding-return` });
+      return { url };
+    } catch (error) { throw providerError(error); }
+  }
+  // Justo antes de cobrar se vuelve a leer la cuenta: Whop puede haberla pausado, o su impuesto.
+  async function europeSells(seller, tier, samples) {
+    if (tier === 'EXCLUSIVE' || samples || europeState(seller) !== 'READY') return false;
+    try { return await syncEurope(seller.europe_account_id) === 'READY'; } catch (error) { throw providerError(error); }
   }
 
   // ---------- precios de un beat (dueño) ----------
@@ -398,6 +447,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     return {
       beatId, name: f.name, seller: { handle: profile.handle, name: seller ? seller.legal_name : null, country: f.country }, currency: licenses.CURRENCY, soldExclusive: f.sold, samples: f.samples,
       termsVersion: licenses.TERMS_VERSION, buyerCountries: [...buyerCountries].sort(),
+      europeCountries: europeState(seller) === 'READY' && !f.samples ? [...EUROPE] : [], // aquí el impuesto va aparte y no hay exclusiva
       // Licencias anteriores de este beat que siguen vivas: quien compra la exclusiva lo ve antes de pagar.
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n,
       licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { files: t.files, sellerCountry: f.country, samples: f.samples }), priceMinor: t.priceMinor })),
@@ -418,12 +468,14 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
 
   // ---------- comprar ----------
   // POST /store/v1/checkout (con sesión) y /store/v1/public/checkout (sin cuenta):
-  //   {handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?} → { orderId, checkoutUrl, orderPath }
+  //   {handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?, withdrawal?} → { orderId, checkoutUrl, orderPath }
   // country: el país que declara el comprador; fuera de la lista de países abiertos (o con la lista vacía) → 409 COUNTRY_NOT_AVAILABLE.
+  // En Europa, además, withdrawal: true (quiere sus archivos ya y renuncia al plazo de desistimiento); la exclusiva, los samples sin limpiar
+  // y el productor que no esté listo allí → el mismo 409.
   // priceMinor, files, samples y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, FILES_CHANGED,
   // SAMPLES_CHANGED, TERMS_CHANGED) y nada se crea. Así nadie acepta unos stems que ya no están ni unos samples de los que no se enteró.
-  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, files, samples, termsVersion, accept, legalName, country, email = null, ip = null, ua = null, limitKey } = {}) {
-    const api = payments();
+  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, files, samples, termsVersion, accept, legalName, country, withdrawal = false, email = null, ip = null, ua = null, limitKey } = {}) {
+    payments();
     take('checkout', limitKey);
     tierOf(tier);
     if (accept !== true) throw inputInvalid('ACCEPT_REQUIRED');
@@ -433,7 +485,10 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (termsVersion !== licenses.TERMS_VERSION) throw conflict('TERMS_CHANGED', 'the license terms changed; read them again', { termsVersion: licenses.TERMS_VERSION });
     if (!Array.isArray(files)) throw inputInvalid('FILES');
     const buyerCountry = countryOf(country);
-    if (!buyerCountries.has(buyerCountry)) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'BUYER' });
+    const europe = EUROPE.has(buyerCountry);
+    const closedCountry = () => conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'BUYER' });
+    if (europe ? !europeOpen : !buyerCountries.has(buyerCountry)) throw closedCountry();
+    if (europe && withdrawal !== true) throw inputInvalid('WITHDRAWAL_REQUIRED');
     let buyerEmail = email === null || email === undefined ? null : emailOf(email);
     if (!buyerEmail && buyerUserId) buyerEmail = (await pool.query('SELECT email FROM users WHERE id = $1', [buyerUserId])).rows[0]?.email?.toLowerCase() || null;
     if (!buyerEmail) throw inputInvalid('EMAIL');
@@ -445,6 +500,9 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (t.priceMinor !== priceMinor) throw conflict('PRICE_CHANGED', 'the price changed', { priceMinor: t.priceMinor });
     if (files.length !== t.files.length || !t.files.every((file) => files.includes(file))) throw conflict('FILES_CHANGED', 'the files of this license changed', { files: t.files });
     if ((samples === true) !== f.samples) throw conflict('SAMPLES_CHANGED', 'whether this beat contains uncleared samples changed', { samples: f.samples });
+
+    if (europe && !await europeSells(seller, tier, f.samples)) throw closedCountry();
+    const account = europe ? seller.europe_account_id : seller.provider_account_id;
 
     const orderId = randomUUID();
     const at = new Date(now());
@@ -467,7 +525,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       await client.query(`INSERT INTO store_orders(order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name,
           amount_minor, fee_minor, terms_version, terms_sha256, terms_text, license_json, accepted_at, accept_ip, accept_ua, token_hash, token_kek_version, created_at, buyer_country)
         VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::timestamptz, $18, $19, $20, $21, $17::timestamptz, $22)`,
-      [orderId, profile.ownerId, seller.provider_account_id, beatId, f.name.slice(0, 512), tier, t.files, buyerUserId, emails.seal(orderId, buyerEmail), buyerName,
+      [orderId, profile.ownerId, account, beatId, f.name.slice(0, 512), tier, t.files, buyerUserId, emails.seal(orderId, buyerEmail), buyerName,
         t.priceMinor, fee, terms.version, terms.sha256, terms.text, JSON.stringify(license), at, ip ? String(ip).slice(0, 64) : null, ua ? String(ua).slice(0, 512) : null, tokenHash, kekVersion, buyerCountry]);
       if (tier === 'EXCLUSIVE') {
         const held = await client.query(`INSERT INTO store_exclusive_holds(seller_user_id, beat_id, order_id, expires_at) VALUES ($1, $2, $3, $4::timestamptz)
@@ -476,14 +534,12 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       } else if ((await client.query('SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL', [profile.ownerId, beatId])).rowCount) {
         throw conflict('SOLD_EXCLUSIVE', 'this beat was sold exclusively');
       }
-      await recordEvent(client, orderId, 'CHECKOUT_STARTED', { ip, ua, detail: { tier, amountMinor: t.priceMinor } });
+      await recordEvent(client, orderId, 'CHECKOUT_STARTED', { ip, ua, detail: { tier, amountMinor: t.priceMinor, ...(europe && { withdrawal: true }) } });
     });
 
     let session;
     try {
-      session = await api.createCheckoutSession({ account: seller.provider_account_id, orderId, amountMinor: t.priceMinor, feeMinor: fee, currency: licenses.CURRENCY,
-        productName: `${beatTitle} — ${licenses.licenseOf(tier).name} license`.slice(0, 250), customerEmail: buyerEmail,
-        successUrl: `${webOrigin}${orderPath(token)}`, cancelUrl: `${webOrigin}${orderPath(token)}?canceled=1`, expiresAt: new Date(at.getTime() + CHECKOUT_TTL_MS) });
+      session = await openPage({ orderId, account, token, beatTitle, tier, files: t.files, amountMinor: t.priceMinor, feeMinor: fee, customerEmail: buyerEmail, expiresAt: new Date(at.getTime() + CHECKOUT_TTL_MS) });
     } catch (error) {
       await expireOrder(orderId, 'CHECKOUT_FAILED').catch(() => {});
       throw providerError(error);
@@ -491,6 +547,88 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     // El pedido se cerró mientras se creaba la página de pago (el vendedor borró su cuenta): no se manda a nadie a pagar.
     if (!(await pool.query("UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [orderId, session.id])).rowCount) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
     return { orderId, checkoutUrl: session.url, orderPath: orderPath(token) };
+  }
+
+  // La página de pago de un pedido, en la cuenta que lo cobra. Importe, textos y direcciones de vuelta los pone el servidor.
+  function openPage({ account, token, beatTitle, tier, files, ...order }) {
+    const suffix = ` — ${licenses.licenseOf(tier).name} license`;
+    return payments(account).createCheckoutSession({ account, ...order, currency: licenses.CURRENCY,
+      productName: `${beatTitle.slice(0, 80 - suffix.length)}${suffix}`, description: `License for 10 years. Files: ${files.join(', ')}. BeatGaler delivers them as soon as you pay.`,
+      successUrl: `${webOrigin}${orderPath(token)}`, cancelUrl: `${webOrigin}${orderPath(token)}?canceled=1` });
+  }
+
+  // ---------- páginas de pago de Whop ----------
+  // Todas las páginas que tuvo un pedido: la de ahora y las que sustituyó. Un pago de cualquiera de ellas es suyo.
+  async function sessionsOf(queryable, o) {
+    const old = (await queryable.query("SELECT detail_json FROM store_order_events WHERE order_id = $1 AND kind = 'CHECKOUT_RENEWED'", [o.order_id])).rows;
+    return [o.provider_session_id, ...old.map((e) => JSON.parse(e.detail_json).session)].filter(Boolean);
+  }
+  // Cierra la página de un pedido, salvo que ya se haya pagado (entonces el pago se anota como un aviso más, por si el de Whop no llegó).
+  // Se mira antes y después de cerrarla. → 'CLOSED' | 'PAYING' (Whop aún lo procesa) | 'PAID'
+  async function closePage(o) {
+    const account = o.seller_account_id;
+    const sessions = await sessionsOf(pool, o);
+    const look = async () => {
+      const found = (await Promise.all(sessions.map((session) => payments(account).sessionPayments({ account, session })))).flat();
+      const paid = found.find((p) => p.paid && !p.refunded);
+      if (paid) await pool.query(`INSERT INTO store_webhook_events(event_id, event_type, account_id, payload) VALUES ($1, 'whop.payment.succeeded', $2, $3::jsonb) ON CONFLICT (event_id) DO NOTHING`,
+        [`found_${paid.id}`, account, JSON.stringify({ account, payment: paid.id })]);
+      return paid ? 'PAID' : found.some((p) => p.pending) ? 'PAYING' : 'CLOSED';
+    };
+    const before = await look();
+    if (before !== 'CLOSED' || !sessions.length) return before;
+    await payments(account).closeCheckoutSession(sessions[0]);
+    return look();
+  }
+  // POST /store/v1/public/orders/pay {token}: volver a pagar un pedido de Whop sin pagar. Una página que se cerró a medio pago queda
+  // inservible: se cambia por otra del mismo pedido. Si ya se pagó o se está procesando, se vuelve al pedido. → { checkoutUrl, orderPath }
+  async function payAgain({ token, limitKey } = {}) {
+    take('checkout', limitKey);
+    const o = typeof token === 'string' && TOKEN_RE.test(token) ? (await pool.query(`SELECT order_id::text AS order_id, status, seller_account_id, provider_session_id, beat_id, beat_name, tier, files, amount_minor, license_json
+      FROM store_orders WHERE token_hash = $1`, [tokens.hashOf(token)])).rows[0] : null;
+    if (!o || !isWhopAccount(o.seller_account_id)) throw notFound('order');
+    const back = { checkoutUrl: `${webOrigin}${orderPath(token)}`, orderPath: orderPath(token) };
+    const closed = () => conflict('ORDER_NOT_AVAILABLE', 'this order can no longer be paid', { status: o.status });
+    if (o.status !== 'PENDING') { if (o.status === 'EXPIRED') throw closed(); return back; }
+    try {
+      if (await closePage(o) !== 'CLOSED') return back;
+      const { seller, f } = await offerFacts(JSON.parse(o.license_json).sellerHandle, o.beat_id).catch(() => ({}));
+      if (!f?.tiers.some((t) => t.tier === o.tier && t.available) || seller.europe_account_id !== o.seller_account_id || !await europeSells(seller, o.tier, f.samples)) {
+        await expireOrder(o.order_id, 'NOT_FOR_SALE');
+        throw closed();
+      }
+      const page = await openPage({ orderId: o.order_id, account: o.seller_account_id, token, beatTitle: titleOf(o.beat_name), tier: o.tier, files: o.files, amountMinor: o.amount_minor });
+      const swapped = await sharedTx(pool, 'store', async (client) => {
+        const mine = await client.query("UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING' AND provider_session_id = $3", [o.order_id, page.id, o.provider_session_id]);
+        if (mine.rowCount) await recordEvent(client, o.order_id, 'CHECKOUT_RENEWED', { detail: { session: o.provider_session_id } });
+        return mine.rowCount > 0;
+      });
+      if (swapped) return { ...back, checkoutUrl: page.url };
+      // Mientras tanto se pagó, se cerró u otra petición igual lo renovó antes: esta página sobra.
+      await payments(o.seller_account_id).closeCheckoutSession(page.id);
+      return back;
+    } catch (error) { throw providerError(error); }
+  }
+  // Pasada periódica: Whop no caduca sus páginas. Se cierran las de los pedidos sin pagar tras CHECKOUT_TTL_MS y las de los ya cerrados (el
+  // vendedor borró su cuenta). Un fallo deja el pedido para la próxima vez. → cuántas cerró
+  async function closeUnpaidPages() {
+    if (!whop) return 0;
+    const due = (await pool.query(`SELECT o.order_id::text AS order_id, o.status, o.seller_account_id, o.provider_session_id FROM store_orders o
+      WHERE o.seller_account_id LIKE 'biz\\_%' AND ((o.status = 'PENDING' AND o.created_at < $1::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM store_order_events e WHERE e.order_id = o.order_id AND e.kind = 'CHECKOUT_RENEWED' AND e.at >= $1::timestamptz))
+        OR (o.status = 'EXPIRED' AND o.provider_session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM store_order_events e WHERE e.order_id = o.order_id AND e.kind = 'CHECKOUT_CLOSED')))
+      ORDER BY o.created_at LIMIT 50`, [new Date(new Date(now()).getTime() - CHECKOUT_TTL_MS)])).rows;
+    let n = 0;
+    for (const o of due) {
+      try {
+        const state = await closePage(o);
+        if (state === 'PAYING' || (state === 'PAID' && o.status === 'PENDING')) continue;
+        if (o.status === 'PENDING') await expireOrder(o.order_id, 'SESSION_EXPIRED');
+        await recordEvent(pool, o.order_id, 'CHECKOUT_CLOSED');
+        n++;
+      } catch (error) { providerError(error); }
+    }
+    return n;
   }
 
   // Un pedido sin pagar se cierra (la página de pago caducó o no se pudo crear) y suelta su reserva de exclusiva. → true si lo cerró
@@ -542,7 +680,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   }
 
   return Object.freeze({
-    sellerStatus, startOnboarding, refreshSeller, applyAccountFacts, getListing, putListing, myListings, prices, offer, termsPreview, checkout, expireOrder, sweep,
+    sellerStatus, startOnboarding, refreshSeller, applyAccountFacts, startEurope, syncEurope, payAgain, closeUnpaidPages, sessionsOf, getListing, putListing, myListings, prices, offer, termsPreview, checkout, expireOrder, sweep,
     myOrders, sales, license,
     // Lo que comparten delivery.js y webhooks.js.
     parts: Object.freeze({ pool, libraryTx, tokens, emails, lim, take, payments, webOrigin, buyerCountries, now, randomUUID, log }),
@@ -558,13 +696,17 @@ async function salesByCountry(pool) {
     FROM store_orders WHERE status IN ('PAID', 'DISPUTED') AND paid_at > now() - interval '12 months' GROUP BY 1, 2 ORDER BY 4 DESC, 1, 2`)).rows;
 }
 
-// Lo que el operador tiene que mirar (solo lectura): avisos que no se pudieron aplicar y devoluciones automáticas sin terminar.
+// Lo que el operador tiene que mirar (solo lectura): avisos que no se pudieron aplicar, devoluciones automáticas sin terminar y pagos raros
+// del último mes (otro importe, otro país, un segundo pago, sin impuesto).
 async function storeIssues(pool) {
   const failedEvents = (await pool.query(`SELECT event_id AS "eventId", event_type AS type, account_id AS account, attempts, last_error_code AS code, received_at AS "receivedAt"
     FROM store_webhook_events WHERE state = 'FAILED' ORDER BY received_at DESC LIMIT 200`)).rows;
   const pendingRefunds = (await pool.query(`SELECT order_id::text AS "orderId", status, amount_minor AS "amountMinor", seller_account_id AS account, provider_payment_id AS payment, paid_at AS "paidAt"
     FROM store_orders WHERE refund_state = 'PENDING' ORDER BY paid_at DESC NULLS LAST LIMIT 200`)).rows;
-  return { failedEvents, pendingRefunds };
+  const oddPayments = (await pool.query(`SELECT e.order_id::text AS "orderId", e.kind, e.detail_json::jsonb AS detail, o.status, o.seller_account_id AS account, e.at
+    FROM store_order_events e JOIN store_orders o USING (order_id) WHERE e.kind IN ('PAYMENT_MISMATCH', 'COUNTRY_MISMATCH', 'DUPLICATE_PAYMENT', 'TAX_ZERO') AND e.at > now() - interval '1 month'
+    ORDER BY e.at DESC LIMIT 200`)).rows;
+  return { failedEvents, pendingRefunds, oddPayments };
 }
 
 // Un paso de un pedido, con hora, IP y navegador: la prueba de entrega ante una disputa.

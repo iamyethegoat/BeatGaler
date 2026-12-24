@@ -7,6 +7,14 @@ const https = require('node:https');
 
 const SES_SERVICE = 'ses';
 const SES_API_PATH = '/v2/email/outbound-emails';
+const STORE_PURCHASE = Object.freeze({
+  name: 'STORE_PURCHASE',
+  heading: 'Your purchase is ready',
+  subject: 'Your BeatGaler purchase',
+  intro: 'Thanks for your purchase. Open your personal link to download your files and your license. Keep it private: anyone with the link can download them.',
+  requiresToken: true,
+  linkLabel: 'Open your purchase', // el «token» es una URL: se pinta como enlace, no como código
+});
 const EMAIL_TEMPLATES = Object.freeze({
   email_verification: Object.freeze({
     name: 'VERIFY_EMAIL',
@@ -47,14 +55,9 @@ const EMAIL_TEMPLATES = Object.freeze({
     note: 'You asked for this email from your phone.',
   }),
   // Ola 7 · el enlace personal de una compra (store/delivery.js): el «token» es la URL del pedido.
-  store_purchase: Object.freeze({
-    name: 'STORE_PURCHASE',
-    heading: 'Your purchase is ready',
-    subject: 'Your BeatGaler purchase',
-    intro: 'Thanks for your purchase. Open your personal link to download your files and your license. Keep it private: anyone with the link can download them.',
-    requiresToken: true,
-    linkLabel: 'Open your purchase', // el «token» es una URL: se pinta como enlace, no como código
-  }),
+  store_purchase: STORE_PURCHASE,
+  // En la Unión Europea y el Reino Unido el correo confirma además lo que el comprador aceptó al pagar.
+  store_purchase_europe: Object.freeze({ ...STORE_PURCHASE, note: 'You asked for your files right away, so you no longer have the 14-day right to cancel.' }),
   // Ola 4 · avisos de denuncias (moderation-mail.js). Sin datos de la otra parte: el contacto es solo a través de BeatGaler.
   ...moderationTemplates({
     moderation_report_received: ['REPORT_RECEIVED', 'We received your report', "Thanks. We'll review it and let you know what we decide."],
@@ -170,8 +173,8 @@ function renderAccountEmail(kind, token, expiresAt) {
   }
   if (kind === 'email_verification') return renderVerificationEmail(template, rawToken);
   if (template.linkLabel) {
-    return { template_name: template.name, subject: template.subject, text: `${template.intro}\n\n${rawToken}`,
-      html: layoutHtml({ heading: template.heading, intro: template.intro, link: { href: rawToken, label: template.linkLabel }, notes: [] }) };
+    return { template_name: template.name, subject: template.subject, text: [template.intro, rawToken, template.note].filter(Boolean).join('\n\n'),
+      html: layoutHtml({ heading: template.heading, intro: template.intro, link: { href: rawToken, label: template.linkLabel }, notes: template.note ? [template.note] : [] }) };
   }
   const safeToken = escapeHtml(rawToken);
   return {

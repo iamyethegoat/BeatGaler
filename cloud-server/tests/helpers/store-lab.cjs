@@ -1,7 +1,7 @@
 'use strict';
 // Ola 7 · la tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
-// y dos DOBLES: Stripe (el cliente real de store/stripe.js sobre un Stripe de mentira por HTTP, stripe-fake.cjs; la firma del webhook sí
-// es la real) y Telegram (FAKE).
+// y tres DOBLES: Stripe y Whop (los clientes reales de store/ sobre proveedores de mentira por HTTP, stripe-fake.cjs y whop-fake.cjs; la firma
+// de los webhooks sí es la real) y Telegram (FAKE).
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { Readable } = require('stream');
@@ -11,12 +11,15 @@ const { createLibraryTx } = require('../../catalog/library-tx');
 const { createInbox } = require('../../social/inbox');
 const { buildStoreServices } = require('../../store');
 const { signPayload, createStripeClient } = require('../../store/stripe');
+const { createWhopClient, signWhopPayload } = require('../../store/whop');
 const { createStripeFake } = require('./stripe-fake.cjs');
+const { createWhopFake } = require('./whop-fake.cjs');
 const licenses = require('../../store/licenses');
 const { modules, nativeLibrary, hdrOf, drain, sharing, key, sha } = require('./catalog-copies-lab.cjs');
 const { testKeyring } = require('./catalog-file-keys.cjs');
 
 const SECRET = 'whsec_test_0123456789abcdef';
+const WHOP_SECRET = 'ws_test_0123456789abcdef';
 const WEB = 'https://beatgaler.com';
 
 // → { shop(opciones), seedBeat(m, lib, nombre), stop() } sobre ese pool (migraciones aplicadas y laboratorio preparado).
@@ -31,7 +34,7 @@ function stripeDouble() {
   const client = createStripeClient({ secretKey: 'sk_test_lab0123456789', fetchImpl: fake.fetch });
   const d = { fake, accounts: [], sessions: [], refunds: [], failNext: null,
     async createAccount(input) { const made = await client.createAccount(input); d.accounts.push({ id: made.id, ...input }); return made; },
-    createAccountLink: client.createAccountLink, retrieveAccount: client.retrieveAccount,
+    createAccountLink: client.createAccountLink, retrieveAccount: client.retrieveAccount, cardCountry: client.cardCountry,
     async createCheckoutSession(input) {
       if (d.failNext) { const e = d.failNext; d.failNext = null; throw e; }
       const made = await client.createCheckoutSession(input); d.sessions.push({ id: made.id, ...input }); return made;
@@ -57,12 +60,14 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
   return op.beatId;
 }
 
+// europe: el valor de BEATGALER_STORE_EUROPE; con él hay un Whop de mentira en `whop`.
 // La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', europe = '' } = {}) {
   const m = modules(pool);
   const stripe = stripeDouble();
+  const whop = createWhopFake();
   const mails = [];
-  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles }, webOrigin: WEB, stripe,
+  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_EUROPE: europe, WHOP_WEBHOOK_SECRET: WHOP_SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles }, webOrigin: WEB, stripe, whop: europe ? createWhopClient({ apiKey: 'whop_lab_0123456789abcdef', mode: 'sandbox', fetchImpl: whop.fetch }) : null,
     inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
   stops.push(svc.stop);
   let evt = 0;
@@ -70,15 +75,21 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
   async function send(type, object, { account, id = `evt_${crypto.randomBytes(6).toString('hex')}${++evt}`, created = Math.floor(Date.now() / 1000), signature } = {}) {
     const rawBody = Buffer.from(JSON.stringify({ id, type, created, account, data: { object } }));
     const received = await svc.webhooks.receive({ rawBody, signatureHeader: signature ?? signPayload({ rawBody, secret: SECRET }) });
-    const results = [];
-    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
-    return { id, received, results };
+    return { id, received, results: await empty() };
   }
-  const retryNow = async () => {
-    await pool.query("UPDATE store_webhook_events SET next_attempt_at = now() WHERE state = 'RECEIVED'");
+  const empty = async () => {
     const results = [];
     for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
     return results;
+  };
+  // Un aviso de Whop: solo dice el pago (o la cuenta); lo demás lo lee la tienda.
+  async function sendWhop(type, data, { account = data.account_id, id = `msg_${crypto.randomBytes(8).toString('hex')}` } = {}) {
+    const rawBody = Buffer.from(JSON.stringify({ id, type, api_version: 'v1', api_version_date: '2026-12-23', timestamp: new Date().toISOString(), account_id: account, data }));
+    return { id, received: await svc.webhooks.receiveWhop({ rawBody, headers: signWhopPayload({ rawBody, secret: WHOP_SECRET, id }) }), results: await empty() };
+  }
+  const retryNow = async () => {
+    await pool.query("UPDATE store_webhook_events SET next_attempt_at = now() WHERE state = 'RECEIVED'");
+    return empty();
   };
   // Un productor listo para cobrar, con perfil público.
   async function seller(name = 'Ana Seller', country = 'mx') {
@@ -91,6 +102,14 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
     lib.account = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [lib.userId])).provider_account_id;
     return lib;
+  }
+  // El productor abre Europa y se verifica. → su cuenta
+  async function openEurope(lib) {
+    await svc.store.startEurope({ userId: lib.userId });
+    const { europe_account_id: account } = await one('SELECT europe_account_id FROM store_sellers WHERE user_id = $1', [lib.userId]);
+    whop.verify(account);
+    assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.europe, 'READY');
+    return account;
   }
   // Un beat público a la venta con esas licencias ({TIER: precio | null = sugerido}).
   async function forSale(lib, name, tiers, { stems = false } = {}) {
@@ -113,9 +132,9 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
   };
   const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
-  return { m, stripe, mails, ...svc, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
+  return { m, stripe, whop, mails, ...svc, send, sendWhop, retryNow, seller, openEurope, forSale, buy, tokenOf, paidEvent, pay };
 }
 return { shop, seedBeat, stop: () => Promise.all(stops.map((stop) => stop())) };
 }
 
-module.exports = { storeLab, SECRET, WEB };
+module.exports = { storeLab, SECRET, WHOP_SECRET, WEB };

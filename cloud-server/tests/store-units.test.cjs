@@ -7,6 +7,10 @@ const crypto = require('crypto');
 const licenses = require('../store/licenses');
 const { createStripeClient, verifyWebhook, signPayload, StripeError, API_VERSION } = require('../store/stripe');
 const { createStripeFake } = require('./helpers/stripe-fake.cjs');
+const { createWhopClient, verifyWhopWebhook, signWhopPayload, EUROPE } = require('../store/whop');
+const { createWhopFake } = require('./helpers/whop-fake.cjs');
+const { buildStoreServices } = require('../store');
+const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 
 const base = { sellerName: 'Ana Seller', sellerHandle: 'ana', sellerCountry: 'US', sellerSignedAt: '2026-12-01T10:00:00Z', buyerName: 'Bo Buyer', beatTitle: 'Haze', date: '2026-12-24T12:30:00Z', orderId: 'order-1' };
 
@@ -148,7 +152,7 @@ test('cliente de Stripe: la cuenta del productor por Accounts v2 (alta, enlace, 
   const ar = await stripe.createAccount({ country: 'AR', userId: 'u-ar', displayName: 'X Y' });
   assert.deepEqual(await stripe.retrieveAccount(ar.id), { id: ar.id, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: true, country: 'AR', countrySupported: false });
   // Todas las llamadas llevan la misma versión, también las de /v1 sobre la cuenta.
-  await stripe.refundPayment({ account: id, paymentIntent: 'pi_1', orderId: 'ord-1' });
+  await stripe.refundPayment({ account: id, payment: 'pi_1', orderId: 'ord-1' });
   assert.deepEqual([...new Set(fake.calls.slice(1).map((c) => c.headers['stripe-version']))], [API_VERSION]);
   // País donde Stripe no abre cuentas (sin código, solo mensaje) o que no reconoce.
   for (const country of ['VE', 'ZZ']) await assert.rejects(stripe.createAccount({ country, userId: `u-${country}`, displayName: 'X Y' }), (e) => e instanceof StripeError && e.code === 'COUNTRY_UNSUPPORTED');
@@ -172,7 +176,7 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
   assert.deepEqual(Object.entries(c.form).filter(([k]) => k.includes('payment_method_types')), [['allowed_payment_method_types[0]', 'card']], 'card only: the payment is known at once');
   await stripe.createCheckoutSession({ ...order, feeMinor: 490 });
   assert.equal(calls.at(-1).form['payment_intent_data[application_fee_amount]'], '490', 'the single switch for a future commission');
-  await stripe.refundPayment({ account: 'acct_1A', paymentIntent: 'pi_1', orderId: 'ord-1' });
+  await stripe.refundPayment({ account: 'acct_1A', payment: 'pi_1', orderId: 'ord-1' });
   assert.deepEqual([calls.at(-1).url, calls.at(-1).headers['stripe-account'], calls.at(-1).form.payment_intent], ['https://api.stripe.com/v1/refunds', 'acct_1A', 'pi_1']);
 
   // Errores: solo el código; ni la clave ni el mensaje de Stripe (puede citar datos de personas).
@@ -187,6 +191,7 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
 test('correo de una compra: el enlace del pedido es un enlace, no un código, y no dice «si no lo pediste»', () => {
   const { renderAccountEmail } = require('../account-email-ses');
   const url = 'https://beatgaler.com/o/AAAAAAAAAAAAAAAAAAAAAA';
+  assert.match(renderAccountEmail('store_purchase_europe', url).text, /14-day right to cancel\.$/);
   const mail = renderAccountEmail('store_purchase', url);
   assert.ok(mail.html.includes(`<a href="${url}"`) && mail.text.includes(url));
   assert.doesNotMatch(mail.html + mail.text, /did not request|letter-spacing:6px/);
@@ -225,4 +230,62 @@ test('alta de vendedor: la cuenta nace con lo que ya sabemos para que Stripe no 
   reject = false; calls.length = 0;
   await stripe.createAccount(input); await stripe.createAccount(input);
   assert.equal(calls[0].key, calls[1].key);
+});
+
+test('firma del webhook de Whop: el ejemplo oficial, el cuerpo exacto y una hora reciente; de qué pago habla cada aviso', () => {
+  const secret = 'ws_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const rawBody = Buffer.from('{"id":"msg_bQPHmO2eBnHYtWWuxAN9K3Xd","type":"payment.succeeded","api_version":"v1"}');
+  const headers = { id: 'msg_bQPHmO2eBnHYtWWuxAN9K3Xd', timestamp: '1786381404', signature: 'v1,046B11XXOpx7zrQSTM+XYW8FwYZ+NqHCuvMDAF5Wr/A=' };
+  const now = () => 1786381404000;
+  assert.deepEqual(verifyWhopWebhook({ rawBody, headers, secret, now }), { id: headers.id, type: 'payment.succeeded', account: null, payment: null });
+  assert.equal(verifyWhopWebhook({ rawBody, headers: { ...headers, signature: `v1,AAAA ${headers.signature}` }, secret, now }).id, headers.id, 'several signatures during a rotation');
+  for (const over of [{ signature: undefined }, { signature: 'v1,AAAA' }, { signature: headers.signature.slice(3) }, { id: 'msg_other' }, { timestamp: '1786381405' }, { timestamp: undefined }]) {
+    assert.throws(() => verifyWhopWebhook({ rawBody, headers: { ...headers, ...over }, secret, now }), (e) => e.code === 'SIGNATURE_INVALID', JSON.stringify(over));
+  }
+  assert.throws(() => verifyWhopWebhook({ rawBody, headers, secret, now: () => now() + 301_000 }), (e) => e.code === 'SIGNATURE_INVALID');
+  assert.throws(() => verifyWhopWebhook({ rawBody: Buffer.concat([rawBody, Buffer.from(' ')]), headers, secret, now }), (e) => e.code === 'SIGNATURE_INVALID');
+  const read = (type, data) => {
+    const body = Buffer.from(JSON.stringify({ id: 'msg_1', type, account_id: 'biz_1A', data }));
+    return verifyWhopWebhook({ rawBody: body, headers: signWhopPayload({ rawBody: body, secret, id: 'msg_1' }), secret });
+  };
+  assert.deepEqual([read('payment.succeeded', { id: 'pay_1' }), read('refund.updated', { id: 'rf_1', payment_id: 'pay_2' }), read('dispute.created', { id: 'dp_1', payment: { id: 'pay_3' } }), read('account.updated', { id: 'biz_1A' })].map((e) => [e.account, e.payment]),
+    [['biz_1A', 'pay_1'], ['biz_1A', 'pay_2'], ['biz_1A', 'pay_3'], ['biz_1A', null]]);
+});
+
+test('cliente de Whop: el servidor sale del modo, los importes son exactos y un error solo lleva su código', async () => {
+  const apiKey = 'whop_lab_0123456789abcdef';
+  const fake = createWhopFake();
+  const whop = createWhopClient({ apiKey, mode: 'sandbox', fetchImpl: fake.fetch });
+  const account = (await whop.createAccount({ userId: 'u1', email: 'ana@seller.invalid', displayName: 'Ana', country: 'MX' })).id;
+  const order = { account, orderId: 'ord-1', amountMinor: 2999, currency: 'usd', productName: 'Haze — Basic license', description: 'd', successUrl: 'https://beatgaler.com/o/t' };
+  const page = await whop.createCheckoutSession(order);
+  assert.deepEqual([fake.variants.get(page.id).initial_price, new Set(fake.calls.map((c) => c.host)).size, fake.calls[0].host], [29.99, 1, 'sandbox-api.whop.com']);
+  const p = await whop.retrievePayment(fake.pay(page.id, { country: 'DE' }).id);
+  assert.deepEqual([p.orderId, p.session, p.amountMinor, p.taxMinor, p.currency, p.country, p.card, p.paid, p.refunded], ['ord-1', page.id, 2999, 570, 'usd', 'DE', 'DE', true, false]);
+  // Un fallo a medias no deja nada a la venta.
+  fake.failNext = 'POST /checkout_configurations';
+  await assert.rejects(whop.createCheckoutSession(order), (e) => e.code === 'INTERNAL_SERVER_ERROR' && e.retryable && !JSON.stringify([e.message, e]).match(/whop_lab|buyer/));
+  assert.equal(fake.variants.size, 1);
+  await assert.rejects(whop.retrieveAccount('biz_1/../x'), (e) => e.code === 'ACCOUNT_INVALID');
+  assert.throws(() => createWhopClient({ apiKey, mode: 'test' }));
+  assert.throws(() => createWhopClient({ apiKey: '' }));
+  assert.deepEqual([EUROPE.size, EUROPE.has('CH'), EUROPE.has('NO')], [28, false, false]);
+});
+
+test('interruptor de Europa: apagada por defecto; el entorno de prueba nunca en producción ni con Stripe real; una clave mala no impide arrancar', () => {
+  const run = (env) => {
+    const lines = [];
+    const services = buildStoreServices({ pool: { connect() {}, query: async () => ({ rows: [] }) }, authority: {}, keyring: testKeyring(), fileKeys: { rewrapForHolder() {} }, webOrigin: 'https://beatgaler.com', stripe: null, env, log: (line) => lines.push(line) });
+    services.stop();
+    return [services.europe, lines];
+  };
+  const keys = { WHOP_API_KEY: 'whop_lab_0123456789abcdef', WHOP_WEBHOOK_SECRET: 'ws_test_0123456789abcdef' };
+  assert.deepEqual([run({}), run(keys)], [[null, []], [null, []]]);
+  for (const BEATGALER_STORE_EUROPE of ['on', 'off', 'sandbox']) assert.deepEqual(run({ ...keys, BEATGALER_STORE_EUROPE }), [BEATGALER_STORE_EUROPE, []]);
+  for (const env of [{ BEATGALER_STORE_EUROPE: 'yes' }, { BEATGALER_STORE_EUROPE: 'sandbox', NODE_ENV: 'production' }, { BEATGALER_STORE_EUROPE: 'sandbox', STRIPE_SECRET_KEY: 'sk_live_0123456789' },
+    { BEATGALER_STORE_EUROPE: 'on', WHOP_API_KEY: '' }, { BEATGALER_STORE_EUROPE: 'on', WHOP_WEBHOOK_SECRET: 'whsec_test_0123456789abcdef' }]) {
+    const [open, lines] = run({ ...keys, ...env });
+    assert.deepEqual([open, lines.length], [null, 1], JSON.stringify(env));
+    assert.doesNotMatch(lines.join(), /0123456789/);
+  }
 });
