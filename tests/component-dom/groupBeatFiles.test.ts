@@ -69,9 +69,23 @@ describe("groupBeatFiles", () => {
     expect(shape("L/beat (1).mp3", "L/beat (2).mp3").beats).toHaveLength(2);
     expect(shape("L/Plan A 100.mp3", "L/Plan B 100.mp3").beats).toHaveLength(2);
   });
-  it("un audio ajeno junto a un proyecto es duda", () => {
-    const { r, doubts } = shape("L/Night.flp", "L/Marvin Gaye - Sexual Healing.mp3");
-    expect([r.beats.length, doubts, r.projectsWithoutAudio.length]).toEqual([0, ["UNRELATED_AUDIO"], 1]);
+  it("un solo audio junto a un solo proyecto es su exportación aunque se llame distinto", () => {
+    for (const [project, ...audio] of [
+      ["plastic trees/plastic trees.flp", "plastic trees/pplastic trees [146 A].wav"], ["red boner [160 E]/red boner [160 E].flp", "red boner [160 E]/red boner [155].mp3"],
+      ["L/Night.flp", "L/Marvin Gaye - Sexual Healing.mp3"], ["L/Night.flp", "L/Nigth [140 Am].mp3", "L/Nigth [140 Am].wav"],
+    ]) {
+      const r = groupBeatFiles([f(project), ...audio.map((path) => f(path, 30))]);
+      expect(r.beats.map((b) => [b.match, b.project?.files, [b.mp3, b.wav].filter(Boolean)])).toEqual([["alone", [project], audio]]);
+      expect([r.doubts, r.projectsWithoutAudio]).toEqual([[], []]);
+    }
+  });
+  it("con varios proyectos, varios audios distintos, o una pista suelta, un audio ajeno sigue siendo duda", () => {
+    const two = shape("L/Night.flp", "L/Day.flp", "L/Marvin Gaye - Sexual Healing.mp3");
+    expect([two.r.beats.length, two.doubts, two.r.projectsWithoutAudio.length]).toEqual([0, ["UNRELATED_AUDIO"], 2]);
+    const several = shape("L/Night.flp", "L/Marvin Gaye - Sexual Healing.mp3", "L/Otra cosa.mp3");
+    expect([several.r.beats.length, several.doubts, several.r.projectsWithoutAudio.length]).toEqual([0, ["UNRELATED_AUDIO", "UNRELATED_AUDIO"], 1]);
+    const track = shape("L/Night.flp", "L/808 bass.mp3");
+    expect([track.r.beats.length, track.doubts, track.r.projectsWithoutAudio.length]).toEqual([0, ["STEMS_WITHOUT_BEAT"], 1]);
   });
   it("los stems con el nombre de otro beat no se adjuntan", () => {
     expect(shape("L/Night.mp3", "L/Moon Stems/Kick.wav").doubts).toEqual(["STEMS_WITHOUT_BEAT"]);

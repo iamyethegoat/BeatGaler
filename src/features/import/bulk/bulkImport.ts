@@ -2,6 +2,7 @@
 // A beat never waits for the others, nor for the analysis: the BPM and key it lacks are listened for once it is in, one beat at a time.
 // Two beats travel at a time. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
 import { sleep } from "../../../lib/async";
+import { coverFileForUpload } from "../../../lib/coverImage";
 import { cleanTags, validateBpm, validateMusicKey } from "../../../lib/metadataValidation";
 import { importFailureMessage } from "../../library/catalog/catalogImportSession";
 import { readOutcome } from "../../library/catalog/catalogBeatEditor";
@@ -120,6 +121,8 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
       tags: cleanTags([...beat.tags, ...tags.tags]).tags, rating: tags.rating, color: "#7a7a7a", color2: "#a0a0a0", image_base64: tags.image_base64,
     };
     const files: TransferFiles = { master: mp3 ?? await convertWav(wav!, signal), wav };
+    // An exported beat rarely carries its cover inside: then the image of its folder is it.
+    if (!tags.image_base64 && beat.cover) files.artwork = await coverFileForUpload(source.files.get(beat.cover)!);
     const notes: string[] = [];
     const limits = ports.limits();
     if ((beat.project || beat.stems.length) && limits?.projects !== false) {

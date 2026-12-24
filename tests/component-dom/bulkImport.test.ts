@@ -66,6 +66,15 @@ describe("planFolder", () => {
     expect(origin).toHaveBeenCalledTimes(1);
     expect(beats.map((b) => b.name)).toEqual(["Luna", "otro nombre", "Suelto"]);
   });
+  it("la portada es la imagen de la carpeta del beat: la que se llama como él, o la única si no hay más beats", async () => {
+    const { beats } = await plan([
+      f("Especial/Especial D 138 (prod. x).mp3"), f("Especial/Especial.png"), f("Especial/Especial2.png"), f("Especial/._Especial.png"),
+      f("Luna/Luna.flp", 9000), f("Luna/Luna [140].mp3"), f("Luna/foto.JPG"),
+      f("Pack/Uno.mp3"), f("Pack/Dos.mp3"), f("Pack/unknown.png"), f("Pack/dos.webp"),
+      f("Varias/Sol.mp3"), f("Varias/a.jpg"), f("Varias/b.jpg"), f("Sin/Mar.mp3"),
+    ]);
+    expect(Object.fromEntries(beats.map((b) => [b.name, b.cover]))).toEqual({ "Especial D 138 (prod. x)": "Especial/Especial.png", "Luna [140]": "Luna/foto.JPG", Uno: undefined, Dos: "Pack/dos.webp", Sol: undefined, Mar: undefined });
+  });
   it("los nombres largos se cortan a 50 sin chocar", () => {
     const taken = new Set<string>(), long = "x".repeat(80);
     expect(freeName(long, taken)).toHaveLength(50);
@@ -172,6 +181,13 @@ describe("la subida", () => {
     expect([files.master.name, files.wav.name, files.project]).toEqual(["m.mp3", "Luna.wav", undefined]);
     expect(convertWav).toHaveBeenCalledTimes(2);
     expect(bulk.getSnapshot().notes).toMatchObject([{ name: "Mal", why: "This WAV can’t be opened" }]);
+  });
+  it("sin portada dentro del audio, sube la imagen de su carpeta; la de dentro manda", async () => {
+    const inside = "data:image/png;base64,AAAA";
+    const { bulk, ports } = setup({ readTags: async (file) => ({ bpm: "", key: "", tags: [], image_base64: file.name === "Sol.mp3" ? inside : null, rating: 0 }) });
+    await bulk.read([f("Luna/Luna.mp3"), f("Luna/cover.jpg"), f("Sol/Sol.mp3"), f("Sol/cover.jpg"), f("Mar/Mar.mp3")]); await bulk.start();
+    const sent = Object.fromEntries((ports.importBeat as ReturnType<typeof vi.fn>).mock.calls.map(([x]) => [x.beat.name, [x.files.artwork?.name, x.beat.image_base64]]));
+    expect(sent).toEqual({ Luna: ["cover.jpg", null], Sol: [undefined, inside], Mar: [undefined, null] });
   });
   it("cerrar la ventana mientras sube no la detiene; cerrarla al leer sí la olvida", async () => {
     const { bulk, files } = setup();

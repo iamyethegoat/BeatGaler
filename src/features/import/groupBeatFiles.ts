@@ -9,7 +9,7 @@ export type SourceFile = {
   /** Fecha de modificación, en ms. */ modified?: number;
   /** Programa que lo exportó y duración (audioOrigin.ts). */ madeBy?: string | null; seconds?: number | null;
 };
-/** name: audio y proyecto se llaman igual · alone: único audio junto a un único proyecto, con nombre emparentado · across: unidos por nombre único desde carpetas distintas · date: exportado cuando se guardó ese proyecto · made: exportado por el programa del usuario, sin proyecto claro · audio: solo hay audio. */
+/** name: audio y proyecto se llaman igual · alone: único audio junto a un único proyecto, se llame como se llame · across: unidos por nombre único desde carpetas distintas · date: exportado cuando se guardó ese proyecto · made: exportado por el programa del usuario, sin proyecto claro · audio: solo hay audio. */
 export type BeatMatch = "name" | "alone" | "across" | "date" | "made" | "audio";
 export type DoubtReason = "OTHER_VERSION" | "VARIANT" | "UNRELATED_AUDIO" | "DOWNLOAD" | "ALBUM_TRACK" | "STEMS_WITHOUT_BEAT" | "SHORT" | "COPY" | "ARCHIVE" | "UNSUPPORTED_AUDIO";
 export type DiscardReason = "SYSTEM" | "BACKUP" | "SAMPLE" | "SHORT" | "UNSUPPORTED";
@@ -116,6 +116,8 @@ const CUT = /^(short|extended|snippet|preview|intro|loop|corto|largo|open|slowed
 const INSTRUMENT = /^(\d+|.*\b(kicks?|snares?|claps?|hats?|perc\w*|drums?|808s?|bass|bajo|keys|piano|guitars?|guitarra|synths?|pads?|leads?|melod\w+|fx|crash|rim|toms?|strings|vocals?|vox|voz|voces|voice|acapella|adlibs?|main)\b.*)$/;
 /** «voz demo», «luna vocals»: una voz grabada, salvo que el título hable del beat entero («luna with vocals»). */
 const VOICE = /^(voz|voces|vocals?|vox|voice|acapella|adlibs?)\b|(?<!\b(?:with|con|no|sin|without) )\b(voz|voces|vocals?|vox|acapella|adlibs?)( \d+)?$/;
+/** «kick», «808 bass»: el nombre de una pista suelta, no el de un beat. */
+const isTrack = (key: string) => INSTRUMENT.test(key) && key.split(" ").length <= 2 && !/^\d+$/.test(key);
 /** Tempo o tonalidad escritos en ambos y distintos; si uno no lo dice, no hay contradicción. */
 function metaConflict(a: string, b: string): boolean {
   const differ = (re: RegExp) => { const x = re.exec(a)?.[1], y = re.exec(b)?.[1]; return !!x && !!y && x !== y; };
@@ -286,8 +288,9 @@ export function groupBeatFiles(files: readonly SourceFile[]): GroupResult {
     };
     for (const key of [...groups.keys()]) if (projectKeys.includes(key)) add(key, key, "name");
     if (projectKeys.length === 1 && !matched.size && groups.size === 1) {
-      const [key] = groups.keys();
-      if (key === folder.key || (mentions(key, projectKeys[0]) && !INSTRUMENT.test(without(key, projectKeys[0]))) || mentions(projectKeys[0], key)) add(key, projectKeys[0], "alone");
+      // Un solo audio junto a un solo proyecto es su exportación aunque el nombre no coincida («pplastic trees [146 A].wav», «red boner [155].mp3»), salvo que sea una pista o una voz.
+      const [key] = groups.keys(), project = projectKeys[0];
+      if (key === folder.key || !((mentions(key, project) && INSTRUMENT.test(without(key, project))) || isTrack(key) || VOICE.test(key))) add(key, project, "alone");
     }
     // Con otro nombre, manda la fecha: es del proyecto que se guardó más cerca, antes o después. Si varios son del mismo, el más nuevo.
     const newest = (list: Audio[]) => Math.max(...list.map((a) => a.modified ?? 0));
@@ -302,7 +305,7 @@ export function groupBeatFiles(files: readonly SourceFile[]): GroupResult {
       const base = projectKeys.find((k) => k.length >= 3 && key.startsWith(k))
         ?? titles.find((k) => k !== key && key.startsWith(`${k} `) && mentions(key, k) && (CUT.test(without(key, k)) || (!/^\d+$/.test(without(key, k)) && INSTRUMENT.test(without(key, k)))));
       if (base) for (const a of list) doubt(a.path, "VARIANT", base);
-      else if ((INSTRUMENT.test(key) && key.split(" ").length <= 2 && !/^\d+$/.test(key)) || (projectKeys.length && VOICE.test(key))) for (const a of list) doubt(a.path, "STEMS_WITHOUT_BEAT");
+      else if (isTrack(key) || (projectKeys.length && VOICE.test(key))) for (const a of list) doubt(a.path, "STEMS_WITHOUT_BEAT");
       else if (projectKeys.length) {
         const project = byDate(list);
         if (project !== null && !matched.has(project)) add(key, project, "date");
