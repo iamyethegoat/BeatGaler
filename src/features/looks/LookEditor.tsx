@@ -101,8 +101,9 @@ export function useLookDraft({ api, me, onSaved, onStale }: {
 }
 export type LookDraft = ReturnType<typeof useLookDraft>;
 
-/** The layer tabs, «Yours» and «Unlock» (`goals`: the locked goals to show there, all of them by default; `rows`: as short rows). */
-export function LookPieces({ me, draft, goals = me.locked, rows }: { me: LooksMe; draft: LookDraft; goals?: readonly LockedGoal[]; rows?: boolean }) {
+/** The layer tabs, «Yours» and «Unlock» (`rows`: the locked goals as short rows). */
+export function LookPieces({ me, draft, rows }: { me: LooksMe; draft: LookDraft; rows?: boolean }) {
+  const goals = me.locked;
   const owned = me.items;
   const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
   const [tab, setTab] = useState<LookTab>(tabs[0]?.value ?? "BACKGROUND");

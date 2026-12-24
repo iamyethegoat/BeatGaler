@@ -64,8 +64,9 @@ function looksMe(over: Partial<LooksMe> = {}): LooksMe {
 function fakeLook(over: Partial<LooksMe> = {}) {
   const equip = vi.fn(async (_version: string, changes: Record<string, string | null>) => ({ version: "5", layers: [] as LookLayer[], equipped: changes }));
   const api = { me: vi.fn(), start: vi.fn(), finish: vi.fn(), seen: vi.fn(async () => ({ seen: 0 })), claimInvite: vi.fn(), palette: vi.fn(), users: vi.fn(), equip } as unknown as LooksApi;
-  const look: MyProfileLook = { api, me: looksMe(over), inviteHandle: "purp4821", onSaved: vi.fn(), onStale: vi.fn() };
-  return { look, equip };
+  const copyInvite = vi.fn();
+  const look: MyProfileLook = { api, me: looksMe(over), inviteHandle: "purp4821", copyInvite, onSaved: vi.fn(), onStale: vi.fn() };
+  return { look, equip, copyInvite };
 }
 
 /** The window alone, over the double of the server. */
@@ -74,36 +75,29 @@ function mountWindow({ profile = profileOf() as Profile | null, suggestion = "pu
   const api = createMyProfileApi({ fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
   const ports = { onProfileSaved: vi.fn(), onSaved: vi.fn(), onStale: vi.fn(), onConnectX: vi.fn(), onOpenGallery: vi.fn(), onClose: vi.fn() };
   const el = mount(<div className="bg-root"><MyProfile api={api} read={{ profile, suggestion }} look={look} xConnected={xConnected} {...ports} /></div>);
-  // The name and the line are written where they show: the pencil turns each into its field.
-  const field = (label: "Name" | "Line") => () => {
-    const pencil = el.querySelector<HTMLButtonElement>(`button[aria-label="Edit ${label.toLowerCase()}"]`);
-    if (pencil) press(pencil);
-    return el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-  };
-  const name = field("Name");
-  const line = field("Line");
+  // The name and the line are written where they show.
+  const name = () => el.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  const line = () => el.querySelector<HTMLInputElement>('input[aria-label="Line"]')!;
+  const unsaved = () => [...el.querySelectorAll('[aria-label="Not saved"]')].map((mark) => mark.parentElement!.className);
   const hint = () => el.querySelector<HTMLElement>("p.bgmp-hint")!;
   const save = () => byText("Save", el);
   const checks = () => ola4.of("GET", "/me/profile/handle-check");
   const puts = () => ola4.of("PUT", "/me/profile");
-  return { el, ola4, ports, name, line, hint, save, checks, puts, said: () => el.querySelector('.bgmp-head [role="alert"]')?.textContent };
+  return { el, ola4, ports, name, line, unsaved, hint, save, checks, puts, said: () => el.querySelector('.bgmp-me > [role="alert"]')?.textContent };
 }
 
 describe("My profile", () => {
   it("shows the name as Discord does: the name large, the whole @ with its numbers under it, and nothing to save", () => {
     const o = mountWindow();
     expect(dialog("My profile")).not.toBeNull();
-    expect(o.el.querySelector(".bgmp-name")!.textContent).toBe("purp");
-    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
-    expect(o.el.querySelector(".bgmp-line")!.textContent).toBe("Producer · Mexico City");
-    // Nothing is a field until its pencil is pressed; then the name is written right there, beside its 4 numbers.
-    expect(o.el.querySelector("input")).toBeNull();
+    // The large name is where it is written; the @ under it always carries the 4 numbers, which are not in any field.
     expect(o.name().value).toBe("purp");
-    expect(o.el.querySelector('button[aria-label="Edit name"]')).toBeNull();
-    expect(o.el.querySelector(".bgmp-digits")!.textContent).toBe("4821");
+    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
+    expect(o.unsaved()).toEqual([]);
     expect(o.hint().textContent).toBe("Your numbers never change. The name can, once every 30 days.");
     expect(o.line().value).toBe("Producer · Mexico City");
-    expect(o.save()).toBeUndefined();
+    // «Save» has its place from the start, off until something changes.
+    expect(o.save()!.disabled).toBe(true);
     expect(o.ola4.calls).toEqual([]);
     expect(handleParts("purp4821")).toEqual({ name: "purp", digits: "4821" });
     expect(handleParts("purp")).toEqual({ name: "purp", digits: "" });
@@ -112,9 +106,10 @@ describe("My profile", () => {
   it("only the name is written: the 4 numbers stay, whatever is typed, and the new @ is checked and saved with them", async () => {
     const o = mountWindow();
     type(o.name(), "Mika");
-    expect(o.save()).toBeTruthy();
+    expect(o.save()!.disabled).toBe(false);
     expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@mika4821");
-    expect(o.el.querySelector(".bgmp-digits")!.textContent).toBe("4821");
+    // What is not saved yet carries an asterisk: the name, not the line.
+    expect(o.unsaved()).toEqual(["bgmp-name"]);
     expect(o.checks()).toEqual([]);
     await wait(CHECK_MS + 80);
     expect(o.checks().map((call) => call.query)).toEqual(["?handle=mika4821"]);
@@ -149,12 +144,10 @@ describe("My profile", () => {
 
   it("with X the @ is the X username: it is shown whole, cannot be written and nothing offers to change it", () => {
     const o = mountWindow({ xConnected: true, profile: profileOf({ handle: "purp", xVerified: true }), suggestion: "purp" });
-    expect(o.el.querySelector(".bgmp-name")!.textContent).toBe("purp");
     expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp");
-    expect(o.el.querySelector('button[aria-label="Edit name"]')).toBeNull();
-    expect(o.name()).toBeNull();
-    expect(o.el.querySelector(".bgmp-digits")).toBeNull();
-    expect(o.el.querySelector(".bgmp-at")!.getAttribute("title")).toBe("Your X username. It can't be changed.");
+    expect(o.name().value).toBe("purp");
+    expect(o.name().disabled).toBe(true);
+    expect(o.hint().textContent).toBe("Your X username. It can't be changed.");
     expect(o.el.querySelector('button[aria-label="Connect with X"]')).toBeNull();
     type(o.line(), "Tokyo");
     expect(o.save()!.disabled).toBe(false);
@@ -162,16 +155,13 @@ describe("My profile", () => {
 
   it("without X the invitation to connect it is there; once X is connected the account may take its X username", async () => {
     const without = mountWindow();
-    // The invitation belongs to writing the name: it shows with the name's field.
-    expect(without.el.textContent).not.toContain("Connect with X to get your real @");
-    without.name();
-    expect(without.el.textContent).toContain("Connect with X to get your real @");
+    // Right under the picture, beside the way to the public gallery.
+    expect([...without.el.querySelectorAll(".bgmp-go button")].map((item) => item.getAttribute("aria-label") ?? item.textContent)).toEqual(["Open public gallery", "Connect with X"]);
     press(without.el.querySelector('button[aria-label="Connect with X"]'));
     expect(without.ports.onConnectX).toHaveBeenCalledTimes(1);
 
     // X connected after the profile was made: the server suggests the X username (it has no numbers).
     const later = mountWindow({ xConnected: true, suggestion: "purpx" });
-    later.name();
     expect(later.el.querySelector('button[aria-label="Connect with X"]')).toBeNull();
     press(byText("Use your X username @purpx", later.el));
     expect(later.el.querySelector(".bgmp-at")!.textContent).toBe("@purpx");
@@ -188,7 +178,6 @@ describe("My profile", () => {
     const api = createMyProfileApi({ fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
     const read = await api.getMine();
     const el = mount(<MyProfile api={api} read={read} xConnected={false} onProfileSaved={vi.fn()} onSaved={vi.fn()} onStale={vi.fn()} onOpenGallery={vi.fn()} onClose={vi.fn()} />);
-    press(el.querySelector<HTMLButtonElement>('button[aria-label="Edit line"]'));
     type(el.querySelector<HTMLInputElement>('input[aria-label="Line"]')!, "Tokyo");
     press(byText("Save", el)!);
     await flush(6);
@@ -208,11 +197,10 @@ describe("My profile", () => {
   it("only the line changed: the @ is not sent, and «Save» goes away once it is kept", async () => {
     const o = mountWindow();
     type(o.line(), "Producer · Tokyo");
+    expect(o.unsaved()).toEqual(["bgmp-line"]);
     press(o.save());
     await flush(6);
-    // Kept: the line is text again, with its pencil.
-    expect(o.el.querySelector(".bgmp-line")!.textContent).toBe("Producer · Tokyo");
-    expect(o.el.querySelector("input")).toBeNull();
+    expect(o.line().value).toBe("Producer · Tokyo");
     expect(o.puts()[0].body).toEqual({ line: "Producer · Tokyo" });
     expect(o.checks()).toEqual([]);
   });
@@ -220,7 +208,7 @@ describe("My profile", () => {
   it("the first save creates the profile with the @ the account was given: If-None-Match *", async () => {
     const o = mountWindow({ profile: null, suggestion: "mika0042" });
     expect(o.name().value).toBe("mika");
-    expect(o.el.querySelector(".bgmp-digits")!.textContent).toBe("0042");
+    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@mika0042");
     expect(o.save()!.disabled).toBe(false);
     press(o.save());
     await flush(6);
@@ -280,7 +268,7 @@ describe("My profile", () => {
     const until = new Date(Date.now() + 5 * 86_400_000).toISOString();
     const o = mountWindow({ profile: profileOf({ handleChangeAvailableAt: until }) });
     expect(o.name().disabled).toBe(true);
-    expect(o.el.querySelector(".bgmp-digits")!.textContent).toBe("4821");
+    expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
     expect(o.hint().textContent).toBe(`You can change it again on ${new Date(until).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`);
     type(o.line(), "Still here");
     expect(o.save()!.disabled).toBe(false);
@@ -294,14 +282,16 @@ describe("My profile", () => {
   });
 
   it("the account's plan is a small tag by the name, with «Beta tester» for one; without a known plan there is none", () => {
-    const tags = (plan?: { label: string; betaTester?: boolean }) => {
+    const tags = (plan?: { label: string | null; betaTester?: boolean }) => {
       const ola4 = ola4Server(undefined, { profile: profileOf(), suggestion: "purp4821" });
       const api = createMyProfileApi({ fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
       const el = mount(<MyProfile api={api} read={{ profile: profileOf(), suggestion: "purp4821" }} plan={plan} xConnected={false} onProfileSaved={vi.fn()} onSaved={vi.fn()} onStale={vi.fn()} onOpenGallery={vi.fn()} onClose={vi.fn()} />);
       return [...el.querySelectorAll(".bgmp-id .bg-chip")].map((chip) => chip.textContent);
     };
     expect(tags({ label: "Producer", betaTester: true })).toEqual(["Producer", "Beta tester"]);
-    expect(tags({ label: "Free", betaTester: false })).toEqual(["Free"]);
+    // Free is not said: only a paid plan and «Beta tester».
+    expect(tags({ label: null, betaTester: false })).toEqual([]);
+    expect(tags({ label: null, betaTester: true })).toEqual(["Beta tester"]);
     expect(tags()).toEqual([]);
   });
 
@@ -313,24 +303,22 @@ describe("My profile", () => {
 });
 
 describe("My profile with the picture", () => {
-  it("has the picture and its pieces right there, the months earned, the pieces inviting unlocks and the link", async () => {
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const { look } = fakeLook();
+  it("has the picture and its pieces right there, everything still to unlock together, the months earned and the link", async () => {
+    const { look, copyInvite } = fakeLook();
     const o = mountWindow({ look });
     await flush(2);
     expect(o.el.querySelector('.bgl-editor-look [data-slot="BACKGROUND"] rect')!.getAttribute("fill")).toBe("#FF6600");
     expect([...o.el.querySelectorAll(".bgl-tab")].map((tab) => tab.textContent)).toEqual(["Background", "Silhouette"]);
-    expect([...o.el.querySelectorAll(".bgmp-pieces .bgl-goal em")].map((goal) => goal.textContent)).toEqual(["4/10"]);
-    // A goal shows once: the ones a friend moves forward live with inviting, not in «Unlock».
+    expect([...o.el.querySelectorAll(".bgmp-pieces .bgl-goal em")].map((goal) => goal.textContent)).toEqual(["1/3", "4/10"]);
+    // Every piece still to unlock is in «Unlock», the ones a friend moves forward too; inviting shows none.
+    expect(o.el.querySelector(".bgl-inv .bgl-goal")).toBeNull();
     expect(o.el.querySelector(".bgl-inv-numbers")!.textContent).toBe("2 free months earned · 5 invited · 2 subscribed");
-    // Of the goals, inviting shows only the ones a friend moves forward.
-    expect([...o.el.querySelectorAll(".bgl-inv-goals .bgl-goal")].map((goal) => goal.textContent)).toEqual([expect.stringContaining("Invite 3 friends this month")]);
-    expect(o.el.querySelector(".bgl-inv-link span")!.textContent).toBe("beatgaler.com/i/purp4821");
-    press(byText("Copy", o.el));
-    await flush(2);
-    expect(writeText).toHaveBeenCalledWith("https://beatgaler.com/i/purp4821");
-    expect(o.save()).toBeUndefined();
+    expect(o.el.querySelector(".bgl-inv-link")!.textContent).toBe("beatgaler.com/i/purp4821");
+    // One button sends the link: without a share sheet of its own, the device copies it and says so.
+    expect([...o.el.querySelectorAll(".bgl-inv button")].map((item) => item.textContent)).toEqual(["Share invite"]);
+    press(byText("Share invite", o.el));
+    expect(copyInvite).toHaveBeenCalledTimes(1);
+    expect(o.save()!.disabled).toBe(true);
   });
 
   it("a piece changes the picture at once and «Save» appears; one Save keeps the picture and then the profile", async () => {
@@ -423,14 +411,14 @@ describe("Settings → Account follows the server's profile capability", () => {
     const object = dialog("My profile")!;
     expect(object).not.toBeNull();
     expect(document.querySelector(".bgst")).toBeNull();
-    press(object.querySelector<HTMLButtonElement>('button[aria-label="Edit name"]'));
     type(object.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "mika");
     await wait(CHECK_MS + 80);
     press(byText("Save", object));
     await flush(8);
     // Kept: the window stays, says the new @ and has nothing left to save.
     expect(dialog("My profile")!.querySelector(".bgmp-at")!.textContent).toBe("@mika4821");
-    expect(byText("Save", dialog("My profile")!)).toBeUndefined();
+    expect(byText("Save", dialog("My profile")!)!.disabled).toBe(true);
+    expect(dialog("My profile")!.querySelector('[aria-label="Not saved"]')).toBeNull();
     expect(g.ola4.of("PUT", "/me/profile")[0].headers["If-Match"]).toBe('W/"p-3"');
     press(dialog("My profile")!.querySelector(".bg-object-close"));
     await g.openSettings();
@@ -458,7 +446,7 @@ describe("Settings → Account follows the server's profile capability", () => {
     const object = dialog("My profile")!;
     expect(object.querySelector(".bgl-editor-look")).not.toBeNull();
     expect(object.querySelectorAll(".bgl-thumb").length).toBeGreaterThan(0);
-    expect(object.querySelector(".bgl-inv-link span")!.textContent).toBe("beatgaler.com/i/purp4821");
+    expect(object.querySelector(".bgl-inv-link")!.textContent).toBe("beatgaler.com/i/purp4821");
     await g.teardown();
   });
 

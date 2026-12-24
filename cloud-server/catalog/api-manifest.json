@@ -1339,7 +1339,7 @@
       "path": "/public/profiles/:handle",
       "session": "optional",
       "response": "200 {profile: PublicProfile, viewer{isOwner}}",
-      "notes": "PublicProfile = {handle, line, colors, xVerified, publicBeats, publicFolders, look?, plan?}. plan = {label, betaTester}: solo el nombre del plan del dueño y si hoy es beta tester (nada de pagos). look (solo con BEATGALER_LOOKS_ENABLED) = {layers:[Layer]} | null: la foto del dueño, las mismas capas que GET /looks/v1/users; con la bandera, el perfil de quien aún no creó su perfil («Create profile») responde el mismo 404. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
+      "notes": "PublicProfile = {handle, line, colors, xVerified, publicBeats, publicFolders, look?, plan?}. plan = {label|null, betaTester}: solo el nombre del plan de pago del dueño (null en Free) y si hoy es beta tester (nada de pagos). look (solo con BEATGALER_LOOKS_ENABLED) = {layers:[Layer]} | null: la foto del dueño, las mismas capas que GET /looks/v1/users; con la bandera, el perfil de quien aún no creó su perfil («Create profile») responde el mismo 404. Sesión opcional. Límite por cuenta o por origen (public.limits; con sesión, el doble) → 429 RATE_LIMITED con Retry-After. Un perfil existente se devuelve aunque no tenga beats públicos. Toda negativa (no existe, retirado, reservado, privado) responde el mismo 404 NOT_FOUND, byte a byte.",
       "errors": [
         "404 NOT_FOUND",
         "429 RATE_LIMITED"

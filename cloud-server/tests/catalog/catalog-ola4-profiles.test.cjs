@@ -211,7 +211,7 @@ test('S5: el DTO público nunca lleva estrellas (son personales), aunque el beat
 test('S5: la página pública dice el plan del dueño (solo su nombre y si es beta tester), y nada de pagos', async () => {
   const { publicPlanTag } = require('../../access-runtime.js');
   const db = (subscription, grants) => ({ query: async (sql) => ({ rows: sql.includes('billing_subscription_state') ? (subscription ? [subscription] : []) : grants }) });
-  assert.deepEqual(await publicPlanTag(db(null, []), 'u1'), { label: 'Free', betaTester: false });
+  assert.deepEqual(await publicPlanTag(db(null, []), 'u1'), { label: null, betaTester: false }, 'Free no se dice');
   const now = Date.parse('2027-01-15T00:00:00Z');
   const grant = { id: 'g1', user_id: 'u1', plan_id: 'paid_entry', source: 'beta_tester', source_key: 'k', starts_at: new Date('2026-12-01T00:00:00Z'), expires_at: new Date('2027-03-31T23:59:59Z'), revoked_at: null };
   const tester = await publicPlanTag(db(null, [grant]), 'u1', () => now);

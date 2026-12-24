@@ -92,9 +92,9 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   }, [inviteHandle, notify]);
   /** What «My profile» edits of the picture, once the account has one. */
   const picture = useMemo<(MyProfileLook & { refresh: () => void }) | null>(() => api && me?.created ? {
-    api, me, inviteHandle: inviteHandle ?? null, refresh: () => { void refresh(); }, onStale: () => { void refresh(); },
+    api, me, inviteHandle: inviteHandle ?? null, copyInvite, refresh: () => { void refresh(); }, onStale: () => { void refresh(); },
     onSaved: (next) => { setMe((now) => (now ? { ...now, ...next } : now)); void refresh(); },
-  } : null, [api, me, inviteHandle, refresh]);
+  } : null, [api, me, inviteHandle, copyInvite, refresh]);
 
   const layer = api && me && (<>
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}

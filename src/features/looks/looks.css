@@ -52,10 +52,10 @@
 .bgl-goal-bar > i { display: block; height: 100%; width: calc(var(--p) * 100%); border-radius: 2px; background: var(--bg-text-1); }
 .bgl-goal > em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
 
-/* Inviting, in «My profile», in little room: its name with what was earned in one line; what inviting gives, side by side; the link
-   with «Share invite»; and the pieces inviting unlocks, in a row that slides. */
+/* Inviting, in «My profile», in little room: its name and, under it, what was earned in one line; what inviting gives, side by side;
+   the link and the one button that sends it. */
 .bgl-inv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bgl-inv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.bgl-inv-head { display: grid; gap: 2px; }
 .bgl-inv h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.2px; line-height: 1.2; color: var(--bg-text-1); }
 .bgl-inv-numbers { font-size: 13px; color: var(--bg-text-2); }
 .bgl-inv-hows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -65,10 +65,8 @@
 .bgl-inv-how b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
 .bgl-inv-how small { font-size: 12px; color: var(--bg-text-2); }
 .bgl-inv-send { display: flex; align-items: center; gap: 8px; }
-.bgl-inv-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 16px; border-radius: var(--bg-r-24); background: var(--bg-well); box-shadow: var(--bg-sunk); }
-.bgl-inv-link > span { flex: 1; min-width: 0; text-align: left; font-size: 14px; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-inv-send > .bgl-inv-link { flex: 0 1 280px; min-width: 0; display: block; line-height: var(--bg-h-44); font-size: 14px; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bgl-inv-send > .bg-btn { flex: none; }
-.bgl-row.bgl-inv-goals { margin-bottom: 0; animation: none; }
 /* A goal as a short row: the piece, what it asks and how far along it is. */
 .bgl-goal-row { width: 280px; grid-template-columns: 40px 1fr auto; gap: 2px 12px; padding: 10px 14px; border-radius: var(--bg-r-16); }
 .bgl-goal-row > .bgl-goal-face { grid-column: 1; grid-row: 1 / span 3; align-self: center; width: 40px; height: 40px; margin: 0; }

@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileLook } from "../../src/features/looks/ProfileLook";
 import { LookEditor, goalText, pieceLayers } from "../../src/features/looks/LookEditor";
-import { InvitePanel, inviteGoals } from "../../src/features/looks/InvitePanel";
+import { InvitePanel } from "../../src/features/looks/InvitePanel";
 import { previewLayers, type LookLayer, type LookPiece, type LooksApi, type LooksMe } from "../../src/features/looks/looksApi";
 import { captureInviteLink, claimPendingInvite, inviteHandleOf, pendingInvite } from "../../src/features/looks/inviteLink";
 import { ROLL_TOTAL_MS, rollPlan, rollPosition, wallPictures } from "../../src/features/looks/CreateProfileFlow";
@@ -134,43 +134,31 @@ describe("LookEditor", () => {
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
     expect(host.textContent).not.toContain("beatgaler.com/i/");
   });
-  it("inviting shows the months earned as two digits, what inviting gives, the counts and the link to copy or share", async () => {
+  it("inviting shows what was earned in one line, what inviting gives, the link and the one button that sends it", async () => {
     const invite = { ...makeMe().invite!, joined: 5, paid: 2, monthsEarned: 2 };
-    const writeText = vi.fn(async () => {}); const share = vi.fn(async () => {});
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    await render(<InvitePanel invite={invite} handle="goat_host" />);
+    const onCopy = vi.fn(); const share = vi.fn(async () => {});
+    await render(<InvitePanel invite={invite} handle="goat_host" onCopy={onCopy} />);
     expect(host.querySelector("h3")!.textContent).toBe("Refer friends and earn free months");
     expect(Array.from(host.querySelectorAll(".bgl-inv-how")).map((row) => row.textContent)).toEqual(["Give a friend a free monthWhen they join with your link",
       "You get a free monthWhen a friend subscribes"]);
     // What was earned is one small line, and inviting never speaks of the beats a friend has to upload.
     expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("2 free months earned · 5 invited · 2 subscribed");
     expect(host.textContent).not.toMatch(/verify|upload/i);
-    expect(host.querySelector(".bgl-inv-link span")!.textContent).toBe("beatgaler.com/i/goat_host");
-    const button = (text: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === text)!;
-    await click(button("Copy"));
-    expect(writeText).toHaveBeenCalledWith("https://beatgaler.com/i/goat_host");
-    expect(button("Copied")).toBeTruthy();
-    // Without a share sheet (a computer) «Share invite» copies; with one (a phone) it opens it.
-    await click(button("Share invite"));
-    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".bgl-inv-link")!.textContent).toBe("beatgaler.com/i/goat_host");
+    // One button: without a share sheet (a computer) it copies the link, and that is said; with one (a phone) it opens it.
+    expect(Array.from(host.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Share invite"]);
+    await click(host.querySelector("button")!);
+    expect(onCopy).toHaveBeenCalledTimes(1);
     Object.defineProperty(navigator, "share", { configurable: true, value: share });
-    await click(button("Share invite"));
+    await click(host.querySelector("button")!);
     expect(share).toHaveBeenCalledWith({ url: "https://beatgaler.com/i/goat_host" });
+    expect(onCopy).toHaveBeenCalledTimes(1);
     delete (navigator as { share?: unknown }).share;
-  });
-  it("inviting also shows the profile pieces inviting unlocks, with their progress, and nothing else", async () => {
-    const beats = { milestoneId: "BEATS_10", metric: "BEATS_UPLOADED", target: 10, progress: 4, items: [HAT] };
-    const goals = inviteGoals([...makeMe().locked, beats]);
-    expect(goals.map((goal) => goal.milestoneId)).toEqual(["INVITE_3"]);
-    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" goals={goals} />);
-    expect(host.querySelector(".bgl-inv-goals")!.getAttribute("aria-label")).toBe("Unlock by inviting");
-    expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
-    expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
-    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
-    expect(host.querySelector(".bgl-inv-goals")).toBeNull();
+    // The pieces inviting unlocks are with every other piece, in «Unlock»: none here.
+    expect(host.querySelector(".bgl-goal")).toBeNull();
   });
   it("an older answer without the new counts reads as nothing earned yet", async () => {
-    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
+    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" onCopy={vi.fn()} />);
     expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("0 free months earned · 1 invited · 0 subscribed");
   });
   it("a piece alone sits on a plain silhouette; a light one on a dark silhouette", () => {

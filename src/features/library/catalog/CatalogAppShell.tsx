@@ -165,7 +165,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   }, notify: actions.notify, onFinished: (handle) => { if (handle) openPublicProfile(handle); } });
   useEffect(() => { setOwnerLooksSource(services.looks ?? null); }, [services.looks]);
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true),
-    onOpenGallery: openPublicProfile, look: looks.picture, plan: currentPlan && { label: currentPlan.label, betaTester: Boolean(currentPlan.beta && Date.now() <= currentPlan.beta.ends_at) } });
+    onOpenGallery: openPublicProfile, look: looks.picture, plan: currentPlan && { label: currentPlan.effective_plan_id === "free" ? null : currentPlan.label, betaTester: Boolean(currentPlan.beta && Date.now() <= currentPlan.beta.ends_at) } });
   looksProfile.current = { handle: profile.handle, current: profile.current, refresh: profile.refresh };
   // «My profile» pressed on your own public page opens here, once, as soon as it can.
   const [pageAsked] = useState(takeMyProfileRequest);
