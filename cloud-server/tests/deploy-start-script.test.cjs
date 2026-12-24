@@ -172,7 +172,8 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
   fs.writeFileSync(path.join(dir, 'node'), [
     '#!/bin/bash',
     'if [ "$1" = -e ]; then exec "$REAL_NODE" "$@"; fi',
-    'printf "%s\n" "key=${STRIPE_SECRET_KEY-unset}" "hook=${STRIPE_CONNECT_WEBHOOK_SECRET-unset}" "json=${STRIPE_JSON-unset}" started',
+    'printf "%s\n" "key=${STRIPE_SECRET_KEY-unset}" "hook=${STRIPE_CONNECT_WEBHOOK_SECRET-unset}" "json=${STORE_JSON-unset}" started',
+    '[ -z "$PAYPAL" ] || printf "%s\n" "paypal=${PAYPAL_CLIENT_ID-unset}/${PAYPAL_CLIENT_SECRET-unset}"',
     '',
   ].join('\n'), { mode: 0o755 });
   // El doble de aws anota en stderr qué secreto le piden.
@@ -181,14 +182,15 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
     'cat() { echo fake-sha; }',
     'aws() { echo "asked:$4" >&2; case "$4" in',
     '  beatgaler/prod/stripe) [ "$STRIPE_SECRET" = MISSING ] && { echo "ResourceNotFoundException" >&2; return 254; }; printf %s "$STRIPE_SECRET";;',
+    '  beatgaler/prod/paypal) [ "$PAYPAL_SECRET" = MISSING ] && return 254; printf %s "$PAYPAL_SECRET";;',
     '  beatgaler/prod/postgres) echo \'{"username":"u","password":"p","host":"db.invalid","port":5432}\';;',
     '  *) echo fake-secret;; esac; }',
-    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; BEATGALER_STORE_ENABLED="$STORE";; esac; }',
+    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; BEATGALER_STORE_ENABLED="$STORE"; BEATGALER_STORE_PAYPAL_COUNTRIES="$PAYPAL";; esac; }',
     'builtin source "$@"',
   ].join('\n');
-  const run = (role, store, secret = '') => {
+  const run = (role, store, secret = '', { paypal = '', paypalSecret = '' } = {}) => {
     const out = spawnSync(bashPath, ['-c', wrapper, 'test', script, role], { encoding: 'utf8',
-      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CREDENTIALS_DIRECTORY: path.join(dir, 'creds'), STORE: store, STRIPE_SECRET: secret,
+      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CREDENTIALS_DIRECTORY: path.join(dir, 'creds'), STORE: store, STRIPE_SECRET: secret, PAYPAL: paypal, PAYPAL_SECRET: paypalSecret,
         REAL_NODE: process.execPath.split(path.sep).join('/') } });
     return { ...out, asked: /^asked:beatgaler\/prod\/stripe$/m.test(out.stderr) };
   };
@@ -224,5 +226,20 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
     assert.match(bad.stderr, message);
     assert.deepEqual(bad.stdout.trim().split(/\r?\n/), ['key=unset', 'hook=unset', 'json=unset', 'started']);
     assert.doesNotMatch(bad.stderr, /sk_|whsec_/);
+  }
+  // PayPal: su secreto solo se pide con países de PayPal y la tienda encendida; si falta, Stripe sigue igual.
+  const id = 'pp_fixture_id'; const pass = 'pp_fixture_pass';
+  assert.doesNotMatch(on.stderr, /paypal/i);
+  assert.doesNotMatch(run('cloud', 'false', 'MISSING', { paypal: 'AR', paypalSecret: 'MISSING' }).stderr, /asked:beatgaler\/prod\/paypal/);
+  for (const [paypalSecret, expected, message] of [
+    [JSON.stringify({ PAYPAL_CLIENT_ID: id, PAYPAL_CLIENT_SECRET: pass }), `${id}/${pass}`, /^asked:beatgaler\/prod\/paypal$/m],
+    ['MISSING', 'unset/unset', /WARNING: the store is on but the secret beatgaler\/prod\/paypal cannot be read: starting with PayPal off/],
+    [JSON.stringify({ PAYPAL_CLIENT_ID: id }), 'unset/unset', /beatgaler\/prod\/paypal has no PAYPAL_CLIENT_SECRET \(expected JSON with PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET\): starting with PayPal off/],
+  ]) {
+    const out = run('cloud', 'true', good, { paypal: 'AR,CO', paypalSecret });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, message);
+    assert.doesNotMatch(out.stderr, /pp_fixture/);
+    assert.deepEqual(out.stdout.trim().split(/\r?\n/), ['key=sk_fixture_1', 'hook=whsec_fixture_2', 'json=unset', 'started', `paypal=${expected}`]);
   }
 });

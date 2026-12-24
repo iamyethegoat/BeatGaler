@@ -21,7 +21,7 @@ export interface Checkout { orderId: string; checkoutUrl: string; orderPath: str
 export type OrderStatus = "PENDING" | "PAID" | "DISPUTED" | "REFUNDED" | "REVOKED" | "EXPIRED";
 export interface OrderFile { slot: MediaSlot; role: string | null; filename: string; mime: string | null; plainSize: number }
 export interface Order {
-  orderId: string; status: OrderStatus; delivered: boolean; available: boolean; /** El id público del beat, el de su perfil. */ beatId: string; beatName: string; bpm: number | null; key: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
+  orderId: string; status: OrderStatus; /** El cobro está en revisión: puede tardar días. */ review?: true; delivered: boolean; available: boolean; /** El id público del beat, el de su perfil. */ beatId: string; beatName: string; bpm: number | null; key: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
   seller: { handle: string; name: string }; claimed: boolean; license: { samples: boolean }; terms: { text: string }; files: OrderFile[];
 }
 

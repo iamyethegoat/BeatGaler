@@ -43,12 +43,12 @@
 .bgst-check.bgsl-accept { align-items: flex-start; margin: 0 8px; line-height: 1.5; }
 .bgsl-accept > input { flex: none; margin: 2px 0 0; }
 .bgsl-accept a { color: var(--bg-text-1); }
-.bgsl-stripe { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
-.bgsl-stripe > i { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-green); color: #0b0b0c; }
-.bgsl-stripe > span { display: flex; gap: 8px; }
-.bgsl-stripe > div { flex: 1; min-width: 0; }
-.bgsl-stripe b { display: block; font-size: 16px; font-weight: 600; }
-.bgsl-stripe small { display: block; font-size: 12px; line-height: 1.45; color: var(--bg-text-2); }
+.bgsl-pay { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); }
+.bgsl-pay > i { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-green); color: #0b0b0c; }
+.bgsl-pay > span { display: flex; gap: 8px; }
+.bgsl-pay > div { flex: 1; min-width: 0; }
+.bgsl-pay b { display: block; font-size: 16px; font-weight: 600; }
+.bgsl-pay small { display: block; font-size: 12px; line-height: 1.45; color: var(--bg-text-2); }
 .bgsl-prices { display: grid; gap: 12px; margin-top: 16px; }
 .bgsl-prices > header { margin: 0 8px; }
 .bgsl-prices > header > b { display: block; font-size: 14px; font-weight: 600; }
@@ -70,8 +70,8 @@
 :root[data-phone] .bgsl-setup > .bg-btn { justify-self: stretch; }
 :root[data-phone] .bgsl-licenses :is(.bg-field[data-price], [data-blocked] .bg-btn) { width: 84px; }
 /* The card's buttons go under its words. */
-:root[data-phone] .bgsl-stripe { flex-wrap: wrap; }
-:root[data-phone] .bgsl-stripe > span { flex: 1 0 100%; }
-:root[data-phone] .bgsl-stripe .bg-btn { flex: 1; }
+:root[data-phone] .bgsl-pay { flex-wrap: wrap; }
+:root[data-phone] .bgsl-pay > span { flex: 1 0 100%; }
+:root[data-phone] .bgsl-pay .bg-btn { flex: 1; }
 /* A field under 16px makes the phone zoom in when it is touched. */
 :root[data-phone] :is(.bgsl-fields .bg-country > select, .bgsl-fields .bg-field > input, .bgsl-licenses .bg-field > input) { font-size: 16px; }

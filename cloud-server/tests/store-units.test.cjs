@@ -5,6 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const licenses = require('../store/licenses');
+const { createPaypalClient } = require('../store/paypal');
+const { createPaypalFake, payerId } = require('./helpers/paypal-fake.cjs');
 const { createStripeClient, verifyWebhook, signPayload, StripeError, API_VERSION } = require('../store/stripe');
 const { createStripeFake } = require('./helpers/stripe-fake.cjs');
 
@@ -225,4 +227,42 @@ test('alta de vendedor: la cuenta nace con lo que ya sabemos para que Stripe no 
   reject = false; calls.length = 0;
   await stripe.createAccount(input); await stripe.createAccount(input);
   assert.equal(calls[0].key, calls[1].key);
+});
+
+test('cliente de PayPal: un solo token para todo, importes exactos, sin claves ni mensajes de PayPal en los errores, sandbox o real según el entorno', async () => {
+  const fake = createPaypalFake();
+  const keys = { clientId: 'unit-client-id-0123456789', clientSecret: 'unit-client-secret-0123456789', webhookId: 'WH0TEST1234567890' };
+  let at = 1_800_000_000_000;
+  const paypal = createPaypalClient({ ...keys, fetchImpl: fake.fetch, now: () => at });
+  const sale = { account: payerId(), orderId: 'ord-1', currency: 'usd', productName: 'x'.repeat(300), returnUrl: 'https://beatgaler.com/o/t', cancelUrl: 'https://beatgaler.com/o/t?canceled=1' };
+  const made = await Promise.all([100, 2905, 1000000].map((amountMinor) => paypal.createOrder({ ...sale, amountMinor })));
+  const bodies = fake.calls.filter((c) => c.route === 'POST /v2/checkout/orders').map((c) => c.body.purchase_units[0]);
+  assert.deepEqual([bodies.map((u) => u.amount.value), bodies[0].description.length, fake.state.tokens], [['1.00', '29.05', '10000.00'], 127, 1]);
+  assert.deepEqual((await Promise.all(made.map((o) => paypal.retrieveOrder(o.id)))).map((o) => [o.amountMinor, o.currency, o.account, o.captures]), [100, 2905, 1000000].map((n) => [n, 'usd', sale.account, []]));
+  // El token se renueva al caducar y también si PayPal lo retira antes.
+  at += 10 * 3_600_000;
+  await paypal.retrieveOrder(made[0].id);
+  fake.state.tokens++;
+  await assert.rejects(paypal.retrieveOrder(made[0].id), (e) => e.status === 401 && e.retryable);
+  assert.equal((await paypal.retrieveOrder(made[0].id)).status, 'PAYER_ACTION_REQUIRED');
+  // Un importe con otra forma no coincide con nada; una orden que ya no existe es null.
+  fake.unitOf(made[0].id).amount.value = '1.005';
+  assert.equal((await paypal.retrieveOrder(made[0].id)).amountMinor, null);
+  assert.equal(await paypal.retrieveOrder('N0SUCH0RDER'), null);
+  for (const id of ['../../v1/x', '', null]) await assert.rejects(paypal.retrieveOrder(id), (e) => e.code === 'ORDER_INVALID');
+  await assert.rejects(paypal.createOrder({ ...sale, amountMinor: 100, account: 'someone@else.invalid' }), (e) => e.code === 'ACCOUNT_INVALID', 'an e-mail is not an account');
+  // El error lleva el motivo de PayPal y nada más.
+  await assert.rejects(paypal.captureOrder({ id: made[1].id, orderId: 'ord-1' }), (e) => {
+    const seen = `${e.message} ${JSON.stringify(e)} ${e.stack}`;
+    return e.code === 'ORDER_NOT_APPROVED' && e.status === 422 && !e.retryable && !/unit-client|secret text|buyer/.test(seen);
+  });
+  fake.state.down = true;
+  await assert.rejects(paypal.retrieveOrder(made[1].id), (e) => e.code === 'NETWORK' && e.retryable);
+  fake.state.down = false;
+  assert.deepEqual([...new Set(fake.calls.map((c) => c.origin))], ['https://api-m.sandbox.paypal.com']);
+  const real = createPaypalClient({ ...keys, live: true, fetchImpl: fake.fetch });
+  assert.match(real.loginUrl({ state: 's', returnUrl: 'https://beatgaler.com/' }), /^https:\/\/www\.paypal\.com\/connect\?/);
+  await real.retrieveOrder(made[1].id).catch(() => {});
+  assert.equal(fake.calls.at(-1).origin, 'https://api-m.paypal.com');
+  for (const bad of [{ clientId: '' }, { clientSecret: undefined }, { webhookId: 'has space' }]) assert.throws(() => createPaypalClient({ ...keys, ...bad, fetchImpl: fake.fetch }), (e) => !/unit-client-secret/.test(e.message));
 });

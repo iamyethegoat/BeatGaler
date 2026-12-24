@@ -70,6 +70,7 @@ makeOrder({ token: T('Ready'), status: 'PAID' });
 makeOrder({ token: T('Exclusive'), status: 'PAID', beatId: 'b2', l: withProject[4], tier: 'EXCLUSIVE' });
 makeOrder({ token: T('Samples'), status: 'PAID', beatId: 'b7' });
 for (const status of ['PENDING', 'DISPUTED', 'REFUNDED', 'EXPIRED']) makeOrder({ token: T(status), status });
+orders.get(makeOrder({ token: T('Review'), status: 'PENDING' })).review = true;
 const pay = (order) => setTimeout(() => {
   const token = [...orders].find(([, item]) => item === order)?.[0], tier = order.tier;
   const { files } = orders.get(makeOrder({ status: 'PAID', tier }));
@@ -246,6 +247,7 @@ const SHOTS = [
   ['12-error-de-pago', '/maya', failing('Provider Sample')],
   ['13-exclusiva-vendida', '/maya/b/b4?buy', [seen('.bgb-message')]],
   ['20-confirmando', `/o/${T('PENDING')}`, [seen('.sm-spin')]],
+  ['20-en-revision', `/o/${T('Review')}`, [seen('.bgb-order-head')]],
   ['21-comprado', `/o/${T('Ready')}`, [seen('.bgb-order-head img')]],
   ['22-descargando', `/o/${T('Exclusive')}`, [seen('.bgb-order-head img'), tap('[aria-label="Download WAV"]')]],
   ['23-contrato-comprado', `/o/${T('Ready')}`, [tap('.bg-list .bg-row:last-child .bg-btn'), seen('.bgb-license')]],

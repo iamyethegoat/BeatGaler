@@ -101,6 +101,17 @@ it("a confirmation that takes long says the page can be closed", async () => {
   expect(page()).toContain("You can close this page");
 });
 
+it("a payment in review: it says so, without hurry, and the files show up when it clears", async () => {
+  vi.useFakeTimers();
+  const { openOrder } = await open([{ ...pending, review: true }, order()], { canceled: true }); // even in the tab where it was canceled first
+  expect(host.querySelector("h1")!.textContent).toBe("Your payment is in review");
+  expect(page()).toContain("We'll email you the link");
+  await act(async () => { await vi.advanceTimersByTimeAsync(50_000); });
+  expect(openOrder).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(host.querySelector("h1")!.textContent).toBe("Purchased");
+});
+
 it("a canceled payment: nothing charged, the same payment or another license; from another tab, only the way back to the beat", async () => {
   rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", files: ["MP3", "WAV"], samples: false, account: false });
   await open([pending], { canceled: true });

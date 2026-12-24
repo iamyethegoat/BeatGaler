@@ -8,17 +8,17 @@ import { Button, List, Row, Switch } from "../../../design-system/components";
 import { money, type FileClass } from "../licenses";
 import { listingTiers, pricesOf, type Prices } from "./prices";
 import { SellOne } from "./SellWindow";
-import { sellerErrorText, sellerStep, type BeatListing, type SaleOptions, type SellerApi } from "./sellerApi";
+import { sellerErrorText, sellerStep, type BeatListing, type Provider, type SaleOptions, type SellerApi } from "./sellerApi";
 
 /** What Edit gives the row: the beat as it was read, whether it has unsaved changes, the files waiting to be saved, and its own file picker. */
 export interface BeatSaleEdit { beat: Beat; dirty: boolean; pending: Partial<Record<"MASTER" | "WAV" | "STEMS" | "PROJECT", File>>; onPickFile: (kind: "MASTER" | "WAV" | "STEMS" | "PROJECT") => void }
 export interface BeatSalePorts {
-  api: Pick<SellerApi, "listing" | "sell">; prices: () => Prices; /** Where the producer's public beats show. */ address: string; /** Makes the beat public; false if it could not (it says why itself). */ makePublic: (beat: Beat) => Promise<boolean>;
+  api: Pick<SellerApi, "listing" | "sell">; provider: Provider | null; prices: () => Prices; /** Where the producer's public beats show. */ address: string; /** Makes the beat public; false if it could not (it says why itself). */ makePublic: (beat: Beat) => Promise<boolean>;
   /** Leaves Edit for Settings → Selling. */ onConnect: () => void; notify: (text: string) => void;
 }
 const SLOT = { MP3: "MASTER", WAV: "WAV", STEMS: "STEMS", PROJECT: "PROJECT" } as const;
 
-export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, address, makePublic, onConnect, notify }: BeatSaleEdit & BeatSalePorts) {
+export function BeatSale({ beat, dirty, pending, onPickFile, api, provider, prices, address, makePublic, onConnect, notify }: BeatSaleEdit & BeatSalePorts) {
   const [read, setRead] = useState<BeatListing | "failed" | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,7 +33,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
   const listing = known?.listing ?? null;
   const onSale = Boolean(listing?.tiers.length);
   const isPublic = beat.visibility === "PUBLIC" || Boolean(listing?.public);
-  const step = known ? sellerStep(known.sellerState) : undefined;
+  const step = known ? sellerStep(known.sellerState, provider) : undefined;
   const has: Record<FileClass, boolean> = { MP3: Boolean(beat.assets?.master), WAV: beat.has_wav, STEMS: beat.has_stems, PROJECT: Boolean(beat.assets?.project) };
   const files = Object.fromEntries((Object.keys(SLOT) as FileClass[]).map((file) => [file, has[file] || (pending[SLOT[file]] ? "on Save" : false)])) as Record<FileClass, boolean | "on Save">;
 
@@ -44,7 +44,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
       if (sells && !isPublic && !(await makePublic(beat))) return;
       const next = await api.sell(beat.id, tiers, options);
       setRead(next); setOpen(false);
-      const left = sellerStep(next.sellerState);
+      const left = sellerStep(next.sellerState, provider);
       notify(!sells ? "Not for sale" : left ? `Prices saved. ${left.todo} to start selling` : onSale ? "Prices saved" : "On sale");
     } catch (cause) {
       if (open) setError(sellerErrorText(cause)); else notify(sellerErrorText(cause));

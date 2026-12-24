@@ -16,6 +16,8 @@ import "./order.css";
 /** The payment is confirmed in seconds: asked often at first, then calmly. */
 const pollDelay = (elapsedMs: number) => (elapsedMs < 30_000 ? 2_000 : 6_000);
 const SLOW_MS = 40_000;
+/** A payment in review takes hours or days. */
+const REVIEW_POLL_MS = 60_000;
 /** A phone keeps a download in memory: from here on, a computer is the safe place. */
 const LARGE_BYTES = 300 * 1024 * 1024;
 const kindOf = ({ slot, role }: OrderFile) => (slot === "MASTER" ? FILE_NAME.MP3 : slot === "PROJECT" ? FILE_NAME.PROJECT : role === "STEMS" ? FILE_NAME.STEMS : role === "WAV" ? FILE_NAME.WAV : "File");
@@ -26,7 +28,9 @@ const insideApp = () => /Instagram|FBAN|FBAV|musical_ly|BytedanceWebview|TikTok/
 /** What the page says of an order that has nothing to download; null when its files are ready. */
 function standing(order: Order, slow: boolean): { title: string; text: string; busy?: boolean } | null {
   switch (order.status) {
-    case "PENDING": return { busy: true, title: "Confirming your payment…", text: slow ? "It's taking longer than usual. You can close this page: we'll email you the link to your files." : "It takes a few seconds. Your files will show up here." };
+    case "PENDING":
+      if (order.review) return { title: "Your payment is in review", text: "PayPal is checking it. This can take a few days. We'll email you the link to your files when it clears." };
+      return { busy: true, title: "Confirming your payment…", text: slow ? "It's taking longer than usual. You can close this page: we'll email you the link to your files." : "It takes a few seconds. Your files will show up here." };
     case "PAID":
       if (!order.delivered) return { busy: true, title: "Paid. Preparing your files…", text: slow ? "It's taking longer than usual. You can close this page: we'll email you the link to your files." : "It takes a few seconds." };
       return order.available ? null : { title: "Downloads are paused", text: "This beat is under review. Write to support@beatgaler.com if you need your files now." };
@@ -49,12 +53,14 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
     const since = Date.now();
     let timer = 0, live = true, known = false;
     async function look() {
+      let review = false;
       try {
         const { order: found } = await client.openOrder(token);
         if (!live) return;
         known = true;
         setOrder(found);
-        if (!(found.status === "PENDING" && !canceled) && !(found.status === "PAID" && !found.delivered)) return;
+        review = found.review === true;
+        if (!(found.status === "PENDING" && (!canceled || found.review)) && !(found.status === "PAID" && !found.delivered)) return;
       } catch (error) {
         if (!live) return;
         if (isStoreNotFound(error)) return setFailed("gone");
@@ -62,7 +68,7 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
       }
       const elapsed = Date.now() - since;
       setSlow(elapsed > SLOW_MS);
-      timer = window.setTimeout(look, pollDelay(elapsed));
+      timer = window.setTimeout(look, review ? REVIEW_POLL_MS : pollDelay(elapsed));
     }
     void look();
     return () => { live = false; window.clearTimeout(timer); };
@@ -79,7 +85,7 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
 
   const { beatId, tier, seller: { handle } } = order;
   const beatPath = buyPath({ handle, beatId, tier });
-  if (order.status === "PENDING" && canceled) return <Shell>
+  if (order.status === "PENDING" && canceled && !order.review) return <Shell>
     <Head title="Payment canceled" text="You weren't charged." />
     <div className="bgb-order-acts">
       {started && <Button variant="primary" size={48} onClick={() => window.location.assign(started.checkoutUrl)}>Continue to payment</Button>}
