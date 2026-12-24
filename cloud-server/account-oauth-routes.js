@@ -9,6 +9,8 @@ const { sameHash, secretHash } = require('./oauth-flow-primitives');
 
 const COOKIE_PREFIX = '__Host-beatgaler_oauth_';
 const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
+// Where the provider's window or tab ends: read, and its link tapped, on a phone too.
+const resultPage = body => `<html><head><meta name="viewport" content="width=device-width"></head><body>${body}</body></html>`;
 const expiredCallback = 'BeatGaler sign-in request expired. Return to BeatGaler and try again.';
 const restart = [400, null, 'OAuth sign-in request expired. Start again.'];
 const startInvalid = [400, 'OAUTH_START_INVALID', 'OAuth sign-in request is invalid.'];
@@ -275,12 +277,13 @@ function createAccountOAuthRoutes(deps) {
       }
       if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
-      return res.status(status).type('html').send(
-        '<html><body><h2>BeatGaler sign-in failed</h2><p><a href="/login">Return to BeatGaler</a> and try again.</p></body></html>');
+      return res.status(status).type('html').send(resultPage(
+        '<h2>BeatGaler sign-in failed</h2><p><a href="/login">Return to BeatGaler</a> and try again.</p>'));
     }
     if (changedUser) notifyRevoked(changedUser);
     // The link is for a sign-in done in the Web's own tab (popup blocked): the Web then collects it with this browser's cookie.
-    return res.type('html').send('<html><body><h2>Connected to BeatGaler</h2><p>You can close this window or <a href="/login">continue to BeatGaler</a>.</p></body></html>');
+    return res.type('html').send(resultPage(
+      '<h2>Connected to BeatGaler</h2><p>You can close this window or <a href="/login">continue to BeatGaler</a>.</p>'));
   });
 
   // H2: the owned poll. Before the IP quota (and so before the parser) only the cookies can say which flow this browser
