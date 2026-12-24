@@ -7,7 +7,11 @@
 :root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 20px; overflow: hidden;
   touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
   background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
-:root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; }
+/* The title's track reaches the cover and the button (it takes the gaps as its own padding) and fades out over them. */
+:root[data-phone] .bgp-mini > [data-track] { flex: 1; min-width: 0; align-self: stretch; display: flex; overflow: hidden; margin: 0 -10px; padding: 0 10px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent); }
+:root[data-phone] .bgp-mini [data-slide][data-leaving] { inset: 0 10px; }
+:root[data-phone] .bgp-mini [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; }
 :root[data-phone] .bgp-mini > :first-child { flex: none; }
 :root[data-phone] .bgp-mini > .bg-btn > .bg-icon { width: 24px; height: 24px; color: var(--bg-text-1); }
 :root[data-phone] .bgp-add.bg-btn, :root[data-phone] .bgs-add.bg-btn { width: 56px; height: 56px; padding: 0; flex: none; }
@@ -20,10 +24,14 @@
 :root[data-phone] .bgp-now > b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-phone] .bgp-now > small { display: block; font-size: 12px; color: var(--bg-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* A beat changed by a swipe: the old one follows the finger (inline), the new one comes in from the other side. */
-:root[data-phone] [data-slide] { transition: transform .42s var(--spring); }
-:root[data-phone] [data-dir="next"] > [data-slide] { animation: bgp-in .42s var(--spring) backwards; --bgp-from: 45%; }
-:root[data-phone] [data-dir="prev"] > [data-slide] { animation: bgp-in .42s var(--spring) backwards; --bgp-from: -45%; }
+/* A beat changed by a swipe: the old one follows the finger (inline) and leaves by its side (a copy, over the slide's own place)
+   while the new one comes in from the other, the same way. The track is theirs: in the capsule it cuts them at its edges, so the
+   title passes under the cover and the button, never over them. */
+:root[data-phone] [data-track] { position: relative; }
+:root[data-phone] [data-slide] { transition: transform .42s var(--spring), opacity .42s var(--spring); }
+:root[data-phone] [data-slide][data-leaving] { position: absolute; inset: 0; pointer-events: none; }
+:root[data-phone] [data-dir="next"] [data-slide]:not([data-leaving]) { animation: bgp-in .42s var(--spring) backwards; --bgp-from: 100%; }
+:root[data-phone] [data-dir="prev"] [data-slide]:not([data-leaving]) { animation: bgp-in .42s var(--spring) backwards; --bgp-from: -100%; }
 @keyframes bgp-in { from { transform: translateX(var(--bgp-from)); opacity: 0; } }
 
 /* Large player: the sheet is one column that never scrolls; the cover takes what the controls leave. */
@@ -35,10 +43,11 @@
   flex: 1; min-height: 0; display: flex; flex-direction: column; }
 :root[data-phone][data-theme="light"] .bgp-sheet { --playbar-ink: 22, 22, 26; --playbar-symbol: brightness(0); }
 :root[data-phone] .bgp-cover { flex: 1; min-height: 0; display: grid; place-items: center; padding: 20px 0; touch-action: none; }
-:root[data-phone] .bgp-cover > [data-slide] { width: min(100%, 44dvh, 340px); aspect-ratio: 1; }
+:root[data-phone] .bgp-cover > [data-track] { width: min(100%, 44dvh, 340px); aspect-ratio: 1; }
+:root[data-phone] .bgp-cover [data-slide] { width: 100%; height: 100%; }
 /* The cover fills its slot (Artwork `fill`). Paused, it steps back (Apple Music). */
-:root[data-phone] .bgp-cover > [data-slide] > div { box-shadow: 0 30px 60px -22px rgba(0, 0, 0, .8); transform: scale(.84); transition: transform .55s var(--pop); }
-:root[data-phone] .bgp-sheet[data-playing] .bgp-cover > [data-slide] > div { transform: none; }
+:root[data-phone] .bgp-cover [data-slide] > div { box-shadow: 0 30px 60px -22px rgba(0, 0, 0, .8); transform: scale(.84); transition: transform .55s var(--pop); }
+:root[data-phone] .bgp-sheet[data-playing] .bgp-cover [data-slide] > div { transform: none; }
 :root[data-phone] .bgp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 :root[data-phone] .bgp-head b { font-size: 20px; }
 :root[data-phone] .bgp-head small { font-size: 14px; }
@@ -70,5 +79,5 @@
 :root[data-phone] .bgp-list.bg-playbar-queue > button { height: 52px; gap: 12px; padding: 0 8px; }
 
 @media (prefers-reduced-motion: reduce) {
-  :root[data-phone] [data-slide], :root[data-phone] .bgp-cover > [data-slide] > div { transition: none; animation: none; }
+  :root[data-phone] [data-dir] [data-slide]:not([data-leaving]), :root[data-phone] [data-slide], :root[data-phone] .bgp-cover [data-slide] > div { transition: none; animation: none; }
 }

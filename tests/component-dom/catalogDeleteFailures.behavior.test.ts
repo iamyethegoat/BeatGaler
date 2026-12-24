@@ -43,7 +43,7 @@ afterEach(async () => {
   }
 });
 
-async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavailable = false, holdSecondSource = false } = {}) {
+async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavailable = false, holdSecondSource = false, sequential = false } = {}) {
   const api = createCatalogFakeApi({ n: 4, generate: (i) => ({ rating: 0, name: `Beat ${i}` }) });
   const target = api.fake.beats[0];
   const context = await api.context();
@@ -83,9 +83,10 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
   const store = createCatalogQueryStore({ api, accountId, blockSize: 2, maxBlocks: 1 });
   const release = vi.fn();
   const playback = createCatalogPlaybackSession({
-    api: commands,
+    // `sequential`: el conjunto del query tiene los cuatro beats en orden (g0..g3) y el servidor da el vecino con su MASTER.
+    api: sequential ? { ...commands, neighbor: async ({ beatId }) => { const id = `g${Number(beatId?.slice(1) ?? -1) + 1}`; return { beatId: id, version: "1", fileId: `f-${id}`, member: true, total: 4 }; } } : commands,
     accountId: () => accountId,
-    resolveSet: async () => ({ setId: "empty", memberCount: 0 }),
+    resolveSet: async () => (sequential ? { setId: "all", memberCount: 4 } : { setId: "empty", memberCount: 0 }),
     resolveFile: async () => { throw new Error("Expected a file ID from the catalog row"); },
     acquireSource: async (fileId) => {
       if (unavailable) throw new Error("No audio");
@@ -238,6 +239,23 @@ it("la pausa de Gallery invalida una selección que todavía está cargando", as
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: false });
   expect(h.playAudio).toHaveBeenCalledOnce();
   expect(h.release).toHaveBeenCalledOnce();
+});
+
+it("Next: la Playbar muestra el siguiente beat en el acto, aunque su audio aún no haya llegado; al llegar, suena ese mismo", async () => {
+  const h = await mountCatalog("confirmed", { holdSecondSource: true, sequential: true });
+  await h.playBeat();
+  expect(h.scope.currentBeat?.id).toBe(h.target.id);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); // el vecino ya se preguntó al empezar a sonar
+  await act(async () => { h.scope.transport.handleNext(); });
+  // el audio de g1 sigue retenido: suena el anterior, pero lo mostrado ya es el siguiente
+  expect(h.scope.playback).toMatchObject({ status: "loading", pending: { beatId: "g1" }, current: { beatId: h.target.id } });
+  expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: true });
+  expect(h.scope.currentBeat?.id).toBe("g1");
+  expect(h.playAudio).toHaveBeenCalledOnce();
+  await h.deliverSource();
+  expect(h.scope.playback).toMatchObject({ status: "playing", pending: null, current: { beatId: "g1" } });
+  expect(h.scope.audio).toMatchObject({ playingId: "g1", isPlaying: true });
+  expect(h.scope.currentBeat?.id).toBe("g1");
 });
 
 it("espera la confirmación y conserva el segundo beat si empezó a sonar durante el borrado", async () => {
