@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v2.en.md) y el
+// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v3.en.md) y el
 // cliente de Stripe por HTTP con un `fetch` doble (store/stripe.js). Sin red ni base de datos.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -48,7 +48,7 @@ test('qué hace falta para vender cada licencia, y qué se incluye solo si el be
   assert.throws(() => licenses.renderTerms({ ...base, tier: 'TRACKOUT', files, priceMinor: 9900 }), TypeError, 'no contract without the files it needs');
 });
 
-test('el contrato sale de license-v2.en.md: sin huecos, con huella, igual que el resumen; la exclusiva nunca dice «perpetual»', () => {
+test('el contrato sale de license-v3.en.md: sin huecos, con huella, igual que el resumen; la exclusiva nunca dice «perpetual»', () => {
   // Los valores por licencia del código son, palabra por palabra, los del documento legal.
   const flat = (o) => (typeof o === 'string' ? [o] : Object.values(o).flatMap(flat));
   assert.deepEqual(flat(licenses.TEXT).filter((t) => t && t !== licenses.TEXT.noLimits && !licenses.LICENSE_SOURCE.includes(t)), []);
@@ -58,7 +58,7 @@ test('el contrato sale de license-v2.en.md: sin huecos, con huella, igual que el
       const files = filesFor(tier);
       const t = licenses.renderTerms({ ...base, tier, files, sellerCountry, priceMinor, priorLicenses: 2 });
       const again = licenses.renderTerms({ ...base, tier, files, sellerCountry, priceMinor, priorLicenses: 2 });
-      assert.deepEqual([t.version, t.sha256, t.sha256], ['v2', again.sha256, crypto.createHash('sha256').update(t.text).digest('hex')]);
+      assert.deepEqual([t.version, t.sha256, t.sha256], ['v3', again.sha256, crypto.createHash('sha256').update(t.text).digest('hex')]);
       assert.ok(!/\{\{|\}\}|undefined|perpetual/i.test(t.text), `${tier} has no gaps`);
       const summary = licenses.summaryOf(tier, { files, sellerCountry });
       // Lo que promete el resumen está en el contrato: cada límite y el plazo.

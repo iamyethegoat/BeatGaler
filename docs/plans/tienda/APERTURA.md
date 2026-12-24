@@ -35,6 +35,8 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 | `BEATGALER_STORE_SELLER_HANDLES` | **paso 1: solo el propietario**, `su-handle:PAÍS`. Después, también vendedores concretos fuera de la lista |
 | `BEATGALER_STORE_PAYPAL_COUNTRIES` | vacía hasta tener lo de PayPal (§1); después, los países sin Stripe que decida el propietario. Abre a todos los productores de esos países: no hay excepción por @ |
 | `PAYPAL_WEBHOOK_ID` | el id del destino de avisos (no es secreto) |
+| `BEATGALER_STORE_TAX_COUNTRIES` | vacía. Para vender en la UE y Reino Unido: esos países aquí **y** en la lista de compradores |
+| `STRIPE_PUBLISHABLE_KEY` | la clave pública real (`pk_live_…`); solo hace falta con países con IVA |
 | `BILLING_WEB_ORIGIN` | ya existe (`https://beatgaler.com`) |
 
 - nginx de la Web: servir `/o/` como `/p/` y `/l/` (va con el despliegue de la Web).
@@ -55,6 +57,7 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 - Un vendedor de prueba: «Connect Stripe», terminar el alta, estado `READY`; poner precio a un beat público y verlo en su perfil.
 - Una compra real pequeña desde otra cuenta y su devolución desde el panel de Stripe del vendedor: el pedido pasa a `PAID` y luego a `REFUNDED`. En el panel de Stripe, el destino de avisos muestra las entregas con 200.
 - Con PayPal: `POST https://api.beatgaler.com/webhooks/paypal` sin firma responde 400, no 404; un productor de esos países ve «Connect PayPal» y queda `READY` al volver; una compra pequeña y su devolución desde su PayPal pasan por `PAID` y `REFUNDED`.
+- Con IVA: el Cloud no escribe `STRIPE_PUBLISHABLE_KEY is missing…` al arrancar; una compra pequeña desde un país con IVA muestra el desglose, se paga en `/o/…`, y el IVA aparece en la cuenta de Stripe de la plataforma. Devolverla desde el productor devuelve también el IVA poco después.
 - Ventas por país (solo lectura): `moderation-cli … store-sales`.
 
 ## 5. Cerrarla de golpe
@@ -62,6 +65,8 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 `BEATGALER_STORE_ENABLED=` (vacía) en `/etc/beatgaler-production.env` y reiniciar el Cloud. Todas las rutas de la tienda responden 404, la Web deja de enseñarla y el secreto de Stripe no se lee. No se pierde nada: pedidos, contratos y copias compradas siguen en la base. **Mientras esté cerrada no se entregan compras ni se procesan avisos.** Stripe reintenta cada aviso hasta 3 días y un pedido sin pagar no caduca solo hasta los 4: si se reabre antes de 3 días, lo pagado durante el cierre se entrega al llegar su aviso. Pasados 3 días, Stripe deja de reintentar: esos pagos habría que reenviarlos desde el panel de Stripe o devolverlos a mano. Para parar solo las ventas nuevas sin cortar las entregas, en vez de apagar la bandera hay que vaciar las tres: `BEATGALER_STORE_BUYER_COUNTRIES`, `BEATGALER_STORE_SELLER_COUNTRIES` **y** `BEATGALER_STORE_SELLER_HANDLES` (con cualquiera de las dos últimas sin vaciar, alguien sigue pudiendo conectarse como vendedor; con la primera vacía ya nadie compra).
 
 **PayPal.** Vaciar `BEATGALER_STORE_PAYPAL_COUNTRIES` lo apaga entero: también deja de mirar los pedidos a medias. Para parar solo ventas nuevas, vaciar los países de compradores. No apagarlo con cobros en revisión o recién aprobados: esperan sin entregarse hasta que se vuelva a encender. PayPal reintenta sus avisos unos 3 días; al volver, la pasada relee los pedidos por su cuenta.
+
+**IVA.** Vaciar `BEATGALER_STORE_TAX_COUNTRIES` y quitar esos países de los compradores para las ventas nuevas; lo que quedó a medias se termina igual.
 
 La excepción de `BEATGALER_STORE_SELLER_HANDLES` va por @: si ese productor cambia su @, deja de valer hasta que se actualice la variable y se reinicie el Cloud.
 

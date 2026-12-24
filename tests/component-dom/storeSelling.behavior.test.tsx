@@ -200,7 +200,7 @@ describe("Settings → Selling", () => {
   });
   it("new Store Terms: it says nobody can buy and what is new; one box and one button open the store again, without going to Stripe", async () => {
     const h = await pane({ seller: sellerOf("SIGNATURE_REQUIRED") });
-    expect(document.body.textContent).toMatch(/Accept the new Store Terms to sell again\. Beats can now be sold with uncleared samples, and Unlimited and Exclusive without stems\./);
+    expect(document.body.textContent).toMatch(/Accept the new Store Terms to sell again\. They now cover sales with PayPal, and the VAT that BeatGaler adds and pays/);
     expect(document.body.textContent).toContain("with my legal name, Alex Rivera");
     expect(byText("Accept")!.disabled).toBe(true);
     await press(document.querySelector('input[type="checkbox"]'));

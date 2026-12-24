@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { MarkdownText } from "../../../components/MarkdownText";
 import { PublicProfileUnavailable } from "../../../app/PublicProfileUnavailable";
 import { storeClient } from "../../store/storeClient";
-import storeTerms from "../../../../cloud-server/store/store-terms.en.md?raw";
+import storeTerms from "../../../../cloud-server/store/store-terms-v3.en.md?raw";
 import copyrightPolicy from "./copyright.en.md?raw";
 import { LegalLayout } from "./LegalPage";
 

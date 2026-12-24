@@ -1,4 +1,4 @@
-<!-- Borrador v3 del 24-dic-2026: IVA, PayPal y entrega inmediata. Sin conectar: hoy se firma license-v2.en.md. Al conectarlo sustituye a la v2, no convive con ella. -->
+<!-- v3, 24-dic-2026. Una sola plantilla para las 5 licencias: los campos {{…}} los rellena la compra. -->
 <!-- El texto del contrato es lo que está entre INICIO y FIN. Debajo están los valores de cada licencia. -->
 
 <!-- INICIO -->

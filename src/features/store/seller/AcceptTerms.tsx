@@ -24,7 +24,7 @@ export function AcceptTerms({ api, status, seller, onStatus, go }: { api: Pick<S
   };
   return (
     <form className="bgsl-setup" onSubmit={(event) => { event.preventDefault(); if (!busy) void accept(); }}>
-      <p className="bgsl-lead">Accept the new Store Terms to sell again. Beats can now be sold with uncleared samples, and Unlimited and Exclusive without stems.</p>
+      <p className="bgsl-lead">Accept the new Store Terms to sell again. They now cover sales with PayPal, and the VAT that BeatGaler adds and pays for buyers in the European Union and the United Kingdom.</p>
       <TermsBox accepted={accepted} onChange={setAccepted} name={seller.legalName} />
       <Button type="submit" variant="primary" size={48} disabled={busy || !accepted}>{busy ? "Opening your store…" : "Accept"}</Button>
       <FormStatus error={error} />
