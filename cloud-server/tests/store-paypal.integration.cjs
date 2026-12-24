@@ -173,7 +173,7 @@ test('compra feliz: aprobar no cobra; el aviso cobra una vez, entrega, avisa y m
   await passOn(s, order);
   assert.deepEqual([first.received.duplicate, twice.received.duplicate, captures(s), s.mails.length, (await kinds(order)).length], [false, true, 1, 1, 3]);
   // De los avisos no se guarda nada del comprador; Stripe no se enteró de nada.
-  assert.equal((await one("SELECT string_agg(payload::text, '') AS p FROM store_webhook_events WHERE event_type LIKE 'PAYMENT.%' OR event_type LIKE 'CHECKOUT.%'")).p.match(/buyer\.invalid|US/), null);
+  assert.equal((await one("SELECT string_agg(payload::text, '') AS p FROM store_webhook_events WHERE event_type LIKE 'PAYMENT.%' OR event_type LIKE 'CHECKOUT.%'")).p.match(/buyer\.invalid|"US"/), null);
   assert.deepEqual([s.stripe.sessions, s.stripe.refunds], [[], []]);
   assert.deepEqual((await s.store.sales({ userId: A.userId })).sales.map((x) => [x.orderId, x.status]), [[order.orderId, 'PAID']]);
 });
