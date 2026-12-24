@@ -34,7 +34,7 @@ const FEATURES: Feature[] = [
   { id: "link", phone: true, width: 780, height: 1267, title: "Send a link. They press play.",
     text: "One beat or a whole pack. They don’t need an account.",
     alt: "A shared pack of five beats, as the person who gets the link sees it" },
-  { id: "profile", width: 1080, height: 990, title: "Your own page.",
+  { id: "profile", width: 1080, height: 1200, title: "Your own page.",
     text: "beatgaler.com/you, with only the beats you make public.",
     alt: "A producer’s public page with their beats" },
 ];
