@@ -56,10 +56,10 @@ afterEach(() => { act(() => root.unmount()); host.remove(); delete (window as { 
 
 const answers = (list: Answer[]) => vi.fn(async (_cardId?: string) => { const next = list.length > 1 ? list.shift()! : list[0]; if (next instanceof Error) throw next; return next; });
 async function open(resume: Answer[], pay: Answer[] = [state("PAID")]) {
-  const api = { resume: answers(resume), pay: answers(pay) }, onPaid = vi.fn();
-  await act(async () => { root.render(<CardPayment bill={BILL} seller="Maya Sample" publishableKey="pk_test_1" api={api} onPaid={onPaid} />); });
+  const api = { resume: answers(resume), pay: answers(pay) }, onDone = vi.fn();
+  await act(async () => { root.render(<CardPayment bill={BILL} seller="Maya Sample" publishableKey="pk_test_1" api={api} onDone={onDone} />); });
   await settle();
-  return { api, onPaid };
+  return { api, onDone };
 }
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const button = () => host.querySelector("button");
@@ -76,8 +76,8 @@ it("shows the price, the tax and the total, and says there will be two charges",
 });
 
 it("loads Stripe from its own address only when a card is needed, once", async () => {
-  const { onPaid } = await open([state("PAID")]);
-  expect([scripts, onPaid.mock.calls.length]).toEqual([[], 1]);
+  const { onDone } = await open([state("PAID")]);
+  expect([scripts, onDone.mock.calls.length]).toEqual([[], 1]);
   act(() => root.unmount());
   root = createRoot(host);
   await open([state("CARD")]);
@@ -85,30 +85,30 @@ it("loads Stripe from its own address only when a card is needed, once", async (
 });
 
 it("one card, one press: a second press while it is paying sends nothing more", async () => {
-  const { api, onPaid } = await open([state("CARD"), state("PAID")], [state("WAITING")]);
+  const { api, onDone } = await open([state("CARD"), state("PAID")], [state("WAITING")]);
   await act(async () => { button()!.click(); button()!.click(); });
   await settle();
   expect(button()!.disabled).toBe(true);
   await press();
   await settle(2_000);
-  expect([api.pay.mock.calls, onPaid.mock.calls.length, stripe.mounted]).toEqual([[["pm_1"]], 1, 0]);
+  expect([api.pay.mock.calls, onDone.mock.calls.length, stripe.mounted]).toEqual([[["pm_1"]], 1, 0]);
 });
 
 it("the bank confirms the license in the producer's account and the tax in ours, one after the other", async () => {
-  const { onPaid } = await open([state("CARD"), bankAsks("pi_tax_secret", null), state("PAID")], [bankAsks("pi_license_secret", "acct_1Seller")]);
+  const { onDone } = await open([state("CARD"), bankAsks("pi_tax_secret", null), state("PAID")], [bankAsks("pi_license_secret", "acct_1Seller")]);
   await press();
   expect(stripe.next.mock.calls.map(([input]) => input.clientSecret)).toEqual(["pi_license_secret", "pi_tax_secret"]);
   expect(stripe.opened).toEqual([["pk_test_1", undefined], ["pk_test_1", { stripeAccount: "acct_1Seller" }], ["pk_test_1", undefined]]);
-  expect(onPaid).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledTimes(1);
 });
 
 it("the bank's window closed without an answer: it does not open again by itself, a button does it", async () => {
   const asks = bankAsks("pi_license_secret", "acct_1Seller");
-  const { onPaid } = await open([asks, asks, asks, state("PAID")]);
+  const { onDone } = await open([asks, asks, asks, state("PAID")]);
   expect(stripe.next).toHaveBeenCalledTimes(1);
   expect(said()).toBe("Your bank wants to confirm it's you. You haven't been charged yet.");
   await press();
-  expect([stripe.next.mock.calls.length, onPaid.mock.calls.length]).toEqual([2, 1]);
+  expect([stripe.next.mock.calls.length, onDone.mock.calls.length]).toEqual([2, 1]);
 });
 
 it("a card that does not work says why and leaves the form there to try another", async () => {
@@ -131,12 +131,12 @@ it("an unfinished card is not sent", async () => {
 
 it("a lost answer is asked about, never paid again; with no connection it says so and lets the buyer check", async () => {
   const lost = new TypeError("Failed to fetch");
-  const { api, onPaid } = await open([state("CARD"), lost, state("WAITING"), lost, lost, lost, lost, lost, state("PAID")], [lost]);
+  const { api, onDone } = await open([state("CARD"), lost, state("WAITING"), lost, lost, lost, lost, lost, state("PAID")], [lost]);
   await press();
   await settle(60_000);
   expect(said()).toMatch(/^We lost the connection/);
   await press();
-  expect([api.pay.mock.calls.length, onPaid.mock.calls.length]).toEqual([1, 1]);
+  expect([api.pay.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
 });
 
 it("when it takes long it says the page can be closed; too many tries, that it has to wait; an order that is gone, that it ended", async () => {

@@ -26,7 +26,7 @@ const { TOKEN_RE, conflict, orderHolder, orderPath, recordEvent } = require('./s
 const HOLD_GENERATION = 'order'; // las retenciones de un pedido no viven en ninguna generación de biblioteca
 const FREE_SLOTS = new Set(['MASTER', 'ARTWORK']); // lo que también da una copia guardada: un reembolso no lo retira
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
-const ORDER_COLUMNS = `order_id::text AS order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name,
+const ORDER_COLUMNS = `order_id::text AS order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name, buyer_country,
   amount_minor, fee_minor, currency, status, provider, capture_state, provider_session_id, provider_payment_id, terms_version, terms_sha256, terms_text, license_json, token_kek_version, refund_state, delivered_at,
   source_version::text AS source_version, beat_meta_json, copy_beat_id, mail_sent_at, created_at, paid_at, closed_at`;
 const FILES_SQL = `SELECT f.slot_key, f.role, f.filename, f.mime, f.revision::text AS revision, f.size_bytes::text AS file_size, f.declared_sha256 AS file_declared,
@@ -45,7 +45,7 @@ class DeliveryError extends Error {
 function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {}) {
   if (!store || !store.parts) throw new Error('createDelivery requires the store');
   if (!fileKeys || typeof fileKeys.rewrapForHolder !== 'function') throw new Error('createDelivery requires the file keys');
-  const { pool, libraryTx, tokens, lim, take, webOrigin, now, randomUUID, log } = store.parts;
+  const { pool, libraryTx, tokens, lim, take, webOrigin, publishableKey, now, randomUUID, log } = store.parts;
 
   const orderById = async (queryable, orderId, lock = '') => (await queryable.query(`SELECT ${ORDER_COLUMNS} FROM store_orders WHERE order_id = $1 ${lock}`, [orderId])).rows[0] || null;
   // El pedido de un enlace. Token mal formado o desconocido → null (el llamador responde 404 y cuenta el fallo del origen).
@@ -195,6 +195,14 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   const available = async (order) => order.status === 'PAID' && Boolean(order.delivered_at) && !(await paused(order));
   const unavailable = (order, what) => conflict('ORDER_NOT_AVAILABLE', `this order has no files to ${what} right now`, { status: order.status });
   const license = (order) => JSON.parse(order.license_json);
+  // Lo que el pedido dice de su impuesto y de por qué se cerró. `pay`: falta pagarlo en su propia página, con esta clave de Stripe.
+  async function extrasOf(order) {
+    const t = (await pool.query('SELECT provider, state, tax_name, country, rate_bps, tax_minor FROM store_order_taxes WHERE order_id = $1', [order.order_id])).rows[0];
+    const paying = t && t.provider === 'STRIPE' && order.status === 'PENDING' && ['CARD', 'FORWARD', 'BACK'].includes(t.state);
+    const closed = ['EXPIRED', 'REVOKED'].includes(order.status) && !order.delivered_at;
+    const mismatch = closed && (await pool.query("SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'COUNTRY_MISMATCH' LIMIT 1", [order.order_id])).rowCount > 0;
+    return { ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && publishableKey && { pay: { publishableKey } }), ...(mismatch && { countryMismatch: true }) };
+  }
   function orderDto(order, files, live) {
     const l = license(order);
     return {
@@ -213,7 +221,13 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   async function open({ token, originKey } = {}) {
     take('open', originKey);
     const order = await linked(token, originKey);
-    return { order: orderDto(order, order.delivered_at ? await orderFiles(pool, order.order_id) : [], await available(order)) };
+    return { order: { ...orderDto(order, order.delivered_at ? await orderFiles(pool, order.order_id) : [], await available(order)), ...await extrasOf(order) } };
+  }
+  // El pedido que se paga en su propia página: el enlace basta, y cada pedido tiene su cupo. → su id
+  async function orderToPay({ token, originKey, limit }) {
+    const order = await linked(token, originKey);
+    take(limit, order.order_id);
+    return order.order_id;
   }
   // POST /store/v1/public/orders/access {token, slots: [slotKey]} → { items: [{ slot, access | null }] }: el mismo DTO de acceso que recibe
   // un dueño (media.toAccessDto), con la clave del archivo. Un slot que el pedido no tiene → null: no hay forma de pedir otro archivo.
@@ -351,7 +365,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     });
   }
 
-  return Object.freeze({ readSource, freeze, deliver, paused, open, access, visitorDoor, claim, revoke, retireCopyFiles, orderById });
+  return Object.freeze({ readSource, freeze, deliver, paused, open, orderToPay, access, visitorDoor, claim, revoke, retireCopyFiles, orderById });
 }
 
 module.exports = { DeliveryError, createDelivery };

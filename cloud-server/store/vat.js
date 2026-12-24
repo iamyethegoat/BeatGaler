@@ -3,8 +3,9 @@
 // La tasa es la NORMAL de cada país: es la que lleva una licencia de música digital para un particular.
 //  - Fuentes, comprobadas el CHECKED_ON: UE, base de datos TEDB de la Comisión Europea (servicio VatRetrievalService, categoría STANDARD, los 27
 //    países) y la tabla de europa.eu/youreurope; Reino Unido, gov.uk/vat-rates. Un cambio de tasa es un cambio de esta tabla.
-//  - Todo falla cerrado: un país de la tabla solo se abre si está en BEATGALER_STORE_TAX_COUNTRIES; estar en la lista de compradores no basta. Uno
-//    sin tasa comprobada (WAITING) o con régimen propio (OWN_REGIME) no se abre de ninguna manera.
+//  - BEATGALER_STORE_TAX_COUNTRIES vacía: no hay impuestos y manda la lista de compradores, tal cual. Con algún país, todo falla cerrado: uno de la
+//    tabla solo se abre si está en esa lista; estar en la de compradores no basta. Uno sin tasa comprobada (WAITING) o con régimen propio
+//    (OWN_REGIME) no se abre de ninguna manera.
 //  - Los importes, en centavos y solo aquí: la Web enseña lo que dice el servidor.
 const { CatalogQueryError } = require('../catalog/cursor');
 
@@ -30,16 +31,18 @@ const isBase = (minor) => Number.isSafeInteger(minor) && minor > 0;
 // Al centavo más cercano; justo en la mitad, hacia abajo (a favor del comprador).
 const taxOf = (baseMinor, rateBps) => Math.floor((baseMinor * rateBps + 4_999) / 10_000);
 
-// buyers, taxed: Set de ISO (BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_TAX_COUNTRIES).
-// → { open: Set de países donde se puede comprar, quote, countryAllowed }. Con `taxed` vacío y ningún país de la tabla en `buyers`, open = buyers.
-function createTaxRules({ buyers = new Set(), taxed = new Set(), log = () => {} } = {}) {
-  const known = (c) => Object.hasOwn(RATES, c) || WAITING.includes(c) || OWN_REGIME.includes(c);
+// buyers, taxed: Set de ISO (BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_TAX_COUNTRIES). payable: false si hoy no se puede cobrar el
+// impuesto; esos países quedan cerrados.
+// → { active, open: Set de países donde se puede comprar, taxes: [{ country, name, rateBps }], carriesTax, quote, countryAllowed }
+function createTaxRules({ buyers = new Set(), taxed = new Set(), payable = true, log = () => {} } = {}) {
+  const active = taxed.size > 0;
+  const known = (c) => active && (Object.hasOwn(RATES, c) || WAITING.includes(c) || OWN_REGIME.includes(c));
   const untaxed = [...buyers].filter((c) => !known(c));
-  const withTax = [...taxed].filter((c) => Object.hasOwn(RATES, c));
+  const withTax = [...taxed].filter((c) => payable && Object.hasOwn(RATES, c)).sort();
   const open = new Set([...untaxed, ...withTax]);
   const closed = [...new Set([...buyers, ...taxed])].filter((c) => !open.has(c));
-  if (closed.length) log(`[store] countries kept closed (they need a tax that is not configured): ${closed.sort().join(',')}`);
-  const carriesTax = (country) => open.has(country) && Object.hasOwn(RATES, country);
+  if (closed.length) log(`[store] countries kept closed (they need a tax we can't charge): ${closed.sort().join(',')}`);
+  const carriesTax = (country) => withTax.includes(country);
 
   // El impuesto de una licencia de ese precio para ese país; null si el país no lleva. Un país cerrado no llega aquí: es un error.
   function quote(country, baseMinor) {
@@ -51,10 +54,12 @@ function createTaxRules({ buyers = new Set(), taxed = new Set(), log = () => {} 
     if (taxMinor < TAX_MIN_MINOR) throw new CatalogQueryError('PRICE_TOO_LOW', 409, 'this license costs too little to sell in this country', {});
     return { country, name: TAX_NAME, rateBps, baseMinor, taxMinor, totalMinor: baseMinor + taxMinor };
   }
-  // ¿Se puede cobrar una compra declarada en ese país a quien paga desde payerCountry (el de su tarjeta o su cuenta)? Otro país solo vale si está
-  // abierto y no lleva impuesto.
-  const countryAllowed = (payerCountry, declared) => payerCountry === declared || (open.has(payerCountry) && !carriesTax(payerCountry));
-  return Object.freeze({ open, carriesTax, quote, countryAllowed });
+  // ¿Vale una compra declarada en ese país si paga desde payerCountry (el de su tarjeta, su dirección o su cuenta; null: no se sabe)? Si ya paga
+  // impuesto, solo desde el mismo o desde uno abierto sin impuesto. Si no lo paga, desde cualquiera que no lo lleve.
+  const countryAllowed = (payerCountry, declared) => payerCountry === declared
+    || (carriesTax(declared) ? open.has(payerCountry) && !carriesTax(payerCountry) : !known(payerCountry));
+  const taxes = withTax.map((country) => ({ country, name: TAX_NAME, rateBps: RATES[country] }));
+  return Object.freeze({ active, open, taxes, carriesTax, quote, countryAllowed });
 }
 
 module.exports = { CHECKED_ON, RATES, WAITING, OWN_REGIME, TAX_MIN_MINOR, createTaxRules };

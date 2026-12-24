@@ -2,9 +2,9 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 -- Ola 7 · sales to countries where the buyer pays a tax (VAT). Additive and inert: without a row here, an order works exactly as before.
--- The platform cannot take a fee from accounts in other countries, so such an order is paid with two charges on one card: the license, in the
--- producer's account, and the tax, in the platform's. This row freezes the tax and says how far the two charges have got. One per order, whoever
--- takes the money: store/tax-payment.js moves the ones paid with Stripe; the quarterly summary (store/tax-report.js) reads them all.
+-- The platform cannot take a fee from accounts in other countries, so such an order is paid with two charges: the license, in the producer's
+-- account, and the tax, in the platform's. With Stripe, on one card; with PayPal, in one approval. This row freezes the tax and says how far the two charges have got. One per order, whoever
+-- takes the money: store/tax-payment.js moves the ones paid with Stripe and store/paypal-tax.js follows the ones paid with PayPal; the quarterly summary (store/tax-report.js) reads them all.
 -- Evidence of where the buyer is (kept with the order, which is never deleted): store_orders already has buyer_country (declared), card_country,
 -- billing_country and accept_ip. In these orders the card's country is written, and compared with the declared one, BEFORE charging.
 CREATE TABLE store_order_taxes (
@@ -37,13 +37,12 @@ CREATE TABLE store_order_taxes (
   lease_token uuid, -- who is working on it now
   lease_until timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (state NOT IN ('COLLECTED', 'REFUNDED') OR (tax_payment_id IS NOT NULL AND collected_at IS NOT NULL)),
-  -- PayPal takes both parts in one approval, but the producer's may still be pending when ours is in.
-  CHECK (provider <> 'STRIPE' OR state NOT IN ('COLLECTED', 'REFUNDED') OR license_payment_id IS NOT NULL),
+  CHECK (state NOT IN ('COLLECTED', 'REFUNDED') OR (license_payment_id IS NOT NULL AND tax_payment_id IS NOT NULL AND collected_at IS NOT NULL)),
   CHECK ((state = 'REFUNDED') = (refunded_at IS NOT NULL)),
   CHECK (settled_at IS NULL OR state IN ('COLLECTED', 'CLOSED', 'REFUNDED'))
 );
 CREATE INDEX store_order_taxes_due_idx ON store_order_taxes(next_attempt_at) WHERE settled_at IS NULL;
+CREATE INDEX store_order_taxes_payment_idx ON store_order_taxes(tax_payment_id) WHERE tax_payment_id IS NOT NULL;
 CREATE INDEX store_order_taxes_collected_idx ON store_order_taxes(collected_at) WHERE collected_at IS NOT NULL;
 CREATE INDEX store_order_taxes_refunded_idx ON store_order_taxes(refunded_at) WHERE refunded_at IS NOT NULL;
 

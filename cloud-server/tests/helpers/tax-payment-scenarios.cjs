@@ -72,6 +72,19 @@ const SCENARIOS = {
     await assert.rejects(w.payments.resume({ orderId: '00000000-0000-4000-8000-000000000000' }), (e) => e.status === 404);
     assert.equal(w.fake.payments.size, 0);
   },
+  'confirmar un pago que ya se cobró: Stripe se niega (400), se vuelve a leer y se sigue': async (store) => {
+    const w = await purchase(store);
+    // Entre leerlo y confirmarlo, otra petición ya lo confirmó.
+    const other = { ' @seller': (p) => { p.status = 'requires_capture'; }, '': (p) => { p.status = 'succeeded'; p.received = p.amount; } };
+    w.fake.cut = (_n, name) => {
+      const confirmed = /^POST \/v1\/payment_intents\/:id\/confirm( @seller)?$/.exec(name);
+      if (confirmed) other[confirmed[1] || ''](w.fake.payments.get([...w.fake.payments.keys()].at(-1)));
+      return null;
+    };
+    assert.deepEqual(await w.pay(w.fake.card()), { status: 'PAID', problem: null, action: null });
+    await w.closed('COLLECTED');
+    assert.deepEqual(w.logs, []);
+  },
   'rechazada al guardarla, en la licencia o en el impuesto: no queda nada cobrado ni reservado y otra tarjeta puede pagar': async (store) => {
     const w = await purchase(store);
     for (const bad of [{ attach: 'declined' }, { license: 'declined' }, { tax: 'declined' }]) {

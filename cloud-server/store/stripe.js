@@ -1,6 +1,6 @@
 'use strict';
 // Ola 7 · Stripe Connect por HTTP (sin SDK): lo justo para que cada productor cobre con su propia cuenta (cargo directo).
-//  - createStripeClient: las cinco llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
+//  - createStripeClient: las llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
 //    errores; `fetchImpl` se inyecta (las pruebas usan un doble del cliente entero, no este módulo).
 //  - Cuenta conectada por Accounts v2 (Stripe rechaza POST /v1/accounts en plataformas nuevas), con la configuración «merchant»: las
 //    pérdidas las asume Stripe, las comisiones de Stripe las paga la cuenta, el alta la recoge Stripe y el productor tiene su panel
@@ -156,6 +156,11 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     async retrievePayment({ account = null, id }) {
       return paymentFacts(await call('GET', `/v1/payment_intents/${objectId(id, 'pi')}`, { account }));
+    },
+    // De dónde es la tarjeta con la que ya se pagó en la página de Stripe; null si no lo dice.
+    async paidCardCountry({ account, id }) {
+      const paidWith = (await call('GET', `/v1/payment_intents/${objectId(id, 'pi')}?expand[0]=latest_charge`, { account })).latest_charge?.payment_method_details;
+      return countryCode(paidWith?.card?.country ?? paidWith?.link?.country);
     },
     async confirmPayment({ account = null, id }) {
       return paymentFacts(await call('POST', `/v1/payment_intents/${objectId(id, 'pi')}/confirm`, { account, body: { use_stripe_sdk: true } }));

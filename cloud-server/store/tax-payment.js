@@ -252,20 +252,20 @@ function view(row, action = null) {
 }
 
 // ---------- la fila (store_order_taxes, 0125) ----------
-// La tabla es de todas las ventas con impuesto; aquí solo se trabajan las que se pagan con Stripe.
+// La tabla es de todas las ventas con impuesto; cada proveedor trabaja las suyas (las de PayPal, paypal-tax.js).
 const ROW = `t.order_id::text AS order_id, t.country, t.tax_name, t.base_minor, t.tax_minor, t.expires_at, t.state, t.attempt, t.customer_id, t.card_id, t.license_payment_id, t.tax_payment_id, t.problem,
-  t.collected_at, t.settled_at, t.tries, o.seller_account_id, o.status AS order_status`;
+  t.collected_at, t.settled_at, t.tries, o.seller_account_id, o.status AS order_status, o.refund_state AS order_refund`;
 const PATCHABLE = new Set(['state', 'attempt', 'customer_id', 'card_id', 'license_payment_id', 'tax_payment_id', 'tax_refund_id', 'problem', 'collected_at', 'refunded_at', 'settled_at', 'tries', 'next_attempt_at', 'last_error_code']);
 
-function createTaxRows({ pool }) {
+function createTaxRows({ pool, provider = 'STRIPE' }) {
   return Object.freeze({
     async read(orderId) {
-      return (await pool.query(`SELECT ${ROW} FROM store_order_taxes t JOIN store_orders o USING (order_id) WHERE t.order_id = $1`, [orderId])).rows[0] || null;
+      return (await pool.query(`SELECT ${ROW} FROM store_order_taxes t JOIN store_orders o USING (order_id) WHERE t.order_id = $1 AND t.provider = $2`, [orderId, provider])).rows[0] || null;
     },
     // null: no existe, lo tiene otro o ya no queda nada que hacer.
     async take(orderId, { token, now, until }) {
       return (await pool.query(`UPDATE store_order_taxes t SET lease_token = $2, lease_until = $4::timestamptz FROM store_orders o
-        WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.provider = 'STRIPE' AND t.settled_at IS NULL AND (t.lease_until IS NULL OR t.lease_until <= $3::timestamptz) RETURNING ${ROW}`, [orderId, token, now, until])).rows[0] || null;
+        WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.provider = $5 AND t.settled_at IS NULL AND (t.lease_until IS NULL OR t.lease_until <= $3::timestamptz) RETURNING ${ROW}`, [orderId, token, now, until, provider])).rows[0] || null;
     },
     // Guarda y renueva el arriendo. null: el arriendo ya es de otro, o el estado cambió por debajo (0125 store_tax_follow_order).
     // evidence: de dónde es la tarjeta, en el pedido. event: un paso de su historial.
@@ -284,8 +284,8 @@ function createTaxRows({ pool }) {
       await pool.query('UPDATE store_order_taxes SET lease_token = NULL, lease_until = NULL WHERE order_id = $1 AND lease_token = $2', [orderId, token]);
     },
     async due({ now, limit }) {
-      return (await pool.query(`SELECT order_id::text AS order_id FROM store_order_taxes WHERE provider = 'STRIPE' AND settled_at IS NULL AND next_attempt_at <= $1::timestamptz AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
-        ORDER BY next_attempt_at LIMIT $2`, [now, limit])).rows.map((r) => r.order_id);
+      return (await pool.query(`SELECT order_id::text AS order_id FROM store_order_taxes WHERE provider = $3 AND settled_at IS NULL AND next_attempt_at <= $1::timestamptz AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
+        ORDER BY next_attempt_at LIMIT $2`, [now, limit, provider])).rows.map((r) => r.order_id);
     },
   });
 }

@@ -46,13 +46,13 @@ const button = (label: string) => [...document.querySelectorAll<HTMLButtonElemen
 const press = (label: string) => act(async () => { button(label)!.click(); });
 const link = (text: string) => [...document.querySelectorAll("a")].find(item => item.textContent === text)?.getAttribute("href");
 
-async function open(answers: (Order | Error)[], { canceled = false, save = vi.fn(async (_order: Order, _file: unknown, _progress: (done: number) => void) => {}) } = {}) {
+async function open(answers: (Order | Error)[], { canceled = false, paymentStatus = vi.fn(), payOrder = vi.fn(), save = vi.fn(async (_order: Order, _file: unknown, _progress: (done: number) => void) => {}) } = {}) {
   const openOrder = vi.fn(async (_token: string) => {
     const next = answers.length > 1 ? answers.shift()! : answers[0];
     if (next instanceof Error) throw next;
     return { order: next };
   });
-  await draw(<OrderPage token={TOKEN} client={{ openOrder }} files={{ cover: async () => "blob:cover", save }} canceled={canceled} />);
+  await draw(<OrderPage token={TOKEN} client={{ openOrder, paymentStatus, payOrder }} files={{ cover: async () => "blob:cover", save }} canceled={canceled} />);
   return { openOrder, save };
 }
 
@@ -99,6 +99,31 @@ it("a confirmation that takes long says the page can be closed", async () => {
   expect(page()).not.toContain("You can close this page");
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(page()).toContain("You can close this page");
+});
+
+it("an order with a tax is paid on its own page: it doesn't ask by itself while paying, and when it is paid the files show up", async () => {
+  vi.useFakeTimers();
+  const tax = { name: "VAT", country: "DE", rateBps: 1900, taxMinor: 931 };
+  const paymentStatus = vi.fn().mockResolvedValueOnce({ status: "WAITING", problem: null, action: null }).mockResolvedValue({ status: "PAID", problem: null, action: null });
+  const { openOrder } = await open([{ ...pending, tax, pay: { publishableKey: "pk_test_1" } }, { ...pending, tax }, order({ tax })], { paymentStatus });
+  await vi.waitFor(() => expect(document.querySelector(".bgb-bill")).toBeTruthy());
+  expect([host.querySelector("h1")!.textContent, page().includes("Total$58.31"), openOrder.mock.calls.length]).toEqual(["Pay for your license", true, 1]);
+  expect(paymentStatus).toHaveBeenCalledWith(TOKEN);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(host.querySelector("h1")!.textContent).toBe("Confirming your payment…"); // paid, and not on the order yet
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(page()).toContain("Your files are ready.");
+  expect(page()).toContain("Premium license · $49 + $9.31 VAT");
+});
+
+it("paid from another country with a tax: it says why, that the money comes back, and the way to start again", async () => {
+  await open([order({ status: "REVOKED", available: false, delivered: false, files: [], countryMismatch: true })]);
+  expect(host.querySelector("h1")!.textContent).toBe("This sale couldn't be completed");
+  expect(page()).toContain("choose the country where you live. Your payment is being returned.");
+  expect([link("Back to the beat"), button("Read")]).toEqual(["/maya/b/b1?buy=PREMIUM", undefined]);
+  act(() => root.unmount()); root = createRoot(host);
+  await open([order({ status: "EXPIRED", available: false, delivered: false, files: [], countryMismatch: true })]);
+  expect(page()).toContain("choose the country where you live. You weren't charged.");
 });
 
 it("a payment in review: it says so, without hurry, and the files show up when it clears", async () => {

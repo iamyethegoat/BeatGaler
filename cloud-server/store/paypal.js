@@ -16,6 +16,7 @@
 //  C. Que una devolución hecha por el productor deje la captura en REFUNDED al releer la orden: apply (paypal-orders.js).
 //  D. «Log in with PayPal»: loginUrl y login (permisos en LOGIN_SCOPE, campo `payer_id`).
 //  E. Pagar con tarjeta sin cuenta de PayPal, hasta el final: `experience_context` de createOrder.
+//  G. Devolver el impuesto (nuestra captura) y que una orden con dos unidades cobre por `payee.merchant_id`: refundCapture y createOrder.
 //  F. Países que solo cobran a residentes: lo dice PayPal al crear o al cobrar (DOMESTIC_TRANSACTION_REQUIRED); el pedido se cierra sin cobrar.
 
 const { PaymentError } = require('./payment-error');
@@ -27,8 +28,9 @@ const TOKEN_MARGIN_MS = 60_000; // el token se renueva antes de caducar
 const PAYER_ID_RE = /^[2-9A-HJ-NP-Z]{13}$/;
 const ORDER_RE = /^[A-Z0-9]{1,36}$/;
 const LOGIN_SCOPE = 'openid https://uri.paypal.com/services/paypalattributes';
-// La unidad de la orden que cobra el productor. Se busca por su nombre, nunca por su posición: una orden puede llevar otras.
+// Las unidades de una orden: la licencia, que cobra el productor, y su impuesto si lo hay, que cobra la plataforma. Se buscan por su nombre.
 const LICENSE_UNIT = 'license';
+const TAX_UNIT = 'tax';
 
 const paypalError = (code, opts) => new PaymentError('paypal', code, opts);
 const codeText = (v) => String(v).slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
@@ -37,13 +39,20 @@ const valueOf = (minor) => `${Math.floor(minor / 100)}.${String(minor % 100).pad
 const minorOf = (value) => { const m = /^(\d{1,9})\.(\d{2})$/.exec(String(value)); return m ? Number(m[1]) * 100 + Number(m[2]) : null; };
 const money = (amount) => ({ amountMinor: minorOf(amount?.value), currency: String(amount?.currency_code || '').toLowerCase() });
 
-// Lo que la tienda lee de una orden: su estado, lo que cobra el productor y las capturas de esa unidad.
+const isCharged = (capture) => ['COMPLETED', 'PARTIALLY_REFUNDED'].includes(capture?.status);
+// De las capturas de una unidad, la que cuenta. Una rechazada puede ir seguida de otra buena.
+const mainCapture = (captures) => captures.find(isCharged) || captures.find((c) => c.status === 'PENDING') || captures.at(-1) || null;
+
+// Lo que la tienda lee de una orden: su estado, lo que cobra el productor y las capturas de esa unidad; y lo mismo de su impuesto (null: no lleva).
 function orderFacts(o) {
-  const unit = (Array.isArray(o.purchase_units) ? o.purchase_units : []).find((u) => u && u.reference_id === LICENSE_UNIT) || {};
+  const units = Array.isArray(o.purchase_units) ? o.purchase_units : [];
+  const capturesOf = (unit) => (unit.payments?.captures || []).map((c) => ({ id: String(c.id), status: String(c.status), ...money(c.amount) }));
+  const unit = units.find((u) => u && u.reference_id === LICENSE_UNIT) || {};
+  const tax = units.find((u) => u && u.reference_id === TAX_UNIT);
   return {
     id: String(o.id), status: String(o.status), orderId: unit.custom_id ?? null, account: unit.payee?.merchant_id ?? null, ...money(unit.amount),
-    billingCountry: o.payer?.address?.country_code ?? null,
-    captures: (unit.payments?.captures || []).map((c) => ({ id: String(c.id), status: String(c.status), ...money(c.amount) })),
+    billingCountry: o.payer?.address?.country_code ?? null, captures: capturesOf(unit),
+    tax: tax ? { ...money(tax.amount), captures: capturesOf(tax) } : null,
   };
 }
 
@@ -98,13 +107,16 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
   };
 
   return Object.freeze({
-    // La orden que el comprador aprueba. Cobra el productor (`payee`); el importe y el nombre los pone el servidor.
-    async createOrder({ account, orderId, amountMinor, currency, productName, returnUrl, cancelUrl }) {
+    // La orden que el comprador aprueba. Cobra el productor (`payee`); el importe y el nombre los pone el servidor. tax (vat.quote): el impuesto,
+    // en otra unidad que cobra la plataforma con la misma aprobación.
+    async createOrder({ account, orderId, amountMinor, currency, productName, tax = null, returnUrl, cancelUrl }) {
       if (!PAYER_ID_RE.test(String(account))) throw paypalError('ACCOUNT_INVALID');
+      const amount = (minor) => ({ currency_code: currency.toUpperCase(), value: valueOf(minor) });
       const o = await call('POST', '/v2/checkout/orders', { headers: { 'paypal-request-id': `bg-order-${orderId}` }, body: {
         intent: 'CAPTURE',
         purchase_units: [{ reference_id: LICENSE_UNIT, custom_id: orderId, invoice_id: orderId, description: productName.slice(0, 127),
-          amount: { currency_code: currency.toUpperCase(), value: valueOf(amountMinor) }, payee: { merchant_id: account } }],
+          amount: amount(amountMinor), payee: { merchant_id: account } },
+        ...(tax ? [{ reference_id: TAX_UNIT, custom_id: orderId, invoice_id: `${orderId}-tax`, description: `${tax.name} ${tax.rateBps / 100}%`, amount: amount(tax.taxMinor) }] : [])],
         payment_source: { paypal: { experience_context: { brand_name: 'BeatGaler', shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
           return_url: returnUrl, cancel_url: cancelUrl } } },
       } });
@@ -122,6 +134,18 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
     // Cobra. No devuelve nada: lo que pasó de verdad se lee después con retrieveOrder. La misma clave en cada intento: PayPal no cobra dos veces.
     async captureOrder({ id, orderId }) {
       await call('POST', `${orderUrl(id)}/capture`, { headers: { 'paypal-request-id': `bg-capture-${orderId}` }, body: {} });
+    },
+    // Devuelve entera una captura NUESTRA (el impuesto); las del productor, PayPal no nos deja. → el id de la devolución; null si ya estaba devuelta
+    async refundCapture({ id, orderId }) {
+      if (!ORDER_RE.test(String(id))) throw paypalError('CAPTURE_INVALID');
+      try {
+        const refund = await call('POST', `/v2/payments/captures/${id}/refund`, { headers: { 'paypal-request-id': `bg-tax-refund-${orderId}` }, body: {} });
+        if (!['COMPLETED', 'PENDING'].includes(refund.status)) throw paypalError('REFUND_FAILED', { retryable: true });
+        return String(refund.id);
+      } catch (error) {
+        if (error.code === 'CAPTURE_FULLY_REFUNDED') return null;
+        throw error;
+      }
     },
     // «Log in with PayPal»: la página en la que el productor demuestra cuál es su cuenta.
     loginUrl: ({ state, returnUrl }) => `${WEB[env]}/connect?${new URLSearchParams({ flowEntry: 'static', client_id: clientId, response_type: 'code', scope: LOGIN_SCOPE, redirect_uri: returnUrl, state })}`,
@@ -154,4 +178,4 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
   });
 }
 
-module.exports = { createPaypalClient, minorOf };
+module.exports = { createPaypalClient, isCharged, mainCapture, minorOf };

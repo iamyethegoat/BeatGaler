@@ -10,7 +10,7 @@
 
 const { sharedTx } = require('../catalog/library-tx');
 const { PaymentError } = require('./payment-error');
-const { NotReady, iso2, createPayments } = require('./payments');
+const { DELIVERY_ATTEMPTS, NotReady, iso2, createPayments } = require('./payments');
 const { StripeError, verifyWebhook, ACCOUNT_RE } = require('./stripe');
 const { ORDER_ID_RE, recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
@@ -18,7 +18,6 @@ const { DeliveryError } = require('./delivery');
 const MAX_ATTEMPTS = 12;
 const SLOW_RETRY_MS = 3_600_000; // agotados los intentos, lo que aún puede arreglarse solo se sigue probando cada hora…
 const SLOW_RETRY_DAYS = 4; // …durante estos días (más de lo que Stripe reintenta un aviso)
-const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
 const MAX_BODY_BYTES = 256 * 1024;
 const retryDelayMs = (attempts) => Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, attempts - 1));
 const HANDLED = new Set(['charge.succeeded', 'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired', 'charge.refunded',
@@ -42,7 +41,7 @@ const codeOf = (error) => String(error instanceof PaymentError ? `${error.provid
 // paypal: paypal-orders.js, o null sin PayPal. Los tipos de aviso de los dos no se pisan (minúsculas y mayúsculas).
 function createStoreWebhooks({ store, delivery, secret = null, livemode = null, paypal = null } = {}) {
   if (!store || !store.parts || !delivery) throw new Error('createStoreWebhooks requires the store and its delivery');
-  const { pool, payments, buyerCountries, now, log } = store.parts;
+  const { pool, payments, tax, now, log } = store.parts;
   const pay = createPayments({ store, delivery });
 
   // Avisos con firma inválida: una línea por minuto como mucho, con cuántos van; nunca el cuerpo ni la firma.
@@ -85,26 +84,31 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null, 
   };
   const eventAt = (payload) => new Date((Number(payload.created) || 0) * 1000);
 
+  const waitingFor = async (orderId, account) => (await pool.query("SELECT 1 FROM store_orders WHERE order_id = $1 AND seller_account_id = $2 AND status = 'PENDING'", [orderId, account])).rowCount > 0;
+
   // Pago confirmado. Un pago asíncrono aún pendiente llega después como async_payment_succeeded.
   async function paid(payload) {
     const s = payload.object;
     const orderId = orderIdOf(s);
     if (!orderId || s.payment_status !== 'paid') return 'IGNORED';
     const address = s.customer_details?.address || {};
-    const outcome = await pay.paid(orderId, { account: payload.account, session: typeof s.id === 'string' ? s.id.slice(0, 128) : null, payment: typeof s.payment_intent === 'string' ? s.payment_intent.slice(0, 128) : null,
-      amountMinor: s.amount_total, currency: s.currency, billingCountry: address.country, billingRegion: address.state });
+    const payment = typeof s.payment_intent === 'string' ? s.payment_intent.slice(0, 128) : null;
+    const facts = { account: payload.account, session: typeof s.id === 'string' ? s.id.slice(0, 128) : null, payment, amountMinor: s.amount_total, currency: s.currency, billingCountry: address.country, billingRegion: address.state };
+    // Con países con impuesto, de dónde es la tarjeta se sabe ANTES de entregar.
+    if (tax.active && payment && await waitingFor(orderId, payload.account)) facts.cardCountry = await payments('STRIPE').paidCardCountry({ account: payload.account, id: payment });
+    const outcome = await pay.paid(orderId, facts);
     return outcome === 'MISMATCH' ? 'IGNORED' : outcome;
   }
 
   // El país que emitió la tarjeta (llega con el cargo, antes o después del «pagado»). Si no es el declarado y está cerrado a compradores,
-  // se anota (COUNTRY_MISMATCH) para el operador; la venta no se toca (CONTRATO §3).
+  // se anota (COUNTRY_MISMATCH) para el operador; la venta no se toca (CONTRATO §3). Con países con impuesto ya se miró al pagar.
   async function charged(payload) {
     const card = iso2(payload.object.payment_method_details?.card?.country);
     const orderId = card && await orderOfPayment(payload);
     if (!orderId) return 'IGNORED';
     await sharedTx(pool, 'store', async (client) => {
       const o = (await client.query('UPDATE store_orders SET card_country = $2 WHERE order_id = $1 AND card_country IS NULL RETURNING buyer_country', [orderId, card])).rows[0];
-      if (o && card !== o.buyer_country && !buyerCountries.has(card)) await recordEvent(client, orderId, 'COUNTRY_MISMATCH', { detail: { declared: o.buyer_country, card } });
+      if (o && card !== o.buyer_country && !tax.open.has(card)) await recordEvent(client, orderId, 'COUNTRY_MISMATCH', { detail: { declared: o.buyer_country, card } });
     });
     return 'PROCESSED';
   }

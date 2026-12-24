@@ -1,13 +1,15 @@
 'use strict';
 // Ola 7 · lo que un pago le hace a un pedido (CONTRATO §6 y §13), igual para Stripe y para PayPal: cobrado, devuelto, disputado, disputa
 // cerrada. webhooks.js y paypal-orders.js traducen lo que dice su proveedor a estos hechos:
-//   { account, session, payment, amountMinor, currency, billingCountry, billingRegion }
+//   { account, session, payment, amountMinor, currency, billingCountry, billingRegion, cardCountry }
 // Lo que dice el proveedor se comprueba contra el pedido: cuenta que cobra, página de pago, importe y moneda. Si no coincide, el pedido no
-// se paga ni se entrega. Todo es idempotente, y un pedido cerrado (REFUNDED, REVOKED, EXPIRED) no se reabre con un «pagado» tardío.
+// se paga ni se entrega. Si quien pagó es de un país con impuesto y declaró otro (vat.js), la venta se anula y se devuelve. Todo es idempotente, y un pedido cerrado (REFUNDED, REVOKED, EXPIRED) no se reabre con un «pagado» tardío.
 
 const { sharedTx } = require('../catalog/library-tx');
 const { recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
+
+const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
 
 // Todavía no se puede aplicar (p. ej. una disputa de un pago que aún no conocemos): se reintenta más tarde.
 class NotReady extends Error {
@@ -24,14 +26,18 @@ function mismatchOf(o, facts) {
 }
 
 function createPayments({ store, delivery }) {
-  const { pool, payments } = store.parts;
+  const { pool, payments, tax } = store.parts;
+
+  // Un pedido con impuesto y Stripe solo se paga por sus dos cobros (tax-payment.js): ninguna página de pago hecha en la cuenta del productor vale.
+  const paidWithoutTax = async (client, o, facts) => o.provider === 'STRIPE'
+    && (await client.query("SELECT 1 FROM store_order_taxes WHERE order_id = $1 AND (state <> 'COLLECTED' OR license_payment_id IS DISTINCT FROM $2)", [o.order_id, facts.payment])).rowCount > 0;
 
   // Pago confirmado. → 'PROCESSED' | 'IGNORED' | 'MISMATCH'
   async function paid(orderId, facts) {
     const outcome = await sharedTx(pool, 'store', async (client) => {
       const o = await delivery.orderById(client, orderId, 'FOR UPDATE');
       if (!o) return 'UNKNOWN';
-      const mismatch = mismatchOf(o, facts);
+      const mismatch = mismatchOf(o, facts) || (await paidWithoutTax(client, o, facts) ? 'TAX' : null);
       if (mismatch) {
         await recordEvent(client, orderId, 'PAYMENT_MISMATCH', { detail: { field: mismatch } });
         return 'MISMATCH';
@@ -45,10 +51,19 @@ function createPayments({ store, delivery }) {
         if (noted.rowCount) await recordEvent(client, orderId, 'PAID_AFTER_CLOSE', {});
         return 'REFUND';
       }
+      const [card, billing] = [iso2(facts.cardCountry), iso2(facts.billingCountry)];
       await client.query(`UPDATE store_orders SET status = 'PAID', paid_at = now(), provider_payment_id = $2, provider_session_id = coalesce(provider_session_id, $3),
-          billing_country = $4, billing_region = $5 WHERE order_id = $1`,
-      [orderId, facts.payment, facts.session, iso2(facts.billingCountry), typeof facts.billingRegion === 'string' && facts.billingRegion ? facts.billingRegion.slice(0, 64) : null]);
+          billing_country = coalesce($4, billing_country), card_country = coalesce(card_country, $6), billing_region = $5 WHERE order_id = $1`,
+      [orderId, facts.payment, facts.session, billing, typeof facts.billingRegion === 'string' && facts.billingRegion ? facts.billingRegion.slice(0, 64) : null, card]);
       await recordEvent(client, orderId, 'PAID', { detail: { amountMinor: o.amount_minor } });
+      // Cobrada y no puede ser: se anula, suelta su reserva y se devuelve.
+      const annul = async (kind, detail) => {
+        await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1", [orderId]);
+        await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
+        await recordEvent(client, orderId, kind, { detail });
+        return 'REFUND';
+      };
+      if ([card, billing].some((c) => c && !tax.countryAllowed(c, o.buyer_country))) return annul('COUNTRY_MISMATCH', { declared: o.buyer_country, card, billing });
       if (o.tier !== 'EXCLUSIVE') {
         // Una licencia normal que se paga cuando la exclusiva ya es de otro no se entrega: se devuelve, como la segunda exclusiva. Con sus
         // archivos ya reservados (PayPal, antes de cobrar) se vendió antes que la exclusiva: se entrega.
@@ -62,9 +77,7 @@ function createPayments({ store, delivery }) {
           RETURNING order_id`, [o.seller_user_id, o.beat_id, orderId]);
         if (taken.rowCount) return 'DELIVER';
       }
-      await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1", [orderId]);
-      await recordEvent(client, orderId, 'EXCLUSIVE_ALREADY_SOLD', {});
-      return 'REFUND';
+      return annul('EXCLUSIVE_ALREADY_SOLD', {});
     });
     if (outcome === 'MISMATCH') return 'MISMATCH';
     if (outcome === 'UNKNOWN' || outcome === 'CLOSED') return 'IGNORED';
@@ -100,6 +113,16 @@ function createPayments({ store, delivery }) {
     await settle(orderId);
   }
 
+  // Con Stripe y con impuesto: cómo acabaron los dos cobros (tax-payment.js, onFinal). Repetible.
+  async function taxFinal({ orderId, state, licensePaymentId, tries }) {
+    if (state === 'CLOSED') return void await store.expireOrder(orderId, 'NOT_PAID');
+    const o = await delivery.orderById(pool, orderId);
+    try { await paid(orderId, { account: o.seller_account_id, session: null, payment: licensePaymentId, amountMinor: o.amount_minor, currency: o.currency }); } catch (error) {
+      if (!(error instanceof DeliveryError) || tries + 1 < DELIVERY_ATTEMPTS) throw error;
+      await undeliverable(orderId, error.code);
+    }
+  }
+
   // at: cuándo lo dijo el proveedor. Una disputa vieja que llega tarde no pisa una más nueva (dispute_seen_at).
   async function disputeOpened(orderId, { at, reason }) {
     const changed = await sharedTx(pool, 'store', async (client) => {
@@ -125,7 +148,7 @@ function createPayments({ store, delivery }) {
     return 'PROCESSED';
   }
 
-  return Object.freeze({ paid, settle, undeliverable, disputeOpened, disputeClosed });
+  return Object.freeze({ paid, settle, undeliverable, taxFinal, disputeOpened, disputeClosed });
 }
 
-module.exports = { NotReady, mismatchOf, iso2, createPayments };
+module.exports = { DELIVERY_ATTEMPTS, NotReady, mismatchOf, iso2, createPayments };

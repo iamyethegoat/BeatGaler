@@ -3,33 +3,20 @@
 // confirmation when it asks for one, and ask again. Coming back to this page picks the payment up where it was.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../design-system/components";
-import { countries } from "../countries";
 import { money } from "../licenses";
 import { storeRefusal } from "../storeClient";
+import { countryName, PriceBreakdown, type TaxedBill } from "./PriceBreakdown";
 import { loadStripe, type StripeElements, type Stripe } from "./stripeJs";
 import "./cardPayment.css";
 
-/** `country`: the one the buyer declared. */
-export interface TaxedBill { priceMinor: number; taxName: string; rateBps: number; taxMinor: number; country: string }
 /** The server's answer (`view`, cloud-server/store/tax-payment.js). `account`: the producer's, or null for a payment of the platform. */
 export interface CardPaymentState { status: "CARD" | "ACTION" | "WAITING" | "PAID" | "CLOSED"; problem: string | null; action: { clientSecret: string; account: string | null } | null }
 export interface CardPaymentApi { pay(cardId: string): Promise<CardPaymentState>; resume(): Promise<CardPaymentState> }
 
-const nameOf = (country: string) => countries([country])[0].name;
-
-/** What the license costs, its tax and the total. */
-export function PriceBreakdown({ bill }: { bill: TaxedBill }) {
-  return <dl className="bgb-bill">
-    <div><dt>License</dt><dd>{money(bill.priceMinor)}</dd></div>
-    <div><dt>{bill.taxName} <small>{bill.rateBps / 100}% · {nameOf(bill.country)}</small></dt><dd>{money(bill.taxMinor)}</dd></div>
-    <div><dt>Total</dt><dd>{money(bill.priceMinor + bill.taxMinor)}</dd></div>
-  </dl>;
-}
-
 function problemText(problem: string | null, country: string): string {
   switch (problem) {
     case null: return "";
-    case "CARD_COUNTRY": return `Use a card issued in ${nameOf(country)}. You weren't charged. If you live in another country, start again and choose it.`;
+    case "CARD_COUNTRY": return `Use a card issued in ${countryName(country)}. You weren't charged. If you live in another country, start again and choose it.`;
     case "CARD_DECLINED": return "Your bank declined the payment. You weren't charged. Try again or use another card.";
     case "CARD_INVALID": return "This card can't be used here. You weren't charged. Try another one.";
     case "CAPTURE_FAILED": case "LICENSE_RELEASED": return "The payment couldn't be completed. If you see a charge, it's on its way back to your card.";
@@ -41,8 +28,8 @@ function problemText(problem: string | null, country: string): string {
 const ASK_AGAIN_MS = 2_000, SLOW_MS = 40_000, LOST_MAX = 5;
 type Phase = "opening" | "card" | "paying" | "bank" | "lost" | "noform" | "paid" | "closed";
 
-export function CardPayment({ bill, seller, publishableKey, api, onPaid }: {
-  bill: TaxedBill; /** Who the license is paid to. */ seller: string; publishableKey: string; api: CardPaymentApi; onPaid: () => void;
+export function CardPayment({ bill, seller, publishableKey, api, onDone }: {
+  bill: TaxedBill; /** Who the license is paid to. */ seller: string; publishableKey: string; api: CardPaymentApi; /** Paid, or closed without paying: the order knows. */ onDone: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("opening");
   const [notice, setNotice] = useState("");
@@ -53,8 +40,8 @@ export function CardPayment({ bill, seller, publishableKey, api, onPaid }: {
   const card = useRef<{ stripe: Stripe; elements: StripeElements } | null>(null);
   const turn = useRef(0); // whoever is following the payment: only the last one speaks
   const sending = useRef(false);
-  const given = useRef({ api, onPaid }); // a new object from the page does not start over
-  useEffect(() => { given.current = { api, onPaid }; });
+  const given = useRef({ api, onDone }); // a new object from the page does not start over
+  useEffect(() => { given.current = { api, onDone }; });
   const { country, priceMinor, taxMinor } = bill;
 
   /** Follows the payment until it needs the buyer or it is over. */
@@ -63,7 +50,7 @@ export function CardPayment({ bill, seller, publishableKey, api, onPaid }: {
     const since = Date.now();
     let next = first, lost = 0, confirmed = "";
     const again = async () => { await new Promise(done => window.setTimeout(done, ASK_AGAIN_MS)); setSlow(Date.now() - since > SLOW_MS); next = given.current.api.resume(); };
-    const stop = (to: Phase, text = "") => { setPhase(to); setNotice(text); };
+    const stop = (to: Phase, text = "") => { setPhase(to); setNotice(text); if (to === "paid" || to === "closed") given.current.onDone(); };
     setNotice("");
     setSlow(false);
     for (;;) {
@@ -81,7 +68,7 @@ export function CardPayment({ bill, seller, publishableKey, api, onPaid }: {
       }
       if (!live()) return;
       lost = 0;
-      if (state.status === "PAID") { stop("paid"); return given.current.onPaid(); }
+      if (state.status === "PAID") return stop("paid");
       if (state.status === "CLOSED") return stop("closed", problemText(state.problem, country));
       if (state.status === "CARD") return stop("card", problemText(state.problem, country));
       if (state.action) {

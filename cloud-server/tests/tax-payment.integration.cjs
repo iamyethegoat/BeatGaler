@@ -112,9 +112,8 @@ test('una venta con otro proveedor: su impuesto se apunta en la misma tabla, el 
     (await store.rows.due({ now: new Date('2036-01-01T00:00:00Z'), limit: 1000 })).includes(orderId)];
   assert.deepEqual(await stripeSees(), [null, false]);
   await assert.rejects(set("provider = 'STRIPE'"), (e) => e.code === 'BGN04');
-  // Nuestra parte ya está cobrada y la del productor sigue pendiente: cada una se apunta cuando llega.
-  await set("state = 'COLLECTED', tax_payment_id = 'CAP-TAX', collected_at = '2035-01-15T00:00:00Z'");
-  await set("license_payment_id = 'CAP-LICENSE'");
+  await assert.rejects(set("state = 'COLLECTED', tax_payment_id = 'CAP-TAX', collected_at = '2035-01-15T00:00:00Z'"), (e) => e.code === '23514', 'never without the license');
+  await set("state = 'COLLECTED', license_payment_id = 'CAP-LICENSE', tax_payment_id = 'CAP-TAX', collected_at = '2035-01-15T00:00:00Z'");
   await store.order(orderId, { status: 'PAID' });
   await store.order(orderId, { status: 'REFUNDED' });
   assert.deepEqual([(await store.row(orderId)).state, await stripeSees()], ['BACK', [null, false]]);

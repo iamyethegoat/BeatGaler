@@ -12,6 +12,7 @@ const { createInbox } = require('../../social/inbox');
 const { buildStoreServices } = require('../../store');
 const { signPayload, createStripeClient } = require('../../store/stripe');
 const { createStripeFake } = require('./stripe-fake.cjs');
+const { createCardsFake } = require('./stripe-cards-fake.cjs');
 const { createPaypalClient } = require('../../store/paypal');
 const { createPaypalFake } = require('./paypal-fake.cjs');
 const licenses = require('../../store/licenses');
@@ -27,18 +28,20 @@ const stops = [];
 const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
 
 // El doble de Stripe: el cliente real contra el Stripe de mentira, anotando lo que la tienda le pide. `fake.set(cuenta, estado)` cambia
-// lo que Stripe dice de una cuenta.
+// lo que Stripe dice de una cuenta; `cards`: los dos cobros con tarjeta de una compra con impuesto (stripe-cards-fake.cjs).
 function stripeDouble() {
   const fake = createStripeFake();
   const client = createStripeClient({ secretKey: 'sk_test_lab0123456789', fetchImpl: fake.fetch });
-  const d = { fake, accounts: [], sessions: [], refunds: [], failNext: null,
+  const cards = createCardsFake();
+  const cardsClient = createStripeClient({ secretKey: 'sk_test_lab0123456789', fetchImpl: cards.fetch });
+  const d = { ...cardsClient, fake, cards, accounts: [], sessions: [], refunds: [], failNext: null,
     async createAccount(input) { const made = await client.createAccount(input); d.accounts.push({ id: made.id, ...input }); return made; },
-    createAccountLink: client.createAccountLink, retrieveAccount: client.retrieveAccount,
+    createAccountLink: client.createAccountLink, retrieveAccount: client.retrieveAccount, paidCardCountry: client.paidCardCountry,
     async createCheckoutSession(input) {
       if (d.failNext) { const e = d.failNext; d.failNext = null; throw e; }
       const made = await client.createCheckoutSession(input); d.sessions.push({ id: made.id, ...input }); return made;
     },
-    async refundPayment(input) { const made = await client.refundPayment(input); d.refunds.push(input); return made; },
+    async refundPayment(input) { const made = await (cards.payments.has(input.paymentIntent) ? cardsClient : client).refundPayment(input); d.refunds.push(input); return made; },
   };
   return d;
 }
@@ -60,12 +63,12 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
 }
 
 // La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '' } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789' } = {}) {
   const m = modules(pool);
   const stripe = stripeDouble();
   const pp = createPaypalFake();
   const mails = []; const logs = [];
-  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal }, webOrigin: WEB, stripe,
+  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal, BEATGALER_STORE_TAX_COUNTRIES: taxes, STRIPE_PUBLISHABLE_KEY: publishableKey }, webOrigin: WEB, stripe,
     paypal: createPaypalClient({ clientId: 'paypal-test-client-id', clientSecret: 'paypal-test-client-secret', webhookId: 'WH0TEST1234567890', fetchImpl: pp.fetch }), log: (line) => logs.push(line),
     inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
   stops.push(svc.stop);

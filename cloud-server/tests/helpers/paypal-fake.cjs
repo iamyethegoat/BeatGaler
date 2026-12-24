@@ -17,7 +17,7 @@ function createPaypalFake() {
   const calls = [];
   const answered = new Map(); // PayPal-Request-Id → la respuesta que ya dio
   const logins = new Map(); // code → payer_id
-  const script = []; // lo que harán los próximos cobros: 'PENDING' | 'DECLINED' | {status, code} | 'CUT_BEFORE' | 'CUT_AFTER'
+  const script = []; // lo que harán los próximos cobros: 'PENDING' | 'DECLINED' | {status, code} | 'CUT_BEFORE' | 'CUT_AFTER' | {license, tax}: cada parte
   const state = { tokens: 0, down: false, gate: null };
 
   async function fetch(url, init = {}) {
@@ -49,6 +49,17 @@ function createPaypalFake() {
       orders.set(id, { id, intent: body.intent, status: 'PAYER_ACTION_REQUIRED', purchase_units: units, payment_source: { paypal: {} } });
       return reply(200, { id, status: 'PAYER_ACTION_REQUIRED', links: [{ href: `${API}/v2/checkout/orders/${id}`, rel: 'self', method: 'GET' }, { href: `https://www.sandbox.paypal.com/checkoutnow?token=${id}`, rel: 'payer-action', method: 'GET' }] });
     }
+    const [, refunding] = /^POST \/v2\/payments\/captures\/([A-Z0-9]+)\/refund$/.exec(route) || [];
+    if (refunding) {
+      const unit = [...orders.values()].flatMap((o) => o.purchase_units).find((u) => u.payments?.captures.some((c) => c.id === refunding));
+      const done = unit?.payments.captures.find((c) => c.id === refunding);
+      if (!done) return issue(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID');
+      if (unit.payee.merchant_id) return issue(403, 'NOT_AUTHORIZED', 'PERMISSION_DENIED'); // la del productor, como en el sandbox
+      if (done.status === 'REFUNDED') return issue(422, 'UNPROCESSABLE_ENTITY', 'CAPTURE_FULLY_REFUNDED');
+      if (done.status !== 'COMPLETED') return issue(422, 'UNPROCESSABLE_ENTITY', 'REFUND_NOT_ALLOWED');
+      done.status = 'REFUNDED';
+      return reply(201, { id: pick(17), status: 'COMPLETED' });
+    }
     const [, id, action] = /^\/v2\/checkout\/orders\/([A-Z0-9]+)(\/capture)?$/.exec(pathname) || [];
     const order = orders.get(id);
     if (!order) return issue(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID');
@@ -62,7 +73,7 @@ function createPaypalFake() {
       if (next.code) return issue(next.status, 'UNPROCESSABLE_ENTITY', next.code);
       if (order.status !== 'APPROVED') return issue(422, 'UNPROCESSABLE_ENTITY', order.status === 'COMPLETED' ? 'ORDER_ALREADY_CAPTURED' : 'ORDER_NOT_APPROVED');
       order.status = 'COMPLETED';
-      for (const u of order.purchase_units) u.payments = { captures: [capture(u, next === 'CUT_AFTER' ? 'COMPLETED' : next)] };
+      for (const u of order.purchase_units) u.payments = { captures: [capture(u, next === 'CUT_AFTER' ? 'COMPLETED' : next[u.reference_id] || next)] };
       const done = reply(201, structuredClone(order));
       answered.set(key, done);
       if (next === 'CUT_AFTER') throw new Error('ECONNRESET');
@@ -71,7 +82,7 @@ function createPaypalFake() {
     return reply(404, { name: 'NOT_FOUND' });
   }
   const capture = (u, status, over = {}) => ({ id: pick(17), status, amount: { ...u.amount }, final_capture: true, custom_id: u.custom_id, invoice_id: u.invoice_id, ...over });
-  const unitOf = (id) => orders.get(id).purchase_units.find((u) => u.reference_id === 'license');
+  const unitOf = (id, name = 'license') => orders.get(id).purchase_units.find((u) => u.reference_id === name);
 
   // ---------- avisos: el cuerpo y las cabeceras que mandaría PayPal ----------
   function notice(event_type, resource, { id = `WH-${pick(17)}-${pick(17)}`, sig } = {}) {
@@ -80,16 +91,16 @@ function createPaypalFake() {
       headers: { 'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1', 'paypal-transmission-id': transmission,
         'paypal-transmission-sig': sig ?? `sig-${transmission}`, 'paypal-transmission-time': new Date().toISOString() } };
   }
-  const captureResource = (id) => { const c = unitOf(id).payments.captures[0]; return { ...c, supplementary_data: { related_ids: { order_id: id } }, links: [{ href: `${API}/v2/payments/captures/${c.id}`, rel: 'self' }, { href: `${API}/v2/checkout/orders/${id}`, rel: 'up' }] }; };
+  const captureResource = (id, name) => { const c = unitOf(id, name).payments.captures[0]; return { ...c, supplementary_data: { related_ids: { order_id: id } }, links: [{ href: `${API}/v2/payments/captures/${c.id}`, rel: 'self' }, { href: `${API}/v2/checkout/orders/${id}`, rel: 'up' }] }; };
 
   return {
     fetch, calls, orders, state, script, notice, captureResource, unitOf, capture,
     countOf: (part) => calls.filter((c) => c.route.includes(part)).length,
     // El comprador aprueba en la página de PayPal.
-    approve(id) { Object.assign(orders.get(id), { status: 'APPROVED', payer: { payer_id: payerId(), email_address: 'jo@buyer.invalid', address: { country_code: 'US' } } }); },
-    settleCapture(id, status) { unitOf(id).payments.captures[0].status = status; },
+    approve(id, country = 'US') { Object.assign(orders.get(id), { status: 'APPROVED', payer: { payer_id: payerId(), email_address: 'jo@buyer.invalid', address: { country_code: country } } }); },
+    settleCapture(id, status, name) { unitOf(id, name).payments.captures[0].status = status; },
     // Una devolución enlaza su captura (rel «up»), no trae el pedido.
-    refundResource: (id) => ({ id: pick(17), status: 'COMPLETED', amount: { ...unitOf(id).amount }, links: [{ href: `${API}/v2/payments/captures/${unitOf(id).payments.captures[0].id}`, rel: 'up' }] }),
+    refundResource: (id, name) => ({ id: pick(17), status: 'COMPLETED', amount: { ...unitOf(id, name).amount }, links: [{ href: `${API}/v2/payments/captures/${unitOf(id, name).payments.captures[0].id}`, rel: 'up' }] }),
     disputeResource: (id, over = {}) => ({ dispute_id: `PP-D-${pick(5)}`, status: 'OPEN', reason: 'UNAUTHORISED', update_time: new Date().toISOString(), disputed_transactions: [{ seller_transaction_id: unitOf(id).payments.captures[0].id }], ...over }),
     login(account = payerId()) { const code = `C21AAF${pick(20)}`; logins.set(code, account); return { code, account }; },
   };

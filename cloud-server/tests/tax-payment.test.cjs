@@ -72,11 +72,18 @@ test('países: sin configurar nada cambia; uno de la tabla no se abre sin impues
   assert.match(lines[0], /DE,IC,KR,MC,ZZ$/);
   for (const country of ['DE', 'IC', 'KR', 'MC', 'ZZ', 'toString', undefined]) assert.throws(() => rules.quote(country, 2900), (e) => e.code === 'COUNTRY_NOT_AVAILABLE');
   const all = [...Object.keys(RATES), ...WAITING, ...OWN_REGIME];
-  assert.equal(createTaxRules({ buyers: new Set(all) }).open.size, 0);
+  assert.equal(createTaxRules({ buyers: new Set(all), taxed: new Set(['ZZ']) }).open.size, 0);
+  // Sin países con impuesto manda la lista de compradores, como siempre, y ninguna tarjeta estorba.
+  const plain = createTaxRules({ buyers: new Set(['US', 'ES']) });
+  assert.deepEqual([plain.active, [...plain.open], plain.taxes, plain.quote('ES', 2900), plain.countryAllowed('DE', 'US'), plain.countryAllowed(null, 'US')], [false, ['US', 'ES'], [], null, true, true]);
+  // Configurados, pero hoy no se puede cobrar su impuesto: cerrados, no abiertos sin él.
+  const unpayable = createTaxRules({ buyers: new Set(['US', 'DE']), taxed: new Set(['DE']), payable: false });
+  assert.deepEqual([[...unpayable.open], unpayable.countryAllowed('DE', 'US')], [['US'], false]);
   assert.equal(new Set(all).size, all.length);
   assert.throws(() => rules.quote('FR', 490), (e) => e.code === 'PRICE_TOO_LOW', 'Stripe would not take such a small tax');
   for (const bad of [0, -1, 2900.5, NaN, '2900']) assert.throws(() => rules.quote('FR', bad), TypeError);
-  assert.deepEqual([['FR', 'FR'], ['US', 'FR'], ['DE', 'FR'], [null, 'FR'], ['FR', 'US'], ['US', 'US']].map(([card, declared]) => rules.countryAllowed(card, declared)), [true, true, false, false, false, true]);
+  assert.deepEqual([['FR', 'FR'], ['US', 'FR'], ['DE', 'FR'], [null, 'FR'], ['FR', 'US'], ['DE', 'US'], ['CL', 'US'], ['US', 'US'], ['NG', 'US'], [null, 'US']].map(([card, declared]) => rules.countryAllowed(card, declared)),
+    [true, true, false, false, false, false, false, true, true, true]);
 });
 
 for (const [name, run] of Object.entries(SCENARIOS)) test(name, () => run(memoryStore()));

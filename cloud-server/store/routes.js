@@ -41,7 +41,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     router.use([PUBLIC_PREFIX, WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
     return router;
   }
-  const { store, delivery, webhooks, paypal, sessions } = services;
+  const { store, delivery, webhooks, paypal, taxes, sessions } = services;
 
   // Avisos: 2xx solo con el evento guardado; el proveedor reintenta lo demás. El efecto se aplica después (bandeja), sin hacerlo esperar.
   const hook = (receive) => async (req, res) => {
@@ -90,6 +90,11 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     if (!sessions) throw new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, 'downloads are unavailable', { reason: 'DIRECT' });
     return sessions[operation]({ ...b, ip: req.ip });
   };
+  // Pagar en la página del pedido (compra con impuesto, Stripe): dar una tarjeta, o seguir tras confirmar con el banco y ver cómo va.
+  const paying = (limit, run) => async (b, key) => {
+    if (!taxes) throw new CatalogAuthorityError('STORE_PAYMENTS_UNAVAILABLE', 503, 'payments are not configured', {});
+    return run(await delivery.orderToPay({ token: b.token, originKey: key, limit }), b);
+  };
   const ops = {
     prices: (b, key) => store.prices({ handle: b.handle, beatIds: b.beatIds, limitKey: key }),
     offer: (b, key) => store.offer({ handle: b.handle, beatId: b.beatId, limitKey: key }),
@@ -100,6 +105,8 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
       if (paypal && opened.order.status === 'PENDING') paypal.nudge(opened.order.orderId); // vuelve de PayPal: se cobra ahora
       return opened;
     },
+    'orders/pay': paying('pay', (orderId, b) => taxes.pay({ orderId, cardId: b.cardId })),
+    'orders/pay/status': paying('payStatus', (orderId) => taxes.resume({ orderId })),
     'orders/access': (b, key, req) => delivery.access({ token: b.token, slots: b.slots, originKey: key, ip: req.ip, ua: req.get('user-agent') }),
     'orders/session': session('session'),
     'orders/session/stop': session('stop'),
@@ -117,7 +124,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
 }
 
 // Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
+const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country, deliverNow: b.deliverNow });
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]

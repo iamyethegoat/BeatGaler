@@ -20,6 +20,7 @@ function createStripeFake() {
   let n = 0;
   const accounts = new Map();
   const calls = [];
+  const paidWith = new Map(); // pago → país de la tarjeta con la que se pagó en la página de Stripe ('US' si no se dice)
   const id = (prefix) => `${prefix}${++n}${crypto.randomBytes(5).toString('hex')}`;
   async function fetch(url, init = {}) {
     const { pathname, searchParams } = new URL(url);
@@ -82,6 +83,8 @@ function createStripeFake() {
       const session = id('cs_test_a');
       return reply(200, { id: session, object: 'checkout.session', url: `https://checkout.stripe.test/c/pay/${session}`, status: 'open', payment_status: 'unpaid', amount_total: Number(body['line_items[0][price_data][unit_amount]']) });
     }
+    const payment = /^GET \/v1\/payment_intents\/(pi_\w+)$/.exec(route);
+    if (payment) return reply(200, { id: payment[1], object: 'payment_intent', status: 'succeeded', latest_charge: { payment_method_details: { type: 'card', card: { country: paidWith.get(payment[1]) || 'US' } } } });
     if (route === 'POST /v1/refunds') {
       if (!account) return fail(403, { code: 'account_invalid', type: 'invalid_request_error', message: 'The provided key does not have access to that account.' });
       return reply(200, { id: id('re_'), object: 'refund', payment_intent: body.payment_intent, status: 'succeeded' });
@@ -89,7 +92,7 @@ function createStripeFake() {
     return fail(404, { type: 'invalid_request_error', message: `Unrecognized request URL (${route}).` });
   }
   const set = (accountId, status) => { accounts.get(accountId).status = status; };
-  return { fetch, accounts, calls, set, revoke: (accountId) => { accounts.get(accountId).revoked = true; } };
+  return { fetch, accounts, calls, paidWith, set, revoke: (accountId) => { accounts.get(accountId).revoked = true; } };
 }
 
 module.exports = { createStripeFake, VERSION };
