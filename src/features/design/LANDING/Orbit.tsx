@@ -3,6 +3,9 @@ import { useEffect, useRef } from "react";
 // Sample covers, drawn for this page: no artist, brand or character of anyone else.
 const COVERS = Object.values(import.meta.glob<string>("./covers/*.webp", { eager: true, import: "default" }));
 
+// React 18 does not know `fetchPriority`: written as text. The covers wait for what is in front of them.
+const LAST = { fetchpriority: "low" };
+
 // The ring's turn outlives the component: the Landing behind the entry object (log in / create account) continues where the Landing left it.
 let orbitAngle = 0;
 
@@ -115,7 +118,7 @@ export function Orbit({ stopped }: { stopped: boolean }) {
 
   return (
     <div ref={stage} className="lab-landing-orbit" aria-hidden="true">
-      {COVERS.map((src, index) => <img key={src} ref={node => { cards.current[index] = node; }} className="lab-landing-cover" src={src} alt="" draggable={false} decoding="async" />)}
+      {COVERS.map((src, index) => <img key={src} ref={node => { cards.current[index] = node; }} className="lab-landing-cover" src={src} alt="" draggable={false} decoding="async" {...LAST} />)}
     </div>
   );
 }

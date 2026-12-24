@@ -47,6 +47,8 @@ function TryButton({ from, size = 48, hidden = false }: { from: "hero" | "header
 const PUBLIC = { "data-public-page-ready": "true" };
 // React 18 does not know the `inert` prop: the attribute is written as text.
 const BEHIND = { inert: "", "aria-hidden": true };
+// Nor `fetchPriority`: the app’s screen comes before the covers around it.
+const FIRST = { fetchpriority: "high" };
 
 const Brand = () => <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer<BetaTag /></a>;
 
@@ -90,7 +92,7 @@ function Landing() {
           <Orbit stopped={stopped} />
           <picture>
             <source media="(max-width: 720px)" srcSet={shot("gallery-phone")} width={780} height={1688} />
-            <img className="lab-landing-device" src={shot("gallery")} width={1840} height={1185} alt="A producer’s gallery in BeatGaler, with a beat playing" fetchPriority="high" />
+            <img className="lab-landing-device" src={shot("gallery")} width={1840} height={1185} alt="A producer’s gallery in BeatGaler, with a beat playing" {...FIRST} />
           </picture>
           <button className="lab-orbit-pause" type="button" aria-label={stopped ? "Resume motion" : "Pause motion"} onClick={() => setStopped(value => !value)}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={stopped ? "M8 5v14l11-7z" : "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"} /></svg>

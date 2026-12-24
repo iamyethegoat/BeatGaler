@@ -66,7 +66,7 @@
   .lab-feature img { flex:none; height:auto; width:calc(100% - 48px); aspect-ratio:.9; }
   .lab-feature[data-phone] img { width:min(264px,78%); aspect-ratio:.76; }
   .lab-landing-end { padding-top:88px; }
-  .lab-plan-lines { margin-top:24px; }
+  .lab-plan-lines { min-height:226px; margin-top:24px; }
   .lab-plan-lines li { grid-template-columns:1fr auto; gap:2px 12px; padding:12px 0; }
   .lab-plan-lines li>:nth-child(2) { grid-area:2/1/auto/-1; font-size:14px; }
   .lab-landing-about { padding:72px 24px; }
