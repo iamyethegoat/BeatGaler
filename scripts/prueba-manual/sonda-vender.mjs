@@ -162,6 +162,9 @@ async function paypal(t) {
   await t.settings();
   await t.browser.execute(() => { const s = document.querySelector('.bg-country select'); s.value = 'AR'; s.dispatchEvent(new Event('change', { bubbles: true })); });
   await t.shot('30-conectar');
+  await t.open(page('none', '&paypal=1&return=1'));
+  await sleep(1000);
+  await t.shot('33-vuelta-tarde');
   await t.open(page('READY', '&paypal=1'));
   await t.settings();
   await t.shot('31-listo');

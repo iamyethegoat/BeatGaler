@@ -125,7 +125,7 @@ function storeRoutes({ store, delivery }) {
   return [
     ['get', '/seller', (_req, userId) => store.sellerStatus({ userId })],
     ['post', '/seller/onboarding', (req, userId) => store.startOnboarding({ userId, country: bodyOf(req).country, legalName: bodyOf(req).legalName, accept: bodyOf(req).accept, termsVersion: bodyOf(req).termsVersion, ip: req.ip, ua: req.get('user-agent') })],
-    ['post', '/seller/paypal', (req, userId) => store.finishPaypal({ userId, code: bodyOf(req).code, state: bodyOf(req).state })],
+    ['post', '/seller/paypal', (_req, userId) => store.finishPaypal({ userId })],
     ['post', '/seller/refresh', (_req, userId) => store.refreshSeller({ userId })],
     ['get', '/seller/sales', (_req, userId) => store.sales({ userId })],
     ['get', '/listings', (_req, userId) => store.myListings({ userId })],

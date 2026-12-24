@@ -61,9 +61,9 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 | Ruta | Cuerpo → respuesta |
 |---|---|
 | `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO] (los abiertos más los de mi excepción, si tengo), paypalCountries: [ISO] (de esos, los que cobran con PayPal), sellerTerms: { version, sha256 } }` |
-| `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe o, en un país de PayPal, «Log in with PayPal»; `null` si su cuenta ya cobra: solo ha vuelto a firmar). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y, si aún no cobra, da un enlace nuevo. `country` solo cuenta la primera vez. |
+| `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe o, en un país de PayPal, la orden de 1 USD de §13, que nunca se cobra; `null` si su cuenta ya cobra: solo ha vuelto a firmar). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y, si aún no cobra, da un enlace nuevo. `country` solo cuenta la primera vez. |
 | `POST /seller/refresh` | → como `GET /seller`, tras releer la cuenta en Stripe (al volver del alta). |
-| `POST /seller/paypal` | `{ code, state }` → como `GET /seller`. La vuelta de «Log in with PayPal»: conecta la cuenta que dice PayPal. |
+| `POST /seller/paypal` | sin cuerpo → como `GET /seller`. La vuelta de PayPal: conecta la cuenta que aprobó. |
 | `GET /seller/sales` | `{ sales: [{ orderId, status, beatId, beatName, tier, amountMinor, feeMinor, currency, buyerName, buyerUserId, paidAt, closedAt }] }` |
 | `GET /listings` | `{ currency, listings: [{ beatId, fromMinor, tiers: [tier] }] }` (mis beats con precio) |
 | `GET /beats/:beatId/listing` | `{ listing: Listing, sellerState, suggested: { tier: priceMinor } }` |
@@ -124,7 +124,7 @@ Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOK
 | `ORDER_NOT_AVAILABLE` | 409 | Pedido sin pagar, en disputa, devuelto o pausado (`detail.status`) |
 | `RATE_LIMITED` | 429 | Con `Retry-After` |
 | `PAYMENT_PROVIDER_UNAVAILABLE` / `STORE_PAYMENTS_UNAVAILABLE` | 502 / 503 | Stripe o PayPal rechazó, o no está configurado |
-| `PAYPAL_LOGIN_EXPIRED` / `ACCOUNT_IN_USE` | 409 | La vuelta de PayPal caducó, se repitió o es de otro / esa cuenta de PayPal ya vende con otra cuenta |
+| `PAYPAL_CONNECT_EXPIRED` / `PAYPAL_NOT_CONNECTED` / `ACCOUNT_IN_USE` | 409 | La vuelta de PayPal caducó o se repitió / esa cuenta no sirve (`detail.reason`: `NOT_APPROVED`, `NO_ACCOUNT`, `NOT_VERIFIED`, `OTHER_COUNTRY`) / esa cuenta de PayPal ya vende en otra tienda abierta |
 
 ## 7. Entrega y acceso a archivos
 
@@ -151,7 +151,7 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 ## 9. Tablas (migraciones 0120, 0123 y 0124)
 
-`store_sellers` · `store_listings` · `store_orders` (inmutable en lo vendido; nunca se borra; un pedido cerrado no se reabre) · `store_exclusive_holds` · `store_order_files` · `store_order_parts` · `store_order_events` (cada paso con hora, IP y navegador: la prueba ante una disputa) · `store_webhook_events`. `store_paypal_logins` (0124: la firma del productor mientras va a PayPal y vuelve; una hora). Además: `catalog_beat_copies.purchase_order_id`, `moderation_holds.pause_purchases` y los avisos `SALE` y `PURCHASE_READY`.
+`store_sellers` · `store_listings` · `store_orders` (inmutable en lo vendido; nunca se borra; un pedido cerrado no se reabre) · `store_exclusive_holds` · `store_order_files` · `store_order_parts` · `store_order_events` (cada paso con hora, IP y navegador: la prueba ante una disputa) · `store_webhook_events`. `store_paypal_connects` (0124: la firma del productor y su orden de 1 USD mientras va a PayPal y vuelve; 30 minutos). Además: `catalog_beat_copies.purchase_order_id`, `moderation_holds.pause_purchases` y los avisos `SALE` y `PURCHASE_READY`.
 
 ## 10. De quién es cada archivo
 
@@ -208,21 +208,21 @@ Ningún valor de estos va al repositorio.
 
 Sin aprobar en 3 horas, el pedido se cierra. Un pedido pagado se sigue mirando 180 días por si se devolvió y el aviso no llegó.
 
-**Conectar la cuenta.** El productor entra con «Log in with PayPal» y se guarda el identificador de comerciante que da PayPal. Nunca se escribe un correo: cobrar a un correo sin cuenta deja el dinero en el aire. Vuelve a `/?code=…&state=paypal-…` (sin `code` si dijo que no) y la Web llama a `POST /seller/paypal`. El `state` vale una vez, una hora y solo para quien lo pidió.
+**Conectar la cuenta.** El productor aprueba en PayPal una orden de 1 USD a favor de BeatGaler que **nunca se cobra**: así PayPal dice qué cuenta es. Al volver (`/?store=paypal-return`, o `paypal-canceled` si dijo que no) la Web llama a `POST /seller/paypal` sin mandar nada, y el servidor lee la orden que guardó para ese usuario (30 minutos, un solo uso). Tiene que estar aprobada con una cuenta de PayPal (no con tarjeta), verificada y del país declarado; se guarda su `payer_id`. Esa orden no es un pedido: está en otra tabla, que nada que cobre lee, y sus avisos se ignoran. Una cuenta de PayPal vale para una sola tienda abierta, igual que una de Stripe. Nunca se escribe un correo: cobrar a un correo sin cuenta deja el dinero en el aire.
 
 **Devoluciones y disputas.** No podemos devolver una venta del productor (PayPal responde 403): **la devuelve él en su PayPal** y aquí se reacciona. Devolución total o contracargo → `REFUNDED` o `REVOKED`; disputa abierta → `DISPUTED`; perdida → `REVOKED`; ganada → `PAID`. Las disputas solo se saben por su aviso.
 
 **Avisos.** `POST /webhooks/paypal`: la firma la comprueba PayPal (`verify-webhook-signature`) y la bandeja es la misma que la de Stripe. Apagado, 404. Eventos: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `.PENDING`, `.DENIED`, `.DECLINED`, `.REFUNDED`, `.REVERSED`, `CUSTOMER.DISPUTE.CREATED`, `.UPDATED`, `.RESOLVED`. Un aviso solo dice qué pedido mirar: el estado se lee siempre de PayPal.
 
-**Visto en el sandbox (24-dic-2026):** crear una orden para otra cuenta (por correo), con una y con dos unidades; la página ofrece tarjeta sin cuenta; aprobar con una cuenta personal y cobrar desde el servidor; la orden dice `COMPLETED` aunque su captura siga `PENDING`; un correo sin cuenta deja la captura `PENDING`; devolver una captura ajena: 403.
+**Visto en el sandbox (24-dic-2026):** crear una orden para otra cuenta (por correo), con una y con dos unidades; la página ofrece tarjeta sin cuenta; aprobar con una cuenta personal y cobrar desde el servidor; la orden dice `COMPLETED` aunque su captura siga `PENDING`; un correo sin cuenta deja la captura `PENDING`; devolver una captura ajena: 403; una orden aprobada trae `payer.payer_id`, su país y `account_status: VERIFIED`; crear (no cobrar) una orden para ese id con `payee.merchant_id`.
 
 **Pendiente de comprobar** (dónde se cambiaría cada punto: cabecera de `store/paypal.js`):
 
 | | Qué comprobar |
 |---|---|
-| A | Cobrar a un productor con cuenta registrada nombrándola por `payee.merchant_id`: captura `COMPLETED` y que la orden leída traiga ese mismo id |
+| A | Cobrar (no solo crear) una orden a un productor nombrado por `payee.merchant_id`: captura `COMPLETED` y que la orden leída traiga ese mismo id. **En real, además, que PayPal deje cobrar a un tercero sin ser socio** (posible `PAYEE_NOT_CONSENTED` o `NOT_AUTHORIZED`) |
 | B | Que lleguen a nuestro destino los avisos de su cobro, su devolución y sus disputas |
 | C | Que, al devolver el productor, la captura quede `REFUNDED` al releer la orden |
-| D | «Log in with PayPal»: la vuelta con `code` y `state`, y que `userinfo` traiga `payer_id` igual al id de comerciante. En real, PayPal revisa la app antes (suele tardar semanas) |
+| D | Conectar de principio a fin con su página (`LOGIN`, `CONTINUE`): qué ve el productor, qué dice PayPal de una cuenta sin verificar o de empresa, y que la orden aprobada caduca sola sin dejarle un cargo ni un importe retenido |
 | E | Pagar con tarjeta y sin cuenta hasta el final, desde varios países |
 | F | Productores de países que solo dejan cobrar a residentes: qué error da y en qué paso |

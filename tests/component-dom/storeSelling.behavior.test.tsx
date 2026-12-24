@@ -224,13 +224,15 @@ describe("Settings → Selling", () => {
     const country = document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!;
     write(country, "MX");
     expect(byText("Connect Stripe")).toBeDefined();
+    expect(document.body.textContent).not.toContain("approve $1");
     write(country, "AR");
     expect(document.body.textContent).toContain("straight to your PayPal");
+    expect(document.body.textContent).toContain("PayPal will ask you to approve $1. We never charge it.");
     expect(document.body.textContent).not.toContain("Stripe");
     write(document.querySelector<HTMLInputElement>('input[autocomplete="name"]')!, "Alex Rivera");
     await press(document.querySelector('.bgsl-accept input'));
     await press(byText("Connect PayPal"));
-    expect(h.go).toHaveBeenCalledWith("https://www.paypal.com/signin/authorize?state=paypal-1");
+    expect(h.go).toHaveBeenCalledWith("https://www.paypal.com/checkoutnow?token=ORDER1");
   });
   it("who is paid by PayPal opens PayPal from the sales", async () => {
     await pane({ seller: sellerOf("READY", { provider: "PAYPAL", country: "AR" }), sales: [sale()] });
@@ -244,24 +246,29 @@ describe("Settings → Selling", () => {
 
 describe("back from PayPal", () => {
   const store = { seller: null, countries: ["AR"], paypal: ["AR"] };
-  it("connects the account that PayPal says, opens Selling on «Ready to sell» and cleans the address", async () => {
-    window.history.replaceState(null, "", "/gallery?code=C1&state=paypal-1&scope=openid&keep=1");
-    const g = await mountGallery({ ...store, trips: [["paypal-1", { country: "AR" }]] });
-    expect(g.server.calls[0]).toMatchObject({ method: "POST", path: "/seller/paypal", body: { code: "C1", state: "paypal-1" } });
+  it("connects the account that approved, opens Selling on «Ready to sell» and cleans the address", async () => {
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1&PayerID=X&keep=1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" } });
+    expect(g.server.calls[0]).toMatchObject({ method: "POST", path: "/seller/paypal" });
+    expect(g.server.calls[0].body).toEqual({}); // nothing of the address is sent: the server knows which order it was
     expect(document.body.textContent).toContain("Ready to sell");
     expect(document.body.textContent).toContain("Straight to your PayPal");
     expect(window.location.search).toBe("?keep=1");
   });
-  it("too late: it says so over the form, ready to try again", async () => {
-    window.history.replaceState(null, "", "/gallery?code=C1&state=paypal-old");
-    await mountGallery(store);
-    expect(document.body.textContent).toContain("That took too long. Connect PayPal again.");
+  it.each([
+    ["too late", {}, "That took too long. Connect PayPal again."],
+    ["not verified", { trip: {}, paypalRefuses: "NOT_VERIFIED" }, "Verify your account in PayPal first"],
+    ["another country", { trip: {}, paypalRefuses: "OTHER_COUNTRY" }, "That PayPal is from another country"],
+  ])("%s: it says so over the form, ready to try again", async (_, change, text) => {
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1");
+    await mountGallery({ ...store, ...change });
+    expect(document.body.textContent).toContain(text);
     expect(byText("Connect PayPal")).toBeDefined();
     expect(window.location.search).toBe("");
   });
   it("who said no in PayPal is back in the form, and nothing is connected", async () => {
-    window.history.replaceState(null, "", "/gallery?error=access_denied&state=paypal-1");
-    const g = await mountGallery({ ...store, trips: [["paypal-1", { country: "AR" }]] });
+    window.history.replaceState(null, "", "/gallery?store=paypal-canceled&token=ORDER1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" } });
     expect(g.server.calls.map((call) => call.path)).not.toContain("/seller/paypal");
     expect(byText("Connect PayPal")).toBeDefined();
     expect(window.location.search).toBe("");

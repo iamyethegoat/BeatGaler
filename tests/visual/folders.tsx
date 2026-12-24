@@ -140,7 +140,7 @@ if (looks) {
   }) as typeof fetch;
 }
 const open = asked.get("open");
-window.history.replaceState(null, "", asked.has("return") ? "/gallery?store=onboarding-return" : "/gallery");
+window.history.replaceState(null, "", asked.has("return") ? `/gallery?store=${asked.has("paypal") ? "paypal" : "onboarding"}-return` : "/gallery");
 if (asked.get("theme") === "light") document.documentElement.dataset.theme = "light";
 if (open === "page") {
   // A public page with what the server says of its owner (the picture and the plan): yours and empty, or `&as=<handle>` with beats, tags and a

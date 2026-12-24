@@ -99,6 +99,7 @@ function PaySetup({ api, status, seller, onStatus, requireProfile, failed, go = 
       </div>
       {country === OTHER ? <p className="bgsl-lead" role="status">{COUNTRY_CLOSED}</p> : <>
         <TermsBox accepted={accepted} onChange={setAccepted} />
+        {provider === "PayPal" && <p className="bgsl-lead">PayPal will ask you to approve $1. We never charge it.</p>}
         <Button type="submit" variant="primary" size={48} disabled={busy || !accepted || !country || legalName.trim().length < 2}>{provider ? `${busy ? "Opening" : "Connect"} ${provider}${busy ? "…" : ""}` : "Connect"}</Button>
       </>}
       <FormStatus error={error} />

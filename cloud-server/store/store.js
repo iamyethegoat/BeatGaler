@@ -31,7 +31,7 @@ const HOLD_TTL_MS = 35 * 60_000; // la reserva de una exclusiva dura algo más q
 // Un pedido sin pagar lo cierra el aviso de Stripe de que su página caducó. Esto es solo la red de seguridad, y espera más de lo que Stripe
 // reintenta un aviso (3 días): cerrarlo antes convertiría un «pagado» que llega tarde en una devolución.
 const PENDING_TTL_MS = 4 * 24 * 3_600_000;
-const PAYPAL_LOGIN_TTL_MS = 3_600_000; // ir a PayPal, entrar y volver
+const PAYPAL_CONNECT_TTL_MS = 30 * 60_000; // ir a PayPal, aprobar y volver
 const BEATS_MAX = 48;
 const LIST_MAX = 200;
 const MINUTE = 60_000;
@@ -251,7 +251,7 @@ function createStore({ pool, authority, keyring, stripe = null, paypal = null, w
   // cuenta ya cobra (solo vuelve a firmar). Es la FIRMA del productor:
   // guarda la versión y la huella de las condiciones (licenses.SELLER_TERMS), la fecha, la IP y el navegador. Repetible: reutiliza la
   // cuenta conectada y renueva la firma (así se vuelve a firmar cuando cambian las condiciones). El país no cambia después.
-  // En un país de PayPal, `url` es la de «Log in with PayPal» y lo termina finishPaypal.
+  // En un país de PayPal, `url` es la de la orden de 1 USD que nunca se cobra, y lo termina finishPaypal.
   async function startOnboarding({ userId, country, legalName, accept, termsVersion, ip = null, ua = null } = {}) {
     payments();
     const name = legalNameOf(legalName);
@@ -267,13 +267,14 @@ function createStore({ pool, authority, keyring, stripe = null, paypal = null, w
     if (!s) {
       if (!handle) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
       if (provider === 'PAYPAL') {
-        const state = `paypal-${crypto.randomBytes(24).toString('base64url')}`;
-        await pool.query(`INSERT INTO store_paypal_logins(user_id, state_hash, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
+        let order;
+        try { order = await api.createConnectOrder({ returnUrl: `${webOrigin}/?store=paypal-return`, cancelUrl: `${webOrigin}/?store=paypal-canceled` }); } catch (error) { throw providerError(error); }
+        await pool.query(`INSERT INTO store_paypal_connects(user_id, paypal_order_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9, $10::timestamptz)
-          ON CONFLICT (user_id) DO UPDATE SET (state_hash, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
-            = (EXCLUDED.state_hash, EXCLUDED.country, EXCLUDED.legal_name, EXCLUDED.terms_version, EXCLUDED.terms_sha256, EXCLUDED.signed_at, EXCLUDED.signed_ip, EXCLUDED.signed_ua, EXCLUDED.expires_at)`,
-        [userId, tokens.hashOf(state), countryOf(country), name, ...signature, new Date(at.getTime() + PAYPAL_LOGIN_TTL_MS)]);
-        return { url: api.loginUrl({ state, returnUrl: `${webOrigin}/` }) };
+          ON CONFLICT (user_id) DO UPDATE SET (paypal_order_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
+            = (EXCLUDED.paypal_order_id, EXCLUDED.country, EXCLUDED.legal_name, EXCLUDED.terms_version, EXCLUDED.terms_sha256, EXCLUDED.signed_at, EXCLUDED.signed_ip, EXCLUDED.signed_ua, EXCLUDED.expires_at)`,
+        [userId, order.id, countryOf(country), name, ...signature, new Date(at.getTime() + PAYPAL_CONNECT_TTL_MS)]);
+        return { url: order.url };
       }
       const noStripe = () => conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
       let account;
@@ -315,15 +316,18 @@ function createStore({ pool, authority, keyring, stripe = null, paypal = null, w
       return { url: link.url };
     } catch (error) { throw providerError(error); }
   }
-  // POST /store/v1/seller/paypal {code, state}: el productor vuelve de «Log in with PayPal». El `state` vale una vez, durante una hora y solo
-  // para quien lo pidió: nadie puede conectar su PayPal a la tienda de otro. La cuenta que cobra es la que dice PayPal, no lo que se escriba.
-  async function finishPaypal({ userId, code, state } = {}) {
+  // POST /store/v1/seller/paypal: el productor vuelve de aprobar en PayPal la orden que creó startOnboarding. Se lee la de ESE usuario, que
+  // guardamos nosotros (de la dirección no se cree nada), y vale una vez. La cuenta que cobra es la que la aprobó, si está verificada y es del
+  // país que declaró. La orden no se cobra nunca.
+  async function finishPaypal({ userId } = {}) {
     const api = payments('PAYPAL');
-    if (!isText(code, 2048) || !isText(state, 128)) throw inputInvalid('PAYPAL_LOGIN');
-    const trip = (await pool.query('DELETE FROM store_paypal_logins WHERE user_id = $1 AND state_hash = $2 AND expires_at > $3::timestamptz RETURNING *', [userId, tokens.hashOf(state), new Date(now())])).rows[0];
-    if (!trip) throw conflict('PAYPAL_LOGIN_EXPIRED', 'connect PayPal again');
-    let account;
-    try { ({ account } = await api.login(code)); } catch (error) { throw providerError(error); }
+    const trip = (await pool.query('DELETE FROM store_paypal_connects WHERE user_id = $1 AND expires_at > $2::timestamptz RETURNING *', [userId, new Date(now())])).rows[0];
+    if (!trip) throw conflict('PAYPAL_CONNECT_EXPIRED', 'connect PayPal again');
+    let who;
+    try { who = await api.readConnectOrder(trip.paypal_order_id); } catch (error) { throw providerError(error); }
+    const { account } = who;
+    const reason = !who.approved ? 'NOT_APPROVED' : !account ? 'NO_ACCOUNT' : !who.verified ? 'NOT_VERIFIED' : who.country !== trip.country || !paypalCountries.has(trip.country) ? 'OTHER_COUNTRY' : null;
+    if (reason) throw conflict('PAYPAL_NOT_CONNECTED', 'that PayPal account cannot be connected', { reason });
     try {
       await pool.query(`INSERT INTO store_sellers(user_id, provider, provider_account_id, country, legal_name, charges_enabled, payouts_enabled, details_submitted, terms_version, terms_sha256, signed_at, signed_ip, signed_ua)
         VALUES ($1, 'PAYPAL', $2, $3, $4, true, true, true, $5, $6, $7, $8, $9) ON CONFLICT (user_id) DO NOTHING`,
