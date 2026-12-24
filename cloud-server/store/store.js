@@ -264,6 +264,22 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9) ON CONFLICT (user_id) DO NOTHING`, [userId, account.id, countryOf(country), name, ...signature]);
       s = (await pool.query(SELLER_SQL, [userId])).rows[0];
     } else {
+      // Desconectó BeatGaler de su Stripe y vuelve («Connect again»): si Stripe ya no deja ver aquella cuenta, se le abre una nueva. Los
+      // pedidos ya hechos conservan la cuenta con la que se cobraron.
+      if (s.disconnected_at) {
+        let gone = false;
+        try { await api.retrieveAccount(s.provider_account_id); } catch (error) {
+          if (!(error instanceof StripeError) || error.retryable) throw providerError(error);
+          gone = true;
+        }
+        if (gone) {
+          let account;
+          try { account = await api.createAccount({ country: s.country, userId, displayName: name, replaces: s.provider_account_id }); } catch (error) { throw providerError(error); }
+          await pool.query(`UPDATE store_sellers SET provider_account_id = $2, charges_enabled = false, payouts_enabled = false, details_submitted = false, disconnected_at = NULL, updated_at = now()
+            WHERE user_id = $1`, [userId, account.id]);
+          s = (await pool.query(SELLER_SQL, [userId])).rows[0];
+        }
+      }
       await pool.query(`UPDATE store_sellers SET legal_name = $2, terms_version = $3, terms_sha256 = $4, signed_at = $5::timestamptz, signed_ip = $6, signed_ua = $7, closed_at = NULL, updated_at = now()
         WHERE user_id = $1`, [userId, name, ...signature]);
     }
@@ -529,6 +545,15 @@ async function salesByCountry(pool) {
     FROM store_orders WHERE status IN ('PAID', 'DISPUTED') AND paid_at > now() - interval '12 months' GROUP BY 1, 2 ORDER BY 4 DESC, 1, 2`)).rows;
 }
 
+// Lo que el operador tiene que mirar (solo lectura): avisos que no se pudieron aplicar y devoluciones automáticas sin terminar.
+async function storeIssues(pool) {
+  const failedEvents = (await pool.query(`SELECT event_id AS "eventId", event_type AS type, account_id AS account, attempts, last_error_code AS code, received_at AS "receivedAt"
+    FROM store_webhook_events WHERE state = 'FAILED' ORDER BY received_at DESC LIMIT 200`)).rows;
+  const pendingRefunds = (await pool.query(`SELECT order_id::text AS "orderId", status, amount_minor AS "amountMinor", seller_account_id AS account, provider_payment_id AS payment, paid_at AS "paidAt"
+    FROM store_orders WHERE refund_state = 'PENDING' ORDER BY paid_at DESC NULLS LAST LIMIT 200`)).rows;
+  return { failedEvents, pendingRefunds };
+}
+
 // Un paso de un pedido, con hora, IP y navegador: la prueba de entrega ante una disputa.
 function recordEvent(client, orderId, kind, { ip = null, ua = null, detail = {} } = {}) {
   return client.query('INSERT INTO store_order_events(order_id, kind, ip, ua, detail_json) VALUES ($1, $2, $3, $4, $5)',
@@ -537,5 +562,5 @@ function recordEvent(client, orderId, kind, { ip = null, ua = null, detail = {} 
 
 module.exports = {
   countrySet, sellerExceptions, TOKEN_RE, ORDER_ID_RE,
-  conflict, rateLimited, orderHolder, orderPath, recordEvent, salesByCountry, createStore,
+  conflict, rateLimited, orderHolder, orderPath, recordEvent, salesByCountry, storeIssues, createStore,
 };

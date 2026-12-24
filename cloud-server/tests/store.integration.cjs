@@ -272,7 +272,15 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   // pedido, así que la compra sigue en pie.
   const forged = { id: 'ch_forged', payment_intent: 'pi_forged_by_seller', metadata: { beatgaler_order_id: order.orderId } };
   assert.deepEqual((await s.send('charge.refunded', { ...forged, refunded: true }, opts)).results.map((r) => r.outcome), ['IGNORED']);
-  assert.deepEqual((await s.send('charge.dispute.closed', { id: 'dp_f', ...forged, status: 'lost' }, opts)).results.map((r) => [r.outcome, r.code]), [['RETRY', 'PAYMENT_UNKNOWN']]);
+  const waiting = await s.send('charge.dispute.closed', { id: 'dp_f', ...forged, status: 'lost' }, opts);
+  assert.deepEqual(waiting.results.map((r) => [r.outcome, r.code]), [['RETRY', 'PAYMENT_UNKNOWN']]);
+  // Agotados los intentos rápidos, un aviso que espera a su pago se sigue probando cada hora durante 4 días; después queda para el operador.
+  const again = async () => (await s.retryNow()).filter((r) => r.eventId === waiting.id).map((r) => r.outcome);
+  await pool.query('UPDATE store_webhook_events SET attempts = 30 WHERE event_id = $1', [waiting.id]);
+  assert.deepEqual(await again(), ['RETRY']);
+  assert.equal((await one("SELECT state = 'RECEIVED' AND next_attempt_at > now() + interval '50 minutes' AS hourly FROM store_webhook_events WHERE event_id = $1", [waiting.id])).hourly, true);
+  await pool.query("UPDATE store_webhook_events SET received_at = now() - interval '5 days' WHERE event_id = $1", [waiting.id]);
+  assert.deepEqual(await again(), ['FAILED']);
   assert.equal((await orderRow(order.orderId)).status, 'PAID');
   assert.deepEqual(await accessOf(s, token, ['MASTER', 'FILES:0']), ['MASTER:yes', 'FILES:0:yes']);
   // Un aviso del otro modo de Stripe (de prueba, con la clave real) se anota y no hace nada, aunque la firma valga.
@@ -402,6 +410,15 @@ test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; si
   // Vuelve a conectar: en cuanto Stripe dice que cobra, deja de estar desconectado.
   assert.equal((await s.store.refreshSeller({ userId: A.userId })).seller.state, 'READY');
   assert.ok((await s.buy(A, beat, 'BASIC', 2900)).orderId);
+  // Desconecta otra vez y Stripe ya no deja ver aquella cuenta: «Connect again» le abre una nueva en vez de fallar.
+  await s.send('account.application.deauthorized', { id: 'ca_2' }, { account: A.account });
+  s.stripe.fake.revoke(A.account);
+  const relink = await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v1' });
+  const fresh = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [A.userId])).provider_account_id;
+  assert.ok(relink.url.includes(fresh) && fresh !== A.account);
+  assert.equal((await s.store.refreshSeller({ userId: A.userId })).seller.state, 'READY');
+  const viaNew = await s.buy(A, beat, 'BASIC', 2900);
+  assert.equal(s.stripe.sessions.find((x) => x.orderId === viaNew.orderId).account, fresh);
 });
 
 test('lo que ya existía no cambia: un enlace y una copia guardada dan los mismos archivos antes y después de vender; nadie abre a mano una puerta PURCHASE', async () => {
@@ -469,8 +486,17 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   // Una clave de Stripe ausente, mal formada o de prueba en producción no impide arrancar: la tienda monta con los pagos cerrados y lo dice
   // en el registro, sin mostrar la clave.
   const boot = (env) => { const logs = []; const svc = buildStoreServices({ pool, authority: s.m.a, keyring: testKeyring(), fileKeys: s.m.fileKeys, webOrigin: WEB, env, log: (l) => logs.push(l) }); svc.stop(); return [svc.paymentsConfigured, logs.length, logs.join().includes('0123456789')]; };
-  assert.deepEqual([boot({}), boot({ STRIPE_SECRET_KEY: 'not-a-key-0123456789' }), boot({ STRIPE_SECRET_KEY: 'sk_test_0123456789' }), boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_0123456789' }),
-    boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_live_0123456789' })], [[false, 0, false], [false, 1, false], [true, 0, false], [false, 1, false], [true, 0, false]]);
+  assert.deepEqual([boot({}), boot({ STRIPE_SECRET_KEY: 'not-a-key-0123456789' }), boot({ STRIPE_SECRET_KEY: 'sk_test_0123456789', STRIPE_CONNECT_WEBHOOK_SECRET: SECRET }),
+    boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_0123456789', STRIPE_CONNECT_WEBHOOK_SECRET: SECRET }), boot({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_live_0123456789', STRIPE_CONNECT_WEBHOOK_SECRET: SECRET }),
+    // Sin un secreto de avisos con su forma (whsec_…) tampoco se cobra: no habría manera de entregar lo pagado.
+    boot({ STRIPE_SECRET_KEY: 'sk_test_0123456789' }), boot({ STRIPE_SECRET_KEY: 'sk_test_0123456789', STRIPE_CONNECT_WEBHOOK_SECRET: 'sk_test_0123456789' })],
+  [[false, 0, false], [false, 1, false], [true, 0, false], [false, 1, false], [true, 0, false], [false, 1, false], [false, 1, false]]);
+  // Avisos con firma inválida (el secreto no es el de este destino): una línea clara en el registro, no una por aviso, y sin su contenido.
+  const lines = [];
+  const noisy = buildStoreServices({ pool, authority: s.m.a, keyring: testKeyring(), fileKeys: s.m.fileKeys, webOrigin: WEB, stripe: s.stripe, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET }, log: (l) => lines.push(l) });
+  noisy.stop();
+  for (let i = 0; i < 3; i++) await assert.rejects(noisy.webhooks.receive({ rawBody: Buffer.from('{"id":"evt_private_body"}'), signatureHeader: 't=1,v1=00' }));
+  assert.deepEqual([lines.length, /invalid signature/.test(lines[0]), /evt_private_body|v1=/.test(lines.join())], [1, true, false]);
   // Apertura, paso 1: ningún país abierto y solo el @ del propietario. La tienda arranca, él vende, y a cualquier otro se le dice claro.
   const step1 = shop({ sellers: '', handles: `${await handleOf(O)}:MX` });
   const [mine, other] = [await step1.store.sellerStatus({ userId: O.userId }), await step1.store.sellerStatus({ userId: N.userId })];
@@ -555,6 +581,11 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await pool.query('ALTER TABLE store_orders DISABLE TRIGGER USER');
   await pool.query("UPDATE store_orders SET paid_at = now() - interval '13 months' WHERE seller_user_id <> $1 AND paid_at IS NOT NULL", [A.userId]); // lo de otras pruebas, fuera de la ventana
   await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');
+  // Lo que el operador debe mirar: avisos que no se pudieron aplicar y devoluciones sin terminar (solo lectura).
+  await pool.query("INSERT INTO store_webhook_events(event_id, event_type, account_id, payload, state, attempts, last_error_code) VALUES ('evt_stuck_1', 'charge.refunded', $1, '{}', 'FAILED', 12, 'UNEXPECTED')", [A.account]);
+  const issues = (await cli.run(['store-issues'])).result;
+  assert.deepEqual([issues.mode, issues.failedEvents.filter((e) => e.eventId === 'evt_stuck_1').map((e) => [e.type, e.account, e.attempts, e.code]), issues.pendingRefunds.length,
+    (await one("SELECT count(*)::int AS n FROM store_orders WHERE refund_state = 'PENDING'")).n], ['read-only', [['charge.refunded', A.account, 12, 'UNEXPECTED']], 0, 0]);
   assert.deepEqual((await cli.run(['store-sales'])).result.sales, [{ country: 'MX', region: '', orders: 1, amountMinor: 2900 }, { country: 'US', region: 'CA', orders: 1, amountMinor: 2900 }]);
 
   // Lo que el borrado de la cuenta hace con la tienda del vendedor (0120 store_close_seller; el borrado real, en store-account-close.integration.cjs).

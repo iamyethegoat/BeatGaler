@@ -15,6 +15,8 @@ const { ORDER_ID_RE, recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
 
 const MAX_ATTEMPTS = 12;
+const SLOW_RETRY_MS = 3_600_000; // agotados los intentos, lo que aún puede arreglarse solo se sigue probando cada hora…
+const SLOW_RETRY_DAYS = 4; // …durante estos días (más de lo que Stripe reintenta un aviso)
 const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
 const MAX_BODY_BYTES = 256 * 1024;
 const retryDelayMs = (attempts) => Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, attempts - 1));
@@ -45,11 +47,25 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null }
   const { pool, payments, buyerCountries, now, log } = store.parts;
   const iso2 = (v) => (typeof v === 'string' && /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : null);
 
+  // Avisos con firma inválida: una línea por minuto como mucho, con cuántos van; nunca el cuerpo ni la firma.
+  let badSignatures = 0; let badLoggedAt = 0;
+  function badSignature() {
+    badSignatures++;
+    const at = new Date(now()).getTime();
+    if (at - badLoggedAt < 60_000) return;
+    log(`[store] ${badSignatures} webhook(s) rejected: invalid signature (is STRIPE_CONNECT_WEBHOOK_SECRET the secret of this endpoint?)`);
+    badSignatures = 0; badLoggedAt = at;
+  }
+
   // ---------- recibir ----------
   async function receive({ rawBody, signatureHeader } = {}) {
     if (!secret) throw Object.assign(new Error('store webhooks are not configured'), { code: 'WEBHOOK_UNAVAILABLE' });
     if (Buffer.isBuffer(rawBody) && rawBody.length > MAX_BODY_BYTES) throw new StripeError('BODY_TOO_LARGE', { status: 413 });
-    const event = verifyWebhook({ rawBody, signatureHeader, secret, now: () => new Date(now()).getTime() });
+    let event;
+    try { event = verifyWebhook({ rawBody, signatureHeader, secret, now: () => new Date(now()).getTime() }); } catch (error) {
+      if (error instanceof StripeError && error.code === 'SIGNATURE_INVALID') badSignature();
+      throw error;
+    }
     if (!/^[A-Za-z0-9_]{1,255}$/.test(event.id) || event.type.length > 160) throw new StripeError('SIGNATURE_INVALID', { status: 400 });
     // Un aviso de prueba no toca pedidos reales (ni al revés): mismo secreto no implica mismo modo.
     const handled = HANDLED.has(event.type) && (livemode === null || event.livemode === livemode);
@@ -235,7 +251,7 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null }
   async function processOnce() {
     const ev = (await pool.query(`UPDATE store_webhook_events SET attempts = attempts + 1, next_attempt_at = now() + ($1::bigint * interval '1 millisecond')
       WHERE event_id = (SELECT event_id FROM store_webhook_events WHERE state = 'RECEIVED' AND next_attempt_at <= now() ORDER BY received_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1)
-      RETURNING event_id, event_type, payload, attempts`, [60_000])).rows[0];
+      RETURNING event_id, event_type, payload, attempts, received_at > now() - ($2::int * interval '1 day') AS recent`, [60_000, SLOW_RETRY_DAYS])).rows[0];
     if (!ev) return null;
     const close = (state, code = null) => pool.query(`UPDATE store_webhook_events SET state = $2, last_error_code = $3, processed_at = CASE WHEN $2 IN ('PROCESSED', 'IGNORED') THEN now() END
       WHERE event_id = $1`, [ev.event_id, state, code]);
@@ -254,9 +270,12 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null }
           return { eventId: ev.event_id, type: ev.event_type, outcome: 'PROCESSED', code };
         } catch (refundError) { log(`[store] refund of undeliverable order ${error.orderId} failed code=${codeOf(refundError)}`); }
       }
-      if (ev.attempts >= MAX_ATTEMPTS) { await close('FAILED', code); return { eventId: ev.event_id, type: ev.event_type, outcome: 'FAILED', code }; }
+      // Una devolución que Stripe aún no acepta, o una devolución o disputa cuyo «pagado» todavía no llegó, puede arreglarse sola: agotados
+      // los intentos rápidos se sigue probando cada hora durante SLOW_RETRY_DAYS. Lo demás queda FAILED para el operador.
+      const slow = ev.recent && (error instanceof NotReady || error instanceof StripeError);
+      if (ev.attempts >= MAX_ATTEMPTS && !slow) { await close('FAILED', code); return { eventId: ev.event_id, type: ev.event_type, outcome: 'FAILED', code }; }
       await pool.query(`UPDATE store_webhook_events SET last_error_code = $2, next_attempt_at = now() + ($3::bigint * interval '1 millisecond') WHERE event_id = $1`,
-        [ev.event_id, code, retryDelayMs(ev.attempts)]);
+        [ev.event_id, code, ev.attempts >= MAX_ATTEMPTS ? SLOW_RETRY_MS : retryDelayMs(ev.attempts)]);
       return { eventId: ev.event_id, type: ev.event_type, outcome: 'RETRY', code };
     }
   }
