@@ -11,10 +11,19 @@
     <meta property="og:url" content="https://beatgaler.com/" />
     <meta property="og:title" content="BeatGaler — Your beats, organized" />
     <meta property="og:description" content="Your beats, organized. Store, tag and play your music with BeatGaler." />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://beatgaler.com/icons/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="BeatGaler" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="BeatGaler — Your beats, organized" />
     <meta name="twitter:description" content="Your beats, organized. Store, tag and play your music with BeatGaler." />
-    <!-- Pending the owner's logo: icon (SVG + 180/512 PNG), apple-touch-icon and og:image/twitter:image (1200x630). The green box is the «has project» mark, not the logo. -->
+    <!-- The logo: every file comes from scripts/brand/logo.svg (scripts/brand/icons.mjs). -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/favicon-96.png" type="image/png" sizes="96x96" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
     <script>
       // The theme remembered on this device (src/components/appTheme.ts), before anything is painted.
       try { if (localStorage.getItem("beatgaler:web-theme:v1") === "light") document.documentElement.dataset.theme = "light"; } catch {}
