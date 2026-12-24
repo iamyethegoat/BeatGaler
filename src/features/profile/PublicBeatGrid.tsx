@@ -100,7 +100,7 @@ export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepar
       const playing = playingId === beat.beatId;
       if (list) return <div key={beat.beatId} {...gestures(beat)} onPointerEnter={() => rest(beat)}>
         <Row large image={cover ?? PENDING_COVER} title={<button type="button" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay} onFocus={() => rest(beat)} onBlur={cancelRest}>{beat.name}</button>}
-          note={beatNote(beat)} current={currentId === beat.beatId} onClick={() => actions.onPlay?.(beat)} end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
+          note={<><BeatPrice beat={beat} />{beatNote(beat)}</>} current={currentId === beat.beatId} onClick={() => actions.onPlay?.(beat)} end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
             {actions.onDownload && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => pick(beat, "download")} />}
             <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`} {...more(beat)} />
           </div>} />

@@ -10,6 +10,8 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 @media (hover: hover) { button.bgb-price:hover { background: color-mix(in srgb, var(--bg-green) 28%, transparent); } }
 .bgb-sold { font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
 .bg-card-line:has(> .bgb-price) { height: 22px; }
+/* On a row (a folder): it opens the line under the name, as on a card. */
+.bg-row-text > small:has(> .bgb-price) { display: flex; align-items: center; gap: 8px; margin-top: 3px; overflow: visible; }
 /* In the beat's own window. */
 .bgb-buy { margin: 16px 0 0; }
 .bgb-buy.bgb-price { height: 28px; padding: 0 12px 1px; font-size: 13px; }

@@ -8,9 +8,12 @@ import { rememberPurchase, markAccountPurchases } from "../../src/features/store
 import { ClaimOrder } from "../../src/features/store/orders/ClaimOrder";
 import { LicenseText } from "../../src/features/store/orders/LicenseText";
 import { OrderPage } from "../../src/features/store/orders/OrderPage";
-import { createPurchases } from "../../src/features/store/orders/purchases";
+import { LicensedMark, PurchasedLicense } from "../../src/features/store/orders/Purchased";
+import { createPurchases, purchases, type PurchasesApi } from "../../src/features/store/orders/purchases";
+import { openPurchase, usePurchasesInGallery } from "../../src/features/store/orders/usePurchasesInGallery";
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
-import type { MyOrder, Order, StoreClient } from "../../src/features/store/storeClient";
+import type { MyOrder } from "../../src/features/store/buyerApi";
+import type { Order, StoreClient } from "../../src/features/store/storeClient";
 import { ShareApiError } from "../../src/share/shareApi";
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -20,7 +23,7 @@ const FILES: Order["files"] = [
   { slot: "ARTWORK", role: "ARTWORK", filename: "cover.jpg", mime: "image/jpeg", plainSize: 9_000 },
 ];
 const order = (over: Partial<Order> = {}): Order => ({
-  orderId: "o1", status: "PAID", delivered: true, available: true, beatName: "Night Drive", tier: "PREMIUM", licenseName: "Premium", amountMinor: 4900,
+  orderId: "o1", status: "PAID", delivered: true, available: true, beatId: "b1", beatName: "Night Drive", bpm: 92, key: "D minor", tier: "PREMIUM", licenseName: "Premium", amountMinor: 4900,
   seller: { handle: "maya", name: "Maya Sample" }, claimed: false, terms: { text: "# Beat License Agreement" }, files: FILES, ...over,
 });
 const pending = order({ status: "PENDING", delivered: false, available: false, files: [] });
@@ -35,7 +38,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); sessionStorage.clear(); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); purchases.open(null); sessionStorage.clear(); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const draw = (view: ReactElement) => act(async () => { root.render(view); });
 const page = () => document.body.textContent ?? "";
@@ -90,7 +93,7 @@ it("a confirmation that takes long says the page can be closed", async () => {
   expect(page()).toContain("You can close this page");
 });
 
-it("a canceled payment: nothing charged, the same payment or another license; from another tab, the producer's profile", async () => {
+it("a canceled payment: nothing charged, the same payment or another license; from another tab, only the way back to the beat", async () => {
   rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", account: false });
   await open([pending], { canceled: true });
   expect(page()).toContain("You weren't charged.");
@@ -101,7 +104,7 @@ it("a canceled payment: nothing charged, the same payment or another license; fr
   root = createRoot(host);
   await open([pending], { canceled: true });
   expect(button("Continue to payment")).toBeUndefined();
-  expect(link("Back to the beat")).toBe("/maya");
+  expect(link("Back to the beat")).toBe("/maya/b/b1?buy=PREMIUM");
 });
 
 it("canceled=1 left in the address of an order that was paid after all shows the files", async () => {
@@ -160,90 +163,97 @@ it("bought with an account, or already kept in one, it points to the Gallery ins
 });
 
 // ---------- keeping it in an account ----------
+/** The account's Cloud: its library, and what it answers to keeping the purchase. */
+const library = (claim: (init?: RequestInit) => Response) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+  (String(url).endsWith("/orders/claim") ? claim(init) : Response.json({ authority_era: "era", authority_epoch: "7" }))));
 it("«Save» puts the purchase in the account only when pressed, and opens the beat in the Gallery", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ authority_era: "era", authority_epoch: "7" })));
-  const claim = vi.fn(async () => ({ beatId: "copy 1" })), goTo = vi.fn();
-  await draw(<ClaimOrder token={TOKEN} onClose={vi.fn()} client={{ openOrder: async () => ({ order: order() }), claim }} open={goTo} />);
+  const claim = vi.fn((_init?: RequestInit) => Response.json({ beatId: "copy 1" })), goTo = vi.fn();
+  library(claim);
+  await draw(<ClaimOrder token={TOKEN} onClose={vi.fn()} client={{ openOrder: async () => ({ order: order() }) }} open={goTo} />);
   expect(page()).toContain("“Night Drive” with its files and your Premium license.");
   expect(claim).not.toHaveBeenCalled();
   await press("Save");
-  expect(claim).toHaveBeenCalledWith(TOKEN, { era: "era", epoch: "7" });
+  const sent = claim.mock.calls[0][0]!;
+  expect(JSON.parse(String(sent.body))).toEqual({ token: TOKEN });
+  expect(Object.fromEntries(new Headers(sent.headers))).toMatchObject({ "x-catalog-era": "era", "x-catalog-epoch": "7" });
   expect(goTo).toHaveBeenCalledWith("/gallery#copy=copy%201");
 });
 
 it("a purchase already in someone else's account is explained and can not be taken", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ authority_era: "era", authority_epoch: "7" })));
+  library(() => Response.json({ code: "NOT_FOUND" }, { status: 404 }));
   const goTo = vi.fn();
-  await draw(<ClaimOrder token={TOKEN} onClose={vi.fn()} client={{ openOrder: async () => ({ order: order() }), claim: async () => { throw notFound(); } }} open={goTo} />);
+  await draw(<ClaimOrder token={TOKEN} onClose={vi.fn()} client={{ openOrder: async () => ({ order: order() }) }} open={goTo} />);
   await press("Save");
   expect(page()).toContain("This purchase is already in another account.");
   expect(goTo).not.toHaveBeenCalled();
 });
 
 // ---------- in the Gallery ----------
-const mine = (over: Partial<MyOrder> = {}): MyOrder => ({ orderId: "o1", status: "PAID", beatName: "Night Drive", tier: "PREMIUM", delivered: true, copyBeatId: null, orderPath: `/o/${TOKEN}`, ...over });
-const ERA = { era: "e", epoch: "1" };
-const store = (orders: MyOrder[], claim = vi.fn(async (_token: string, _era: unknown) => ({ beatId: "copy-1" }))) => ({ myOrders: vi.fn(async () => ({ orders })), claim }) as unknown as StoreClient & { myOrders: ReturnType<typeof vi.fn>; claim: ReturnType<typeof vi.fn> };
+const mine = (over: Partial<MyOrder> = {}): MyOrder => ({ orderId: "o1", status: "PAID", beatId: "b1", beatName: "Night Drive", tier: "PREMIUM", delivered: true, copyBeatId: null, orderPath: `/o/${TOKEN}`, ...over });
+const account = (orders: MyOrder[], claim = vi.fn(async (_token: string) => "copy-1")) => ({ myOrders: vi.fn(async () => orders), claim, license: vi.fn(async () => "") }) satisfies PurchasesApi;
+const opened = (api: PurchasesApi) => { const purchases = createPurchases(); purchases.open(api); return purchases; };
 
 it("brings to the library what was paid and is missing, once; what was refunded or is still pending is not touched", async () => {
-  const client = store([mine(), mine({ orderId: "o2", copyBeatId: "copy-2" }), mine({ orderId: "o3", status: "REFUNDED" }), mine({ orderId: "o4", status: "PENDING", delivered: false })]);
-  const purchases = createPurchases(client);
-  expect((await purchases.bring(ERA)).map(item => item.orderId)).toEqual(["o1"]);
-  expect(client.claim).toHaveBeenCalledTimes(1);
-  expect(await purchases.bring(ERA)).toEqual([]);
-  expect(client.myOrders).toHaveBeenCalledTimes(1);
+  const api = account([mine(), mine({ orderId: "o2", copyBeatId: "copy-2" }), mine({ orderId: "o3", status: "REFUNDED" }), mine({ orderId: "o4", status: "PENDING", delivered: false })]);
+  const purchases = opened(api);
+  expect((await purchases.bring()).map(item => item.orderId)).toEqual(["o1"]);
+  expect(api.claim).toHaveBeenCalledTimes(1);
+  expect(await purchases.bring()).toEqual([]);
+  expect(api.myOrders).toHaveBeenCalledTimes(1);
   expect(purchases.of("copy-1")?.orderId).toBe("o1");
   expect(purchases.of("copy-2")?.tier).toBe("PREMIUM");
 });
 
 it("a purchase that can't be brought now waits for the next visit and does not stop the others", async () => {
-  const claim = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ beatId: "copy-2" });
+  const claim = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("copy-2");
   const other = "ZbCdEfGhIjKlMnOpQrStUv";
-  const purchases = createPurchases(store([mine(), mine({ orderId: "o2", orderPath: `/o/${other}` })], claim));
-  expect((await purchases.bring(ERA)).map(item => item.orderId)).toEqual(["o2"]);
-  expect((await purchases.bring(ERA)).map(item => item.orderId)).toEqual(["o1"]);
+  const purchases = opened(account([mine(), mine({ orderId: "o2", orderPath: `/o/${other}` })], claim));
+  expect((await purchases.bring()).map(item => item.orderId)).toEqual(["o2"]);
+  expect((await purchases.bring()).map(item => item.orderId)).toEqual(["o1"]);
 });
 
-it("a copy whose license ended is not marked; with the store off nobody asks twice", async () => {
-  const ended = createPurchases(store([mine({ status: "REFUNDED", copyBeatId: "copy-1" })]));
+it("a copy whose license ended is not marked; the purchases of an account end with it, also what it was still waiting for", async () => {
+  const ended = opened(account([mine({ status: "REFUNDED", copyBeatId: "copy-1" })]));
   await ended.look();
   expect(ended.of("copy-1")).toBeUndefined();
-  const myOrders = vi.fn(async () => { throw notFound(); });
-  const off = createPurchases({ myOrders, claim: vi.fn() } as unknown as StoreClient);
-  await off.look();
-  await off.look();
-  expect(myOrders).toHaveBeenCalledTimes(1);
+  let answer = (_orders: MyOrder[]) => {};
+  const slow = { ...account([]), myOrders: () => new Promise<MyOrder[]>(resolve => { answer = resolve; }) };
+  const purchases = opened(slow), waiting = purchases.look();
+  purchases.open(account([]));
+  answer([mine({ copyBeatId: "copy-1" })]);
+  await waiting;
+  expect(purchases.of("copy-1")).toBeUndefined();
+  await purchases.look();
+  expect(purchases.of("copy-1")).toBeUndefined();
 });
 
 it("a bought copy says «Licensed» on its card and opens its contract; any other beat asks nothing", async () => {
-  vi.resetModules();
-  const fetcher = vi.fn(async (url: string) => (url.endsWith("/license") ? Response.json({ text: "# Your contract" }) : Response.json({ orders: [mine({ copyBeatId: "copy-1" })] })));
-  vi.stubGlobal("fetch", fetcher);
-  const { LicensedMark, PurchasedLicense } = await import("../../src/features/store/orders/Purchased");
+  const api = { ...account([mine({ copyBeatId: "copy-1" })]), license: vi.fn(async () => "# Your contract") };
+  purchases.open(api);
   await draw(<LicensedMark beat={{ id: "own" }} />);
-  expect(fetcher).not.toHaveBeenCalled();
+  expect(api.myOrders).not.toHaveBeenCalled();
   await draw(<><LicensedMark beat={{ id: "copy-1", copy: {} }} /><i id="saved"><LicensedMark beat={{ id: "copy-9", copy: {} }} /></i><PurchasedLicense beatId="copy-1" /></>);
   expect(host.querySelector(".bgb-licensed")!.textContent).toBe("Licensed");
   expect(host.querySelector("#saved")!.textContent).toBe("");
   expect(page()).toContain("Premium license");
   expect(link("All files")).toBe(`/o/${TOKEN}`);
   await press("Contract");
+  expect(api.license).toHaveBeenCalledWith("o1");
   expect(document.querySelector(".bgb-license h3")!.textContent).toBe("Your contract");
-  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/orders"))).toHaveLength(1);
+  expect(api.myOrders).toHaveBeenCalledTimes(1);
 });
 
-it("the Gallery brings the purchases of this browser's account at opening and opens the one asked from the Inbox", async () => {
-  vi.resetModules();
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/claim") ? { beatId: "copy-1" } : { orders: [mine()] })));
-  const { usePurchasesInGallery, openPurchase } = await import("../../src/features/store/orders/usePurchasesInGallery");
+it("the Gallery brings the purchases of this browser's account at opening and opens the one asked from the Inbox; without a store, nothing", async () => {
   const refresh = vi.fn(), notify = vi.fn(), getBeat = vi.fn(async () => { throw new Error("only the request matters here"); });
-  const Gallery = () => { usePurchasesInGallery({ context: { authority_era: "e", authority_epoch: "1" }, mutations: { getBeat } as never, setDrawer: vi.fn(), refresh, notify }); return null; };
-  await draw(<Gallery />);
-  expect(fetch).not.toHaveBeenCalled(); // nothing bought here with an account: not even a question
-  act(() => root.unmount());
-  root = createRoot(host);
+  const api = account([mine()]);
+  const Gallery = ({ on }: { on: boolean }) => { usePurchasesInGallery({ api: on ? api : null, mutations: { getBeat } as never, setDrawer: vi.fn(), refresh, notify }); return null; };
+  await draw(<Gallery on />);
+  expect(api.myOrders).not.toHaveBeenCalled(); // nothing bought here with an account: not even a question
   markAccountPurchases();
-  await draw(<Gallery />);
+  await draw(<Gallery on={false} />);
+  await act(async () => openPurchase("o1"));
+  expect(api.myOrders).not.toHaveBeenCalled();
+  await draw(<Gallery on />);
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ text: "“Night Drive” is in your Gallery" })));
   expect(refresh).toHaveBeenCalled();
   await act(async () => openPurchase("o1"));

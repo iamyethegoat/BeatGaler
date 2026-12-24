@@ -1,6 +1,6 @@
 // The producer's side of /store/v1 as the contract tells it (docs/plans/tienda/CONTRATO.md), in memory: for the component tests and the
 // visual fixture. `beats` says which files and visibility each beat has; the rest of the catalog is another double's.
-import type { FileClass, LicenseTier } from "../../src/features/store/seller/licenses";
+import type { FileClass, LicenseTier } from "../../src/features/store/licenses";
 import type { Sale, Seller, SellerState } from "../../src/features/store/seller/sellerApi";
 
 const FILES: Record<LicenseTier, FileClass[]> = { BASIC: ["MP3"], PREMIUM: ["MP3", "WAV"], TRACKOUT: ["MP3", "WAV", "STEMS"], UNLIMITED: ["MP3", "WAV", "STEMS"], EXCLUSIVE: ["MP3", "WAV", "STEMS"] };
@@ -9,9 +9,9 @@ export interface FakeStoreBeat { public: boolean; classes: FileClass[]; soldExcl
 export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ state, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY", payoutsEnabled: state === "READY",
   detailsSubmitted: state === "READY" || state === "RESTRICTED", signedAt: "2026-12-24T00:00:00.000Z", signedTermsVersion: state === "SIGNATURE_REQUIRED" ? "v0" : "v1", ...change });
 
-export function storeServer({ off = false, seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY" }: {
-  /** The store switched off: every route 404. */ off?: boolean; seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; payments?: boolean;
-  /** What the account is once read again in Stripe. */ afterStripe?: SellerState;
+export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, afterStripe = "READY", stripeRefuses = [] }: {
+  seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; payments?: boolean;
+  /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[];
 }) {
   const listings = new Map<string, { tiers: Partial<Record<LicenseTier, number>>; includeProject: boolean }>();
   const calls: { method: string; path: string; body: Record<string, unknown> | null; headers: Headers }[] = [];
@@ -34,12 +34,12 @@ export function storeServer({ off = false, seller = null, beats, sales = [], cou
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
     calls.push({ method, path, body, headers: new Headers(init?.headers) });
-    if (off) return refuse(404, "NOT_FOUND");
     if (path === "/seller") return json(200, status());
     if (path === "/seller/sales") return json(200, { sales });
     if (path === "/seller/refresh") { if (state.seller) state.seller = { ...sellerOf(afterStripe), country: state.seller.country, legalName: state.seller.legalName }; return json(200, status()); }
     if (path === "/seller/onboarding") {
       if (body?.accept !== true) return refuse(400, "INPUT_INVALID", { reason: "ACCEPT_REQUIRED" });
+      if (stripeRefuses.includes(String(body.country))) return refuse(409, "COUNTRY_NOT_AVAILABLE", { role: "SELLER", provider: true });
       state.seller = sellerOf("ONBOARDING", { country: String(body.country), legalName: String(body.legalName) });
       return json(200, { url: "https://connect.stripe.com/setup/s/test" });
     }

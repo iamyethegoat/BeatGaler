@@ -6,9 +6,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BeatPrice, BeatStore, BuyBeat } from "../../src/features/store/buy/BeatStore";
 import LicenseSheet from "../../src/features/store/buy/LicenseSheet";
-import { guessCountry } from "../../src/features/store/buy/countries";
+import { createBuyerApi } from "../../src/features/store/buyerApi";
+import { guessCountry } from "../../src/features/store/countries";
+import { money, type LicenseTier } from "../../src/features/store/licenses";
 import { hasAccountPurchases, isPaymentUrl, purchaseOfOrder } from "../../src/features/store/buy/startedPurchase";
-import { createStoreClient, money, orderToken, type License, type LicenseTier, type StoreClient } from "../../src/features/store/storeClient";
+import { createStoreClient, orderToken, type License, type StoreClient } from "../../src/features/store/storeClient";
+import { PublicBeatGrid } from "../../src/features/profile/PublicBeatGrid";
 import type { PublicBeat } from "../../src/features/profile/publicProfileApi";
 import { ShareApiError } from "../../src/share/shareApi";
 
@@ -63,8 +66,8 @@ const write = (name: string, value: string) => act(async () => {
 const alertText = () => document.querySelector('.bgb-pay [role="alert"]')?.textContent;
 const page = () => document.body.textContent ?? "";
 
-const shelf = (client: StoreClient, { isOwner = false, beats = [beat("b1", "Night Drive"), beat("b2", "Fable"), beat("b3", "Kairo")], open }: { isOwner?: boolean; beats?: PublicBeat[]; open?: PublicBeat } = {}) =>
-  <BeatStore handle="maya" isOwner={isOwner} signedIn={false} coverOf={() => undefined} beat={open} client={client}>
+const shelf = (client: StoreClient, { on = true, isOwner = false, beats = [beat("b1", "Night Drive"), beat("b2", "Fable"), beat("b3", "Kairo")], open }: { on?: boolean; isOwner?: boolean; beats?: PublicBeat[]; open?: PublicBeat } = {}) =>
+  <BeatStore open={on} handle="maya" isOwner={isOwner} signedIn={false} coverOf={() => undefined} beat={open} client={client}>
     {beats.map(item => <article key={item.beatId} id={item.beatId}><BeatPrice beat={item} /></article>)}
     {open && <section id="object"><BuyBeat beat={open} /></section>}
   </BeatStore>;
@@ -81,13 +84,25 @@ it("asks for the prices of a page once, together, and only the beats for sale sh
   expect(cardText("b3")).toBe("");
 });
 
-it("with the store off nothing shows, the beat's window included, and later pages do not ask again", async () => {
-  const client = cloud({ prices: vi.fn(async () => { throw refused(404, "NOT_FOUND"); }) });
-  await draw(shelf(client, { open: beat("b1") }));
-  await draw(shelf(client, { open: beat("b1"), beats: [beat("b1"), beat("b8"), beat("b9")] }));
+it("where the server does not announce the store nothing shows, the beat's window and ?buy included, and nothing is asked", async () => {
+  window.history.replaceState(null, "", "/maya/b/b1?buy=PREMIUM");
+  const client = cloud();
+  await draw(shelf(client, { on: false, open: beat("b1") }));
   expect(host.textContent).toBe("");
-  expect(host.querySelector("button")).toBeNull();
-  expect(client.prices).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("button")).toBeNull();
+  expect(client.prices).not.toHaveBeenCalled();
+  expect(client.offer).not.toHaveBeenCalled();
+});
+
+it("a folder's rows say the price too, and pressing it buys instead of playing", async () => {
+  const onPlay = vi.fn(), client = cloud();
+  await draw(<BeatStore open handle="maya" isOwner={false} signedIn={false} coverOf={() => undefined} client={client}>
+    <PublicBeatGrid list folders={[]} beats={[beat("b1", "Night Drive"), beat("b3", "Kairo")]} actions={{ signedIn: false, onPlay }} isOwner={false} onFolder={vi.fn()} onOpen={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />
+  </BeatStore>);
+  expect([...document.querySelectorAll(".bg-row small")].map(item => item.textContent)).toEqual(["from $2992 BPM · Dm", "92 BPM · Dm"]);
+  await press("Buy Night Drive, from $29");
+  await vi.waitFor(() => expect(client.offer).toHaveBeenCalledWith("maya", "b1"));
+  expect(onPlay).not.toHaveBeenCalled();
 });
 
 it("on your own profile the price is only told: there is nothing to press", async () => {
@@ -116,9 +131,9 @@ it("coming back from the payment page (?buy=PREMIUM) opens the beat with that li
 
 // ---------- the sheet ----------
 async function sheet(over: Partial<Record<keyof StoreClient, unknown>> = {}, { signedIn = false, tier }: { signedIn?: boolean; tier?: LicenseTier } = {}) {
-  const client = cloud(over), leave = vi.fn();
-  await draw(<LicenseSheet client={client} handle="maya" beat={beat("b1", "Night Drive")} tier={tier} signedIn={signedIn} onClose={vi.fn()} leave={leave} />);
-  return { client, leave };
+  const client = cloud(over), leave = vi.fn(), buyer = { checkout: vi.fn(client.checkout as never) };
+  await draw(<LicenseSheet client={client} buyer={buyer as never} handle="maya" beat={beat("b1", "Night Drive")} tier={tier} signedIn={signedIn} onClose={vi.fn()} leave={leave} />);
+  return { client, buyer, leave };
 }
 async function fillIn({ email = true } = {}) {
   await write("legalName", " Sam Sample ");
@@ -134,10 +149,11 @@ it("compares the licenses at a glance: files, limits and price; and the exclusiv
 });
 
 it("without an account: sends what the buyer saw and wrote, remembers the purchase and leaves for the payment page", async () => {
-  const { client, leave } = await sheet({}, { tier: "PREMIUM" });
+  const { client, buyer, leave } = await sheet({}, { tier: "PREMIUM" });
   await fillIn();
   await press("Pay $49.50");
-  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" }, false);
+  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
+  expect(buyer.checkout).not.toHaveBeenCalled();
   expect(leave).toHaveBeenCalledWith(PAY);
   expect(purchaseOfOrder(`/o/${TOKEN}`)).toMatchObject({ beatId: "b1", tier: "PREMIUM", account: false });
   expect(hasAccountPurchases()).toBe(false);
@@ -146,12 +162,11 @@ it("without an account: sends what the buyer saw and wrote, remembers the purcha
 });
 
 it("with an account there is one field less, and the Gallery will know there is a purchase to bring", async () => {
-  const { client } = await sheet({}, { signedIn: true, tier: "BASIC" });
+  const { buyer } = await sheet({}, { signedIn: true, tier: "BASIC" });
   expect(field("email")).toBeNull();
   await fillIn({ email: false });
   await press("Pay $29");
-  expect(client.checkout.mock.calls[0][0]).not.toHaveProperty("email");
-  expect(client.checkout.mock.calls[0][1]).toBe(true);
+  expect(buyer.checkout.mock.calls[0]).toEqual([expect.not.objectContaining({ email: expect.anything() })]);
   expect(hasAccountPurchases()).toBe(true);
 });
 
@@ -228,13 +243,14 @@ it("a license withdrawn meanwhile goes back to the others; an exclusive sold mea
 
 it("a session that ended asks for the email and the same purchase goes on without an account", async () => {
   const checkout = vi.fn().mockRejectedValueOnce(refused(401, "UNAUTHENTICATED")).mockResolvedValue({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` });
-  const { leave } = await sheet({ checkout }, { signedIn: true, tier: "BASIC" });
+  const { buyer, leave } = await sheet({ checkout }, { signedIn: true, tier: "BASIC" });
   await fillIn({ email: false });
   await press("Pay $29");
   expect(alertText()).toMatch(/Your session ended/);
   await write("email", "sam@example.com");
   await press("Pay $29");
-  expect(checkout.mock.calls[1]).toEqual([expect.objectContaining({ email: "sam@example.com" }), false]);
+  expect(buyer.checkout).toHaveBeenCalledTimes(1);
+  expect(checkout.mock.calls[1]).toEqual([expect.objectContaining({ email: "sam@example.com" })]);
   expect(leave).toHaveBeenCalledWith(PAY);
 });
 
@@ -306,8 +322,10 @@ it("the client: public routes travel without credentials; the account's with its
   await client.openOrder(TOKEN);
   expect(fetchImpl.mock.calls[0][0]).toBe("/beatgaler-api/store/v1/public/orders/open");
   expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "POST", credentials: "omit", referrerPolicy: "no-referrer", body: JSON.stringify({ token: TOKEN }) });
-  await client.claim(TOKEN, { era: "e1", epoch: "7" });
-  expect(fetchImpl.mock.calls[1][1]).toMatchObject({ credentials: "same-origin", headers: { "X-Catalog-Era": "e1", "X-Catalog-Epoch": "7", "X-BeatGaler-CSRF": expect.any(String) } });
+  await createBuyerApi({ fetchImpl: fetchImpl as unknown as typeof fetch, baseUrl: () => "https://cloud.invalid/api", token: () => null, csrf: () => "c", headers: () => ({ era: "e1", epoch: "7" }) }).claim(TOKEN);
+  expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.invalid/api/store/v1/orders/claim");
+  expect(fetchImpl.mock.calls[1][1]).toMatchObject({ credentials: "include", body: JSON.stringify({ token: TOKEN }) });
+  expect(Object.fromEntries(new Headers(fetchImpl.mock.calls[1][1]!.headers))).toMatchObject({ "x-catalog-era": "e1", "x-catalog-epoch": "7", "x-beatgaler-csrf": "c" });
   fetchImpl.mockResolvedValueOnce(Response.json({ code: "PRICE_CHANGED", detail: { priceMinor: 3900 } }, { status: 409 }));
   await expect(client.offer("maya", "b1")).rejects.toMatchObject({ status: 409, code: "PRICE_CHANGED", detail: { priceMinor: 3900 } });
 });

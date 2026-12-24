@@ -129,6 +129,9 @@ a.bg-btn { text-decoration: none; }
 
 /* Tag chip. The text is centred by weight: lowercase sits low when centred by its box. */
 /* «Beta» beside BeatGaler's name: quiet, the size of the smallest type whatever the size of the name. */
+.bg-brand { margin-right: auto; color: var(--bg-text-1); font-size: 26px; font-weight: 730; letter-spacing: -.085em; line-height: 1; white-space: nowrap; text-decoration: none; }
+/* On a phone the name goes alone: beside it there is only room for the page's buttons. */
+@media (max-width: 760px) { .bg-brand { font-size: 22px; } .bg-brand > .bg-beta { display: none; } }
 .bg-beta { display: inline-block; margin-left: 8px; padding: 3px 7px 4px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); color: var(--bg-text-2); font: 600 11px/1 var(--bg-font); letter-spacing: .02em; vertical-align: middle; }
 .bg-chip { height: var(--bg-h-28); padding: 0 12px 1.5px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; color: var(--bg-text-1); }
 .bg-chip[data-size="20"] { height: 20px; padding: 0 8px 1.5px; font-size: 11px; }

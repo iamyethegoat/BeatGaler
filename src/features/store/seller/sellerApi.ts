@@ -46,12 +46,12 @@ export type SellerApi = ReturnType<typeof createSellerApi>;
 
 /** What went wrong, in the producer's words. */
 export function sellerErrorText(error: unknown): string {
-  const { code, detail: { reason } } = storeRefusal(error);
+  const { code, detail: { reason, provider } } = storeRefusal(error);
   if (reason === "LEGAL_NAME") return "Write your full legal name.";
   if (reason === "COUNTRY") return "Choose your country.";
   if (reason === "PRICE") return "Prices go from $1 to $10,000.";
   const text = ({
-    COUNTRY_NOT_AVAILABLE: COUNTRY_CLOSED,
+    COUNTRY_NOT_AVAILABLE: provider ? "Stripe doesn't open seller accounts in that country yet. You can choose another." : COUNTRY_CLOSED,
     PROFILE_REQUIRED: "Create your public profile first. That's where your beats are sold.",
     TERMS_CHANGED: "The Store Terms changed. Read them and try again.",
     BEAT_NOT_PUBLIC: "Only public beats can be for sale.",

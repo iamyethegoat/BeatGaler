@@ -17,7 +17,6 @@
 /* BeatGaler: its box and name lead to the Landing, with Log in and Sign up. Quiet: small, greyed, never white like Play.
    A thin bar on top that scrolls away with the page (variant A, chosen by the owner). */
 .sm-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 44px; margin: -28px 0 24px; padding: 0 4px 0 8px; }
-.sm-brand-home { display: inline-flex; align-items: center; gap: 8px; color: var(--bg-text-2); text-decoration: none; font-weight: 600; font-size: 14px; }
 .sm-brand-entry { display: flex; align-items: center; gap: 4px; }
 .sm-brand .bg-btn { color: var(--bg-text-2); }
 /* Where the page sits in the middle of the screen (a beat's link, the missing link), it keeps to the top edge. */

@@ -21,7 +21,7 @@ export interface Checkout { orderId: string; checkoutUrl: string; orderPath: str
 export type OrderStatus = "PENDING" | "PAID" | "DISPUTED" | "REFUNDED" | "REVOKED" | "EXPIRED";
 export interface OrderFile { slot: MediaSlot; role: string | null; filename: string; mime: string | null; plainSize: number }
 export interface Order {
-  orderId: string; status: OrderStatus; delivered: boolean; available: boolean; beatId?: string; beatName: string; bpm?: number | null; key?: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
+  orderId: string; status: OrderStatus; delivered: boolean; available: boolean; /** El id público del beat, el de su perfil. */ beatId: string; beatName: string; bpm: number | null; key: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
   seller: { handle: string; name: string }; claimed: boolean; terms: { text: string }; files: OrderFile[];
 }
 
@@ -54,6 +54,8 @@ export function createStoreClient({ fetchImpl = (...args) => fetch(...args) }: {
     }));
   }
   return {
+    /** Para una página que no es de nadie: apagada, la tienda responde 404 a todo; encendida, que a esta petición le falta algo. */
+    isOpen: () => publicPost("prices", {}).then(() => true, error => { const { status } = storeRefusal(error); return status > 0 && status !== 404; }),
     prices: (handle: string, beatIds: string[]) => publicPost<{ prices: Record<string, BeatPrice> }>("prices", { handle, beatIds }),
     offer: (handle: string, beatId: string) => publicPost<Offer>("offer", { handle, beatId }),
     /** El contrato tal como quedará, con el nombre del comprador por rellenar (Markdown). */

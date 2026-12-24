@@ -10,6 +10,8 @@ import "../design-system/system.css";
 const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
 const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
+const StoreTermsPage = lazy(() => import("../features/design/LANDING/StoreLegalPage").then(page => ({ default: page.StoreTermsPage })));
+const CopyrightPage = lazy(() => import("../features/design/LANDING/StoreLegalPage").then(page => ({ default: page.CopyrightPage })));
 const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
 const SavePage = lazy(() => import("../features/profile/SavePage"));
 const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
@@ -22,11 +24,18 @@ export const WEB_ROUTES: Record<string, () => ReactElement> = {
   "/create": () => <GuestGallery />,
   "/privacy": () => <LegalPage kind="privacy"/>,
   "/terms": () => <LegalPage kind="terms"/>,
+  "/copyright": () => <CopyrightPage />,
+  "/store-terms": () => <StoreTermsPage />,
   "/gallery": () => <AuthenticatedPage initialPhase="login" />,
   "/login": () => <AuthenticatedPage initialPhase="login" />,
   "/save": () => <SavePage />,
   "/collab": () => <CollabPage />,
   "/signup": () => <AuthenticatedPage initialPhase="register" />,
+};
+
+const TITLES: Record<string, string> = {
+  "/": "BeatGaler — Your beats, organized", "/privacy": "Privacy Policy — BeatGaler", "/terms": "Terms of Service — BeatGaler",
+  "/copyright": "Copyright Policy — BeatGaler", "/store-terms": "Store Terms — BeatGaler",
 };
 
 // Quien vuelve con una sesión posible (el marcador o, si el navegador perdió su almacenamiento local, la cookie CSRF; o con un marcador antiguo
@@ -54,7 +63,7 @@ export default function WebExperience() {
     window.addEventListener("pageshow", update);
     return () => { window.removeEventListener("popstate", update); window.removeEventListener("pageshow", update); };
   }, []);
-  useEffect(() => { document.title = path === "/" ? "BeatGaler — Your beats, organized" : path === "/privacy" ? "Privacy Policy — BeatGaler" : path === "/terms" ? "Terms of Service — BeatGaler" : "BeatGaler — Gallery"; }, [path]);
+  useEffect(() => { document.title = TITLES[path] ?? "BeatGaler — Gallery"; }, [path]);
   const profileRoute = parsePublicProfileRoute(path);
   const navigatePublic = (next: string) => {
     window.history.pushState(null, "", next);

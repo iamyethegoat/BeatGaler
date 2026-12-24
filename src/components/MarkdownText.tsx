@@ -1,5 +1,5 @@
 // A legal text on screen (the license, the Store Terms, the Copyright Policy). It arrives as Markdown that only uses titles, paragraphs, lists,
-// quotes, rules, one table of two columns, bold and links: nothing else is understood, and everything is drawn as text, never as HTML.
+// rules, one table of two columns, bold and links: nothing else is understood, and everything is drawn as text, never as HTML.
 import { Fragment, type ReactNode } from "react";
 
 const INLINE = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[\w/-]*)\)/g;
@@ -23,7 +23,6 @@ function block(source: string, titles: number): ReactNode {
   if (source === "---") return <hr />;
   if (every(/^- /)) return <ul>{items(lines, /^- /)}</ul>;
   if (every(/^\d+\. /)) return <ol>{items(lines, /^\d+\. /)}</ol>;
-  if (every(/^>/)) return <blockquote>{lines.map((line, index) => <div key={index}>{inline(line.replace(/^> ?/, ""))}</div>)}</blockquote>;
   if (every(/^\|/)) {
     const rows = lines.map(line => line.split("|").slice(1, -1).map(cell => cell.trim())).filter(cells => cells.some(cell => cell && !/^-+$/.test(cell)));
     return <table><tbody>{rows.map((cells, index) => <tr key={index}>{cells.map((cell, column) => <td key={column}>{inline(cell)}</td>)}</tr>)}</tbody></table>;

@@ -82,7 +82,7 @@ async function tour(t, { short = false } = {}) {
   await t.settings();
   await t.shot('01-selling-conectar');
   await t.type('.bgsl-fields input', 'Alex Rivera');
-  await t.browser.execute(() => { const s = document.querySelector('.bgsl-country select'); s.value = 'MX'; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.bgsl-accept input').click(); });
+  await t.browser.execute(() => { const s = document.querySelector('.bg-country select'); s.value = 'MX'; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('.bgsl-accept input').click(); });
   await t.shot('02-selling-listo-para-stripe');
   await t.bottom();
   await t.shot('03-selling-precios');

@@ -103,7 +103,7 @@ const withArt = { ...api, listBeats: async (...args: Parameters<typeof listBeats
   const page = await listBeats(...args);
   return { ...page, items: page.items.map((beat) => ({ ...beat, ...(store ? { visibility: facts.get(beat.id)?.public ? "PUBLIC" : "PRIVATE", hasWav: facts.get(beat.id)?.classes.includes("WAV"), hasStems: facts.get(beat.id)?.classes.includes("STEMS") } : { visibility: beat.id === "g0" ? "PUBLIC" : undefined }), artwork: ref(beat.id), hasArtwork: true })) };
 } };
-const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true, ...(store ? {} : { store: false }), ...(looks ? { looks: true } : {}) } };
+const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true, ...(store ? { store: true } : {}), ...(looks ? { looks: true } : {}) } };
 const made = createCatalogServices({ api: withArt as never, accountId: "u1", fetchImpl, baseUrl: () => `${window.location.origin}/api`, token: () => "tok", csrf: () => "c", context });
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 

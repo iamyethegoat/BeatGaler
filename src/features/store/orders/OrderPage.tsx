@@ -78,7 +78,7 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
   if (!order) return <ShareSkeleton kind="link" />;
 
   const { beatId, tier, seller: { handle } } = order;
-  const beatPath = beatId && handle ? buyPath({ handle, beatId, tier }) : started ? buyPath(started) : handle ? `/${handle}` : "/";
+  const beatPath = buyPath({ handle, beatId, tier });
   if (order.status === "PENDING" && canceled) return <Shell>
     <Head title="Payment canceled" text="You weren't charged." />
     <div className="bgb-order-acts">

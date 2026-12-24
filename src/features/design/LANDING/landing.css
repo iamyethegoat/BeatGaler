@@ -68,6 +68,9 @@
 .lab-legal-content h2 { color:var(--lab-ink); font-size:23px; line-height:1.3; letter-spacing:-.025em; margin:40px 0 12px; }
 .lab-legal-content h3 { color:var(--lab-ink); font-size:17px; margin:20px 0 8px; }
 .lab-legal-content p+p { margin-top:14px; }
+.lab-legal-content :is(ul,ol) { margin:14px 0; padding-left:24px; }
+.lab-legal-content li+li { margin-top:8px; }
+.lab-legal-content hr { margin:40px 0; border:0; border-top:1px solid var(--lab-hairline); }
 .lab-legal-content .lab-legal-eyebrow { font-size:14px; color:var(--lab-muted); }
 .lab-legal-content .lab-legal-updated { font-size:13px; color:var(--lab-muted); margin:0 0 32px; }
 @media(max-width:720px) {

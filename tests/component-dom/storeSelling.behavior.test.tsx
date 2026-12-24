@@ -10,7 +10,7 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
 import { SellingPane } from "../../src/features/store/seller/SellingPane";
 import { sellBeats, bulkText } from "../../src/features/store/seller/bulkSell";
-import { listingTiers, SUGGESTED } from "../../src/features/store/seller/licenses";
+import { listingTiers, SUGGESTED } from "../../src/features/store/seller/prices";
 import { createSelectedBeatsReader, type SaleBeat } from "../../src/features/store/seller/selectedBeats";
 import { createSellerApi, type Sale } from "../../src/features/store/seller/sellerApi";
 import { openSales } from "../../src/features/store/seller/storeReturn";
@@ -69,7 +69,7 @@ async function mountGallery(store: Partial<Parameters<typeof storeServer>[0]> = 
     return { ...page, items: page.items.map((beat) => { const { visibility, hasWav, hasStems } = shown(Number(beat.id.slice(1))); return { ...beat, visibility, hasWav, hasStems }; }) };
   } };
   const real = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: server.fetchOver(catalogFetch), baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c",
-    context: { authority_era: LIB.era, authority_epoch: LIB.epoch, capabilities: { visibility: true, ...capabilities } } });
+    context: { authority_era: LIB.era, authority_epoch: LIB.epoch, capabilities: { visibility: true, store: true, ...capabilities } } });
   const profile = { getMine: async () => ({ profile: { handle: "alex" }, suggestion: "alex" }) } as unknown as MyProfileApi;
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={{ ...real, profile }} accountId="u1" context={{ authority_era: LIB.era, authority_epoch: LIB.epoch, revision: "1" }} viewportHeightFallback={800} /></div>);
   teardown = () => act(async () => { await real.teardown(); });
@@ -85,18 +85,14 @@ async function mountGallery(store: Partial<Parameters<typeof storeServer>[0]> = 
 }
 
 describe("the store is off", () => {
-  it("nothing of it shows: neither in Edit nor on a selection", async () => {
-    const g = await mountGallery({ off: true });
-    expect(g.server.calls.map((call) => call.path)).toEqual(["/seller"]);
+  it("nothing of it is asked nor shows: neither in Edit nor on a selection", async () => {
+    const g = await mountGallery({}, { store: undefined });
     await g.openEdit("g1");
     expect(saleRow()).toBeNull();
     expect(document.body.textContent).not.toMatch(/For sale|Stems/);
     await press(document.querySelector('[data-beat-object] ~ * [aria-label="Close"], [aria-label="Close"]'));
     await g.select("g0");
     expect(byText("Sell")).toBeUndefined();
-  });
-  it("announced off: no request", async () => {
-    const g = await mountGallery({}, { store: false });
     expect(g.server.calls).toEqual([]);
   });
 });
@@ -137,6 +133,19 @@ describe("Settings → Selling", () => {
     write(document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!, "OTHER");
     expect(document.body.textContent).toContain("isn't available in your country yet");
     expect(byText("Connect Stripe")).toBeUndefined();
+  });
+  it("a country Stripe itself refuses is explained, and another can be chosen right there", async () => {
+    const h = await pane({ stripeRefuses: ["MX"] });
+    const country = document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!;
+    write(country, "MX");
+    write(document.querySelector<HTMLInputElement>('input[autocomplete="name"]')!, "Alex Rivera");
+    await press(document.querySelector('.bgsl-accept input'));
+    await press(byText("Connect Stripe"));
+    expect(document.body.textContent).toContain("Stripe doesn't open seller accounts in that country yet");
+    expect(h.go).not.toHaveBeenCalled();
+    write(country, "US");
+    await press(byText("Connect Stripe"));
+    expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
   });
   it("Stripe is still checking: «Check again» reads it again and says «Ready to sell»; from there, straight to choosing beats", async () => {
     const h = await pane({ seller: sellerOf("RESTRICTED") });

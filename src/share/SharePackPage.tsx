@@ -10,6 +10,7 @@
 //  - Descargas: MP3 por beat cuyo MASTER está listo; «Download all» en un ZIP sin compresión, con su avance en el botón.
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
+import { Brand } from "../design-system/Brand";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { Button, Icon, List, MenuButton, Row } from "../design-system/components";
@@ -64,7 +65,7 @@ export function ShareBrand() {
   const { signedIn } = useVisitorLogin();
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">
-      <a className="sm-brand-home" href="/" aria-label="BeatGaler home">beat galer</a>
+      <Brand />
       <span className="sm-brand-entry">{signedIn ? <a className="bg-btn" data-size="36" href="/gallery">Open Gallery</a> : <>
         <a className="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a className="bg-btn" data-size="36" href="/signup">Sign up</a></>}</span>
     </nav>

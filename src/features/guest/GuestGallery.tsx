@@ -19,7 +19,7 @@ import { useCatalogFileDrop } from "../library/catalog/useCatalogFileDrop";
 import { browserGuestBeatBox, GUEST_BOX_CAPACITY, guestAsBeat, guestPlayback, type GuestBeat, type GuestBeatBox, type GuestBeatMeta } from "./guestBeatBox";
 import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { BetaTag } from "../../design-system/BetaTag";
+import { Brand } from "../../design-system/Brand";
 import { Button, GlassObject } from "../../design-system/components";
 import "../library/catalog/catalog-gallery.css";
 import "../phone/phone-gallery.css";
@@ -161,7 +161,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
     // The same page shell as the real Gallery (header, page width, veil), with the visitor's own controls only.
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-guest-gallery="true" data-public-page-ready="true">
       <GalleryHeader>
-        <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={openInApp}>beat galer<BetaTag /></a>
+        <Brand onClick={openInApp} />
         <a className="bg-btn" data-float="" href="/gallery" onClick={openInApp}>Log in</a>
         <a className="bg-btn" data-variant="primary" href="/signup" onClick={openInApp}>Sign up</a>
       </GalleryHeader>

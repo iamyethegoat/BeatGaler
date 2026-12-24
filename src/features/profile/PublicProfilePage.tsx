@@ -4,7 +4,7 @@ import { Collection } from "../../share/Collection";
 import { useQueueControls } from "../../share/useQueueControls";
 import { VisitorPlayer } from "../../share/VisitorPlayer";
 import { publicCopy } from "./publicCopy";
-import { BetaTag } from "../../design-system/BetaTag";
+import { Brand } from "../../design-system/Brand";
 import { Button, MenuButton } from "../../design-system/components";
 import { pickCoverIds } from "../../design-system/pileCovers";
 import { GalleryHeader } from "../library/shell/GalleryHeader";
@@ -256,7 +256,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     <GalleryHeader>
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} />
-          : <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={event => { event.preventDefault(); onNavigate("/"); }}>beat galer<BetaTag /></a>}
+          : <Brand onClick={event => { event.preventDefault(); onNavigate("/"); }} />}
       {tags.length ? <ProfileTags tags={tags} colors={tagColors} chosen={tag} onChoose={setTag} /> : <span className="bgp-gap" />}
       <div className="bgs-tools">
         {!folder && !beat && !empty && <SearchToggle value={search} onChange={setSearch} />}

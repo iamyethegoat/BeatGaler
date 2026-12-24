@@ -254,14 +254,14 @@ describe("visitor's page", () => {
   it("brand on top: BeatGaler leads to the Landing, with Log in and Sign up", async () => {
     await show(PACK);
     const links = [...host.querySelectorAll(".sm-brand a")].map((a) => [a.textContent, a.getAttribute("href")]);
-    expect(links).toEqual([["beat galer", "/"], ["Log in", "/login"], ["Sign up", "/signup"]]);
+    expect(links).toEqual([["beat galerBeta", "/"], ["Log in", "/login"], ["Sign up", "/signup"]]);
   });
 
   it("brand on top with a session in this browser: no Log in or Sign up, Open Gallery instead", async () => {
     localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
     await show(LINK);
     const links = [...host.querySelectorAll(".sm-brand a")].map((a) => [a.textContent, a.getAttribute("href")]);
-    expect(links).toEqual([["beat galer", "/"], ["Open Gallery", "/gallery"]]);
+    expect(links).toEqual([["beat galerBeta", "/"], ["Open Gallery", "/gallery"]]);
   });
 
   it("brand on top: a session that begins in another tab (Report's log in) takes the place of Log in when the page comes back", async () => {
