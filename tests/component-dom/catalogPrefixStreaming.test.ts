@@ -13,6 +13,7 @@ import { CIPHER_CHUNK_BYTES, cipherSizeOf } from "../../src/features/library/cat
 import { P, sameBytes } from "../helpers/bge1Fixture";
 import { createBge1Telegram, type Bge1Telegram, type WireEncryption } from "../helpers/bge1Telegram";
 import { bytesOf } from "../helpers/testUtils";
+import { FakeManagedMediaSource } from "../helpers/fakeMediaSource";
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 function sink() { const got: Uint8Array[] = []; let ended = false; let failed: Error | null = null; let duration: number | null = null; const s: StreamSink = { append: async (b) => { got.push(b.slice()); }, end: async () => { ended = true; }, fail: (e) => { failed = e; }, setDuration: (d) => { duration = d; } }; return { s, got, get ended() { return ended; }, get failed() { return failed; }, get duration() { return duration; }, all: () => { const n = got.reduce((x, b) => x + b.length, 0); const o = new Uint8Array(n); let p = 0; for (const b of got) { o.set(b, p); p += b.length; } return o; } }; }
@@ -95,7 +96,7 @@ describe("feedStream", () => {
 describe("catalogMediaClient.acquireStream sobre objetos BGE1", () => {
   const file = bytesOf(700_000, 9); const fsha = sha(file);
   const accessOf = (encryption: WireEncryption | null, over: Record<string, unknown> = {}) => ({ fileId: "f-1", beatId: "b-1", role: "MASTER", slotKey: "MASTER", revision: "1", filename: "a.mp3", mime: "audio/mpeg", plainSize: file.length, plainSha256: fsha, cacheKey: "u:1:b-1:f-1:1", epoch: "1", revisionLibrary: "1", ttlMs: 600000, encryption, ...over });
-  async function harness({ split, accessGate = null, manifest = null, bytesOnly = false, cache = createPrefixCache({ backend: "memory" }), access = (e: WireEncryption) => accessOf(e) as unknown }: { split?: number[]; accessGate?: Promise<void> | null; manifest?: unknown; bytesOnly?: boolean; cache?: ReturnType<typeof createPrefixCache>; access?: (e: WireEncryption) => unknown } = {}) {
+  async function harness({ split, accessGate = null, manifest = null, bytesOnly = false, browserMse = false, cache = createPrefixCache({ backend: "memory" }), access = (e: WireEncryption) => accessOf(e) as unknown }: { split?: number[]; accessGate?: Promise<void> | null; manifest?: unknown; bytesOnly?: boolean; /** Sin dobles de MSE: el cliente elige la fuente del navegador. */ browserMse?: boolean; cache?: ReturnType<typeof createPrefixCache>; access?: (e: WireEncryption) => unknown } = {}) {
     const tg: Bge1Telegram = createBge1Telegram(); const enc = await tg.storeFile(file, split ? { split } : {});
     const reads: Array<{ offset: number; length: number; priority?: string }> = []; const posts: unknown[] = []; let accesses = 0; let portCalls = 0; let blobUses = 0; const refs: unknown[] = [];
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -112,7 +113,7 @@ describe("catalogMediaClient.acquireStream sobre objetos BGE1", () => {
       return bytesOnly ? { get blob() { blobUses++; return r.blob; }, bytes: r.bytes, sha256: r.sha256 } : r; // como el puerto real: Blob perezoso
     } };
     const k = sink(); let closed = 0;
-    const client = createCatalogMediaClient({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "t", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct, prefixCache: cache, mseSupported: () => true, createSink: () => ({ ...k.s, url: "blob:mse-1", close: () => { closed++; } }), createObjectURL: () => "blob:recent", revokeObjectURL: () => {} });
+    const client = createCatalogMediaClient({ fetchImpl, baseUrl: () => "https://cloud.invalid/api", token: () => "t", csrf: () => "c", headers: () => ({ era: "e", epoch: "1" }), accountId: () => "acc", direct, prefixCache: cache, ...(browserMse ? {} : { mseSupported: () => true, createSink: () => ({ ...k.s, url: "blob:mse-1", close: () => { closed++; } }) }), createObjectURL: () => "blob:recent", revokeObjectURL: () => {} });
     return { client, cache, tg, enc, reads, posts, refs, k, closed: () => closed, accesses: () => accesses, portCalls: () => portCalls, blobUses: () => blobUses };
   }
   type H = Awaited<ReturnType<typeof harness>>;
@@ -154,6 +155,44 @@ describe("catalogMediaClient.acquireStream sobre objetos BGE1", () => {
     const [, both] = await Promise.all([h.client.prefetch("f-1"), h.client.acquireStream("f-1", "player")]);
     expect(h.accesses()).toBe(1);
     expect(await both.stream!).toMatchObject({ prefixUsed: true });
+  });
+
+  it("precarga sin prefijo en este navegador: lo lee de Telegram una vez, de fondo, y lo guarda; Next arranca desde él, también si llega a mitad de la lectura", async () => {
+    const head = { offset: 0, length: PREFIX_BYTES, priority: "background" };
+    const h = await harness();
+    await h.client.prefetch("f-1");
+    expect(h.reads).toEqual([head]); expect((await h.cache.get("acc", fsha))!.bytes).toEqual(file.subarray(0, PREFIX_BYTES));
+    await h.client.prefetch("f-1"); expect(h.reads).toEqual([head]); // ya está: no se vuelve a leer
+    const lease = await h.client.acquireStream("f-1", "player");
+    expect(await lease.stream!).toMatchObject({ prefixUsed: true, verified: true, networkBytes: file.length - PREFIX_BYTES }); expect(sameBytes(h.k.all(), file)).toBe(true);
+    expect(h.reads[1]).toEqual({ offset: PREFIX_BYTES, length: 4 * P, priority: "audio" }); expect(h.reads.filter((r) => r.offset === 0)).toEqual([head]);
+    // Next mientras la precarga aún lee: espera esa lectura, no pide el prefijo otra vez
+    const mid = await harness();
+    const [, next] = await Promise.all([mid.client.prefetch("f-1"), mid.client.acquireStream("f-1", "player")]);
+    expect(await next.stream!).toMatchObject({ prefixUsed: true, verified: true }); expect(mid.reads.filter((r) => r.offset === 0)).toEqual([head]); expect(mid.accesses()).toBe(1);
+    // lo que no suena por streaming (un WAV) no tiene prefijo que adelantar; y si Telegram falla, la precarga no rompe nada: Next lo lee
+    const wav = await harness({ access: (e) => accessOf(e, { mime: "audio/wav", filename: "a.wav" }) });
+    await wav.client.prefetch("f-1"); expect(wav.reads).toEqual([]);
+    const down = await harness(); const read = vi.spyOn(down.tg.port, "read").mockRejectedValueOnce(new Error("offline"));
+    await down.client.prefetch("f-1"); expect(read).toHaveBeenCalledTimes(1); expect(await down.cache.has("acc", fsha)).toBe(false);
+    expect(await (await down.client.acquireStream("f-1", "player")).stream!).toMatchObject({ prefixUsed: false, verified: true });
+  });
+
+  it("iPhone (ManagedMediaSource, sin MediaSource): la galería suena por streaming desde el prefijo, no con el archivo entero", async () => {
+    const sources: FakeManagedMediaSource[] = [];
+    vi.stubGlobal("ManagedMediaSource", FakeManagedMediaSource);
+    // El <audio> de la galería lleva `disableRemotePlayback` (useAudio): la fuente se abre al asignarle la URL.
+    vi.spyOn(URL, "createObjectURL").mockImplementation((ms) => { sources.push(ms as unknown as FakeManagedMediaSource); sources[0].attach({ disableRemotePlayback: true }); return "blob:managed"; });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    try {
+      expect(typeof MediaSource).toBe("undefined");
+      const h = await harness({ browserMse: true });
+      const lease = await h.client.acquireStream("f-1", "player");
+      expect(lease.url).toBe("blob:managed"); expect(h.reads).toEqual([]); // URL inmediata: aún no se ha leído nada
+      expect(await lease.stream!).toMatchObject({ verified: true }); expect(sources[0]).toBeInstanceOf(FakeManagedMediaSource);
+      expect(sources[0].appended[0].length).toBe(PREFIX_BYTES); expect(sameBytes(sources[0].all(), file)).toBe(true); expect(sources[0].ended).toBe(true);
+      expect(h.reads[0]).toEqual({ offset: 0, length: PREFIX_BYTES, priority: "audio" });
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
   });
 
   it("con el hash del manifiesto MAIN el prefijo local se lee mientras llega la concesión; si la concesión dice otro hash, ese prefijo no se usa", async () => {

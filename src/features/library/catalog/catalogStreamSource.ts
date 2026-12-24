@@ -11,8 +11,7 @@
 //  - MSE `audio/mpeg`: el analizador del navegador re-sincroniza frames, así que un corte en un byte arbitrario es válido SOLO si los trozos se
 //    añaden en orden y contiguos (comprobado en Chrome real: E71). Nunca se añaden trozos fuera de orden ni de otra versión.
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
-//  - Ola 3 (W3): la página del visitante elige con `mp3MediaSource` también `ManagedMediaSource` (iPhone) y lo pasa a `createMseSink`; la
-//    galería del dueño sigue con `mseSupportsMp3` y `MediaSource`.
+//  - `mp3MediaSource` elige `MediaSource` o, en iPhone, `ManagedMediaSource`: lo usan la página del visitante y la galería del dueño.
 import { Sha256 } from "./catalogSha256";
 import { NATIVE_DIGEST_MAX_BYTES, sha256Digest } from "./catalogDigest";
 import { PLAIN_CHUNK_BYTES } from "./catalogFileCipher";
@@ -111,10 +110,6 @@ export async function feedStream(o: FeedOptions): Promise<FeedResult> {
   } finally { file = null; }
 }
 
-export function mseSupportsMp3(): boolean {
-  return typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function" && MediaSource.isTypeSupported("audio/mpeg");
-}
-
 /** Constructor que instancia `createMseSink`: `MediaSource` o `ManagedMediaSource` (misma interfaz). */
 export type MediaSourceCtor = { new (): MediaSource; isTypeSupported(type: string): boolean };
 /** MSE para MP3: `MediaSource` o, si no lo hay (iPhone, iOS ≥ 17.1), `ManagedMediaSource`; `managed` exige `disableRemotePlayback` en el audio. */
@@ -127,7 +122,7 @@ export function mp3MediaSource(scope: object = globalThis): { ctor: MediaSourceC
 }
 
 /** Sumidero MSE: URL de objeto inmediata; los trozos se añaden en orden; cuota llena → espera a que el navegador libere lo ya reproducido. */
-export function createMseSink({ createURL = (ms: MediaSource) => URL.createObjectURL(ms), revokeURL = (u: string) => URL.revokeObjectURL(u), quotaRetries = 120, quotaWaitMs = 500, mediaSource = MediaSource as MediaSourceCtor } = {}): StreamSink & { url: string; close(): void } {
+export function createMseSink({ createURL = (ms: MediaSource) => URL.createObjectURL(ms), revokeURL = (u: string) => URL.revokeObjectURL(u), quotaRetries = 120, quotaWaitMs = 500, mediaSource = mp3MediaSource()!.ctor } = {}): StreamSink & { url: string; close(): void } {
   const ms = new mediaSource(); const url = createURL(ms);
   let sb: SourceBuffer | null = null; let closed = false; let pendingDuration: number | null = null;
   const opened = new Promise<void>((resolve) => ms.addEventListener("sourceopen", () => resolve(), { once: true }));

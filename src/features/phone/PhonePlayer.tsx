@@ -1,6 +1,6 @@
 // The player on a phone, on the desktop playbar's own wiring (PlayerProps): a small glass capsule over the Gallery and, on a tap,
-// the large player as a sheet. The title (small) and the cover (large) also swipe sideways to the previous or next beat.
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
+// the large player as a sheet. The title (small, only its words move) and the cover (large) also swipe sideways to the previous or next beat.
+import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
 import { Artwork } from "../../components/ui";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
 import { Button, GlassObject, Icon, Overlay } from "../../design-system/components";
@@ -11,26 +11,19 @@ import type { AudioClock } from "../../hooks/useAudio";
 import queuePng from "../../assets/player-icons/music.note.list.png";
 import backwardFillPng from "../../assets/player-icons/backward.fill.png";
 import forwardFillPng from "../../assets/player-icons/forward.fill.png";
-import quietPng from "../../assets/player-icons/speaker.fill.png";
-import loudPng from "../../assets/player-icons/speaker.3.fill.png";
 import { PhoneMenuSheet } from "./PhoneMenuSheet";
 import "./phone-player.css";
 
 /** A sideways swipe changes the beat past this distance (px) or this speed (px/ms). */
 const SWIPE_PX = 64, SWIPE_SPEED = .4;
-
-/** iOS leaves the volume to the phone's buttons: an audio element there ignores what a page writes. */
-function volumeWritable() {
-  const probe = document.createElement("audio");
-  try { probe.volume = .5; } catch { return false; }
-  return probe.volume === .5;
-}
+/** A swipe whose beat never came (nothing before or after it) gives the old one back after this long. */
+const SWIPE_GIVE_UP_MS = 1500;
 
 /** The beat shown where it can be swiped sideways for the next or the previous one: it follows the finger and the new one comes in
  *  from the side it was called from. `pull`: it is also where its sheet is pulled down from (phoneLayers.ts), so a finger that goes
  *  up or down is the sheet's. `end` stays still beside it. */
-function BeatSwipe({ beatId, step, onTap, pull = false, end, children, ...div }: HTMLAttributes<HTMLDivElement> & {
-  beatId: string; step: ((by: 1 | -1) => void) | null; onTap?: () => void; pull?: boolean; end?: ReactNode;
+function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...div }: HTMLAttributes<HTMLDivElement> & {
+  beatId: string; step: ((by: 1 | -1) => void) | null; onTap?: () => void; pull?: boolean; lead?: ReactNode; end?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   /** The gesture is this one's (sideways) or the sheet's; null until the finger's first step says. */
@@ -50,14 +43,22 @@ function BeatSwipe({ beatId, step, onTap, pull = false, end, children, ...div }:
       if (node) { node.style.transition = "none"; node.style.transform = `translateX(${step ? dx : dx * .2}px)`; }
     },
     end(dx, _dy, vx) {
-      const by = dx < 0 ? 1 : -1;
-      if (mine.current && step && (Math.abs(dx) > SWIPE_PX || vx * -by > SWIPE_SPEED)) { ref.current!.dataset.dir = by > 0 ? "next" : "prev"; step(by); }
-      slide()?.removeAttribute("style");
+      const by = dx < 0 ? 1 : -1, node = slide();
+      if (mine.current && step && (Math.abs(dx) > SWIPE_PX || vx * -by > SWIPE_SPEED)) {
+        ref.current!.dataset.dir = by > 0 ? "next" : "prev";
+        // The beat that was swiped away goes on out of sight: the next one comes in when it is the player's (a new slide), and
+        // this one is never seen coming back. Should no other beat come (nothing after it), it returns.
+        if (node) { node.style.transition = ""; node.style.transform = `translateX(${-by * 60}%)`; node.style.opacity = "0"; }
+        window.setTimeout(() => { if (slide() === node) node?.removeAttribute("style"); }, SWIPE_GIVE_UP_MS);
+        step(by);
+        return;
+      }
+      node?.removeAttribute("style");
     },
     tap: onTap,
   });
   // A beat that came in after a swipe forgets its side, so the one after it (the song ended) just appears.
-  return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}><div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div>{end}</div>;
+  return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}>{lead}<div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div>{end}</div>;
 }
 
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -85,11 +86,10 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
 }
 
 export function PhonePlayer(props: PlayerProps) {
-  const { beat, playing, clock, progress, volume, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
-    onToggle, onSeek, onPrev, onNext, onVolumeChange, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
+  const { beat, playing, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
+    onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
-  const [canSetVolume] = useState(volumeWritable);
   const seek = useRef<HTMLDivElement | null>(null);
   const step = controlsDisabled ? null : (by: 1 | -1) => (by > 0 ? onNext : onPrev)();
   const close = () => { setOpen(false); setMenu(false); if (showQueue) onToggleQueue(); };
@@ -103,8 +103,7 @@ export function PhonePlayer(props: PlayerProps) {
       <div className="bg-root bgp-dock">
         <BeatSwipe className="bgp-mini" beatId={beat.id} step={step} onTap={() => setOpen(true)} role="button" tabIndex={0} aria-label={`Now playing: ${beat.name}`}
           onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setOpen(true); } }}
-          end={<Button variant="bare" icon={toggleIcon} label={toggle} onClick={onToggle} />}>
-          <Artwork beat={beat} size={40} radius={8} />
+          lead={<Artwork beat={beat} size={44} radius={8} />} end={<Button variant="bare" icon={toggleIcon} label={toggle} onClick={onToggle} />}>
           <div className="bgp-now"><b>{beat.name}</b><small>{meta}</small></div>
         </BeatSwipe>
         {onAddBeat && <Button className="bgp-add" float icon="plus" label="Add beat" onClick={onAddBeat} />}
@@ -129,13 +128,6 @@ export function PhonePlayer(props: PlayerProps) {
                 <button type="button" aria-label="Next" disabled={controlsDisabled} onClick={onNext}><PlaybarSymbol src={forwardFillPng} size={30} /></button>
                 <button type="button" aria-label="Repeat" aria-pressed={repeatMode !== "off"} disabled={controlsDisabled} onClick={onCycleRepeat}><RepeatIcon mode={repeatMode} /></button>
               </div>
-              {canSetVolume && (
-                <label className="bgp-volume" style={{ "--v": volume } as CSSProperties}>
-                  <PlaybarSymbol src={quietPng} size={18} />
-                  <input type="range" aria-label="Volume level" min={0} max={1} step={0.01} value={volume} onChange={(event) => onVolumeChange(Number(event.target.value))} />
-                  <PlaybarSymbol src={loudPng} size={18} />
-                </label>
-              )}
             </div>
           </GlassObject>
         </Overlay>

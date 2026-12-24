@@ -4,6 +4,7 @@ import { playTrace } from "../features/playback/playTrace";
 import { invalidateAllWebPlaybackIntents, invalidateWebPlaybackIntentForBeat, preparedWebPlaybackIntentIdForUrl, shouldAcceptWebPlaybackRequest } from "../features/playback/webPlaybackIntent";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "../features/cloud/webTransportEvents";
 import { markSoundStarted } from "../features/playback/firstSound";
+import { mp3MediaSource } from "../features/library/catalog/catalogStreamSource";
 
 let silentGestureUrl: string | null = null;
 
@@ -81,7 +82,10 @@ export function useAudio(onUnavailable?: () => void) {
   const [clock] = useState(createAudioClock);
 
   const getAudio = useCallback(() => {
-    if (!audioRef.current) { audioRef.current = new Audio(); audioRef.current.volume = 0.75; }
+    if (!audioRef.current) {
+      const audio = audioRef.current = new Audio(); audio.volume = 0.75;
+      if (mp3MediaSource()?.managed) audio.disableRemotePlayback = true; // iPhone: sin esto Safari no abre ManagedMediaSource (streaming de MP3)
+    }
     return audioRef.current;
   }, []);
   const isAudioPaused = useCallback(() => audioRef.current?.paused ?? true, []);

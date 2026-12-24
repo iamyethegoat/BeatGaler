@@ -51,7 +51,7 @@ it("pequeño: título, play/pausa y «+», sin botones de anterior ni siguiente;
 });
 
 it("pequeño: deslizar a la izquierda pasa al siguiente y a la derecha al anterior; poco o desde el borde, nada", () => {
-  const { mini, on, swipe } = player();
+  const { mini, on, swipe, show } = player();
   swipe(mini, 200, -30);
   swipe(mini, 10, 120);   // the left edge belongs to the browser's «back»
   swipe(mini, 380, -120); // and the right one to its «forward»
@@ -63,7 +63,11 @@ it("pequeño: deslizar a la izquierda pasa al siguiente y a la derecha al anteri
   expect(on.onPrev).toHaveBeenCalledTimes(1);
   swipe(mini, 200, -30, { ms: 40 }); // short but fast
   expect(on.onNext).toHaveBeenCalledTimes(2);
+  // The beat swiped away stays out of sight (it never comes back into view) until the next one is the player's.
+  expect(mini.querySelector<HTMLElement>("[data-slide]")!.style.opacity).toBe("0");
+  show({ beat: second });
   expect(mini.querySelector<HTMLElement>("[data-slide]")!.style.transform).toBe("");
+  expect(mini.querySelector<HTMLElement>("[data-slide]")!.textContent).toContain(second.name);
 });
 
 it("un solo beat: deslizar no cambia nada y el modo y la cola quedan apagados", () => {
@@ -120,23 +124,11 @@ it("grande: la cola se abre en su hoja y toca un beat; «···» abre las accio
   expect(view.sheet()).toBeNull();
 });
 
-it("volumen: la barra cambia el volumen donde el navegador deja, y no existe donde no (iOS)", () => {
-  const withVolume = player();
-  withVolume.tap(withVolume.mini);
-  const range = withVolume.host.querySelector<HTMLInputElement>('input[aria-label="Volume level"]')!;
-  expect(range.value).toBe("0.6");
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(range, "0.3");
-    range.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect(withVolume.on.onVolumeChange).toHaveBeenCalledWith(.3);
-  withVolume.unmount();
-
-  vi.spyOn(HTMLMediaElement.prototype, "volume", "get").mockReturnValue(1); // iOS: writing it changes nothing
-  const fixed = player();
-  fixed.tap(fixed.mini);
-  expect(fixed.sheet()).not.toBeNull();
-  expect(fixed.host.querySelector('input[aria-label="Volume level"]')).toBeNull();
+it("sin volumen en el teléfono: el grande no tiene barra (lo llevan los botones del teléfono)", () => {
+  const view = player();
+  view.tap(view.mini);
+  expect(view.sheet()).not.toBeNull();
+  expect(view.host.querySelector('input[aria-label="Volume level"]')).toBeNull();
 });
 
 it("al cambiar de beat, el pequeño y el grande muestran el nuevo", () => {
