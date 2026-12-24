@@ -95,12 +95,12 @@
       "set-cookie": false
     },
     "p09": {
-      "content-type": "text/plain; charset=utf-8",
+      "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
       "permissions-policy": "camera=(), microphone=(), geolocation=()",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'sha256-1WP7247L4j8DEFi9hP6Zd8G8Jntf5JSTzL1eSBYuweg='; frame-ancestors 'none'; base-uri 'none'",
       "cache-control": "no-store",
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
@@ -192,7 +192,7 @@
     "POST /events/ticket": [[401,"p06",{"error":"string"}],[200,"p06",{"expires_in_ms":"number","ok":"boolean","ticket":"string"}]],
     "POST /telegram/connect/start": [[401,"p06",{"error":"string"}],[200,"p06",{"connected":"boolean","manager_only":"boolean","storage_ready":"boolean"}]],
     "POST /telegram/disconnect": [[401,"p06",{"code":"string","error":"string"}],[200,"p08",{"ok":"boolean"}]],
-    "GET /auth/oauth/:provider/callback": [[400,"p09","text:871a45bf351eb117178cbed56422a86240036ab53284dcf796699c92fce41b39"],[400,"p09","text:871a45bf351eb117178cbed56422a86240036ab53284dcf796699c92fce41b39"]],
+    "GET /auth/oauth/:provider/callback": [[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"],[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"]],
     "GET /telegram/connect/status": [[401,"p06",{"error":"string"}],[403,"p06",{"error":"string"}]]
   },
   "controls": {

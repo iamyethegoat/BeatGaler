@@ -379,14 +379,21 @@ describe("F2 11.2 complete Auth UI", () => {
     await act(async () => host.querySelector(".bg-scrim")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(onClose).toHaveBeenCalledTimes(3);
 
-    // Offline the saved session is kept: there is nowhere to close to.
-    await act(async () => window.dispatchEvent(new Event("offline")));
-    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("BeatGaler Cloud is unavailable");
-    expect(host.querySelector('button[aria-label="Close"]')).toBeNull();
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(onClose).toHaveBeenCalledTimes(3);
     await act(async () => root.unmount());
     host.remove();
+
+    // A saved session that could not be checked is kept: there is nowhere to close to.
+    localStorage.setItem("beatgaler:web-session-present:v1", "1");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network unavailable"); }));
+    const kept = await renderGate({ onClose });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(kept.host.querySelector("#beatgaler-auth-title")?.textContent).toBe("BeatGaler Cloud is unavailable");
+    expect(kept.host.querySelector('button[aria-label="Close"]')).toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(onClose).toHaveBeenCalledTimes(3);
+    await act(async () => kept.root.unmount());
+    kept.host.remove();
+    localStorage.clear();
 
     const alone = await renderGate();
     expect(alone.host.querySelector('button[aria-label="Close"]')).toBeNull();

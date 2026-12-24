@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
+import { captureOAuthReturn } from "../features/auth/oauthReturn";
 import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
 import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
@@ -47,6 +48,8 @@ function entryPath() {
   captureInviteLink(window.location, window.history);
   // The beta link (/beta) likewise: the place is claimed once there is an account.
   captureBetaLink(window.location, window.history);
+  // Back from Google or X: the visit goes on in the page it left.
+  captureOAuthReturn();
   const path = window.location.pathname.replace(/\/$/, "") || "/";
   const remembered = hasPossibleWebSession();
   if (!(path === "/" && (remembered || new URLSearchParams(window.location.search).has("bgPage"))) && !(path === "/create" && remembered)) return path;
