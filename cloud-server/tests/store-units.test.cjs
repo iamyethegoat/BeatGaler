@@ -122,7 +122,7 @@ test('cliente de Stripe: cargo directo en la cuenta del productor, importe del s
     c.form['metadata[beatgaler_order_id]'], c.form['payment_intent_data[metadata][beatgaler_order_id]'], c.form.client_reference_id, c.form.expires_at],
   ['acct_1A', 'bg-order-ord-1', `Bearer ${secretKey}`, 'payment', '4900', 'usd', 'ord-1', 'ord-1', 'ord-1', '1800000000']);
   assert.ok(!Object.keys(c.form).some((k) => k.includes('application_fee')), 'commission 0 sends no fee');
-  assert.deepEqual(Object.entries(c.form).filter(([k]) => k.startsWith('payment_method_types')), [['payment_method_types[0]', 'card']], 'card only: the payment is known at once');
+  assert.deepEqual(Object.entries(c.form).filter(([k]) => k.includes('payment_method_types')), [['allowed_payment_method_types[0]', 'card']], 'card only: the payment is known at once');
   await stripe.createCheckoutSession({ ...order, feeMinor: 490 });
   assert.equal(calls.at(-1).form['payment_intent_data[application_fee_amount]'], '490', 'the single switch for a future commission');
   await stripe.refundPayment({ account: 'acct_1A', paymentIntent: 'pi_1', orderId: 'ord-1' });

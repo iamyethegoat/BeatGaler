@@ -74,6 +74,7 @@ function createStripeFake() {
     if (route === 'POST /v1/checkout/sessions') {
       if (!account) return fail(403, { code: 'account_invalid', type: 'invalid_request_error', message: 'The provided key does not have access to that account.' });
       if (!account.displayName) return fail(400, { type: 'invalid_request_error', message: 'In order to use Checkout, you must set an account or business name at https://dashboard.stripe.com/account.' });
+      if (Object.keys(body).some((k) => k.startsWith('payment_method_types'))) return fail(400, { type: 'invalid_request_error', param: 'payment_method_types', message: 'The `payment_method_types` parameter is no longer supported when creating a Checkout Session.' });
       const session = id('cs_test_a');
       return reply(200, { id: session, object: 'checkout.session', url: `https://checkout.stripe.test/c/pay/${session}`, status: 'open', payment_status: 'unpaid', amount_total: Number(body['line_items[0][price_data][unit_amount]']) });
     }
