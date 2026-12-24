@@ -64,8 +64,10 @@ async function session(phone, run) {
 const overflowing = () => [...document.querySelectorAll('.bgmp *')].filter((node) => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX === 'visible' && node.clientWidth > 0)
   .map((node) => `${node.className || node.tagName}:${node.scrollWidth}>${node.clientWidth}`).slice(0, 8);
 
+const size = () => { const box = document.querySelector('.bg-object:has(> .bgmp)'); const rect = box.getBoundingClientRect(); return { ancho: Math.round(rect.width), alto: Math.round(rect.height), seDesplaza: box.scrollHeight > box.clientHeight + 1 || document.querySelector('.bgo-layer > .bg-scrim').scrollHeight > innerHeight + 1, pantalla: [innerWidth, innerHeight] }; };
+
 try {
-  await session(false, async ({ shot, tap, type, scroll, say, escape }) => {
+  await session(false, async ({ browser, shot, tap, type, say, escape }) => {
     await tap('button[aria-label="Places"]');
     await shot('pc-01-navegacion-public-gallery');
     await escape();
@@ -77,17 +79,19 @@ try {
     await tap('[role="menuitem"]', 'My profile');
     await sleep(1200);
     await shot('pc-04-my-profile');
-    await say('ventana', () => { const box = document.querySelector('.bg-object:has(> .bgmp)').getBoundingClientRect(); return [Math.round(box.width), Math.round(box.height), innerWidth, innerHeight]; });
+    await say('ventana', size);
     await say('desbordes', overflowing);
-    await scroll('.bgo-layer > .bg-scrim', 100000);
-    await shot('pc-05-my-profile-abajo');
-    await scroll('.bgo-layer > .bg-scrim', 0);
+    await tap('.bgmp button[aria-label="Edit name"]');
+    await tap('.bgmp button[aria-label="Edit line"]');
+    await shot('pc-05-my-profile-editando');
+    await say('ventana editando', size);
     await tap('.bgl-thumb[aria-label="Pink"]');
     await type('.bgmp input[aria-label="Name"]', 'purpbeats');
     await type('.bgmp input[aria-label="Line"]', 'Producer · Tokyo');
     await sleep(900);
     await shot('pc-06-my-profile-con-save');
-    await tap('.bgmp-foot button', 'Save');
+    await say('desbordes con save', overflowing);
+    await tap('.bgmp-head button', 'Save');
     await sleep(900);
     await shot('pc-07-my-profile-guardado');
     await escape();
@@ -97,25 +101,40 @@ try {
     await sleep(900);
     await tap('.bgst button', 'Account');
     await shot('pc-08-settings-account');
+    await browser.url(`${PAGE}&open=page`);
+    await sleep(5000);
+    await shot('pc-09-pagina-publica-con-plan');
   });
-  await session(true, async ({ shot, tap, type, scroll, say, escape }) => {
+  await session(true, async ({ browser, shot, tap, type, scroll, say, escape }) => {
     await tap('button[aria-label="Sections"]');
     await shot('tel-01-menu-public-gallery');
     await escape();
     await sleep(700);
     await tap('button[aria-label="Account"]');
-    await shot('tel-02-foto-perfil');
+    await shot('tel-02-foto-perfil-con-inbox');
     await tap('.bgst-me button', 'My profile');
     await sleep(1200);
     await shot('tel-03-my-profile-arriba');
     await say('desbordes', overflowing);
-    for (const [name, top] of [['tel-04-my-profile-bajando', 520], ['tel-05-my-profile-invitar', 1100], ['tel-06-my-profile-final', 100000]]) {
+    await tap('.bgmp button[aria-label="Edit name"]');
+    await shot('tel-04-my-profile-editando-nombre');
+    await type('.bgmp input[aria-label="Name"]', 'purpbeats');
+    await tap('.bgmp button[aria-label="Edit line"]');
+    await type('.bgmp input[aria-label="Line"]', 'Producer · Tokyo');
+    await shot('tel-05-my-profile-con-save');
+    await say('desbordes editando', overflowing);
+    for (const [name, top] of [['tel-06-my-profile-piezas', 430], ['tel-07-my-profile-invitar', 100000]]) {
       await scroll('.bg-object:has(> .bgmp)', top);
       await shot(name);
     }
-    await type('.bgmp input[aria-label="Line"]', 'Producer · Tokyo');
-    await scroll('.bg-object:has(> .bgmp)', 300);
-    await shot('tel-07-my-profile-con-save');
+    await escape();
+    await sleep(700);
+    if (!await browser.execute(() => Boolean(document.querySelector('.bgst-phone')))) { await tap('button[aria-label="Account"]'); await sleep(900); }
+    await tap('.bgst-phone .bg-row', 'Inbox');
+    await sleep(1500);
+    await shot('tel-08-inbox-abierto');
+    await browser.url(`${PAGE}&open=page`);
+    await sleep(5000);
+    await shot('tel-09-pagina-publica-con-plan');
   });
 } finally { await server.close(); }
-process.exit(0);

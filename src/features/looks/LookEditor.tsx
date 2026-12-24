@@ -46,7 +46,7 @@ function Thumb({ piece, on, isNew, onPick }: { piece: LookPiece | null; on: bool
   );
 }
 
-/** A locked goal as a card (the editor's sliding row), or as a list row (`row`: «Invite friends»). */
+/** A locked goal as a card («Create profile»), or as a short row (`row`: «My profile»). */
 export function Goal({ goal, row }: { goal: LockedGoal; row?: boolean }) {
   const piece = goal.items[0];
   const progress = Math.min(goal.progress, goal.target);
@@ -101,8 +101,8 @@ export function useLookDraft({ api, me, onSaved, onStale }: {
 }
 export type LookDraft = ReturnType<typeof useLookDraft>;
 
-/** The layer tabs, «Yours» and «Unlock» (`goals`: the locked goals to show there; all of them by default). */
-export function LookPieces({ me, draft, goals = me.locked }: { me: LooksMe; draft: LookDraft; goals?: readonly LockedGoal[] }) {
+/** The layer tabs, «Yours» and «Unlock» (`goals`: the locked goals to show there, all of them by default; `rows`: as short rows). */
+export function LookPieces({ me, draft, goals = me.locked, rows }: { me: LooksMe; draft: LookDraft; goals?: readonly LockedGoal[]; rows?: boolean }) {
   const owned = me.items;
   const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
   const [tab, setTab] = useState<LookTab>(tabs[0]?.value ?? "BACKGROUND");
@@ -126,7 +126,7 @@ export function LookPieces({ me, draft, goals = me.locked }: { me: LooksMe; draf
     </SlideRow>
     {goals.length > 0 && <>
       <span className="bgo-label bgl-label">Unlock</span>
-      <SlideRow label="Unlock" rowKey="unlock">{goals.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
+      <SlideRow label="Unlock" rowKey="unlock">{goals.map((goal) => <Goal key={goal.milestoneId} goal={goal} row={rows} />)}</SlideRow>
     </>}
   </>);
 }

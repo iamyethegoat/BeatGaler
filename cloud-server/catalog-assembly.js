@@ -83,13 +83,14 @@ function configurePurge(config, gateway, journalDir) {
 
 // Ola 4: perfiles, carpetas, galería pública y denuncias. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
 // null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
-// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.js) o null; looks: la foto del dueño en la página pública (o null).
-function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, looks = null }) {
+// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.js) o null; looks: la foto del dueño en la página pública (o null);
+// planTagOf: el nombre del plan del dueño en su página pública (o null: no se dice).
+function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, looks = null, planTagOf = null }) {
   if (!doors) return null;
   const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
   const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
   const handles = { resolveHandle };
-  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer, looks });
+  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer, looks, planTagOf });
   return Object.freeze({
     profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
     folders: createFolders({ libraryTx: tx('folders'), lookGate }),
@@ -195,7 +196,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     : null;
   // Ola 8 en el lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,
-    looks: looks ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx }) : null });
+    looks: looks ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx }) : null,
+    planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId) });
   const { history, cowork } = assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);

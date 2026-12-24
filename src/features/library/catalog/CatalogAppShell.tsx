@@ -126,7 +126,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const sharedOpen = Boolean(drawer && shared.isShared(drawer.beat.id));
   const tenantKey = `${accountId}:${context.authority_era}:${context.authority_epoch}`;
   // Ola 3: Quick Pack y Copy link solo si el servidor comparte (services.shares); si no, siguen «Coming soon».
-  const planName = scope.settings.plans.current?.label ?? null;
+  const currentPlan = scope.settings.plans.current;
+  const planName = currentPlan?.label ?? null;
   const packRoute = usePackRoute();
   const selectOnly = useCallback((beat: Beat) => { actions.toggleSelection(null, false); actions.toggleSelection(beat, false); }, [actions]);
   const sharing = useGallerySharing({ api: services.shares ?? null, planName, notify: actions.notify, onSeePlans: () => scope.settings.openPlans("upgrade_button"),
@@ -164,7 +165,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   }, notify: actions.notify, onFinished: (handle) => { if (handle) openPublicProfile(handle); } });
   useEffect(() => { setOwnerLooksSource(services.looks ?? null); }, [services.looks]);
   const profile = useMyProfile({ api: services.profile ?? null, notify: actions.notify, readXConnected, onConnectX: () => actions.setShowSettings(true),
-    onOpenGallery: openPublicProfile, look: looks.picture });
+    onOpenGallery: openPublicProfile, look: looks.picture, plan: currentPlan && { label: currentPlan.label, betaTester: Boolean(currentPlan.beta && Date.now() <= currentPlan.beta.ends_at) } });
   looksProfile.current = { handle: profile.handle, current: profile.current, refresh: profile.refresh };
   // «My profile» pressed on your own public page opens here, once, as soon as it can.
   const [pageAsked] = useState(takeMyProfileRequest);

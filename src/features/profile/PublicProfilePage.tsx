@@ -11,6 +11,7 @@ import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
+import { PlanTags } from "./PlanTags";
 import { requestMyProfile } from "./myProfileIntent";
 import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
@@ -248,7 +249,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {folder ? <div className="bgp-head"><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div> :
         <div className="bgp-hero">
           {face(112)}
-          <h1>{owner.handle}</h1>
+          <div className="bgp-name"><h1>{owner.handle}</h1><PlanTags plan={owner.plan} /></div>
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {data.viewer.isOwner && <div className="public-owner-actions">

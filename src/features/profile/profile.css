@@ -1,49 +1,57 @@
-/* «My profile»: one window, the Edit width (cover 380 · gutter 32 · fields 432, as the picture editor of Ola 8). Layout only: every
-   control is a base component and every value comes from the tokens. The picture's pieces and inviting are styled in looks.css. */
-.bgo-layer .bg-object:has(> .bgmp) { width: 908px; }
-.bgmp { display: flex; flex-direction: column; gap: 28px; padding: 4px 16px 16px; }
-.bgmp-top, .bgmp-fields { display: grid; grid-template-columns: 380px 432px; gap: 32px; align-items: start; }
-.bgmp[data-plain] > .bgmp-top { grid-template-columns: minmax(0, 1fr); }
-.bgmp-me { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
-.bgmp-letter { width: 160px; height: 160px; margin-bottom: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); font-size: 64px; font-weight: 600; text-transform: uppercase; }
-/* The name as Discord shows it: the name large, and under it, always, the whole @ with its numbers. */
-.bgmp-name { max-width: 100%; font-size: 28px; font-weight: 600; letter-spacing: -.5px; line-height: 1.15; color: var(--bg-text-1); overflow-wrap: anywhere; text-align: center; }
-.bgmp-at { max-width: 100%; font-size: 14px; color: var(--bg-text-3); overflow-wrap: anywhere; text-align: center; }
-.bgmp-line { max-width: 100%; margin-top: 6px; font-size: 13px; color: var(--bg-text-2); overflow-wrap: anywhere; text-align: center; }
-.bgmp-me > .bg-btn { margin-top: 16px; }
-.bgmp-pieces { display: flex; flex-direction: column; min-width: 0; }
-.bgmp-pieces > .bgl-row:last-child { margin-bottom: 0; }
+/* «My profile»: one window no larger than the uploader's (1020 wide, under 680 tall) that shows everything without scrolling: you on
+   the left, the picture's pieces and inviting on the right. Layout only: every control is a base component and every value comes
+   from the tokens. The pieces and inviting are styled in looks.css. */
+.bgmp { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px 32px; padding: 0 8px 4px; align-items: start; }
+.bgmp[data-plain] { grid-template-columns: minmax(0, 1fr); }
+/* The head: the window's name and, once something changed, «Save», beside the close button. */
+.bgmp-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 48px 0 4px; }
+.bgmp-head > h2 { margin: 0 auto 0 0; white-space: nowrap; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; color: var(--bg-text-1); }
+.bgmp-head > p { margin: 0; min-width: 0; font-size: 13px; color: var(--bg-text-3); text-align: right; animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
+.bgmp-head > p.bgo-error { color: var(--bg-red); }
+.bgmp-head > .bg-btn { flex: none; min-width: 96px; animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
 
-.bgmp-fields > div { display: grid; gap: 8px; min-width: 0; justify-items: start; }
-.bgmp-fields .bgo-label { margin: 0 8px; }
+.bgmp-me { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.bgmp .bgl-editor-look { width: 220px; height: 220px; margin-bottom: 14px; }
+.bgmp-letter { width: 160px; height: 160px; margin-bottom: 14px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); font-size: 64px; font-weight: 600; text-transform: uppercase; }
+/* The name as Discord shows it: the name large, and under it, always, the whole @ with its numbers. The pencil sits after the name
+   without pushing it off the middle. */
+.bgmp-name, .bgmp-line { max-width: 100%; display: flex; align-items: center; justify-content: center; padding: 0 36px; }
+.bgmp-name > .bg-btn, .bgmp-line > .bg-btn { flex: none; margin-right: -36px; color: var(--bg-text-3); }
+.bgmp-name > .bg-btn:hover, .bgmp-line > .bg-btn:hover { color: var(--bg-text-1); }
+.bgmp-name > b { min-width: 0; font-size: 28px; font-weight: 600; letter-spacing: -.5px; line-height: 1.3; color: var(--bg-text-1); overflow-wrap: anywhere; text-align: center; }
+.bgmp-id { max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; }
+.bgmp-at { min-width: 0; margin-right: 2px; font-size: 14px; color: var(--bg-text-3); overflow-wrap: anywhere; }
+.bgmp-line > small { min-width: 0; font-size: 13px; color: var(--bg-text-2); overflow-wrap: anywhere; text-align: center; }
+.bgmp-line > small[data-empty] { color: var(--bg-text-3); }
+.bgmp-me > .bg-field { margin: 4px 0; }
+.bgmp-me > .bg-btn { margin-top: 10px; }
+
 .bgmp-handle { width: 100%; gap: 0; }
 .bgmp-handle > span:first-child { margin-right: 2px; }
 /* The 4 numbers sit right after the name, as part of the same @, and cannot be written. */
 .bgmp-handle > input { flex: 0 1 auto; field-sizing: content; min-width: 1ch; max-width: 100%; }
-.bgmp-handle > input:disabled { flex: 1; color: var(--bg-text-2); }
 .bgmp-digits { flex: 1; color: var(--bg-text-3); font-variant-numeric: tabular-nums; user-select: none; }
-.bgmp-hint { margin: 0 8px; font-size: 12px; color: var(--bg-text-3); display: inline-flex; align-items: center; }
+.bgmp-hint { margin: 0 0 4px; font-size: 12px; color: var(--bg-text-3); display: inline-flex; align-items: center; text-align: center; }
 .bgmp-hint[data-tone="ok"] { color: var(--bg-green); }
 .bgmp-hint[data-tone="bad"] { color: var(--bg-red); }
 .bgmp-handle > .bgmp-hint { margin: 0; flex: none; }
-.bgmp-x { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
-.bgmp-x > p { margin: 0 8px; font-size: 12px; line-height: 1.4; color: var(--bg-text-2); }
+.bgmp-x { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; }
+.bgmp-x > p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--bg-text-2); text-align: center; }
 .bgmp-x > p > b { color: var(--bg-text-1); font-weight: 600; }
 .bgmp-x > .bg-btn { flex: none; }
 
-/* «Save» shows once something changed: a solid bar (what is under it must not read through) that stays in view while the window scrolls. */
-.bgmp-foot { position: sticky; bottom: 8px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; margin-top: -4px; padding: 8px 8px 8px 24px;
-  border-radius: var(--bg-r-pill); background: var(--bg-page); box-shadow: var(--bg-edge), var(--bg-shadow-float);
-  animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
-.bgmp-foot > p { margin: 0; min-width: 0; font-size: 14px; font-weight: 600; color: var(--bg-text-1); }
-.bgmp-foot > p.bgo-error { color: var(--bg-red); font-weight: 500; }
-.bgmp-foot > .bg-btn { flex: none; min-width: 160px; }
+.bgmp-side { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bgmp-pieces { display: flex; flex-direction: column; min-width: 0; }
+.bgmp-pieces > .bgl-row { margin-bottom: 12px; }
+.bgmp-pieces > .bgl-row.bgl-tabs { margin-bottom: 12px; }
 
-/* Phone: the same window as a full sheet, one column. */
-:root[data-phone] .bgmp { gap: 24px; padding: 0 4px 8px; }
-:root[data-phone] .bgmp-top, :root[data-phone] .bgmp-fields, :root[data-phone] .bgl-inv { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-:root[data-phone] .bgmp .bgl-editor-look { width: 200px; height: 200px; margin-bottom: 14px; }
-:root[data-phone] .bgmp-name { font-size: 26px; }
-:root[data-phone] .bgmp-foot { bottom: calc(8px + var(--safe-bottom, 0px)); }
-:root[data-phone] .bgmp-foot { padding-left: 20px; }
-:root[data-phone] .bgmp-foot > .bg-btn { min-width: 120px; }
+/* Phone: the same window as a full sheet, one column; «Save» stays in view at the top while the sheet scrolls. */
+:root[data-phone] .bgmp { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 0 4px 8px; }
+:root[data-phone] .bgmp-head { position: sticky; top: 8px; z-index: 4; margin-right: 44px; padding: 0 4px; }
+:root[data-phone] .bgmp-head[data-dirty] { margin-left: -4px; padding: 4px 4px 4px 16px; border-radius: var(--bg-r-pill); background: var(--bg-page); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+:root[data-phone] .bgmp .bgl-editor-look { width: 200px; height: 200px; }
+:root[data-phone] .bgmp-side { gap: 20px; }
+:root[data-phone] .bgl-inv-hows { grid-template-columns: minmax(0, 1fr); }
+:root[data-phone] .bgl-inv-send { flex-wrap: wrap; }
+:root[data-phone] .bgl-inv-send > .bg-btn { flex: 1 1 100%; }
+:root[data-phone] .bgmp-head > p:not(.bgo-error) { display: none; }

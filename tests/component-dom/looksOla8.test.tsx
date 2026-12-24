@@ -139,13 +139,12 @@ describe("LookEditor", () => {
     const writeText = vi.fn(async () => {}); const share = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await render(<InvitePanel invite={invite} handle="goat_host" />);
-    expect(host.querySelector(".bgl-inv-label")!.textContent).toBe("Months earned");
-    expect(Array.from(host.querySelectorAll(".bgl-inv-count b")).map((digit) => digit.textContent)).toEqual(["0", "2"]);
-    expect(host.querySelector(".bgl-inv-count")!.getAttribute("aria-label")).toBe("2 free months earned");
     expect(host.querySelector("h3")!.textContent).toBe("Refer friends and earn free months");
     expect(Array.from(host.querySelectorAll(".bgl-inv-how")).map((row) => row.textContent)).toEqual(["Give a friend a free monthWhen they join with your link",
-      "You get a free monthWhen a friend subscribesThey count once they verify their email and upload 5 beats"]);
-    expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("5 invited · 2 subscribed");
+      "You get a free monthWhen a friend subscribes"]);
+    // What was earned is one small line, and inviting never speaks of the beats a friend has to upload.
+    expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("2 free months earned · 5 invited · 2 subscribed");
+    expect(host.textContent).not.toMatch(/verify|upload/i);
     expect(host.querySelector(".bgl-inv-link span")!.textContent).toBe("beatgaler.com/i/goat_host");
     const button = (text: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === text)!;
     await click(button("Copy"));
@@ -164,7 +163,7 @@ describe("LookEditor", () => {
     const goals = inviteGoals([...makeMe().locked, beats]);
     expect(goals.map((goal) => goal.milestoneId)).toEqual(["INVITE_3"]);
     await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" goals={goals} />);
-    expect(host.querySelector(".bgl-inv-goals .bgl-label")!.textContent).toBe("Unlock by inviting");
+    expect(host.querySelector(".bgl-inv-goals")!.getAttribute("aria-label")).toBe("Unlock by inviting");
     expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
     await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
@@ -172,8 +171,7 @@ describe("LookEditor", () => {
   });
   it("an older answer without the new counts reads as nothing earned yet", async () => {
     await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
-    expect(Array.from(host.querySelectorAll(".bgl-inv-count b")).map((digit) => digit.textContent)).toEqual(["0", "0"]);
-    expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("1 invited · 0 subscribed");
+    expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("0 free months earned · 1 invited · 0 subscribed");
   });
   it("a piece alone sits on a plain silhouette; a light one on a dark silhouette", () => {
     expect(pieceLayers(HAT).map((l) => l.slot)).toEqual(["BACKGROUND", "SILHOUETTE", "HAT"]);

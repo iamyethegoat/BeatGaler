@@ -13,6 +13,8 @@ import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeat
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
+import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
+import { createPublicProfileApi } from "../../src/features/profile/publicProfileApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import "../../src/styles/design-foundations.css";
 
@@ -84,15 +86,39 @@ const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capa
 const made = createCatalogServices({ api: withArt as never, accountId: "u1", fetchImpl, baseUrl: () => `${window.location.origin}/api`, token: () => "tok", csrf: () => "c", context });
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 
+// Friends, the Inbox and the plan ask the page's own fetch: in the double friends are on, as in production (the Inbox is the real
+// one), and the account is a beta tester on Producer.
+if (looks) {
+  const real = window.fetch.bind(window);
+  const beta = { ends_at: Date.parse("2027-03-31T23:59:59Z"), notice_from: Date.parse("2027-03-17T00:00:00Z"), discount_from: Date.parse("2027-04-01T00:00:00Z"), discount_until: Date.parse("2027-04-15T00:00:00Z") };
+  const plan = { base_plan_id: "free", effective_plan_id: "paid_entry", label: "Producer", beta, entitlements: { upload_project: true, bulk_youtube_upload: "limited", early_access: false },
+    quotas: { max_beats: 1000, max_project_zip_bytes: null, youtube_uploads_per_day: 10, youtube_uploads_per_month: 100 } };
+  localStorage.setItem("beatgaler:web-session-present:v1", "1");
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname;
+    return path.endsWith("/social/v1/inbox/summary") ? Promise.resolve(Response.json({ unread: 0, pendingRequests: 0, version: 1 }))
+      : path.endsWith("/social/v1/inbox") ? Promise.resolve(Response.json({ items: [], next: null }))
+      : path.endsWith("/plans/me") ? Promise.resolve(Response.json({ plan })) : real(input, init);
+  }) as typeof fetch;
+}
+const open = asked.get("open");
 window.history.replaceState(null, "", "/gallery");
-createRoot(document.getElementById("root")!).render(<CatalogAppShell services={services} accountId="u1" context={context} />);
+if (open === "page") {
+  // Your own public page, empty, with what the server says of you: the picture and the plan.
+  const mine = { handle: "purp4821", line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: 0, publicFolders: 0, plan: { label: "Producer", betaTester: true },
+    look: { layers: [{ slot: "BACKGROUND", itemId: "bg-naranja", asset: { kind: "COLOR", color: "#FF6600" } }, { slot: "SILHOUETTE", itemId: "sil-marino", asset: { kind: "COLOR", color: "#003366" } }] } };
+  const pageApi = createPublicProfileApi(async (input) => {
+    const path = new URL(String(input), window.location.href).pathname;
+    return Response.json(path.endsWith("/purp4821") ? { profile: mine, viewer: { isOwner: true } } : path.endsWith("/tags") ? { tags: [] } : { items: [], nextCursor: null });
+  });
+  createRoot(document.getElementById("root")!).render(<PublicProfilePage route={{ handle: "purp4821" }} api={pageApi} onNavigate={() => undefined} />);
+} else createRoot(document.getElementById("root")!).render(<CatalogAppShell services={services} accountId="u1" context={context} />);
 
 const find = async <T extends Element>(pick: () => T | null | undefined): Promise<T> => {
   for (let tries = 0; tries < 100; tries++) { const node = pick(); if (node) return node; await new Promise((resolve) => setTimeout(resolve, 100)); }
   throw new Error("fixture: the screen never came");
 };
 const button = (text: string) => () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim().startsWith(text));
-const open = asked.get("open");
 if (open === "folder" || open === "public") {
   (await find(() => document.querySelector<HTMLButtonElement>(`button[aria-label="Open ${open === "public" ? "Late nights" : "Best of"}"]`))).click();
   if (open === "public") (await find(button("Public"))).click();

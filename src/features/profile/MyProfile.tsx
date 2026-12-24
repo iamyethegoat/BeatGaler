@@ -1,7 +1,8 @@
-// «My profile» (owner, 23-dic): one window for everything that is yours to show. From the top: the picture with its pieces right
-// there; your name as Discord shows it — the name large and, under it, always, the whole @ with the 4 numbers BeatGaler gave the
-// account, which never change (the server holds that rule; with X the @ is the X username and does not change either); your line;
-// inviting (months earned, the pieces it unlocks, the link); and the way to your public gallery. Everything is edited in place and
+// «My profile» (owner, 23-dic): one window for everything that is yours to show, no larger than the uploader's and without scrolling.
+// On the left the picture; your name as Discord shows it — the name large and, under it, always, the whole @ with the 4 numbers
+// BeatGaler gave the account, which never change (the server holds that rule; with X the @ is the X username and does not change
+// either) — with your plan beside it; your line; and the way to your public gallery. On the right the picture's pieces and inviting
+// (what was earned, the link, the pieces it unlocks). The name and the line are written right where they show (the pencil) and
 // «Save» shows only once something changed: one save keeps the picture (/looks/v1) and then the @ and the line (/catalog/v1/me/profile).
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, GlassObject, Icon } from "../../design-system/components";
@@ -10,6 +11,7 @@ import { profileRefusalOf, type MyProfile as Profile, type MyProfileApi, type My
 import { InvitePanel, inviteGoals, isInviteGoal } from "../looks/InvitePanel";
 import { LookPieces, useLookDraft, type LookDraft } from "../looks/LookEditor";
 import { ProfileLook } from "../looks/ProfileLook";
+import { PlanTags, type PlanTag } from "./PlanTags";
 import type { LooksApi, LooksMe } from "../looks/looksApi";
 import "../../components/objects.css";
 import "../looks/looks.css";
@@ -40,6 +42,7 @@ interface Props {
   onProfileSaved: (profile: Profile, etag?: string) => void; /** The profile changed somewhere else: it has to be read again. */ onStale: () => void;
   /** Everything that changed is kept. */ onSaved: () => void;
   /** Absent, the invitation to connect X is not shown. */ onConnectX?: () => void;
+  /** The account's plan, shown as a small tag by the name. */ plan?: PlanTag | null;
   onOpenGallery: (handle: string) => void; onClose: () => void;
 }
 
@@ -50,7 +53,7 @@ function WithPicture(props: Props & { look: MyProfileLook }) {
   return <Window {...props} draft={useLookDraft(props.look)} />;
 }
 
-function Window({ api, read, look, draft, xConnected, onProfileSaved, onStale, onSaved, onConnectX, onOpenGallery, onClose }: Props & { draft: LookDraft | null }) {
+function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onStale, onSaved, onConnectX, onOpenGallery, onClose }: Props & { draft: LookDraft | null }) {
   const { profile } = read;
   const current = profile?.handle ?? read.suggestion;
   const own = handleParts(current);
@@ -61,6 +64,9 @@ function Window({ api, read, look, draft, xConnected, onProfileSaved, onStale, o
   const [name, setName] = useState(own.name);
   const [useX, setUseX] = useState(false);
   const [line, setLine] = useState(profile?.line ?? "");
+  // The name and the line are written where they show: the pencil turns each into its field.
+  const [editName, setEditName] = useState(false);
+  const [editLine, setEditLine] = useState(false);
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -112,6 +118,7 @@ function Window({ api, read, look, draft, xConnected, onProfileSaved, onStale, o
         if (attempt.current?.body !== body) attempt.current = { body, key: defaultIdempotencyKey() };
         const saved = await api.putMine(patch, { idempotencyKey: attempt.current.key, expectedVersion: profile?.version ?? null, etag: read.etag });
         setName(handleParts(saved.profile.handle).name); setLine(saved.profile.line); setUseX(false);
+        setEditName(false); setEditLine(false);
         onProfileSaved(saved.profile, "etag" in saved ? saved.etag : undefined);
       }
       onSaved();
@@ -132,45 +139,48 @@ function Window({ api, read, look, draft, xConnected, onProfileSaved, onStale, o
   const shown = handleParts(shaped ? next : current);
   const said = draft?.problem ?? problem;
   return (
-    <GlassObject size="large" title="My profile" onClose={onClose}>
+    <GlassObject size={look ? "large" : "medium"} labelledBy="bgmp-title" onClose={onClose}>
       <div className="bgmp" data-plain={look ? undefined : ""}>
-        <div className="bgmp-top">
-          <div className="bgmp-me">
-            {look && draft ? <ProfileLook layers={draft.layers} size={380} label="Your picture" className="bgl-editor-look" />
-              : <span className="bgmp-letter" aria-hidden="true">{current.slice(0, 1)}</span>}
-            <b className="bgmp-name">{shown.name || shown.digits}</b>
-            <span className="bgmp-at">@{shown.name}{shown.digits}</span>
-            {nextLine && <small className="bgmp-line">{nextLine}</small>}
-            {profile && !profile.held && <Button icon="grid" onClick={() => onOpenGallery(profile.handle)}>Open public gallery</Button>}
-          </div>
-          {look && draft && <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} goals={look.me.locked.filter((goal) => !isInviteGoal(goal))} /></div>}
-        </div>
-        <div className="bgmp-fields">
-          <div>
-            <span className="bgo-label">Name</span>
+        <header className="bgmp-head" data-dirty={dirty || said ? "" : undefined}>
+          <h2 id="bgmp-title">My profile</h2>
+          {said ? <p className="bgo-error" role="alert">{said}</p> : dirty && <p>Unsaved changes</p>}
+          {dirty && <Button variant="primary" size={36} disabled={!canSave} onClick={() => { void save(); }}>Save</Button>}
+        </header>
+        <div className="bgmp-me">
+          {look && draft ? <ProfileLook layers={draft.layers} size={380} label="Your picture" className="bgl-editor-look" />
+            : <span className="bgmp-letter" aria-hidden="true">{current.slice(0, 1)}</span>}
+          {editName ? <>
             <label className="bg-field bgmp-handle">
               <span>@</span>
-              <input aria-label="Name" size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : xName ? current : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}
+              <input aria-label="Name" autoFocus size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}
                 onChange={(event) => setName(event.target.value)} />
-              {!xName && !useX && own.digits && <span className="bgmp-digits" aria-label="Your 4 numbers">{own.digits}</span>}
+              {!useX && own.digits && <span className="bgmp-digits" aria-label="Your 4 numbers">{own.digits}</span>}
               {hint.tone === "ok" && <span className="bgmp-hint" data-tone="ok"><Icon name="check" /></span>}
             </label>
             <p className="bgmp-hint" data-tone={hint.tone} role={hint.tone === "bad" ? "alert" : undefined}>{hint.text}</p>
-            {xOffer && !coolingUntil && !profile?.held && <Button size={36} variant="ghost" aria-pressed={useX} onClick={() => setUseX((on) => !on)}>{useX ? `Keep @${current}` : `Use your X username @${xOffer}`}</Button>}
-            {!xConnected && !xName && !xOffer && onConnectX && <div className="bgmp-x">
-              <p><b>Connect with X to get your real @</b><br />Your X username, without numbers</p>
-              <Button size={36} variant="primary" aria-label="Connect with X" onClick={onConnectX}>Connect with<Icon name="xlogo" /></Button>
+          </> : <div className="bgmp-name">
+            <b>{shown.name || shown.digits}</b>
+            {!xName && <Button variant="bare" size={36} icon="edit" label="Edit name" onClick={() => setEditName(true)} />}
+          </div>}
+          <div className="bgmp-id">
+            <span className="bgmp-at" title={xName ? "Your X username. It can't be changed." : undefined}>@{shown.name}{shown.digits}</span>
+            <PlanTags plan={plan} />
+          </div>
+          {editLine ? <Field label="Line" autoFocus value={line} onChange={setLine} placeholder="What you do, where" maxLength={LINE_MAX} style={{ width: "100%" }} />
+            : <div className="bgmp-line">
+              <small data-empty={nextLine ? undefined : ""}>{nextLine || "Add a line"}</small>
+              <Button variant="bare" size={36} icon="edit" label="Edit line" onClick={() => setEditLine(true)} />
             </div>}
-          </div>
-          <div>
-            <span className="bgo-label">Line</span>
-            <Field label="Line" value={line} onChange={setLine} placeholder="What you do, where" maxLength={LINE_MAX} style={{ width: "100%" }} />
-          </div>
+          {editName && xOffer && !coolingUntil && !profile?.held && <Button size={36} variant="ghost" aria-pressed={useX} onClick={() => setUseX((on) => !on)}>{useX ? `Keep @${current}` : `Use your X username @${xOffer}`}</Button>}
+          {editName && !xConnected && !xOffer && onConnectX && <div className="bgmp-x">
+            <p><b>Connect with X to get your real @</b><br />Your X username, without numbers</p>
+            <Button size={36} variant="primary" aria-label="Connect with X" onClick={onConnectX}>Connect with<Icon name="xlogo" /></Button>
+          </div>}
+          {profile && !profile.held && <Button icon="grid" onClick={() => onOpenGallery(profile.handle)}>Open public gallery</Button>}
         </div>
-        {look?.me.invite && look.inviteHandle && <InvitePanel invite={look.me.invite} handle={look.inviteHandle} goals={inviteGoals(look.me.locked)} />}
-        {(dirty || said) && <div className="bgmp-foot">
-          {said ? <p className="bgo-error" role="alert">{said}</p> : <p>Unsaved changes</p>}
-          {dirty && <Button variant="primary" size={48} disabled={!canSave} onClick={() => { void save(); }}>Save</Button>}
+        {look && draft && <div className="bgmp-side">
+          <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} rows goals={look.me.locked.filter((goal) => !isInviteGoal(goal))} /></div>
+          {look.me.invite && look.inviteHandle && <InvitePanel invite={look.me.invite} handle={look.inviteHandle} goals={inviteGoals(look.me.locked)} />}
         </div>}
       </div>
     </GlassObject>
