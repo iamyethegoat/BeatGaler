@@ -5,7 +5,7 @@
 // Sin STRIPE_SECRET_KEY la tienda monta igual, pero vender y comprar responden 503; sin STRIPE_CONNECT_WEBHOOK_SECRET, el webhook 503.
 const { startPeriodicPass } = require('../periodic-pass');
 const { createStripeClient } = require('./stripe');
-const { createStore, countrySet } = require('./store');
+const { createStore, countrySet, sellerExceptions } = require('./store');
 const { createDelivery } = require('./delivery');
 const { createStoreWebhooks } = require('./webhooks');
 
@@ -17,7 +17,8 @@ function buildStoreServices({ pool, authority, keyring, fileKeys, env = {}, webO
   const secretKey = String(env.STRIPE_SECRET_KEY || '').trim();
   const client = stripe !== undefined ? stripe : secretKey ? createStripeClient({ secretKey }) : null;
   const store = createStore({ pool, authority, keyring, stripe: client, webOrigin, log,
-    buyerCountries: countrySet(env.BEATGALER_STORE_BUYER_COUNTRIES), sellerCountries: countrySet(env.BEATGALER_STORE_SELLER_COUNTRIES) });
+    buyerCountries: countrySet(env.BEATGALER_STORE_BUYER_COUNTRIES), sellerCountries: countrySet(env.BEATGALER_STORE_SELLER_COUNTRIES),
+    sellerHandles: sellerExceptions(env.BEATGALER_STORE_SELLER_HANDLES) });
   const delivery = createDelivery({ store, fileKeys, inbox, sendMail });
   const webhooks = createStoreWebhooks({ store, delivery, secret: String(env.STRIPE_CONNECT_WEBHOOK_SECRET || '').trim() || null });
   const sessions = sharePublic ? sharePublic.sessionsFor(({ token }) => delivery.visitorDoor({ token })) : null;
