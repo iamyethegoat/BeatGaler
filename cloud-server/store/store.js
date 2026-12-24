@@ -257,19 +257,6 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       WHERE provider_account_id = $1`, [facts.id, facts.chargesEnabled, facts.payoutsEnabled, facts.detailsSubmitted]);
   }
 
-  // El enganche del borrado de cuenta (CONTRATO §8): ANTES de borrar al usuario. Apaga sus ventas (la cuenta queda cerrada y sin precios) y
-  // cierra sus pedidos sin pagar, con lo que no queda ningún pago a medias: si alguno llega a pagarse después, el webhook lo devuelve
-  // entero (PAID_AFTER_CLOSE). Los pedidos pagados, sus contratos y sus archivos no se tocan. Idempotente. → { seller, pendingClosed }
-  async function closeSeller({ userId } = {}) {
-    if (!isText(userId)) throw inputInvalid('USER_ID');
-    const closed = await pool.query('UPDATE store_sellers SET closed_at = coalesce(closed_at, now()), charges_enabled = false, payouts_enabled = false, updated_at = now() WHERE user_id = $1', [userId]);
-    await pool.query('DELETE FROM store_listings WHERE owner_user_id = $1', [userId]);
-    const pending = (await pool.query("SELECT order_id::text AS order_id FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING'", [userId])).rows;
-    let pendingClosed = 0;
-    for (const { order_id: id } of pending) if (await expireOrder(id, 'SELLER_CLOSED')) pendingClosed++;
-    return { seller: closed.rowCount > 0, pendingClosed };
-  }
-
   // ---------- precios de un beat (dueño) ----------
   const listingDto = (beatId, f) => ({
     beatId, public: f.isPublic, soldExclusive: f.sold,
@@ -411,6 +398,8 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const fee = licenses.feeOf(t.priceMinor);
 
     await sharedTx(pool, 'store', async (client) => {
+      // El borrado de la cuenta del vendedor (0120 store_close_seller) espera a esta fila: o este pedido nace antes y el borrado lo cierra, o no nace.
+      if (!(await client.query('SELECT 1 FROM store_sellers WHERE user_id = $1 AND closed_at IS NULL FOR SHARE', [profile.ownerId])).rowCount) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
       if (tier === 'EXCLUSIVE') {
         // La reserva única: la clave primaria (vendedor, beat) deja pasar a uno solo; el otro espera al COMMIT y recibe 409.
         await client.query('DELETE FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NOT NULL AND expires_at <= $3::timestamptz', [profile.ownerId, beatId, at]);
@@ -439,7 +428,8 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       await expireOrder(orderId, 'CHECKOUT_FAILED').catch(() => {});
       throw providerError(error);
     }
-    await pool.query("UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [orderId, session.id]);
+    // El pedido se cerró mientras se creaba la página de pago (el vendedor borró su cuenta): no se manda a nadie a pagar.
+    if (!(await pool.query("UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [orderId, session.id])).rowCount) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
     return { orderId, checkoutUrl: session.url, orderPath: orderPath(token) };
   }
 
@@ -492,7 +482,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   }
 
   return Object.freeze({
-    sellerStatus, startOnboarding, refreshSeller, applyAccountFacts, closeSeller, getListing, putListing, myListings, prices, offer, termsPreview, checkout, expireOrder, sweep,
+    sellerStatus, startOnboarding, refreshSeller, applyAccountFacts, getListing, putListing, myListings, prices, offer, termsPreview, checkout, expireOrder, sweep,
     myOrders, sales, license,
     // Lo que comparten delivery.js y webhooks.js.
     parts: Object.freeze({ pool, libraryTx, tokens, emails, lim, take, payments, webOrigin, buyerCountries, now, randomUUID, log }),

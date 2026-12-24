@@ -5,6 +5,8 @@
 // Covers: what ends with the account (public profile, links, packs, shared folders, friends, notices, a change already on its way) and
 // what stays (friends' own copies, payments, the map of stored files); a failure halfway leaves everything as it was; the subscription is
 // canceled even if the provider keeps failing, if its answer is lost, or if the purchase is confirmed during or after the deletion.
+// The beat store (0120), on the Stripe double of helpers/store-lab.cjs: a seller's deletion ends its selling all or nothing, and what was
+// bought stays, whoever of the two deletes the account. The Cloud itself runs with the store off, as in production today.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -25,6 +27,7 @@ const { createBillingLifecycle, createBillingProviderActionWorker } = require('.
 const { catalogLimits } = require('../access-runtime');
 const { buildSocial } = require('../social/routes');
 const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('../password-kdf');
+const { storeLab } = require('./helpers/store-lab.cjs');
 
 const bearer = (token) => ({ authorization: `Bearer ${token}` });
 const DAY = 86_400_000;
@@ -34,8 +37,8 @@ const lifecycle = createBillingLifecycle({ adapter: { provider: 'polar', environ
   async getOrder() { throw new Error('unused'); }, async getSubscription() { throw new Error('unused'); } } });
 
 // A native library whose owner can sign in with the common password.
-async function producer(pool) {
-  const lib = await lab.nativeLibrary(pool);
+const producer = async (pool) => signable(pool, await lab.nativeLibrary(pool));
+async function signable(pool, lib) {
   const salt = crypto.randomBytes(16).toString('hex');
   await pool.query(`UPDATE users SET password_hash = $2, password_salt = $3, password_hash_algorithm = $4, username_source = 'beatgaler' WHERE id = $1`,
     [lib.userId, await hashPassword(password, salt), salt, PASSWORD_HASH_ALGORITHM]);
@@ -242,3 +245,90 @@ test('a purchase confirmed during or after the deletion is canceled too; a livin
   assert.deepEqual(await actions(pool, living.userId), []);
   await assert.rejects(pool.query('SELECT account_close($1)', [living.userId]), { code: '23514' });
 }));
+
+// The store of a test: its sellers can sign in, and what an order shows by its link.
+async function withShop(pool, fn) {
+  const store = storeLab(pool);
+  try {
+    const s = store.shop();
+    const row = async (order) => (await pool.query('SELECT status, refund_state, delivered_at, terms_sha256 FROM store_orders WHERE order_id = $1', [order.orderId])).rows[0];
+    const link = async (order) => { const o = (await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order; return [o.status, o.available, o.files.map((x) => x.slot).sort(), o.terms.sha256]; };
+    const plays = async (order) => (await s.delivery.access({ token: s.tokenOf(order), slots: ['MASTER'], originKey: 'o' })).items.map((i) => Boolean(i.access));
+    return await fn({ s, row, link, plays });
+  } finally { await store.stop(); }
+}
+
+test('store: deleting a seller closes the shop all or nothing; a late payment is refunded whole and what was sold stays', { timeout: 180_000 }, () => withCloud((pool, cloud) => withShop(pool, async ({ s, row, link, plays }) => {
+  const me = await signable(pool, await s.seller());
+  const beat = await s.forSale(me, 'Haze', { BASIC: null, EXCLUSIVE: 50000 }, { stems: true });
+  const sold = await s.buy(me, beat, 'BASIC', 2900);
+  await s.pay(sold);
+  const soldLink = await link(sold);
+  assert.deepEqual([soldLink.slice(0, 3), await plays(sold)], [['PAID', true, ['MASTER']], [true]]);
+  const [unpaid, reserved] = [await s.buy(me, beat, 'BASIC', 2900), await s.buy(me, beat, 'EXCLUSIVE', 50000)];
+  const shopNow = async () => [
+    (await pool.query('SELECT closed_at IS NOT NULL AS closed, charges_enabled FROM store_sellers WHERE user_id = $1', [me.userId])).rows.map((r) => [r.closed, r.charges_enabled]),
+    await count(pool, 'store_listings WHERE owner_user_id = $1', [me.userId]),
+    (await pool.query('SELECT status, count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 GROUP BY status ORDER BY status', [me.userId])).rows.map((r) => `${r.status}:${r.n}`),
+    await count(pool, 'store_exclusive_holds WHERE seller_user_id = $1', [me.userId])];
+  const open = [[[false, true]], 2, ['PAID:1', 'PENDING:2'], 1];
+  assert.deepEqual(await shopNow(), open);
+
+  // Without the fresh identity check the deletion is refused: the account lives and its shop is as it was, still selling.
+  const token = await enter(pool, cloud, me);
+  const refused = await cloud.request('account/delete', { headers: bearer(token), body: { reauthToken: 'not-a-proof' } });
+  assert.ok(refused.status >= 400 && refused.status < 500, refused.text);
+  assert.equal(await count(pool, 'account_tombstones WHERE user_id = $1', [me.userId]), 0);
+  assert.deepEqual(await shopNow(), open);
+  const third = await s.buy(me, beat, 'BASIC', 2900);
+  await s.pay(third);
+  assert.deepEqual([(await row(third)).status, await plays(third)], ['PAID', [true]]);
+
+  // A deletion that fails halfway takes the shop back with it.
+  await pool.query(`CREATE FUNCTION fail_shop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'halfway'; END $$`);
+  await pool.query('CREATE TRIGGER fail_shop BEFORE INSERT ON store_order_events FOR EACH ROW EXECUTE FUNCTION fail_shop()');
+  assert.ok((await removeAccount(cloud, token)).status >= 500);
+  await pool.query('DROP TRIGGER fail_shop ON store_order_events');
+  assert.equal(await count(pool, 'account_tombstones WHERE user_id = $1', [me.userId]), 0);
+  assert.deepEqual(await shopNow(), [[[false, true]], 2, ['PAID:2', 'PENDING:2'], 1]);
+
+  const done = await removeAccount(cloud, await enter(pool, cloud, me));
+  assert.equal(done.status, 200, done.text);
+  assert.deepEqual(await shopNow(), [[[true, false]], 0, ['EXPIRED:2', 'PAID:2'], 0]);
+  await assert.rejects(s.buy(me, beat, 'BASIC', 2900), (e) => e.status === 404 || e.code === 'NOT_FOR_SALE');
+  // Paying an order the deletion closed: the money goes back whole and nothing is delivered. Asked twice, refunded once.
+  for (const late of [unpaid, reserved, unpaid]) await s.pay(late);
+  assert.deepEqual(s.stripe.refunds.map((r) => r.orderId), [unpaid.orderId, reserved.orderId]);
+  for (const late of [unpaid, reserved]) {
+    const r = await row(late);
+    assert.deepEqual([r.status, r.refund_state, r.delivered_at], ['EXPIRED', 'DONE', null]);
+    assert.equal(await count(pool, 'store_order_files WHERE order_id = $1', [late.orderId]), 0);
+    assert.deepEqual((await link(late)).slice(0, 3), ['EXPIRED', false, []]);
+  }
+  // What was paid before stays as it was: its contract and its files, by the same link.
+  assert.deepEqual([await link(sold), await plays(sold), await plays(third)], [soldLink, [true], [true]]);
+  await pool.query('SELECT account_close($1)', [me.userId]);
+  assert.deepEqual(await shopNow(), [[[true, false]], 0, ['EXPIRED:2', 'PAID:2'], 0]);
+  cloud.takeAlerts();
+})));
+
+test('store: a buyer who deletes the account keeps the order and its link; the seller and the sale are untouched', { timeout: 180_000 }, () => withCloud((pool, cloud) => withShop(pool, async ({ s, row, link, plays }) => {
+  const [seller, buyer] = [await s.seller(), await producer(pool)];
+  const beat = await s.forSale(seller, 'Keeper', { BASIC: null });
+  const order = await s.buy(seller, beat, 'BASIC', 2900, { buyerUserId: buyer.userId, email: null });
+  await s.pay(order);
+  const copy = await s.delivery.claim({ ...lab.hdrOf(buyer), token: s.tokenOf(order) });
+  const before = [await link(order), await row(order)];
+  const unpaid = await s.buy(seller, beat, 'BASIC', 2900, { buyerUserId: buyer.userId, email: null });
+
+  const done = await removeAccount(cloud, await enter(pool, cloud, buyer));
+  assert.equal(done.status, 200, done.text);
+  assert.deepEqual([await link(order), await row(order)], before);
+  assert.deepEqual(await plays(order), [true]);
+  // The copy in the deleted library is not erased either (no stored file is), though nobody can sign in to it any more.
+  assert.equal(await count(pool, 'catalog_beat_copies WHERE user_id = $1 AND beat_id = $2 AND purchase_order_id = $3', [buyer.userId, copy.beatId, order.orderId]), 1);
+  // An order the buyer left unpaid can still be paid by its link and is delivered there.
+  await s.pay(unpaid);
+  assert.deepEqual([(await row(unpaid)).status, await plays(unpaid)], ['PAID', [true]]);
+  assert.deepEqual([(await pool.query('SELECT closed_at FROM store_sellers WHERE user_id = $1', [seller.userId])).rows[0].closed_at, await count(pool, 'store_listings WHERE owner_user_id = $1', [seller.userId])], [null, 1]);
+})));

@@ -38,6 +38,8 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 | `BEATGALER_STORE_SELLER_COUNTRIES` | Países abiertos a vendedores. **Vacía = nadie vende.** |
 | `BILLING_WEB_ORIGIN` | Ya existe. Origen de la Web para las páginas de vuelta. |
 
+**Producción:** las dos claves de Stripe no se escriben en ningún archivo. Con `BEATGALER_STORE_ENABLED=true`, `deploy/aws/beatgaler-start.sh cloud` las lee del secreto `beatgaler/prod/stripe` de Secrets Manager, un JSON con `STRIPE_SECRET_KEY` y `STRIPE_CONNECT_WEBHOOK_SECRET`; si falta el secreto o una de las dos, el Cloud no arranca y dice cuál. Con la tienda apagada no lo consulta. La clave de prueba va aparte (`beatgaler/test/stripe`) y producción nunca la lee.
+
 Las dos listas de países son independientes y son decisión del propietario; no hay ninguna en el código.
 
 **Países de un pedido.** Se guardan tres: el que declara el comprador antes de pagar (`buyer_country`, el único que decide si puede comprar), el de la dirección de facturación que recoge la página de Stripe (`billing_country`, y `billing_region` = el estado) y el del banco que emitió la tarjeta (`card_country`). El país de la IP no se guarda: el proyecto no tiene de dónde sacarlo.
@@ -130,7 +132,9 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 - **Webhook:** `POST /webhooks/stripe-connect` (cuerpo crudo, firma `Stripe-Signature`). Guarda el evento una vez (`store_webhook_events`) y lo aplica después; reintenta hasta 12 veces. Eventos: `charge.succeeded`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`. La bandeja de Polar no se reutilizó: está hecha a la medida de Polar.
 - **Retirada por derechos de autor:** una retirada de moderación activa sobre el beat (`moderation-cli action`) ya detiene su venta, porque deja de ser público. Para pausar además las descargas de lo comprado: `node cloud-server/operator/moderation-cli.js … purchases mh-… pause|resume`. Levantar la retirada termina la pausa. La pausa corta el enlace y el claim; las copias ya instaladas en bibliotecas de compradores no se tocan.
 - **Ventas por país (solo lectura):** `node cloud-server/operator/moderation-cli.js --database-url … store-sales` → lo vendido en los últimos 12 meses (pedidos vivos) por país del comprador y, en EE. UU., por estado. Usa el país de facturación y, si falta, el declarado.
-- **Borrado de la cuenta del vendedor — enganche:** `services.store.store.closeSeller({ userId })` → `{ seller, pendingClosed }`. Llamarlo **antes** de borrar al usuario; es idempotente. Apaga sus ventas (estado `CLOSED`, sin precios) y cierra sus pedidos sin pagar; si alguno se paga después, el webhook devuelve el dinero entero. No toca pedidos pagados. Al borrar `users`, `store_sellers` y `store_listings` caen en cascada; los pedidos no. Los pedidos conservan `seller_user_id` y `buyer_user_id` como texto sin clave foránea, el nombre legal y el correo cifrado del comprador: son el registro del contrato. Qué se conserva al borrar la cuenta de un comprador es decisión de quien lleva el borrado.
+- **Borrado de cuenta (todo o nada):** no hay enganche que llamar. La 0120 define `store_close_seller(user)` y envuelve `account_close` de la 0117 (que queda como `account_close_base`, sin cambios), así que la tienda se cierra en la **misma transacción** que escribe la lápida: si el borrado se rechaza (sin permiso reciente) o falla a medias, la tienda queda como estaba y sigue vendiendo. Funciona igual con la tienda apagada (sin filas no hace nada).
+  - *Borra la cuenta un vendedor:* queda `CLOSED`, sin precios, y sus pedidos sin pagar pasan a `EXPIRED` (evento `EXPIRED` con `SELLER_CLOSED`) soltando su reserva de exclusiva. Como eso ya está escrito al confirmar, aunque el proceso muera después, un pago tardío encuentra el pedido cerrado: se devuelve entero (`PAID_AFTER_CLOSE` → `AUTO_REFUNDED`) y no se entrega nada. El checkout bloquea la fila del vendedor al crear un pedido, así que no nace ninguno después del cierre. Pedidos pagados, contratos y archivos de los compradores no se tocan: el enlace `/o/<token>` y las copias compradas siguen igual. La cuenta de Stripe del productor no se desconecta (hace falta para devolver un pago tardío).
+  - *Borra la cuenta un comprador:* sus pedidos no cambian (conservan `buyer_user_id`, el nombre legal y el correo cifrado: son el registro del contrato) y **el enlace del pedido sigue funcionando** con los archivos de su licencia; un pedido que dejó sin pagar aún puede pagarse y se entrega por el enlace. La copia instalada en su biblioteca queda inaccesible, como el resto de la cuenta (no se borra ningún archivo).
 - **Inbox:** avisos `SALE` (al vendedor) y `PURCHASE_READY` (al comprador con cuenta), `subject: { orderId, beatId, name, tier, amountMinor, buyerName? }`.
 - **Correo:** plantilla `store_purchase` con el enlace del pedido.
 
@@ -142,10 +146,10 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 | Quién | Archivos |
 |---|---|
-| Servidor de la tienda | `cloud-server/store/**`, `cloud-server/migrations/0120_store.sql`, `cloud-server/tests/store*.cjs`, este documento |
+| Servidor de la tienda | `cloud-server/store/**`, `cloud-server/migrations/0120_store.sql`, `cloud-server/tests/store*.cjs`, `cloud-server/tests/helpers/store-lab.cjs`, este documento |
 | Tocados por la tienda (cambios mínimos) | `catalog/saved-copies.js` (dos pasos extraídos y el límite de copias), `catalog/door-store.js` (`PURCHASE` gestionada), `catalog/purge.js`, `catalog/moderation.js` y `operator/moderation-cli.js` (pausa), `catalog/config.js`, `catalog-assembly.js`, `catalog-boot.js`, `server.js`, `social/notification-kinds.js`, `account-email-ses.js`, `.env.example` |
 | Web (otro agente) | Todo `src/`, la página `/o/<token>`, las páginas `/store-terms` y `/copyright`, y la regla de nginx para `/o/` |
-| Borrado de cuenta (otro agente) | Llamar a `closeSeller` |
+| Borrado de cuenta | Nada que llamar: `account_close` ya cierra la tienda (§8). Pruebas en `cloud-server/tests/account-close.integration.cjs` |
 
 ## 11. Probar con Stripe en modo de prueba
 

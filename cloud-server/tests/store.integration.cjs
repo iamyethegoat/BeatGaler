@@ -24,105 +24,20 @@ const { createModerationDesk } = require('../catalog/moderation');
 const { createModerationCli } = require('../operator/moderation-cli');
 const { prepareLab, modules, nativeLibrary, hdrOf, drain, sharing, linkFor, currentFile, key, sha } = require('./helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
+const { storeLab, SECRET, WEB } = require('./helpers/store-lab.cjs');
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-cloud-tests --integration) is required');
 const pool = new Pool({ connectionString: DATABASE_URL, max: 12 });
-const SECRET = 'whsec_test_0123456789abcdef';
-const WEB = 'https://beatgaler.com';
-const stops = [];
+const { shop, seedBeat, stop } = storeLab(pool);
 
 test.before(async () => { await applyMigrations(pool); await prepareLab(pool); });
-test.after(async () => { await Promise.all(stops.map((stop) => stop())); await pool.end(); });
+test.after(async () => { await stop(); await pool.end(); });
 
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
 const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
 const orderRow = (orderId) => one('SELECT * FROM store_orders WHERE order_id = $1', [orderId]);
 
-// El doble de Stripe: anota lo que la tienda le pide. Una cuenta nueva queda lista para cobrar al consultarla.
-function stripeDouble() {
-  let n = 0;
-  const d = { accounts: [], sessions: [], refunds: [], failNext: null,
-    async createAccount({ country, userId }) { const id = `acct_T${++n}${crypto.randomBytes(4).toString('hex')}`; d.accounts.push({ id, country, userId }); return { id }; },
-    async createAccountLink({ account, returnUrl }) { return { url: `https://connect.stripe.test/setup/${account}?return=${encodeURIComponent(returnUrl)}` }; },
-    async retrieveAccount(account) { return { id: account, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true, country: 'MX' }; },
-    async createCheckoutSession(input) {
-      if (d.failNext) { const e = d.failNext; d.failNext = null; throw e; }
-      const id = `cs_test_${++n}${crypto.randomBytes(4).toString("hex")}`; d.sessions.push({ id, ...input }); return { id, url: `https://checkout.stripe.test/${id}` };
-    },
-    async refundPayment(input) { d.refunds.push(input); return { id: `re_${++n}` }; },
-  };
-  return d;
-}
-
-// Un beat subido como el navegador: MP3 (MASTER), WAV (FILES:0) y, si se pide, stems (FILES:1) y proyecto (PROJECT).
-async function seedBeat(m, lib, name, { stems = false } = {}) {
-  const hdr = hdrOf(lib);
-  const files = [['m0', 'MASTER', 'MASTER', 'beat.mp3', 'audio/mpeg'], ['w0', 'FILES:0', 'WAV', 'beat.wav', 'audio/wav'], ...(stems ? [['s0', 'FILES:1', 'STEMS', 'stems.zip', 'application/zip']] : [])]
-    .map(([partKey, slotKey, role, filename, mime]) => ({ partKey, slotKey, role, filename, mime, bytes: crypto.randomBytes(3000) }));
-  const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', metadata: { name, bpm: '140', tags: ['drill'] },
-    parts: files.map((f) => ({ partKey: f.partKey, slotKey: f.slotKey, role: f.role, partIndex: 0, size: f.bytes.length, sha256: sha(f.bytes), filename: f.filename, mime: f.mime })) } });
-  for (const f of files) {
-    const cap = await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: f.partKey });
-    assert.equal((await m.transport.uploadPart({ ...hdr, token: cap.token, stream: Readable.from([f.bytes]) })).status, 200);
-  }
-  await drain(m, pool, lib, ['TRANSFER_VERIFY']);
-  assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
-  return op.beatId;
-}
-
-// La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US' } = {}) {
-  const m = modules(pool);
-  const stripe = stripeDouble();
-  const mails = [];
-  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers }, webOrigin: WEB, stripe,
-    inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
-  stops.push(svc.stop);
-  let evt = 0;
-  // Un evento firmado como lo firma Stripe; se recibe y se vacía la bandeja. → { received, results }
-  async function send(type, object, { account, id = `evt_${crypto.randomBytes(6).toString('hex')}${++evt}`, created = Math.floor(Date.now() / 1000), signature } = {}) {
-    const rawBody = Buffer.from(JSON.stringify({ id, type, created, account, data: { object } }));
-    const received = await svc.webhooks.receive({ rawBody, signatureHeader: signature ?? signPayload({ rawBody, secret: SECRET }) });
-    const results = [];
-    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
-    return { id, received, results };
-  }
-  const retryNow = async () => {
-    await pool.query("UPDATE store_webhook_events SET next_attempt_at = now() WHERE state = 'RECEIVED'");
-    const results = [];
-    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
-    return results;
-  };
-  // Un productor listo para cobrar, con perfil público.
-  async function seller(name = 'Ana Seller', country = 'mx') {
-    const lib = await nativeLibrary(pool);
-    await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(lib.userId, { era: lib.era, epoch: lib.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
-    lib.handle = (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
-    const link = await svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
-    assert.match(link.url, /^https:\/\/connect\.stripe\.test\//);
-    assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
-    lib.account = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [lib.userId])).provider_account_id;
-    return lib;
-  }
-  // Un beat público a la venta con esas licencias ({TIER: precio | null = sugerido}).
-  async function forSale(lib, name, tiers, { stems = false } = {}) {
-    const beatId = await seedBeat(m, lib, name, { stems });
-    await sharing(pool, lib, beatId, 'PUBLIC');
-    await svc.store.putListing({ ...hdrOf(lib), beatId, tiers: Object.fromEntries(Object.entries(tiers).map(([t, p]) => [t, p === null ? {} : { priceMinor: p }])) });
-    return beatId;
-  }
-  const buy = (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, termsVersion: licenses.TERMS_VERSION, accept: true,
-    legalName: 'Bo Buyer', country: 'us', email: 'bo@buyer.invalid', ip: '203.0.113.9', ua: 'test-agent', limitKey: `k-${crypto.randomUUID()}`, ...over });
-  const tokenOf = (order) => order.orderPath.split('/').pop();
-  // El «pagado» de Stripe para un pedido, tal como lo creó la tienda (lo que cambie `over` es lo que falsea la prueba).
-  const paidEvent = (order, over = {}) => {
-    const s = stripe.sessions.find((x) => x.orderId === order.orderId);
-    return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
-  };
-  const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
-  return { m, stripe, mails, ...svc, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
-}
 const slotsOf = (opened) => opened.order.files.map((f) => f.slot).sort();
 const accessOf = async (s, token, slots) => (await s.delivery.access({ token, slots, originKey: 'o' })).items.map((i) => `${i.slot}:${i.access ? 'yes' : 'no'}`);
 
@@ -544,11 +459,11 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');
   assert.deepEqual((await cli.run(['store-sales'])).result.sales, [{ country: 'MX', region: '', orders: 1, amountMinor: 2900 }, { country: 'US', region: 'CA', orders: 1, amountMinor: 2900 }]);
 
-  // Borrado de la cuenta del vendedor (enganche closeSeller): sus ventas se apagan y no queda ningún pago a medias.
+  // Lo que el borrado de la cuenta hace con la tienda del vendedor (0120 store_close_seller; el borrado real, en store-account-close.integration.cjs).
   const pending = (await pool.query("SELECT order_id::text AS id FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING' ORDER BY created_at", [A.userId])).rows.map((r) => r.id);
   assert.equal(pending.length, 2);
-  assert.deepEqual(await s.store.closeSeller({ userId: A.userId }), { seller: true, pendingClosed: 2 });
-  assert.deepEqual(await s.store.closeSeller({ userId: A.userId }), { seller: true, pendingClosed: 0 });
+  for (let i = 0; i < 2; i++) await pool.query('SELECT store_close_seller($1)', [A.userId]); // repetirlo no cambia nada
+  assert.deepEqual((await pool.query("SELECT order_id::text AS id FROM store_order_events WHERE kind = 'EXPIRED' AND detail_json = '{\"reason\":\"SELLER_CLOSED\"}' ORDER BY event_seq")).rows.map((r) => r.id), pending);
   assert.deepEqual([(await s.store.sellerStatus({ userId: A.userId })).seller.state, (await s.store.myListings({ userId: A.userId })).listings,
     (await one("SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING'", [A.userId])).n,
     (await one('SELECT count(*)::int AS n FROM store_exclusive_holds WHERE seller_user_id = $1', [A.userId])).n], ['CLOSED', [], 0, 0]);

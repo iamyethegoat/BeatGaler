@@ -22,7 +22,7 @@ CREATE TABLE store_sellers (
   signed_at timestamptz NOT NULL,
   signed_ip text CHECK (char_length(signed_ip) <= 64),
   signed_ua text CHECK (char_length(signed_ua) <= 512),
-  -- The account is being deleted (store.closeSeller): nothing sells any more.
+  -- The account was deleted (store_close_seller, below): nothing sells any more.
   closed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -206,5 +206,28 @@ INSERT INTO social_notification_kinds(kind, retention_days, grouped, introduced_
 -- Copyright takedown: an ACTIVE hold on a beat already stops its sale (it is no longer public). The operator may also pause the
 -- downloads of what was already bought, for as long as that hold is active (operator/moderation-cli.js "purchases").
 ALTER TABLE moderation_holds ADD COLUMN pause_purchases boolean NOT NULL DEFAULT false;
+
+-- Deleting an account ends its selling in the transaction that writes its tombstone (0117 account_close), so it all happens or none
+-- does: the seller is closed, its prices go, and its unpaid orders are closed with their exclusive reservations. A payment that still
+-- arrives for one of them finds the order EXPIRED and is refunded whole, with nothing delivered (store/webhooks.js). Paid orders, their
+-- contracts and their files are not touched, and neither is anything the account bought. Idempotent; does nothing without a store.
+-- store.checkout holds the seller's row (FOR SHARE) while it creates an order, so none appears after this.
+CREATE FUNCTION store_close_seller(p_user text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE store_sellers SET closed_at = coalesce(closed_at, now()), charges_enabled = false, payouts_enabled = false, updated_at = now()
+    WHERE user_id = p_user;
+  DELETE FROM store_listings WHERE owner_user_id = p_user;
+  WITH closed AS (UPDATE store_orders SET status = 'EXPIRED', closed_at = now() WHERE seller_user_id = p_user AND status = 'PENDING'
+      RETURNING order_id),
+    freed AS (DELETE FROM store_exclusive_holds h USING closed c WHERE h.order_id = c.order_id AND h.expires_at IS NOT NULL)
+  INSERT INTO store_order_events(order_id, kind, detail_json) SELECT order_id, 'EXPIRED', '{"reason":"SELLER_CLOSED"}' FROM closed;
+END $$;
+-- 0117 stays as it is: its account_close becomes the base and the one deleteAccount calls adds the store.
+ALTER FUNCTION account_close(text) RENAME TO account_close_base;
+CREATE FUNCTION account_close(p_user text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM account_close_base(p_user);
+  PERFORM store_close_seller(p_user);
+END $$;
 
 COMMIT;
