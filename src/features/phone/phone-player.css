@@ -28,7 +28,9 @@
 
 /* Large player: the sheet is one column that never scrolls; the cover takes what the controls leave. */
 :root[data-phone] .bg-object:has(> .bgp-sheet) { display: flex; flex-direction: column; overflow: hidden; padding-left: 28px; padding-right: 28px; }
-:root[data-phone] .bg-object:has(> .bgp-sheet) > .bg-object-tint > i { inset: -15% -25% 20%; filter: blur(70px) saturate(1.5); opacity: .42; }
+:root[data-phone] .bg-object:has(> .bgp-sheet) > .bg-object-tint > i { inset: -15% -25% -15%; filter: blur(70px) saturate(1.5); opacity: .42;
+  /* The colour fades out toward the controls instead of ending at a line (Safari cut the blur in a hard edge). */
+  -webkit-mask-image: linear-gradient(#000 40%, transparent 85%); mask-image: linear-gradient(#000 40%, transparent 85%); }
 :root[data-phone] .bgp-sheet { --playbar-ink: 255, 255, 255; --playbar-symbol: brightness(0) saturate(100%) invert(100%); --playbar-fast: 120ms;
   flex: 1; min-height: 0; display: flex; flex-direction: column; }
 :root[data-phone][data-theme="light"] .bgp-sheet { --playbar-ink: 22, 22, 26; --playbar-symbol: brightness(0); }
@@ -52,13 +54,14 @@
 :root[data-phone] .bgp-times { display: flex; justify-content: space-between; margin-top: -4px; font-size: 11px; font-weight: 600; color: var(--bg-text-3); }
 
 :root[data-phone] .bgp-transport { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 12px; }
-:root[data-phone] .bgp-transport > button:not(.bgp-play) { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 14px; display: grid; place-items: center; background: transparent; color: var(--bg-text-1);
-  transition: transform 140ms var(--bg-ease), opacity 200ms; }
-:root[data-phone] .bgp-transport > button:not(.bgp-play):active { transform: scale(.86); }
+:root[data-phone] .bgp-transport > button:not(.bgp-play) { width: 48px; height: 48px; padding: 0; border: 0; display: grid; place-items: center; background: transparent; color: var(--bg-text-1);
+  transition: opacity 200ms; }
+/* A press shrinks the symbol, never the button: Safari drew a shrinking button on a layer of its own and left its box showing. */
+:root[data-phone] .bgp-transport > button > * { transition: transform 140ms var(--bg-ease); }
+:root[data-phone] .bgp-transport > button:active > * { transform: scale(.86); }
 :root[data-phone] .bgp-transport > button:disabled { opacity: .3; }
-:root[data-phone] .bgp-play { width: 84px; height: 84px; flex: none; margin: 0; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
-  background: transparent; color: var(--bg-text-1); transition: transform 140ms var(--bg-ease), background-color 200ms; }
-:root[data-phone] .bgp-play:active { transform: scale(.86); background: var(--bg-fill-1); }
+:root[data-phone] .bgp-play { width: 84px; height: 84px; flex: none; margin: 0; padding: 0; border: 0; display: grid; place-items: center;
+  background: transparent; color: var(--bg-text-1); }
 :root[data-phone] .bgp-play > .bg-icon { width: 52px; height: 52px; }
 
 /* The queue in a small sheet: the list is the sheet's own content, not a floating menu. */
