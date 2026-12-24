@@ -17,7 +17,7 @@ const { DeliveryError } = require('./delivery');
 const MAX_ATTEMPTS = 12;
 const MAX_BODY_BYTES = 256 * 1024;
 const retryDelayMs = (attempts) => Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, attempts - 1));
-const HANDLED = new Set(['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired', 'charge.refunded',
+const HANDLED = new Set(['charge.succeeded', 'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired', 'charge.refunded',
   'charge.dispute.created', 'charge.dispute.closed', 'account.updated', 'account.application.deauthorized']);
 
 // Todavía no se puede aplicar (p. ej. una disputa de un pago que aún no conocemos): se reintenta más tarde.
@@ -29,7 +29,8 @@ const codeOf = (error) => String(error instanceof StripeError ? `STRIPE_${error.
 // secret: el secreto del endpoint de webhooks de Connect (STRIPE_CONNECT_WEBHOOK_SECRET); null → receive responde 503.
 function createStoreWebhooks({ store, delivery, secret = null } = {}) {
   if (!store || !store.parts || !delivery) throw new Error('createStoreWebhooks requires the store and its delivery');
-  const { pool, payments, now, log } = store.parts;
+  const { pool, payments, buyerCountries, now, log } = store.parts;
+  const iso2 = (v) => (typeof v === 'string' && /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : null);
 
   // ---------- recibir ----------
   async function receive({ rawBody, signatureHeader } = {}) {
@@ -75,8 +76,10 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
         await recordEvent(client, orderId, 'PAID_AFTER_CLOSE', {});
         return 'REFUND';
       }
-      await client.query("UPDATE store_orders SET status = 'PAID', paid_at = now(), provider_payment_id = $2, provider_session_id = coalesce(provider_session_id, $3) WHERE order_id = $1",
-        [orderId, payment, typeof s.id === 'string' ? s.id.slice(0, 128) : null]);
+      const address = s.customer_details?.address || {};
+      await client.query(`UPDATE store_orders SET status = 'PAID', paid_at = now(), provider_payment_id = $2, provider_session_id = coalesce(provider_session_id, $3),
+          billing_country = $4, billing_region = $5 WHERE order_id = $1`,
+      [orderId, payment, typeof s.id === 'string' ? s.id.slice(0, 128) : null, iso2(address.country), typeof address.state === 'string' && address.state ? address.state.slice(0, 64) : null]);
       await recordEvent(client, orderId, 'PAID', { detail: { amountMinor: o.amount_minor } });
       if (o.tier !== 'EXCLUSIVE') return 'DELIVER';
       // La exclusiva es de quien paga primero: su reserva pasa a vendida. Si la reserva caducó, la toma salvo que otro ya la tenga pagada.
@@ -107,6 +110,19 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
       return;
     }
     if (o.status === 'PAID' && !o.delivered_at) await delivery.deliver(orderId);
+  }
+
+  // El país que emitió la tarjeta (llega con el cargo, antes o después del «pagado»). Si no es el declarado y está cerrado a compradores,
+  // se anota (COUNTRY_MISMATCH) para el operador; la venta no se toca (CONTRATO §3).
+  async function charged(payload) {
+    const card = iso2(payload.object.payment_method_details?.card?.country);
+    const orderId = card && await orderOfPayment(payload);
+    if (!orderId) return 'IGNORED';
+    await sharedTx(pool, 'store', async (client) => {
+      const o = (await client.query('UPDATE store_orders SET card_country = $2 WHERE order_id = $1 AND card_country IS NULL RETURNING buyer_country', [orderId, card])).rows[0];
+      if (o && card !== o.buyer_country && !buyerCountries.has(card)) await recordEvent(client, orderId, 'COUNTRY_MISMATCH', { detail: { declared: o.buyer_country, card } });
+    });
+    return 'PROCESSED';
   }
 
   async function expired(payload) {
@@ -170,7 +186,7 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
     return r.rowCount ? 'PROCESSED' : 'IGNORED';
   }
   const EFFECTS = Object.freeze({
-    'checkout.session.completed': paid, 'checkout.session.async_payment_succeeded': paid, 'checkout.session.expired': expired, 'charge.refunded': refunded,
+    'charge.succeeded': charged, 'checkout.session.completed': paid, 'checkout.session.async_payment_succeeded': paid, 'checkout.session.expired': expired, 'charge.refunded': refunded,
     'charge.dispute.created': disputeCreated, 'charge.dispute.closed': disputeClosed, 'account.updated': accountUpdated, 'account.application.deauthorized': deauthorized,
   });
 

@@ -87,7 +87,7 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     async createCheckoutSession({ account, orderId, amountMinor, feeMinor = 0, currency, productName, customerEmail, successUrl, cancelUrl, expiresAt }) {
       const metadata = { beatgaler_order_id: orderId };
       const s = await call('POST', '/v1/checkout/sessions', { account, idempotencyKey: `bg-order-${orderId}`, body: {
-        mode: 'payment', client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
+        mode: 'payment', billing_address_collection: 'required', client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
         expires_at: Math.floor(new Date(expiresAt).getTime() / 1000), metadata,
         line_items: [{ quantity: 1, price_data: { currency, unit_amount: amountMinor, product_data: { name: productName } } }],
         payment_intent_data: { metadata, ...(feeMinor > 0 ? { application_fee_amount: feeMinor } : {}) },

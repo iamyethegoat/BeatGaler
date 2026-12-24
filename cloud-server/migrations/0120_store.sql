@@ -53,6 +53,10 @@ CREATE TABLE store_orders (
   buyer_email_enc text NOT NULL CHECK (octet_length(buyer_email_enc) <= 2048),
   buyer_legal_name text NOT NULL CHECK (char_length(buyer_legal_name) BETWEEN 2 AND 120),
   buyer_country text NOT NULL CHECK (buyer_country ~ '^[A-Z]{2}$'), -- declared by the buyer before paying
+  -- What Stripe says after the payment: the billing address typed at checkout and the country that issued the card.
+  billing_country text CHECK (billing_country ~ '^[A-Z]{2}$'),
+  billing_region text CHECK (char_length(billing_region) <= 64),
+  card_country text CHECK (card_country ~ '^[A-Z]{2}$'),
   amount_minor integer NOT NULL CHECK (amount_minor BETWEEN 100 AND 1000000),
   fee_minor integer NOT NULL DEFAULT 0 CHECK (fee_minor BETWEEN 0 AND amount_minor),
   currency text NOT NULL DEFAULT 'usd' CHECK (currency = 'usd'),

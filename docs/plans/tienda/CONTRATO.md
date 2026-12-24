@@ -38,7 +38,13 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 | `BEATGALER_STORE_SELLER_COUNTRIES` | Países abiertos a vendedores. **Vacía = nadie vende.** |
 | `BILLING_WEB_ORIGIN` | Ya existe. Origen de la Web para las páginas de vuelta. |
 
-Las dos listas de países son decisión del propietario; no hay ninguna en el código.
+Las dos listas de países son independientes y son decisión del propietario; no hay ninguna en el código.
+
+**Países de un pedido.** Se guardan tres: el que declara el comprador antes de pagar (`buyer_country`, el único que decide si puede comprar), el de la dirección de facturación que recoge la página de Stripe (`billing_country`, y `billing_region` = el estado) y el del banco que emitió la tarjeta (`card_country`). El país de la IP no se guarda: el proyecto no tiene de dónde sacarlo.
+
+**Si la tarjeta es de un país cerrado y distinto del declarado** — propuesta, la más simple: la venta sigue y queda anotada (`COUNTRY_MISMATCH` en `store_order_events`, con los dos países) para que el operador la vea. No se devuelve el dinero solo: una tarjeta extranjera no prueba dónde vive el comprador, y el cobro ya está hecho en la cuenta del productor. La alternativa (devolución automática) usa el mismo camino que la segunda exclusiva; es decisión del propietario.
+
+**Cuentas conectadas.** Se crean con la API de cuentas v1 y propiedades `controller` (pérdidas = Stripe, comisiones de Stripe = la cuenta, panel completo, requisitos = Stripe), que es el equivalente de Standard. La documentación de Stripe recomienda la API v2 a las plataformas nuevas, pero no la exige: migrar es opcional y v1 con `controller` sigue admitida ([controller properties](https://docs.stripe.com/connect/migrate-to-controller-properties), [Accounts v2](https://docs.stripe.com/connect/accounts-v2)). Aviso de esa misma página: una integración nueva puede tener que activar el soporte de la API v1 en su panel antes de usarla; si la primera alta en modo de prueba falla por eso, se activa ahí. El cargo directo con la cabecera `Stripe-Account` es igual en las dos ([direct charges](https://docs.stripe.com/connect/direct-charges)). La documentación pública no confirma por escrito el caso de plataforma en México con cuentas de otros países: se apoya en la respuesta de soporte de Stripe al propietario y hay que comprobarlo en modo de prueba con una cuenta de otro país.
 
 ## 4. Rutas con sesión — `/store/v1`
 
@@ -119,8 +125,9 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 ## 8. Operador y otros agentes
 
-- **Webhook:** `POST /webhooks/stripe-connect` (cuerpo crudo, firma `Stripe-Signature`). Guarda el evento una vez (`store_webhook_events`) y lo aplica después; reintenta hasta 12 veces. Eventos: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`. La bandeja de Polar no se reutilizó: está hecha a la medida de Polar.
+- **Webhook:** `POST /webhooks/stripe-connect` (cuerpo crudo, firma `Stripe-Signature`). Guarda el evento una vez (`store_webhook_events`) y lo aplica después; reintenta hasta 12 veces. Eventos: `charge.succeeded`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`. La bandeja de Polar no se reutilizó: está hecha a la medida de Polar.
 - **Retirada por derechos de autor:** una retirada de moderación activa sobre el beat (`moderation-cli action`) ya detiene su venta, porque deja de ser público. Para pausar además las descargas de lo comprado: `node cloud-server/operator/moderation-cli.js … purchases mh-… pause|resume`. Levantar la retirada termina la pausa. La pausa corta el enlace y el claim; las copias ya instaladas en bibliotecas de compradores no se tocan.
+- **Ventas por país (solo lectura):** `node cloud-server/operator/moderation-cli.js --database-url … store-sales` → lo vendido en los últimos 12 meses (pedidos vivos) por país del comprador y, en EE. UU., por estado. Usa el país de facturación y, si falta, el declarado.
 - **Borrado de la cuenta del vendedor — enganche:** `services.store.store.closeSeller({ userId })` → `{ seller, pendingClosed }`. Llamarlo **antes** de borrar al usuario; es idempotente. Apaga sus ventas (estado `CLOSED`, sin precios) y cierra sus pedidos sin pagar; si alguno se paga después, el webhook devuelve el dinero entero. No toca pedidos pagados. Al borrar `users`, `store_sellers` y `store_listings` caen en cascada; los pedidos no. Los pedidos conservan `seller_user_id` y `buyer_user_id` como texto sin clave foránea, el nombre legal y el correo cifrado del comprador: son el registro del contrato. Qué se conserva al borrar la cuenta de un comprador es decisión de quien lleva el borrado.
 - **Inbox:** avisos `SALE` (al vendedor) y `PURCHASE_READY` (al comprador con cuenta), `subject: { orderId, beatId, name, tier, amountMinor, buyerName? }`.
 - **Correo:** plantilla `store_purchase` con el enlace del pedido.
@@ -142,7 +149,7 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 1. En el panel de Stripe, en modo de prueba, activar **Connect** en la cuenta de la plataforma.
 2. Copiar la clave secreta de prueba a `STRIPE_SECRET_KEY`.
-3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect) hacia `https://<cloud>/webhooks/stripe-connect` con los ocho eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
+3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect) hacia `https://<cloud>/webhooks/stripe-connect` con los nueve eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
 4. Poner `BEATGALER_DOORS_ENABLED=true`, `BEATGALER_STORE_ENABLED=true`, las dos listas de países y `BILLING_WEB_ORIGIN` (el origen de la Web que se prueba).
 5. Aplicar la migración 0120 (la aplica el arranque normal del Cloud).
 6. Con una cuenta que tenga perfil público: `POST /store/v1/seller/onboarding`, terminar el alta de Stripe con sus datos de prueba, volver y `POST /store/v1/seller/refresh` hasta ver `READY`.
@@ -154,7 +161,6 @@ Ningún valor de estos va al repositorio.
 ## 12. Pendiente y límites conocidos
 
 - Sin probar con Stripe ni con Galer Cloud reales.
-- El país del comprador es el que declara; no se contrasta con el de su tarjeta.
 - Subida de stems (fuera de esta porción): sin ella no hay Trackout, Unlimited ni Exclusive.
 - Sin PDF del contrato: se entrega el texto.
 - La plantilla dice «a exclusive» en la sección 1 de la exclusiva (viene así del texto legal).

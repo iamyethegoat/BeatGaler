@@ -495,8 +495,17 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     sellerStatus, startOnboarding, refreshSeller, applyAccountFacts, closeSeller, getListing, putListing, myListings, prices, offer, termsPreview, checkout, expireOrder, sweep,
     myOrders, sales, license,
     // Lo que comparten delivery.js y webhooks.js.
-    parts: Object.freeze({ pool, libraryTx, tokens, emails, lim, take, payments, webOrigin, now, randomUUID, log }),
+    parts: Object.freeze({ pool, libraryTx, tokens, emails, lim, take, payments, webOrigin, buyerCountries, now, randomUUID, log }),
   });
+}
+
+// Operador, solo lectura: lo vendido en los últimos 12 meses (pedidos vivos) por país del comprador y, en EE. UU., por estado. El país es
+// el de facturación que recogió Stripe y, si falta, el declarado. → [{ country, region, orders, amountMinor }]
+async function salesByCountry(pool) {
+  return (await pool.query(`SELECT coalesce(billing_country, buyer_country) AS country,
+      CASE WHEN coalesce(billing_country, buyer_country) = 'US' THEN coalesce(billing_region, '') ELSE '' END AS region,
+      count(*)::int AS orders, sum(amount_minor)::int AS "amountMinor"
+    FROM store_orders WHERE status IN ('PAID', 'DISPUTED') AND paid_at > now() - interval '12 months' GROUP BY 1, 2 ORDER BY 4 DESC, 1, 2`)).rows;
 }
 
 // Un paso de un pedido, con hora, IP y navegador: la prueba de entrega ante una disputa.
@@ -507,5 +516,5 @@ function recordEvent(client, orderId, kind, { ip = null, ua = null, detail = {} 
 
 module.exports = {
   TOKEN_RE, ORDER_ID_RE, STORE_LIMITS, CHECKOUT_TTL_MS, HOLD_TTL_MS, PENDING_TTL_MS,
-  conflict, rateLimited, countrySet, orderHolder, orderPath, legalNameOf, emailOf, createOrderTokens, createEmailBox, recordEvent, createStore,
+  conflict, rateLimited, countrySet, orderHolder, orderPath, legalNameOf, emailOf, createOrderTokens, createEmailBox, recordEvent, salesByCountry, createStore,
 };

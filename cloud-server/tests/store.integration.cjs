@@ -118,7 +118,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US' } = {}) {
   // El «pagado» de Stripe para un pedido, tal como lo creó la tienda (lo que cambie `over` es lo que falsea la prueba).
   const paidEvent = (order, over = {}) => {
     const s = stripe.sessions.find((x) => x.orderId === order.orderId);
-    return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
+    return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
   };
   const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
   return { m, stripe, mails, ...svc, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
@@ -528,6 +528,21 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await desk.lift({ holdId, moderator: 'owner', reason: 'counter-notice', dryRun: false });
   assert.deepEqual(await accessOf(s, token, ['MASTER']), ['MASTER:yes'], 'lifting the hold ends the pause');
   assert.equal((await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses.length, 2);
+
+  // Países tras el pago: el de facturación y el de la tarjeta quedan en el pedido; una tarjeta de un país cerrado y distinto del declarado
+  // se anota para el operador sin tocar la venta. Y la consulta de operador: lo vendido en 12 meses por país (y estado en EE. UU.).
+  const charge = (order, country) => s.send('charge.succeeded', { id: 'ch_c', payment_intent: s.paidEvent(order)[0].payment_intent, metadata: { beatgaler_order_id: order.orderId }, payment_method_details: { card: { country } } }, { account: A.account });
+  await charge(first, 'US');
+  const odd = await s.buy(A, beat, 'BASIC', 2900, { country: 'MX' });
+  await charge(odd, 'FR'); // el cargo puede llegar antes que el «pagado»
+  await s.send('checkout.session.completed', { ...s.paidEvent(odd)[0], customer_details: { address: { country: 'MX' } } }, { account: A.account });
+  const facts = async (o) => { const r = await orderRow(o.orderId); return [r.buyer_country, r.billing_country, r.billing_region, r.card_country, r.status]; };
+  assert.deepEqual([await facts(first), await facts(odd)], [['US', 'US', 'CA', 'US', 'PAID'], ['MX', 'MX', null, 'FR', 'PAID']]);
+  assert.deepEqual((await pool.query("SELECT order_id::text AS id, detail_json FROM store_order_events WHERE kind = 'COUNTRY_MISMATCH'")).rows, [{ id: odd.orderId, detail_json: '{"declared":"MX","card":"FR"}' }]);
+  await pool.query('ALTER TABLE store_orders DISABLE TRIGGER USER');
+  await pool.query("UPDATE store_orders SET paid_at = now() - interval '13 months' WHERE seller_user_id <> $1 AND paid_at IS NOT NULL", [A.userId]); // lo de otras pruebas, fuera de la ventana
+  await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');
+  assert.deepEqual((await cli.run(['store-sales'])).result.sales, [{ country: 'MX', region: '', orders: 1, amountMinor: 2900 }, { country: 'US', region: 'CA', orders: 1, amountMinor: 2900 }]);
 
   // Borrado de la cuenta del vendedor (enganche closeSeller): sus ventas se apagan y no queda ningún pago a medias.
   const pending = (await pool.query("SELECT order_id::text AS id FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING' ORDER BY created_at", [A.userId])).rows.map((r) => r.id);

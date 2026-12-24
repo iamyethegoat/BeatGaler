@@ -20,7 +20,7 @@ const { ensureProfileInTx } = require('../../catalog/profiles.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createSavedCopies } = require('../../catalog/saved-copies.js');
 const { createInbox } = require('../../social/inbox.js');
-const { prepareLab, auth, modules, nativeLibrary, hdrOf, drain, seedBeat, sharing, openDoor, linkFor, packFor, currentFile, key, sha } = require('../helpers/catalog-copies-lab.cjs');
+const { prepareLab, auth, modules, nativeLibrary, hdrOf, drain, seedBeat, sharing, openDoor, purchaseDoor, linkFor, packFor, currentFile, key, sha } = require('../helpers/catalog-copies-lab.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
@@ -176,7 +176,7 @@ test('S6b una compra (o una colaboración) copia también los stems; quien no co
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const W = await nativeLibrary(pool);
   const m = modules(pool);
   const beat = await seedBeat(pool, m, A, 'Bought');
-  const purchase = await openDoor(m, A, beat, { kind: 'PURCHASE', mode: 'RESTRICTED', memberUserIds: [V.userId] });
+  const purchase = { door: await purchaseDoor(pool, m, A, beat, [V.userId]) };
   const link = await linkFor(m, A, beat);
   const bought = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat, doorToken: link.doorToken });
   assert.deepEqual([bought.slots, bought.copy.via], [['FILES:0', 'MASTER'], { doorId: purchase.door.doorId, kind: 'PURCHASE' }]);
