@@ -298,6 +298,15 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
 export type CatalogInteractionStore = ReturnType<typeof createCatalogInteractionStore>;
 export function useCatalogInteraction(store: CatalogInteractionStore): InteractionSnapshot { return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot); }
 
+/** El renombrado global de un tag tal como lo pinta la Gallery (vista previa → confirmación → operación durable). */
+export function renameView(store: Pick<CatalogInteractionStore, "openRename" | "setRenameTarget" | "previewRename" | "backRename" | "closeRename">, rename: RenameState | null, confirm: () => void) {
+  return {
+    tagRename: rename && { oldTag: rename.from, newTag: rename.to, stage: rename.stage === "name" ? "name" as const : "confirm" as const },
+    busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0),
+    open: store.openRename, setNewTag: store.setRenameTarget, onContinue: () => { void store.previewRename(); }, back: store.backRename, cancel: store.closeRename, confirm,
+  };
+}
+
 /** Resultado de una operación en lote: bloqueada o a medias es un error; completa, un éxito. */
 function bulkNotice(action: string, { status, error, report }: BulkState): Notice | null {
   if (status === "BLOCKED") return error ? errorNotice(error) : null;

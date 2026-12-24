@@ -124,6 +124,8 @@
 
 /* Phone: Settings is the profile page (PushPage). Grouped glass rows under the picture; the panes pushed from it fill the page. */
 :root[data-phone] .bgst-phone { display: grid; gap: 16px; padding: 0 16px calc(24px + var(--safe-bottom)); }
+/* Settings → Account → Profile: the account's picture beside the row's name. */
+.bgst-profile { display: inline-flex; align-items: center; gap: 8px; }
 :root[data-phone] .bgst-me { display: grid; justify-items: center; gap: 10px; padding: 8px 0 4px; }
 :root[data-phone] .bgst-me > h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.3px; }
 :root[data-phone] .bgst-me > div { display: flex; gap: 8px; }

@@ -8,6 +8,8 @@ const MAX_AGE_MS = 14 * 24 * 3_600_000;
 const HANDLE = /^[a-z0-9_][a-z0-9._]{1,18}[a-z0-9_]$/;
 
 export const inviteAddress = (handle: string) => `beatgaler.com/i/${handle}`;
+/** The link itself, as it is copied and shared. */
+export const inviteUrl = (handle: string) => `https://${inviteAddress(handle)}`;
 
 /** The @ in /i/<@>, if this is an invite link. */
 export function inviteHandleOf(pathname: string): string | null {

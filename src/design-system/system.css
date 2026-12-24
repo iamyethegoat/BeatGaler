@@ -188,7 +188,7 @@ a.bg-btn { text-decoration: none; }
 }
 
 /* Light: the few places where a value was white by design. */
-/* Light: a solid ink button (Play, Edit profile) casts the same soft shadow as the glass float buttons; on dark the page itself is the shadow. */
+/* Light: a solid ink button (Play, Save) casts the same soft shadow as the glass float buttons; on dark the page itself is the shadow. */
 :root[data-theme="light"] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: var(--bg-shadow-float); }
 :root[data-theme="light"] .bg-seg > i { background: #16161a; box-shadow: 0 2px 6px rgba(40, 50, 80, .3); }
 :root[data-theme="light"] .bg-switch::after { background: #fff; }

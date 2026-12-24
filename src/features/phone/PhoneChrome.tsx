@@ -74,9 +74,10 @@ export const PhoneChrome = memo(function PhoneChrome({ scope }: { scope: Gallery
         </>}
     </GalleryHeader>
     {tags && createPortal(<GalleryTags scope={scope} />, tags)}
-    {sections && <PhoneMenuSheet title="BeatGaler" onClose={() => setSections(false)} onPick={(id) => socialView.go(id as "gallery" | "people")} items={[
+    {sections && <PhoneMenuSheet title="BeatGaler" onClose={() => setSections(false)} onPick={(id) => { if (id === "public") scope.onPublicGallery?.(); else socialView.go(id as "gallery" | "people"); }} items={[
       { id: "gallery", label: "Library", icon: "grid", current: place === "gallery" },
       soonUnless(social, { id: "people", label: "People", icon: "people", current: place === "people" }),
+      ...(scope.onPublicGallery ? [{ id: "public", label: "Public gallery", icon: "user" } as const] : []),
       soonUnless(false, { id: "store", label: "Store", icon: "card" }),
     ]} />}
     <GalleryLayers scope={scope} places={menu} />

@@ -10,7 +10,8 @@ import type { PreparedTransferFiles, TransferFiles } from "./catalogMutations";
 export async function prepareCatalogFiles(files: TransferFiles, beatName: string): Promise<PreparedTransferFiles> {
   const master = files.master ? (await stripId3MetadataForCloud(files.master)).file : files.master;
   let project = files.project ?? null; let projectFlags: PreparedTransferFiles["projectFlags"] = null;
-  if (project) {
+  if (project && files.projectFlags) projectFlags = files.projectFlags;
+  else if (project) {
     const prepared = await prepareBrowserProjectArchive(beatName, project, null);
     project = prepared.file; projectFlags = { openable: prepared.openable, hasFlp: prepared.hasFlp, hasAls: prepared.hasAls, hasSamples: prepared.hasSamples };
   }

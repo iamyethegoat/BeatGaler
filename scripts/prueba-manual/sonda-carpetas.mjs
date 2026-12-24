@@ -1,4 +1,4 @@
-// Ola 4 · W2/W5: capturas 1440×1000 de la Gallery con carpetas y de Edit profile sobre el fixture tests/visual/folders.html.
+// Ola 4 · W2/W5: capturas 1440×1000 de la Gallery con carpetas y de «My profile» sobre el fixture tests/visual/folders.html.
 // Todo local y con dobles: ningún Cloud, ninguna cuenta y ningún proveedor de almacenamiento.
 // Uso: node scripts/prueba-manual/sonda-carpetas.mjs <carpeta de salida fuera del repo> [nombres,separados,por,comas]
 import path from 'node:path';
@@ -22,7 +22,7 @@ try {
   await browser.setWindowSize(1440, 1000);
   const [w, h] = await browser.execute(() => [window.innerWidth, window.innerHeight]);
   await browser.setWindowSize(1440 + 1440 - w, 1000 + 1000 - h);
-  const shots = [['w2-gallery-folders', ''], ['w2-folder-head', '?open=folder'], ['w2-add-to-folder', '?open=add'], ['w2-make-public-folder', '?open=public'], ['w5-edit-profile', '?open=profile'], ['w5-settings-row', '?open=profile&row=1']];
+  const shots = [['w2-gallery-folders', ''], ['w2-folder-head', '?open=folder'], ['w2-add-to-folder', '?open=add'], ['w2-make-public-folder', '?open=public'], ['w5-my-profile', '?open=profile&looks=1'], ['w5-settings-row', '?open=profile&row=1&looks=1']];
   for (const [name, query] of shots) {
     if (only && !only.includes(name)) continue;
     await browser.url(`http://127.0.0.1:4391/tests/visual/folders.html${query}`);

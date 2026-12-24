@@ -18,7 +18,7 @@ import { fileKeyToText } from "./catalogFileCipher";
 
 export type MutationStage = "preparing" | "master" | "wav" | "artwork" | "project" | "library";
 export interface MutationProgress { stage: MutationStage; uploadedBytes: number; totalBytes: number }
-export interface TransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null }
+export interface TransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null; /** What a PROJECT ZIP made here holds; without it, a ZIP is taken as it comes. */ projectFlags?: PreparedTransferFiles["projectFlags"] }
 export interface PreparedTransferFiles { master?: File | null; wav?: File | null; artwork?: File | null; project?: File | null; projectFlags?: { openable: boolean; hasFlp: boolean; hasAls: boolean; hasSamples: boolean } | null }
 export type PatchOutcome =
   | { status: "ok"; beat: CatalogBeatDto | null; profile?: { handle: string; created: true }; revision: string; noop: boolean; operationId: string; replay: boolean }

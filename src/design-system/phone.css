@@ -23,6 +23,9 @@
   border-radius: 14px 14px 0 0; padding-bottom: calc(16px + var(--safe-bottom));
   animation: bg-sheet-in var(--phone-move) var(--spring) backwards; transition: transform var(--phone-move) var(--spring); }
 :root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object[data-size="large"] { height: calc(100dvh - var(--safe-top) - 8px); max-height: none; }
+/* A sheet and a page scroll under the finger, without a bar drawn at their side. */
+:root[data-phone] :is(.bg-scrim:not(.bg-auth-shell *) > .bg-object, .bg-push-page) { scrollbar-width: none; }
+:root[data-phone] :is(.bg-scrim:not(.bg-auth-shell *) > .bg-object, .bg-push-page)::-webkit-scrollbar { display: none; }
 /* The grabber: where the finger pulls the sheet from (its top 56 px). */
 :root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object::before { content: ""; display: block; position: sticky; top: -6px; z-index: 3; width: 40px; height: 5px; margin: -6px auto 6px; border-radius: 3px; background: var(--bg-fill-4); }
 :root[data-phone] .bg-scrim[data-pulling]::before, :root[data-phone] .bg-scrim[data-pulling] > .bg-object { transition: none; }

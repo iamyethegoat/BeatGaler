@@ -22,7 +22,9 @@
 .bgp-hero { display: grid; justify-items: center; text-align: center; margin: 0 0 44px; padding-top: 28px; }
 .bgp-hero > .bgp-face { width: 112px; height: 112px; box-shadow: 0 30px 60px -20px #000; }
 :root[data-theme="light"] .bgp-hero > .bgp-face { box-shadow: 0 24px 50px -22px rgba(40, 50, 80, .5); }
-.bgp-hero > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 16px 0 2px; }
+/* The name, and beside it the plan the account is on. */
+.bgp-hero > .bgp-name { align-items: center; justify-content: center; flex-wrap: wrap; margin: 16px 0 2px; }
+.bgp-name > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 0; }
 .bgp-hero > p { color: var(--bg-text-3); margin: 0 0 18px; }
 .bgp-hero > div { display: flex; gap: 8px; }
 
@@ -70,7 +72,7 @@
   .bgp .bgs-brand { font-size: 22px; }
   .bgp-hero { margin-bottom: 18px; padding-top: 0; }
   .bgp-hero > .bgp-face { width: 96px; height: 96px; }
-  .bgp-hero > h1 { font-size: 28px; }
+  .bgp-name > h1 { font-size: 28px; }
   .bgp-head { margin-bottom: 22px; }
   .bgp-head > h1 { font-size: 28px; }
   .bgp .vx-beat { grid-template-columns: 1fr; gap: 16px; }

@@ -47,6 +47,9 @@ const catalogQueries = require(R + 'catalog/queries');
 const catalogCommands = require(R + 'catalog/commands');
 const { createCatalogWorker } = require(R + 'catalog/worker');
 
+// LAB_REAL_UPLOAD_ONLY: la prueba solo sube mensajes. El monitor de cajones ajustaría los permisos del bot en el chat, así que no arranca.
+if (process.env.LAB_REAL_UPLOAD_ONLY === '1') require(R + 'drawer-operator').startMembershipMonitor = () => async () => {};
+
 const ledgerFile = path.join(L.STATE_DIR, 'ledger.jsonl');
 const ledger = (rec) => { try { fs.appendFileSync(ledgerFile, JSON.stringify({ at: new Date().toISOString(), chatId: String(d.chats[0]), ...rec }) + '\n'); } catch (_) { /* el ledger nunca rompe el flujo */ } };
 

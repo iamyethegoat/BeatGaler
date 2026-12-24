@@ -6,10 +6,13 @@
 // La zona de la tarjeta NO decide la acción: la decide el tipo de archivo (ver catalogDropKinds).
 import { useEffect, useRef, useState } from "react";
 import { captureArtworkSourcesFromDataTransfer, looksLikeArtworkDrop, type ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import { droppedFolder, type FolderFile } from "../../import/bulk/folderFiles";
 import { classifyDragPayload, type DragPayloadKind } from "./catalogDropKinds";
 
 export interface CatalogDropEvent {
   files: File[];
+  /** A folder or several files at once: everything inside, with its path; null for a single file. */
+  folder: Promise<FolderFile[]> | null;
   /** Fuentes de imagen capturadas SÍNCRONAMENTE en el drop (el DataTransfer solo es legible durante el evento); null si no parece una imagen. */
   artwork: Promise<ArtworkDropSource[]> | null;
   /** BeatCard bajo el cursor al soltar, o null (espacio vacío → beat nuevo). */
@@ -60,10 +63,11 @@ export function useCatalogFileDrop({ enabled, onDrop }: { enabled: boolean; onDr
       const dt = e.dataTransfer!; const card = cardUnder(e);
       // Las lecturas del DataTransfer deben iniciarse de forma síncrona mientras el drop es dueño del almacén.
       const files = Array.from(dt.files ?? []);
+      const folder = droppedFolder(dt);
       const artwork = looksLikeArtworkDrop(dt) ? captureArtworkSourcesFromDataTransfer(dt) : null;
       clear();
       if (!on.current) return;
-      cb.current({ files, artwork, targetBeatId: card });
+      cb.current({ files, folder, artwork, targetBeatId: card });
     };
     window.addEventListener("dragenter", enter); window.addEventListener("dragover", over); window.addEventListener("dragleave", leave); window.addEventListener("drop", drop);
     return () => { window.removeEventListener("dragenter", enter); window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); clear(); };

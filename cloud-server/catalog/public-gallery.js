@@ -117,7 +117,7 @@ function accessItemsOf(raw) {
 
 // looks (Ola 8, con BEATGALER_LOOKS_ENABLED): { looksInTx, hasInTx }. El perfil lleva la foto del dueño (look: {layers} | null) y, como nada
 // sale en público sin «Create profile» (decisión del dueño, 19-dic), el perfil de quien aún no la creó responde el mismo 404. null: como antes.
-function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null } = {}) {
+function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null, planTagOf = null } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createPublicGallery requires the pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createPublicGallery requires the library transaction');
   if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function') throw new Error('createPublicGallery requires sharedMedia.issueSharedAccessMany');
@@ -180,10 +180,14 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
 
   // ---------- GET /public/profiles/:handle ----------
   async function profile({ handle, viewerId = null } = {}) {
-    return open(handle, async ({ client, uid, profile: r }) => ({
+    const { ownerId, ...body } = await open(handle, async ({ client, uid, profile: r }) => ({
+      ownerId: uid,
       profile: { ...profileDto(r), ...(looks && { look: (await looks.looksInTx(client, [uid]))[uid] ?? null }) },
       viewer: { isOwner: viewerId !== null && viewerId === uid },
     }));
+    // El plan del dueño ({label, betaTester}: solo su nombre, nada de pagos), leído ya fuera de la instantánea del catálogo.
+    if (planTagOf) body.profile.plan = await planTagOf(ownerId);
+    return body;
   }
 
   // ---------- GET /public/profiles/:handle/beats?cursor&limit&tag&q ----------

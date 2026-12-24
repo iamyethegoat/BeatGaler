@@ -241,7 +241,7 @@ describe("the Gallery of someone who came through a beta link", () => {
   let h: EditHarness | undefined;
   beforeEach(() => { vi.useFakeTimers(); vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null); });
   afterEach(async () => { vi.restoreAllMocks(); await h?.teardown(); h = undefined; vi.useRealTimers(); });
-  const producer = { effective_plan_id: "paid_entry", entitlements: { upload_project: true } };
+  const producer = { effective_plan_id: "paid_entry", entitlements: { upload_project: true }, quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000 } };
 
   it("redeems the link before reading the plan, once, and says so", async () => {
     open(`/beta/${CODE}`);
@@ -259,7 +259,7 @@ describe("the Gallery of someone who came through a beta link", () => {
   it.each([["invalid", "This beta link was already used or isn't valid."], ["ended", "The beta has ended."]] as const)("a link that is %s says so and the Gallery goes on", async (result, text) => {
     open(`/beta/${CODE}`);
     api.claim.mockResolvedValue({ result, until: UNTIL });
-    api.plan.mockResolvedValue({ effective_plan_id: "free", entitlements: { upload_project: false } });
+    api.plan.mockResolvedValue({ effective_plan_id: "free", entitlements: { upload_project: false }, quotas: { max_beats: 25, max_project_zip_bytes: 0 } });
     h = await mountEditHarness();
     await h.flush();
     expect(h.scope().notice).toEqual({ tone: "info", text });

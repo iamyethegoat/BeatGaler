@@ -6,7 +6,7 @@
 //  3. Your picture alone, with confetti in the 48 colours (chimes and fireworks, quiet).
 //  4. The Beta Hat alone and large, «Put it on» («Mirror In», quiet). Then, the same way, each piece the account already had before
 //     (owner, 19-dic: not a fixed order; e.g. the headphones of its first beat), with «Put it on» or «Not now» (PieceReveal).
-//  5. Your Line (the 80-letter line of Edit profile); your @ is the one the account already has.
+//  5. Your Line (the 80-letter line of «My profile»); your @ is the one the account already has.
 //  6. The editor, with «Go to profile».
 // The real picture is drawn by the server (POST /me/start) while the wheel turns; the wheel only ends on it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -261,7 +261,7 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
           <Button variant="primary" size={48} disabled={busy} onClick={() => { void submitLine(); }}>Continue</Button>
         </div>}
         {step === "editor" && me && <div className="bgl-flow-editor">
-          <LookEditor api={api} me={me} handle={shownHandle} line={text.trim() || null} finish onStale={() => { void api.me().then(onLooks, () => undefined); }}
+          <LookEditor api={api} me={me} handle={shownHandle} line={text.trim() || null} onStale={() => { void api.me().then(onLooks, () => undefined); }}
             onSaved={(next) => onLooks({ ...me, ...next })} onFinished={onFinished} />
         </div>}
       </div>

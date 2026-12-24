@@ -11,3 +11,4 @@
 *.sql text eol=lf
 VERSION text eol=lf
 *.sh text eol=lf
+*.onnx binary

@@ -63,6 +63,101 @@ test('S2: putMine y checkHandle rechazan la entrada antes de abrir la transacci�
   assert.throws(() => createProfiles({ libraryTx: closedTx, doorStore: {} }), /insertDoorInTx/);
 });
 
+test('S2: las 4 cifras las asigna BeatGaler y son siempre las mismas; el @ solo cambia de nombre, y el de X no cambia', () => {
+  const google = { username: 'purp#4821', usernameSource: 'beatgaler' };
+  const x = { username: 'Purp', usernameSource: 'x' };
+  assert.equal(rules.assignedDigits('u1', 'purp#4821'), 4821, 'las de su nombre de usuario');
+  assert.equal(rules.assignedDigits('u1', 'purp#0007'), 7);
+  const next = rules.assignedDigits('u1', 'purp#4821', 1);
+  assert.equal(rules.assignedDigits('u1', 'purp#4821', 1), next, 'las siguientes tampoco se eligen: salen de la cuenta');
+  assert.equal(rules.assignedDigits('u1', 'purp', 0), rules.assignedDigits('u1', null, 0), 'sin cifras en el nombre: las de su id');
+  assert.ok(next >= 0 && next < 10000);
+  assert.equal(rules.handleRefusal('mika4821', google, 'purp4821'), null, 'otro nombre, mismas cifras');
+  assert.equal(rules.handleRefusal('purp1234', google, 'purp4821'), 'DIGITS', 'otras cifras');
+  assert.equal(rules.handleRefusal('purp48214821', google, 'purp4821'), null);
+  assert.equal(rules.handleRefusal('purp', google, 'purp4821'), 'DIGITS');
+  assert.equal(rules.handleRefusal('4821', google, 'purp4821'), 'DIGITS', 'hace falta un nombre delante');
+  assert.equal(rules.handleRefusal('other', x, 'purp'), 'LOCKED');
+  assert.equal(rules.handleRefusal('purp4821', x, 'purp'), 'LOCKED', 'ni siquiera a uno con cifras');
+  assert.equal(rules.handleRefusal('purp', x, 'old4821'), null, 'conectó X después: puede pasar a su @ de X');
+  assert.equal(rules.handleRefusal('new4821', x, 'old4821'), null);
+  assert.equal(rules.handleRefusal('new0001', x, 'old4821'), 'DIGITS');
+});
+
+// Una cuenta sobre un cliente SQL doble: lo que profiles.js lee y escribe de `users`, `catalog_public_profiles` y `catalog_requests`.
+function fakeAccount({ username, source = 'beatgaler', handle = null, taken = [] }) {
+  const state = { profile: handle ? { handle, version: 1 } : null };
+  const owner = () => ({ profile_id: 'pf-1', handle: state.profile.handle, line: '', colors: '', version: String(state.profile.version), change_at: null,
+    x_verified: false, held: false, public_beats: 0, public_folders: 0 });
+  const client = { async query(sql, args) {
+    if (sql.includes('FROM catalog_requests') || sql.startsWith('INSERT INTO catalog_requests') || sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+    if (sql.includes('hashtext')) return { rows: args[0].map((_, i) => ({ hash: i + 1 })) };
+    if (sql.includes(' AS taken')) return { rows: [{ taken: taken.includes(args[1]) }] };
+    if (sql.startsWith('SELECT username, username_source FROM users')) return { rows: [{ username, username_source: source }] };
+    if (sql.startsWith('SELECT handle FROM catalog_public_profiles')) return { rows: state.profile ? [{ handle: state.profile.handle }] : [] };
+    if (sql.startsWith('SELECT 1 FROM catalog_public_profiles')) return { rows: state.profile ? [{}] : [] };
+    if (sql.startsWith('SELECT p.handle, p.line')) return { rows: state.profile ? [{ ...owner(), cooling: false, retry_at: null }] : [] };
+    if (sql.startsWith('SELECT p.profile_id')) return { rows: state.profile ? [owner()] : [] };
+    if (sql.startsWith('INSERT INTO catalog_public_profiles')) { state.profile = { handle: args[2], version: 1 }; return { rows: [] }; }
+    if (sql.startsWith('UPDATE catalog_public_profiles SET handle')) { state.profile = { handle: args[1], version: state.profile.version + 1 }; return { rows: [] }; }
+    if (sql.startsWith('UPDATE catalog_public_profiles SET line')) return { rows: [] };
+    throw new Error(`unexpected SQL: ${sql.slice(0, 60)}`);
+  } };
+  const tx = (uid, ...rest) => rest[rest.length - 1]({ client, uid });
+  const profiles = createProfiles({ libraryTx: { read: tx, mutate: tx }, doorStore: { insertDoorInTx: async () => ({ doorId: 'door-1' }) } });
+  let n = 0;
+  const put = (body) => profiles.putMine({ userId: 'u1', era: '1', epoch: '1', idempotencyKey: `k-${++n}`,
+    ...(state.profile ? { ifMatch: `W/"p-${state.profile.version}"` } : { ifNoneMatch: '*' }), ...body });
+  return { state, profiles, put, check: (handle) => profiles.checkHandle({ userId: 'u1', handle }) };
+}
+
+test('S2 (servidor): un cambio de @ conserva las 4 cifras de la cuenta; otras cifras → 400 HANDLE_DIGITS y nada cambia', async () => {
+  const a = fakeAccount({ username: 'purp#4821', handle: 'purp4821' });
+  await rejects(a.put({ handle: 'purp0001' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  await rejects(a.put({ handle: 'mika9999' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  await rejects(a.put({ handle: 'mika' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  await rejects(a.check('mika9999'), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  assert.equal(a.state.profile.handle, 'purp4821');
+  assert.deepEqual(await a.check('mika4821'), { handle: 'mika4821', available: true });
+  assert.deepEqual(await a.check('purp4821'), { handle: 'purp4821', available: true }, 'el suyo');
+  assert.equal((await a.put({ handle: 'Mika4821' })).profile.handle, 'mika4821');
+  assert.equal((await a.put({ line: 'only the line' })).profile.handle, 'mika4821');
+});
+
+test('S2 (servidor): sin perfil todavía, las cifras son las asignadas a la cuenta (las de la sugerencia) y se respetan al crearlo', async () => {
+  const a = fakeAccount({ username: 'purp#4821' });
+  assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821');
+  assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821', 'la misma cada vez: no es al azar');
+  await rejects(a.put({ handle: 'purp1234' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  await rejects(a.check('cool0001'), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  assert.equal(a.state.profile, null);
+  assert.equal((await a.put({ handle: 'mika4821' })).profile.handle, 'mika4821');
+  // «purp4821» ya es de otro: se le asignan las siguientes de su cuenta, y son esas las que valen.
+  const b = fakeAccount({ username: 'purp#4821', taken: ['purp4821'] });
+  const { suggestion } = await b.profiles.getMine({ userId: 'u1' });
+  assert.equal(suggestion, rules.withDigits('purp', rules.assignedDigits('u1', 'purp#4821', 1)));
+  await rejects(b.put({ handle: 'mika4821' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  assert.equal((await b.put({ handle: `mika${suggestion.slice(-4)}` })).profile.handle, `mika${suggestion.slice(-4)}`);
+  assert.equal((await fakeAccount({ username: 'purp#4821' }).put({})).profile.handle, 'purp4821', 'sin pedir @: el asignado');
+});
+
+test('S2 (servidor): el @ que es el usuario de X no se cambia (400 HANDLE_LOCKED), con perfil o sin él', async () => {
+  const x = fakeAccount({ username: 'Purp', source: 'x', handle: 'purp' });
+  await rejects(x.put({ handle: 'other' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
+  await rejects(x.put({ handle: 'purp4821' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
+  await rejects(x.check('mika4821'), 'INPUT_INVALID', 'HANDLE_LOCKED');
+  assert.equal(x.state.profile.handle, 'purp');
+  assert.equal((await x.put({ handle: 'purp', line: 'hi' })).profile.handle, 'purp', 'el mismo @ no es un cambio');
+  const fresh = fakeAccount({ username: 'Purp', source: 'x' });
+  await rejects(fresh.put({ handle: 'mika4821' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
+  assert.equal((await fresh.put({ handle: 'purp' })).profile.handle, 'purp');
+  // Conectó X con el perfil ya hecho: puede pasar a su @ de X, o cambiar de nombre con sus cifras.
+  const later = fakeAccount({ username: 'Purp', source: 'x', handle: 'old4821' });
+  await rejects(later.put({ handle: 'new0001' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
+  assert.equal((await later.put({ handle: 'purp' })).profile.handle, 'purp');
+  await rejects(later.put({ handle: 'old4821' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
+});
+
 test('S5: límites, tag, ids y acceso en lote se validan antes de abrir nada', async () => {
   const g = createPublicGallery({ pool: closedPool, libraryTx: closedTx, sharedMedia: { issueSharedAccessMany: () => assert.fail('no access expected') }, cursorSigner: signer });
   await rejects(g.beats({ handle: 'purp4821', limit: LIMITS.PAGE_MAX + 1 }), 'INPUT_INVALID', 'LIMIT');
@@ -111,6 +206,31 @@ test('S5: el DTO público nunca lleva estrellas (son personales), aunque el beat
   const gallery = createPublicGallery({ pool, libraryTx, sharedMedia: { issueSharedAccessMany: () => [] }, cursorSigner: signer });
   assert.deepEqual((await gallery.beats({ handle: profile.handle })).items.map(beat => 'rating' in beat), [false, false]);
   assert.equal('rating' in (await gallery.beat({ handle: profile.handle, beatId: 'b1' })).beat, false);
+});
+
+test('S5: la página pública dice el plan del dueño (solo su nombre y si es beta tester), y nada de pagos', async () => {
+  const { publicPlanTag } = require('../../access-runtime.js');
+  const db = (subscription, grants) => ({ query: async (sql) => ({ rows: sql.includes('billing_subscription_state') ? (subscription ? [subscription] : []) : grants }) });
+  assert.deepEqual(await publicPlanTag(db(null, []), 'u1'), { label: null, betaTester: false }, 'Free no se dice');
+  const now = Date.parse('2027-01-15T00:00:00Z');
+  const grant = { id: 'g1', user_id: 'u1', plan_id: 'paid_entry', source: 'beta_tester', source_key: 'k', starts_at: new Date('2026-12-01T00:00:00Z'), expires_at: new Date('2027-03-31T23:59:59Z'), revoked_at: null };
+  const tester = await publicPlanTag(db(null, [grant]), 'u1', () => now);
+  assert.deepEqual(Object.keys(tester), ['label', 'betaTester']);
+  assert.equal(tester.betaTester, true);
+  assert.equal(tester.label, 'Producer');
+  assert.equal((await publicPlanTag(db(null, [grant]), 'u1', () => Date.parse('2027-05-01T00:00:00Z'))).betaTester, false, 'acabada la beta ya no lo es');
+
+  const profile = { user_id: 'owner', profile_id: 'profile', handle: 'purp4821', line: '', colors: '', public_beats: 0, public_folders: 0 };
+  const pool = { connect: async () => ({ query: async () => ({ rows: [profile] }), release() {} }) };
+  const libraryTx = { read: async (uid, callback) => callback({ uid, client: { query: async () => ({ rows: [profile] }) } }) };
+  const base = { pool, libraryTx, sharedMedia: { issueSharedAccessMany: () => [] }, cursorSigner: signer };
+  const asked = [];
+  const withPlan = createPublicGallery({ ...base, planTagOf: async (uid) => { asked.push(uid); return { label: 'Producer', betaTester: true }; } });
+  const seen = await withPlan.profile({ handle: 'purp4821' });
+  assert.deepEqual(seen.profile.plan, { label: 'Producer', betaTester: true });
+  assert.deepEqual(asked, ['owner']);
+  assert.deepEqual(Object.keys(seen).sort(), ['profile', 'viewer'], 'el id del dueño no sale');
+  assert.equal('plan' in (await createPublicGallery(base).profile({ handle: 'purp4821' })).profile, false);
 });
 
 test('People: public card projection, pagination and private username fallback', async () => {

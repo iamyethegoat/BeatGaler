@@ -1,22 +1,24 @@
-// Ola 4 · W5: the owner's profile where the Gallery needs it: the row in Settings → Account, the Edit profile object and
+// Ola 4 · W5: the owner's profile where the Gallery needs it: the row in Settings → Account, the «My profile» window and
 // the @ of what is about to be public (a folder). Without the server's profile capability (`api` null) there is none of
 // it and nothing is asked.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { successNotice, type Notice } from "../../lib/notice";
-import { EditProfileObject } from "./EditProfileObject";
+import { MyProfile, type MyProfileLook } from "./MyProfile";
 import type { MyProfileApi, MyProfileRead } from "./myProfileApi";
-import type { LookLayer } from "../looks/looksApi";
+import type { PlanTag } from "./PlanTags";
 
-export function useMyProfile({ api, notify, readXConnected, onConnectX, picture = null }: {
+export function useMyProfile({ api, notify, readXConnected, onConnectX, onOpenGallery, look = null, plan = null }: {
   api: MyProfileApi | null; notify: (notice: Notice) => void;
-  /** Whether the account signs in with X, asked when the object opens. */ readXConnected: () => Promise<boolean>;
+  /** Whether the account signs in with X, asked when the window opens. */ readXConnected: () => Promise<boolean>;
   /** Where X is connected (Settings → Account). */ onConnectX: () => void;
-  /** Ola 8: the account's BeatGaler picture and its editor, with the server's pictures. */
-  picture?: { layers: readonly LookLayer[]; onEdit: () => void } | null;
+  onOpenGallery: (handle: string) => void;
+  /** Ola 8: the account's BeatGaler picture, with the server's pictures; `refresh` reads its invites again as the window opens. */
+  look?: (MyProfileLook & { refresh: () => void }) | null;
+  /** The account's plan, for its tag by the name. */ plan?: PlanTag | null;
 }) {
   const [read, setRead] = useState<MyProfileRead | null>(null);
-  const [editing, setEditing] = useState<{ xConnected: boolean } | null>(null);
+  const [showing, setShowing] = useState<{ xConnected: boolean } | null>(null);
   const latest = useRef(0);
   const refresh = useCallback(async (): Promise<MyProfileRead | null> => {
     if (!api) return null;
@@ -28,20 +30,25 @@ export function useMyProfile({ api, notify, readXConnected, onConnectX, picture 
   }, [api]);
   useEffect(() => { void refresh(); return () => { latest.current++; }; }, [refresh]);
 
-  const close = useCallback(() => setEditing(null), []);
-  const edit = () => { void readXConnected().catch(() => false).then((xConnected) => setEditing({ xConnected })); };
-  const layer = api && read && editing && (
+  const close = useCallback(() => setShowing(null), []);
+  const refreshLook = look?.refresh;
+  const open = useCallback(() => {
+    refreshLook?.();
+    void readXConnected().catch(() => false).then((xConnected) => setShowing({ xConnected }));
+  }, [readXConnected, refreshLook]);
+  const layer = api && read && showing && (
     <ObjectLayer kind="share" onClose={close}>
-      <EditProfileObject api={api} read={read} picture={picture && { layers: picture.layers, onEdit: () => { close(); picture.onEdit(); } }} xConnected={editing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
-        onConnectX={() => { close(); onConnectX(); }}
-        onSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); close(); notify(successNotice("Saved")); }} />
+      <MyProfile api={api} read={read} look={look} plan={plan} xConnected={showing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
+        onConnectX={() => { close(); onConnectX(); }} onOpenGallery={onOpenGallery}
+        onProfileSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); }}
+        onSaved={() => notify(successNotice("Saved"))} />
     </ObjectLayer>
   );
   return {
     /** The @ as it is today (the suggested one while there is no profile); null while unknown or without the capability. */
     handle: api && read ? read.profile?.handle ?? read.suggestion : null,
-    /** Present with the capability and once the profile is read. */
-    edit: api && read ? edit : undefined,
+    /** «My profile»; present with the capability and once the profile is read. */
+    open: api && read ? open : undefined,
     current: api ? read?.profile ?? null : null,
     refresh,
     layer,
