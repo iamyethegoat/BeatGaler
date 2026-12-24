@@ -42,7 +42,7 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **B3. Your rights in the beat.** Only sell beats that you made or have the rights to sell. In particular:
 
-- If a beat contains a sample of someone else's recording or composition that is not cleared, you must turn on "Contains samples" before you sell it. We show it to the buyer and it goes in the contract. It is also good to say which samples they are.
+- If a beat contains a sample of someone else's recording or composition that is not cleared, you must turn on "Contains uncleared samples" before you sell it. We show it to the buyer and it goes in the contract.
 - Saying so does not give you permission to use the sample, and it does not make the sale legal everywhere. If the owner of the sample makes a claim, we remove the beat, as the [Copyright Policy](/copyright) says.
 - Selling a beat without saying that it has an uncleared sample breaks these terms and the license you signed.
 - What you say when a beat is sold stays in that sale. Changing it later does not change earlier sales.
@@ -98,14 +98,11 @@ BeatGaler provides the software: the store page, the license template, the deliv
 **Turning on selling, required box (not pre-checked):**
 > I am at least 18 and I agree to the [Store Terms]. I sign every license sold from my store with the legal name above.
 
-**Checkout, beats with samples only, before paying and in the box:**
-> Contains uncleared samples. Clear them before you release your song on Spotify or anywhere else.
+**License sheet and order, beats with samples only:**
+> Contains uncleared samples
 
 **Turning on "For sale" for a beat:**
-> I made this beat or have the rights to sell it, and it has no uncleared samples.
-
-**The same, with "Contains samples" on:**
-> Everything else in this beat is mine or I have the rights to sell it. Buyers will be told about the samples.
+> I made this beat or have the rights to sell it, except any samples declared here.
 
 **Country not available:**
 > The store isn't available in your country yet.

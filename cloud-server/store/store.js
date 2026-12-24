@@ -61,17 +61,6 @@ function emailOf(raw) {
   if (email.length > 320 || !EMAIL_RE.test(email)) throw inputInvalid('EMAIL');
   return email;
 }
-// Los samples sin limpiar que declara el productor (o que vio el comprador): null = ninguno; { which } = los hay, y cuáles si lo dijo.
-// `which` va dentro del contrato: una línea, sin los signos con que se escribe (llaves, barras de tabla, marcas de Markdown).
-const SAMPLES_MAX = 200;
-function samplesOf(raw) {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw !== 'object' || Array.isArray(raw) || !['undefined', 'string'].includes(typeof (raw.which ?? undefined))) throw inputInvalid('SAMPLES');
-  const which = (raw.which ?? '').normalize('NFC').replace(/[{}|<>*_`[\]\\]/g, ' ').replace(/[\s\p{Cc}]+/gu, ' ').trim();
-  if (which.length > SAMPLES_MAX) throw inputInvalid('SAMPLES', { max: SAMPLES_MAX });
-  return { which: which || null };
-}
-const sameSamples = (a, b) => Boolean(a) === Boolean(b) && (a?.which ?? null) === (b?.which ?? null);
 function tierOf(raw) {
   if (!licenses.isTier(raw)) throw inputInvalid('TIER', { tiers: licenses.TIERS });
   return raw;
@@ -126,7 +115,7 @@ const BEAT_FACTS_SQL = `SELECT b.beat_id, b.version::text AS version, b.legacy_j
   FROM catalog_beats b LEFT JOIN catalog_beat_sharing s ON s.owner_user_id = b.user_id AND s.beat_id = b.beat_id
   WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = ANY($3::text[]) AND b.state = 'ACTIVE'`;
 const LISTINGS_SQL = 'SELECT beat_id, tier, price_minor, include_project FROM store_listings WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
-const SAMPLES_SQL = 'SELECT beat_id, which FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
+const SAMPLES_SQL = 'SELECT beat_id FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
 // Exclusiva vendida (expires_at NULL) o reservada todavía.
 const HOLDS_SQL = 'SELECT beat_id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)';
 const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, charges_enabled, payouts_enabled, details_submitted, disconnected_at,
@@ -226,13 +215,13 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const seller = (await client.query(SELLER_SQL, [uid])).rows[0] || null;
     const beats = (await client.query(BEAT_FACTS_SQL, [uid, gen, beatIds])).rows;
     const listings = (await client.query(LISTINGS_SQL, [uid, beatIds])).rows;
-    const samples = new Map((await client.query(SAMPLES_SQL, [uid, beatIds])).rows.map((r) => [r.beat_id, { which: r.which }]));
+    const samples = new Set((await client.query(SAMPLES_SQL, [uid, beatIds])).rows.map((r) => r.beat_id));
     const country = seller ? seller.country : null;
     const sold = new Set((await client.query(HOLDS_SQL, [uid, beatIds, new Date(now())])).rows.filter((h) => h.expires_at === null).map((h) => h.beat_id));
     const out = new Map();
     for (const b of beats) {
       const meta = nameOfDoc(b.legacy_json);
-      out.set(b.beat_id, { ...meta, country, version: b.version, isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), classes: b.classes, samples: samples.get(b.beat_id) ?? null,
+      out.set(b.beat_id, { ...meta, country, version: b.version, isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), classes: b.classes, samples: samples.has(b.beat_id),
         tiers: tiersOf(listings.filter((l) => l.beat_id === b.beat_id), b.classes, { sold: sold.has(b.beat_id), ready: sellerReady(seller), isPublic: b.is_public === true }) });
     }
     return { seller, beats: out };
@@ -336,11 +325,11 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   }
   // PUT /store/v1/beats/:beatId/listing {tiers: {BASIC: {priceMinor}, …}, includeProject?, samples?}: deja a la venta exactamente esas licencias
   // (ninguna = el beat deja de venderse). Sin precio, el sugerido. Solo beats propios, públicos y que no sean copias.
-  // samples: null = no lleva samples sin limpiar; { which } = los lleva (sin `which`, se queda lo que ya decía); ausente = como estaba.
+  // samples: si lleva samples sin limpiar; ausente = como estaba.
   async function putListing({ userId, era, epoch, beatId, tiers, includeProject = false, samples } = {}) {
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers) || typeof includeProject !== 'boolean') throw inputInvalid('TIERS');
-    const declared = samplesOf(samples);
+    if (samples !== undefined && typeof samples !== 'boolean') throw inputInvalid('SAMPLES');
     const rows = Object.entries(tiers).filter(([, v]) => v !== null && v !== undefined).map(([tier, v]) => {
       tierOf(tier);
       if (typeof v !== 'object' || Array.isArray(v)) throw inputInvalid('TIERS');
@@ -355,11 +344,8 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
         await client.query('INSERT INTO store_listings(owner_user_id, beat_id, tier, price_minor, include_project) VALUES ($1, $2, $3, $4, $5)',
           [uid, beatId, r.tier, r.price, r.tier === 'EXCLUSIVE' && includeProject]);
       }
-      if (samples === null) await client.query('DELETE FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = $2', [uid, beatId]);
-      else if (declared) {
-        await client.query(`INSERT INTO store_beat_samples(owner_user_id, beat_id, which) VALUES ($1, $2, $3)
-          ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET which = CASE WHEN $4 THEN excluded.which ELSE store_beat_samples.which END, updated_at = now()`, [uid, beatId, declared.which, samples.which !== undefined]);
-      }
+      if (samples === false) await client.query('DELETE FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = $2', [uid, beatId]);
+      if (samples) await client.query('INSERT INTO store_beat_samples(owner_user_id, beat_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [uid, beatId]);
     });
     return getListing({ userId, beatId });
   }
@@ -443,8 +429,9 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (accept !== true) throw inputInvalid('ACCEPT_REQUIRED');
     const buyerName = legalNameOf(legalName);
     priceOf(priceMinor);
+    // Antes que los archivos: una página abierta con los términos anteriores no los manda, y lo que le pasa es que cambiaron.
+    if (termsVersion !== licenses.TERMS_VERSION) throw conflict('TERMS_CHANGED', 'the license terms changed; read them again', { termsVersion: licenses.TERMS_VERSION });
     if (!Array.isArray(files)) throw inputInvalid('FILES');
-    const samplesSeen = samplesOf(samples);
     const buyerCountry = countryOf(country);
     if (!buyerCountries.has(buyerCountry)) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'BUYER' });
     let buyerEmail = email === null || email === undefined ? null : emailOf(email);
@@ -452,13 +439,12 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (!buyerEmail) throw inputInvalid('EMAIL');
     const { profile, seller, f } = await offerFacts(handle, beatId);
     if (buyerUserId !== null && buyerUserId === profile.ownerId) throw conflict('OWN_BEAT', 'you cannot buy your own beat');
-    if (termsVersion !== licenses.TERMS_VERSION) throw conflict('TERMS_CHANGED', 'the license terms changed; read them again', { termsVersion: licenses.TERMS_VERSION });
     const t = f.tiers.find((x) => x.tier === tier);
     if (f.sold) throw conflict('SOLD_EXCLUSIVE', 'this beat was sold exclusively');
     if (!t || !t.available) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
     if (t.priceMinor !== priceMinor) throw conflict('PRICE_CHANGED', 'the price changed', { priceMinor: t.priceMinor });
     if (files.length !== t.files.length || !t.files.every((file) => files.includes(file))) throw conflict('FILES_CHANGED', 'the files of this license changed', { files: t.files });
-    if (!sameSamples(samplesSeen, f.samples)) throw conflict('SAMPLES_CHANGED', 'the samples declared for this beat changed', { samples: f.samples });
+    if ((samples === true) !== f.samples) throw conflict('SAMPLES_CHANGED', 'whether this beat contains uncleared samples changed', { samples: f.samples });
 
     const orderId = randomUUID();
     const at = new Date(now());

@@ -24,8 +24,7 @@ export function AcceptTerms({ api, status, seller, onStatus, go }: { api: Pick<S
   };
   return (
     <form className="bgsl-setup" onSubmit={(event) => { event.preventDefault(); if (!busy) void accept(); }}>
-      <p className="bgsl-lead">The Store Terms changed. Nobody can buy your beats until you accept them.</p>
-      <p className="bgsl-lead"><b>New: you can sell beats with samples you haven't cleared, if you say so.</b> Beats already on sale count as having none. If one does, open its prices and turn on “Contains samples”.</p>
+      <p className="bgsl-lead">Accept the new Store Terms to sell again. Beats can now be sold with uncleared samples, and Unlimited and Exclusive without stems.</p>
       <TermsBox accepted={accepted} onChange={setAccepted} name={seller.legalName} />
       <Button type="submit" variant="primary" size={48} disabled={busy || !accepted}>{busy ? "Opening your store…" : "Accept"}</Button>
       <FormStatus error={error} />

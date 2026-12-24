@@ -7,20 +7,18 @@ import { Button, Field, GlassObject } from "../../../design-system/components";
 import { LicenseText } from "../orders/LicenseText";
 import type { BuyerApi } from "../buyerApi";
 import { CountryField } from "../CountryField";
-import { SamplesNote } from "../SamplesNote";
 import { COUNTRY_CLOSED, guessCountry } from "../countries";
-import { filesText, money, type FileClass, type LicenseTier, type Samples } from "../licenses";
+import { filesText, money, type FileClass, type LicenseTier } from "../licenses";
 import { isStoreNotFound, storeRefusal, type License, type Offer, type StoreClient } from "../storeClient";
-import { buyerDraft, buyPath, isPaymentUrl, keepBuyerDraft, rememberPurchase, startedPurchase, type BuyerDraft, type StartedPurchase } from "./startedPurchase";
+import { buyerDraft, buyPath, isPaymentUrl, keepBuyerDraft, rememberPurchase, startedPurchase, type BuyerDraft } from "./startedPurchase";
 import type { PublicBeat } from "../../profile/publicProfileApi";
 
 const short = (count: number) => new Intl.NumberFormat("en-US", { notation: "compact" }).format(count);
 
 /** What sets a license apart, in one line; everything else is in the license itself. */
-function limitsLine({ limits }: License, samples: Samples): string {
-  const cleared = samples ? " once cleared" : ""; // no license lets a song out with samples that aren't
-  if (limits.exclusive) return `No limits${cleared}, and nobody else can buy it`;
-  if (limits.audioStreams === null || limits.sales === null) return `Unlimited streams, sales and videos${cleared}`;
+function limitsLine({ limits }: License): string {
+  if (limits.exclusive) return "No limits, and nobody else can buy it";
+  if (limits.audioStreams === null || limits.sales === null) return "Unlimited streams, sales and videos";
   const videos = limits.musicVideos === null ? "unlimited videos" : `${limits.musicVideos} ${limits.musicVideos === 1 ? "video" : "videos"}`;
   return `${short(limits.audioStreams)} streams · ${short(limits.sales)} sales · ${videos}`;
 }
@@ -64,7 +62,7 @@ export default function LicenseSheet({ client, buyer, handle, beat, tier, signed
         {offer?.licenses.map(item => <li key={item.tier}>
           <button type="button" className="bgb-tier" aria-current={item.tier === license?.tier ? "true" : undefined} onClick={() => choose(item.tier)}>
             <b>{item.name}</b><strong>{money(item.priceMinor)}</strong>
-            <small>{filesText(item.files)}</small><small>{limitsLine(item, offer.samples)}</small>
+            <small>{filesText(item.files)}</small><small>{limitsLine(item)}</small>
           </button>
         </li>) ?? [0, 1, 2].map(index => <li key={index}><i className="bgb-tier bgb-wait" /></li>)}
       </ul>
@@ -113,17 +111,18 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
     if (field) form.current?.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
   }
 
-  async function refused(error: unknown, again: StartedPurchase | null): Promise<void> {
+  async function refused(error: unknown, again: ReturnType<typeof startedPurchase>): Promise<void> {
     const { code, detail } = storeRefusal(error);
     switch (code) {
       case "PRICE_CHANGED": await refresh(false); setAccept(false); return show({ text: typeof detail.priceMinor === "number" ? `The price is now ${money(detail.priceMinor)}.` : "The price changed." });
       case "FILES_CHANGED": await refresh(false); setAccept(false); return show({ text: Array.isArray(detail.files) ? `${license.name} now brings: ${filesText(detail.files as FileClass[])}. Accept it again to pay.` : "The files changed. Check them and accept again." });
-      case "SAMPLES_CHANGED": await refresh(false); setAccept(false); return show({ text: "What the producer says about samples changed. Check it and accept again." });
+      case "SAMPLES_CHANGED": await refresh(false); setAccept(false); return show({ text: detail.samples ? "This beat contains uncleared samples. Accept again to pay." : "The license changed. Check it and accept it again." });
       case "TERMS_CHANGED": await refresh(false); setAccept(false); return show({ text: "The license changed. Check it and accept it again." });
       case "NOT_FOR_SALE": await refresh(true); return show({ text: `${license.name} isn't for sale any more. Choose another license.` });
       case "SOLD_EXCLUSIVE": case "NOT_FOUND": return refresh(false);
       // It may be this same buyer, back from the payment page: their own payment is still open.
-      case "EXCLUSIVE_UNAVAILABLE": if (again) { setBusy(true); return leave(again.checkoutUrl); } return show({ text: "Someone else is buying the exclusive right now. Try again in half an hour, or choose another license." });
+      case "EXCLUSIVE_UNAVAILABLE": if (again?.same) { setBusy(true); return leave(again.checkoutUrl); }
+        return show({ text: again ? "The payment you started before is still holding this exclusive. Try again in half an hour." : "Someone else is buying the exclusive right now. Try again in half an hour, or choose another license." });
       case "COUNTRY_NOT_AVAILABLE": return show(detail.role === "SELLER" ? { text: "This producer can't sell right now." } : { field: "country", text: COUNTRY_CLOSED });
       case "OWN_BEAT": return show({ text: "This is your own beat." });
       case "UNAUTHENTICATED": setWithAccount(false); return show({ field: "email", text: "Your session ended. Add your email to pay without an account." });
@@ -165,8 +164,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
   const termsLink = <a href="/store-terms" target="_blank" rel="noopener">Store Terms</a>;
   return <section className="bgb-pay" aria-label={`${license.name} license`}>
     <div className="bgb-pay-head"><Button className="bgb-back" variant="bare" size={36} icon="back" label="All licenses" onClick={back} /><h3>{license.name}</h3><strong>{money(license.priceMinor)}</strong></div>
-    <p className="bgb-gist">{filesText(license.files)}<br />{limitsLine(license, offer.samples)}{license.limits.videoStreams === 0 && ", not monetized"}<br />{license.term}</p>
-    <SamplesNote samples={offer.samples} />
+    <p className="bgb-gist">{filesText(license.files)}<br />{limitsLine(license)}{license.limits.videoStreams === 0 && ", not monetized"}<br />{license.term}{offer.samples && <span className="bgb-narrow">Contains uncleared samples</span>}</p>
     <button type="button" className="bgb-link" onClick={readLicense}>Read the full license</button>
     <form ref={form} noValidate onSubmit={pay}>
       <Field label="Full legal name" placeholder="Full legal name" name="legalName" autoComplete="name" maxLength={120} value={draft.legalName} onChange={legalName => change({ legalName })} />
@@ -176,7 +174,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
       {license.tier === "EXCLUSIVE" && offer.priorLicenses > 0 && <p className="bgb-fine">{offer.priorLicenses === 1 ? "1 earlier license of this beat stays valid until it ends." : `${offer.priorLicenses} earlier licenses of this beat stay valid until they end.`}</p>}
       <label className="bgb-accept">
         <input type="checkbox" name="accept" checked={accept} onChange={event => { setNotice(""); setAccept(event.target.checked); }} />
-        <span>I am at least 18 and I agree to the {license.name} license with @{handle} and the {termsLink}.{offer.samples && " I will clear the samples before I release my song."}</span>
+        <span>I am at least 18 and I agree to the {license.name} license with @{handle} and the {termsLink}.</span>
       </label>
       {notice && <p className="bgb-notice" role="alert">{notice}</p>}
       <Button type="submit" variant="primary" size={48} disabled={busy || countryClosed}>{busy ? "Opening payment…" : `Pay ${money(license.priceMinor)}`}</Button>

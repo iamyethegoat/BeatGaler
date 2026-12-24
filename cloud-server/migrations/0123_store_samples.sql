@@ -7,9 +7,7 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE store_beat_samples (
   owner_user_id text NOT NULL REFERENCES catalog_libraries(user_id) ON DELETE CASCADE,
   beat_id text NOT NULL CHECK (char_length(beat_id) BETWEEN 1 AND 256),
-  -- Which samples, in the producer's words, so the buyer knows what to clear. Optional.
-  which text CHECK (char_length(which) BETWEEN 1 AND 200),
-  updated_at timestamptz NOT NULL DEFAULT now(),
+  declared_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_user_id, beat_id)
 );
 

@@ -167,7 +167,7 @@ The short summary shown before buying must say the same: "10 years", "As long as
 
 ### Samples
 
-The producer says, beat by beat, whether it contains samples that are not cleared yet, and can name them. The same words go in the store, the contract and the order.
+The producer says, beat by beat, whether it contains samples that are not cleared yet. The store and the order only say "Contains uncleared samples": the explanation is here.
 
 | Field | No uncleared samples | Declared |
 |---|---|---|
@@ -175,8 +175,6 @@ The producer says, beat by beat, whether it contains samples that are not cleare
 | `rights_promise` | they made the Beat or have all the rights needed to grant this license; | they made everything in the Beat except the uncleared samples, or have all the rights needed to license it; |
 | `samples_promise` | the Beat contains no recording or composition by someone else without permission. Royalty-free sounds used under their own license are allowed. Selling the Beat without saying that it has a sample that is not cleared breaks this promise; | they told the Licensee before the purchase that the Beat contains uncleared samples. If the Licensee asks which ones, the Licensor says everything they know about them within 5 business days; |
 | `claim_clause` | If the claim is valid, section 10 applies. | If the claim is valid and is not about the uncleared samples, section 10 applies. |
-
-When the producer names them, `samples` and `samples_clause` add: "Named by the Licensor:" and the names.
 
 `samples_notice`, `samples_content_id` and `samples_clause` are empty when no samples are declared. When they are:
 

@@ -90,21 +90,17 @@ test('samples sin limpiar: el contrato licencia solo lo del productor, prohíbe 
     assert.ok(!clean.includes('uncleared samples'), `${tier}: nothing about uncleared samples when there are none`);
     assert.ok(!licenses.summaryOf(tier, { files }).highlights.some((h) => /sample/i.test(h)));
 
-    const samples = { which: 'Nina Simone, Sinnerman (0:12)' };
-    const dirty = licenses.renderTerms({ ...at, samples }).text;
+    const dirty = licenses.renderTerms({ ...at, samples: true }).text;
     assert.ok(!/\{\{|\}\}|undefined/.test(dirty));
-    assert.match(dirty, /\| \*\*Samples\*\* \| Contains uncleared samples\. See section 9\. Named by the Licensor: Nina Simone, Sinnerman \(0:12\)\. \|/);
+    assert.match(dirty, /\| \*\*Samples\*\* \| Contains uncleared samples\. See section 9 \|/);
     assert.ok(!dirty.includes('the Beat contains no recording or composition by someone else'), `${tier}: the promise that is not true is gone`);
     for (const said of [/gives no rights in the samples/, /does not promise that their owners will give permission/, /Before releasing, selling or streaming the New Song.*must get written permission/, /it applies before everything else in this agreement/]) assert.match(dirty, said);
     // §8 vale para las cinco: la exclusiva puede registrar la canción, pero no hasta limpiarlos.
     assert.match(/## 8\. Content ID\n\n(.*)/.exec(dirty)[1], /Until the samples are cleared, the Licensee may not register the New Song/, tier);
-    const summary = licenses.summaryOf(tier, { files, samples });
-    assert.deepEqual([summary.samples, summary.highlights[0]], [samples, 'Contains uncleared samples.']);
+    const summary = licenses.summaryOf(tier, { files, samples: true });
+    assert.deepEqual([summary.samples, summary.highlights[0]], [true, 'Contains uncleared samples.']);
     assert.ok(dirty.includes(summary.highlights[0].slice(0, -1)));
   }
-  const unnamed = licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 2900, samples: { which: null } }).text;
-  assert.ok(unnamed.includes('Contains uncleared samples') && !unnamed.includes('Named by'));
-  assert.throws(() => licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 2900, samples: { which: 'a | {{price}}' } }), TypeError);
 });
 
 test('firma del webhook de Stripe: solo el cuerpo exacto, el secreto correcto y una hora reciente', () => {

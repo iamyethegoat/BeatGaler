@@ -3,9 +3,6 @@
 export type LicenseTier = "BASIC" | "PREMIUM" | "TRACKOUT" | "UNLIMITED" | "EXCLUSIVE";
 export type FileClass = "MP3" | "WAV" | "STEMS" | "PROJECT";
 
-/** Samples of other people's music that are not cleared yet, as the producer declared them: none, or some and maybe which ones. */
-export type Samples = { which: string | null } | null;
-
 /** `needs`: what a beat must have to be sold with the license. `extras`: what the license also brings if the beat has it. Exclusive also
     brings the project when the producer includes it with that beat. */
 export const LICENSES: readonly { tier: LicenseTier; name: string; needs: readonly FileClass[]; extras: readonly FileClass[]; suggestedMinor: number }[] = [
