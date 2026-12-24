@@ -193,6 +193,15 @@ describe("folders follow the server's capability", () => {
     await g.teardown();
   });
 
+  it("with every beat in a folder the piles are the Gallery, not «No beats found»; an open folder without beats says so and has no filters to clear", async () => {
+    const g = await mountGallery({ server: { folders: [{ ...twoFolders()[0], beatIds: ["g0", "g1", "g2", "g3", "g4", "g5"] }, { ...twoFolders()[1], beatIds: [] }] } });
+    expect(g.cards()).toEqual([]);
+    expect(g.piles()).toHaveLength(2);
+    expect(g.el.querySelector("[data-catalog-state]")).toBeNull();
+    await g.openFolder("Best of");
+    expect(g.el.querySelector("[data-catalog-state]")!.textContent).toBe("Empty folder");
+    await g.teardown();
+  });
   it("a search looks in the whole library and the piles step aside; clearing it brings them back", async () => {
     const g = await mountGallery();
     press(g.el.querySelector('button[aria-label="Search beats"]'));
