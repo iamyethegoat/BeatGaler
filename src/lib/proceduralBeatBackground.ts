@@ -309,6 +309,14 @@ export function getProceduralBeatBackgroundDataUrl(beatId: string): string | nul
   return dataUrl;
 }
 
+/** Two of the beat's generated colours, quiet over the page's own (dark or light): what waits under a cover that is on its way. A CSS image:
+ *  drawing the whole background for every card held the page back ~9 ms each. */
+export function proceduralBeatGradient(beatId: string): string {
+  const { blobs } = makeSpec(`${GENERATOR_VERSION}:${beatId}`);
+  const other = blobs.find((blob) => blob.idx !== blobs[0].idx) ?? blobs[1];
+  const quiet = (blob: Blob, share: number) => `color-mix(in srgb, rgb(${blob.color.map((v) => Math.round(v * 255)).join(" ")}) ${share}%, var(--bg-page))`;
+  return `linear-gradient(145deg, ${quiet(blobs[0], 42)}, ${quiet(other, 26)})`;
+}
 
 // Test-only white-box seam. Production callers should use
 // getProceduralBeatBackgroundDataUrl(); this exposes deterministic generator

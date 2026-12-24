@@ -32,6 +32,7 @@ type PlaybarAction = Extract<MenuItem, { kind?: "item" }> & { run: () => void };
 export interface PlayerProps {
   beat: Beat;
   playing: boolean;
+  /** Asked for and not sounding yet: the toggle breathes until it does. */ loading?: boolean;
   /** Fixed position (0–1). With `clock` instead, the seek bar follows the audio engine and only it re-renders while the song advances. */
   progress?: number;
   clock?: AudioClock;
@@ -253,6 +254,7 @@ export function QueueList({ queue, currentIndex, onPlay }: { queue: Beat[]; curr
 export default function Player({
   beat,
   playing,
+  loading,
   progress,
   clock,
   volume,
@@ -396,7 +398,7 @@ export default function Player({
           <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onPrev} title="Previous">
             <PlaybarSymbol src={backwardFillPng} size={23} />
           </button>
-          <button type="button" className="bg-playbar-btn" data-tone="toggle" onClick={onToggle} title={playerToggleTitle(playing)}>
+          <button type="button" className="bg-playbar-btn" data-tone="toggle" aria-busy={loading || undefined} onClick={onToggle} title={playerToggleTitle(playing)}>
             <PlaybarSymbol src={playing ? pauseFillPng : playFillPng} size={26} />
           </button>
           <button type="button" className="bg-playbar-btn" data-tone="step" disabled={controlsDisabled} onClick={onNext} title="Next">

@@ -35,6 +35,23 @@ describe("catalogArtworkCache", () => {
     expect(cache.metrics).toMatchObject({ puts: 2, entries: 2 });
   });
 
+  it("caducidad (portadas públicas del visitante): lo guardado hace más del plazo se borra del disco al abrir, aunque se haya usado; lo demás sigue", async () => {
+    const backend = memoryArtworkBackend(); let clock = 0;
+    const open = () => createArtworkCache({ backend, now: () => clock, maxAgeMs: 100 });
+    await open().put({ key: "public|f-1|1", account: "public", beatId: "b1", blob: blob(10) });
+    clock = 60;
+    const second = open();
+    await second.put({ key: "public|f-2|1", account: "public", beatId: "b2", blob: blob(20) });
+    expect(await second.findFile({ account: "public", beatId: "b1", fileId: "f-1", revision: "1", size: 10 })).not.toBeNull();
+    clock = 130;
+    const third = open();
+    expect(await third.get("public|f-1|1")).toBeNull();
+    expect(await third.get("public|f-2|1")).not.toBeNull();
+    expect(third.metrics).toMatchObject({ entries: 1, bytes: 20 });
+    expect((await backend.metas()).map((m) => m.key)).toEqual(["public|f-2|1"]);
+    expect(await backend.read("public|f-1|1")).toBeNull();
+  });
+
   it("una portada por beat: guardar la nueva borra la anterior; dropBeat (desvinculada) borra solo la de ese beat y cuenta", async () => {
     const backend = memoryArtworkBackend(); const cache = createArtworkCache({ backend });
     await cache.put({ key: "A|1|f-old|1", account: "A", beatId: "b1", blob: blob(50) });
