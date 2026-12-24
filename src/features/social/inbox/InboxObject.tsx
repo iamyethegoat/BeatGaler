@@ -25,6 +25,7 @@ import { inboxSummary, useInboxSummary } from "../inboxSummary";
 import { socialView, useSocialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
 import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
+import { openSales } from "../../store/seller/storeReturn";
 import { inboxRows } from "./inboxRows";
 import type { InboxAction, InboxRowModel, TitlePart } from "./inboxRows";
 
@@ -183,6 +184,7 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
             <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : row.image ?? null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.orderId ? <Button size={36} variant="primary" onClick={() => { socialView.go("gallery"); onClose(); openPurchase(row.orderId!); }}>Open</Button>
+                : row.sale ? <Button size={36} onClick={() => { onClose(); openSales(); }}>View</Button>
                 : row.beatId ? beatActions(row)
                 : row.actions.length ? <>{row.actions.map((action, index) => (
                 <Button key={action} size={36} variant={index === 0 && row.actions.length > 1 ? "primary" : "normal"} disabled={busy !== null} onClick={() => void answer(row, action)}>{LABEL[action]}</Button>

@@ -18,7 +18,7 @@ export interface EditConflictPort {
 }
 
 export interface EditChange { field: string; note: string }
-const FILE_TITLES = { MASTER: "MP3", WAV: "WAV", PROJECT: "Project" } as const;
+const FILE_TITLES = { MASTER: "MP3", WAV: "WAV", STEMS: "Stems", PROJECT: "Project" } as const;
 const or = (value: string) => value || "—";
 const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((tag, i) => tag === b[i]);
 
@@ -36,7 +36,7 @@ export function editChanges(original: Beat, updated: Beat, files: PlatformBeatEd
     out.push({ field: "Tags", note: [added.length ? `${added.join(", ")} added` : "", removed.length ? `${removed.join(", ")} removed` : ""].filter(Boolean).join(" · ") || "New order" });
   }
   if ((updated.image_base64 ?? null) !== (original.image_base64 ?? null)) out.push({ field: "Cover", note: updated.image_base64 ? "New cover" : "Removed" });
-  for (const kind of ["MASTER", "WAV", "PROJECT"] as const) {
+  for (const kind of ["MASTER", "WAV", "STEMS", "PROJECT"] as const) {
     const file = files[kind];
     if (file) out.push({ field: FILE_TITLES[kind], note: `${file.name} · still on this device` });
   }

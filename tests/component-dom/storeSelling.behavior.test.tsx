@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+// Ola 7 · the producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
+// with the store off nothing shows; Settings → Selling connects Stripe and keeps the prices; «For sale» in Edit; «Sell» on a selection,
+// more than fits on screen included; the sales, also from the Inbox.
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
+import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
+import { inboxRow } from "../../src/features/social/inbox/inboxRows";
+import { SellingPane } from "../../src/features/store/seller/SellingPane";
+import { sellBeats, bulkText } from "../../src/features/store/seller/bulkSell";
+import { listingTiers, SUGGESTED } from "../../src/features/store/seller/licenses";
+import { createSelectedBeatsReader, type SaleBeat } from "../../src/features/store/seller/selectedBeats";
+import { createSellerApi, type Sale } from "../../src/features/store/seller/sellerApi";
+import { openSales } from "../../src/features/store/seller/storeReturn";
+import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
+import type { MyProfileApi } from "../../src/features/profile/myProfileApi";
+import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
+import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
+import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { notice } from "../helpers/socialFakeApi";
+import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const LIB = { era: "era-fake", epoch: "1" };
+let roots: Root[] = [];
+let teardown: (() => Promise<void>) | null = null;
+beforeEach(() => {
+  installDomPolyfills();
+  localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 503 }))); // nothing reaches a real service
+  window.history.replaceState(null, "", "/gallery");
+});
+afterEach(async () => {
+  for (const root of roots) act(() => root.unmount());
+  roots = [];
+  await teardown?.(); teardown = null;
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals(); vi.restoreAllMocks();
+});
+const flush = async (n = 10) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+function mount(node: React.ReactNode) { const el = document.createElement("div"); document.body.appendChild(el); const root = createRoot(el); roots.push(root); act(() => root.render(node)); return el; }
+const byText = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
+const press = async (node: Element | null | undefined) => { expect(node).toBeTruthy(); await act(async () => { (node as HTMLElement).click(); }); await flush(); };
+const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`);
+const write = (input: HTMLInputElement | HTMLSelectElement, value: string) => {
+  Object.getOwnPropertyDescriptor(input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  act(() => { input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
+};
+const saleRow = () => document.querySelector<HTMLElement>('section[aria-label="For sale"]');
+const sale = (change: Partial<Sale> = {}): Sale => ({ orderId: "o1", status: "PAID", beatId: "g1", beatName: "Kairo", tier: "PREMIUM", amountMinor: 4900, currency: "usd", buyerName: "Mika Sol", paidAt: "2026-12-24T18:00:00.000Z", ...change });
+
+/** The signed-in Gallery of u1 (g0…g3): g0 is public with every file, g1 public without WAV or stems, g2 and g3 private. */
+async function mountGallery(store: Partial<Parameters<typeof storeServer>[0]> = {}, capabilities: Record<string, unknown> = {}) {
+  const facts: Record<string, FakeStoreBeat> = { g0: { public: true, classes: ["MP3", "WAV", "STEMS"] }, g1: { public: true, classes: ["MP3"] }, g2: { public: false, classes: ["MP3", "WAV"] }, g3: { public: false, classes: ["MP3"] } };
+  const shown = (i: number) => { const f = facts[`g${i}`]; return { ...fakeBeats(4)[i], version: "1", manualRank: i * 1000, visibility: f.public ? "PUBLIC" : "PRIVATE", hasWav: f.classes.includes("WAV"), hasStems: f.classes.includes("STEMS") }; };
+  const catalog = createCatalogFakeCommands({ beats: fakeBeats(4) });
+  const patches: string[] = [];
+  const catalogFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const id = /\/beats\/(g\d)$/.exec(new URL(String(input)).pathname)?.[1];
+    if (id && init?.method === "PATCH" && String(init.body).includes('"PUBLIC"')) { patches.push(id); facts[id].public = true; }
+    return catalog.fetchImpl(input, init);
+  }) as typeof fetch;
+  const server = storeServer({ seller: sellerOf("READY"), beats: (id) => facts[id] ?? null, ...store });
+  const base = createCatalogFakeApi({ n: 4, generate: (i) => shown(i) as never });
+  const api = { ...base, listBeats: async (...args: Parameters<typeof base.listBeats>) => { // the double's beats have no files nor visibility of their own
+    const page = await base.listBeats(...args);
+    return { ...page, items: page.items.map((beat) => { const { visibility, hasWav, hasStems } = shown(Number(beat.id.slice(1))); return { ...beat, visibility, hasWav, hasStems }; }) };
+  } };
+  const real = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: server.fetchOver(catalogFetch), baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c",
+    context: { authority_era: LIB.era, authority_epoch: LIB.epoch, capabilities: { visibility: true, ...capabilities } } });
+  const profile = { getMine: async () => ({ profile: { handle: "alex" }, suggestion: "alex" }) } as unknown as MyProfileApi;
+  const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={{ ...real, profile }} accountId="u1" context={{ authority_era: LIB.era, authority_epoch: LIB.epoch, revision: "1" }} viewportHeightFallback={800} /></div>);
+  teardown = () => act(async () => { await real.teardown(); });
+  await flush(12);
+  const openEdit = async (id: string) => {
+    await press(el.querySelector(`[data-beat-card-id="${id}"] .bg-card-more`));
+    await press([...document.querySelectorAll('.bg-card-menu [role="menuitem"]')].find((item) => item.textContent === "Edit"));
+    await flush();
+  };
+  const select = async (...ids: string[]) => { await press(byText("Select", el)); for (const id of ids) await press(el.querySelector(`[data-beat-card-id="${id}"] .bg-card-cover`)); await flush(); };
+  const puts = () => server.calls.filter((call) => call.method === "PUT").map((call) => [call.path, call.body]);
+  return { el, server, patches, openEdit, select, puts };
+}
+
+describe("the store is off", () => {
+  it("nothing of it shows: neither in Edit nor on a selection", async () => {
+    const g = await mountGallery({ off: true });
+    expect(g.server.calls.map((call) => call.path)).toEqual(["/seller"]);
+    await g.openEdit("g1");
+    expect(saleRow()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/For sale|Stems/);
+    await press(document.querySelector('[data-beat-object] ~ * [aria-label="Close"], [aria-label="Close"]'));
+    await g.select("g0");
+    expect(byText("Sell")).toBeUndefined();
+  });
+  it("announced off: no request", async () => {
+    const g = await mountGallery({}, { store: false });
+    expect(g.server.calls).toEqual([]);
+  });
+});
+
+describe("Settings → Selling", () => {
+  const pane = async (options: Partial<Parameters<typeof storeServer>[0]> = {}) => {
+    const server = storeServer({ beats: () => null, ...options });
+    const api = createSellerApi({ fetchImpl: server.fetchOver(vi.fn() as never), baseUrl: () => "https://cloud.invalid/api", token: () => "t", csrf: () => "csrf-1", headers: () => LIB });
+    const go = vi.fn(), choose = vi.fn();
+    const first = await api.status();
+    function Host() {
+      const [status, setStatus] = React.useState(first);
+      const [view, setView] = React.useState<"setup" | "sales">("setup");
+      return <SellingPane accountId="u1" api={api} status={status} onStatus={setStatus} view={view} onView={setView} onChooseBeats={choose} go={go} />;
+    }
+    mount(<Host />); await flush();
+    return { server, go, choose };
+  };
+
+  it("country, legal name and the terms: only then it goes to Stripe, with the version that was shown", async () => {
+    const h = await pane();
+    const connect = () => byText("Connect Stripe")!;
+    expect(connect().disabled).toBe(true);
+    expect(document.body.textContent).toContain("BeatGaler gets its own account under it");
+    write(document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!, "MX");
+    write(document.querySelector<HTMLInputElement>('input[placeholder="Legal name"]')!, " Alex Rivera ");
+    expect(connect().disabled).toBe(true); // the terms are not accepted yet
+    await press(document.querySelector('input[type="checkbox"]'));
+    expect(connect().disabled).toBe(false);
+    await press(connect());
+    const sent = h.server.calls.at(-1)!;
+    expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v1", accept: true }]);
+    expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
+    expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
+  });
+  it("a country where the store is not open cannot go on", async () => {
+    await pane();
+    write(document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!, "OTHER");
+    expect(document.body.textContent).toContain("isn't available in your country yet");
+    expect(byText("Connect Stripe")).toBeUndefined();
+  });
+  it("Stripe is still checking: «Check again» reads it again and says «Ready to sell»; from there, straight to choosing beats", async () => {
+    const h = await pane({ seller: sellerOf("RESTRICTED") });
+    expect(document.body.textContent).toContain("Stripe is checking your account");
+    await press(byText("Check again"));
+    expect(document.body.textContent).toContain("Ready to sell");
+    await press(byText("Choose beats"));
+    expect(h.choose).toHaveBeenCalledOnce();
+  });
+  it("the prices come with the suggested ones, Exclusive off, and what is written is kept", async () => {
+    await pane({ seller: sellerOf("READY") });
+    const prices = () => [...document.querySelectorAll<HTMLInputElement>(".bgsl-licenses input")].map((input) => input.value);
+    expect(prices()).toEqual(["29", "49", "99", "199", "499"]);
+    expect(toggle("Sell Exclusive")!.getAttribute("aria-checked")).toBe("false");
+    const basic = document.querySelector<HTMLInputElement>(".bgsl-licenses input")!;
+    act(() => basic.focus()); write(basic, "35"); act(() => basic.blur());
+    for (const root of roots) act(() => root.unmount()); roots = [];
+    await pane({ seller: sellerOf("READY") });
+    expect(prices()[0]).toBe("35");
+  });
+  it("the sales: what, which license, who, when, how much, and what is not a plain sale; the money itself is in Stripe", async () => {
+    await pane({ seller: sellerOf("READY"), sales: [sale(), sale({ orderId: "o2", beatName: "Bloom", tier: "BASIC", amountMinor: 2900, status: "REFUNDED" })] });
+    await press(byText("Sales"));
+    const rows = [...document.querySelectorAll("[data-sale]")].map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^KairoPremium · Mika Sol · Dec 24.*\$49$/);
+    expect(rows[1]).toMatch(/^Bloom.*Refunded\$29$/);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await press(byText("Open Stripe"));
+    expect(open.mock.calls[0][0]).toMatch(/^https:\/\/dashboard\.stripe\.com/);
+  });
+});
+
+describe("back from Stripe and «View» in the Inbox", () => {
+  it("reads the account again, opens Selling on «Ready to sell» and cleans the address", async () => {
+    window.history.replaceState(null, "", "/gallery?store=onboarding-return");
+    const g = await mountGallery({ seller: sellerOf("ONBOARDING") });
+    expect(g.server.calls[0]).toMatchObject({ method: "POST", path: "/seller/refresh" });
+    expect(document.body.textContent).toContain("Ready to sell");
+    expect(window.location.search).toBe("");
+  });
+  it("a sale is a row that says who bought what, and opens the sales", async () => {
+    const row = inboxRow(notice(3, "SALE", { actor: null, subject: { orderId: "o1", beatId: "g1", name: "Kairo", tier: "PREMIUM", amountMinor: 4900, buyerName: "Mika Sol" } }), Date.now())!;
+    expect(row).toMatchObject({ sale: true, title: [{ bold: "Mika Sol" }, " bought ", { bold: "Kairo" }], note: "Premium license · $49" });
+    await mountGallery({ sales: [sale()] });
+    await act(async () => { openSales(); }); await flush();
+    expect(document.querySelector('[data-sale="o1"]')).not.toBeNull();
+  });
+});
+
+describe("«For sale» in Edit", () => {
+  it("on: the window with the licenses filled in, one press and it is on sale; off: it leaves the store at once", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale"));
+    expect(g.puts()).toEqual([["/beats/g0/listing", { tiers: { BASIC: { priceMinor: 2900 }, PREMIUM: { priceMinor: 4900 }, TRACKOUT: { priceMinor: 9900 }, UNLIMITED: { priceMinor: 19900 } }, includeProject: false }]]);
+    expect(saleRow()!.textContent).toContain("From $29 · 4 licenses");
+    await press(toggle("For sale"));
+    expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
+    expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
+  });
+  it("a missing file is a button in its own license and does not stop the rest", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g1");
+    await press(toggle("For sale"));
+    const line = (tier: string) => document.querySelector(`[data-license="${tier}"] small`)!.textContent;
+    expect([line("BASIC"), line("PREMIUM"), line("TRACKOUT"), line("EXCLUSIVE")]).toEqual(["MP3", "MP3, Add WAV", "MP3, Add WAV, Add stems", "MP3, WAV, stems"]);
+    await press(byText("Put on sale"));
+    expect(saleRow()!.textContent).toContain("From $29 · 1 license");
+  });
+  it("a private beat is made public first, said and by one press; without Stripe the prices are kept and it says what is missing", async () => {
+    const g = await mountGallery({ seller: null });
+    await g.openEdit("g2");
+    await press(toggle("For sale"));
+    expect(document.body.textContent).toContain("Only public beats are sold");
+    await press(byText("Make public and sell"));
+    expect(g.patches).toEqual(["g2"]);
+    expect(g.puts()).toHaveLength(1);
+    expect(saleRow()!.textContent).toMatch(/Connect Stripe to start selling/);
+  });
+});
+
+describe("«Sell» on a selection", () => {
+  it("says what each license lacks and how many are private; one press puts them all on sale", async () => {
+    const g = await mountGallery();
+    await g.select("g0", "g1", "g2");
+    await press(byText("Sell"));
+    const line = (tier: string) => document.querySelector(`[data-license="${tier}"] small`)!.textContent;
+    expect([line("BASIC"), line("PREMIUM"), line("TRACKOUT")]).toEqual(["MP3", "MP3, WAV · 1 without WAV", "MP3, WAV, stems · 2 without stems"]);
+    expect(document.body.textContent).toContain("Make 1 beat public");
+    await press(byText("Put 3 beats on sale"));
+    await flush();
+    expect(g.puts().map(([path]) => path).sort()).toEqual(["/beats/g0/listing", "/beats/g1/listing", "/beats/g2/listing"]);
+    expect(g.patches).toEqual(["g2"]);
+    expect(document.body.textContent).toContain("3 beats on sale");
+  });
+  it("without making them public, the private ones are left alone", async () => {
+    const g = await mountGallery();
+    await g.select("g0", "g2");
+    await press(byText("Sell"));
+    await press(toggle("Make the private beats public"));
+    await press(byText("Put 1 beat on sale"));
+    expect(g.patches).toEqual([]);
+    expect(g.puts().map(([path]) => path)).toEqual(["/beats/g0/listing"]);
+  });
+});
+
+describe("many beats at once", () => {
+  const beat = (n: number, change: Partial<SaleBeat> = {}): SaleBeat => ({ id: `b${n}`, version: "1", public: true, copy: false, hasWav: true, hasStems: false, ...change });
+  const tiers = listingTiers(SUGGESTED);
+  it("one that fails, or that its folder keeps private, never stops the rest", async () => {
+    const sell = vi.fn(async (id: string) => { if (id === "b1") throw new CatalogApiError(500, "X", "x"); return {} as never; });
+    const patchBeat = vi.fn(async () => ({ status: "error", error: new CatalogApiError(409, "FOLDER_CONTROLS_VISIBILITY", "folder") }) as never);
+    const result = await sellBeats({ beats: [beat(0), beat(1), beat(2, { public: false }), beat(3), beat(4), beat(5)], tiers, api: { sell }, mutations: { patchBeat } });
+    expect(result).toEqual({ sold: 4, inFolder: 1, failed: 1 });
+    expect(bulkText(result)).toBe("4 beats on sale. Not on sale: 1 beat in a private folder, 1 beat failed: try again");
+    expect(sell.mock.calls.map(([id]) => id)).not.toContain("b2");
+  });
+  it("at most four at a time, and closing the window starts no more", async () => {
+    let live = 0, most = 0, closed = false;
+    const sell = vi.fn(async () => { most = Math.max(most, ++live); await new Promise((r) => setTimeout(r, 1)); live--; return {} as never; });
+    const result = await sellBeats({ beats: Array.from({ length: 40 }, (_, n) => beat(n)), tiers, api: { sell }, mutations: { patchBeat: vi.fn() }, onProgress: (done) => { if (done === 8) closed = true; }, stopped: () => closed });
+    expect(most).toBe(4);
+    expect(result.sold).toBeLessThan(13);
+  });
+  it("the selection is read whole, beyond the page on screen, without other people's beats, and stops when it has them all", async () => {
+    const pages = [0, 1, 2].map((p) => ({ items: Array.from({ length: 3 }, (_, i) => ({ id: `p${p}-${i}`, version: "1", hasWav: true, hasStems: false, visibility: "PUBLIC", ...(p === 0 && i === 0 ? { owner: { userId: "x" } } : {}) })), nextCursor: p < 2 ? `c${p + 1}` : null }));
+    const listBeats = vi.fn(async ({ cursor }: { cursor?: string | null }) => pages[cursor ? Number(cursor.slice(1)) : 0] as never);
+    const read = createSelectedBeatsReader({ listBeats, query: () => ({}) as never, selection: () => ({ selectionId: "s1", count: 3 }),
+      getSelection: async (_id, ids) => ({ defaultSelected: false, flags: Object.fromEntries(ids.map((id) => [id, ["p0-1", "p1-0", "p1-2"].includes(id)])) }) });
+    expect((await read()).map((b) => b.id)).toEqual(["p0-1", "p1-0", "p1-2"]);
+    expect(listBeats).toHaveBeenCalledTimes(2);
+  });
+});

@@ -4,7 +4,7 @@ import { Close, GlassObject, List } from "../../../design-system/components";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 
 
-export type BeatDownloadKind = "MP3" | "WAV" | "PROJECT" | "ALL";
+export type BeatDownloadKind = "MP3" | "WAV" | "STEMS" | "PROJECT" | "ALL";
 
 export default function CloudFilesModal({
   beat, files, busyId, downloadedIds, onDownload, onClose,
@@ -22,7 +22,8 @@ export default function CloudFilesModal({
   const hasMp3 = Boolean(beat.assets?.master) || Boolean(beat.telegram_file_id) || Boolean(beat.offline_available && beat.mp3_path);
   const hasWav = Boolean(beat.assets?.wav) || Boolean(beat.offline_available && beat.wav_path) || files.some(file => file.file_type === "WAV");
   const hasProject = Boolean(beat.assets?.project) || Boolean(beat.offline_available && (beat.flp_path || beat.als_path)) || files.some(file => file.file_type === "PROJECT");
-  const availableCount = Number(hasMp3) + Number(hasWav) + Number(hasProject);
+  const hasStems = Boolean(beat.assets?.stems) || files.some(file => file.file_type === "STEMS");
+  const availableCount = Number(hasMp3) + Number(hasWav) + Number(hasStems) + Number(hasProject);
 
   const option = (kind: BeatDownloadKind, title: string, sub: string, available: boolean) => {
     const busy = busyId === kind;
@@ -44,6 +45,7 @@ export default function CloudFilesModal({
         <List>
           {option("MP3", "MP3", "Master audio", hasMp3)}
           {option("WAV", "WAV", "Original high-quality audio", hasWav)}
+          {hasStems && option("STEMS", "Stems", "Every track, in one ZIP", true)}
           {option("PROJECT", "Full Project", "Project archive with included audio and samples", hasProject)}
           {option("ALL", "Download Everything", `${availableCount} available ${availableCount === 1 ? "asset" : "assets"} in a new folder`, availableCount > 0)}
         </List>

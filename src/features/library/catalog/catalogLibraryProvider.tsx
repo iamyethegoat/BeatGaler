@@ -12,6 +12,9 @@ import { createCoworkReplacer, type CoworkReplace } from "./coworkBeatEdit";
 import { createSharedItems, isSharedKey, type SharedItems } from "./catalogSharedItems";
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { createLooksApi, type LooksApi } from "../../looks/looksApi";
+import { createSellerApi } from "../../store/seller/sellerApi";
+import { createSelectedBeatsReader } from "../../store/seller/selectedBeats";
+import type { SellingService } from "../../store/seller/useSelling";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
@@ -68,6 +71,8 @@ export interface CatalogServices {
   coworkReplace?: ((target: CoworkTarget) => CoworkReplace) | null;
   /** Ola 8: the account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
   looks?: LooksApi | null;
+  /** Ola 7: selling beats. The store says itself whether it is on (`/store/v1/seller` answers 404 while off); null if the server announces it off. */
+  selling?: SellingService | null;
   teardown(): Promise<void>;
 }
 export interface UseLibraryCompositionOptions {
@@ -173,6 +178,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     looks: context.capabilities?.looks === true ? createLooksApi(common) : null,
+    selling: context.capabilities?.store === false ? null : Object.freeze({ ...createSellerApi(common), selectedBeats: createSelectedBeatsReader({ listBeats: api.listBeats, getSelection: commands.getSelection,
+      query: () => { const { filters, sort, order } = store.getSnapshot(); return { ...filters, sort, order }; }, selection: () => interaction.getSnapshot().selection }) }),
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
     cowork, sharedItems, coworkReplace: cowork && directPort ? createCoworkReplacer({ transfer: { ...common, direct: directPort }, accountId }) : null,
