@@ -60,15 +60,16 @@ export function planStatus(plan: CurrentPlan, catalog: BeatGalerPlanDefinition[]
 
 function date(value: number): string { return new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); }
 
-export function planFeatures(plan: BeatGalerPlanDefinition): string[] {
-  const features = [
-    plan.quotas.max_beats === null ? "Unlimited beats" : `Up to ${plan.quotas.max_beats} beats`,
-    plan.entitlements.upload_project && plan.quotas.max_project_zip_bytes != null
-      ? `PROJECT uploads up to ${formatProjectBytes(plan.quotas.max_project_zip_bytes)}`
-      : "New PROJECT uploads unavailable",
-  ];
-  if (plan.entitlements.early_access) features.push("Early Access included");
-  return features;
+/** What the plan includes, a line each, with the limits Galer Cloud sent. One that did not come has no line. */
+export function planFeatures({ entitlements, quotas }: BeatGalerPlanDefinition): string[] {
+  const upTo = (limit: number | null | undefined, one: string, all: string) => limit === undefined ? null : limit === null ? all : one;
+  return [
+    upTo(quotas.max_beats, `Up to ${quotas.max_beats} beats`, "Unlimited beats"),
+    entitlements.upload_project && quotas.max_project_zip_bytes != null ? `Projects up to ${formatProjectBytes(quotas.max_project_zip_bytes)}` : null,
+    upTo(quotas.max_quick_packs, `${quotas.max_quick_packs} Quick Packs`, "Unlimited Quick Packs"),
+    upTo(quotas.youtube_uploads_per_month, `${quotas.youtube_uploads_per_month} YouTube videos a month`, "Unlimited YouTube videos"),
+    entitlements.early_access ? "Early access to new features" : null,
+  ].filter((line) => line !== null);
 }
 
 function formatProjectBytes(bytes: number): string {

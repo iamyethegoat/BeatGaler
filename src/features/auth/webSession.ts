@@ -49,6 +49,8 @@ export interface BeatGalerPlanDefinition {
   quotas: {
     max_beats: number | null;
     max_project_zip_bytes: number | null;
+    max_quick_packs?: number | null;
+    youtube_uploads_per_month?: number | null;
     max_active_devices?: number | null;
     max_simultaneous_sessions?: number | null;
   };
