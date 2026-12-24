@@ -174,10 +174,10 @@ function fakeJobFailure({ attempts = 8, status = 'RUNNING', kind = 'OPERATION_ST
         return { rows: job.state === 'LEASED' && owner === lease.owner && generation === lease.generation ? [job] : [] };
       }
       if (sql.startsWith('UPDATE catalog_jobs')) {
-        const [jobId, state, , , owner, generation] = params;
+        const [jobId, state, , , owner, generation, unspent] = params;
         const job = pending.jobs[jobId];
         if (job.state !== 'LEASED' || owner !== lease.owner || generation !== lease.generation) return { rows: [] };
-        job.state = state;
+        job.state = state; job.attempts -= unspent;
         return { rows: [{ state, next_attempt_at: 'next' }] };
       }
       if (sql.startsWith('UPDATE catalog_operations')) {
@@ -199,7 +199,7 @@ function fakeJobFailure({ attempts = 8, status = 'RUNNING', kind = 'OPERATION_ST
   const authority = { availability: async () => ({}), requireLibraryForMutation: async () => ({}) };
   const service = ops.createCatalogOperations({ pool: { connect: async () => client }, authority, resolveAccess: async () => ({ maxBeats: null }) });
   return {
-    fail: (jobId = 'job1', transient = true) => service.failJob({ jobId, lease, transient, error: 'worker failure' }),
+    fail: (jobId = 'job1', transient = true, more = {}) => service.failJob({ jobId, lease, transient, error: 'worker failure', ...more }),
     stored: () => stored,
   };
 }
@@ -234,6 +234,13 @@ test('failJob: el séptimo fallo transitorio reencola el job y conserva la opera
   const fake = fakeJobFailure({ attempts: 7 });
   assert.equal((await fake.fail()).state, 'QUEUED');
   assert.equal(fake.stored().jobs.job1.state, 'QUEUED');
+  assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
+});
+
+test('failJob: esperar turno devuelve el intento y nunca bloquea', async () => {
+  const fake = fakeJobFailure({ attempts: 8 });
+  const waited = await fake.fail('job1', true, { waited: true });
+  assert.deepEqual([waited.state, waited.delayMs, fake.stored().jobs.job1.attempts], ['QUEUED', 0, 7]);
   assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
 });
 

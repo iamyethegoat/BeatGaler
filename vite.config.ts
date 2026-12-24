@@ -90,9 +90,9 @@ export default defineConfig(async () => ({
   },
   optimizeDeps: {
     exclude: ["@mtcute/wasm"],
-    // Solo se alcanza desde un trabajo en segundo plano cargado bajo demanda: sin declararla, el servidor de desarrollo
-    // la descubre a mitad de uso y recarga la página.
-    include: ["mediabunny"],
+    // Solo se alcanzan desde un trabajo en segundo plano cargado bajo demanda: sin declararlas, el servidor de desarrollo
+    // las descubre a mitad de uso y recarga la página.
+    include: ["mediabunny", "onnxruntime-web/wasm"],
   },
   server: {
     port: 1420,
