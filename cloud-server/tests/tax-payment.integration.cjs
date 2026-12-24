@@ -24,14 +24,14 @@ test.after(() => pool.end());
 const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
 const store = {
   rows: createTaxRows({ pool }),
-  async open({ tax, expiresAt }) {
+  async open({ provider, tax, expiresAt }) {
     const orderId = crypto.randomUUID();
     await sharedTx(pool, 'test', async (client) => {
       await client.query(`INSERT INTO store_orders(order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_email_enc, buyer_legal_name, buyer_country, amount_minor, terms_version, terms_sha256,
           terms_text, license_json, accepted_at, token_hash, token_kek_version)
         VALUES ($1, 'seller', 'acct_1Seller', 'beat', 'Haze', 'BASIC', '{MP3}', 'x', 'Bo Buyer', $2, $3, 'v3', $4, 'terms', '{}', now(), $4, 1)`,
       [orderId, tax.country, tax.baseMinor, crypto.createHash('sha256').update(orderId).digest('hex')]);
-      await freezeTax(client, { orderId, tax, expiresAt });
+      await freezeTax(client, { orderId, provider, tax, expiresAt });
     });
     return orderId;
   },
@@ -57,6 +57,7 @@ test('la base no deja: cambiar el impuesto, ponerlo sobre otro precio o país, r
   await w.pay(w.fake.card());
   for (const change of ["state = 'CARD'", "state = 'CLOSED'", "tax_payment_id = 'pi_other'", 'collected_at = now()']) await refuses(`UPDATE store_order_taxes SET ${change} WHERE order_id = $1`);
   await refuses('DELETE FROM store_order_taxes WHERE order_id = $1', 'BGC02');
+  w.fake.seller.refund((await w.ids()).license);
   await store.order(w.orderId, { status: 'REFUNDED' });
   await w.wait();
   await w.closed('REFUNDED');
@@ -101,6 +102,26 @@ test('cobros a medias: solo los que llevan varios intentos sin salir', async () 
   assert.deepEqual(await mine(), []);
   await pool.query("UPDATE store_order_taxes SET tries = 3, last_error_code = 'STRIPE_UNREACHABLE' WHERE order_id = $1", [w.orderId]);
   assert.deepEqual((await mine()).map((x) => [x.state, x.error]), [['CARD', 'STRIPE_UNREACHABLE']]);
+});
+
+test('una venta con otro proveedor: su impuesto se apunta en la misma tabla, el informe lo suma y la pasada de Stripe no la toca', async () => {
+  const tax = createTaxRules({ taxed: new Set(['IT']) }).quote('IT', 2900);
+  const orderId = await store.open({ provider: 'PAYPAL', tax, expiresAt: new Date('2035-01-31T00:00:00Z') });
+  const set = (sql) => pool.query(`UPDATE store_order_taxes SET ${sql} WHERE order_id = $1`, [orderId]);
+  const stripeSees = async () => [await store.rows.take(orderId, { token: crypto.randomUUID(), now: new Date('2036-01-01T00:00:00Z'), until: new Date('2036-01-02T00:00:00Z') }),
+    (await store.rows.due({ now: new Date('2036-01-01T00:00:00Z'), limit: 1000 })).includes(orderId)];
+  assert.deepEqual(await stripeSees(), [null, false]);
+  await assert.rejects(set("provider = 'STRIPE'"), (e) => e.code === 'BGN04');
+  // Nuestra parte ya está cobrada y la del productor sigue pendiente: cada una se apunta cuando llega.
+  await set("state = 'COLLECTED', tax_payment_id = 'CAP-TAX', collected_at = '2035-01-15T00:00:00Z'");
+  await set("license_payment_id = 'CAP-LICENSE'");
+  await store.order(orderId, { status: 'PAID' });
+  await store.order(orderId, { status: 'REFUNDED' });
+  assert.deepEqual([(await store.row(orderId)).state, await stripeSees()], ['BACK', [null, false]]);
+  await set("state = 'REFUNDED', tax_refund_id = 'REF-1', refunded_at = '2035-02-01T00:00:00Z', settled_at = now()");
+  const line = { country: 'IT', rateBps: 2200, orders: 1, baseMinor: 2900, taxMinor: 638 };
+  const { sales, refunds } = await taxByQuarter(pool, { year: 2035, quarter: 1 });
+  assert.deepEqual([sales, refunds], [[line], [{ ...line, soldIn: '2035-Q1' }]]);
 });
 
 test('arriendo: quien lo pierde no escribe; vencido, otro lo toma', async () => {

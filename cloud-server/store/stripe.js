@@ -173,7 +173,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     // Devuelve entero uno de los dos pagos. Su clave es el propio pago: un pedido puede haber probado varias tarjetas.
     async refundWhole({ account = null, id, orderId }) {
-      return { status: (await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${id}`, body: { payment_intent: id, metadata: { beatgaler_order_id: orderId } } })).status };
+      const refund = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${id}`, body: { payment_intent: id, metadata: { beatgaler_order_id: orderId } } });
+      return { id: refund.id, status: refund.status };
     },
   });
 }

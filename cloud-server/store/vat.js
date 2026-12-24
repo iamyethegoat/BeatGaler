@@ -22,7 +22,7 @@ const WAITING = Object.freeze(['KR', 'CL', 'TR', 'IN', 'BR']);
 // Melilla, Åland, los franceses de ultramar, Mónaco y la isla de Man. Cerrados. Los que no tienen código (Livigno, Büsingen…) no se distinguen de
 // su país: lo dicen las condiciones de la tienda. Irlanda del Norte es GB: en servicios digitales lleva el IVA británico.
 const OWN_REGIME = Object.freeze(['IC', 'EA', 'AX', 'GP', 'MQ', 'GF', 'RE', 'YT', 'MF', 'MC', 'IM']);
-// El impuesto es un cobro aparte y Stripe no acepta cobros menores que 10 MXN en una plataforma que liquida en pesos (unos 0,55 US$; el mínimo en
+// El impuesto es un cobro aparte, con sus mínimos: el más alto es el de Stripe, que no acepta cobros menores que 10 MXN en una plataforma que liquida en pesos (unos 0,55 US$; el mínimo en
 // dólares es 0,50). Con margen para el cambio, 1 US$: por debajo, esa licencia no se vende en ese país.
 const TAX_MIN_MINOR = 100;
 
@@ -31,7 +31,7 @@ const isBase = (minor) => Number.isSafeInteger(minor) && minor > 0;
 const taxOf = (baseMinor, rateBps) => Math.floor((baseMinor * rateBps + 4_999) / 10_000);
 
 // buyers, taxed: Set de ISO (BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_TAX_COUNTRIES).
-// → { open: Set de países donde se puede comprar, quote, cardProblem }. Con `taxed` vacío y ningún país de la tabla en `buyers`, open = buyers.
+// → { open: Set de países donde se puede comprar, quote, countryAllowed }. Con `taxed` vacío y ningún país de la tabla en `buyers`, open = buyers.
 function createTaxRules({ buyers = new Set(), taxed = new Set(), log = () => {} } = {}) {
   const known = (c) => Object.hasOwn(RATES, c) || WAITING.includes(c) || OWN_REGIME.includes(c);
   const untaxed = [...buyers].filter((c) => !known(c));
@@ -51,9 +51,10 @@ function createTaxRules({ buyers = new Set(), taxed = new Set(), log = () => {} 
     if (taxMinor < TAX_MIN_MINOR) throw new CatalogQueryError('PRICE_TOO_LOW', 409, 'this license costs too little to sell in this country', {});
     return { country, name: TAX_NAME, rateBps, baseMinor, taxMinor, totalMinor: baseMinor + taxMinor };
   }
-  // ¿Se puede cobrar a esta tarjeta una compra declarada en ese país? La tarjeta puede ser de otro país solo si es uno abierto y sin impuesto.
-  const cardAllowed = (cardCountry, declared) => cardCountry === declared || (open.has(cardCountry) && !carriesTax(cardCountry));
-  return Object.freeze({ open, carriesTax, quote, cardAllowed });
+  // ¿Se puede cobrar una compra declarada en ese país a quien paga desde payerCountry (el de su tarjeta o su cuenta)? Otro país solo vale si está
+  // abierto y no lleva impuesto.
+  const countryAllowed = (payerCountry, declared) => payerCountry === declared || (open.has(payerCountry) && !carriesTax(payerCountry));
+  return Object.freeze({ open, carriesTax, quote, countryAllowed });
 }
 
 module.exports = { CHECKED_ON, RATES, WAITING, OWN_REGIME, TAX_MIN_MINOR, createTaxRules };

@@ -15,7 +15,7 @@ const rules = createTaxRules({ buyers: new Set(['US', 'MX']), taxed: new Set(['D
 async function purchase(store, { final = async () => {} } = {}) {
   const w = { store, fake: createCardsFake(), at: Date.parse('2026-12-24T12:00:00Z'), finals: [], logs: [], tax: rules.quote('DE', 2900) };
   const stripe = createStripeClient({ secretKey: 'sk_test_unitkey0123456789', fetchImpl: w.fake.fetch });
-  w.make = (rows = store.rows) => createTaxPayments({ rows, stripe, cardAllowed: rules.cardAllowed, now: () => new Date(w.at), log: (l) => w.logs.push(l),
+  w.make = (rows = store.rows) => createTaxPayments({ rows, stripe, countryAllowed: rules.countryAllowed, now: () => new Date(w.at), log: (l) => w.logs.push(l),
     onFinal: async (f) => { await final(f, w); w.finals.push(f.state); await store.order(f.orderId, { status: f.state === 'COLLECTED' ? 'PAID' : 'EXPIRED' }); } });
   w.payments = w.make();
   w.orderId = await store.open({ tax: w.tax, expiresAt: new Date(w.at + 31 * MINUTE) });
@@ -200,11 +200,15 @@ const SCENARIOS = {
     await w.closed('CLOSED');
   },
   'la licencia se devuelve o se pierde en una disputa: el impuesto vuelve solo, una vez': async (store) => {
-    for (const patch of [{ status: 'REFUNDED' }, { status: 'REVOKED' }, { status: 'REVOKED', refund_state: 'PENDING' }]) {
+    for (const patch of [{ status: 'REFUNDED' }, { status: 'REVOKED' }, { status: 'REVOKED', refund_state: 'DONE' }]) {
       const w = await purchase(store);
       await w.pay(w.fake.card());
       await w.closed('COLLECTED');
       w.fake.seller.refund((await w.ids()).license);
+      if (patch.refund_state) { // la devolución de la licencia aún puede fallar: hasta que vuelve, el impuesto no se mueve
+        await store.order(w.orderId, { ...patch, refund_state: 'PENDING' });
+        assert.equal((await w.row()).state, 'COLLECTED');
+      }
       await store.order(w.orderId, patch);
       w.fake.cut = (_n, route) => (route === 'POST /v1/refunds' ? 'after' : null); // devuelto, pero no nos enteramos
       w.at += MINUTE;
@@ -213,6 +217,7 @@ const SCENARIOS = {
       w.fake.cut = () => null;
       await w.wait();
       await w.closed('REFUNDED');
+      assert.match((await w.row()).tax_refund_id, /^re_/);
       assert.deepEqual([w.finals, (await store.events(w.orderId)).at(-1), (await w.resume()).status], [['COLLECTED'], 'TAX_REFUNDED', 'CLOSED']);
     }
   },

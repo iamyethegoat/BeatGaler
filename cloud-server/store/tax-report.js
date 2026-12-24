@@ -1,6 +1,6 @@
 'use strict';
 // Operador, solo lectura: el impuesto cobrado en un trimestre natural (UTC), por país y tasa, para las declaraciones. Importes en centavos de US$: la
-// ventanilla de la UE se declara en euros y el Reino Unido en libras, al cambio que pide cada una.
+// ventanilla de la UE se declara en euros y el Reino Unido en libras, al cambio que pide cada una. Da igual con quién se pagó.
 //  - sales: ventas cobradas en ese trimestre, también las que se devolvieron después.
 //  - refunds: impuesto devuelto en ese trimestre, con el trimestre de su venta (una devolución corrige el periodo de la venta).
 // → { from, to, currency, sales: [{ country, rateBps, orders, baseMinor, taxMinor }], refunds: [{ …, soldIn: '2026-Q4' }] }
@@ -14,9 +14,9 @@ async function taxByQuarter(pool, { year, quarter } = {}) {
   return { from: range[0].toISOString(), to: range[1].toISOString(), currency: 'usd', sales, refunds };
 }
 
-/** Pagos con impuesto que la pasada periódica no consigue terminar (varios intentos ya): alguien tiene que mirarlos en Stripe. */
+/** Pagos con impuesto que la pasada periódica no consigue terminar (varios intentos ya): alguien tiene que mirarlos en su proveedor. */
 async function unfinishedTaxes(pool) {
-  const r = await pool.query(`SELECT order_id AS "orderId", state, problem, tries, last_error_code AS error, license_payment_id AS "licensePayment", tax_payment_id AS "taxPayment", next_attempt_at AS "nextAttemptAt"
+  const r = await pool.query(`SELECT order_id AS "orderId", provider, state, problem, tries, last_error_code AS error, license_payment_id AS "licensePayment", tax_payment_id AS "taxPayment", next_attempt_at AS "nextAttemptAt"
     FROM store_order_taxes WHERE settled_at IS NULL AND tries >= 3 ORDER BY created_at LIMIT 100`);
   return r.rows;
 }

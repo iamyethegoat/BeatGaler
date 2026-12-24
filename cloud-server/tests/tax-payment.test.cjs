@@ -18,13 +18,13 @@ function memoryStore() {
       const orderId = crypto.randomUUID();
       orders.set(orderId, { status: 'PENDING', card: null, billing: null });
       taxes.set(orderId, { order_id: orderId, country: tax.country, tax_name: tax.name, base_minor: tax.baseMinor, tax_minor: tax.taxMinor, expires_at: expiresAt, state: 'CARD', attempt: 0, customer_id: null, card_id: null,
-        license_payment_id: null, tax_payment_id: null, problem: null, collected_at: null, refunded_at: null, settled_at: null, tries: 0, next_attempt_at: expiresAt, last_error_code: null, lease_token: null, lease_until: null });
+        license_payment_id: null, tax_payment_id: null, tax_refund_id: null, problem: null, collected_at: null, refunded_at: null, settled_at: null, tries: 0, next_attempt_at: expiresAt, last_error_code: null, lease_token: null, lease_until: null });
       return orderId;
     },
     async order(orderId, patch) {
       const o = Object.assign(orders.get(orderId), patch);
       const r = taxes.get(orderId);
-      if ((['REFUNDED', 'REVOKED'].includes(o.status) || o.refund_state) && r.state === 'COLLECTED') Object.assign(r, { state: 'BACK', problem: 'LICENSE_REFUNDED', settled_at: null, tries: 0, next_attempt_at: new Date(0) });
+      if ((o.refund_state === 'DONE' || (!o.refund_state && ['REFUNDED', 'REVOKED'].includes(o.status))) && r.state === 'COLLECTED') Object.assign(r, { state: 'BACK', problem: 'LICENSE_REFUNDED', settled_at: null, tries: 0, next_attempt_at: new Date(0) });
     },
     row: async (orderId) => ({ ...taxes.get(orderId) }),
     events: async (orderId) => events.filter((e) => e.orderId === orderId).map((e) => e.kind),
@@ -76,7 +76,7 @@ test('países: sin configurar nada cambia; uno de la tabla no se abre sin impues
   assert.equal(new Set(all).size, all.length);
   assert.throws(() => rules.quote('FR', 490), (e) => e.code === 'PRICE_TOO_LOW', 'Stripe would not take such a small tax');
   for (const bad of [0, -1, 2900.5, NaN, '2900']) assert.throws(() => rules.quote('FR', bad), TypeError);
-  assert.deepEqual([['FR', 'FR'], ['US', 'FR'], ['DE', 'FR'], [null, 'FR'], ['FR', 'US'], ['US', 'US']].map(([card, declared]) => rules.cardAllowed(card, declared)), [true, true, false, false, false, true]);
+  assert.deepEqual([['FR', 'FR'], ['US', 'FR'], ['DE', 'FR'], [null, 'FR'], ['FR', 'US'], ['US', 'US']].map(([card, declared]) => rules.countryAllowed(card, declared)), [true, true, false, false, false, true]);
 });
 
 for (const [name, run] of Object.entries(SCENARIOS)) test(name, () => run(memoryStore()));
