@@ -15,7 +15,7 @@ vi.mock("../../src/features/auth/AuthExperienceGate", () => ({
 
 describe("public startup overlay", () => {
   it.each([
-    { route: "/", heading: "BeatGaler", load: () => import("../../src/features/design/LANDING/LandingPage") },
+    { route: "/", heading: "All your beats, in one place.", load: () => import("../../src/features/design/LANDING/LandingPage") },
     { route: "/save#door=door1&owner=owner1&beat=beat1", heading: "Save a copy", signedIn: true, load: () => import("../../src/features/profile/SavePage") },
   ])("dismisses when $route paints", async ({ route, heading, signedIn, load }) => {
     const html = readFileSync("index.html", "utf8");

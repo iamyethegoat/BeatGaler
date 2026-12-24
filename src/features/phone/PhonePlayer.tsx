@@ -1,9 +1,10 @@
 // The player on a phone, on the desktop playbar's own wiring (PlayerProps): a small glass capsule over the Gallery and, on a tap,
 // the large player as a sheet. The title (small, only its words move) and the cover (large) also swipe sideways to the previous or next beat.
 import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
+import { ObjectLayer } from "../../components/ObjectLayer";
 import { Artwork } from "../../components/ui";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
-import { Button, GlassObject, Icon, Overlay } from "../../design-system/components";
+import { Button, GlassObject, Icon } from "../../design-system/components";
 import { pullsSheet } from "../../design-system/phoneLayers";
 import { usePointerGesture } from "../../design-system/usePointerGesture";
 import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
@@ -122,7 +123,7 @@ export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /**
       </div>
 
       {open && (
-        <Overlay onClose={close}>
+        <ObjectLayer kind="player" onClose={close}>
           <GlassObject size="large" tint={beat.image_preview_base64 || beat.image_base64} labelledBy="bgp-title">
             <div className="bgp-sheet" data-playing={playing ? "" : undefined}>
               <BeatSwipe className="bgp-cover" beatId={beat.id} step={step} pull><Artwork beat={beat} size={340} fill radius={16} /></BeatSwipe>
@@ -142,16 +143,16 @@ export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /**
               </div>
             </div>
           </GlassObject>
-        </Overlay>
+        </ObjectLayer>
       )}
       {open && showQueue && (
-        <Overlay onClose={onToggleQueue}>
+        <ObjectLayer kind="over" onClose={onToggleQueue}>
           <GlassObject size="small" title="Up Next">
             <div className="bg-menu bg-playbar-queue bgp-list">
               {queue.length ? <QueueList queue={queue} currentIndex={currentIndex} onPlay={onPlayQueueIndex} /> : <h5>Nothing in queue</h5>}
             </div>
           </GlassObject>
-        </Overlay>
+        </ObjectLayer>
       )}
       {open && menu && <PhoneMenuSheet title={beat.name} items={actions} onClose={() => setMenu(false)} onPick={(id) => { close(); actions.find((action) => action.id === id)?.run(); }} />}
     </>

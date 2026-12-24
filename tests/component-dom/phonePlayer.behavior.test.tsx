@@ -184,3 +184,15 @@ it("al cambiar de beat, el pequeño y el grande muestran el nuevo", () => {
   expect(view.mini.textContent).toContain("paper planes");
   expect(view.sheet()!.textContent).toContain("paper planes");
 });
+
+it("grande: se abre en la capa de los objetos, que tapa la cabecera de la galería; la cola y el menú, en la que va encima", () => {
+  const { mini, tap, click, button, show } = player();
+  const layer = (inside: string) => document.querySelector(inside)!.closest<HTMLElement>(".bgo-layer")?.dataset.kind;
+  tap(mini);
+  expect(layer(".bgp-sheet")).toBe("player");
+  show({ showQueue: true, queue: [second] });
+  expect(layer(".bg-playbar-queue")).toBe("over");
+  show({ showQueue: false });
+  click(button("More"));
+  expect(layer(".bgp-sheet-menu")).toBe("over");
+});

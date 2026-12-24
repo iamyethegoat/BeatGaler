@@ -2,9 +2,7 @@
    system floating over the Landing. The ring goes soft, the hero leaves and the object takes the centre. No dark veil. */
 .bg-auth-entry { min-height: 100vh; min-height: 100dvh; background: var(--bg-page); }
 .bg-auth-entry .lab-landing-orbit { transition: filter .5s, opacity .5s; }
-.bg-auth-entry .lab-landing-center { transition: opacity .25s, scale .35s; }
 .bg-auth-entry[data-open] .lab-landing-orbit { filter: blur(3px); opacity: .75; }
-.bg-auth-entry[data-open] .lab-landing-center { opacity: 0; scale: .96; }
 /* A form taller than the screen scrolls inside the veil and starts at the top, where it can be reached. */
 .bg-auth-shell .bg-scrim { background: none; overflow-y: auto; align-items: safe center; padding: 16px 0; }
 
