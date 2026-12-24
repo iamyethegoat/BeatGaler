@@ -4,8 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Beat } from "../../../types";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
-import { List, Row, Switch } from "../../../design-system/components";
-import { fileWord, listingTiers, money, pricesOf, type FileClass, type LicenseTier, type Prices } from "./licenses";
+import { Button, List, Row, Switch } from "../../../design-system/components";
+import { fileWord, listingTiers, money, pricesOf, type FileClass, type Prices } from "./licenses";
 import { SellOne } from "./SellWindow";
 import { sellerErrorText, type BeatListing, type SellerApi } from "./sellerApi";
 
@@ -53,13 +53,10 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
     setOpen(false);
     onConnect();
   };
-  const missingOf = (tier: LicenseTier): ReactNode => {
-    const files: FileClass[] = tier === "BASIC" ? ["MP3"] : tier === "PREMIUM" ? ["MP3", "WAV"] : ["MP3", "WAV", "STEMS"];
-    const missing = files.filter((file) => !has[file]);
-    if (!missing.length) return null;
-    return missing.map((file) => pending[SLOT[file]] ? <span key={file} className="bgsl-missing">{fileWord(file)} on Save </span>
-      : <button key={file} type="button" className="bgsl-add" onClick={() => onPickFile(SLOT[file])}>Add {fileWord(file)}</button>);
-  };
+  /** A missing file is the button that adds it, in its own place. */
+  const missingOf = (file: FileClass): ReactNode => has[file] ? null
+    : pending[SLOT[file]] ? <span className="bgsl-missing">{fileWord(file)} on Save</span>
+    : <button type="button" className="bgsl-add" onClick={() => onPickFile(SLOT[file])}>Add {fileWord(file)}</button>;
 
   const available = listing?.tiers.filter((tier) => tier.available) ?? [];
   const waiting = listing && onSale && !available.length ? listing.tiers.find((tier) => tier.missing.length)?.missing[0] : undefined;
@@ -76,7 +73,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
     <section className="bgsl-row" aria-label="For sale" data-prevent-enter-save="true">
       <List>
         <Row hover={usable} title="For sale" note={<span data-tone={available.length ? "money" : onSale ? "warn" : undefined}>{status}</span>} onClick={openWindow}
-          end={<span onClick={(event) => event.stopPropagation()}><Switch label="For sale" checked={onSale && !listing?.soldExclusive} disabled={!usable} onChange={(on) => { if (on) openWindow(); else void save({}); }} /></span>} />
+          end={<span onClick={(event) => event.stopPropagation()}>{onSale && usable && <Button variant="ghost" onClick={openWindow}>Prices</Button>}<Switch label="For sale" checked={onSale && !listing?.soldExclusive} disabled={!usable} onChange={(on) => { if (on) openWindow(); else void save({}); }} /></span>} />
       </List>
       {open && listing && <OverLayer onClose={() => { if (!busy) setOpen(false); }}>
         <SellOne name={beat.name} initial={onSale ? pricesOf(listing.tiers, prices()) : prices()} onSale={onSale} isPublic={isPublic} address={address}

@@ -3,7 +3,8 @@
  * covers are the procedural background of each beat.
  * `?open=folder|add|public|profile` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
  * row); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
- * late (to see a change of place while it loads).
+ * late (to see a change of place while it loads). `&store=none|ONBOARDING|READY|…` turns the beat store on with the producer in that
+ * state (with `&looks=1`: sales in the Inbox too); `&store=` with `&return=1` is the way back from Stripe.
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -15,6 +16,8 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi } from "../../src/features/profile/publicProfileApi";
+import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
+import type { Sale, SellerState } from "../../src/features/store/seller/sellerApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import "../../src/styles/design-foundations.css";
 
@@ -65,11 +68,20 @@ const looks = asked.has("looks") ? (() => {
     return json(path.endsWith("/me") ? me() : path.endsWith("/users") ? { looks: {} } : {});
   };
 })() : null;
+/** `&store=`: g28, g29 and g34 are public; every third beat has no WAV and only g29 has stems. */
+const seller = asked.get("store");
+const facts = new Map<string, FakeStoreBeat>(Array.from({ length: N }, (_, i) => [`g${i}`, { public: [28, 29, 34].includes(i), classes: ["MP3", ...(i % 3 === 0 ? [] : ["WAV" as const]), ...(i === 29 ? ["STEMS" as const] : [])] }]));
+const sale = (n: number, beatName: string, tier: string, amountMinor: number, buyerName: string, day: number, status = "PAID"): Sale =>
+  ({ orderId: `00000000-0000-4000-8000-00000000000${n}`, status, beatId: `g${n}`, beatName, tier, amountMinor, currency: "usd", buyerName, paidAt: `2026-12-${day}T18:00:00.000Z` });
+const store = seller !== null ? storeServer({ seller: seller === "none" ? null : sellerOf(seller as SellerState), beats: (id) => facts.get(id) ?? null,
+  sales: asked.has("empty") ? [] : [sale(1, "Kairo", "PREMIUM", 4900, "Mika Sol", 24), sale(2, "Vanta", "BASIC", 2900, "Jordan Lee", 23), sale(3, "Night Drive", "EXCLUSIVE", 49900, "Studio Nord", 21), sale(4, "Bloom", "BASIC", 2900, "T. Okafor", 19, "REFUNDED"), sale(5, "Drift", "PREMIUM", 4900, "Lena Voss", 18, "DISPUTED")] }) : null;
 /** The folders' covers point at a file, like the server's: the media double below paints it. */
 const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const picture = looks?.(new URL(String(input)).pathname, init);
   if (picture) return picture;
-  const response = await ola4.fetchImpl(input, init);
+  const patched = /\/beats\/(g\d+)$/.exec(new URL(String(input)).pathname)?.[1];
+  if (store && patched && init?.method === "PATCH" && String(init.body).includes('"PUBLIC"')) facts.get(patched)!.public = true;
+  const response = await (store ? store.fetchOver(ola4.fetchImpl) : ola4.fetchImpl)(input, init);
   if (!new URL(String(input)).pathname.endsWith("/catalog/v1/folders") || (init?.method ?? "GET") !== "GET") return response;
   const body = await response.json() as { items: { covers: { beatId: string; artwork: unknown }[] }[] };
   for (const folder of body.items) for (const cover of folder.covers) cover.artwork = ref(cover.beatId);
@@ -80,9 +92,9 @@ const { api } = ola4.withFolders(createCatalogFakeApi({ n: N, generate: (i) => (
 const listBeats = api.listBeats.bind(api);
 const withArt = { ...api, listBeats: async (...args: Parameters<typeof listBeats>) => {
   const page = await listBeats(...args);
-  return { ...page, items: page.items.map((beat) => ({ ...beat, visibility: beat.id === "g0" ? "PUBLIC" : undefined, artwork: ref(beat.id), hasArtwork: true })) };
+  return { ...page, items: page.items.map((beat) => ({ ...beat, ...(store ? { visibility: facts.get(beat.id)?.public ? "PUBLIC" : "PRIVATE", hasWav: facts.get(beat.id)?.classes.includes("WAV"), hasStems: facts.get(beat.id)?.classes.includes("STEMS") } : { visibility: beat.id === "g0" ? "PUBLIC" : undefined }), artwork: ref(beat.id), hasArtwork: true })) };
 } };
-const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true, ...(looks ? { looks: true } : {}) } };
+const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true, ...(store ? {} : { store: false }), ...(looks ? { looks: true } : {}) } };
 const made = createCatalogServices({ api: withArt as never, accountId: "u1", fetchImpl, baseUrl: () => `${window.location.origin}/api`, token: () => "tok", csrf: () => "c", context });
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 
@@ -97,12 +109,13 @@ if (looks) {
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname;
     return path.endsWith("/social/v1/inbox/summary") ? Promise.resolve(Response.json({ unread: 0, pendingRequests: 0, version: 1 }))
-      : path.endsWith("/social/v1/inbox") ? Promise.resolve(Response.json({ items: [], next: null }))
+      : path.endsWith("/social/v1/inbox") ? Promise.resolve(Response.json({ next: null, items: store ? store.sold.slice(0, 2).map((sold, i) => ({ seq: 9 - i, kind: "SALE", actor: null, count: 1, unread: i === 0, createdAt: sold.paidAt, updatedAt: sold.paidAt, actions: [],
+          subject: { orderId: sold.orderId, beatId: sold.beatId, name: sold.beatName, tier: sold.tier, amountMinor: sold.amountMinor, buyerName: sold.buyerName } })) : [] }))
       : path.endsWith("/plans/me") ? Promise.resolve(Response.json({ plan })) : real(input, init);
   }) as typeof fetch;
 }
 const open = asked.get("open");
-window.history.replaceState(null, "", "/gallery");
+window.history.replaceState(null, "", asked.has("return") ? "/gallery?store=onboarding-return" : "/gallery");
 if (open === "page") {
   // Your own public page, empty, with what the server says of you: the picture and the plan.
   const mine = { handle: "purp4821", line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: 0, publicFolders: 0, plan: { label: "Producer", betaTester: true },

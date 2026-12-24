@@ -53,5 +53,5 @@ export function storeServer({ off = false, seller = null, beats, sales = [], cou
     return json(200, listing(beatId));
   }
   const fetchOver = (next: typeof fetch) => (async (input: RequestInfo | URL, init?: RequestInit) => answer(input instanceof Request ? input.url : String(input), init) ?? next(input, init)) as typeof fetch;
-  return { fetchOver, calls, listings, state };
+  return { fetchOver, calls, listings, state, sold: sales };
 }

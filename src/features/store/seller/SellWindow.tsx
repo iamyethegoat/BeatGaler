@@ -17,7 +17,7 @@ export const ConnectLine = ({ onConnect }: { onConnect: () => void }) => (
 export function SellOne({ name, initial, onSale, isPublic, address, project, connect, busy, error, missingOf, onSell, onClose }: {
   name: string; initial: Prices; /** Already on sale: its prices are being changed. */ onSale: boolean; isPublic: boolean; /** Where it shows once public. */ address: string;
   /** The beat has a project: whether Exclusive includes it. Absent without one. */ project?: boolean;
-  connect?: () => void; busy: boolean; error: string | null; /** What the beat lacks for a license, as its line says it. */ missingOf: (tier: LicenseTier) => ReactNode;
+  connect?: () => void; busy: boolean; error: string | null; /** How a file the beat lacks is shown; nothing if it has it. */ missingOf: (file: FileClass) => ReactNode;
   onSell: (prices: Prices, includeProject: boolean) => void; onClose: () => void;
 }) {
   const [prices, setPrices] = useState(initial);
@@ -25,7 +25,7 @@ export function SellOne({ name, initial, onSale, isPublic, address, project, con
   return (
     <GlassObject size="small" title={onSale ? "Prices" : "Sell this beat"} onClose={busy ? undefined : onClose}>
       <div className="bgsl-window">
-        <LicenseRows prices={prices} onChange={setPrices} noteOf={missingOf} />
+        <LicenseRows prices={prices} onChange={setPrices} fileOf={missingOf} />
         {project !== undefined && prices.EXCLUSIVE.on && <List><Row hover={false} title="Project with Exclusive" note="The buyer also gets your project file" end={<Switch label="Include the project with Exclusive" checked={includeProject} onChange={setIncludeProject} />} /></List>}
         {connect && <ConnectLine onConnect={connect} />}
         {!isPublic && <p className="bgo-text">Only public beats are sold. <b>{name}</b> will show on <b>{address}</b>.</p>}

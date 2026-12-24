@@ -47,7 +47,7 @@ describe("readOutcome", () => {
   });
 });
 
-function setup({ blocked = false, timeout = false, readFailsAfterPatch = false } = {}) {
+function setup({ blocked = false, timeout = false, readFailsAfterPatch = false, files = [] as { role: string; slot: string; current: boolean }[] } = {}) {
   let patched = false;
   const server = createCatalogFakeCommands({ beats: fakeBeats(1), transferVerifyAfterPolls: blocked || timeout ? 99 : undefined });
   if (blocked) server.setFailure({ route: /\/commit$/, status: 409, code: "VERSION_CONFLICT" });
@@ -59,6 +59,7 @@ function setup({ blocked = false, timeout = false, readFailsAfterPatch = false }
       if (readFailsAfterPatch && patched && (init?.method ?? "GET") === "GET" && path === "/catalog/v1/beats/g0") {
         return new Response(JSON.stringify({ error: { code: "UNAVAILABLE", message: "sin lectura" } }), { status: 503, headers: { "content-type": "application/json" } });
       }
+      if (path === "/catalog/v1/beats/g0/files") return new Response(JSON.stringify({ items: files }), { status: 200, headers: { "content-type": "application/json" } });
       if ((init?.method ?? "GET") === "PATCH") patched = true;
       return server.fetchImpl(input, init);
     }) as typeof fetch,
@@ -145,6 +146,31 @@ describe("BeatEditor con catálogo y puerto Direct falsos", () => {
       expect(h.server.directSent).toHaveLength(1);
     },
   );
+
+  const wavFile = { role: "WAV", slot: "FILES:0", current: true };
+  it.each([
+    ["el primer hueco libre junto al WAV", [wavFile], "FILES:1"],
+    ["el siguiente si un beat antiguo ya usa ese hueco", [wavFile, { role: "EXTRA", slot: "FILES:1", current: true }], "FILES:2"],
+    ["el hueco de los stems que ya tenía (los sustituye)", [wavFile, { role: "STEMS", slot: "FILES:3", current: true }], "FILES:3"],
+  ] as const)("stems: un ZIP como archivo propio con el rol STEMS, en %s, cifrado y por el navegador en un solo envío", async (_what, files, slot) => {
+    const h = setup({ files: [...files] });
+    const shown = await h.show();
+    const zip = new File([new Uint8Array(64)], "stems.zip", { type: "application/zip" });
+    expect(await h.editor.saveDrawer({ original: shown, updated: shown, files: { STEMS: zip }, artworkRemoved: false })).toMatchObject({ reading: "success", status: "committed" });
+    expect(h.creates()).toEqual([expect.objectContaining({ body: expect.objectContaining({ kind: "REPLACE", beatId: "g0", expectedVersion: "1", parts: [expect.objectContaining({ role: "STEMS", slotKey: slot })] }) })]);
+    expect(h.server.directSent).toHaveLength(1);
+  });
+
+  it("stems inciertos: quedan pendientes y no se vuelven a enviar", async () => {
+    const h = setup({ files: [wavFile] });
+    const shown = await h.show();
+    const save = () => h.editor.saveDrawer({ original: shown, updated: shown, files: { STEMS: new File([new Uint8Array(64)], "stems.zip") }, artworkRemoved: false });
+    h.server.directState.faults.push("uncertain");
+    expect(await save()).toMatchObject({ reading: "pending", why: "uncertain" });
+    expect(await save()).toMatchObject({ reading: "rejected" });
+    expect(h.creates()).toHaveLength(1);
+    expect(h.server.directSent).toHaveLength(1);
+  });
 
   it("Drawer sin archivos: PATCH versionado y conflicto con el texto del borrador", async () => {
     const h = setup();

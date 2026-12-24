@@ -1,8 +1,8 @@
 // Settings → Selling: getting paid (Stripe), the producer's prices and what was sold. From nothing to «Ready to sell» there is one short
 // form here and Stripe's own; the prices come filled in and nothing has to be confirmed.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FormStatus, Pane, SettingsField } from "../../../components/settingsParts";
-import { Button, Icon, List, Row, Segmented } from "../../../design-system/components";
+import { Button, Icon, Segmented } from "../../../design-system/components";
 import { SalesList } from "../sales/SalesList";
 import { LicenseRows } from "./LicenseRows";
 import { keepMyPrices, readMyPrices } from "./licenses";
@@ -27,8 +27,7 @@ export function SellingPane(props: SellingPaneProps) {
     <Pane title="Selling" action={seller && <Segmented size={36} label="Selling" options={[{ value: "setup", label: "Store" }, { value: "sales", label: "Sales" }]} value={view} onChange={onView} />}>
       {view === "sales" && seller ? <SalesList api={api} onOpenStripe={openStripe} /> : <>
         {seller?.state === "READY"
-          ? <div className="bgsl-ready"><i><Icon name="check" /></i><div><b>Ready to sell</b><small>Paid straight to your Stripe. BeatGaler takes {status.feeBps / 100}%.</small></div>
-              <Button size={36} variant="primary" onClick={onChooseBeats}>Choose beats</Button></div>
+          ? <StripeCard done title="Ready to sell" note={`Paid straight to your Stripe. BeatGaler takes ${status.feeBps / 100}%.`}><Button size={36} variant="primary" onClick={onChooseBeats}>Choose beats</Button></StripeCard>
           : <StripeSetup key={seller?.state ?? "none"} {...props} seller={seller} />}
         <section className="bgsl-prices">
           <header><b>Your prices</b><small>Filled in every time you put beats on sale. Each beat can have its own.</small></header>
@@ -38,6 +37,11 @@ export function SellingPane(props: SellingPaneProps) {
     </Pane>
   );
 }
+
+/** How the producer's Stripe is, in one card with what can be done about it. */
+const StripeCard = ({ title, note, done, children }: { title: string; note: string; done?: boolean; children: ReactNode }) => (
+  <div className="bgsl-stripe">{done && <i><Icon name="check" /></i>}<div><b>{title}</b><small>{note}</small></div><span>{children}</span></div>
+);
 
 const OTHER = "OTHER";
 const NOT_HERE = "The store isn't available in your country yet.";
@@ -86,9 +90,10 @@ function StripeSetup({ api, status, seller, onStatus, requireProfile, go = (url)
   // With the current terms already signed, what is left is only in Stripe.
   const pending = seller && seller.signedTermsVersion === status.sellerTerms.version ? PENDING[seller.state] : undefined;
   if (pending) return <div className="bgsl-setup">
-    <List><Row hover={false} large wrap title={pending.title} note={pending.note} end={<>
+    <StripeCard title={pending.title} note={pending.note}>
       {seller!.state === "RESTRICTED" && <Button size={36} disabled={busy} onClick={again}>Check again</Button>}
-      <Button size={36} variant="primary" disabled={busy} onClick={connect}>{pending.action}</Button></>} /></List>
+      <Button size={36} variant="primary" disabled={busy} onClick={connect}>{pending.action}</Button>
+    </StripeCard>
     <FormStatus error={error} />
   </div>;
 
