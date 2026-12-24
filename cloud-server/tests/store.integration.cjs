@@ -417,6 +417,12 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await sign(O, 'MX');
   assert.equal((await own.store.refreshSeller({ userId: O.userId })).seller.state, 'READY');
   assert.equal((await shop({ sellers: 'US' }).store.sellerStatus({ userId: O.userId })).seller.state, 'COUNTRY_NOT_AVAILABLE', 'without the exception the same seller is closed again');
+  // Apertura, paso 1: ningún país abierto y solo el @ del propietario. La tienda arranca, él vende, y a cualquier otro se le dice claro.
+  const step1 = shop({ sellers: '', handles: `${await handleOf(O)}:MX` });
+  const [mine, other] = [await step1.store.sellerStatus({ userId: O.userId }), await step1.store.sellerStatus({ userId: N.userId })];
+  assert.deepEqual([mine.seller.state, mine.sellerCountries, other.seller, other.sellerCountries], ['READY', ['MX'], null, []]);
+  await assert.rejects(step1.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'Other Seller', accept: true, termsVersion: 'v1' }),
+    (e) => e.code === 'COUNTRY_NOT_AVAILABLE' && e.status === 409 && e.detail.role === 'SELLER' && !e.detail.provider);
   const A = await s.seller('Ana Seller', 'mx'); const U = await s.seller('Uma Seller', 'us');
   const sig = await one('SELECT terms_version, terms_sha256, signed_at, signed_ip, signed_ua FROM store_sellers WHERE user_id = $1', [A.userId]);
   assert.deepEqual([sig.terms_version, sig.terms_sha256, sig.signed_ip, sig.signed_ua, sig.signed_at instanceof Date], ['v1', licenses.SELLER_TERMS.sha256, '198.51.100.7', 'seller-agent', true]);
