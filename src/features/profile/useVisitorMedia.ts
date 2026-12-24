@@ -8,7 +8,10 @@ import { downloadMaster } from "../../share/downloads";
 import { errorNotice, progressNotice, type Notice } from "../../lib/notice";
 import { saveBlobWithBrowser } from "../../lib/saveBlob";
 import { ownerArtwork } from "./ownerArtwork";
+import { visitorArtwork } from "./visitorArtwork";
 import type { PublicBeat, PublicProfileApi } from "./publicProfileApi";
+
+const AUDIO_EVENTS = ["play", "pause", "ended", "playing", "waiting"];
 
 /** `list`: the page is one list (a folder), so a beat is followed by the next; elsewhere each plays alone. `owner()`: the viewer's confirmed account when the server says it is the owner, so their own covers come from this browser's Gallery cache. */
 function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => void, notify: (notice: Notice | null) => void, list: boolean, owner: () => Promise<string | null> | null) {
@@ -21,13 +24,23 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
   const notice = (next: Notice | null) => { if (next || said) notify(next); said = next !== null; };
   const runtime = new WebTransportWorkerClient(undefined, { visitor: true });
   const update = () => { if (!signal.aborted) refresh(); };
-  for (const event of ["play", "pause", "ended", "playing"]) audio.addEventListener(event, update);
+  // A beat was asked for and does not sound yet: from the tap (or a stall) until the audio really plays.
+  let loading = false;
+  let downloads = 0;
+  const onAudio = ({ type }: Event) => {
+    if (type === "waiting") loading = true;
+    else if (type === "playing" || audio.paused || audio.ended) loading = false;
+    update();
+  };
+  for (const event of AUDIO_EVENTS) audio.addEventListener(event, onAudio);
   const transport = createShareTransport({
     api, runtime,
-    onBusy: () => notice(progressNotice("Too many people are listening right now. Trying again…")),
+    // Covers wait in silence, in their colours: only someone waiting for a beat is told.
+    onBusy: () => (loading || downloads) && notice(progressNotice("Too many people are listening right now. Trying again…")),
     active: () => document.visibilityState === "visible" || !audio.paused,
   });
-  const media = createShareMedia({ api, transport, localArtwork: ownerArtwork(owner) });
+  const own = ownerArtwork(owner), seen = visitorArtwork();
+  const media = createShareMedia({ api, transport, localArtwork: async file => await own(file) ?? seen.find(file), keepArtwork: seen.keep });
   const covers = new Map<string, string>();
   const requested = new Set<string>();
   let current: PublicBeat | undefined;
@@ -41,15 +54,19 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     onChange: state => {
       if (state.mode) notice(null);
       if (state.index >= 0) current = known[state.index];
+      if (state.waiting) loading = true;
       if (state.error && !signal.aborted) {
         current = undefined;
+        loading = false;
         notice(errorNotice("Couldn't play this beat"));
       }
       update();
     },
   });
   const clock = audioClock(audio, () => player.duration());
-  const prepare = (beat: PublicBeat) => { runtime.prewarm(); player.prepare(indexOf(beat)); };
+  const prepare = (beat: PublicBeat) => player.prepare(indexOf(beat));
+  // The Worker's code takes the longest to arrive: it is fetched while the page still reads the profile.
+  runtime.prewarm();
   function indexOf(beat: PublicBeat) {
     const at = indices.get(beat.beatId);
     if (at !== undefined) return at;
@@ -63,12 +80,15 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
 
   return {
     handle, clock, player,
+    /** There is something to see and hear: the session opens before the first cover asks for it. A page opened behind others waits its turn. */
+    open() { if (document.visibilityState === "visible") void transport.ready(signal).catch(() => {}); },
     /** The list's beats, in its order: the ones that follow each other. */
     follow(beats: readonly PublicBeat[]) { beats.forEach(indexOf); },
     /** The place in the list of the beat that sounds; -1 with none. */
     get index() { return current ? indexOf(current) : -1; },
     get current() { return current; },
     get playing() { return !audio.paused; },
+    get loading() { return loading; },
     get volume() { return audio.volume; },
     setVolume(value: number) { audio.volume = value; update(); },
     toggle: () => player.toggle(),
@@ -89,21 +109,24 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     prepare,
     /** The same, once the covers asked for are in (or after a short cap): the page looks right before the first beat's audio is read. */
     prepareLater(beat: PublicBeat) {
-      runtime.prewarm();
       void media.artworkIdle(COVERS_FIRST_MAX_MS).then(() => { if (!signal.aborted) prepare(beat); });
     },
     onPlay(beat: PublicBeat) {
       notice(null);
       if (current?.beatId === beat.beatId) { player.toggle(); return; }
+      loading = true;
       player.play(indexOf(beat));
     },
     async onDownload(beat: PublicBeat) {
-      const result = await downloadMaster(beat, { media, ownerName: handle, artworkUrl: id => covers.get(id) ?? null }, signal);
-      if (!signal.aborted) saveBlobWithBrowser(result.blob, result.filename);
+      downloads += 1;
+      try {
+        const result = await downloadMaster(beat, { media, ownerName: handle, artworkUrl: id => covers.get(id) ?? null }, signal);
+        if (!signal.aborted) saveBlobWithBrowser(result.blob, result.filename);
+      } finally { downloads -= 1; }
     },
     close() {
       controller.abort();
-      for (const event of ["play", "pause", "ended", "playing"]) audio.removeEventListener(event, update);
+      for (const event of AUDIO_EVENTS) audio.removeEventListener(event, onAudio);
       player.destroy();
       media.close();
       void transport.close();

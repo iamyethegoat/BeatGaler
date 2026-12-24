@@ -9,6 +9,9 @@ const path = require('path');
 const express = require(path.join(__dirname, '..', '..', 'node_modules', 'express'));
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { PUBLIC_LIMITS, NOT_FOUND_BODY, createPublicLimits } = require('../../catalog/public-routes.js');
+const { SHARE_LIMITS, createShareLimits } = require('../../catalog/share-limits.js');
+const { VISITOR_LOCK_KEY, createDrawers } = require('../../catalog/drawers.js');
+const { createVisitorDirect } = require('../../catalog/visitor-direct.js');
 const { createProfiles } = require('../../catalog/profiles.js');
 const { createFolders } = require('../../catalog/folders.js');
 const { CatalogQueryError, notFound } = require('../../catalog/cursor.js');
@@ -295,14 +298,17 @@ test('moderation: holds of the owner, one appeal and a report need a session and
   });
 });
 
+// The counting is what is tested: the same rules with small numbers (the real ones are thousands of requests).
+const FEW = Object.fromEntries(Object.entries(PUBLIC_LIMITS).map(([name, rule]) => [name, { ...rule, max: { profile: 20, accessItems: 400 }[name] ?? 10 }]));
+
 test('limits: 429 RATE_LIMITED with Retry-After per origin, twice as much with a session, a new window later; a refused request reaches no service', async () => {
   const calls = [];
   const clock = { t: 1_800_000_000_000 };
-  const side = fakeSide(calls, { limits: createPublicLimits({ now: () => clock.t }) });
+  const side = fakeSide(calls, { limits: createPublicLimits({ limits: FEW, now: () => clock.t }) });
   const hit = async (call, n, method, p, options) => { let r; for (let i = 0; i < n; i++) r = await call(method, p, options); return r; };
   await withServer({ publicSide: side }, async (call) => {
     const anon = { token: null, ip: '203.0.113.7' };
-    assert.equal((await hit(call, PUBLIC_LIMITS.profile.max, 'GET', P, anon)).status, 200);
+    assert.equal((await hit(call, FEW.profile.max, 'GET', P, anon)).status, 200);
     clock.t += 20_000;
     const served = calls.length;
     const refused = await call('GET', P, anon);
@@ -313,15 +319,15 @@ test('limits: 429 RATE_LIMITED with Retry-After per origin, twice as much with a
     assert.equal((await call('GET', `${P}/beats`, anon)).status, 200, 'the lists have their own count');
     assert.equal((await call('GET', P, { token: null, ip: '203.0.113.8' })).status, 200, 'another origin is not affected');
     // A session counts by account, with twice the room, wherever it comes from.
-    assert.equal((await hit(call, PUBLIC_LIMITS.profile.max * 2, 'GET', P, { ip: '203.0.113.7' })).status, 200);
+    assert.equal((await hit(call, FEW.profile.max * 2, 'GET', P, { ip: '203.0.113.7' })).status, 200);
     assert.equal((await call('GET', P, { ip: '198.51.100.1' })).status, 429);
     assert.equal((await call('GET', P, { token: 'tok-b', ip: '203.0.113.7' })).status, 200);
     clock.t += 40_000;
     assert.equal((await call('GET', P, anon)).status, 200, 'the next window');
 
-    assert.equal((await hit(call, PUBLIC_LIMITS.tags.max, 'GET', `${P}/tags`, anon)).status, 200);
+    assert.equal((await hit(call, FEW.tags.max, 'GET', `${P}/tags`, anon)).status, 200);
     assert.equal((await call('GET', `${P}/tags`, anon)).status, 429);
-    assert.equal((await hit(call, PUBLIC_LIMITS.handleCheck.max, 'GET', '/me/profile/handle-check?handle=purp4821')).status, 200);
+    assert.equal((await hit(call, FEW.handleCheck.max, 'GET', '/me/profile/handle-check?handle=purp4821')).status, 200);
     const check = await call('GET', '/me/profile/handle-check?handle=purp4821');
     assert.deepEqual([check.status, check.body.code, check.headers.get('retry-after')], [429, 'RATE_LIMITED', '60']);
     assert.equal((await call('GET', '/me/profile/handle-check?handle=purp4821', { token: 'tok-b' })).status, 200, 'per account');
@@ -331,11 +337,11 @@ test('limits: 429 RATE_LIMITED with Retry-After per origin, twice as much with a
 test('limits: the files of the batch access count per hour, whatever the number of requests', async () => {
   const calls = [];
   const clock = { t: 1_800_000_000_000 };
-  const side = fakeSide(calls, { limits: createPublicLimits({ now: () => clock.t }) });
+  const side = fakeSide(calls, { limits: createPublicLimits({ limits: FEW, now: () => clock.t }) });
   const items = Array.from({ length: 48 }, (_, i) => ({ beatId: `b${i}`, slotKey: 'ARTWORK' }));
   await withServer({ publicSide: side }, async (call) => {
     const anon = { token: null, ip: '203.0.113.9', body: { items } };
-    const full = Math.floor(PUBLIC_LIMITS.accessItems.max / items.length);
+    const full = Math.floor(FEW.accessItems.max / items.length);
     for (let i = 0; i < full; i++) assert.equal((await call('POST', `${P}/access`, anon)).status, 201, `request ${i}`);
     const refused = await call('POST', `${P}/access`, anon);
     assert.deepEqual([refused.status, refused.body.code, refused.headers.get('retry-after')], [429, 'RATE_LIMITED', '3600']);
@@ -351,6 +357,7 @@ test('PROFILE sessions share visitor hashes and quotas, and hide missing doors',
   const share = require('../../catalog/share-public').createSharePublic({
     pool: { query() {} }, doorStore: { resolveToken() {} }, sharedMedia: { issueSharedAccessMany() {} },
     libraryTx: { read() {}, deriveWrite() {} }, keyring: require('../helpers/catalog-file-keys.cjs').testKeyring(),
+    limits: createShareLimits({ limits: { ...SHARE_LIMITS, session: { max: 30, windowMs: 60_000 } } }),
     visitorDirect: {
       session(input) { seen.push(input); return { session_id: 's' }; },
       reportFlood(input) { seen.push(input); return { accepted: true }; },
@@ -376,5 +383,102 @@ test('PROFILE sessions share visitor hashes and quotas, and hide missing doors',
     const limited = await post(P + '/session');
     assert.equal(limited.status, 429);
     assert.ok(Number(limited.headers.get('retry-after')) > 0);
+  });
+});
+
+// PostgreSQL de mentira para una avalancha: `size` conexiones, una vuelta del bucle por sentencia, un cerrojo de transacción de verdad (el que espera ocupa su
+// conexión y vence al segundo, como statement_timeout) y los arriendos en memoria. Mide cuánto espera por una conexión quien no es visitante.
+function rushDb({ size = 10, bots = 4 } = {}) {
+  const leases = []; const queue = []; let free = size;
+  const lock = { held: false, waiting: [] };
+  const sleep = () => new Promise((r) => setImmediate(r));
+  const live = (where) => leases.filter((l) => l.live && where(l)).length;
+  const takeLock = () => new Promise((resolve, reject) => {
+    if (!lock.held) { lock.held = true; resolve(); return; }
+    const w = { resolve };
+    const timer = setTimeout(() => { lock.waiting.splice(lock.waiting.indexOf(w), 1); reject(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })); }, 1000);
+    w.resolve = () => { clearTimeout(timer); resolve(); };
+    lock.waiting.push(w);
+  });
+  function client() {
+    let mine = false;
+    return {
+      async query(sql, p) {
+        await sleep();
+        if (sql === 'COMMIT' || sql === 'ROLLBACK') { if (mine) { mine = false; const next = lock.waiting.shift(); if (next) next.resolve(); else lock.held = false; } return { rows: [], rowCount: 0 }; }
+        if (sql.includes('pg_advisory_xact_lock')) { assert.deepEqual(p, [VISITOR_LOCK_KEY]); await takeLock(); mine = true; return { rows: [], rowCount: 1 }; }
+        const one = (row) => ({ rows: [row], rowCount: 1 });
+        if (sql.includes('AS user_live')) return one({ session_id: null, user_live: live((l) => l.user_id === p[0]), door_live: live((l) => l.door === p[4]), origin_live: live((l) => l.origin === p[5]) });
+        if (sql.includes('WITH cand AS')) {
+          const all = Array.from({ length: bots }, (_, i) => ({ id: `Bot9${i}`, n: live((l) => l.bot_id === `Bot9${i}`) })).sort((a, b) => a.n - b.n);
+          return one({ families: 1, open_drawers: 1, eligible: bots, id: all[0].n < p[1] ? all[0].id : null, family_id: 'A' });
+        }
+        if (sql.startsWith('INSERT INTO direct_session_leases')) {
+          const l = { session_id: p[0], user_id: p[1], web_session_hash: p[2], bot_id: p[3], family_id: p[4], status: 'RESERVED', replaces: null, created_at: p[6], expires_at: p[7], renewals: 0, door: p[8], origin: p[9], live: true, eligible: true };
+          leases.push(l); return one(l);
+        }
+        const l = leases.find((x) => x.session_id === p?.[0]);
+        if (sql.includes("SET status = 'RELEASED'")) { l.live = false; return { rows: [], rowCount: 1 }; }
+        if (l) { if (sql.startsWith('UPDATE')) Object.assign(l, { status: 'ACTIVE', expires_at: p[2] }); return one(l); }
+        if (sql.includes('d.chat_id')) return one({ chat_id: '-1001', state: 'OPEN' });
+        return { rows: [], rowCount: 0 };
+      },
+      release() { const next = queue.shift(); if (next) next(); else free += 1; },
+    };
+  }
+  const connect = () => new Promise((resolve, reject) => {
+    if (free > 0) { free -= 1; resolve(client()); return; }
+    const mine = () => { clearTimeout(timer); resolve(client()); };
+    const timer = setTimeout(() => { queue.splice(queue.indexOf(mine), 1); reject(new Error('timeout exceeded when trying to connect')); }, 5000);
+    queue.push(mine);
+  });
+  return { leases, live, pool: { connect, query() { throw new Error('unused'); } } };
+}
+
+test('rush: 300 visitors of one profile at once, 100 of them behind one IP, all get in and keep the rest of the app served; leaving frees the place', async (t) => {
+  const db = rushDb();
+  const visitorDirect = createVisitorDirect({ drawers: createDrawers({ pool: db.pool, principal: 'VISITOR' }),
+    sessionSource: async ({ botId }) => ({ transport_id: botId }), bindBuilder: async (s) => ({ ...s, temp_auth: {} }) });
+  const share = require('../../catalog/share-public').createSharePublic({
+    pool: db.pool, doorStore: { resolveToken() {} }, sharedMedia: { issueSharedAccessMany() {} }, libraryTx: { read() {}, deriveWrite() {} },
+    keyring: require('../helpers/catalog-file-keys.cjs').testKeyring(), visitorDirect,
+  });
+  const sessions = share.sessionsFor(() => 'door-00000000-0000-4000-8000-000000000001');
+  await withServer({ publicSide: { ...fakeSide([]), sessions } }, async (call) => {
+    const items = Array.from({ length: 24 }, (_, i) => ({ beatId: `b${i}`, slotKey: 'ARTWORK' }));
+    const seen = {}; const waits = [];
+    // 100 requests in the air at most: one test process is both ends of every socket. The 300 visits overlap all the same.
+    let air = 0; const line = [];
+    const over = async (fn) => {
+      if (air >= 100) await new Promise((r) => line.push(r)); else air += 1;
+      try { return await fn(); } finally { if (line.length) line.shift()(); else air -= 1; }
+    };
+    const visit = async (n, ip) => {
+      const as = { token: null, ip };
+      const visitor = `v${n}`.padEnd(43, 'A');
+      const ok = async (method, path, body) => { const r = await over(() => call(method, path, { ...as, ...(body ? { body } : {}) })); seen[r.status] = (seen[r.status] || 0) + 1; return r.body; };
+      await ok('GET', P);
+      const lease = ok('POST', `${P}/session`, { visitor });
+      await ok('GET', `${P}/beats`);
+      await ok('POST', `${P}/access`, { items });
+      const { session_id: sessionId } = await lease;
+      await ok('POST', `${P}/session`, { visitor, sessionId, tempAuthMetadata: { expiresAt: Math.floor(Date.now() / 1000) + 600 } });
+      return () => ok('POST', `${P}/session/stop`, { visitor, sessionId });
+    };
+    // Mientras tanto, otra parte de la aplicación pide una conexión cada 20 ms.
+    let rushing = true;
+    const app = (async () => { while (rushing) { const at = performance.now(); (await db.pool.connect()).release(); waits.push(performance.now() - at); await new Promise((r) => setTimeout(r, 20)); } })();
+    const at = performance.now();
+    const leave = await Promise.all(Array.from({ length: 300 }, (_, i) => visit(i, i < 100 ? '203.0.113.7' : `198.51.${100 + (i >> 8)}.${i & 255}`))).finally(() => { rushing = false; });
+    const took = performance.now() - at;
+    await app;
+    assert.deepEqual(Object.keys(seen), ['200', '201'], 'nobody was refused');
+    assert.equal(db.live(() => true), 300);
+    for (let b = 0; b < 4; b++) assert.equal(db.live((l) => l.bot_id === `Bot9${b}`), 75, 'spread over the bots');
+    const worst = Math.max(...waits);
+    t.diagnostic(`300 visits in ${Math.round(took)} ms; worst wait of the app for a connection ${Math.round(worst)} ms`);
+    assert.ok(worst < 1000, `the rest of the app waited ${worst} ms`);
+    await Promise.all(leave.map((out) => out()));
+    assert.equal(db.live(() => true), 0);
   });
 });

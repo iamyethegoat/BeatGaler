@@ -1,5 +1,5 @@
 import { assert, equal, runSuite } from "../helpers/testHarness.js";
-import { __testProceduralBeatBackground as bg } from "../../src/lib/proceduralBeatBackground.js";
+import { __testProceduralBeatBackground as bg, proceduralBeatGradient } from "../../src/lib/proceduralBeatBackground.js";
 
 function colorCount(seed: string): number {
   const spec = bg.makeSpec(seed) as { blobs: Array<{ idx: number }> };
@@ -53,6 +53,14 @@ runSuite("Procedural beat background", [
         assert(blob.rot >= 0 && blob.rot <= Math.PI * 2, `rot=${blob.rot}`);
         assert(blob.intensity > 0 && blob.intensity <= 1.2, `intensity=${blob.intensity}`);
       }
+    }
+  }],
+  ["the colours under a pending cover are the beat's own: always the same ones, two different ones, another beat's differ", () => {
+    for (let i = 0; i < 200; i++) {
+      const image = proceduralBeatGradient(`beat-${i}`), colours = image.match(/rgb\([^)]*\)/g) ?? [];
+      equal(image, proceduralBeatGradient(`beat-${i}`), "The same beat keeps its colours");
+      equal(new Set(colours).size, 2, "Two different colours");
+      assert(image !== proceduralBeatGradient(`beat-${i + 1}`), "Another beat, other colours");
     }
   }],
   ["HSL conversion always returns normalized RGB", () => {

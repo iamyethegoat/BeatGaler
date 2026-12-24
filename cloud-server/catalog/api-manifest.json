@@ -2043,11 +2043,11 @@
     "prefix": "/catalog/v1/public",
     "session": "opcional (salvo POST /public/reports). Pasa por el resolutor de sesión: una cookie caducada recibe su 401 y se borra; el cliente repite sin sesión.",
     "limits": {
-      "profilePerMin": 60,
-      "listPerMin": 120,
-      "tagsPerMin": 30,
-      "accessPerMin": 60,
-      "accessItemsPerHour": 1500,
+      "profilePerMin": 900,
+      "listPerMin": 600,
+      "tagsPerMin": 200,
+      "accessPerMin": 600,
+      "accessItemsPerHour": 15000,
       "handleCheckPerMin": 20,
       "signedFactor": 2
     },

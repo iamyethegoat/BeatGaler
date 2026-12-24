@@ -418,7 +418,7 @@ it("a signed-in visitor sees Download and Save a copy for every beat", async () 
 function visitorStack(isOwner: boolean) {
   vi.stubGlobal("crypto", webcrypto);
   const worker = WebTransportWorkerClient.prototype;
-  vi.spyOn(worker, "prewarm").mockImplementation(() => {});
+  const prewarm = vi.spyOn(worker, "prewarm").mockImplementation(() => {});
   const close = vi.spyOn(worker, "shutdown").mockResolvedValue(undefined);
   const initialize = vi.spyOn(worker, "initialize").mockResolvedValue(undefined);
   vi.spyOn(worker, "verifyIdentity").mockResolvedValue(undefined);
@@ -470,7 +470,7 @@ function visitorStack(isOwner: boolean) {
     ], nextCursor: null });
     return fallback(input);
   });
-  return { fetcher, read, play, initialize, close };
+  return { fetcher, read, play, prewarm, initialize, close };
 }
 
 it.each([false, true])("plays and shows the Playbar and artwork when isOwner is %s", async isOwner => {
@@ -526,6 +526,69 @@ it("reads the covers on screen before the first beat's audio head", async () => 
     expect(read.mock.calls.map(([input]) => input.messageId)).toEqual([3, 4]); // ARTWORK, then MASTER
   });
   expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test");
+});
+
+it("the download engine starts with the page and the session with the profile's answer; a page that does not exist takes no place", async () => {
+  const { fetcher, prewarm } = visitorStack(false);
+  const answer = fetcher.getMockImplementation()!;
+  let profileIn!: () => void;
+  const asked = () => fetcher.mock.calls.map(([url]) => String(url).split("/profiles/")[1]);
+  fetcher.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/profiles/mika")) await new Promise<void>(resolve => { profileIn = resolve; });
+    if (String(input).endsWith("/profiles/nobody")) return Response.json({ error: "Not found", code: "NOT_FOUND", detail: {} }, { status: 404 });
+    return answer(input, init);
+  });
+  await act(async () => root.render(<PublicProfilePage key="mika" api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  expect(prewarm).toHaveBeenCalledTimes(1);
+  expect(asked()).toEqual(["mika"]);
+  await act(async () => profileIn());
+  await vi.waitFor(async () => { await act(async () => {}); expect(asked()).toContain("mika/session"); });
+  fetcher.mockClear();
+  await act(async () => root.render(<PublicProfilePage key="nobody" api={createPublicProfileApi(fetcher)} route={{ handle: "nobody" }} onNavigate={vi.fn()} />));
+  await act(async () => {});
+  expect(host.textContent).toContain("isn't available");
+  expect(asked().filter(path => path.endsWith("/session"))).toEqual([]);
+});
+
+it("Play shows that it is on its way until the beat really sounds", async () => {
+  const { fetcher, play } = visitorStack(false);
+  await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+  await vi.waitFor(async () => { await act(async () => {}); expect(named("Play Moonlight")).toBeDefined(); });
+  await click("Play Moonlight");
+  const busy = () => host.querySelector('.bg-card-cover[aria-busy="true"]')?.getAttribute("aria-label");
+  expect(busy()).toMatch(/Moonlight$/);
+  await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector('.bg-playbar-btn[data-tone="toggle"]')?.getAttribute("aria-busy")).toBe("true"); }, 5_000);
+  const audio = play.mock.instances.at(-1) as unknown as HTMLAudioElement;
+  await act(async () => { audio.dispatchEvent(new Event("playing")); });
+  expect(busy()).toBeUndefined();
+  expect(host.querySelector('.bg-playbar-btn[data-tone="toggle"]')?.hasAttribute("aria-busy")).toBe(false);
+  await act(async () => { audio.dispatchEvent(new Event("waiting")); }); // it runs out of music: the same sign
+  expect(busy()).toMatch(/Moonlight$/);
+});
+
+it("the covers of a profile already visited come from this browser, only with today's grant for that same file", async () => {
+  const { createFakeIndexedDb } = await import("../helpers/fakeIndexedDb");
+  vi.stubGlobal("indexedDB", createFakeIndexedDb());
+  const { fetcher, read } = visitorStack(false);
+  const coverReads = () => read.mock.calls.filter(([input]) => input.messageId === 3).length;
+  const visit = async (key: string) => {
+    await act(async () => root.render(<PublicProfilePage key={key} api={createPublicProfileApi(fetcher)} route={{ handle: "mika" }} onNavigate={vi.fn()} />));
+    await vi.waitFor(async () => { await act(async () => {}); expect(named("Play Moonlight")?.querySelector("img")?.src).toContain("blob:test"); });
+  };
+  await visit("first");
+  expect(coverReads()).toBe(1);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  await visit("second");
+  expect(coverReads()).toBe(1);
+  // Its owner changes the cover: another revision, read again.
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => {
+    const response = await answer(input, init);
+    if (!String(input).endsWith("/access")) return response;
+    return new Response((await response.text()).replaceAll('"revision":"1"', '"revision":"2"'), { status: 200 });
+  });
+  await visit("third");
+  expect(coverReads()).toBe(2);
 });
 
 // Owner (2026-12-19): «my own profile downloads my beats again; they are the same beats my Gallery already has». The Gallery's cover

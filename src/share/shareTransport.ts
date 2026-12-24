@@ -3,6 +3,8 @@
 //  - El arriendo llega ya reservado con `open`: se vincula enseguida, antes del toque. Sin él (servidor ocupado), se pide al pasar la espera.
 //  - Renovación: solo con la pestaña visible o sonando (`active`). Si no, la clave caduca y al volver (o en la siguiente lectura) se abre una
 //    sesión nueva.
+//  - El sitio de quien se fue: un teléfono que pasa a otra aplicación no avisa si después la cierran. Al ocultarse la pestaña sin nada sonando ni
+//    bajando se suelta el arriendo; al volver se abre otra sesión enseguida, antes del siguiente toque.
 //  - FLOOD de más de 5 s del bot: se informa (`report`) una vez por arriendo y se comprueba la renovación al momento; el relevo a otro bot solo
 //    se acepta si sustituye a este arriendo (`handover.replaces`).
 //  - Nada se guarda en el navegador: la clave temporal vive en el Worker y los peers no van a `localStorage` (cliente `visitor`).
@@ -53,6 +55,8 @@ const BUSY_MAX_MS = 30_000;
 /** Una sesión cuya clave caduca antes de esto no se usa: se abre otra. */
 const EXPIRY_GUARD_MS = 15_000;
 const DEFAULT_RENEW_MARGIN_S = 120;
+/** Entre dos partes de una descarga no hay lecturas: se espera esto antes de dar por terminado lo que bajaba con la pestaña oculta. */
+const REST_AFTER_READ_MS = 2_000;
 
 const codeOf = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 const abortError = () => new DOMException("The operation was aborted.", "AbortError");
@@ -91,6 +95,9 @@ export function createShareTransport({
   let controller: WebTransportController | null = null;
   let retiring: Promise<void> = Promise.resolve();
   let closed = false;
+  let reads = 0;
+  let restTimer: ReturnType<typeof setTimeout> | undefined;
+  let left = false; // se soltó al irse la página: al volver se abre otra sesión
 
   const control: WebTransportControlApi = {
     reserve: async () => {
@@ -132,15 +139,24 @@ export function createShareTransport({
   /** La página se va: se suelta el arriendo (con `keepalive`, para que llegue) y se corta el Worker sin esperar. */
   function leave(): void {
     const c = controller;
+    if (!c) return;
     controller = null;
-    c?.leave();
+    left = true;
+    c.leave();
+  }
+  /** Pestaña oculta y nada sonando ni bajando: el sitio es para otro. */
+  function rest(): void {
+    if (document.visibilityState === "hidden" && !reads && !active()) leave();
   }
   // Al volver a la pestaña: una clave caducada se cambia por una sesión nueva y una a punto de caducar se renueva, antes del siguiente toque.
   function resume(): void {
-    if (document.visibilityState === "visible" && controller) void ready().then(() => controller?.renewNow()).catch(() => {});
+    if (controller || left) void ready().then(() => controller?.renewNow()).catch(() => {});
+  }
+  function onVisibility(): void {
+    if (document.visibilityState === "visible") resume(); else rest();
   }
   if (typeof window !== "undefined") window.addEventListener("pagehide", leave);
-  if (typeof document !== "undefined") document.addEventListener("visibilitychange", resume);
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
 
   async function ready(signal?: AbortSignal): Promise<void> {
     for (;;) {
@@ -151,6 +167,7 @@ export function createShareTransport({
       const wait = retryAt - now();
       if (wait > 0) { onBusy?.(wait); await sleep(wait, signal); continue; }
       await retiring;
+      left = false;
       const c = controller ??= new WebTransportController(runtime, control);
       try {
         await c.waitForVaultPeerReady();
@@ -164,6 +181,17 @@ export function createShareTransport({
   }
 
   async function read(input: WebTransportCatalogReadInput, signal?: AbortSignal): Promise<WebTransportCatalogReadResult> {
+    reads += 1;
+    try {
+      return await attemptRead(input, signal);
+    } finally {
+      reads -= 1;
+      clearTimeout(restTimer);
+      if (!reads && !closed && typeof document !== "undefined" && document.visibilityState === "hidden") restTimer = setTimeout(rest, REST_AFTER_READ_MS);
+    }
+  }
+
+  async function attemptRead(input: WebTransportCatalogReadInput, signal?: AbortSignal): Promise<WebTransportCatalogReadResult> {
     for (let attempt = 1; ; attempt += 1) {
       await ready(signal);
       const requestId = crypto.randomUUID();
@@ -196,7 +224,8 @@ export function createShareTransport({
       if (closed) return;
       closed = true;
       if (typeof window !== "undefined") window.removeEventListener("pagehide", leave);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", resume);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(restTimer);
       runtime.onFlood = null;
       const c = controller;
       controller = null;

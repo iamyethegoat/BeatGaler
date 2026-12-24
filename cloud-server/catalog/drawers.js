@@ -20,8 +20,12 @@ const RESERVE_TTL_MS = 120_000;
 const PREWARM_MAX = 50;
 // Arriendos vivos por usuario como mucho (todas sus sesiones web juntas): sin tope, una cuenta podría llenar el cupo de todos los bots.
 const USER_LEASES_MAX = 8;
-// Arriendos vivos de visitante como mucho; perBot se fija tras medir G-SHARE en el LAB.
-const VISITOR_CAPS = Object.freeze({ perVisitor: 2, perOrigin: 8, perDoor: 40, perBot: 150 });
+// Arriendos vivos de visitante como mucho (perBot, tras medir G-SHARE en el LAB). Con 4 bots VISITOR caben 600 a la vez:
+//  - perOrigin 150: miles de teléfonos salen por la misma IP de su compañía; aun así, un origen no pasa de la cuarta parte.
+//  - perDoor 400: un perfil o pack con éxito usa dos tercios; los otros 200 quedan siempre para el resto.
+const VISITOR_CAPS = Object.freeze({ perVisitor: 2, perOrigin: 150, perDoor: 400, perBot: 150 });
+// Una reserva de visitante no espera su turno más que esto: quien la pidió ya se habrá ido o lo repetirá.
+const TURN_MAX_MS = 10_000;
 const BUSY_RETRY_MS = 5000;
 // Espera de flood de un bot VISITOR como mucho (el quórum de informes vive en visitor-direct.js).
 const VISITOR_FLOOD_MAX_MS = 300_000;
@@ -104,6 +108,18 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
   const visitor = principal === 'VISITOR';
   const lockKey = visitor ? VISITOR_LOCK_KEY : LEASE_LOCK_KEY;
   const ELIGIBLE = eligibleBotSql(ROLES[principal]);
+  // Las reservas de visitante ya van de una en una por el cerrojo; aquí esperan su turno sin ocupar una conexión cada una: una avalancha de
+  // visitas no deja sin conexiones al resto de la aplicación.
+  let turn = Promise.resolve();
+  const inTurn = (fn) => {
+    const askedAt = performance.now();
+    const mine = turn.then(() => {
+      if (performance.now() - askedAt > TURN_MAX_MS) throw busy('QUEUE', 'too many people are arriving at once');
+      return fn();
+    });
+    turn = mine.catch(() => {});
+    return mine;
+  };
   const busy = (reason, message) => new CatalogQueryError(visitor ? 'SHARE_BUSY' : 'TRANSFER_BUSY', 503, message, { reason, retryAfterMs: BUSY_RETRY_MS });
 
   function checkOwner({ userId, webSessionHash }) {
@@ -174,7 +190,7 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
     if (visitor ? typeof originHash !== 'string' || !HASH_RE.test(originHash) : originHash !== null) throw inputInvalid('ORIGIN');
     if (preferBotId !== null && (typeof preferBotId !== 'string' || !preferBotId || preferBotId.length > BOT_ID_MAX)) throw inputInvalid('PREFER_BOT');
     if (!Array.isArray(warmBotIds) || warmBotIds.length > PREWARM_MAX || warmBotIds.some((x) => typeof x !== 'string' || x.length > BOT_ID_MAX)) throw inputInvalid('WARM_BOTS');
-    return tx(async (client) => {
+    const reserve = () => tx(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
       const at = now();
       const live = (where) => `(SELECT count(*) FROM direct_session_leases u WHERE u.principal = '${principal}' AND ${where} AND ${LIVE_SQL('u', '$3')})::int`;
@@ -194,6 +210,7 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
       }
       return insertReserved(client, at, { uid, webSessionHash, bot: await pickBot(client, at, { preferBotId, warmBotIds }), doorId, originHash });
     });
+    return visitor ? inTurn(reserve) : reserve();
   }
 
   // RESERVED|ACTIVE → ACTIVE al vincular una clave temporal. Nunca acorta la vida: la clave anterior sigue valiendo hasta su caducidad. El

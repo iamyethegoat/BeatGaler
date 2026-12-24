@@ -10,7 +10,7 @@ import { setTagColor } from "../../src/lib/tagColors";
 
 // jsdom has no canvas: the generated background of a beat is a fixed picture per beat here.
 vi.mock("../../src/lib/proceduralBeatBackground", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/proceduralBeatBackground")>()),
-  getProceduralBeatBackgroundDataUrl: (beatId: string) => `data:image/png;base64,PROC-${beatId}` }));
+  getProceduralBeatBackgroundDataUrl: (beatId: string) => `data:image/png;base64,PROC-${beatId}`, proceduralBeatGradient: (beatId: string) => `url(COLOURS-${beatId})` }));
 
 const beat = (beatId: string, name: string, artwork: PublicBeat["artwork"] = null): PublicBeat => ({
   beatId, name, bpm: 120, key: "A minor", tags: [], color: "#333333", color2: null, artwork, publishedOn: "2026-12-16", price: null, owner: { handle: "mika" },
@@ -56,10 +56,51 @@ it("a beat without artwork gets its generated background; one with artwork waits
   render({});
   expect(card("Plain").querySelector(".bg-card-cover > img")?.getAttribute("src")).toBe("data:image/png;base64,PROC-plain");
   expect(card("Covered").querySelector(".bg-card-cover > img")).toBeNull();
+  const place = card("Covered").querySelector<HTMLElement>(".bg-card-cover")!; // meanwhile, its own colours behind
+  expect(place.style.backgroundImage).toContain("COLOURS-covered");
+  expect(place.style.backgroundColor).toBe("");
   render({ coverOf: id => (id === "covered" ? "blob:cover" : undefined) });
   expect(card("Covered").querySelector(".bg-card-cover > img")?.getAttribute("src")).toBe("blob:cover");
   expect(publicCover(plain)).toBe("data:image/png;base64,PROC-plain");
   expect(publicCover(covered)).toBeUndefined();
+});
+
+it("only the covers near the screen are asked for, the rest as they come near; the first beat is prepared once, after the first covers", () => {
+  const observers: { seen: IntersectionObserverCallback; targets: Element[]; root: unknown }[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    at: (typeof observers)[number];
+    constructor(seen: IntersectionObserverCallback, options: IntersectionObserverInit) { observers.push(this.at = { seen, targets: [], root: options.root }); }
+    observe(target: Element) { this.at.targets.push(target); }
+    disconnect() { this.at.targets = []; }
+  });
+  const calls: string[] = [];
+  const beats = [covered, beat("next", "Next", { revision: "1" }), plain, beat("far", "Far", { revision: "1" })];
+  const folders = [{ folderId: "fo-1", name: "Drafts", beatCount: 1, coverBeatIds: ["inner"] }] as never[];
+  const loadCover = (id: string) => calls.push(id), prepareFirst = (first: PublicBeat) => calls.push(`prepare ${first.beatId}`);
+  const draw = () => act(() => root.render(<div data-library-scroll="true"><PublicBeatGrid folders={folders} beats={beats} actions={{ signedIn: false }} isOwner={false} loadCover={loadCover} prepareFirst={prepareFirst}
+    onFolder={vi.fn()} onOpen={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} /></div>));
+  draw();
+  const [page] = observers;
+  expect(page.root).toBe(host.firstElementChild); // the page scrolls inside itself, not the window
+  expect(page.targets).toHaveLength(5);
+  expect(calls).toEqual([]);
+  const near = (...positions: number[]) => act(() => page.seen(page.targets.map((target, at) => ({ target, isIntersecting: positions.includes(at) }) as unknown as IntersectionObserverEntry), null as never));
+  near(0, 1, 2, 3);
+  expect(calls).toEqual(["inner", "covered", "next", "prepare covered"]);
+  near(4);
+  expect(calls.slice(4)).toEqual(["far"]);
+});
+
+it("a beat asked for that does not sound yet carries the Gallery's busy mark, and loses it when it does", () => {
+  const draw = (props: { loadingId?: string; playingId?: string }) => act(() => root.render(<PublicBeatGrid folders={[]} beats={[plain, covered]} actions={{ signedIn: false, onPlay: vi.fn() }} isOwner={false} {...props}
+    onFolder={vi.fn()} onOpen={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />));
+  draw({ loadingId: "covered" });
+  expect(card("Covered").querySelector(".bg-card-busy-mark")).not.toBeNull();
+  expect(card("Covered").querySelector(".bg-card-cover")!.getAttribute("aria-busy")).toBe("true");
+  expect(card("Plain").querySelector(".bg-card-busy")).toBeNull();
+  draw({ playingId: "covered" });
+  expect(card("Covered").querySelector(".bg-card-busy")).toBeNull();
+  expect(card("Covered").querySelector(".bg-card-cover")!.hasAttribute("aria-busy")).toBe(false);
 });
 
 // The card's menu and its tags, as in the Gallery: Edit on one's own page and Details on anyone else's, from «···», a right click or a hold.

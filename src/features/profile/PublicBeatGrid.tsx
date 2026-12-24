@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { CardMenu, closeCardMenus } from "../../components/CardMenu";
-import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
+import { getProceduralBeatBackgroundDataUrl, proceduralBeatGradient } from "../../lib/proceduralBeatBackground";
 import { Button, Icon, PileCard, Row, shortKey, type MenuItem } from "../../design-system/components";
 import { pickCoverIds } from "../../design-system/pileCovers";
 import { useContextMenu } from "../../design-system/useContextMenu";
+import { whenNear } from "../../lib/nearView";
 import { usePhone } from "../../lib/phone";
 import { SYSTEM_TAG_COLORS } from "../../lib/systemTags";
 import { useTagColors } from "../../lib/tagColors";
@@ -19,6 +20,9 @@ export function publicCover(beat: PublicBeat, coverOf?: (beatId: string) => stri
   return coverOf?.(beat.beatId) ?? (beat.artwork ? undefined : getProceduralBeatBackgroundDataUrl(beat.beatId) ?? undefined);
 }
 
+/** Under a cover that is still on its way: the beat's own colours, quiet, never a grey square. */
+export const coverBackdrop = (beat: PublicBeat) => (beat.artwork ? { backgroundImage: proceduralBeatGradient(beat.beatId) } : undefined);
+
 /** The colours of a profile's tags, by normalised name. They live in the owner's browser (lib/tagColors) and never reach the server, so only the
  *  owner sees theirs; anyone else sees BeatGaler's own tags in their colour, never the colours they gave to tags of the same name. */
 export function usePublicTagColors(isOwner: boolean): Readonly<Record<string, string>> {
@@ -26,12 +30,12 @@ export function usePublicTagColors(isOwner: boolean): Readonly<Record<string, st
   return isOwner ? mine : SYSTEM_TAG_COLORS;
 }
 
-export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepare, prepareFirst = prepare, playingId, currentId, actions, isOwner, coverOf, onFolder, onOpen, onCopyLink, onAction }: {
+export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepare, prepareFirst = prepare, playingId, loadingId, currentId, actions, isOwner, coverOf, onFolder, onOpen, onCopyLink, onAction }: {
   /** One row per beat (a folder's page, share/Collection) instead of the grid of cards. */ list?: boolean;
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
   prepare?: (beat: PublicBeat) => void;
   /** The first beat, prepared without a gesture: after the covers (useVisitorMedia.prepareLater). */ prepareFirst?: (beat: PublicBeat) => void;
-  /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string; /** The one in the playbar, sounding or not: its row is marked. */ currentId?: string;
+  /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string; /** The one asked for that does not sound yet: the Gallery's own mark. */ loadingId?: string; /** The one in the playbar, sounding or not: its row is marked. */ currentId?: string;
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
@@ -39,8 +43,6 @@ export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepar
   onCopyLink: (beat: PublicBeat) => void;
   onAction: (action: () => Promise<void>) => void;
 }) {
-  const first = beats[0];
-  useEffect(() => { if (first) prepareFirst?.(first); }, [first, prepareFirst]);
   // Preparing asks for an access (the same per-minute limit as the covers): only the first beat by itself, after the covers; the rest when
   // pressed, or after a short rest of the pointer or focus on its cover, never for every card the pointer crosses.
   const resting = useRef<number | undefined>(undefined);
@@ -50,11 +52,19 @@ export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepar
     if (prepare) resting.current = window.setTimeout(() => prepare(beat), 250);
   };
   useEffect(() => cancelRest, []);
-  useEffect(() => {
-    if (!loadCover) return;
-    for (const folder of folders) pickCoverIds(folder.coverBeatIds, folder.folderId).forEach(loadCover);
-    for (const beat of beats) if (beat.artwork) loadCover(beat.beatId);
-  }, [beats, folders, loadCover]);
+  // Covers as their place comes near the screen; the first beat, once the first ones are asked for.
+  const grid = useRef<HTMLDivElement>(null);
+  const prepared = useRef<typeof prepareFirst>(undefined);
+  useEffect(() => whenNear([...grid.current!.children].slice(0, folders.length + beats.length), near => {
+    for (const at of near) {
+      const folder = folders[at], beat = beats[at - folders.length];
+      if (folder) for (const id of pickCoverIds(folder.coverBeatIds, folder.folderId)) loadCover?.(id);
+      else if (beat.artwork) loadCover?.(beat.beatId);
+    }
+    if (!beats.length || prepared.current === prepareFirst) return;
+    prepared.current = prepareFirst;
+    prepareFirst?.(beats[0]);
+  }, grid.current!.closest("[data-library-scroll]")), [beats, folders, loadCover, prepareFirst]);
   const phone = usePhone();
   const tagColors = usePublicTagColors(isOwner);
   const tagPeek = useBeatTagPeek();
@@ -92,7 +102,7 @@ export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepar
     openMenu({ beat, x: box.left, y: box.bottom + 6, from: event.currentTarget, keyboard: event.detail === 0, lift: false });
   } }) as const;
 
-  return <div className={list ? "bg-list" : "lab-gallery-grid"} onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
+  return <div ref={grid} className={list ? "bg-list" : "lab-gallery-grid"} onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
@@ -105,13 +115,15 @@ export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepar
             <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`} {...more(beat)} />
           </div>} />
       </div>;
-      return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined}
+      const loading = loadingId === beat.beatId;
+      return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined} data-busy={loading ? "" : undefined}
         {...gestures(beat)}>
         <button type="button" className="bg-card-cover" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay}
-          style={{ backgroundColor: beat.color ?? undefined }} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
+          aria-busy={loading || undefined} style={coverBackdrop(beat)} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
           onFocus={() => rest(beat)} onBlur={cancelRest} onClick={() => actions.onPlay?.(beat)}>
           {cover && <img src={cover} alt="" draggable={false} />}
           <Icon name={playing ? "pause" : "play"} />
+          {loading && <span className="bg-card-busy"><i className="bg-card-busy-mark" /></span>}
         </button>
         <div className="bg-card-name">
           <button className="bg-card-title" type="button" title={beat.name} onClick={() => onOpen(beat)}>{beat.name}</button>

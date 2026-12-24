@@ -1,11 +1,12 @@
 // Ola 3 (W2) — Archivos del visitante de un enlace: concesiones de `/share/v1/access` (la precarga de `open` incluida) y bytes en claro leídos
-// por su sesión (shareTransport). Todo en memoria: ni IndexedDB ni caché persistente; la clave se importa como CryptoKey no exportable y la
+// por su sesión (shareTransport). En memoria: aquí no se guarda nada en disco; la clave se importa como CryptoKey no exportable y la
 // cadena base64url se descarta con la respuesta.
 //  - Concesiones: una por (beat, ranura), vigentes hasta poco antes de su TTL; las pedidas en el mismo turno van juntas (≤ 24 por petición).
 //  - `read`: rango en claro del archivo, repartido por sus partes y llevado a trozos BGE1 enteros (lo que lee el Worker).
 //  - `download`: el archivo entero; el Worker calcula el SHA-256 de lo cifrado de cada parte y se compara con el de PostgreSQL.
 //  - `artworkUrl`: la portada descifrada como URL de objeto, una por concesión; se revocan al cerrar. Con `localArtwork` (el dueño en su propio
-//    perfil) se mira antes una copia que ya tenga este navegador de exactamente ese archivo y revisión; si no hay, se lee de Telegram.
+//    perfil, y las portadas públicas ya vistas) se mira antes una copia que ya tenga este navegador de exactamente ese archivo y revisión; si no
+//    hay, se lee de Telegram y `keepArtwork` puede guardarla.
 //  - `artworkIdle`: las portadas van primero; lo que no corre prisa (la cabecera del primer beat) espera a que terminen, con un tope.
 import { BGE1_SCHEME, CIPHER_CHUNK_BYTES, PLAIN_CHUNK_BYTES, cipherSizeOf, importFileKeyText } from "../features/library/catalog/catalogFileCipher";
 import { WEB_CATALOG_READ_MAX_BYTES, type WebTransportCatalogReadInput } from "../features/cloud/webTransportWorkerProtocol";
@@ -42,8 +43,10 @@ export interface ShareMediaOptions {
   transport: Pick<ShareTransport, "read">;
   /** Concesiones que trajo `open`. */
   prefetch?: readonly ShareAccessItem[];
-  /** Una copia de esta portada que ya tiene el navegador (la caché del dueño), o null: entonces se lee de Telegram. */
+  /** Una copia de esta portada que ya tiene el navegador, o null: entonces se lee de Telegram. */
   localArtwork?: (file: ShareFile) => Promise<Blob | null>;
+  /** Una portada recién leída y comprobada, para la próxima visita. */
+  keepArtwork?: (file: ShareFile, blob: Blob) => void;
   now?: () => number;
   createObjectURL?: (blob: Blob) => string;
   revokeObjectURL?: (url: string) => void;
@@ -87,7 +90,7 @@ function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export function createShareMedia({
-  api, transport, prefetch = [], localArtwork, now = () => Date.now(),
+  api, transport, prefetch = [], localArtwork, keepArtwork, now = () => Date.now(),
   createObjectURL = blob => URL.createObjectURL(blob), revokeObjectURL = url => URL.revokeObjectURL(url),
 }: ShareMediaOptions): ShareMedia {
   type Entry = { file: Promise<ShareFile>; expiresAt: number };
@@ -225,7 +228,7 @@ export function createShareMedia({
     let url = artwork.get(file.cacheKey);
     if (!url) {
       const local = localArtwork ? localArtwork(file).catch(() => null) : Promise.resolve(null);
-      url = local.then(blob => blob ?? download(file)).then(blob => {
+      url = local.then(blob => blob ?? download(file).then(read => { keepArtwork?.(file, read); return read; })).then(blob => {
         if (closed) return null;
         const created = createObjectURL(blob);
         urls.add(created);

@@ -17,14 +17,14 @@
     "flag": "BEATGALER_DOORS_ENABLED apagada (o sin Direct B) → 404 en todo /share/v1"
   },
   "limits": {
-    "openPerOriginPerMin": 30,
-    "sessionPerOriginPerMin": 30,
+    "openPerOriginPerMin": 200,
+    "sessionPerOriginPerMin": 400,
     "notFoundPerOriginPer10Min": 20,
     "accessItemsPerVisitorPerMin": 240,
-    "accessItemsPerDoorPerMin": 2000,
+    "accessItemsPerDoorPerMin": 10000,
     "reportsPerVisitorPerHour": 6,
     "countWindowMin": 30,
-    "inFlight": 64
+    "inFlight": 400
   },
   "errors": {
     "400": [
