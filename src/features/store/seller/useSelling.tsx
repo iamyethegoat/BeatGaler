@@ -42,7 +42,8 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   useEffect(() => {
     let live = true;
     if (!service) return undefined;
-    const comeBack = (paypal = returned?.paypal) => (paypal ? service.finishPaypal(paypal) : service.refresh())
+    const paypal = returned === "paypal-return";
+    const comeBack = () => (paypal ? service.finishPaypal() : service.refresh())
       .catch((cause) => { if (paypal) setFailed(sellerErrorText(cause, "PayPal")); return service.status(); });
     void (returned ? back.current ??= comeBack() : service.status())
       .then((next) => { if (live) { setStatus(next); if (returned) openSelling("setup"); } }, () => {});

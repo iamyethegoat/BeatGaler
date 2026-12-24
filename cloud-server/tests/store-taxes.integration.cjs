@@ -186,9 +186,11 @@ test('sin poder cobrar el impuesto, esos países quedan cerrados; sin lista de i
   await rejects(s.buy(A, beat, 'PREMIUM', 4900, DE), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([(await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).buyerCountries, s.logs.filter((l) => /PUBLISHABLE_KEY/.test(l)).length], [['US'], 1]);
   const plain = shop({ buyers: 'US,DE', sellers: 'MX' });
-  const offer = await plain.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' });
+  const B = await plain.seller();
+  const other = await plain.forSale(B, 'Bonn', { PREMIUM: 4900 });
+  const offer = await plain.store.offer({ handle: B.handle, beatId: other, limitKey: 'o' });
   assert.deepEqual([offer.buyerCountries, 'taxes' in offer, 'taxMinor' in offer.licenses[0]], [['DE', 'US'], false, false]);
-  const order = await plain.buy(A, beat, 'PREMIUM', 4900, { country: 'de' });
+  const order = await plain.buy(B, other, 'PREMIUM', 4900, { country: 'de' });
   assert.deepEqual([/checkout\.stripe\.test/.test(order.checkoutUrl), await taxRow(order), (await page(plain, order)).tax], [true, undefined, undefined]);
 });
 
@@ -203,7 +205,7 @@ async function approved({ s = shop({ paypal: 'AR', taxes: 'DE,FR' }), tier = 'PR
   const beat = await s.forSale(A, 'Sur', { [tier]: price });
   const order = await s.buy(A, beat, tier, price, { ...DE, ...over });
   const id = await paypalId(order);
-  s.pp.approve(id, from);
+  s.pp.approve(id, { country: from });
   return { s, A, beat, order, id, look: () => s.paypal.look(order.orderId) };
 }
 
@@ -249,6 +251,17 @@ test('PayPal: quien paga desde otro país con impuesto no llega a pagar, con imp
   s.pp.unitOf(id, 'tax').amount.value = '0.01';
   await look();
   assert.deepEqual([(await row(order)).status, (await kinds(order)).includes('PAYMENT_MISMATCH')], ['EXPIRED', true]);
+});
+
+test('PayPal: la orden de conectar la cuenta (1 USD) no se cobra tampoco si acabara anotada en un pedido con impuesto', async () => {
+  const s = shop({ paypal: 'AR', taxes: 'DE,FR' });
+  const connect = s.connectId(await s.sign(await s.producer(), 'ar'));
+  s.pp.approve(connect, { country: 'DE' });
+  const { order, id, look } = await approved({ s });
+  await untouched('store_orders', `UPDATE store_orders SET provider_session_id = '${connect}' WHERE order_id = '${order.orderId}'`);
+  await look();
+  await s.paypal.pass();
+  assert.deepEqual([(await row(order)).status, (await taxRow(order)).state, captures(s), s.pp.orders.get(connect).status, s.pp.orders.get(id).status], ['EXPIRED', 'CLOSED', 0, 'APPROVED', 'APPROVED']);
 });
 
 test('PayPal: cada parte por su cuenta: la licencia manda en la entrega; si no se cobra, el impuesto vuelve', async () => {

@@ -261,7 +261,6 @@ test('cliente de PayPal: un solo token para todo, importes exactos, sin claves n
   fake.state.down = false;
   assert.deepEqual([...new Set(fake.calls.map((c) => c.origin))], ['https://api-m.sandbox.paypal.com']);
   const real = createPaypalClient({ ...keys, live: true, fetchImpl: fake.fetch });
-  assert.match(real.loginUrl({ state: 's', returnUrl: 'https://beatgaler.com/' }), /^https:\/\/www\.paypal\.com\/connect\?/);
   await real.retrieveOrder(made[1].id).catch(() => {});
   assert.equal(fake.calls.at(-1).origin, 'https://api-m.paypal.com');
   for (const bad of [{ clientId: '' }, { clientSecret: undefined }, { webhookId: 'has space' }]) assert.throws(() => createPaypalClient({ ...keys, ...bad, fetchImpl: fake.fetch }), (e) => !/unit-client-secret/.test(e.message));

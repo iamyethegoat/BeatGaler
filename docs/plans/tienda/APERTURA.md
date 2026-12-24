@@ -16,9 +16,9 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 1. En la app **real** (live) de PayPal:
    - Destino de avisos `https://api.beatgaler.com/webhooks/paypal` con los diez eventos de CONTRATO §13. Apuntar su id.
-   - Activar «Log in with PayPal» con el identificador de cuenta de PayPal, dirección de vuelta `https://beatgaler.com/` y las páginas de privacidad y condiciones. **Dejar sin marcar** que entren clientes con el correo sin confirmar. PayPal revisa la app antes de activarlo (suele tardar semanas).
 2. Secreto `beatgaler/prod/paypal` (`us-east-2`), JSON con `PAYPAL_CLIENT_ID` y `PAYPAL_CLIENT_SECRET`.
-3. **Antes de abrir, comprobar en el sandbox los puntos A–F de CONTRATO §13.** Hoy están sin comprobar.
+3. **Antes de abrir, comprobar en el sandbox los puntos A–F (y G, si se vende con IVA) de CONTRATO §13.** Hoy están sin comprobar.
+4. **Sin probar en Live: cobrar a un tercero sin ser partner de PayPal** (posible `PAYEE_NOT_CONSENTED` o `NOT_AUTHORIZED`). **No abrir hasta comprobarlo con un cobro real.**
 
 ## 2. En AWS
 

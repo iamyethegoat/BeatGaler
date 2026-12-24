@@ -40,8 +40,8 @@ export function createSellerApi(options: StoreAccountOptions) {
     refresh: () => request<SellerStatus>("POST", "/seller/refresh"),
     /** The producer's signature of the store terms, and the address where Stripe or PayPal goes on: none if the account can already be paid. Can be repeated. */
     connect: (input: { country: string; legalName: string; termsVersion: string }) => request<{ url: string | null }>("POST", "/seller/onboarding", { ...input, accept: true }),
-    /** Back from PayPal: it says which account it is. */
-    finishPaypal: (back: { code: string; state: string }) => request<SellerStatus>("POST", "/seller/paypal", back),
+    /** Back from PayPal: the server reads there which account approved. */
+    finishPaypal: () => request<SellerStatus>("POST", "/seller/paypal"),
     listing: (beatId: string, signal?: AbortSignal) => request<BeatListing>("GET", listingPath(beatId), undefined, signal),
     /** Leaves exactly these licenses on sale; none takes the beat off sale. */
     sell: (beatId: string, tiers: ListingTiers, { includeProject = false, samples }: SaleOptions = {}) => request<BeatListing>("PUT", listingPath(beatId), { tiers, includeProject, samples }),
@@ -77,6 +77,10 @@ export function sellerErrorText(error: unknown, by: Provider | null = null): str
   const { code, detail: { reason, provider } } = storeRefusal(error);
   if (reason === "LEGAL_NAME") return "Write your full legal name.";
   if (reason === "COUNTRY") return "Choose your country.";
+  if (reason === "NOT_APPROVED") return "PayPal didn't get your approval. Try again.";
+  if (reason === "NO_ACCOUNT") return "Use your own PayPal account, not a card.";
+  if (reason === "NOT_VERIFIED") return "Verify your account in PayPal first, then connect it.";
+  if (reason === "OTHER_COUNTRY") return "That PayPal is from another country. Use one from yours.";
   if (reason === "PRICE") return "Prices go from $1 to $10,000.";
   const text = ({
     COUNTRY_NOT_AVAILABLE: provider ? "Stripe doesn't open seller accounts in that country yet. You can choose another." : COUNTRY_CLOSED,
@@ -85,7 +89,7 @@ export function sellerErrorText(error: unknown, by: Provider | null = null): str
     BEAT_NOT_PUBLIC: "Only public beats can be for sale.",
     STORE_PAYMENTS_UNAVAILABLE: "Payments aren't available right now. Try again later.",
     PAYMENT_PROVIDER_UNAVAILABLE: `${by ?? "Your payment account"} didn't answer. Try again in a moment.`,
-    PAYPAL_LOGIN_EXPIRED: "That took too long. Connect PayPal again.",
+    PAYPAL_CONNECT_EXPIRED: "That took too long. Connect PayPal again.",
     ACCOUNT_IN_USE: "That PayPal already sells on BeatGaler. Use another one.",
     RATE_LIMITED: "Too many tries. Wait a moment.",
   } as Record<string, string>)[code];

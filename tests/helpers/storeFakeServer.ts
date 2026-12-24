@@ -8,15 +8,15 @@ export interface FakeStoreBeat { public: boolean; classes: FileClass[]; soldExcl
 export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ provider: "STRIPE", state, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY" || state === "SIGNATURE_REQUIRED", payoutsEnabled: state === "READY",
   detailsSubmitted: state === "READY" || state === "RESTRICTED", signedAt: "2026-12-24T00:00:00.000Z", signedTermsVersion: state === "SIGNATURE_REQUIRED" ? "v1" : "v2", ...change });
 
-export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, paypal = [], trips: left = [], afterStripe = "READY", stripeRefuses = [], stripeUrl = "https://connect.stripe.com/setup/s/test" }: {
-  seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; /** Of those, the ones paid by PayPal. */ paypal?: string[]; /** Who left for PayPal and has not come back, by `state`. */ trips?: [string, Partial<Seller>][]; payments?: boolean;
+export function storeServer({ seller = null, beats, sales = [], countries = ["MX", "US", "ES", "IT", "GB"], payments = true, paypal = [], trip: left = null, paypalRefuses, afterStripe = "READY", stripeRefuses = [], stripeUrl = "https://connect.stripe.com/setup/s/test" }: {
+  seller?: Seller | null; beats: (beatId: string) => FakeStoreBeat | null; sales?: Sale[]; countries?: string[]; /** Of those, the ones paid by PayPal. */ paypal?: string[]; /** Who left for PayPal and has not come back. */ trip?: Partial<Seller> | null; /** Why PayPal's account won't do. */ paypalRefuses?: string; payments?: boolean;
   /** What the account is once read again in Stripe. */ afterStripe?: SellerState; /** Countries open here where Stripe itself opens no account. */ stripeRefuses?: string[]; /** Where the producer goes on. */ stripeUrl?: string;
 }) {
   const listings = new Map<string, { tiers: Partial<Record<LicenseTier, number>>; includeProject: boolean }>();
   const samples = new Map<string, boolean>();
   const calls: { method: string; path: string; body: Record<string, unknown> | null; headers: Headers }[] = [];
   const state = { seller };
-  const trips = new Map(left);
+  let trip = left;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const refuse = (status: number, code: string, detail = {}) => json(status, { error: code, code, detail });
   const status = () => ({ seller: state.seller, feeBps: 0, currency: "usd", paymentsConfigured: payments, sellerCountries: countries, paypalCountries: paypal, sellerTerms: { version: "v2", sha256: "f".repeat(64) } });
@@ -41,8 +41,8 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
     if (path === "/seller/onboarding") {
       if (body?.accept !== true) return refuse(400, "INPUT_INVALID", { reason: "ACCEPT_REQUIRED" });
       if (!state.seller && paypal.includes(String(body.country))) {
-        trips.set("paypal-1", { country: String(body.country), legalName: String(body.legalName) });
-        return json(200, { url: "https://www.paypal.com/signin/authorize?state=paypal-1" });
+        trip = { country: String(body.country), legalName: String(body.legalName) };
+        return json(200, { url: "https://www.paypal.com/checkoutnow?token=ORDER1" });
       }
       if (stripeRefuses.includes(String(body.country))) return refuse(409, "COUNTRY_NOT_AVAILABLE", { role: "SELLER", provider: true });
       if (state.seller?.chargesEnabled) { state.seller = sellerOf("READY", { country: state.seller.country, legalName: String(body.legalName) }); return json(200, { url: null }); }
@@ -50,9 +50,9 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
       return json(200, { url: stripeUrl });
     }
     if (path === "/seller/paypal") {
-      const trip = trips.get(String(body?.state));
-      if (!trip || !trips.delete(String(body?.state))) return refuse(409, "PAYPAL_LOGIN_EXPIRED");
-      state.seller = sellerOf("READY", { ...trip, provider: "PAYPAL" });
+      if (!trip) return refuse(409, "PAYPAL_CONNECT_EXPIRED");
+      if (paypalRefuses) return refuse(409, "PAYPAL_NOT_CONNECTED", { reason: paypalRefuses });
+      state.seller = sellerOf("READY", { ...trip, provider: "PAYPAL" }); trip = null;
       return json(200, status());
     }
     const beatId = decodeURIComponent(/^\/beats\/([^/]+)\/listing$/.exec(path)?.[1] ?? "");

@@ -23,10 +23,11 @@ CREATE INDEX store_orders_check_idx ON store_orders(check_at) WHERE check_at IS 
 ALTER TABLE store_webhook_events DROP CONSTRAINT store_webhook_events_event_id_check;
 ALTER TABLE store_webhook_events ADD CONSTRAINT store_webhook_events_event_id_check CHECK (event_id ~ '^[A-Za-z0-9_-]{1,255}$');
 
--- "Connect PayPal", between leaving for PayPal and coming back: the producer's signature and the single-use state of that trip.
-CREATE TABLE store_paypal_logins (
+-- "Connect PayPal", between leaving for PayPal and coming back: the producer's signature and the 1 USD order they approve there so that
+-- PayPal says who they are. Single use. It is NEVER charged: it is not an order of the store and nothing that charges reads this table.
+CREATE TABLE store_paypal_connects (
   user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  state_hash text NOT NULL CHECK (state_hash ~ '^[0-9a-f]{64}$'),
+  paypal_order_id text NOT NULL CHECK (paypal_order_id ~ '^[A-Z0-9]{1,36}$'),
   country text NOT NULL CHECK (country ~ '^[A-Z]{2}$'),
   legal_name text NOT NULL CHECK (char_length(legal_name) BETWEEN 2 AND 120),
   terms_version text NOT NULL CHECK (terms_version ~ '^v[0-9]{1,4}$'),
@@ -62,7 +63,7 @@ BEGIN
     WHERE user_id = p_user;
   DELETE FROM store_listings WHERE owner_user_id = p_user;
   DELETE FROM store_beat_samples WHERE owner_user_id = p_user;
-  DELETE FROM store_paypal_logins WHERE user_id = p_user;
+  DELETE FROM store_paypal_connects WHERE user_id = p_user;
   WITH closed AS (UPDATE store_orders SET status = 'EXPIRED', closed_at = now() WHERE seller_user_id = p_user AND status = 'PENDING' AND capture_state IS NULL
       RETURNING order_id),
     freed AS (DELETE FROM store_exclusive_holds h USING closed c WHERE h.order_id = c.order_id AND h.expires_at IS NOT NULL)

@@ -47,37 +47,31 @@ async function approved(tier = 'PREMIUM', price = 4900, s = shop({ paypal: 'AR,C
   return { s, A, beat, order, id };
 }
 
-test('conectar: firma, entra en PayPal y vuelve; el state vale una vez y solo para quien lo pidió; una cuenta, una tienda', async () => {
+test('conectar: firma, aprueba en PayPal y vuelve; vale una vez y solo la orden de ese usuario; una cuenta, una tienda', async () => {
   const s = shop({ paypal: 'AR,CO,MX' });
   const A = await s.producer(); const Z = await s.producer();
   const status = await s.store.sellerStatus({ userId: A.userId });
   assert.deepEqual([status.sellerCountries, status.paypalCountries, status.paymentsConfigured], [['AR', 'CO', 'MX', 'US'], ['AR', 'CO'], true], 'in both lists, Stripe wins');
 
-  const url = new URL((await s.sign(A, 'ar')).url);
-  assert.deepEqual([url.origin + url.pathname, url.searchParams.get('redirect_uri'), url.searchParams.get('response_type')], ['https://www.sandbox.paypal.com/connect', `${WEB}/`, 'code']);
+  const id = s.connectId(await s.sign(A, 'ar'));
+  const asked = s.pp.calls.find((c) => c.route === 'POST /v2/checkout/orders').body;
+  const context = asked.payment_source.paypal.experience_context;
+  assert.deepEqual([asked.purchase_units.map((u) => [u.amount, u.payee, u.custom_id]), context.user_action, context.shipping_preference, context.landing_page, context.return_url, context.cancel_url],
+    [[[{ currency_code: 'USD', value: '1.00' }, undefined, undefined]], 'CONTINUE', 'NO_SHIPPING', 'LOGIN', `${WEB}/?store=paypal-return`, `${WEB}/?store=paypal-canceled`]);
   assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller, null, 'signing alone opens nothing');
-  const state = url.searchParams.get('state');
-  const { code, account } = s.pp.login();
-  // Ni otra persona, ni otro state, ni sin código.
-  await rejects(s.store.finishPaypal({ userId: Z.userId, code, state }), 'PAYPAL_LOGIN_EXPIRED');
-  await rejects(s.store.finishPaypal({ userId: A.userId, code, state: 'paypal-other' }), 'PAYPAL_LOGIN_EXPIRED');
-  await rejects(s.store.finishPaypal({ userId: A.userId, state }), 'INPUT_INVALID');
-  const done = await s.store.finishPaypal({ userId: A.userId, code, state });
+  const account = s.pp.approve(id, { country: 'AR' });
+  await rejects(s.store.finishPaypal({ userId: Z.userId }), 'PAYPAL_CONNECT_EXPIRED'); // otra persona no tiene ninguna orden que leer
+  const twice = await Promise.allSettled([1, 2].map(() => s.store.finishPaypal({ userId: A.userId })));
+  const done = twice.find((r) => r.status === 'fulfilled').value;
   assert.deepEqual([done.seller.state, done.seller.provider, done.seller.country, done.seller.legalName], ['READY', 'PAYPAL', 'AR', 'Ana Seller']);
-  await rejects(s.store.finishPaypal({ userId: A.userId, code, state }), 'PAYPAL_LOGIN_EXPIRED');
+  assert.deepEqual(twice.filter((r) => r.status === 'rejected').map((r) => r.reason.code), ['PAYPAL_CONNECT_EXPIRED'], 'single use');
   const saved = await one('SELECT provider_account_id, terms_version, signed_ip, signed_ua FROM store_sellers WHERE user_id = $1', [A.userId]);
   assert.deepEqual(saved, { provider_account_id: account, terms_version: status.sellerTerms.version, signed_ip: '198.51.100.7', signed_ua: 'seller-agent' });
   assert.deepEqual([(await s.sign(A, 'ar')).url, (await s.store.refreshSeller({ userId: A.userId })).seller.state, s.stripe.accounts.length], [null, 'READY', 0], 'signing again goes nowhere and Stripe is never asked');
 
   // La misma cuenta de PayPal no abre otra tienda… hasta que la primera se cierra.
-  const again = async () => { const st = new URL((await s.sign(Z, 'co')).url).searchParams.get('state'); return s.store.finishPaypal({ userId: Z.userId, code: s.pp.login(account).code, state: st }); };
+  const again = async () => { s.pp.approve(s.connectId(await s.sign(Z, 'co')), { account, country: 'CO' }); return s.store.finishPaypal({ userId: Z.userId }); };
   await rejects(again(), 'ACCOUNT_IN_USE');
-  // Un viaje de hace más de una hora no vale; PayPal rechaza el código → se dice y no queda nada a medias.
-  const late = new URL((await s.sign(Z, 'co')).url).searchParams.get('state');
-  await pool.query("UPDATE store_paypal_logins SET expires_at = now() - interval '1 minute' WHERE user_id = $1", [Z.userId]);
-  await rejects(s.store.finishPaypal({ userId: Z.userId, code: 'x', state: late }), 'PAYPAL_LOGIN_EXPIRED');
-  const bad = new URL((await s.sign(Z, 'co')).url).searchParams.get('state');
-  await rejects(s.store.finishPaypal({ userId: Z.userId, code: 'not-a-code', state: bad }), 'PAYMENT_PROVIDER_UNAVAILABLE');
   await pool.query('SELECT store_close_seller($1)', [A.userId]);
   assert.equal((await again()).seller.state, 'READY');
   // El país decide el proveedor: MX está en las dos listas y va por Stripe.
@@ -85,12 +79,60 @@ test('conectar: firma, entra en PayPal y vuelve; el state vale una vez y solo pa
   await rejects(s.sign(await s.producer(), 'fr'), 'COUNTRY_NOT_AVAILABLE');
 });
 
+test('conectar: solo una cuenta de PayPal verificada y del país declarado; lo demás se dice y no abre nada', async () => {
+  const s = shop({ paypal: 'AR,CO' });
+  const Z = await s.producer();
+  const attempt = async (approve) => { const id = s.connectId(await s.sign(Z, 'ar')); approve(id); return s.store.finishPaypal({ userId: Z.userId }); };
+  const cases = {
+    NOT_APPROVED: () => {},
+    NO_ACCOUNT: (id) => s.pp.approve(id, { country: 'AR', guest: true }),
+    NOT_VERIFIED: (id) => s.pp.approve(id, { country: 'AR', status: 'UNVERIFIED' }),
+    OTHER_COUNTRY: (id) => s.pp.approve(id, { country: 'CO' }), // abierto, pero no es el que declaró
+  };
+  for (const [reason, approve] of Object.entries(cases)) await rejects(attempt(approve), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === reason);
+  await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); delete s.pp.orders.get(id).payer.payer_id; }), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === 'NO_ACCOUNT');
+  await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); delete s.pp.orders.get(id).payer.address; }), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === 'OTHER_COUNTRY');
+  await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); s.pp.state.down = true; }), 'PAYMENT_PROVIDER_UNAVAILABLE');
+  s.pp.state.down = false;
+  // Tarde: no vale aunque esté aprobada. Y empezar otra vez deja sin valor la orden anterior.
+  s.pp.approve(s.connectId(await s.sign(Z, 'ar')), { country: 'AR' });
+  await pool.query("UPDATE store_paypal_connects SET expires_at = now() - interval '1 minute' WHERE user_id = $1", [Z.userId]);
+  await rejects(s.store.finishPaypal({ userId: Z.userId }), 'PAYPAL_CONNECT_EXPIRED');
+  const first = s.connectId(await s.sign(Z, 'ar')); await s.sign(Z, 'ar');
+  s.pp.approve(first, { country: 'AR' });
+  await rejects(s.store.finishPaypal({ userId: Z.userId }), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === 'NOT_APPROVED');
+  assert.deepEqual([(await s.store.sellerStatus({ userId: Z.userId })).seller, captures(s)], [null, 0]);
+});
+
+test('la orden de conectar no se cobra nunca: ni al volver, ni por un aviso, ni en la pasada, ni aunque acabara anotada en un pedido', async () => {
+  const s = shop({ paypal: 'AR' });
+  const A = await s.producer();
+  const id = s.connectId(await s.sign(A, 'ar'));
+  s.pp.approve(id, { country: 'AR' });
+  const approvedNotice = async () => (await s.paypalNotice('CHECKOUT.ORDER.APPROVED', { id })).results.map((r) => r.outcome);
+  assert.deepEqual(await approvedNotice(), ['IGNORED']); // antes de volver…
+  await s.paypal.pass(); await s.store.sweep();
+  assert.equal((await s.store.finishPaypal({ userId: A.userId })).seller.state, 'READY');
+  assert.deepEqual(await approvedNotice(), ['IGNORED']); // …y después
+  await s.paypal.pass();
+  assert.deepEqual([captures(s), s.pp.orders.get(id).status], [0, 'APPROVED']);
+
+  // Un pedido de verdad por 1.00 cuya orden fuera, por error, la de conectar: no es ese pedido y se cierra sin cobrar.
+  const beat = await s.forSale(A, 'Sur', { BASIC: 100 });
+  const order = await s.buy(A, beat, 'BASIC', 100);
+  await pool.query('ALTER TABLE store_orders DISABLE TRIGGER USER');
+  await pool.query('UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1', [order.orderId, id]);
+  await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');
+  await passOn(s, order);
+  assert.deepEqual([(await row(order)).status, captures(s), s.pp.orders.get(id).status], ['EXPIRED', 0, 'APPROVED']);
+});
+
 test('PayPal apagado: con la lista vacía nada de PayPal existe; sin claves válidas la tienda arranca y Stripe sigue igual', async () => {
   const s = shop();
   const N = await s.producer();
   await rejects(s.sign(N, 'ar'), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([(await s.store.sellerStatus({ userId: N.userId })).paypalCountries, s.paypal, s.pp.calls.length], [[], null, 0]);
-  await rejects(s.store.finishPaypal({ userId: N.userId, code: 'x', state: 'y' }), 'STORE_PAYMENTS_UNAVAILABLE');
+  await rejects(s.store.finishPaypal({ userId: N.userId }), 'STORE_PAYMENTS_UNAVAILABLE');
   const boot = (env) => { const logs = []; const svc = buildStoreServices({ pool, authority: s.m.a, keyring: testKeyring(), fileKeys: s.m.fileKeys, webOrigin: WEB, env, log: (l) => logs.push(l) }); svc.stop(); return [svc.paymentsConfigured, svc.paypal !== null, logs.length, /client-secret-0123/.test(logs.join())]; };
   const keys = { PAYPAL_CLIENT_ID: 'client-id-0123456789abcdef', PAYPAL_CLIENT_SECRET: 'client-secret-0123456789abcdef', PAYPAL_WEBHOOK_ID: 'WH0TEST1234567890' };
   assert.deepEqual([boot(keys), boot({ BEATGALER_STORE_PAYPAL_COUNTRIES: 'AR' }), boot({ BEATGALER_STORE_PAYPAL_COUNTRIES: 'AR', ...keys, PAYPAL_WEBHOOK_ID: '' }), boot({ BEATGALER_STORE_PAYPAL_COUNTRIES: 'AR', ...keys })],
@@ -109,7 +151,7 @@ test('compra feliz: aprobar no cobra; el aviso cobra una vez, entrega, avisa y m
   const order = await s.buy(A, beat, 'PREMIUM', 4900);
   assert.match(order.checkoutUrl, /^https:\/\/www\.sandbox\.paypal\.com\/checkoutnow\?token=/);
   const id = await paypalId(order);
-  const sent = s.pp.calls.find((c) => c.route === 'POST /v2/checkout/orders').body;
+  const sent = s.pp.calls.findLast((c) => c.route === 'POST /v2/checkout/orders').body;
   assert.deepEqual([sent.intent, sent.purchase_units[0].payee, sent.purchase_units[0].amount, sent.purchase_units[0].custom_id, sent.purchase_units[0].invoice_id],
     ['CAPTURE', { merchant_id: A.account }, { currency_code: 'USD', value: '49.00' }, order.orderId, order.orderId]);
   assert.deepEqual(sent.payment_source.paypal.experience_context, { brand_name: 'BeatGaler', shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT', return_url: `${WEB}${order.orderPath}`, cancel_url: `${WEB}${order.orderPath}?canceled=1` });

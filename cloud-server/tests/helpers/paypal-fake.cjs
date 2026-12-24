@@ -1,6 +1,6 @@
 'use strict';
 // Un PayPal de mentira a nivel HTTP (un `fetch`) para el cliente real de store/paypal.js, con las formas de su documentación (Orders v2,
-// Payments v2, avisos, «Log in with PayPal»). Aprobar una orden no la cobra; cobrar dos veces con la misma clave devuelve lo mismo.
+// Payments v2, avisos). Aprobar una orden no la cobra; cobrar dos veces con la misma clave devuelve lo mismo.
 // NO prueba nada de PayPal: lo que falta por ver en el sandbox está en store/paypal.js.
 const crypto = require('crypto');
 
@@ -9,6 +9,7 @@ const pick = (n) => [...crypto.randomBytes(n)].map((b) => ALPHABET[b % ALPHABET.
 const payerId = () => pick(13);
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 const issue = (status, name, code) => reply(status, { name, message: 'The buyer jo@buyer.invalid could not …', details: [{ issue: code, description: 'secret text' }], debug_id: 'd1' });
+const PLATFORM = 'BEATGA2ERTEST'; // sin `payee`, cobra la cuenta de la app
 const API = 'https://api-m.sandbox.paypal.com';
 
 // → { fetch, calls, orders, approve(id), … }: ver el objeto del final.
@@ -16,7 +17,6 @@ function createPaypalFake() {
   const orders = new Map(); // id → la orden tal como la devuelve PayPal
   const calls = [];
   const answered = new Map(); // PayPal-Request-Id → la respuesta que ya dio
-  const logins = new Map(); // code → payer_id
   const script = []; // lo que harán los próximos cobros: 'PENDING' | 'DECLINED' | {status, code} | 'CUT_BEFORE' | 'CUT_AFTER' | {license, tax}: cada parte
   const state = { tokens: 0, down: false, gate: null };
 
@@ -30,22 +30,16 @@ function createPaypalFake() {
     if (state.down) throw new Error('ECONNRESET');
     if (route === 'POST /v1/oauth2/token') {
       if (!/^Basic /.test(headers.authorization || '')) return reply(401, { error: 'invalid_client', error_description: 'Client Authentication failed' });
-      if (body.grant_type === 'authorization_code') {
-        if (!logins.has(body.code)) return reply(400, { error: 'invalid_grant', error_description: 'Invalid code' });
-        const code = body.code; const who = logins.get(code); logins.delete(code);
-        return reply(200, { access_token: `user-${who}`, token_type: 'Bearer', expires_in: 28800 });
-      }
       state.tokens++;
       return reply(200, { access_token: `app-${state.tokens}`, token_type: 'Bearer', expires_in: 32400 });
     }
-    if (route === 'GET /v1/identity/oauth2/userinfo') return reply(200, { user_id: 'https://www.paypal.com/webapps/auth/identity/user/x', payer_id: (headers.authorization || '').replace('Bearer user-', ''), verified_account: 'true' });
     if (headers.authorization !== `Bearer app-${state.tokens}`) return reply(401, { name: 'AUTHENTICATION_FAILURE', message: 'Authentication failed due to invalid authentication credentials' });
     if (route === 'POST /v1/notifications/verify-webhook-signature') {
       return reply(200, { verification_status: body.webhook_id === 'WH0TEST1234567890' && body.transmission_sig === `sig-${body.transmission_id}` ? 'SUCCESS' : 'FAILURE' });
     }
     if (route === 'POST /v2/checkout/orders') {
       const id = pick(17);
-      const units = body.purchase_units.map((u) => ({ ...u, payee: { ...u.payee, email_address: 'shop@seller.invalid' } }));
+      const units = body.purchase_units.map((u) => ({ ...u, payee: { merchant_id: PLATFORM, ...u.payee, email_address: 'shop@seller.invalid' } }));
       orders.set(id, { id, intent: body.intent, status: 'PAYER_ACTION_REQUIRED', purchase_units: units, payment_source: { paypal: {} } });
       return reply(200, { id, status: 'PAYER_ACTION_REQUIRED', links: [{ href: `${API}/v2/checkout/orders/${id}`, rel: 'self', method: 'GET' }, { href: `https://www.sandbox.paypal.com/checkoutnow?token=${id}`, rel: 'payer-action', method: 'GET' }] });
     }
@@ -96,13 +90,16 @@ function createPaypalFake() {
   return {
     fetch, calls, orders, state, script, notice, captureResource, unitOf, capture,
     countOf: (part) => calls.filter((c) => c.route.includes(part)).length,
-    // El comprador aprueba en la página de PayPal.
-    approve(id, country = 'US') { Object.assign(orders.get(id), { status: 'APPROVED', payer: { payer_id: payerId(), email_address: 'jo@buyer.invalid', address: { country_code: country } } }); },
+    // Alguien aprueba en la página de PayPal, con su cuenta o (guest) con tarjeta. → su payer_id
+    approve(id, { account = payerId(), country = 'US', status = 'VERIFIED', guest = false } = {}) {
+      Object.assign(orders.get(id), { status: 'APPROVED', payer: { payer_id: account, email_address: 'jo@buyer.invalid', address: { country_code: country } },
+        payment_source: guest ? { card: { last_digits: '1111' } } : { paypal: { account_id: account, account_status: status, email_address: 'jo@buyer.invalid', address: { country_code: country } } } });
+      return account;
+    },
     settleCapture(id, status, name) { unitOf(id, name).payments.captures[0].status = status; },
     // Una devolución enlaza su captura (rel «up»), no trae el pedido.
     refundResource: (id, name) => ({ id: pick(17), status: 'COMPLETED', amount: { ...unitOf(id, name).amount }, links: [{ href: `${API}/v2/payments/captures/${unitOf(id, name).payments.captures[0].id}`, rel: 'up' }] }),
     disputeResource: (id, over = {}) => ({ dispute_id: `PP-D-${pick(5)}`, status: 'OPEN', reason: 'UNAUTHORISED', update_time: new Date().toISOString(), disputed_transactions: [{ seller_transaction_id: unitOf(id).payments.captures[0].id }], ...over }),
-    login(account = payerId()) { const code = `C21AAF${pick(20)}`; logins.set(code, account); return { code, account }; },
   };
 }
 

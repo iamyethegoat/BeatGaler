@@ -95,13 +95,12 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '
     return lib;
   }
   const sign = (lib, country, name = 'Ana Seller') => svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
-  // Un productor listo para cobrar con PayPal: firma, entra en PayPal y vuelve con su código.
+  const connectId = ({ url }) => new URL(url).searchParams.get('token');
+  // Un productor listo para cobrar con PayPal: firma, aprueba en PayPal la orden que no se cobra y vuelve.
   async function paypalSeller(name = 'Alma Seller', country = 'ar') {
     const lib = await producer();
-    const url = new URL((await sign(lib, country, name)).url);
-    const { code, account } = pp.login();
-    assert.equal((await svc.store.finishPaypal({ userId: lib.userId, code, state: url.searchParams.get('state') })).seller.state, 'READY');
-    lib.account = account;
+    lib.account = pp.approve(connectId(await sign(lib, country, name)), { country: country.toUpperCase() });
+    assert.equal((await svc.store.finishPaypal({ userId: lib.userId })).seller.state, 'READY');
     return lib;
   }
   // Un aviso de PayPal recibido y procesado. → { received, results }
@@ -142,7 +141,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '
     return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
   };
   const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
-  return { m, stripe, pp, mails, logs, ...svc, producer, sign, paypalSeller, paypalNotice, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
+  return { m, stripe, pp, mails, logs, ...svc, producer, sign, connectId, paypalSeller, paypalNotice, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
 }
 return { shop, seedBeat, stop: () => Promise.all(stops.map((stop) => stop())) };
 }
