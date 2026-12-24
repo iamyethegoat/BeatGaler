@@ -566,6 +566,9 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
   return { offer, projection, periodStart, periodEnd };
 }
 
+// A deleted account never keeps a subscription: one that shows up after the deletion (a checkout left open, a late event) is canceled too (0117).
+const stopDeletedAccount = (client, context) => client.query('SELECT billing_stop_deleted_account($1)', [context.resolvedUserId]);
+
 function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
   if (!adapter || typeof adapter.getSubscription !== 'function' || typeof adapter.getOrder !== 'function') {
     throw new BillingLifecycleError(
@@ -589,7 +592,8 @@ function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
       return adapter.getSubscription(requiredText(context.event.subjectId, 'subscription subject id'));
     },
     async apply(client, context, prepared) {
-      return applySubscriptionSnapshot(client, context, prepared, { catalog, graceMs });
+      await applySubscriptionSnapshot(client, context, prepared, { catalog, graceMs });
+      await stopDeletedAccount(client, context);
     },
   });
 
@@ -602,7 +606,9 @@ function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
       return Object.freeze({ order, subscription });
     },
     async apply(client, context, prepared) {
-      return upsertOrderProjection(client, context, prepared.order, prepared.subscription, { catalog });
+      const projected = await upsertOrderProjection(client, context, prepared.order, prepared.subscription, { catalog });
+      await stopDeletedAccount(client, context);
+      return projected;
     },
   });
 
@@ -619,12 +625,10 @@ function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
 }
 
 function alreadyRevokedAtProvider(subscription) {
-  const status = String(subscription?.status || '').toLowerCase();
-  const endedAt = subscription?.ended_at || subscription?.ends_at;
-  const endedMs = endedAt ? new Date(endedAt).getTime() : NaN;
-  return ['canceled', 'revoked'].includes(status)
-    && subscription?.cancel_at_period_end !== true
-    && Number.isFinite(endedMs) && endedMs <= Date.now();
+  if (!['canceled', 'revoked'].includes(String(subscription?.status || '').toLowerCase())) return false;
+  const past = value => Boolean(value) && new Date(value).getTime() <= Date.now();
+  // `ended_at` is the real end, also of one that was set to stop at the end of its period; `ends_at` alone is only the planned one.
+  return past(subscription.ended_at) || (subscription.cancel_at_period_end !== true && past(subscription.ends_at));
 }
 
 function createBillingProviderActionWorker({
@@ -720,19 +724,21 @@ function createBillingProviderActionWorker({
         RETURNING *
       `, [action.id, owner])).rows[0] || null;
     } catch (error) {
+      // A deleted account cannot cancel by itself: its cancellation is retried until the provider accepts it.
       const canRetry = Number(action.attempt_count) < maxAttempts;
-      const retryMs = canRetry ? retryDelay(action.attempt_count, retryBaseMs, retryMaxMs) : null;
+      const retryMs = retryDelay(action.attempt_count, retryBaseMs, retryMaxMs);
       const code = safeErrorCode(error, 'BILLING_PROVIDER_ACTION_FAILED');
       await pool.query(`
         UPDATE billing_provider_actions
         SET state='FAILED',
             processing_lease_owner=NULL,
             processing_lease_until=NULL,
-            next_attempt_at=CASE WHEN $3::bigint IS NULL THEN NULL ELSE now()+($3 * interval '1 millisecond') END,
+            next_attempt_at=CASE WHEN $5 OR EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id=billing_provider_actions.user_id)
+              THEN now()+($3::bigint * interval '1 millisecond') END,
             last_error_code=$4,
             updated_at=now()
         WHERE id=$1 AND state='PROCESSING' AND processing_lease_owner=$2
-      `, [action.id, owner, retryMs, code]);
+      `, [action.id, owner, retryMs, code, canRetry]);
       throw error;
     }
   }

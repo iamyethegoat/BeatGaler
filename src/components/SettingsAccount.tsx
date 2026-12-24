@@ -276,7 +276,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
             : plans.currentLoading ? "Checking…" : "Unavailable"}
           end={<Button size={36} onClick={onViewPlans}>View plans</Button>} />
         {plans.current?.beta_links && <BetaLinks />}
-        {account && <AccountSecurityActions model={m} account={account} />}
+        {account && <AccountSecurityActions model={m} account={account} plan={plans.current} />}
       </List>
 
       <FormStatus error={m.loadError} />
