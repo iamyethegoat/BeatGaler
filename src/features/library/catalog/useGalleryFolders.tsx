@@ -6,6 +6,7 @@ import { PointerMenu, type MenuItem } from "../../../design-system/components";
 //  - «Add to folder» (dock, card menus) opens the picker; inside a folder a card can be taken out of it.
 // Without the server's folders capability (`api` null) there is none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { PileCard } from "../../../design-system/components";
 import { pickCovers } from "../../../design-system/pileCovers";
 
@@ -211,7 +212,8 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
   const menuFolder = context && folders?.find(item => item.folderId === context.id);
   const head: ReactNode = api && folder && (
     <CatalogFolderHeader key={folder.folderId + (edit?.revision ?? 0)} folder={folder} editing={edit?.id === folder.folderId} menu={menuFor(folder)} onMenu={id => pickMenu(folder, id)} showVisibility={visibility} pending={confirming?.folderId === folder.folderId ? "PUBLIC" : null}
-      onRename={(name) => { void run((a, idempotencyKey) => a.update(folder.folderId, { name }, { idempotencyKey, expectedVersion: folder.version }), () => {}, (code) => (code === "FOLDER_NAME_TAKEN" ? "You already have a folder with that name." : "Couldn't rename the folder.")); }}
+      // Saved: it stops asking for the name (a new name draws the title again, and it would open once more).
+      onRename={(name) => { setEdit(null); void run((a, idempotencyKey) => a.update(folder.folderId, { name }, { idempotencyKey, expectedVersion: folder.version }), () => {}, (code) => (code === "FOLDER_NAME_TAKEN" ? "You already have a folder with that name." : "Couldn't rename the folder.")); }}
       // A folder that is public already can always go back to private.
       onVisibility={visibility && (handle || folder.visibility === "PUBLIC") ? (visibility) => setVisibility(folder, visibility) : undefined}
       onCopyLink={visibility && folder.visibility === "PUBLIC" && handle ? () => copyLink(folder, handle) : undefined} />
@@ -230,9 +232,32 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
     </ObjectLayer>
   ) : null);
 
+  const tooMany = (beatIds: readonly string[]) => {
+    if (beatIds.length > FOLDER_BATCH_MAX) current.current.notify(errorNotice("Select the beats one by one to add them to a folder."));
+    return beatIds.length > FOLDER_BATCH_MAX;
+  };
+  /** Computer: beats dropped on one another make a folder, which opens with its name ready to type (Escape or leaving it keeps «New folder»). */
+  const createOpen = (beatIds: readonly string[], fromSelection: boolean) => {
+    if (tooMany(beatIds)) return;
+    const taken = new Set(folders?.map((item) => item.name.toLowerCase()));
+    let name = "New folder";
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `New folder ${n}`;
+    let made: CatalogFolder;
+    void run(async (a, idempotencyKey) => { made = (await a.create({ name, beatIds: [...beatIds], idempotencyKey })).folder; }, () => {
+      latest.current++; // a list asked for before it was made does not have it, and would close it
+      // Drawn before it opens: the open folder is read from the library's store, which may draw first and take it for a deleted one.
+      flushSync(() => {
+        setFolders((now) => [made, ...(now ?? [])]);
+        setEdit((old) => ({ id: made.folderId, revision: (old?.revision ?? 0) + 1 }));
+      });
+      current.current.refreshLibrary();
+      current.current.open(made.folderId);
+      if (fromSelection) current.current.selection.finish();
+    }, addRefusal);
+  };
   /** A beat (or the selection) held and dropped on a folder pile (useBeatDrag): straight into it, as the picker's «Add» does. */
   const dropInto = (target: CatalogFolder, beatIds: readonly string[], fromSelection: boolean) => {
-    if (beatIds.length > FOLDER_BATCH_MAX) { current.current.notify(errorNotice("Select the beats one by one to add them to a folder.")); return; }
+    if (tooMany(beatIds)) return;
     void run((a, idempotencyKey) => a.addItems(target.folderId, [...beatIds], { idempotencyKey }), () => {
       current.current.refreshLibrary();
       current.current.notify(successNotice(`Added to ${target.name}`));
@@ -251,9 +276,10 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
     list: droppable,
     /** Phone: beats dropped on one another, or on «New folder»: the picker, open on the new folder's name. */
     createWith: (beatIds: readonly string[], fromSelection: boolean) => {
-      if (beatIds.length > FOLDER_BATCH_MAX) { current.current.notify(errorNotice("Select the beats one by one to add them to a folder.")); return; }
+      if (tooMany(beatIds)) return;
       setPicking({ beats: [], ids: beatIds, count: beatIds.length, bulk: fromSelection, insideId: null, create: true });
     },
+    createOpen,
     /** The first read came back (or failed): the piles it will draw are known. */
     settled: !api || folders !== null || tried,
     head,

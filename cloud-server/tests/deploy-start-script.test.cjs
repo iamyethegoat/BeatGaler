@@ -157,3 +157,71 @@ test('native, looks y trash usan la credencial del catálogo cuando llega (serve
   const cloud = run('cloud', false);
   assert.match(cloud.stderr, /STOP: catalog runtime credential absent/, 'el Cloud sigue exigiéndola');
 });
+
+test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la tienda encendida, y sin ellas no arranca', t => {
+  const bashPath = findBash();
+  if (!bashPath) return t.skip('bash (no WSL) no está disponible');
+  const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-store-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'cloud-server'));
+  fs.mkdirSync(path.join(dir, 'creds'));
+  fs.writeFileSync(path.join(dir, 'master'), 'fake-master');
+  fs.writeFileSync(path.join(dir, 'creds', 'catalog-runtime-db.env'), 'DATABASE_URL=postgresql://catalog-rt.invalid/postgres\n');
+  // `node -e` es el Node de verdad (lee los JSON como en producción); el programa final solo dice qué entorno recibió.
+  fs.writeFileSync(path.join(dir, 'node'), [
+    '#!/bin/bash',
+    'if [ "$1" = -e ]; then exec "$REAL_NODE" "$@"; fi',
+    'printf "%s\n" "key=${STRIPE_SECRET_KEY-unset}" "hook=${STRIPE_CONNECT_WEBHOOK_SECRET-unset}" "json=${STRIPE_JSON-unset}" started',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  // El doble de aws anota en stderr qué secreto le piden.
+  const wrapper = [
+    'readlink() { echo "$FIXTURE"; }',
+    'cat() { echo fake-sha; }',
+    'aws() { echo "asked:$4" >&2; case "$4" in',
+    '  beatgaler/prod/stripe) [ "$STRIPE_SECRET" = MISSING ] && { echo "ResourceNotFoundException" >&2; return 254; }; printf %s "$STRIPE_SECRET";;',
+    '  beatgaler/prod/postgres) echo \'{"username":"u","password":"p","host":"db.invalid","port":5432}\';;',
+    '  *) echo fake-secret;; esac; }',
+    'source() { case "$1" in */catalog-runtime-db.env) builtin source "$1";; *) BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; BEATGALER_STORE_ENABLED="$STORE";; esac; }',
+    'builtin source "$@"',
+  ].join('\n');
+  const run = (role, store, secret = '') => {
+    const out = spawnSync(bashPath, ['-c', wrapper, 'test', script, role], { encoding: 'utf8',
+      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CREDENTIALS_DIRECTORY: path.join(dir, 'creds'), STORE: store, STRIPE_SECRET: secret,
+        REAL_NODE: process.execPath.split(path.sep).join('/') } });
+    return { ...out, asked: /^asked:beatgaler\/prod\/stripe$/m.test(out.stderr) };
+  };
+  const good = JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1', STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_fixture_2' });
+
+  // Apagada (o con cualquier valor que no sea «true»): ni se pregunta por el secreto ni cambia el arranque.
+  for (const store of ['', 'false', '1']) {
+    const off = run('cloud', store, 'MISSING');
+    assert.equal(off.status, 0, off.stderr);
+    assert.match(off.stderr, /^asked:beatgaler\/prod\/postgres$/m);
+    assert.deepEqual([off.asked, off.stdout.trim().split(/\r?\n/)], [false, ['key=unset', 'hook=unset', 'json=unset', 'started']]);
+  }
+  const on = run('cloud', 'true', good);
+  assert.equal(on.status, 0, on.stderr);
+  assert.deepEqual([on.asked, on.stdout.trim().split(/\r?\n/)], [true, ['key=sk_fixture_1', 'hook=whsec_fixture_2', 'json=unset', 'started']]);
+  // El worker y las órdenes de operador no cobran: no la piden aunque la tienda esté encendida.
+  for (const role of ['worker', 'looks']) {
+    const other = run(role, 'true', 'MISSING');
+    assert.equal(other.status, 0, other.stderr);
+    assert.deepEqual([other.asked, other.stdout.includes('key=unset')], [false, true]);
+  }
+  // Encendida y sin las dos claves: se detiene diciendo qué falta, sin mostrar ningún valor y sin lanzar el Cloud.
+  for (const [secret, message] of [
+    ['MISSING', /STOP: the store is on but the secret beatgaler\/prod\/stripe cannot be read/],
+    ['sk_plain_text_9', /STOP: the store is on but beatgaler\/prod\/stripe has no STRIPE_SECRET_KEY/],
+    [JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1' }), /STOP: the store is on but beatgaler\/prod\/stripe has no STRIPE_CONNECT_WEBHOOK_SECRET/],
+    [JSON.stringify({ STRIPE_SECRET_KEY: '', STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_fixture_2' }), /has no STRIPE_SECRET_KEY/],
+    [JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1', STRIPE_CONNECT_WEBHOOK_SECRET: 7 }), /has no STRIPE_CONNECT_WEBHOOK_SECRET/],
+  ]) {
+    const bad = run('cloud', 'true', secret);
+    assert.equal(bad.status, 2, `${secret}: ${bad.stderr}`);
+    assert.match(bad.stderr, message);
+    assert.equal(bad.stdout, '');
+    assert.doesNotMatch(bad.stderr, /sk_|whsec_/);
+  }
+});

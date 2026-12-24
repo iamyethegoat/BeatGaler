@@ -1,0 +1,173 @@
+# Tienda de beats (Ola 7) — contrato del servidor
+
+**Estado:** base de servidor en `local/limpieza-tienda-20261224`, detrás de `BEATGALER_STORE_ENABLED` (apagada por defecto: toda ruta de la tienda responde 404 y nada más cambia). Probado con dobles de Stripe y de Telegram; nada contra servicios reales. La Web y la subida de stems no están aquí.
+
+Este documento es lo que la Web necesita para construirse en paralelo. Si algo no cuadra con el código, manda el código (`cloud-server/store/`).
+
+## 1. Modelo
+
+- Cada productor cobra con **su cuenta de Stripe** (Connect, tipo Standard, cargo directo). BeatGaler no toca el dinero. Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
+- 5 licencias fijas. El productor elige cuáles vende en cada beat y a qué precio (centavos de USD, 100–1 000 000).
+
+| tier | sugerido | archivos | plazo |
+|---|---|---|---|
+| `BASIC` | 2900 | MP3 | 10 años |
+| `PREMIUM` | 4900 | MP3, WAV | 10 años |
+| `TRACKOUT` | 9900 | MP3, WAV, STEMS | 10 años |
+| `UNLIMITED` | 19900 | MP3, WAV, STEMS | 10 años |
+| `EXCLUSIVE` | 49900 | MP3, WAV, STEMS (+PROJECT si `includeProject`) | lo que dure el derecho de autor; 15 años si el productor está en México |
+
+- Se ofrece una licencia solo si: el beat es público, no es una copia, el vendedor está `READY`, no hay exclusiva vendida y **el beat tiene todos los archivos de esa licencia** (`MASTER` = MP3; `FILES:n` con rol `WAV` o `STEMS`; `PROJECT`). Mientras no exista la subida de stems, en la práctica solo Basic y Premium.
+- Importe, archivos, vendedor y contrato los fija el servidor. El cliente manda lo que eligió y lo que vio; si ya no coincide, 409.
+
+## 2. Textos legales (borradores, sin abogado)
+
+- Contrato de licencia: `cloud-server/store/license-v1.en.md` (lo que hay entre `INICIO` y `FIN`). Es la única fuente: `licenses.renderTerms` lo rellena y el pedido guarda el texto final (Markdown), su versión (`v1`) y su SHA-256. Nunca se regenera.
+- Condiciones de la tienda: `cloud-server/store/store-terms.en.md`. La firma del productor guarda `SELLER_TERMS = { version, sha256 }`, la huella de la plantilla del contrato más estas condiciones.
+- Ambos son copia de `docs/plans/tienda/legal/` de la rama legal (commit 11b4309). Cambiar cualquiera de los dos es subir `TERMS_VERSION`: los productores vuelven a firmar (`SIGNATURE_REQUIRED`).
+- Los textos de las casillas y de «país no disponible» están al final de `store-terms.en.md`.
+
+## 3. Configuración
+
+| Variable | Qué es |
+|---|---|
+| `BEATGALER_STORE_ENABLED` | `true` enciende la tienda. Exige `BEATGALER_DOORS_ENABLED`. |
+| `STRIPE_SECRET_KEY` | Clave secreta de la plataforma. Sin ella: 503 `STORE_PAYMENTS_UNAVAILABLE` al vender o comprar. |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | Secreto del endpoint de webhooks de Connect. Sin él: el webhook responde 503. |
+| `BEATGALER_STORE_BUYER_COUNTRIES` | Países abiertos a compradores (ISO de 2 letras, comas). **Vacía = nadie compra.** |
+| `BEATGALER_STORE_SELLER_COUNTRIES` | Países abiertos a vendedores. **Vacía = nadie vende.** |
+| `BILLING_WEB_ORIGIN` | Ya existe. Origen de la Web para las páginas de vuelta. |
+
+**Producción:** las dos claves de Stripe no se escriben en ningún archivo. Con `BEATGALER_STORE_ENABLED=true`, `deploy/aws/beatgaler-start.sh cloud` las lee del secreto `beatgaler/prod/stripe` de Secrets Manager, un JSON con `STRIPE_SECRET_KEY` y `STRIPE_CONNECT_WEBHOOK_SECRET`; si falta el secreto o una de las dos, el Cloud no arranca y dice cuál. Con la tienda apagada no lo consulta. La clave de prueba va aparte (`beatgaler/test/stripe`) y producción nunca la lee.
+
+Las dos listas de países son independientes y son decisión del propietario; no hay ninguna en el código.
+
+**Países de un pedido.** Se guardan tres: el que declara el comprador antes de pagar (`buyer_country`, el único que decide si puede comprar), el de la dirección de facturación que recoge la página de Stripe (`billing_country`, y `billing_region` = el estado) y el del banco que emitió la tarjeta (`card_country`). El país de la IP no se guarda: el proyecto no tiene de dónde sacarlo.
+
+**Si la tarjeta es de un país cerrado y distinto del declarado** — propuesta, la más simple: la venta sigue y queda anotada (`COUNTRY_MISMATCH` en `store_order_events`, con los dos países) para que el operador la vea. No se devuelve el dinero solo: una tarjeta extranjera no prueba dónde vive el comprador, y el cobro ya está hecho en la cuenta del productor. La alternativa (devolución automática) usa el mismo camino que la segunda exclusiva; es decisión del propietario.
+
+**Cuentas conectadas.** Se crean con la API de cuentas v1 y propiedades `controller` (pérdidas = Stripe, comisiones de Stripe = la cuenta, panel completo, requisitos = Stripe), que es el equivalente de Standard. La documentación de Stripe recomienda la API v2 a las plataformas nuevas, pero no la exige: migrar es opcional y v1 con `controller` sigue admitida ([controller properties](https://docs.stripe.com/connect/migrate-to-controller-properties), [Accounts v2](https://docs.stripe.com/connect/accounts-v2)). Aviso de esa misma página: una integración nueva puede tener que activar el soporte de la API v1 en su panel antes de usarla; si la primera alta en modo de prueba falla por eso, se activa ahí. El cargo directo con la cabecera `Stripe-Account` es igual en las dos ([direct charges](https://docs.stripe.com/connect/direct-charges)). La documentación pública no confirma por escrito el caso de plataforma en México con cuentas de otros países: se apoya en la respuesta de soporte de Stripe al propietario y hay que comprobarlo en modo de prueba con una cuenta de otro país.
+
+**Productores que ya tienen Stripe.** El alta actual (crear la cuenta conectada y enviar al productor al alta alojada por Stripe) es el camino que Stripe recomienda. Quien ya usa Stripe entra con su mismo usuario y puede reutilizar los datos de su negocio en vez de escribirlos otra vez ([hosted onboarding](https://docs.stripe.com/connect/hosted-onboarding)), pero el resultado es **una cuenta nueva bajo su mismo usuario**, no su cuenta de siempre; la documentación no dice que se pueda enlazar la existente por este camino. Conectar la cuenta que ya existe solo se puede con OAuth ([OAuth para Standard](https://docs.stripe.com/connect/oauth-standard-accounts)), que sigue disponible pero Stripe «no recomienda para plataformas nuevas». **No se ha cambiado de camino**, por dos razones: con OAuth la plataforma recibe acceso de lectura y escritura a toda la cuenta del productor (sus otros cobros y clientes incluidos), y añade piezas (un identificador de cliente, una vuelta con código y su comprobación). La pantalla «Connect Stripe» no cambia. Si el propietario prefiere OAuth, lo que cambiaría: `POST /seller/onboarding` devolvería la URL de autorización de Stripe y haría falta una ruta nueva de vuelta que canjee el código; el resto (cargo directo, webhooks, estados) queda igual. Por comprobar en modo de prueba: qué ve exactamente un productor que ya tiene cuenta.
+
+## 4. Rutas con sesión — `/store/v1`
+
+Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las que escriben en la biblioteca llevan `X-Catalog-Era` y `X-Catalog-Epoch`.
+
+| Ruta | Cuerpo → respuesta |
+|---|---|
+| `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO], sellerTerms: { version, sha256 } }` |
+| `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y da un enlace nuevo. `country` solo cuenta la primera vez. |
+| `POST /seller/refresh` | → como `GET /seller`, tras releer la cuenta en Stripe (al volver del alta). |
+| `GET /seller/sales` | `{ sales: [{ orderId, status, beatId, beatName, tier, amountMinor, feeMinor, currency, buyerName, buyerUserId, paidAt, closedAt }] }` |
+| `GET /listings` | `{ currency, listings: [{ beatId, fromMinor, tiers: [tier] }] }` (mis beats con precio) |
+| `GET /beats/:beatId/listing` | `{ listing: Listing, sellerState, suggested: { tier: priceMinor } }` |
+| `PUT /beats/:beatId/listing` | `{ tiers: { BASIC: { priceMinor? }, … }, includeProject? }` → como el GET. Deja a la venta exactamente esas licencias (`{}` = ninguna). Sin `priceMinor`, el sugerido. |
+| `POST /checkout` | `Checkout` → `{ orderId, checkoutUrl, orderPath }` (`email` opcional: por defecto el de la cuenta) |
+| `GET /orders` | `{ orders: [{ orderId, status, beatName, tier, amountMinor, currency, sellerHandle, createdAt, paidAt, delivered, copyBeatId, orderPath }] }` (mis compras) |
+| `GET /orders/:orderId/license` | `{ orderId, status, termsVersion, sha256, text }` (comprador con cuenta o vendedor) |
+| `POST /orders/claim` | `{ token }` → `{ beatId, slots?, replay }`. Instala la compra como copia en mi biblioteca. |
+
+- `Seller`: `{ state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
+- `Listing`: `{ beatId, public, soldExclusive, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que le faltan al beat para esa licencia.
+- `Checkout`: `{ handle, beatId, tier, priceMinor, termsVersion, accept: true, legalName, country, email? }`. `priceMinor` y `termsVersion` son lo que el comprador vio.
+
+## 5. Rutas públicas — `/store/v1/public`
+
+Sin cookie ni CSRF, como `/share/v1`: siempre `POST`, JSON, cabecera `X-BeatGaler-Share: 1`, `Origin` de la Web. El enlace de un pedido solo viaja en el cuerpo.
+
+| Ruta | Cuerpo → respuesta |
+|---|---|
+| `prices` | `{ handle, beatIds (1..48) }` → `{ currency, prices: { beatId: { fromMinor, soldExclusive } } }` (solo los que se venden; para la píldora de precio) |
+| `offer` | `{ handle, beatId }` → `Offer` |
+| `terms` | `{ handle, beatId, tier }` → `{ tier, termsVersion, text }` (el contrato tal como quedará, con el nombre del comprador por rellenar) |
+| `checkout` | `Checkout` con `email` obligatorio → `{ orderId, checkoutUrl, orderPath }` |
+| `orders/open` | `{ token }` → `{ order: Order }` |
+| `orders/access` | `{ token, slots: [slot] (1..16) }` → `{ items: [{ slot, access \| null }] }`. `access` es el mismo DTO que recibe un dueño (clave incluida). Un slot fuera de la licencia → `null`. |
+| `orders/session`, `orders/session/stop`, `orders/session/report` | como en `/share/v1`, con `token` del pedido: arrienda el bot de solo lectura para descargar. |
+
+- `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
+- `License`: `{ tier, name, files, priceMinor, suggestedPriceMinor, term, highlights: [frase], limits: {…}, termsVersion }`. `term` y `highlights` salen del mismo dato que el contrato: pintarlos tal cual. `term` nunca dice «perpetual».
+- `Order`: `{ orderId, status, delivered, available, beatName, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }] }`. `files` viene vacío si `available` es falso.
+- `orderPath` es `/o/<token>`. Stripe vuelve ahí tras pagar (`?canceled=1` si cancela). El alta del vendedor vuelve a `/?store=onboarding-return` (o `-refresh`): llamar entonces a `POST /seller/refresh`. **Falta en nginx** servir `/o/` como `/p/` y `/l/` (`deploy/web/beatgaler.com.conf`): va con la Web.
+- Tras pagar, el pedido pasa a `PAID` cuando llega el webhook (segundos): la página `/o/<token>` debe reintentar `orders/open` mientras vea `PENDING`.
+
+## 6. Estados y errores
+
+Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOKED`; `PENDING` → `EXPIRED`. Los tres últimos son finales.
+
+**Oferta de una licencia** (`Listing.tiers[].available`, y lo que sale en `Offer.licenses`): se ofrece o no; `missing` dice qué archivos faltan. `Offer.soldExclusive` = el beat ya no vende nada.
+
+**Exclusiva retenida:** al empezar el checkout de una exclusiva, el beat queda reservado 35 minutos para ese pedido. Mientras tanto, otro comprador de la exclusiva recibe 409 `EXCLUSIVE_UNAVAILABLE` (reintentar más tarde); las demás licencias se siguen vendiendo. Si paga, queda vendida para siempre (`soldExclusive`), salvo devolución. Si no paga, la reserva se suelta sola.
+
+**Licencia** de un pedido: vale mientras el pedido esté `PAID`; `DISPUTED` la pausa; `REFUNDED` y `REVOKED` la terminan.
+
+**Estable:** rutas, cuerpos, códigos y estados de este documento. **Puede cambiar:** las frases de `highlights` y el texto legal (borradores), los límites de peticiones y los campos que se añadan a las respuestas (ignorar los desconocidos).
+
+| Código | HTTP | Cuándo |
+|---|---|---|
+| `NOT_FOUND` | 404 | Bandera apagada, beat no público, enlace inexistente, lo ajeno |
+| `INPUT_INVALID` | 400 | `detail.reason`: `TIER`, `PRICE`, `LEGAL_NAME`, `EMAIL`, `COUNTRY`, `ACCEPT_REQUIRED`, `SLOTS`… |
+| `COUNTRY_NOT_AVAILABLE` | 409 | `detail.role`: `BUYER` o `SELLER` |
+| `PRICE_CHANGED` / `TERMS_CHANGED` | 409 | Lo que vio ya no vale (`detail` trae el valor actual) |
+| `NOT_FOR_SALE` / `SOLD_EXCLUSIVE` / `EXCLUSIVE_UNAVAILABLE` | 409 | Licencia no ofrecida / exclusiva vendida / otro la está comprando ahora |
+| `OWN_BEAT` / `PROFILE_REQUIRED` / `BEAT_NOT_PUBLIC` | 409 | Comprarse a sí mismo / vender sin perfil público / poner precio a un beat privado |
+| `ORDER_NOT_AVAILABLE` | 409 | Pedido sin pagar, en disputa, devuelto o pausado (`detail.status`) |
+| `RATE_LIMITED` | 429 | Con `Retry-After` |
+| `PAYMENT_PROVIDER_UNAVAILABLE` / `STORE_PAYMENTS_UNAVAILABLE` | 502 / 503 | Stripe rechazó o no está configurado |
+
+## 7. Entrega y acceso a archivos
+
+- Al pagarse, el pedido **congela sus archivos** (`store_order_files` y `store_order_parts`: las mismas referencias de Galer Cloud, ningún byte se copia) con su propia retención de clave (`catalog_key_holds`, titular `order:<id>`, motivo `PURCHASED`). El enlace y la copia del comprador se sirven de ahí, nunca de la biblioteca del vendedor. Solo existen los archivos de la licencia: no hay forma de pedir otro.
+- **Sin cuenta:** el enlace `/o/<token>` (128 bits, derivado; solo se guarda su hash) llega por correo. Un origen que prueba enlaces inexistentes queda bloqueado.
+- **Con cuenta:** `orders/claim` crea una copia con retención `PURCHASED` que **no cuenta** en el límite de copias del plan. Si ya tenía guardado ese beat, la misma copia recibe los archivos que le faltaban. Un invitado que luego entra con cuenta puede reclamar su pedido con el enlace.
+- **Devolución total o disputa perdida:** el enlace deja de dar archivos y la copia pierde los de pago (WAV, stems, proyecto); el MP3 se queda, como en una copia guardada. **Disputa abierta:** enlace y claim en pausa. Devolución parcial: no cambia nada.
+- **El vendedor borra el beat o la cuenta:** el comprador conserva todo. La purga deja intactos los mensajes que lee un pedido vivo (`purge.crossUserLiveRefs`) y ninguna tabla de pedidos cuelga del vendedor.
+- **Exclusiva:** una sola reserva por beat dentro de la transacción del pedido. Si la reserva caducó y pagan dos, gana el primero y al otro se le devuelve el dinero solo.
+
+Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean puertas `PURCHASE` y la regla de puertas (`catalog/doors.js`) no se toca.** Es más simple y más seguro: la licencia la impone la instantánea del pedido, y ningún acceso existente cambia. Solo se cerró que el dueño pudiera abrir a mano una puerta `PURCHASE` (`KIND_MANAGED`).
+
+## 8. Operador y otros agentes
+
+- **Webhook:** `POST /webhooks/stripe-connect` (cuerpo crudo, firma `Stripe-Signature`). Guarda el evento una vez (`store_webhook_events`) y lo aplica después; reintenta hasta 12 veces. Eventos: `charge.succeeded`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`. La bandeja de Polar no se reutilizó: está hecha a la medida de Polar.
+- **Retirada por derechos de autor:** una retirada de moderación activa sobre el beat (`moderation-cli action`) ya detiene su venta, porque deja de ser público. Para pausar además las descargas de lo comprado: `node cloud-server/operator/moderation-cli.js … purchases mh-… pause|resume`. Levantar la retirada termina la pausa. La pausa corta el enlace y el claim; las copias ya instaladas en bibliotecas de compradores no se tocan.
+- **Ventas por país (solo lectura):** `node cloud-server/operator/moderation-cli.js --database-url … store-sales` → lo vendido en los últimos 12 meses (pedidos vivos) por país del comprador y, en EE. UU., por estado. Usa el país de facturación y, si falta, el declarado.
+- **Borrado de cuenta (todo o nada):** no hay enganche que llamar. La 0120 define `store_close_seller(user)` y envuelve `account_close` de la 0117 (que queda como `account_close_base`, sin cambios), así que la tienda se cierra en la **misma transacción** que escribe la lápida: si el borrado se rechaza (sin permiso reciente) o falla a medias, la tienda queda como estaba y sigue vendiendo. Funciona igual con la tienda apagada (sin filas no hace nada).
+  - *Borra la cuenta un vendedor:* queda `CLOSED`, sin precios, y sus pedidos sin pagar pasan a `EXPIRED` (evento `EXPIRED` con `SELLER_CLOSED`) soltando su reserva de exclusiva. Como eso ya está escrito al confirmar, aunque el proceso muera después, un pago tardío encuentra el pedido cerrado: se devuelve entero (`PAID_AFTER_CLOSE` → `AUTO_REFUNDED`) y no se entrega nada. El checkout bloquea la fila del vendedor al crear un pedido, así que no nace ninguno después del cierre. Pedidos pagados, contratos y archivos de los compradores no se tocan: el enlace `/o/<token>` y las copias compradas siguen igual. La cuenta de Stripe del productor no se desconecta (hace falta para devolver un pago tardío).
+  - *Borra la cuenta un comprador:* sus pedidos no cambian (conservan `buyer_user_id`, el nombre legal y el correo cifrado: son el registro del contrato) y **el enlace del pedido sigue funcionando** con los archivos de su licencia; un pedido que dejó sin pagar aún puede pagarse y se entrega por el enlace. La copia instalada en su biblioteca queda inaccesible, como el resto de la cuenta (no se borra ningún archivo).
+- **Inbox:** avisos `SALE` (al vendedor) y `PURCHASE_READY` (al comprador con cuenta), `subject: { orderId, beatId, name, tier, amountMinor, buyerName? }`.
+- **Correo:** plantilla `store_purchase` con el enlace del pedido.
+
+## 9. Tablas (migración 0120)
+
+`store_sellers` · `store_listings` · `store_orders` (inmutable en lo vendido; nunca se borra; un pedido cerrado no se reabre) · `store_exclusive_holds` · `store_order_files` · `store_order_parts` · `store_order_events` (cada paso con hora, IP y navegador: la prueba ante una disputa) · `store_webhook_events`. Además: `catalog_beat_copies.purchase_order_id`, `moderation_holds.pause_purchases` y los avisos `SALE` y `PURCHASE_READY`.
+
+## 10. De quién es cada archivo
+
+| Quién | Archivos |
+|---|---|
+| Servidor de la tienda | `cloud-server/store/**`, `cloud-server/migrations/0120_store.sql`, `cloud-server/tests/store*.cjs`, `cloud-server/tests/helpers/store-lab.cjs`, este documento |
+| Tocados por la tienda (cambios mínimos) | `catalog/saved-copies.js` (dos pasos extraídos y el límite de copias), `catalog/door-store.js` (`PURCHASE` gestionada), `catalog/purge.js`, `catalog/moderation.js` y `operator/moderation-cli.js` (pausa), `catalog/config.js`, `catalog-assembly.js`, `catalog-boot.js`, `server.js`, `social/notification-kinds.js`, `account-email-ses.js`, `.env.example` |
+| Web (otro agente) | Todo `src/`, la página `/o/<token>`, las páginas `/store-terms` y `/copyright`, y la regla de nginx para `/o/` |
+| Borrado de cuenta | Nada que llamar: `account_close` ya cierra la tienda (§8). Pruebas en `cloud-server/tests/account-close.integration.cjs` |
+
+## 11. Probar con Stripe en modo de prueba
+
+1. En el panel de Stripe, en modo de prueba, activar **Connect** en la cuenta de la plataforma.
+2. Copiar la clave secreta de prueba a `STRIPE_SECRET_KEY`.
+3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect) hacia `https://<cloud>/webhooks/stripe-connect` con los nueve eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
+4. Poner `BEATGALER_DOORS_ENABLED=true`, `BEATGALER_STORE_ENABLED=true`, las dos listas de países y `BILLING_WEB_ORIGIN` (el origen de la Web que se prueba).
+5. Aplicar la migración 0120 (la aplica el arranque normal del Cloud).
+6. Con una cuenta que tenga perfil público: `POST /store/v1/seller/onboarding`, terminar el alta de Stripe con sus datos de prueba, volver y `POST /store/v1/seller/refresh` hasta ver `READY`.
+7. Hacer público un beat, ponerle precio (`PUT /beats/:id/listing`) y comprarlo desde otra sesión con una tarjeta de prueba de Stripe. El pedido pasa a `PAID` cuando llega el webhook.
+8. Devolver el pago desde el panel de la cuenta conectada para ver `REFUNDED`.
+
+Ningún valor de estos va al repositorio.
+
+## 12. Pendiente y límites conocidos
+
+- Sin probar con Stripe ni con Galer Cloud reales.
+- Subida de stems (fuera de esta porción): sin ella no hay Trackout, Unlimited ni Exclusive.
+- Sin PDF del contrato: se entrega el texto.
+- La plantilla dice «a exclusive» en la sección 1 de la exclusiva (viene así del texto legal).
+- Si la entrega falla 12 veces (el beat desapareció entre el pago y el webhook), el pedido queda pagado sin entregar y el evento en `FAILED`: lo resuelve el operador con una devolución.

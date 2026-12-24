@@ -12,6 +12,9 @@ import { droppedFolder, type FolderFile } from "../../src/features/import/bulk/f
 import { packProject } from "../../src/features/import/bulk/projectPackage";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { UnconvertibleWavError } from "../../src/features/import/unconvertibleWavError";
+import { reportError } from "../../src/features/analytics/analytics";
+
+vi.mock("../../src/features/analytics/analytics", () => ({ reportError: vi.fn() }));
 
 const DAY = 86_400_000;
 /** Un archivo con tamaño aparente, sin reservar sus bytes. */
@@ -65,6 +68,15 @@ describe("planFolder", () => {
     const { beats } = await planFolder([f("a/Luna.flp", 9000, DAY), f("a/Luna.mp3"), f("a/otro nombre.mp3", 5_000_000, DAY * 90), f("b/Suelto.mp3")], new Set(), origin);
     expect(origin).toHaveBeenCalledTimes(1);
     expect(beats.map((b) => b.name)).toEqual(["Luna", "otro nombre", "Suelto"]);
+  });
+  it("la portada es la imagen de la carpeta del beat: la que se llama como él, o la única si no hay más beats", async () => {
+    const { beats } = await plan([
+      f("Especial/Especial D 138 (prod. x).mp3"), f("Especial/Especial.png"), f("Especial/Especial2.png"), f("Especial/._Especial.png"),
+      f("Luna/Luna.flp", 9000), f("Luna/Luna [140].mp3"), f("Luna/foto.JPG"),
+      f("Pack/Uno.mp3"), f("Pack/Dos.mp3"), f("Pack/unknown.png"), f("Pack/dos.webp"),
+      f("Varias/Sol.mp3"), f("Varias/a.jpg"), f("Varias/b.jpg"), f("Sin/Mar.mp3"),
+    ]);
+    expect(Object.fromEntries(beats.map((b) => [b.name, b.cover]))).toEqual({ "Especial D 138 (prod. x)": "Especial/Especial.png", "Luna [140]": "Luna/foto.JPG", Uno: undefined, Dos: "Pack/dos.webp", Sol: undefined, Mar: undefined });
   });
   it("los nombres largos se cortan a 50 sin chocar", () => {
     const taken = new Set<string>(), long = "x".repeat(80);
@@ -173,6 +185,13 @@ describe("la subida", () => {
     expect(convertWav).toHaveBeenCalledTimes(2);
     expect(bulk.getSnapshot().notes).toMatchObject([{ name: "Mal", why: "This WAV can’t be opened" }]);
   });
+  it("sin portada dentro del audio, sube la imagen de su carpeta; la de dentro manda", async () => {
+    const inside = "data:image/png;base64,AAAA";
+    const { bulk, ports } = setup({ readTags: async (file) => ({ bpm: "", key: "", tags: [], image_base64: file.name === "Sol.mp3" ? inside : null, rating: 0 }) });
+    await bulk.read([f("Luna/Luna.mp3"), f("Luna/cover.jpg"), f("Sol/Sol.mp3"), f("Sol/cover.jpg"), f("Mar/Mar.mp3")]); await bulk.start();
+    const sent = Object.fromEntries((ports.importBeat as ReturnType<typeof vi.fn>).mock.calls.map(([x]) => [x.beat.name, [x.files.artwork?.name, x.beat.image_base64]]));
+    expect(sent).toEqual({ Luna: ["cover.jpg", null], Sol: [undefined, inside], Mar: [undefined, null] });
+  });
   it("cerrar la ventana mientras sube no la detiene; cerrarla al leer sí la olvida", async () => {
     const { bulk, files } = setup();
     await bulk.read(files);
@@ -215,12 +234,14 @@ describe("BPM y tonalidad por el audio", () => {
     expect(off.ports.listen).not.toHaveBeenCalled();
   });
   it("lo dudoso se queda vacío, y un análisis que falla no estropea nada", async () => {
+    vi.mocked(reportError).mockClear();
     const listen = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue({ bpm: heard("140", true), key: heard("cm") }).mockResolvedValueOnce({ bpm: heard("140", true), key: heard("cm", true) });
     const { bulk, ports } = setup({ listen });
     await bulk.read([f("AAA.mp3"), f("BBB.mp3"), f("CCC.mp3")]); await bulk.start();
     await vi.waitFor(() => expect(bulk.getSnapshot().listening).toBe(0));
     expect(bulk.getSnapshot()).toMatchObject({ added: 3, remaining: [], notes: [] });
     expect((ports.fillDetails as ReturnType<typeof vi.fn>).mock.calls).toEqual([["id-CCC", { bpm: "", key: "cm" }]]);
+    expect(vi.mocked(reportError).mock.calls.map(([error]) => (error as Error).message)).toEqual(["x"]); // the failure is recorded, not shown
   });
   it("nunca pisa lo que el dueño escribió mientras tanto", async () => {
     const patchBeat = vi.fn(async () => ({ status: "ok" }) as never), with_ = (beat: object) => ({ patchBeat, getBeat: async () => ({ state: "ACTIVE", version: "7", bpm: "", key: "", ...beat }) as never });

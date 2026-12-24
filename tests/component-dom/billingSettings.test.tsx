@@ -277,6 +277,62 @@ describe("Settings commercial truth", () => {
     await view.close();
   });
 
+  describe("a beta tester", () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+    const BETA = { ends_at: Date.parse("2027-03-31T23:59:59Z"), notice_from: Date.parse("2027-03-18T00:00:00Z"), discount_from: Date.parse("2027-04-01T00:00:00Z"), discount_until: Date.parse("2027-04-15T00:00:00Z") };
+    const pressed = (host: HTMLElement) => host.querySelector('[role="group"][aria-label="Billing"] [aria-pressed="true"]')?.textContent;
+    const cards = (host: HTMLElement) => Object.fromEntries(Array.from(host.querySelectorAll<HTMLElement>(".bgst-plan"), card => [card.dataset.plan, card]));
+    const choices = (host: HTMLElement) => Array.from(host.querySelectorAll("button")).filter(isChoice).map(button => button.textContent);
+    /** Opens the plans on a day, as whoever `current` is; Polar's beta discount covers both yearly prices and no monthly one. */
+    async function plansOn(day: string, current: object) {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse(day));
+      const year = { paid_entry: [4900, 8388, 2516], highest_paid: [9900, 14388, 4316] } as Record<string, number[]>;
+      api.catalog.mockResolvedValue(catalog.map(item => item.id === "free" ? item : { ...item, prices: [item.price,
+        { amount_minor: year[item.id][0], list_amount_minor: year[item.id][1], beta_amount_minor: year[item.id][2], discount_first_year: true, currency: "usd", interval: "year", offer_id: `${item.price.offer_id}_year` }] }));
+      api.plan.mockResolvedValue({ ...current, beta: BETA });
+      const view = await mount(); await view.click("Plan");
+      return view;
+    }
+
+    it("in the discount's days the plans open on Yearly, where Producer and Studio have it, and Monthly keeps the normal prices", async () => {
+      const view = await plansOn("2027-04-05T12:00:00Z", plan());
+      expect(pressed(view.host)).toBe("Yearly");
+      expect(cards(view.host).paid_entry.textContent).toContain("Billed USD 25.16 yearly");
+      expect(cards(view.host).highest_paid.textContent).toContain("Billed USD 43.16 yearly");
+      expect(Array.from(view.host.querySelectorAll(".bgst-plan-saving"), node => node.textContent))
+        .toEqual(["USD 6.99Save USD 58.72 the first year — ends Apr 14", "USD 11.99Save USD 100.72 the first year — ends Apr 14"]);
+      await view.click("Get Studio");
+      expect(api.checkout.mock.calls.map(call => [call[0], call[2]])).toEqual([["highest_year", 4316]]);
+      await view.click("Monthly");
+      expect(cards(view.host).paid_entry.textContent).toContain("USD 6.99 / month");
+      expect(cards(view.host).highest_paid.textContent).toContain("USD 11.99 / month");
+      expect(view.host.querySelector(".bgst-plan-saving")).toBeNull();
+      await view.close();
+    });
+
+    it("after the last day everything is as for anyone: Monthly first and the normal prices", async () => {
+      const view = await plansOn("2027-04-15T00:00:00Z", plan());
+      expect(pressed(view.host)).toBe("Monthly");
+      await view.click("Yearly");
+      expect(cards(view.host).paid_entry.textContent).toContain("Billed USD 49.00 yearly");
+      await view.close();
+    });
+
+    it("while the beta gives Studio nothing is sold that it already has", async () => {
+      const view = await plansOn("2027-03-20T12:00:00Z", { ...plan("highest_paid", true), base_plan_id: "free", access_source: "beta_tester", effective_until: BETA.ends_at });
+      expect(cards(view.host).highest_paid.textContent).toContain("Beta tester · Studio free until Mar 31, 2027");
+      expect(choices(view.host)).toEqual([]);
+      await view.close();
+    });
+
+    it("a free month of Producer in those days does not hide the discount on it", async () => {
+      const view = await plansOn("2027-04-05T12:00:00Z", { ...plan("paid_entry", true), base_plan_id: "free", access_source: "invited" });
+      expect(cards(view.host).paid_entry.querySelector('[data-testid="settings-current-plan"]')).toBeTruthy();
+      expect(choices(view.host)).toEqual(["Get Producer", "Get Studio"]);
+      await view.close();
+    });
+  });
+
   it("fails closed when plan or catalog requests fail", async () => {
     api.plan.mockRejectedValue(new Error("offline")); api.catalog.mockRejectedValue(new Error("offline"));
     const view = await mount(); await view.click("Plan");

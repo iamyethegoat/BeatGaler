@@ -315,7 +315,7 @@ try {
     await shot('cuenta-codigo');
     const aux = values.app.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 2}`);
     const inbox = await (await fetch(`${aux}/correo`)).text();
-    const code = [...inbox.matchAll(/\b(\d{3})-?(\d{3})\b/g)].map((m) => m[1] + m[2]).pop();
+    const code = [...inbox.matchAll(/\b(\d{3})-?(\d{3})\b/g)].map((m) => m[1] + m[2])[0]; // la bandeja enseña primero el más nuevo
     if (!code) throw new Error('no llegó el código al correo falso');
     await confirmSignupCode(browser, code);
     await waitFor(() => exists('[data-library-scroll="true"], [data-library-composition]'), 'la galería nueva', 90_000);

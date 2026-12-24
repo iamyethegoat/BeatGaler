@@ -6,6 +6,7 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
+import { track } from "../analytics/analytics";
 import { QuickPackObject } from "./QuickPackObject";
 import { PACK_BEATS_MIN, shareUrl, type SharesApi } from "./sharesApi";
 import { useShares } from "./useShares";
@@ -42,7 +43,7 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
       setOpened({ beats, selection: whole ? { selectionId, selectionVersion } : null });
     },
     onCopyLink: (beat: Beat) => {
-      api.linkForBeat(beat.id, { idempotencyKey: defaultIdempotencyKey() }).then(({ link }) => { copy(link.path); refresh(); },
+      api.linkForBeat(beat.id, { idempotencyKey: defaultIdempotencyKey() }).then(({ link }) => { track("beat_shared", { how: "link" }); copy(link.path); refresh(); },
         () => current.current.notify(errorNotice("Couldn't make the link. Try again.")));
     },
   }, [api, copy, refresh]);
@@ -51,7 +52,7 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
   const layer = api && opened && (
     <ObjectLayer kind="share" onClose={close}>
       <QuickPackObject api={api} beats={opened.beats} selection={opened.selection} planName={planName}
-        onCreated={refresh} onCopy={copy} onSeePlans={() => { close(); onSeePlans(); }} onClose={close}
+        onCreated={() => { track("beat_shared", { how: "pack" }); refresh(); }} onCopy={copy} onSeePlans={() => { close(); onSeePlans(); }} onClose={close}
         onOpen={(pack) => { close(); onOpenPack(pack.packId); }} />
     </ObjectLayer>
   );

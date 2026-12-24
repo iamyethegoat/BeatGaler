@@ -1,11 +1,11 @@
 // From the files of a folder to the beats it holds and what is left out, with the reason. Nothing is sent.
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
 import { readAudioOrigin, type AudioOrigin } from "../audioOrigin";
-import { groupBeatFiles, type BeatGroup, type DoubtReason, type GroupResult, type SourceFile } from "../groupBeatFiles";
+import { beatKey, groupBeatFiles, type BeatGroup, type DoubtReason, type GroupResult, type SourceFile } from "../groupBeatFiles";
 import type { FolderFile } from "./folderFiles";
 import type { PackageSource } from "./projectPackage";
 
-export type BulkBeat = Pick<BeatGroup, "mp3" | "wav" | "project" | "stems" | "tags"> & { /** Its audio's path. */ id: string; name: string };
+export type BulkBeat = Pick<BeatGroup, "mp3" | "wav" | "project" | "stems" | "tags"> & { /** Its audio's path. */ id: string; name: string; /** An image of its folder, used when its audio carries none. */ cover?: string };
 export interface LeftOut { id: string; name: string; why: string; /** What it would be if the owner wants it in anyway. */ beat: BulkBeat | null }
 export interface BulkPlan { beats: BulkBeat[]; leftOut: LeftOut[]; source: PackageSource }
 
@@ -43,15 +43,27 @@ async function groupWithOrigins(files: readonly FolderFile[], origin: (file: Fil
   return groupBeatFiles(sources);
 }
 
+/** The image next to a beat: the one named like it; otherwise the only one there, if the folder holds no other beat. */
+function folderCovers(files: readonly FolderFile[], beats: readonly BeatGroup[]): (beat: BeatGroup) => string | undefined {
+  const images = new Map<string, string[]>(), beatsIn = new Map<string, number>();
+  for (const { path } of files) if (/\.(jpe?g|png|webp)$/i.test(path) && !fileName(path).startsWith(".")) images.set(dirName(path), [...(images.get(dirName(path)) ?? []), path]);
+  for (const { dir } of beats) beatsIn.set(dir, (beatsIn.get(dir) ?? 0) + 1);
+  return ({ dir, title }) => {
+    const found = images.get(dir) ?? [], key = beatKey(title).key;
+    return found.find((path) => beatKey(fileName(path).replace(/\.[^.]+$/, "")).key === key) ?? (found.length === 1 && beatsIn.get(dir) === 1 ? found[0] : undefined);
+  };
+}
+
 /** `inLibrary`: the names (nameKey) already in the account, so that choosing the same folder again only adds what is missing. */
 export async function planFolder(files: readonly FolderFile[], inLibrary: ReadonlySet<string>, origin = readAudioOrigin): Promise<BulkPlan> {
   const ordered = [...files].sort((a, b) => (a.path < b.path ? -1 : 1)); // the same folder always gives the same names
   const groups = await groupWithOrigins(ordered, origin);
   const beats: BulkBeat[] = [];
   const leftOut: LeftOut[] = [];
-  const taken = new Set<string>();
-  for (const { title, mp3, wav, project, stems, tags } of [...groups.beats].sort((a, b) => ((a.mp3 ?? a.wav)! < (b.mp3 ?? b.wav)! ? -1 : 1))) {
-    const beat: BulkBeat = { id: (mp3 ?? wav)!, name: freeName(title, taken), mp3, wav, project, stems, tags };
+  const taken = new Set<string>(), coverOf = folderCovers(ordered, groups.beats);
+  for (const group of [...groups.beats].sort((a, b) => ((a.mp3 ?? a.wav)! < (b.mp3 ?? b.wav)! ? -1 : 1))) {
+    const { title, mp3, wav, project, stems, tags } = group, cover = coverOf(group);
+    const beat: BulkBeat = { id: (mp3 ?? wav)!, name: freeName(title, taken), mp3, wav, project, stems, tags, ...(cover ? { cover } : {}) };
     if (inLibrary.has(nameKey(beat.name))) leftOut.push({ id: beat.id, name: beat.name, why: "Already in your library", beat });
     else beats.push(beat);
   }

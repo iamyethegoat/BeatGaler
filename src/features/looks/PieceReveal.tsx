@@ -1,6 +1,7 @@
 // Ola 8: the screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
 // the account already had (the headphones of its first beat, a gift…), and over the Gallery whenever a piece is unlocked later (a goal,
-// the month's piece). The piece shows whole, worn on your picture, in the same round frame as the small previews (never cropped to the piece: a dark piece alone would vanish on the dark screen), with its name and why you got it; «Put it on» wears it.
+// the month's piece). The piece shows whole, worn on your picture, in the same round frame as the editor and its
+// previews, always at the same size (LOOK_PX), with its name and why you got it; «Put it on» wears it.
 // Pieces given together (the headphones light and dark) are one screen with a choice between them.
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../design-system/components";
@@ -11,6 +12,8 @@ import "./looks.css";
 
 /** Pieces of the start (the draw) and the welcome need no screen of their own, beyond the Beta Hat's own step. */
 const QUIET_SOURCES = new Set(["STARTER", "WELCOME"]);
+/** Every piece at the same size, whatever it is: small enough for the whole screen to fit a phone. */
+const LOOK_PX = 200;
 const plainName = (name: string) => name.replace(/\s*\([^)]*\)$/, "");
 
 /** Why you have it, in a few words. */
@@ -74,15 +77,15 @@ export function PieceReveal({ group, layers, onPutOn, onDone, onSkip }: {
   return (
     <div className="bgl-flow-center bgl-reveal">
       <div className="bgl-reveal-stage" data-on={on ? "" : undefined}>
-        <ProfileLook layers={on ? withIt : under} size={300} className="bgl-reveal-under" />
-        <ProfileLook layers={withIt} size={300} className="bgl-reveal-alone" />
-        <i className="bgl-sparkle" style={{ left: "18%", top: "14%" }} /><i className="bgl-sparkle" style={{ right: "16%", top: "30%" }} /><i className="bgl-sparkle" style={{ left: "26%", bottom: "20%" }} />
+        <ProfileLook layers={on ? withIt : under} size={LOOK_PX} className="bgl-reveal-under" />
+        <ProfileLook layers={withIt} size={LOOK_PX} className="bgl-reveal-alone" />
+        <i className="bgl-sparkle" /><i className="bgl-sparkle" /><i className="bgl-sparkle" />
       </div>
       <b className="bgl-reveal-title">{group.title}</b>
       <small className="bgl-reveal-note">{group.note}</small>
       {group.pieces.length > 1 && <div className="bgl-reveal-choices" role="group" aria-label="Choose one">
         {group.pieces.map((item) => <button type="button" key={item.id} className="bgl-thumb" aria-pressed={item.id === choice.id} aria-label={item.name} title={item.name}
-          disabled={on} onClick={() => setChoice(item)}><ProfileLook layers={previewLayers(under, { [item.slot]: item })} size={64} /></button>)}
+          disabled={on} onClick={() => setChoice(item)}><ProfileLook layers={previewLayers(under, { [item.slot]: item })} size={56} /></button>)}
       </div>}
       {problem && <p className="bgo-error" role="alert">{problem}</p>}
       <div className="bgl-reveal-actions">

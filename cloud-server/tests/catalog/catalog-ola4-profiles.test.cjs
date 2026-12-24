@@ -213,11 +213,11 @@ test('S5: la página pública dice el plan del dueño (solo su nombre y si es be
   const db = (subscription, grants) => ({ query: async (sql) => ({ rows: sql.includes('billing_subscription_state') ? (subscription ? [subscription] : []) : grants }) });
   assert.deepEqual(await publicPlanTag(db(null, []), 'u1'), { label: null, betaTester: false }, 'Free no se dice');
   const now = Date.parse('2027-01-15T00:00:00Z');
-  const grant = { id: 'g1', user_id: 'u1', plan_id: 'paid_entry', source: 'beta_tester', source_key: 'k', starts_at: new Date('2026-12-01T00:00:00Z'), expires_at: new Date('2027-03-31T23:59:59Z'), revoked_at: null };
+  const grant = { id: 'g1', user_id: 'u1', plan_id: 'highest_paid', source: 'beta_tester', source_key: 'k', starts_at: new Date('2026-12-01T00:00:00Z'), expires_at: new Date('2027-03-31T23:59:59Z'), revoked_at: null };
   const tester = await publicPlanTag(db(null, [grant]), 'u1', () => now);
   assert.deepEqual(Object.keys(tester), ['label', 'betaTester']);
   assert.equal(tester.betaTester, true);
-  assert.equal(tester.label, 'Producer');
+  assert.equal(tester.label, 'Studio');
   assert.equal((await publicPlanTag(db(null, [grant]), 'u1', () => Date.parse('2027-05-01T00:00:00Z'))).betaTester, false, 'acabada la beta ya no lo es');
 
   const profile = { user_id: 'owner', profile_id: 'profile', handle: 'purp4821', line: '', colors: '', public_beats: 0, public_folders: 0 };
@@ -225,9 +225,9 @@ test('S5: la página pública dice el plan del dueño (solo su nombre y si es be
   const libraryTx = { read: async (uid, callback) => callback({ uid, client: { query: async () => ({ rows: [profile] }) } }) };
   const base = { pool, libraryTx, sharedMedia: { issueSharedAccessMany: () => [] }, cursorSigner: signer };
   const asked = [];
-  const withPlan = createPublicGallery({ ...base, planTagOf: async (uid) => { asked.push(uid); return { label: 'Producer', betaTester: true }; } });
+  const withPlan = createPublicGallery({ ...base, planTagOf: async (uid) => { asked.push(uid); return { label: 'Studio', betaTester: true }; } });
   const seen = await withPlan.profile({ handle: 'purp4821' });
-  assert.deepEqual(seen.profile.plan, { label: 'Producer', betaTester: true });
+  assert.deepEqual(seen.profile.plan, { label: 'Studio', betaTester: true });
   assert.deepEqual(asked, ['owner']);
   assert.deepEqual(Object.keys(seen).sort(), ['profile', 'viewer'], 'el id del dueño no sale');
   assert.equal('plan' in (await createPublicGallery(base).profile({ handle: 'purp4821' })).profile, false);

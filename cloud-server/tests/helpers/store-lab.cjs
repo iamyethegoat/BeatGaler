@@ -1,0 +1,112 @@
+'use strict';
+// Ola 7 · la tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
+// y dos DOBLES, Stripe (un objeto con los métodos de store/stripe.js; la firma del webhook sí es la real) y Telegram (FAKE).
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const { insertDoorInTx } = require('../../catalog/door-store');
+const { ensureProfileInTx } = require('../../catalog/profiles');
+const { createLibraryTx } = require('../../catalog/library-tx');
+const { createInbox } = require('../../social/inbox');
+const { buildStoreServices } = require('../../store');
+const { signPayload } = require('../../store/stripe');
+const licenses = require('../../store/licenses');
+const { modules, nativeLibrary, hdrOf, drain, sharing, key, sha } = require('./catalog-copies-lab.cjs');
+const { testKeyring } = require('./catalog-file-keys.cjs');
+
+const SECRET = 'whsec_test_0123456789abcdef';
+const WEB = 'https://beatgaler.com';
+
+// → { shop(opciones), seedBeat(m, lib, nombre), stop() } sobre ese pool (migraciones aplicadas y laboratorio preparado).
+function storeLab(pool) {
+const stops = [];
+const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
+
+// El doble de Stripe: anota lo que la tienda le pide. Una cuenta nueva queda lista para cobrar al consultarla.
+function stripeDouble() {
+  let n = 0;
+  const d = { accounts: [], sessions: [], refunds: [], failNext: null,
+    async createAccount({ country, userId }) { const id = `acct_T${++n}${crypto.randomBytes(4).toString('hex')}`; d.accounts.push({ id, country, userId }); return { id }; },
+    async createAccountLink({ account, returnUrl }) { return { url: `https://connect.stripe.test/setup/${account}?return=${encodeURIComponent(returnUrl)}` }; },
+    async retrieveAccount(account) { return { id: account, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true, country: 'MX' }; },
+    async createCheckoutSession(input) {
+      if (d.failNext) { const e = d.failNext; d.failNext = null; throw e; }
+      const id = `cs_test_${++n}${crypto.randomBytes(4).toString("hex")}`; d.sessions.push({ id, ...input }); return { id, url: `https://checkout.stripe.test/${id}` };
+    },
+    async refundPayment(input) { d.refunds.push(input); return { id: `re_${++n}` }; },
+  };
+  return d;
+}
+
+// Un beat subido como el navegador: MP3 (MASTER), WAV (FILES:0) y, si se pide, stems (FILES:1) y proyecto (PROJECT).
+async function seedBeat(m, lib, name, { stems = false } = {}) {
+  const hdr = hdrOf(lib);
+  const files = [['m0', 'MASTER', 'MASTER', 'beat.mp3', 'audio/mpeg'], ['w0', 'FILES:0', 'WAV', 'beat.wav', 'audio/wav'], ...(stems ? [['s0', 'FILES:1', 'STEMS', 'stems.zip', 'application/zip']] : [])]
+    .map(([partKey, slotKey, role, filename, mime]) => ({ partKey, slotKey, role, filename, mime, bytes: crypto.randomBytes(3000) }));
+  const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', metadata: { name, bpm: '140', tags: ['drill'] },
+    parts: files.map((f) => ({ partKey: f.partKey, slotKey: f.slotKey, role: f.role, partIndex: 0, size: f.bytes.length, sha256: sha(f.bytes), filename: f.filename, mime: f.mime })) } });
+  for (const f of files) {
+    const cap = await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: f.partKey });
+    assert.equal((await m.transport.uploadPart({ ...hdr, token: cap.token, stream: Readable.from([f.bytes]) })).status, 200);
+  }
+  await drain(m, pool, lib, ['TRANSFER_VERIFY']);
+  assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+  return op.beatId;
+}
+
+// La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US' } = {}) {
+  const m = modules(pool);
+  const stripe = stripeDouble();
+  const mails = [];
+  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers }, webOrigin: WEB, stripe,
+    inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
+  stops.push(svc.stop);
+  let evt = 0;
+  // Un evento firmado como lo firma Stripe; se recibe y se vacía la bandeja. → { received, results }
+  async function send(type, object, { account, id = `evt_${crypto.randomBytes(6).toString('hex')}${++evt}`, created = Math.floor(Date.now() / 1000), signature } = {}) {
+    const rawBody = Buffer.from(JSON.stringify({ id, type, created, account, data: { object } }));
+    const received = await svc.webhooks.receive({ rawBody, signatureHeader: signature ?? signPayload({ rawBody, secret: SECRET }) });
+    const results = [];
+    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
+    return { id, received, results };
+  }
+  const retryNow = async () => {
+    await pool.query("UPDATE store_webhook_events SET next_attempt_at = now() WHERE state = 'RECEIVED'");
+    const results = [];
+    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
+    return results;
+  };
+  // Un productor listo para cobrar, con perfil público.
+  async function seller(name = 'Ana Seller', country = 'mx') {
+    const lib = await nativeLibrary(pool);
+    await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(lib.userId, { era: lib.era, epoch: lib.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
+    lib.handle = (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
+    const link = await svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
+    assert.match(link.url, /^https:\/\/connect\.stripe\.test\//);
+    assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
+    lib.account = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [lib.userId])).provider_account_id;
+    return lib;
+  }
+  // Un beat público a la venta con esas licencias ({TIER: precio | null = sugerido}).
+  async function forSale(lib, name, tiers, { stems = false } = {}) {
+    const beatId = await seedBeat(m, lib, name, { stems });
+    await sharing(pool, lib, beatId, 'PUBLIC');
+    await svc.store.putListing({ ...hdrOf(lib), beatId, tiers: Object.fromEntries(Object.entries(tiers).map(([t, p]) => [t, p === null ? {} : { priceMinor: p }])) });
+    return beatId;
+  }
+  const buy = (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, termsVersion: licenses.TERMS_VERSION, accept: true,
+    legalName: 'Bo Buyer', country: 'us', email: 'bo@buyer.invalid', ip: '203.0.113.9', ua: 'test-agent', limitKey: `k-${crypto.randomUUID()}`, ...over });
+  const tokenOf = (order) => order.orderPath.split('/').pop();
+  // El «pagado» de Stripe para un pedido, tal como lo creó la tienda (lo que cambie `over` es lo que falsea la prueba).
+  const paidEvent = (order, over = {}) => {
+    const s = stripe.sessions.find((x) => x.orderId === order.orderId);
+    return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
+  };
+  const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
+  return { m, stripe, mails, ...svc, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
+}
+return { shop, seedBeat, stop: () => Promise.all(stops.map((stop) => stop())) };
+}
+
+module.exports = { storeLab, SECRET, WEB };

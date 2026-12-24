@@ -139,11 +139,11 @@ async function start(boot) {
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
   const { stopMembershipMonitor, stopInboxSweep, ...catalogServices } = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName,
+    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName, sendMail: typeof mailNotifier === 'function' ? mailNotifier : null,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
   // The drawer membership monitor and the hourly Inbox sweep stop before PostgreSQL closes (beforeClose).
-  stopCatalogTimers = () => Promise.all([stopMembershipMonitor?.(), stopInboxSweep?.()]);
+  stopCatalogTimers = () => Promise.all([stopMembershipMonitor?.(), stopInboxSweep?.(), catalogServices.store?.stop()]);
   prepareCloudCatalog(catalogServices);
   // T25: INDEX retirado del runtime. PostgreSQL es la única autoridad del catálogo.
   if (pool) {

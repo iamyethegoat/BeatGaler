@@ -87,3 +87,28 @@ test('the share entry does not load the gallery, the session or the fetch bounda
   const offenders = modules.filter((id) => !SHARED_FROM_LIBRARY.has(id) && forbidden.some((re) => re.test(id)));
   assert.deepEqual(offenders, []);
 }));
+
+test('the logo: both pages, the manifest and /favicon.ico name files that are served as what they are, at the size they say', () => withDevServer(async (_server, origin) => {
+  const image = async (address, sizes) => {
+    const served = await fetch(origin + new URL(address, 'https://beatgaler.com').pathname);
+    const type = served.headers.get('content-type');
+    assert.match(type, /^image\//, address);
+    const bytes = Buffer.from(await served.arrayBuffer());
+    if (type === 'image/png') {
+      assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, sizes, address);
+    }
+  };
+  for (const page of ['/', '/p/AbCdEfGhIjKlMnOpQrStUv']) {
+    const { document } = new JSDOM(await (await fetch(origin + page)).text()).window;
+    const icons = [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')];
+    assert.equal(icons.length, 4, page);
+    for (const link of icons) await image(link.getAttribute('href'), link.rel === 'apple-touch-icon' ? '180x180' : link.getAttribute('sizes'));
+    const preview = document.querySelector('meta[property="og:image"]').content;
+    assert.match(preview, /^https:\/\/beatgaler\.com\//, 'a preview needs the whole address');
+    await image(preview, '1200x630');
+  }
+  await image('/favicon.ico');
+  const manifest = await (await fetch(`${origin}/manifest.json`)).json();
+  for (const icon of manifest.icons) await image(icon.src, icon.sizes);
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable'));
+}));

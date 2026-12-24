@@ -47,7 +47,7 @@ export const betaDate = (at: number, year = true) => new Date(at).toLocaleDateSt
 
 /** What the person is told after opening a beta link. */
 export function betaClaimNotice(claim: BetaClaim): Notice {
-  if (claim.result === "ok") return successNotice(`You're a beta tester. Producer is free until ${betaDate(claim.until)}.`);
+  if (claim.result === "ok") return successNotice(`You're a beta tester. Studio is free until ${betaDate(claim.until)}.`);
   return infoNotice(claim.result === "invalid" ? "This beta link was already used or isn't valid." : "The beta has ended.");
 }
 

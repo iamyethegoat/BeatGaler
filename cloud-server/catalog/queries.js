@@ -509,14 +509,14 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
              JOIN catalog_folders f ON f.user_id = s.owner_user_id AND f.folder_id = s.folder_id
              WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id) AS folder,
           (SELECT json_build_object('sourceBeatId', c.source_beat_id, 'userId', u.id, 'handle', coalesce(p.handle, u.username))
-             FROM catalog_beat_copies c LEFT JOIN users u ON u.id = c.source_owner_id
+             FROM catalog_beat_copies c LEFT JOIN users u ON u.id = c.source_owner_id AND NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id)
              LEFT JOIN catalog_public_profiles p ON p.user_id = u.id AND ${publicProfileSql()}
              WHERE c.user_id = b.user_id AND c.generation_id = b.generation_id AND c.beat_id = b.beat_id AND c.state = 'ACTIVE') AS copy_source
         FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.beat_id = $3 AND b.state IN ('ACTIVE', 'TRASH', 'PURGING')`, [uid, lib.active_generation_id, beatId]);
       const row = r.rows[0];
       if (!row) throw new CatalogQueryError('NOT_FOUND', 404, 'beat is not accessible', {});
       const dto = itemDto(row);
-      // Ola 5: procedencia de una copia guardada; source null si la cuenta del autor ya no existe (la Web dice «Deleted account»).
+      // Ola 5: procedencia de una copia guardada; source null si el autor borró su cuenta (la Web dice «Deleted account»).
       const src = row.copy_source;
       const copy = dto.copy && { ...dto.copy, sourceBeatId: src.sourceBeatId, source: src.userId === null ? null : { userId: src.userId, handle: src.handle } };
       // Ola 4: su carpeta (como mucho una) o null.

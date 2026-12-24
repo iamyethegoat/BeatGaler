@@ -197,7 +197,7 @@ try {
       // en cuanto hay página (frío: la sesión aún se está vinculando); con --settle, cuando la cabecera del primer beat ya está leída.
       if (settleMs) await sleep(settleMs);
       const playCold = await ex(async (to) => {
-        const b = [...document.querySelectorAll('.sm-acts button')].find((x) => x.textContent.trim() === 'Play'); if (!b) return { error: 'no-play-button' };
+        const b = [...document.querySelectorAll('.sm-acts button')].find((x) => (x.ariaLabel ?? x.textContent.trim()) === 'Play'); if (!b) return { error: 'no-play-button' };
         const t0 = performance.now(); b.click();
         for (;;) { const a = window.__v09Audio; if (a && !a.paused && a.currentTime > 0.05 && a.readyState >= 3 && !a.error) return { ms: Math.round(performance.now() - t0), sinceNavMs: Math.round(performance.now()), src: (a.currentSrc || '').slice(0, 5), duration: a.duration };
           if (performance.now() - t0 > to) return { timeout: true, err: a && a.error ? a.error.code : null, t: a ? a.currentTime : null, ready: a ? a.readyState : null, paused: a ? a.paused : null }; await new Promise((r) => setTimeout(r, 5)); }
@@ -214,7 +214,7 @@ try {
       }, frac, 60000);
       const seeks = []; for (const f of [0.6, 0.8, 0.1]) seeks.push(await seekTo(f));
       rec(`VISITOR-SEEK-${tag}`, seeks.every((s) => s.ok) ? 'PASS' : 'FAIL', { seeks, mode });
-      const pause = await ex(async () => { const b = [...document.querySelectorAll('.sm-acts button')].find((x) => x.textContent.trim() === 'Pause'); b?.click(); const a = window.__v09Audio; await new Promise((r) => setTimeout(r, 700)); const paused = a.paused; const t = a.currentTime; const p = [...document.querySelectorAll('.sm-acts button')].find((x) => x.textContent.trim() === 'Play'); p?.click(); await new Promise((r) => setTimeout(r, 1200)); return { paused, resumed: !a.paused && a.currentTime > t }; });
+      const pause = await ex(async () => { const b = [...document.querySelectorAll('.sm-acts button')].find((x) => (x.ariaLabel ?? x.textContent.trim()) === 'Pause'); b?.click(); const a = window.__v09Audio; await new Promise((r) => setTimeout(r, 700)); const paused = a.paused; const t = a.currentTime; const p = [...document.querySelectorAll('.sm-acts button')].find((x) => (x.ariaLabel ?? x.textContent.trim()) === 'Play'); p?.click(); await new Promise((r) => setTimeout(r, 1200)); return { paused, resumed: !a.paused && a.currentTime > t }; });
       rec(`VISITOR-PAUSE-RESUME-${tag}`, pause.paused && pause.resumed ? 'PASS' : 'FAIL', pause);
 
       if (isPack && open.beats.length > 1) {

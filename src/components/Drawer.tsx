@@ -565,7 +565,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <List>
                   {FILE_SLOTS.map(({ kind, title }) => {
                     const filename = reviewSlotNames[kind];
-                    return fileRow(title, filename || (kind === "MASTER" ? <span className="bgo-pending" data-tone="error">Required MP3</span> : "Optional"), !!filename, () => void handleReviewSlotPick(kind));
+                    // A WAV brings its own MP3: while it is being made nothing is missing.
+                    const making = kind === "MASTER" && !!reviewSlotNames.WAV && !platform.importer.preparationFailure(beat.id);
+                    return fileRow(title, filename || (making ? "Making the MP3…" : kind === "MASTER" ? <span className="bgo-pending" data-tone="error">Required MP3</span> : "Optional"), !!filename, () => void handleReviewSlotPick(kind));
                   })}
                 </List>
                 <p className="bgo-note">Each file is stored as one Cloud file. Nothing is uploaded until you save.</p>

@@ -2,9 +2,11 @@
 //  - A card carries itself; with beats selected, a selected card carries the whole selection (only beats this page holds: after Select All with
 //    more than the page, the owner is asked to pick them one by one, as «Add to folder» does).
 //  - A friend's beat never moves (it changes only through Edit); a card still uploading has no beat to move.
-//  - The places are my folder piles and the packs of the Quick Packs row (never a friend's folder).
+//  - The places are my folder piles, the packs of the Quick Packs row (never a friend's folder) and, outside a folder, another beat of
+//    mine: a new folder is made with them. On a computer it is made at once and opens with its name ready to type (as on an iPhone's home
+//    screen); on a phone its name is asked first, because the keyboard only comes up with the finger that let go.
 //  - Phone: the hold opens the card's menu first (the card answers `beatcard:hold`), and the card it lifts is what the finger carries; a
-//    beat also lands on another beat of mine or on the tray's «New folder», and a new folder is made with them.
+//    beat also lands on the tray's «New folder».
 import { useRef, type RefObject } from "react";
 import { takeLift } from "../../phone/PhoneHoldMenu";
 import { errorNotice, type Notice } from "../../../lib/notice";
@@ -13,19 +15,22 @@ import { useBeatDrag, type BeatDropTarget } from "./useBeatDrag";
 interface Places {
   dropTarget(id: string): string | null;
   drop(id: string, beatIds: readonly string[], fromSelection: boolean): void;
-  /** Folders only: a new folder with these beats. */
-  createWith?(beatIds: readonly string[], fromSelection: boolean): void;
+}
+interface FolderPlaces extends Places {
+  /** A folder is open: a beat is not dropped on another there. */ inFolder: boolean;
+  /** Asks the name of a new folder with these beats. */ createWith(beatIds: readonly string[], fromSelection: boolean): void;
+  /** Makes the new folder and opens it on its name. */ createOpen(beatIds: readonly string[], fromSelection: boolean): void;
 }
 
 export function useGalleryBeatDrag({ scrollerRef, enabled, phone = false, known, selection, isShared, folders, packs, notify, rejectOffline }: {
   scrollerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
-  /** Phone: holding a beat opens its menu, and a beat can be dropped on another (F4). */ phone?: boolean;
+  /** Phone: holding a beat opens its menu, and its folders come down in the tray (F4). */ phone?: boolean;
   /** The beat is one of the Gallery's cards (not an upload in progress). */
   known(beatId: string): boolean;
   selection: { count: number; isSelected(beatId: string): boolean; beatIds: readonly string[] };
   isShared(beatId: string): boolean;
-  folders: Places | null; packs: Places | null;
+  folders: FolderPlaces | null; packs: Places | null;
   notify(notice: Notice): void; rejectOffline(action: string): boolean;
 }) {
   // Whether the beats held now came from the selection (the drop ends it, as the dock's actions do). Kept across renders: a drag outlives them.
@@ -50,14 +55,16 @@ export function useGalleryBeatDrag({ scrollerRef, enabled, phone = false, known,
       if (pack && packs?.dropTarget(pack)) return { kind: "pack", id: pack };
       const folder = node.closest<HTMLElement>("[data-folder-card]")?.dataset.folderCard;
       if (folder && folders?.dropTarget(folder)) return { kind: "folder", id: folder };
-      if (!phone || !folders?.createWith) return null;
+      if (!folders) return null;
       if (node.closest("[data-new-folder]")) return { kind: "new", id: "" };
+      if (folders.inFolder) return null;
       const beat = node.closest<HTMLElement>("[data-beat-card-id]")?.dataset.beatCardId;
       return beat && known(beat) && !isShared(beat) ? { kind: "beat", id: beat } : null;
     },
     drop(target, beatIds) {
       if (rejectOffline(target.kind === "pack" ? "Adding to a Quick Pack" : "Adding to a folder")) return;
-      if (target.kind === "beat" || target.kind === "new") folders?.createWith?.(target.kind === "beat" ? [...beatIds, target.id] : beatIds, fromSelection.current);
+      if (target.kind === "new") folders?.createWith(beatIds, fromSelection.current);
+      else if (target.kind === "beat") folders?.[phone ? "createWith" : "createOpen"]([...beatIds, target.id], fromSelection.current);
       else (target.kind === "pack" ? packs : folders)?.drop(target.id, beatIds, fromSelection.current);
     },
   });
