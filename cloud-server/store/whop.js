@@ -15,7 +15,7 @@ const TIMEOUT_MS = 15_000;
 const SIGNATURE_TOLERANCE_S = 300;
 // Los países que se cobran por Whop: los 27 de la Unión Europea y el Reino Unido. Nunca van por Stripe.
 const EUROPE = Object.freeze(new Set(['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GB', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK']));
-const TAX_CATEGORY = 'bundle'; // la que aplica el tipo general; «downloads» es la de los libros digitales
+const TAX_CATEGORY = 'bundle'; // la que corresponde a una licencia de música; si Whop pone otra, no se vende
 const CARD_ONLY = Object.freeze({ enabled: ['card'], include_platform_defaults: false });
 const ID_RE = { account: /^biz_[A-Za-z0-9]{1,64}$/, product: /^prod_[A-Za-z0-9]{1,64}$/, variant: /^plan_[A-Za-z0-9]{1,64}$/, payment: /^pay_[A-Za-z0-9]{1,64}$/ };
 const isWhopAccount = (account) => ID_RE.account.test(String(account));

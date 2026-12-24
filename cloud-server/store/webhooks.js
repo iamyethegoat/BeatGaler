@@ -157,7 +157,7 @@ function createStoreWebhooks({ store, delivery, secret = null, whopSecret = null
           billing_country = $4, billing_region = $5, card_country = $6 WHERE order_id = $1`,
       [orderId, p.id, typeof p.session === 'string' ? p.session.slice(0, 128) : null, p.country, p.region, p.card]);
       await recordEvent(client, orderId, 'PAID', { detail: { amountMinor: o.amount_minor } });
-      if (europe && p.taxMinor === 0) await recordEvent(client, orderId, 'TAX_ZERO', {}); // p. ej. compra una empresa con su NIF: se entrega
+      if (europe && p.taxMinor === 0) await recordEvent(client, orderId, 'TAX_ZERO', {}); // p. ej. compra una empresa: se entrega y se anota
       // Por Stripe solo pagan los países abiertos, y nunca los de EUROPE: decide la facturación, y una tarjeta europea también cierra la
       // puerta. Otra tarjeta de un país cerrado se anota para el operador (CONTRATO §3). En Whop vale cualquier dirección.
       if (!europe) {
