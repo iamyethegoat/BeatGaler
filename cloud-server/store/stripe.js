@@ -74,13 +74,31 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después; sin nombre visible Stripe no deja abrir
     // su página de pago. Un país donde Stripe no abre cuentas → StripeError('COUNTRY_UNSUPPORTED').
     // replaces: la cuenta anterior de ese productor, a la que Stripe ya no da acceso → es otra petición (otra cuenta).
-    async createAccount({ country, userId, displayName, replaces = null }) {
-      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${crypto.createHash('sha256').update(JSON.stringify([userId, String(country).toLowerCase(), displayName, ...(replaces ? [replaces] : [])])).digest('hex')}`, json: {
+    // handle, profileUrl: su @ y la dirección pública de su perfil. Con ellos la cuenta nace con lo que ya sabemos (web, qué vende, categoría,
+    // texto del cargo), para que el alta de Stripe no se lo pregunte. Nada privado: ni correo ni teléfono, ni si es persona o empresa.
+    // Si Stripe rechaza alguno de esos datos opcionales, la cuenta se crea sin ellos.
+    async createAccount({ country, userId, displayName, replaces = null, handle = null, profileUrl = null }) {
+      const body = (known) => ({
         display_name: displayName, dashboard: 'full', identity: { country: String(country).toLowerCase() },
-        configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
-        defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
+        configuration: { merchant: { capabilities: { card_payments: { requested: true } }, ...(known && {
+          mcc: '5815', // bienes digitales: libros, películas, música
+          // Lo que el comprador ve en su extracto: 5 a 22 caracteres, sin < > \ ' " *; el prefijo, 2 a 10.
+          statement_descriptor: { descriptor: `BEATGALER ${String(handle).toUpperCase().replace(/[^A-Z0-9._]/g, '')}`.slice(0, 22).trim(), prefix: 'BEATGALER' },
+          support: { url: profileUrl },
+        }) } },
+        defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' },
+          ...(known && { profile: { business_url: profileUrl, product_description: 'Beat licenses (digital music files) sold through BeatGaler.' } }) },
         metadata: { beatgaler_user_id: userId },
-      } });
+      });
+      // La clave resume la petición entera: repetir la misma devuelve la misma cuenta, y un cuerpo distinto nunca choca con el anterior.
+      const create = (json) => call('POST', '/v2/core/accounts', { json,
+        idempotencyKey: `bg-seller-${crypto.createHash('sha256').update(JSON.stringify([userId, replaces, json])).digest('hex')}` });
+      const known = Boolean(handle && profileUrl);
+      let a;
+      try { a = await create(body(known)); } catch (error) {
+        if (!known || !(error instanceof StripeError) || error.status !== 400 || error.code === 'COUNTRY_UNSUPPORTED') throw error;
+        a = await create(body(false));
+      }
       return { id: a.id };
     },
     // El alta alojada por Stripe; el enlace sirve una vez y caduca en minutos.

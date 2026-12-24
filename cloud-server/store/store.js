@@ -251,7 +251,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       if (!handle) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
       const noStripe = () => conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
       let account;
-      try { account = await api.createAccount({ country: countryOf(country), userId, displayName: name }); } catch (error) {
+      try { account = await api.createAccount({ country: countryOf(country), userId, displayName: name, handle, profileUrl: `${webOrigin}/${handle}` }); } catch (error) {
         // Stripe no abre cuentas en ese país, aunque esté en nuestra lista: el mismo aviso que un país cerrado.
         if (error && error.code === 'COUNTRY_UNSUPPORTED') throw noStripe();
         throw providerError(error);
@@ -274,7 +274,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
         }
         if (gone) {
           let account;
-          try { account = await api.createAccount({ country: s.country, userId, displayName: name, replaces: s.provider_account_id }); } catch (error) { throw providerError(error); }
+          try { account = await api.createAccount({ country: s.country, userId, displayName: name, replaces: s.provider_account_id, handle: s.handle, profileUrl: `${webOrigin}/${s.handle}` }); } catch (error) { throw providerError(error); }
           await pool.query(`UPDATE store_sellers SET provider_account_id = $2, charges_enabled = false, payouts_enabled = false, details_submitted = false, disconnected_at = NULL, updated_at = now()
             WHERE user_id = $1`, [userId, account.id]);
           s = (await pool.query(SELLER_SQL, [userId])).rows[0];
