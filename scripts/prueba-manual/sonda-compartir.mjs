@@ -36,8 +36,8 @@ const MP3S = fs.readdirSync(path.join(ROOT, 'dev-beats')).map((dir) => path.join
 const beat = ([beatId, name, bpm, key, n]) => ({ beatId, name, bpm, key, color: null, color2: null, hasArtwork: !!coverOf(n),
   files: [{ slot: 'MASTER', filename: `${name}.mp3`, mime: 'audio/mpeg', plainSize: fs.statSync(MP3S[n % MP3S.length]).size }] });
 const pageOf = (kind) => kind === 'pack'
-  ? { kind: 'PACK', title: 'Dark pack', ownerName: 'purp', expiresAt: null, beats: DEMO.map(beat) }
-  : { kind: 'LINK', title: 'Kairo', ownerName: 'purp', expiresAt: null, beats: [beat(DEMO[1])] };
+  ? { kind: 'PACK', title: 'Dark pack', ownerName: 'purp', ownerId: 'sonda', expiresAt: null, beats: DEMO.map(beat) }
+  : { kind: 'LINK', title: 'Kairo', ownerName: 'purp', ownerId: 'sonda', expiresAt: null, beats: [beat(DEMO[1])] };
 
 const TOKEN_SLOW = 'SondaSlowAbCdEfGhIjKlM';
 const TOKEN_GONE = 'SondaGoneAbCdEfGhIjKlM';
@@ -65,9 +65,10 @@ const media = {
   async read(file, offset, length) { return (await bytes(file.beatId)).slice(offset, offset + length); },
   async download(file) { return new Blob([await bytes(file.beatId)], { type: "audio/mpeg" }); },
   async artworkUrl(beatId) { return page.beats.find((b) => b.beatId === beatId)?.hasArtwork ? "/__sonda/portada/" + beatId : null; },
+  async artworkIdle() {},
   close() {},
 };
-const session = { page, media, audio: new Audio(), played() {}, downloaded() {}, onBusy(listener) { if (state === "busy") listener(600000); return () => {}; } };
+const session = { page, report: { doorToken: "sonda" }, media, audio: new Audio(), played() {}, downloaded() {}, onBusy(listener) { if (state === "busy") listener(600000); return () => {}; } };
 createRoot(document.getElementById("root")).render(createElement(SharePackPage, { session }));
 </script></body></html>`;
 }
@@ -133,18 +134,18 @@ const results = [];
 try {
   for (const [device, { args, mobileEmulation }] of DEVICES) {
     const browser = await remote({ logLevel: 'error', capabilities: {
-      browserName: 'chrome', 'wdio:chromedriverOptions': { binary: chromedriver },
+      browserName: 'chrome', 'goog:loggingPrefs': { browser: 'ALL' }, 'wdio:chromedriverOptions': { binary: chromedriver },
       'goog:chromeOptions': { binary: chromeBinary, args: ['--headless=new', '--mute-audio', '--no-first-run', ...args], ...(mobileEmulation ? { mobileEmulation } : {}) },
     } });
     try {
       for (const [name, route, action] of SHOTS) {
         await browser.url(APP + route);
         const loaded = name.endsWith('loading') ? 'main[aria-busy="true"]' : name.endsWith('unavailable') ? '.sm-gone [role="alert"]' : '.sm h1';
-        await browser.$(loaded).waitForExist({ timeout: 30_000 });
+        await browser.$(loaded).waitForExist({ timeout: 30_000 }).catch(async (error) => { console.error(name, (await browser.getLogs('browser')).map((entry) => entry.message.slice(0, 300))); throw error; });
         if (action === 'play') {
           await browser.$('.sm-acts .bg-btn').click();
           await browser.$('.bg-playbar').waitForExist({ timeout: 20_000 });
-          if (!name.endsWith('busy')) await browser.waitUntil(() => browser.execute(() => [...document.querySelectorAll('.sm-acts .bg-btn')].some((b) => b.textContent === 'Pause')), { timeout: 20_000 });
+          if (!name.endsWith('busy')) await browser.waitUntil(() => browser.execute(() => [...document.querySelectorAll('.sm-acts .bg-btn')].some((b) => (b.ariaLabel ?? b.textContent) === 'Pause')), { timeout: 20_000 });
           await sleep(1_800);
         }
         await browser.waitUntil(() => browser.execute(() => [...document.images].every((img) => img.complete)), { timeout: 20_000 }).catch(() => {});
