@@ -4,10 +4,11 @@
   display: flex; gap: 10px; transition: transform var(--phone-move) var(--spring); }
 /* Selecting: the selection's own bar takes the place (the shell draws it before the player). */
 :root[data-phone] .bgs-dock ~ .bgp-dock { transform: translateY(calc(100% + 40px + var(--safe-bottom))); }
-:root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; padding: 0 6px 0 8px; overflow: hidden;
+:root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; overflow: hidden;
   touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
   background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
-:root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+:root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; }
+:root[data-phone] .bgp-mini > :first-child { flex: none; }
 :root[data-phone] .bgp-mini > .bg-btn > .bg-icon { width: 24px; height: 24px; color: var(--bg-text-1); }
 :root[data-phone] .bgp-add.bg-btn, :root[data-phone] .bgs-add.bg-btn { width: 56px; height: 56px; padding: 0; flex: none; }
 :root[data-phone] :is(.bgp-add, .bgs-add) > .bg-icon { width: 24px; height: 24px; }
@@ -59,18 +60,6 @@
   background: transparent; color: var(--bg-text-1); transition: transform 140ms var(--bg-ease), background-color 200ms; }
 :root[data-phone] .bgp-play:active { transform: scale(.86); background: var(--bg-fill-1); }
 :root[data-phone] .bgp-play > .bg-icon { width: 52px; height: 52px; }
-
-/* Volume: the real range input, drawn as the same thick bar (hidden where the browser keeps the volume to itself). */
-:root[data-phone] .bgp-volume { display: flex; align-items: center; gap: 12px; }
-:root[data-phone] .bgp-volume > .bg-playbar-symbol { opacity: .72; }
-:root[data-phone] .bgp-volume > input { flex: 1; min-width: 0; height: 30px; margin: 0; background: none; appearance: none; -webkit-appearance: none; touch-action: none; }
-:root[data-phone] .bgp-volume > input::-webkit-slider-runnable-track { height: 7px; border-radius: 4px;
-  background: linear-gradient(to right, var(--bg-text-1) calc(var(--v) * 100%), var(--bg-fill-3) 0); }
-:root[data-phone] .bgp-volume > input::-moz-range-track { height: 7px; border-radius: 4px; background: var(--bg-fill-3); }
-:root[data-phone] .bgp-volume > input::-moz-range-progress { height: 7px; border-radius: 4px; background: var(--bg-text-1); }
-:root[data-phone] .bgp-volume > input::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -11.5px; opacity: 0; }
-:root[data-phone] .bgp-volume > input::-moz-range-thumb { width: 30px; height: 30px; border: 0; opacity: 0; }
-
 
 /* The queue in a small sheet: the list is the sheet's own content, not a floating menu. */
 :root[data-phone] .bgp-list.bg-menu { width: auto; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }

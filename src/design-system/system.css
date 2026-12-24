@@ -22,19 +22,19 @@
 .bg-btn[data-icon-only][data-size="36"] { width: var(--bg-h-36); }
 .bg-btn[data-icon-only][data-size="48"] { width: var(--bg-h-48); }
 .bg-btn[data-variant="primary"] { background: var(--bg-primary); color: var(--bg-on-primary); padding: 0 22px; }
-.bg-btn[data-variant="primary"]:hover:not(:disabled) { background: var(--bg-primary-hover); }
+@media (hover: hover) { .bg-btn[data-variant="primary"]:hover:not(:disabled) { background: var(--bg-primary-hover); } }
 .bg-btn[data-variant="primary"]:disabled { background: var(--bg-fill-1); color: var(--bg-text-off); }
 .bg-btn[data-variant="primary"][data-size="36"] { padding: 0 16px; }
 .bg-btn[data-variant="danger"] { color: var(--bg-red); }
 .bg-btn[data-variant="confirm"] { background: var(--bg-red-solid); color: #fff; }
-.bg-btn[data-variant="confirm"]:hover:not(:disabled) { background: #ff5a50; }
+@media (hover: hover) { .bg-btn[data-variant="confirm"]:hover:not(:disabled) { background: #ff5a50; } }
 .bg-btn[data-variant="ghost"] { background: transparent; color: var(--bg-text-2); height: var(--bg-h-28); padding: 0 8px; font-size: 12px; font-weight: 500; }
-.bg-btn[data-variant="ghost"]:hover:not(:disabled) { background: var(--bg-fill-1); color: var(--bg-text-1); }
+@media (hover: hover) { .bg-btn[data-variant="ghost"]:hover:not(:disabled) { background: var(--bg-fill-1); color: var(--bg-text-1); } }
 .bg-btn[data-variant="bare"] { background: transparent; color: var(--bg-text-2); }
-.bg-btn[data-variant="bare"]:hover:not(:disabled) { background: var(--bg-fill-2); color: var(--bg-text-1); }
+@media (hover: hover) { .bg-btn[data-variant="bare"]:hover:not(:disabled) { background: var(--bg-fill-2); color: var(--bg-text-1); } }
 .bg-btn:is([data-variant="bare"], [data-variant="ghost"], [data-variant="danger"]):disabled { color: var(--bg-text-off); }
 .bg-btn[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
-.bg-btn[data-float]:hover:not(:disabled) { background: var(--bg-glass-float-hover); }
+@media (hover: hover) { .bg-btn[data-float]:hover:not(:disabled) { background: var(--bg-glass-float-hover); } }
 .bg-btn[data-float][data-variant="primary"] { background: var(--bg-primary); backdrop-filter: none; }
 .bg-btn[data-tone="youtube"] { color: var(--bg-youtube); }
 a.bg-btn { text-decoration: none; }
@@ -148,7 +148,7 @@ a.bg-btn { text-decoration: none; }
 .bg-card-name { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 13px; font-weight: 600; }
 .bg-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bg-card-more { margin-left: auto; width: 24px; height: 20px; padding: 0; border: 0; background: none; border-radius: 6px; color: var(--bg-text-3); font: inherit; letter-spacing: 1px; cursor: pointer; flex: none; }
-.bg-card-more:hover { color: var(--bg-text-1); background: var(--bg-fill-1); }
+@media (hover: hover) { .bg-card-more:hover { color: var(--bg-text-1); background: var(--bg-fill-1); } }
 .bg-card-line { display: flex; align-items: center; height: 18px; margin-top: 1px; }
 .bg-stars { display: inline-flex; align-items: center; gap: 2px; color: #fff; }
 .bg-stars svg { width: 11px; height: 11px; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; opacity: .88; }
