@@ -211,7 +211,7 @@ async function approved({ s = shop({ paypal: 'AR', taxes: 'DE,FR' }), tier = 'PR
 
 test('PayPal: una aprobación, dos cobros: la licencia al productor y el impuesto a la plataforma; al devolverla él, vuelve solo el impuesto', async () => {
   const { s, A, order, id, look } = await approved();
-  const [license, tax] = s.pp.calls.find((c) => c.route === 'POST /v2/checkout/orders').body.purchase_units;
+  const [license, tax] = s.pp.calls.findLast((c) => c.route === 'POST /v2/checkout/orders').body.purchase_units;
   assert.deepEqual([license.amount.value, license.payee, tax.reference_id, tax.amount, tax.payee, tax.custom_id, tax.invoice_id],
     ['49.00', { merchant_id: A.account }, 'tax', { currency_code: 'USD', value: '9.31' }, undefined, order.orderId, `${order.orderId}-tax`]);
   assert.deepEqual([(await page(s, order)).pay, (await page(s, order)).tax.taxMinor], [undefined, 931]);

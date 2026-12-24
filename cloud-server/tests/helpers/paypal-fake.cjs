@@ -48,7 +48,7 @@ function createPaypalFake() {
       const unit = [...orders.values()].flatMap((o) => o.purchase_units).find((u) => u.payments?.captures.some((c) => c.id === refunding));
       const done = unit?.payments.captures.find((c) => c.id === refunding);
       if (!done) return issue(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID');
-      if (unit.payee.merchant_id) return issue(403, 'NOT_AUTHORIZED', 'PERMISSION_DENIED'); // la del productor, como en el sandbox
+      if (unit.payee.merchant_id !== PLATFORM) return issue(403, 'NOT_AUTHORIZED', 'PERMISSION_DENIED'); // la del productor, como en el sandbox
       if (done.status === 'REFUNDED') return issue(422, 'UNPROCESSABLE_ENTITY', 'CAPTURE_FULLY_REFUNDED');
       if (done.status !== 'COMPLETED') return issue(422, 'UNPROCESSABLE_ENTITY', 'REFUND_NOT_ALLOWED');
       done.status = 'REFUNDED';
