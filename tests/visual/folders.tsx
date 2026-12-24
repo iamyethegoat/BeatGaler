@@ -134,6 +134,7 @@ if (looks) {
     return path.endsWith("/social/v1/inbox/summary") ? Promise.resolve(Response.json({ unread: 0, pendingRequests: 0, version: 1 }))
       : path.endsWith("/social/v1/inbox") ? Promise.resolve(Response.json({ next: null, items: store ? store.sold.slice(0, 2).map((sold, i) => ({ seq: 9 - i, kind: "SALE", actor: null, count: 1, unread: i === 0, createdAt: sold.paidAt, updatedAt: sold.paidAt, actions: [],
           subject: { orderId: sold.orderId, beatId: sold.beatId, name: sold.beatName, tier: sold.tier, amountMinor: sold.amountMinor, buyerName: sold.buyerName } })) : [] }))
+      : path.endsWith("/auth/account") ? Promise.resolve(Response.json({ user: { id: "u1", username: "purp4821", storage_ready: true, email: "sam@example.com", has_password: true, mfa_enabled: false } }))
       : path.endsWith("/plans/catalog") ? Promise.resolve(Response.json({ plans }))
       : path.endsWith("/plans/me") ? Promise.resolve(Response.json({ plan })) : real(input, init);
   }) as typeof fetch;

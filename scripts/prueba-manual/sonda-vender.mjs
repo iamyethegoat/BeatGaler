@@ -1,5 +1,5 @@
 // Tienda, lado del productor: capturas de Settings → Selling, «For sale» en Edit, «Sell» sobre una selección, las ventas y el aviso del
-// Inbox, en computadora (1440×900) y teléfono (390×844 y 320×640), oscuro y claro, sobre tests/visual/folders.html con `looks=1&store=…`
+// Inbox y borrar la cuenta, en computadora (1440×900) y teléfono (390×844 y 320×640), oscuro y claro, sobre tests/visual/folders.html con `looks=1&store=…`
 // (la Gallery real con dobles; ni Stripe ni Galer Cloud). Todo local.
 // Uso: node scripts/prueba-manual/sonda-vender.mjs <carpeta de salida fuera del repo> <carpeta temporal> [pc|tel|mini]
 import path from 'node:path';
@@ -55,10 +55,10 @@ async function session(name, [width, height], phone, run) {
     }, selector, value),
     bottom: () => browser.execute(() => { for (const node of document.querySelectorAll('.bgst-body, .bg-object, .bg-push-page')) node.scrollTop = 1e5; }),
     theme: (value) => browser.execute((value) => { localStorage.setItem('beatgaler:web-theme:v1', value); }, value),
-    settings: async () => {
+    settings: async (place = 'Selling') => {
       await tools.tap('button[aria-label="Account"]');
       if (!phone) await tools.tap('[role="menuitem"]', 'Settings');
-      await tools.tap(phone ? '.bgst-phone .bg-row' : '.bgst nav button', 'Selling');
+      await tools.tap(phone ? '.bgst-phone .bg-row' : '.bgst nav button', place);
     },
     edit: async (id) => { await tools.tap(`[data-beat-card-id="${id}"] .bg-card-title`); await sleep(1200); },
     select: async (ids) => { if (!phone) await tools.tap('button', 'Select'); else { await tools.tap(`[data-beat-card-id="${ids[0]}"] .bg-card-more`); await tools.tap('[role="menuitem"]', 'Select'); }
@@ -121,6 +121,12 @@ async function tour(t, { short = false } = {}) {
     await sleep(1200);
     await t.shot('15-inbox-aviso-de-venta');
   }
+  await t.open(page('READY'));
+  await t.settings('Account');
+  await t.shot('16-cuenta');
+  await t.tap('[data-settings-account-data] button', 'Delete');
+  await t.browser.execute(() => document.querySelector('[data-account-form="delete"]').scrollIntoView({ block: 'center' }));
+  await t.shot('17-borrar-cuenta');
 }
 const only = process.argv[4];
 const runs = {

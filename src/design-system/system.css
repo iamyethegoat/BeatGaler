@@ -108,7 +108,10 @@ a.bg-btn { text-decoration: none; }
 .bg-row-meta[data-tone="money"] { color: var(--bg-green); font-weight: 600; font-size: 14px; }
 .bg-row-dot { position: absolute; left: -1px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--bg-blue); box-shadow: 0 0 10px 1px rgba(109, 180, 255, .8); }
 .bg-row > .bg-row-remove { opacity: 0; }
-.bg-row:hover > .bg-row-remove, .bg-row > .bg-row-remove:focus-visible { opacity: 1; }
+/* In an object its place would read as a crooked margin, and a finger has no hover to bring it out: there it is always in sight. */
+.bg-object .bg-row > .bg-row-remove { opacity: .45; }
+@media (hover: none) { .bg-row > .bg-row-remove { opacity: .45; } }
+.bg-row:hover > .bg-row-remove, .bg-object .bg-row:hover > .bg-row-remove, .bg-row > .bg-row-remove:focus-visible { opacity: 1; }
 
 /* Field: sunk inside an object, glass when it floats. */
 .bg-field { height: var(--bg-h-44); border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--bg-text-3); min-width: 0; transition: box-shadow var(--bg-fast) var(--bg-ease); }

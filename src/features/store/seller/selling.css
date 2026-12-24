@@ -27,7 +27,7 @@
 .bgsl-row small > [data-tone="money"] { color: var(--bg-green); font-weight: 600; }
 
 /* Settings → Selling. */
-.bgsl-lead { margin: 0 8px; font-size: 13px; line-height: 1.5; color: var(--bg-text-2); }
+.bgsl-lead { margin: 0 8px; font-size: 13px; line-height: 1.5; text-wrap: balance; color: var(--bg-text-2); }
 .bgsl-setup { display: grid; gap: 16px; }
 .bgsl-setup > .bg-btn { justify-self: start; min-width: 180px; }
 .bgsl-setup > .bgst-status { padding: 0 8px; }
