@@ -1,9 +1,12 @@
 // The store on a public profile (Wave 7): the prices of the beats on screen and the way to buy them. There is no store page: the profile is it.
 // The page is wrapped once with <BeatStore>; a card shows <BeatPrice>, and the beat's own window <BuyBeat>. Without a price for a beat — the owner does
-// not sell it, or the store is off (the server answers 404 to everything) — both render nothing and the profile stays exactly as it was.
+// not sell it, or there is no store, and then nothing is asked — both render nothing and the profile stays exactly as it was.
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../design-system/components";
-import { isStoreNotFound, money, storeClient, type BeatPrice as Price, type LicenseTier, type StoreClient } from "../storeClient";
+import { readWebCsrfToken } from "../../../lib/webCsrfToken";
+import { createBuyerApi, type BuyerApi } from "../buyerApi";
+import { money, type LicenseTier } from "../licenses";
+import { storeClient, type BeatPrice as Price, type StoreClient } from "../storeClient";
 import type { PublicBeat } from "../../profile/publicProfileApi";
 import "./store.css";
 
@@ -11,34 +14,32 @@ const loadSheet = () => import("./LicenseSheet");
 const LicenseSheet = lazy(loadSheet);
 /** Most beats whose price is asked for at once (the server's limit). */
 const PRICES_MAX = 48;
+/** The session of a public page is only its cookies. */
+const visitorBuyer = createBuyerApi({ csrf: readWebCsrfToken, token: () => null, baseUrl: () => "/beatgaler-api" });
 
 interface Shelf { prices: Readonly<Record<string, Price>>; ask(beatId: string): void; buy: ((beat: PublicBeat) => void) | null }
 const ShelfContext = createContext<Shelf | null>(null);
 
-function usePrices(client: StoreClient, handle: string) {
+function usePrices(client: StoreClient, handle: string, open: boolean) {
   const [prices, setPrices] = useState<Readonly<Record<string, Price>>>({});
   const asked = useRef(new Set<string>());
   const waiting = useRef<string[]>([]);
-  const off = useRef(false);
   const ask = useCallback((beatId: string) => {
-    if (off.current || asked.current.has(beatId)) return;
+    if (!open || asked.current.has(beatId)) return;
     asked.current.add(beatId);
     waiting.current.push(beatId);
     // The cards of a page mount together: their prices travel in one request.
     if (waiting.current.length === 1) queueMicrotask(() => {
       const beatIds = waiting.current;
       waiting.current = [];
-      for (let from = 0; from < beatIds.length && !off.current; from += PRICES_MAX) {
+      for (let from = 0; from < beatIds.length; from += PRICES_MAX) {
         const some = beatIds.slice(from, from + PRICES_MAX);
         void client.prices(handle, some).then(found => {
           if (Object.keys(found.prices).length) setPrices(known => ({ ...known, ...found.prices }));
-        }, (error: unknown) => {
-          if (isStoreNotFound(error)) off.current = true; // no store here: nothing else is asked
-          else for (const id of some) asked.current.delete(id);
-        });
+        }, () => { for (const id of some) asked.current.delete(id); });
       }
     });
-  }, [client, handle]);
+  }, [client, handle, open]);
   return { prices, ask };
 }
 
@@ -48,14 +49,14 @@ function askedTier(): LicenseTier | "" | null {
   return value === null ? null : /^[A-Z]+$/.test(value) ? value as LicenseTier : "";
 }
 
-export function BeatStore({ handle, isOwner, signedIn, coverOf, beat, client = storeClient, children }: {
-  handle: string; isOwner: boolean; signedIn: boolean; coverOf: (beat: PublicBeat) => string | undefined;
-  /** The beat of the page's own address, if it is a beat's. */ beat?: PublicBeat; client?: StoreClient; children: ReactNode;
+export function BeatStore({ open, handle, isOwner, signedIn, coverOf, beat, client = storeClient, buyer = visitorBuyer, children }: {
+  /** The server has the store on. */ open: boolean; handle: string; isOwner: boolean; signedIn: boolean; coverOf: (beat: PublicBeat) => string | undefined;
+  /** The beat of the page's own address, if it is a beat's. */ beat?: PublicBeat; client?: StoreClient; buyer?: Pick<BuyerApi, "checkout">; children: ReactNode;
 }) {
-  const { prices, ask } = usePrices(client, handle);
+  const { prices, ask } = usePrices(client, handle, open);
   const [buying, setBuying] = useState<{ beat: PublicBeat; tier?: LicenseTier } | null>(() => {
     const tier = askedTier();
-    return beat && !isOwner && tier !== null ? { beat, tier: tier || undefined } : null;
+    return open && beat && !isOwner && tier !== null ? { beat, tier: tier || undefined } : null;
   });
   const selling = Object.keys(prices).length > 0;
   useEffect(() => { if (selling && !isOwner) void loadSheet().catch(() => {}); }, [selling, isOwner]);
@@ -67,7 +68,7 @@ export function BeatStore({ handle, isOwner, signedIn, coverOf, beat, client = s
   return <ShelfContext.Provider value={shelf}>
     {children}
     {buying && <Suspense fallback={null}>
-      <LicenseSheet key={buying.beat.beatId} client={client} handle={handle} beat={buying.beat} tier={buying.tier} signedIn={signedIn} cover={coverOf(buying.beat)} onClose={close} />
+      <LicenseSheet key={buying.beat.beatId} client={client} buyer={buyer} handle={handle} beat={buying.beat} tier={buying.tier} signedIn={signedIn} cover={coverOf(buying.beat)} onClose={close} />
     </Suspense>}
   </ShelfContext.Provider>;
 }

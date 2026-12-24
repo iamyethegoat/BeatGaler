@@ -1,20 +1,7 @@
-// The store's five licenses as the producer sees them, and the producer's own prices. The licenses and their files are the server's table
-// (cloud-server/store/licenses.js); the server checks everything again. Prices travel in cents and are written in whole dollars.
+// The producer's own prices: what a beat is put on sale with, and the ones kept for new beats. They travel in cents and are written in whole
+// dollars; the server checks everything again.
+import { LICENSES, type LicenseTier } from "../licenses";
 import type { ListingTiers } from "./sellerApi";
-
-export type LicenseTier = "BASIC" | "PREMIUM" | "TRACKOUT" | "UNLIMITED" | "EXCLUSIVE";
-export type FileClass = "MP3" | "WAV" | "STEMS" | "PROJECT";
-export const LICENSES: readonly { tier: LicenseTier; name: string; files: readonly FileClass[]; suggestedMinor: number }[] = [
-  { tier: "BASIC", name: "Basic", files: ["MP3"], suggestedMinor: 2900 },
-  { tier: "PREMIUM", name: "Premium", files: ["MP3", "WAV"], suggestedMinor: 4900 },
-  { tier: "TRACKOUT", name: "Trackout", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 9900 },
-  { tier: "UNLIMITED", name: "Unlimited", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 19900 },
-  { tier: "EXCLUSIVE", name: "Exclusive", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 49900 },
-];
-export const licenseName = (tier: string) => LICENSES.find((license) => license.tier === tier)?.name ?? tier;
-/** A file as a word inside a sentence: «MP3, WAV, stems». */
-export const fileWord = (file: FileClass) => (file === "STEMS" ? "stems" : file === "PROJECT" ? "project" : file);
-export const money = (minor: number) => `$${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
 export interface PriceChoice { on: boolean; priceMinor: number }
 export type Prices = Record<LicenseTier, PriceChoice>;

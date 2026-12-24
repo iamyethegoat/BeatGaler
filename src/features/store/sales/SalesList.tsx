@@ -1,7 +1,7 @@
 // What was sold, newest first. A plain list: the balance, the payouts and the refunds are Stripe's, one press away.
 import { useEffect, useState } from "react";
 import { Button, List, Row } from "../../../design-system/components";
-import { licenseName, money } from "../seller/licenses";
+import { licenseName, money } from "../licenses";
 import type { Sale, SellerApi } from "../seller/sellerApi";
 
 /** Anything that is not a plain paid sale is said. */

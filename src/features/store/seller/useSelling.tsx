@@ -8,7 +8,7 @@ import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import { profileAddress } from "../../profile/myProfileApi";
 import { BeatSale, type BeatSaleEdit } from "./BeatSale";
 import { bulkText, sellBeats } from "./bulkSell";
-import { listingTiers, readMyPrices, type Prices } from "./licenses";
+import { listingTiers, readMyPrices, type Prices } from "./prices";
 import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
 import { sellerErrorText, type SellerApi, type SellerStatus } from "./sellerApi";
 import { SellingPane, type SellingView } from "./SellingPane";

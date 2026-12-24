@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { Button, GlassObject, Overlay } from "../../../design-system/components";
 import { createCatalogApi } from "../../library/catalog/catalogApi";
-import { storeClient, storeErrorCode, type Order } from "../storeClient";
+import { createBuyerApi } from "../buyerApi";
+import { storeClient, storeRefusal, type Order } from "../storeClient";
 
 export function ClaimOrder({ token, onClose, client = storeClient, open = url => window.location.replace(url) }: {
-  token: string; onClose: () => void; client?: Pick<typeof storeClient, "openOrder" | "claim">; open?: (url: string) => void;
+  token: string; onClose: () => void; client?: Pick<typeof storeClient, "openOrder">; open?: (url: string) => void;
 }) {
   const [order, setOrder] = useState<Order | null>(null);
   const [busy, setBusy] = useState(false);
@@ -18,11 +19,12 @@ export function ClaimOrder({ token, onClose, client = storeClient, open = url =>
     try {
       const library = await createCatalogApi().resolveContext();
       if (library.status !== "ready") throw library.error;
-      const { beatId } = await client.claim(token, { era: library.context.authority_era, epoch: library.context.authority_epoch });
+      const { authority_era: era, authority_epoch: epoch } = library.context;
+      const beatId = await createBuyerApi({ headers: () => ({ era, epoch }) }).claim(token);
       open(`/gallery#copy=${encodeURIComponent(beatId)}`);
     } catch (error) {
       setBusy(false);
-      const code = storeErrorCode(error);
+      const { code } = storeRefusal(error);
       setProblem(code === "NOT_FOUND" ? "This purchase is already in another account." : code === "ORDER_NOT_AVAILABLE" ? "This purchase isn't available right now." : "Couldn't save it. Try again.");
     }
   }

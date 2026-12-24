@@ -1,7 +1,9 @@
 // Ola 7: the producer's side of /store/v1 (docs/plans/tienda/CONTRATO.md). With the store off every route answers 404 and nothing of
-// this shows. Writes carry the session's CSRF, and the ones on a beat the library's era and epoch, like /catalog/v1.
-import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../../library/catalog/catalogHttp";
-import type { FileClass, LicenseTier } from "./licenses";
+// this shows.
+import { createStoreRequest, type StoreAccountOptions } from "../accountRequest";
+import type { FileClass, LicenseTier } from "../licenses";
+import { COUNTRY_CLOSED } from "../countries";
+import { storeRefusal } from "../storeClient";
 
 export type SellerState = "ONBOARDING" | "RESTRICTED" | "READY" | "SIGNATURE_REQUIRED" | "COUNTRY_NOT_AVAILABLE" | "DISCONNECTED" | "CLOSED";
 export interface Seller {
@@ -25,22 +27,8 @@ export interface Sale {
   amountMinor: number; currency: string; buyerName: string; paidAt: string;
 }
 
-export function createSellerApi(options: CatalogHttpOptions & { headers: () => { era: string; epoch: string } }) {
-  const http = createCatalogHttp(options, 30_000);
-  async function request<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
-      headers["Content-Type"] = "application/json";
-      const { era, epoch } = options.headers();
-      headers["X-Catalog-Era"] = era; headers["X-Catalog-Epoch"] = epoch;
-    }
-    const response = await http.send(method, `/store/v1${path}`, { headers, body: method === "GET" ? undefined : body ?? {}, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+export function createSellerApi(options: StoreAccountOptions) {
+  const request = createStoreRequest(options);
   const listingPath = (beatId: string) => `/beats/${encodeURIComponent(beatId)}/listing`;
   return Object.freeze({
     status: () => request<SellerStatus>("GET", "/seller"),
@@ -58,21 +46,19 @@ export type SellerApi = ReturnType<typeof createSellerApi>;
 
 /** What went wrong, in the producer's words. */
 export function sellerErrorText(error: unknown): string {
-  if (error instanceof CatalogApiError) {
-    const reason = error.detail.reason;
-    if (reason === "LEGAL_NAME") return "Write your full legal name.";
-    if (reason === "COUNTRY") return "Choose your country.";
-    if (reason === "PRICE") return "Prices go from $1 to $10,000.";
-    const text = ({
-      COUNTRY_NOT_AVAILABLE: "The store isn't available in your country yet.",
-      PROFILE_REQUIRED: "Create your public profile first. That's where your beats are sold.",
-      TERMS_CHANGED: "The Store Terms changed. Read them and try again.",
-      BEAT_NOT_PUBLIC: "Only public beats can be for sale.",
-      STORE_PAYMENTS_UNAVAILABLE: "Payments aren't available right now. Try again later.",
-      PAYMENT_PROVIDER_UNAVAILABLE: "Stripe didn't answer. Try again in a moment.",
-      RATE_LIMITED: "Too many tries. Wait a moment.",
-    } as Record<string, string>)[error.code];
-    if (text) return text;
-  }
+  const { code, detail: { reason } } = storeRefusal(error);
+  if (reason === "LEGAL_NAME") return "Write your full legal name.";
+  if (reason === "COUNTRY") return "Choose your country.";
+  if (reason === "PRICE") return "Prices go from $1 to $10,000.";
+  const text = ({
+    COUNTRY_NOT_AVAILABLE: COUNTRY_CLOSED,
+    PROFILE_REQUIRED: "Create your public profile first. That's where your beats are sold.",
+    TERMS_CHANGED: "The Store Terms changed. Read them and try again.",
+    BEAT_NOT_PUBLIC: "Only public beats can be for sale.",
+    STORE_PAYMENTS_UNAVAILABLE: "Payments aren't available right now. Try again later.",
+    PAYMENT_PROVIDER_UNAVAILABLE: "Stripe didn't answer. Try again in a moment.",
+    RATE_LIMITED: "Too many tries. Wait a moment.",
+  } as Record<string, string>)[code];
+  if (text) return text;
   return "Something went wrong. Try again.";
 }

@@ -49,10 +49,6 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-pay .bg-field { width: 100%; height: var(--bg-h-48); }
 /* 16px: a smaller field makes an iPhone zoom the page when it is touched. */
 .bgb-pay .bg-field > :is(input, select) { font-size: 16px; }
-.bgb-country > select { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; appearance: none; background: none; color: var(--bg-text-1); font: inherit; cursor: pointer; text-overflow: ellipsis; }
-.bgb-country[data-empty] > select { color: var(--bg-text-3); }
-.bgb-country > select > option { color: #16161a; background: #fff; }
-.bgb-country > .bg-icon { width: 16px; height: 16px; pointer-events: none; }
 .bgb-accept { display: flex; gap: 12px; padding: 6px 4px; font-size: 13px; line-height: 1.45; color: var(--bg-text-2); cursor: pointer; }
 .bgb-accept > input { flex: none; width: 22px; height: 22px; margin: -1px 0 0; accent-color: var(--bg-primary); cursor: pointer; }
 .bgb-accept .bgb-link { display: inline; }

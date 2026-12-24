@@ -1,6 +1,6 @@
 // Lo que esta pestaña recuerda de una compra mientras quien compra está en la página de pago, y lo que ya escribió. En `sessionStorage`: se va al
 // cerrar la pestaña. El pedido de verdad está en el servidor; sin esto la página del pedido funciona igual, solo ofrece menos caminos de vuelta.
-import type { LicenseTier } from "../storeClient";
+import type { LicenseTier } from "../licenses";
 
 export interface StartedPurchase { orderPath: string; checkoutUrl: string; handle: string; beatId: string; tier: LicenseTier; /** Se compró con la cuenta puesta. */ account: boolean }
 export interface BuyerDraft { legalName: string; email: string; country: string }

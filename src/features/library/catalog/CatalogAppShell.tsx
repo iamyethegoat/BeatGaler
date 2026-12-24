@@ -112,7 +112,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
   useGalleryFunnel({ beats: snapshot.provisional ? null : snapshot.totalLibrary, adding: scope.imports.showAdd, reviewId: scope.imports.review?.beat.id ?? null, playing: audio.isPlaying, folder: scope.imports.folder });
   useOpenAskedBeat(services, setDrawer, actions.notify);
-  usePurchasesInGallery({ context, mutations: services.mutations, setDrawer, refresh: actions.refreshShared, notify: actions.notify });
+  usePurchasesInGallery({ api: services.purchases ?? null, mutations: services.mutations, setDrawer, refresh: actions.refreshShared, notify: actions.notify });
   // Ola 6: the folders friends share with me, next to mine (owner's face; Open, Leave), and a shared folder open as the same Gallery.
   const { search: searchText, includedTags: included, excludedTags: excluded, sharedOnly: sharedTagOn } = scope.filters;
   const sharedFolderRefresh = useRef<() => void>(() => {});

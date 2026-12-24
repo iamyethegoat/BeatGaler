@@ -39,9 +39,6 @@
 .bgsl-setup > .bg-btn { justify-self: start; min-width: 180px; }
 .bgsl-setup > .bgst-status { padding: 0 8px; }
 .bgsl-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.bgsl-country > select { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--bg-text-1); font: inherit; appearance: none; cursor: pointer; }
-.bgsl-country > select > option { color: #16161a; background: #fff; }
-.bgsl-country > span { transform: rotate(90deg); font-size: 18px; line-height: 1; }
 .bgst-check.bgsl-accept { align-items: flex-start; margin: 0 8px; line-height: 1.5; }
 .bgsl-accept > input { flex: none; margin: 2px 0 0; }
 .bgsl-accept a { color: var(--bg-text-1); }
@@ -74,4 +71,4 @@
 :root[data-phone] .bgsl-stripe > span { flex: 1 0 100%; }
 :root[data-phone] .bgsl-stripe .bg-btn { flex: 1; }
 /* A field under 16px makes the phone zoom in when it is touched. */
-:root[data-phone] :is(.bgsl-country > select, .bgsl-fields .bg-field > input, .bgsl-licenses .bg-field > input) { font-size: 16px; }
+:root[data-phone] :is(.bgsl-fields .bg-country > select, .bgsl-fields .bg-field > input, .bgsl-licenses .bg-field > input) { font-size: 16px; }

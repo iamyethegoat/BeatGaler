@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { Button, GlassObject, List, Row, Switch } from "../../../design-system/components";
 import { LicenseRows } from "./LicenseRows";
-import { anyOn, type FileClass, type LicenseTier, type Prices } from "./licenses";
+import type { FileClass, LicenseTier } from "../licenses";
+import { anyOn, type Prices } from "./prices";
 import "./selling.css";
 
 export const RIGHTS = "I made this beat or have all the rights to sell it, including any samples.";
@@ -25,7 +26,7 @@ export function SellOne({ name, initial, onSale, isPublic, address, project, con
   return (
     <GlassObject size="small" title={onSale ? "Prices" : "Sell this beat"} onClose={busy ? undefined : onClose}>
       <div className="bgsl-window">
-        <LicenseRows prices={prices} onChange={setPrices} fileOf={missingOf} />
+        <LicenseRows prices={prices} onChange={setPrices} fileOf={missingOf} project={includeProject} />
         {project !== undefined && prices.EXCLUSIVE.on && <List><Row hover={false} title="Project with Exclusive" note="The buyer also gets your project file" end={<Switch label="Include the project with Exclusive" checked={includeProject} onChange={setIncludeProject} />} /></List>}
         {connect && <ConnectLine onConnect={connect} />}
         {!isPublic && <p className="bgo-text">Only public beats are sold. <b>{name}</b> will show on <b>{address}</b>.</p>}

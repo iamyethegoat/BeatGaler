@@ -7,7 +7,8 @@ import { Button, List, Row } from "../../../design-system/components";
 import { ShareBrand, ShareGone, ShareSkeleton } from "../../../share/SharePackPage";
 import type { ShareTransportRuntime } from "../../../share/shareTransport";
 import { buyPath, purchaseOfOrder } from "../buy/startedPurchase";
-import { isStoreNotFound, money, storeClient, type Order, type OrderFile, type StoreClient } from "../storeClient";
+import { FILE_NAME, money } from "../licenses";
+import { isStoreNotFound, storeClient, type Order, type OrderFile, type StoreClient } from "../storeClient";
 import { LicenseText } from "./LicenseText";
 import { createOrderFiles, type OrderFiles } from "./orderFiles";
 import "./order.css";
@@ -17,8 +18,7 @@ const pollDelay = (elapsedMs: number) => (elapsedMs < 30_000 ? 2_000 : 6_000);
 const SLOW_MS = 40_000;
 /** A phone keeps a download in memory: from here on, a computer is the safe place. */
 const LARGE_BYTES = 300 * 1024 * 1024;
-const KIND: Record<string, string> = { MASTER: "MP3", PROJECT: "Project" };
-const kindOf = (file: OrderFile) => KIND[file.slot] ?? (file.role === "STEMS" ? "Stems" : file.role === "WAV" ? "WAV" : "File");
+const kindOf = ({ slot, role }: OrderFile) => (slot === "MASTER" ? FILE_NAME.MP3 : slot === "PROJECT" ? FILE_NAME.PROJECT : role === "STEMS" ? FILE_NAME.STEMS : role === "WAV" ? FILE_NAME.WAV : "File");
 const sizeOf = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(.1, bytes / 1024 ** 2).toFixed(bytes < 10 * 1024 ** 2 ? 1 : 0)} MB`);
 /** The browsers inside social apps can't save a file. */
 const insideApp = () => /Instagram|FBAN|FBAV|musical_ly|BytedanceWebview|TikTok/i.test(navigator.userAgent);
@@ -77,7 +77,8 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
   if (failed) return <ShareGone text="Couldn't open your purchase." onRetry={() => window.location.reload()} />;
   if (!order) return <ShareSkeleton kind="link" />;
 
-  const beatPath = started ? buyPath(started) : order.seller.handle ? `/${order.seller.handle}` : "/";
+  const { beatId, tier, seller: { handle } } = order;
+  const beatPath = beatId && handle ? buyPath({ handle, beatId, tier }) : started ? buyPath(started) : handle ? `/${handle}` : "/";
   if (order.status === "PENDING" && canceled) return <Shell>
     <Head title="Payment canceled" text="You weren't charged." />
     <div className="bgb-order-acts">

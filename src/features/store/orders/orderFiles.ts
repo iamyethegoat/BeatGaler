@@ -25,7 +25,7 @@ export function createOrderFiles({ token, client, runtime, saveBlob = saveBlobWi
     async save(order, file, onProgress) {
       const blob = await media.download(await media.access(THE_BEAT, file.slot), undefined, onProgress);
       if (file.slot !== "MASTER") return saveBlob(blob, cleanName(file.filename, `${order.beatName}${file.role === "WAV" ? ".wav" : ".zip"}`));
-      const tagged = await tagVisitorMp3(blob, { name: order.beatName }, order.seller.handle, async () => {
+      const tagged = await tagVisitorMp3(blob, { name: order.beatName, bpm: order.bpm, key: order.key }, order.seller.handle, async () => {
         const url = await media.artworkUrl(THE_BEAT);
         if (!url) return null;
         const cover = await (await fetch(url)).blob();

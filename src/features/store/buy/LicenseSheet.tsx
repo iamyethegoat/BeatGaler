@@ -3,16 +3,16 @@
 // The server sets the amount, the files and the contract: here we only send what the buyer saw, and if it no longer holds the server says so.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { OverLayer } from "../../../components/ObjectLayer";
-import { Button, Chip, Field, GlassObject, Icon } from "../../../design-system/components";
+import { Button, Chip, Field, GlassObject } from "../../../design-system/components";
 import { LicenseText } from "../orders/LicenseText";
-import { isStoreNotFound, money, storeErrorCode, type FileClass, type License, type LicenseTier, type Offer, type StoreClient } from "../storeClient";
-import { countries, guessCountry } from "./countries";
+import type { BuyerApi } from "../buyerApi";
+import { CountryField } from "../CountryField";
+import { COUNTRY_CLOSED, guessCountry } from "../countries";
+import { FILE_NAME, money, type FileClass, type LicenseTier } from "../licenses";
+import { isStoreNotFound, storeRefusal, type License, type Offer, type StoreClient } from "../storeClient";
 import { buyerDraft, buyPath, isPaymentUrl, keepBuyerDraft, rememberPurchase, startedPurchase, type BuyerDraft, type StartedPurchase } from "./startedPurchase";
-import type { ShareApiError } from "../../../share/shareApi";
 import type { PublicBeat } from "../../profile/publicProfileApi";
 
-const FILE_LABEL: Record<FileClass, string> = { MP3: "MP3", WAV: "WAV", STEMS: "Stems", PROJECT: "Project" };
-const COUNTRY_CLOSED = "The store isn't available in your country yet.";
 const short = (count: number) => new Intl.NumberFormat("en-US", { notation: "compact" }).format(count);
 
 /** What sets a license apart, in one line; the whole list is on its own side. */
@@ -22,7 +22,7 @@ function limitsLine({ limits }: License): string {
   const videos = limits.musicVideos === null ? "unlimited videos" : `${limits.musicVideos} ${limits.musicVideos === 1 ? "video" : "videos"}`;
   return `${short(limits.audioStreams)} streams · ${short(limits.sales)} sales · ${videos}`;
 }
-const Files = ({ files }: { files: FileClass[] }) => <span className="bgb-files">{files.map(file => <Chip small key={file}>{FILE_LABEL[file]}</Chip>)}</span>;
+const Files = ({ files }: { files: FileClass[] }) => <span className="bgb-files">{files.map(file => <Chip small key={file}>{FILE_NAME[file]}</Chip>)}</span>;
 
 type Problem = { text: string; /** The field to go back to. */ field?: "legalName" | "email" | "country" | "accept" };
 /** What the buyer sent does not hold, before sending it; null when it does. */
@@ -34,8 +34,8 @@ function missing({ legalName, email, country }: BuyerDraft, accept: boolean, wit
   return null;
 }
 
-export default function LicenseSheet({ client, handle, beat, tier, signedIn, cover, onClose, leave = url => window.location.assign(url) }: {
-  client: StoreClient; handle: string; beat: PublicBeat; /** Already chosen (coming back from the payment page). */ tier?: LicenseTier; signedIn: boolean; cover?: string;
+export default function LicenseSheet({ client, buyer, handle, beat, tier, signedIn, cover, onClose, leave = url => window.location.assign(url) }: {
+  client: StoreClient; /** Pays with the account of the session. */ buyer: Pick<BuyerApi, "checkout">; handle: string; beat: PublicBeat; /** Already chosen (coming back from the payment page). */ tier?: LicenseTier; signedIn: boolean; cover?: string;
   onClose: () => void; leave?: (url: string) => void;
 }) {
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -70,7 +70,7 @@ export default function LicenseSheet({ client, handle, beat, tier, signedIn, cov
       {notice && !chosen && <p className="bgb-notice bgb-narrow" role="status">{notice}</p>}
       <p className="bgb-fine">Prices in US dollars. Paid once.</p>
     </div>
-    {offer && license ? <Pay key={license.tier} {...{ client, handle, offer, license, signedIn, notice, setNotice, leave }} back={() => choose(undefined)}
+    {offer && license ? <Pay key={license.tier} {...{ client, buyer, handle, offer, license, signedIn, notice, setNotice, leave }} back={() => choose(undefined)}
       refresh={async another => { if (another) setChosen(undefined); await load(); }} /> : <div className="bgb-pay" />}
   </div>;
 
@@ -81,8 +81,8 @@ export default function LicenseSheet({ client, handle, beat, tier, signedIn, cov
 
 const Message = ({ text, children }: { text: string; children: ReactNode }) => <div className="bgb-message"><p id="bgb-heading" role="status">{text}</p>{children}</div>;
 
-function Pay({ client, handle, offer, license, signedIn, notice, setNotice, leave, back, refresh }: {
-  client: StoreClient; handle: string; offer: Offer; license: License; signedIn: boolean; /** Outlives this panel: a change of price or license brings a new one. */ notice: string;
+function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotice, leave, back, refresh }: {
+  client: StoreClient; buyer: Pick<BuyerApi, "checkout">; handle: string; offer: Offer; license: License; signedIn: boolean; /** Outlives this panel: a change of price or license brings a new one. */ notice: string;
   setNotice: (text: string) => void; leave: (url: string) => void; back: () => void; refresh: (chooseAnother: boolean) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<BuyerDraft>(() => buyerDraft() ?? { legalName: "", email: "", country: guessCountry(offer.buyerCountries) });
@@ -113,8 +113,8 @@ function Pay({ client, handle, offer, license, signedIn, notice, setNotice, leav
   }
 
   async function refused(error: unknown, again: StartedPurchase | null): Promise<void> {
-    const detail = (error as Partial<ShareApiError>).detail ?? {};
-    switch (storeErrorCode(error)) {
+    const { code, detail } = storeRefusal(error);
+    switch (code) {
       case "PRICE_CHANGED": await refresh(false); setAccept(false); return show({ text: typeof detail.priceMinor === "number" ? `The price is now ${money(detail.priceMinor)}.` : "The price changed." });
       case "TERMS_CHANGED": await refresh(false); setAccept(false); return show({ text: "The license changed. Check it and accept it again." });
       case "NOT_FOR_SALE": await refresh(true); return show({ text: `${license.name} isn't for sale any more. Choose another license.` });
@@ -140,8 +140,8 @@ function Pay({ client, handle, offer, license, signedIn, notice, setNotice, leav
     const again = startedPurchase(payment, draft);
     keepBuyerDraft(draft);
     try {
-      const order = await client.checkout({ ...payment, priceMinor: license.priceMinor, termsVersion: offer.termsVersion, legalName: draft.legalName.trim(), country: draft.country,
-        ...(withAccount ? {} : { email: draft.email.trim() }) }, withAccount);
+      const input = { ...payment, priceMinor: license.priceMinor, termsVersion: offer.termsVersion, legalName: draft.legalName.trim(), country: draft.country };
+      const order = await (withAccount ? buyer.checkout(input) : client.checkout({ ...input, email: draft.email.trim() }));
       if (!isPaymentUrl(order.checkoutUrl)) throw new Error("payment address");
       rememberPurchase({ ...payment, orderPath: order.orderPath, checkoutUrl: order.checkoutUrl, account: withAccount });
       // The browser's Back from the payment page finds this license open, not the top of the profile.
@@ -168,13 +168,7 @@ function Pay({ client, handle, offer, license, signedIn, notice, setNotice, leav
     <form ref={form} noValidate onSubmit={pay}>
       <Field label="Full legal name" placeholder="Full legal name" name="legalName" autoComplete="name" maxLength={120} value={draft.legalName} onChange={legalName => change({ legalName })} />
       {!withAccount && <Field label="Email for your files" placeholder="Email for your files" name="email" type="email" inputMode="email" autoComplete="email" maxLength={254} value={draft.email} onChange={email => change({ email })} />}
-      <label className="bg-field bgb-country" data-empty={draft.country ? undefined : ""}>
-        <select name="country" aria-label="Country" autoComplete="country" value={draft.country} onChange={event => change({ country: event.target.value })}>
-          <option value="" disabled>Country</option>
-          {countries().map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
-        </select>
-        <Icon name="down" />
-      </label>
+      <CountryField value={draft.country} onChange={country => change({ country })} />
       {countryClosed && <p className="bgb-notice" role="status">{COUNTRY_CLOSED}</p>}
       {license.tier === "EXCLUSIVE" && offer.priorLicenses > 0 && <p className="bgb-fine">{offer.priorLicenses === 1 ? "1 earlier license of this beat stays valid until it ends." : `${offer.priorLicenses} earlier licenses of this beat stay valid until they end.`}</p>}
       <label className="bgb-accept">

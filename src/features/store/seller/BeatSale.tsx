@@ -5,7 +5,8 @@ import type { Beat } from "../../../types";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
 import { Button, List, Row, Switch } from "../../../design-system/components";
-import { fileWord, listingTiers, money, pricesOf, type FileClass, type Prices } from "./licenses";
+import { fileWord, money, type FileClass } from "../licenses";
+import { listingTiers, pricesOf, type Prices } from "./prices";
 import { SellOne } from "./SellWindow";
 import { sellerErrorText, type BeatListing, type SellerApi } from "./sellerApi";
 
