@@ -9,7 +9,8 @@ import type { InviteState, LockedGoal } from "./looksApi";
 import "./looks.css";
 
 /** The goals a friend moves forward (INVITES_*): the pieces inviting unlocks. */
-export const inviteGoals = (locked: readonly LockedGoal[]) => locked.filter((goal) => goal.metric.startsWith("INVITES_"));
+export const isInviteGoal = (goal: LockedGoal) => goal.metric.startsWith("INVITES_");
+export const inviteGoals = (locked: readonly LockedGoal[]) => locked.filter(isInviteGoal);
 
 export function InvitePanel({ invite, handle, goals = [] }: { invite: InviteState; handle: string; goals?: readonly LockedGoal[] }) {
   const [copied, setCopied] = useState(false);

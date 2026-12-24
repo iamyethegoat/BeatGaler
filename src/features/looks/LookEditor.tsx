@@ -101,8 +101,8 @@ export function useLookDraft({ api, me, onSaved, onStale }: {
 }
 export type LookDraft = ReturnType<typeof useLookDraft>;
 
-/** The layer tabs, «Yours» and «Unlock». */
-export function LookPieces({ me, draft }: { me: LooksMe; draft: LookDraft }) {
+/** The layer tabs, «Yours» and «Unlock» (`goals`: the locked goals to show there; all of them by default). */
+export function LookPieces({ me, draft, goals = me.locked }: { me: LooksMe; draft: LookDraft; goals?: readonly LockedGoal[] }) {
   const owned = me.items;
   const tabs = useMemo(() => TABS.filter((tab) => owned.some((item) => TAB_OF[item.slot] === tab.value)), [owned]);
   const [tab, setTab] = useState<LookTab>(tabs[0]?.value ?? "BACKGROUND");
@@ -124,9 +124,9 @@ export function LookPieces({ me, draft }: { me: LooksMe; draft: LookDraft }) {
           onPick={() => (single ? pick(item.slot, item) : pick(item.slot, on ? null : item))} />;
       })}
     </SlideRow>
-    {me.locked.length > 0 && <>
+    {goals.length > 0 && <>
       <span className="bgo-label bgl-label">Unlock</span>
-      <SlideRow label="Unlock" rowKey="unlock">{me.locked.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
+      <SlideRow label="Unlock" rowKey="unlock">{goals.map((goal) => <Goal key={goal.milestoneId} goal={goal} />)}</SlideRow>
     </>}
   </>);
 }

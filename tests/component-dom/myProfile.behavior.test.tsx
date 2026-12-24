@@ -292,7 +292,8 @@ describe("My profile with the picture", () => {
     await flush(2);
     expect(o.el.querySelector('.bgl-editor-look [data-slot="BACKGROUND"] rect')!.getAttribute("fill")).toBe("#FF6600");
     expect([...o.el.querySelectorAll(".bgl-tab")].map((tab) => tab.textContent)).toEqual(["Background", "Silhouette"]);
-    expect([...o.el.querySelectorAll(".bgmp-pieces .bgl-goal em")].map((goal) => goal.textContent)).toEqual(["1/3", "4/10"]);
+    expect([...o.el.querySelectorAll(".bgmp-pieces .bgl-goal em")].map((goal) => goal.textContent)).toEqual(["4/10"]);
+    // A goal shows once: the ones a friend moves forward live with inviting, not in «Unlock».
     expect(o.el.querySelector(".bgl-inv-count")!.getAttribute("aria-label")).toBe("2 free months earned");
     expect(o.el.querySelector(".bgl-inv-numbers")!.textContent).toBe("5 invited · 2 subscribed");
     // Of the goals, inviting shows only the ones a friend moves forward.

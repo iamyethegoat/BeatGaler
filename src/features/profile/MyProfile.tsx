@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Field, GlassObject, Icon } from "../../design-system/components";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { profileRefusalOf, type MyProfile as Profile, type MyProfileApi, type MyProfileRead } from "./myProfileApi";
-import { InvitePanel, inviteGoals } from "../looks/InvitePanel";
+import { InvitePanel, inviteGoals, isInviteGoal } from "../looks/InvitePanel";
 import { LookPieces, useLookDraft, type LookDraft } from "../looks/LookEditor";
 import { ProfileLook } from "../looks/ProfileLook";
 import type { LooksApi, LooksMe } from "../looks/looksApi";
@@ -143,7 +143,7 @@ function Window({ api, read, look, draft, xConnected, onProfileSaved, onStale, o
             {nextLine && <small className="bgmp-line">{nextLine}</small>}
             {profile && !profile.held && <Button icon="grid" onClick={() => onOpenGallery(profile.handle)}>Open public gallery</Button>}
           </div>
-          {look && draft && <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} /></div>}
+          {look && draft && <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} goals={look.me.locked.filter((goal) => !isInviteGoal(goal))} /></div>}
         </div>
         <div className="bgmp-fields">
           <div>
