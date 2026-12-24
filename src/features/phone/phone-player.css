@@ -4,7 +4,7 @@
   display: flex; gap: 10px; transition: transform var(--phone-move) var(--spring); }
 /* Selecting: the selection's own bar takes the place (the shell draws it before the player). */
 :root[data-phone] .bgs-dock ~ .bgp-dock { transform: translateY(calc(100% + 40px + var(--safe-bottom))); }
-:root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; overflow: hidden;
+:root[data-phone] .bgp-mini { flex: 1; min-width: 0; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 20px; overflow: hidden;
   touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
   background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
 :root[data-phone] .bgp-mini > [data-slide] { flex: 1; min-width: 0; display: flex; align-items: center; }
