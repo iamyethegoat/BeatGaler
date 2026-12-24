@@ -85,12 +85,12 @@ function configurePurge(config, gateway, journalDir) {
 // null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
 // lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.js) o null; looks: la foto del dueño en la página pública (o null);
 // planTagOf: el nombre del plan del dueño en su página pública (o null: no se dice).
-function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, looks = null, planTagOf = null }) {
+function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, looks = null, planTagOf = null, store = false }) {
   if (!doors) return null;
   const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
   const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
   const handles = { resolveHandle };
-  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer, looks, planTagOf });
+  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer, looks, planTagOf, store });
   return Object.freeze({
     profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
     folders: createFolders({ libraryTx: tx('folders'), lookGate }),
@@ -118,7 +118,7 @@ function membershipMonitorOperator({ pool, log }) {
 
 // keyring: el anillo de claves del servidor (server.js lo resuelve una vez con resolveSecretEnvelopeKeyring). Obligatorio con la autoridad.
 // ownerNameOf: userId → nombre público | null (identity-authority.publicName); la página pública de packs y enlaces lo muestra.
-async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null, ownerNameOf }) {
+async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null, ownerNameOf, sendMail = null }) {
   const { pool, config: catalogConfig } = ctx;
   const { directEnabled: directFlag, journalDir, reusedBotRiskAccepted, directPrewarmBots: maxBots } = catalogConfig;
   const catalogPlayback = require('./catalog/playback');
@@ -197,7 +197,12 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   // Ola 8 en el lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,
     looks: looks ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx }) : null,
-    planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId) });
+    planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId), store: Boolean(catalogConfig.storeEnabled && authority) });
+  // Ola 7: la tienda de beats (BEATGALER_STORE_ENABLED, con las puertas); si no, null y sus rutas responden 404.
+  const store = catalogConfig.storeEnabled && authority && doors
+    ? require('./store').buildStoreServices({ pool, authority, keyring, fileKeys, env, webOrigin: require('./billing-web-checkout-runtime').callbackOrigin(env),
+      sharePublic: doors.sharePublic ?? null, inbox: social ? social.inbox : null, sendMail, log: console.warn })
+    : null;
   const { history, cowork } = assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
@@ -213,8 +218,8 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks };
+  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}${store ? ` store=${store.paymentsConfigured ? 'on' : 'no-payments'}` : ''}`);
+  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks, store };
 }
 
 // E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact

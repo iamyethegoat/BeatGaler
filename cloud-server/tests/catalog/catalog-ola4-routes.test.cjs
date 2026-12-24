@@ -131,11 +131,18 @@ test('doors off: every profile, folder, moderation and public route answers 404;
   });
 });
 
+test('store on: /context announces capabilities.store', async () => {
+  await withServer({ store: {} }, async (call) => {
+    assert.equal((await call('GET', '/context')).body.capabilities.store, true);
+  });
+});
+
 test('doors on: /context announces profile, folders, visibility and reports; PATCH and BULK_PATCH pass sharing to the commands', async () => {
   const calls = [];
   await withServer({ commands: fakeCommands(calls), publicSide: fakeSide(calls) }, async (call) => {
     const caps = (await call('GET', '/context')).body.capabilities;
     assert.deepEqual([caps.profile, caps.folders, caps.visibility, caps.reports], [true, true, true, true]);
+    assert.equal('store' in caps, false, 'the store is announced only when it is on');
     const patch = await call('PATCH', '/beats/b1', { headers: { ...W, 'if-match': 'W/"2-1"' }, body: { sharing: { privacy: 'PUBLIC' } } });
     assert.equal(patch.status, 200);
     assert.deepEqual(last(calls, 'patch'), { userId: 'ua', beatId: 'b1', ...ORDER, expectedVersion: undefined, ifMatch: 'W/"2-1"', patch: undefined, sharing: { privacy: 'PUBLIC' } });

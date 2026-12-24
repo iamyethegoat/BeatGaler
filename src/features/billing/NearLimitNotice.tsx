@@ -21,8 +21,8 @@ export function nearLimit(plan: Pick<CurrentPlan, "quotas"> | null, beats: numbe
 /** What a beta tester is told near the end of the beta and while the beta discount can be used; null the rest of the time. */
 export function betaNotice(plan: Pick<CurrentPlan, "beta" | "base_plan_id"> | null, now: number): { id: string; text: string } | null {
   const phase = betaPhase(plan, now);
-  if (phase === "ending") return { id: "beta-ending", text: `Your beta ends ${betaDate(plan!.beta!.ends_at, false)} — keep Producer at 70% off` };
-  if (phase === "discount") return { id: "beta-discount", text: `70% off your first year — ends ${betaDate(plan!.beta!.discount_until - 1, false)}` };
+  if (phase === "ending") return { id: "beta-ending", text: `Your beta ends ${betaDate(plan!.beta!.ends_at, false)} — then 70% off your first year, billed yearly` };
+  if (phase === "discount") return { id: "beta-discount", text: `70% off your first year, billed yearly — ends ${betaDate(plan!.beta!.discount_until - 1, false)}` };
   return null;
 }
 

@@ -372,10 +372,6 @@
 @media(max-width:640px){.pv3-specimen{padding:20px 10px}.pv3-calendar-large{width:100%}}
 @media(prefers-reduced-motion:reduce){.pv3-specimen *,.pv3-layer,.pv3-layer *,.pv3-control-menu{animation:none!important;transition:none!important}.pv3-cover-slot img{transform:none!important}}
 
-/* Gallery beat context menu (shares the floating-menu surface). */
-.pv3-control-menu.is-context{min-width:216px;transform-origin:top left}
-.pv3-control-menu.is-context button{justify-content:flex-start;gap:10px}
-
 @container pv3 (max-width:640px){
   /* On stacked layouts the X occupies the list heading corner. */
   .pv3-content .pv3-list-heading{padding-right:50px;min-height:48px;align-items:center}

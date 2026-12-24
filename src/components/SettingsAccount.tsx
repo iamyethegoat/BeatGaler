@@ -178,8 +178,11 @@ export function useAccountSettings() {
 }
 export type AccountSettings = ReturnType<typeof useAccountSettings>;
 
-/** The owner's profile in Settings: its @, its picture (with the server's pictures) and the way to «My profile». */
-export interface SettingsProfile { handle: string; layers?: readonly LookLayer[]; onOpen: () => void }
+/** The owner's profile in Settings: its @, its picture (with the server's pictures) and the way to «My profile»; until it is made,
+ *  to «Create profile», like the account menu. */
+export interface SettingsProfile { handle: string; layers?: readonly LookLayer[]; needsProfile?: boolean; onOpen: () => void }
+
+export const ProfileButton = ({ profile }: { profile: SettingsProfile }) => <Button size={36} onClick={profile.onOpen}>{profile.needsProfile ? "Create profile" : "My profile"}</Button>;
 
 export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
   model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
@@ -212,7 +215,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
         <PlaceStatus status={m.status} place="x" />
 
         {profile && <Row hover={false} title={<span className="bgst-profile">{profile.layers?.length ? <ProfileLook layers={profile.layers} size={28} /> : null}Profile</span>}
-          note={profileAddress(profile.handle)} end={<Button size={36} onClick={profile.onOpen}>My profile</Button>} />}
+          note={profileAddress(profile.handle)} end={<ProfileButton profile={profile} />} />}
 
         <Row hover={false} title="Email" note={account?.email || "Not connected"}
           end={<Button size={36} data-account-open="email" aria-expanded={emailOpen} onClick={() => m.toggle("email")}>{account && !account.email ? "Add email" : "Change"}</Button>} />
@@ -276,7 +279,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
             : plans.currentLoading ? "Checking…" : "Unavailable"}
           end={<Button size={36} onClick={onViewPlans}>View plans</Button>} />
         {plans.current?.beta_links && <BetaLinks />}
-        {account && <AccountSecurityActions model={m} account={account} />}
+        {account && <AccountSecurityActions model={m} account={account} plan={plans.current} />}
       </List>
 
       <FormStatus error={m.loadError} />

@@ -73,6 +73,29 @@ describe("public and authenticated entry routes", () => {
     expect(host.querySelector('a[href="mailto:support@beatgaler.com"]')).not.toBeNull();
     expect(renders.auth).not.toHaveBeenCalled();
   });
+  it("/copyright is always there, whole: every title, list and contact, and nothing left to fill in", async () => {
+    const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+    try {
+      await open("/copyright");
+      for (let i = 0; i < 200 && !host.querySelector("h1"); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+      expect(host.querySelector("h1")?.textContent).toBe("Copyright Policy");
+      expect([...host.querySelectorAll("h2")].map(title => title.textContent)).toEqual(["Report an infringement", "What we do", "If your material was removed by mistake", "Repeat infringers"]);
+      expect(host.querySelectorAll("ol > li").length).toBe(13);
+      expect(host.textContent).toContain("support@beatgaler.com");
+      expect(host.textContent).not.toMatch(/[{}#]|\*\*|<!--|pending/);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it.each([[404, "This page isn't available"], [400, "BeatGaler Store Terms"]])("/store-terms exists only where the store is on (%i: %s)", async (status, title) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: status === 404 ? "NOT_FOUND" : "INPUT_INVALID" }, { status })));
+    try {
+      await open("/store-terms");
+      for (let i = 0; i < 200 && !host.querySelector("h1"); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+      expect(host.querySelector("h1")?.textContent).toBe(title);
+      expect(host.textContent).not.toMatch(/\{\{|Texts for the screens|<!--/); // the notes of the draft and the lines of other screens stay out
+      if (status === 400) expect(host.textContent).toContain("Last updated: December 24, 2026");
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("retires the old report URL without taking visitors to login", async () => {
     await open("/report#door=opaque-visitor-token-1&beat=001");
     for (let i = 0; i < 200 && !host.querySelector('[data-public-page-ready="true"]'); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });

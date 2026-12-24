@@ -15,6 +15,7 @@ import { TagField } from "./TagField";
 import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } from "../design-system/components";
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
 import { userAvatar } from "../features/social/userAvatar";
+import { PurchasedLicense } from "../features/store/orders/Purchased";
 import { appConfirm } from "../lib/dialog";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { platform } from "../platform";
@@ -24,6 +25,7 @@ import { useTagColors } from "../lib/tagColors";
 import { getReviewFooterState, reviewHeaderLabel } from "../features/components/componentLogic";
 import { EditConflictWindow, editChanges, reapplyEdits, type EditChange, type EditConflictPort } from "./EditConflict";
 import { isEditConflict } from "../lib/editConflict";
+import type { BeatSaleEdit } from "../features/store/seller/BeatSale";
 
 type BeatPrivacy = NonNullable<Beat["visibility"]>;
 const PRIVACY = [{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", label: "Public" }] as const;
@@ -74,6 +76,8 @@ interface Props {
   /** Ola 6 · Edit: the beat's version history, a row under the cover that opens its own window (the owner's, or a collaborator's through
    *  the grant). `beat`: as Edit last read it; `dirty`: Edit has unsaved changes. */
   renderHistory?: (edit: { beat: Beat; dirty: boolean }) => ReactNode;
+  /** Ola 7 · Edit: «For sale», a row under the cover (features/store/seller/BeatSale), where the store is on. It takes the price's place. */
+  renderSale?: (edit: BeatSaleEdit) => ReactNode;
   /** Ola 6: false on someone else's beat (shared through Cowork). Owner's decision (2026-12-19): the same Edit, with the stars (MINE, personal)
    *  and the history; only the price and the visibility are the owner's, so they are not there (BPM and Key take the whole line). */
   owned?: boolean;
@@ -89,8 +93,10 @@ const nothing = () => {};
 const TAGS_MODES: readonly { value: TagsMode; label: string }[] = [{ value: "add", label: "Add" }, { value: "replace", label: "Replace" }, { value: "remove", label: "Remove" }];
 const TAGS_MODE_TITLE: Record<TagsMode, string> = { add: "Add tags", replace: "Replace tags", remove: "Remove tags" };
 /** A file that is there but whose name Galer Cloud didn't give: what it is, in the Download window's words. */
-const FILE_PRESENT = { MASTER: "Master audio", WAV: "Original high-quality audio", PROJECT: "Project archive" } as const;
+const FILE_PRESENT = { MASTER: "Master audio", WAV: "Original high-quality audio", STEMS: "Stems archive", PROJECT: "Project archive" } as const;
 const FILE_SLOTS: readonly { kind: PlatformBeatEditSlotKind & PlatformImportSlotKind; title: string }[] = [{ kind: "MASTER", title: "MP3" }, { kind: "WAV", title: "WAV" }, { kind: "PROJECT", title: "Project" }];
+const EDIT_SLOTS: readonly { kind: PlatformBeatEditSlotKind; title: string }[] = [...FILE_SLOTS.slice(0, 2), { kind: "STEMS", title: "Stems" }, ...FILE_SLOTS.slice(2)];
+const ASSET_OF = { MASTER: "master", WAV: "wav", STEMS: "stems", PROJECT: "project" } as const;
 const STAR_PATH = "M12 3.2l2.7 5.6 6.1.8-4.4 4.3 1.1 6.1L12 17.1 6.5 20l1.1-6.1-4.4-4.3 6.1-.8z";
 
 /** The system's stars, one button each, for the fields where the rating is set. */
@@ -107,7 +113,7 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, expectedVersion, conflict, renderHistory, owned = true }: Props) {
+export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, expectedVersion, conflict, renderHistory, renderSale, owned = true }: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -136,7 +142,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const isBulk = bulkCount > 1;
   const imgRef = useRef<HTMLInputElement>(null);
   const displayedBeatIdRef = useRef(beat.id);
-  const ratingEditedRef = useRef(false); // E86: el usuario ya eligió estrellas a mano (la hidratación del ID3 no las pisa)
+  // What the person already set by hand in a review: what is read from the file later does not overwrite it, not even if they left it empty.
+  const editedRef = useRef(new Set<"rating" | "bpm" | "key">());
   const [pendingWebEdit, setPendingWebEdit] = useState<PlatformBeatEditFiles>({});
   const tagColors = useTagColors();
   const bpmValidation = validateBpm(data.bpm);
@@ -160,22 +167,23 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     const slots = platform.importer.slotFilesForBeat(beat.id);
     setReviewSlotNames(Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name])));
     if (displayedBeatIdRef.current === beat.id) {
+      const arriving = <K extends "rating" | "bpm" | "key">(field: K, current: Beat): Beat[K] =>
+        !reviewInfo ? current[field] || beat[field] : editedRef.current.has(field) ? current[field] : beat[field] || current[field];
       setData(current => ({
         ...current,
         mp3_path: current.mp3_path || beat.mp3_path,
         playback_path: current.playback_path || beat.playback_path,
-        bpm: current.bpm || beat.bpm,
-        key: current.key || beat.key,
+        bpm: arriving("bpm", current),
+        key: arriving("key", current),
         tags: current.tags.length > 0 ? current.tags : beat.tags,
         image_base64: current.image_base64 || beat.image_base64,
         image_preview_base64: current.image_preview_base64 || beat.image_preview_base64,
-        // E86: las estrellas del ID3 llegan al hidratar la revisión; si el usuario ya las tocó, prevalece su elección.
-        rating: reviewInfo && !ratingEditedRef.current ? (beat.rating || current.rating) : current.rating,
+        rating: reviewInfo ? arriving("rating", current) : current.rating,
       }));
       return;
     }
     displayedBeatIdRef.current = beat.id;
-    ratingEditedRef.current = false;
+    editedRef.current.clear();
     setFresh(null);
     setClash(null);
     setData({ ...beat });
@@ -198,6 +206,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     if (saving) return;
     try {
       const file = await platform.editor.pickFile(kind);
+      if (file && kind === "STEMS" && !/\.zip$/i.test(file.name)) throw new Error("Stems go in one ZIP file.");
       if (file) setPendingWebEdit(current => ({ ...current, [kind]: file }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -436,7 +445,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     pendingFileCount: Object.keys(pendingWebEdit).length,
   });
   const saveLabel = saving && saveProgress ? `Saving ${Math.round((saveProgress.uploadedBytes / Math.max(1, saveProgress.totalBytes)) * 100)}%…` : footer.label;
-  const dirty = Boolean(renderHistory) && (tagText.trim() !== "" || editChanges(original, data, pendingWebEdit).length > 0);
+  const dirty = Boolean(renderHistory || renderSale) && (tagText.trim() !== "" || editChanges(original, data, pendingWebEdit).length > 0);
   const errorLine = error && <p className="bgo-error" role="alert">{sanitizeUserVisibleText(error)}</p>;
 
   if (isBulk) {
@@ -476,6 +485,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
         : <Button size={36} icon="plus" disabled={saving} onClick={pick}>Add file</Button>} />
   );
 
+  const sale = editLayout && owned && !copy && renderSale?.({ beat: original, dirty, pending: pendingWebEdit, onPickFile: (kind) => void handleWebEditFilePick(kind) });
+
   return (
     <>
       <ObjectLayer kind="beat" onClose={onClose} dismissable={!reviewInfo}>
@@ -512,6 +523,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
               <input ref={imgRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif" onChange={e => { const file = e.target.files?.[0]; if (file) handleImageFile(file); e.currentTarget.value = ""; }} />
               {/* The version history: one row under the cover that opens its own window (Edit doesn't grow with the versions). */}
               {isEdit && !reviewInfo && !copy && renderHistory?.({ beat: original, dirty })}
+              {sale}
             </div>
 
             <div className="bgo-beat-right">
@@ -520,25 +532,25 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
                   <input id="bgo-beat-title" value={data.name} aria-label="Beat name" aria-invalid={duplicateNameError} onChange={e => { setData(d => ({ ...d, name: e.target.value })); if (duplicateNameError) { setDuplicateNameError(false); setError(null); } }} />
                 </label>
-                <StarsInput value={data.rating} onChange={v => { ratingEditedRef.current = true; setData(d => ({ ...d, rating: v })); }} />
+                <StarsInput value={data.rating} onChange={v => { editedRef.current.add("rating"); setData(d => ({ ...d, rating: v })); }} />
                 {/* Without the price (a beat shared with me) BPM and Key take the whole line: the grid's edges stay where they are. */}
-                <div className="bgo-facts" data-edit="" data-cols={editLayout && !(owned && !copy) ? "2" : undefined}>
+                <div className="bgo-facts" data-edit="" data-cols={editLayout && (!owned || copy || sale) ? "2" : undefined}>
                   <label>
                     <small>BPM</small>
                     <span className="bg-field bgo-fact-field" data-invalid={bpmValidation.valid ? undefined : ""}>
-                      <input value={data.bpm} inputMode="decimal" aria-invalid={!bpmValidation.valid} onChange={e => setData(d => ({ ...d, bpm: e.target.value }))} onBlur={() => { const checked = validateBpm(data.bpm); if (checked.valid) setData(d => ({ ...d, bpm: checked.normalized })); }} />
+                      <input value={data.bpm} inputMode="decimal" aria-invalid={!bpmValidation.valid} onChange={e => { editedRef.current.add("bpm"); setData(d => ({ ...d, bpm: e.target.value })); }} onBlur={() => { const checked = validateBpm(data.bpm); if (checked.valid) setData(d => ({ ...d, bpm: checked.normalized })); }} />
                     </span>
                     {bpmValidation.valid === false && <em className="bgo-hint" data-tone="error">{bpmValidation.reason}</em>}
                   </label>
                   <label>
                     <small>Key</small>
                     <span className="bg-field bgo-fact-field" data-invalid={keyValidation.valid ? undefined : ""}>
-                      <input value={data.key} aria-invalid={!keyValidation.valid} onChange={e => setData(d => ({ ...d, key: e.target.value }))} onBlur={() => { const checked = validateMusicKey(data.key); if (checked.valid) setData(d => ({ ...d, key: checked.normalized })); }} />
+                      <input value={data.key} aria-invalid={!keyValidation.valid} onChange={e => { editedRef.current.add("key"); setData(d => ({ ...d, key: e.target.value })); }} onBlur={() => { const checked = validateMusicKey(data.key); if (checked.valid) setData(d => ({ ...d, key: checked.normalized })); }} />
                     </span>
                     {keyValidation.valid === false && <em className="bgo-hint" data-tone="error">{keyValidation.reason}</em>}
                   </label>
                   {/* The price is the owner's: a beat shared with me (not `owned`) has none. */}
-                  {editLayout && owned && !copy && (
+                  {editLayout && owned && !copy && !sale && (
                     <div className="bgo-fact-price">
                       <small>Price</small>
                       {soon("prices", <PriceField value={0} onChange={nothing} />)}
@@ -554,6 +566,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 {/* Until the detail says where it came from, the line keeps its place. */}
                 {copy && <div className="bgo-by">{copy.source && <img src={userAvatar({ userId: copy.source.userId, handle: copy.source.handle, displayName: copy.source.handle })} alt="" />}
                   {copy.source ? `Saved from ${copy.source.handle.replace(/^@/, "")}` : copy.source === null ? "Saved from a deleted account" : "Saved copy"}</div>}
+                {copy && <PurchasedLicense beatId={beat.id} />}
                 <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
                 <div className="bgo-chips">{data.tags.length ? data.tags.map(tag => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
                 {notice}
@@ -563,7 +576,9 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                 <List>
                   {FILE_SLOTS.map(({ kind, title }) => {
                     const filename = reviewSlotNames[kind];
-                    return fileRow(title, filename || (kind === "MASTER" ? <span className="bgo-pending" data-tone="error">Required MP3</span> : "Optional"), !!filename, () => void handleReviewSlotPick(kind));
+                    // A WAV brings its own MP3: while it is being made nothing is missing.
+                    const making = kind === "MASTER" && !!reviewSlotNames.WAV && !platform.importer.preparationFailure(beat.id);
+                    return fileRow(title, filename || (making ? "Making the MP3…" : kind === "MASTER" ? <span className="bgo-pending" data-tone="error">Required MP3</span> : "Optional"), !!filename, () => void handleReviewSlotPick(kind));
                   })}
                 </List>
                 <p className="bgo-note">Each file is stored as one Cloud file. Nothing is uploaded until you save.</p>
@@ -572,10 +587,11 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
               {!reviewInfo && (
                 <div className="bgo-files">
                   <List>
-                    {FILE_SLOTS.map(({ kind, title }) => {
+                    {EDIT_SLOTS.map(({ kind, title }) => {
                       const queued = pendingWebEdit[kind];
-                      const current = kind === "MASTER" ? data.assets?.master : kind === "WAV" ? data.assets?.wav : data.assets?.project;
+                      const current = data.assets?.[ASSET_OF[kind]];
                       if (copy && !current) return null; // a copy lists the files it came with
+                      if (kind === "STEMS" && !current && !sale) return null; // stems are what the store's bigger licenses sell
                       return fileRow(title, queued ? <span className="bgo-pending">Pending: {queued.name}</span> : current?.filename || (current ? FILE_PRESENT[kind] : "Not added"), !!(current || queued), () => void handleWebEditFilePick(kind));
                     })}
                   </List>

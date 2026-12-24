@@ -13,7 +13,7 @@ const CLOSED_REQUEST_CODES = ["BILLING_CHECKOUT_FAILED", "BILLING_CHECKOUT_EXPIR
 
 type BillingReturn = "checkout" | "cancelled" | "portal";
 /** Desde dónde se abre la pantalla de planes (también es la propiedad `source` del evento `plans_viewed`). */
-export type PlansSource = "settings" | "upgrade_button" | "beat_limit" | "project_locked" | "video_limit" | "billing_return";
+export type PlansSource = "settings" | "upgrade_button" | "beat_limit" | "near_limit" | "folder_limit" | "project_locked" | "video_limit" | "billing_return";
 export interface PlansEntry { source: PlansSource; billingReturn?: BillingReturn }
 
 /** Vuelta de Polar por redirección (`?billing=`): se lee una vez y se retira de la dirección. */

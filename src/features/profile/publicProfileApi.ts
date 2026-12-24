@@ -67,7 +67,7 @@ export function createPublicProfileApi(fetchImpl: typeof fetch = (...args) => fe
         },
       };
     },
-    profile: (handle: string, signal: AbortSignal) => request<{ profile: PublicProfile; viewer: { isOwner: boolean } }>(handle, "", signal),
+    profile: (handle: string, signal: AbortSignal) => request<{ profile: PublicProfile; viewer: { isOwner: boolean }; /** What this server has, as /context says it with a session. */ capabilities?: { store?: boolean } }>(handle, "", signal),
     tags: (handle: string, signal: AbortSignal) => request<{ tags: { label: string; count: number }[] }>(handle, "/tags", signal),
     folders: (handle: string, signal: AbortSignal) => request<Page<PublicFolder>>(handle, "/folders", signal),
     folder: (handle: string, id: string, signal: AbortSignal) => request<{ folder: PublicFolder }>(handle, folderPath(id), signal),

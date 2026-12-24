@@ -46,7 +46,7 @@ function defaultMeasure(scroller: HTMLElement | null, track: HTMLElement | null,
 export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualRowsState & { onScroll: () => void } {
   const { store, snapshot, scrollerRef, trackRef, sampleCardRef } = o;
   const lead = Math.max(0, o.lead ?? 0);
-  const [tick, setTick] = useState(0);
+  const [, setTick] = useState(0);
   const [measured, setMeasured] = useState<VirtualRowsMeasure>({ columns: null, rowHeight: null, rowGap: null, padTop: null, viewportHeight: null, viewportWidth: null });
   const anchorRef = useRef<RowAnchor | null>(null);
   const prevKey = useRef<string>("");

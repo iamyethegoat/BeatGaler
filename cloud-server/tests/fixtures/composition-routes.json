@@ -223,6 +223,10 @@
       [401,"authWithCookie",{"code":"string","error":"string"}],
       [503,"auth",{"code":"string","error":"string"}]
     ],
+    "POST /auth/email/app-link": [
+      [401,"authWithCookie",{"code":"string","error":"string"}],
+      [503,"auth",{"code":"string","error":"string"}]
+    ],
     "POST /auth/account/export": [
       [401,"authWithCookie",{"code":"string","error":"string"}],
       [401,"auth",{"code":"string","error":"string"}]

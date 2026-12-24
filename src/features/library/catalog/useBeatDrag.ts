@@ -1,4 +1,4 @@
-// Ola pendientes · press and hold a beat to drop it on a folder or a Quick Pack (owner's decision, 2026-12-19).
+// Ola pendientes · press and hold a beat to drop it on a folder or a Quick Pack (owner's decision, 2026-12-19), or on another beat.
 //  - Touch and pen: hold still (HOLD_MS), then the beat lifts and follows the finger; moving before that is a scroll, as always. A hold
 //    released without moving leaves the long-press menu to the browser.
 //  - Mouse: a hold, or a press that moves past MOVE_PX, lifts it (the cover never drags a ghost of its own: BeatCard stops dragstart).
@@ -10,6 +10,7 @@
 //    and the beat follows it (as the picture the menu lifted, when it gives one). Presses beside the screen's edges are the browser's.
 // No interface of its own beyond the lifted picture (beatDrag.css); what a drop does is the caller's (`drop`).
 import { useEffect, useRef, type RefObject } from "react";
+import { cloneDrawn } from "../../../design-system/cloneDrawn";
 import { SIDE_PX } from "../../../design-system/usePointerGesture";
 import "./beatDrag.css";
 
@@ -54,10 +55,10 @@ function ghostOf(card: HTMLElement, count: number): BeatDragPicture {
   const ghost = document.createElement("div");
   ghost.className = "bg-root bg-beat-ghost";
   ghost.setAttribute("aria-hidden", "true");
-  const cover = card.querySelector(".bg-card-cover");
+  const cover = card.querySelector<HTMLElement>(".bg-card-cover");
   const picture = document.createElement("div");
   picture.className = "bg-beat-ghost-cover";
-  if (cover) picture.append(...[...cover.childNodes].filter((node) => !(node instanceof SVGElement)).map((node) => node.cloneNode(true)));
+  if (cover) picture.append(...[...cloneDrawn(cover).childNodes].filter((node) => !(node instanceof SVGElement)));
   ghost.append(picture);
   if (count > 1) { const badge = document.createElement("b"); badge.textContent = String(count); ghost.append(badge); }
   document.body.append(ghost);
@@ -82,7 +83,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
       // A beat is never dropped on itself.
       const target = named?.kind === "beat" && drag.ids.includes(named.id) ? null : named;
       const over = target && node ? node.closest("[data-pack], [data-folder-card], [data-new-folder], [data-beat-card-id]") : null;
-      if (over !== drag.over) { drag.over?.removeAttribute("data-drop-over"); over?.setAttribute("data-drop-over", ""); drag.over = over; }
+      if (over !== drag.over) { drag.over?.removeAttribute("data-drop-over"); if (target) over?.setAttribute("data-drop-over", target.kind); drag.over = over; }
       drag.target = target;
     };
     const edgeScroll = () => {

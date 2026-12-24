@@ -1,0 +1,112 @@
+// Settings → Selling: getting paid (Stripe), the producer's prices and what was sold. From nothing to «Ready to sell» there is one short
+// form here and Stripe's own; the prices show once there is someone to pay, already filled in.
+import { useState, type ReactNode } from "react";
+import { FormStatus, Pane, SettingsField } from "../../../components/settingsParts";
+import { Button, Icon, Segmented } from "../../../design-system/components";
+import { CountryField } from "../CountryField";
+import { COUNTRY_CLOSED, guessCountry } from "../countries";
+import { SalesList } from "../sales/SalesList";
+import { LicenseRows } from "./LicenseRows";
+import { keepMyPrices, readMyPrices } from "./prices";
+import { sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
+import "./selling.css";
+
+export type SellingView = "setup" | "sales";
+const STRIPE_DASHBOARD = "https://dashboard.stripe.com/";
+const openStripe = () => { window.open(STRIPE_DASHBOARD, "_blank", "noreferrer"); };
+
+export interface SellingPaneProps {
+  accountId: string; api: SellerApi; status: SellerStatus; onStatus: (status: SellerStatus) => void; view: SellingView; onView: (view: SellingView) => void;
+  /** Opens «Create profile» when there is none yet, and says so. */ requireProfile?: () => boolean;
+  /** Closes Settings and starts choosing beats. */ onChooseBeats: () => void; /** Leaves for Stripe. */ go?: (url: string) => void;
+}
+
+export function SellingPane(props: SellingPaneProps) {
+  const { accountId, api, status, view, onView, onChooseBeats } = props;
+  const [prices, setPrices] = useState(() => readMyPrices(accountId));
+  const { seller } = status;
+  return (
+    <Pane title="Selling" action={seller && <Segmented size={36} label="Selling" options={[{ value: "setup", label: "Store" }, { value: "sales", label: "Sales" }]} value={view} onChange={onView} />}>
+      {view === "sales" && seller ? <SalesList api={api} onOpenStripe={openStripe} /> : <>
+        {seller?.state === "READY"
+          ? <StripeCard done title="Ready to sell" note={`Straight to your Stripe. BeatGaler takes ${status.feeBps / 100}%.`}><Button size={36} variant="primary" onClick={onChooseBeats}>Choose beats</Button></StripeCard>
+          : <StripeSetup key={seller?.state ?? "none"} {...props} seller={seller} />}
+        {seller?.state === "READY" && <section className="bgsl-prices">
+          <header><b>Your prices</b><small>For new beats. Each one can have its own.</small></header>
+          <LicenseRows prices={prices} onChange={(next) => { setPrices(next); keepMyPrices(accountId, next); }} />
+        </section>}
+      </>}
+    </Pane>
+  );
+}
+
+/** How the producer's Stripe is, in one card with what can be done about it. */
+const StripeCard = ({ title, note, done, children }: { title: string; note: string; done?: boolean; children: ReactNode }) => (
+  <div className="bgsl-stripe">{done && <i><Icon name="check" /></i>}<div><b>{title}</b><small>{note}</small></div><span>{children}</span></div>
+);
+
+const OTHER = "OTHER";
+
+/** What Stripe still needs, in a line. The states that go on in Stripe with the signature already given. */
+const PENDING: Partial<Record<Seller["state"], { title: string; note: string; action: string }>> = {
+  ONBOARDING: { title: "Finish on Stripe", note: "It still needs a few details from you.", action: "Continue" },
+  RESTRICTED: { title: "Stripe is checking your account", note: "It can take a few minutes.", action: "Continue" },
+  DISCONNECTED: { title: "Stripe is disconnected", note: "Your beats are off sale.", action: "Connect again" },
+};
+
+function StripeSetup({ api, status, seller, onStatus, requireProfile, go = (url) => window.location.assign(url) }: SellingPaneProps & { seller: Seller | null }) {
+  const [country, setCountry] = useState(() => {
+    const country = seller?.country ?? guessCountry(status.sellerCountries);
+    return seller || status.sellerCountries.includes(country) ? country : ""; // a guess that is closed is not said for them
+  });
+  const [legalName, setLegalName] = useState(seller?.legalName ?? "");
+  const [accepted, setAccepted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true); setError(null);
+    try { await work(); } catch (cause) { setError(sellerErrorText(cause)); setBusy(false); }
+  };
+  const connect = () => {
+    if (requireProfile?.()) return;
+    void run(async () => {
+      const { url } = await api.connect({ country, legalName: legalName.trim(), termsVersion: status.sellerTerms.version });
+      // Only the new terms were missing: the account was already good, so there is nothing to do in Stripe.
+      if (seller?.state === "SIGNATURE_REQUIRED") { const next = await api.refresh(); onStatus(next); if (next.seller?.state === "READY") return; }
+      go(url);
+    });
+  };
+  const again = () => void run(async () => { onStatus(await api.refresh()); setBusy(false); });
+
+  if (seller?.state === "CLOSED") return <p className="bgsl-lead">Selling is off for this account.</p>;
+  if (seller?.state === "COUNTRY_NOT_AVAILABLE" || !status.sellerCountries.length) return <p className="bgsl-lead">{COUNTRY_CLOSED}</p>;
+  if (!status.paymentsConfigured) return <p className="bgsl-lead">Selling isn't open yet.</p>;
+
+  // With the current terms already signed, what is left is only in Stripe.
+  const pending = seller && seller.signedTermsVersion === status.sellerTerms.version ? PENDING[seller.state] : undefined;
+  if (pending) return <div className="bgsl-setup">
+    <StripeCard title={pending.title} note={pending.note}>
+      {seller!.state === "RESTRICTED" && <Button size={36} disabled={busy} onClick={again}>Check again</Button>}
+      <Button size={36} variant="primary" disabled={busy} onClick={connect}>{pending.action}</Button>
+    </StripeCard>
+    <FormStatus error={error} />
+  </div>;
+
+  const signing = seller !== null;
+  return (
+    <form className="bgsl-setup" onSubmit={(event) => { event.preventDefault(); if (!busy) connect(); }}>
+      <p className="bgsl-lead">{signing ? "The Store Terms changed. Accept them to keep selling." : <>Buyers pay you straight to your Stripe. BeatGaler takes {status.feeBps / 100}%.</>}</p>
+      {!signing && <div className="bgsl-fields">
+        <CountryField value={country} onChange={setCountry} codes={status.sellerCountries} other={{ value: OTHER, label: "Another country" }} placeholder="Your country" />
+        <SettingsField placeholder="Legal name" value={legalName} onChange={setLegalName} autoComplete="name" maxLength={120} required />
+      </div>}
+      {country === OTHER ? <p className="bgsl-lead" role="status">{COUNTRY_CLOSED}</p> : <>
+        <label className="bgst-check bgsl-accept"><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+          <span>I am at least 18 and I agree to the <a href="/store-terms" target="_blank" rel="noreferrer">Store Terms</a>. I sign every license sold from my store with the legal name above.</span></label>
+        <Button type="submit" variant="primary" size={48} disabled={busy || !accepted || !country || legalName.trim().length < 2}>{busy ? "Opening Stripe…" : signing ? "Accept" : "Connect Stripe"}</Button>
+      </>}
+      <FormStatus error={error} />
+    </form>
+  );
+}

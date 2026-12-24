@@ -1,0 +1,13 @@
+/* A bought beat in the Gallery. */
+.bgb-licensed { flex: none; height: 18px; padding: 0 7px 1px; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+  color: var(--bg-green); background: color-mix(in srgb, var(--bg-green) 16%, transparent); }
+.bg-card-line > .bgb-licensed { margin-left: 8px; }
+/* The card has one line for this and for BPM and key, which only show under the pointer: they take turns. */
+@media (hover: hover) { .bg-card:hover .bg-card-line > .bgb-licensed { display: none; } }
+/* A phone has no pointer: there the card says «Licensed», and BPM and key are in its window. */
+:root[data-phone] .bg-card-line > .bgb-licensed ~ .bg-card-meta { display: none; }
+.bgb-owned { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.bgb-owned > b { margin-right: 4px; font-size: 14px; font-weight: 600; }
+.bgb-contract { display: flex; flex-direction: column; gap: 12px; padding: 0 4px 4px; max-height: min(640px, calc(100dvh - 160px)); }
+.bgb-contract > p { margin: 24px; text-align: center; }
+.bgb-contract > .bg-btn { align-self: center; }

@@ -30,4 +30,4 @@ function assertProductionStateDir(env = requiredEnv(), dir = resolveStateDir(env
 const STATE_DIR = resolveStateDir(getRuntimeEnv());
 const statePath = (name) => path.join(STATE_DIR, name);
 
-module.exports = { STATE_DIR, statePath, resolveStateDir, assertProductionStateDir, CODE_DIR };
+module.exports = { STATE_DIR, statePath, resolveStateDir, assertProductionStateDir, isProduction, CODE_DIR };

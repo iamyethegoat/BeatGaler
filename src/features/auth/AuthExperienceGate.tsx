@@ -22,7 +22,7 @@ import { AuthField, AuthNote, AuthSpinner, SubmitButton } from "./authEntryParts
 import { sanitizeUserVisibleText } from "../../lib/userVisibleError";
 import { setActiveWebAccountId } from "./activeWebAccount";
 import { formatSignupVerificationCode } from "./signupVerificationCode";
-import { forgetAccount, identifyAccount, track } from "../analytics/analytics";
+import { failureReason, forgetAccount, identifyAccount, track } from "../analytics/analytics";
 
 type Phase = "login" | "register" | "signup-verify" | "mfa" | "reset-request" | "reset-complete" | "offline";
 /** Log in and create account start with two buttons; "Continue with email" becomes the field, and continuing reveals the rest of the form. */
@@ -107,10 +107,9 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
-  const [usernameBase, setUsernameBase] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordShown, setPasswordShown] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [signupId, setSignupId] = useState("");
@@ -163,7 +162,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
           setSignupId(result.signup_id);
           setPhase("signup-verify");
         }
-      } else setAccount(result);
+      } else { track("signup_completed", { method: "email" }); setAccount(result); }
     }).catch(() => {});
   }, [checking, account, phase]);
 
@@ -233,6 +232,12 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     return () => cancelAnimationFrame(frame);
   }, [entryShown]);
 
+  // Medición: hasta dónde llega quien se registra.
+  useEffect(() => {
+    if (entryShown && phase === "register") track("signup_viewed");
+    else if (entryShown && phase === "signup-verify") track("signup_code_shown");
+  }, [entryShown, phase]);
+
   useEffect(() => { if (account?.id) onAuthenticated?.(); }, [account?.id, onAuthenticated]);
   // Medición: solo viaja el identificador de la cuenta. Enlaza lo que el visitante hizo antes de entrar en esta misma carga de página.
   useEffect(() => { if (account?.id) identifyAccount(account.id); }, [account?.id]);
@@ -291,26 +296,24 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const handleRegister = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (password !== confirmPassword) { setError("Passwords do not match."); return; }
     setBusy(true); setError(null); setNotice(null);
     track("signup_started", { method: "email" });
     try {
-      const result = await registerBeatGalerAccount(usernameBase, email, password);
+      const result = await registerBeatGalerAccount(email, password);
       if ('signup_pending' in result) {
-        setPassword(""); setConfirmPassword("");
+        setPassword("");
         if (result.signup_id) {
           setSignupId(result.signup_id);
           setSignupCode("");
           setPhase("signup-verify");
-          setNotice(result.recovered
-            ? "Your signup is ready to continue. Enter the code from your email, or select Resend code for a new one."
-            : "If this address is eligible, a verification code will arrive shortly.");
+          if (result.recovered) setNotice("Your signup is ready to continue. Enter the code from your email, or select Resend code for a new one.");
         } else {
           setPhase("login");
           setNotice("If this address is eligible, verification instructions will arrive shortly.");
         }
       } else { track("signup_completed", { method: "email" }); setAccount(result); }
     } catch (errorValue) {
+      track("signup_failed", { method: "email", step: "form", reason: failureReason(errorValue) });
       setError(humanError(errorValue));
     } finally { setBusy(false); }
   };
@@ -335,7 +338,10 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
         else setNotice("Account setup is still in progress. Retry status shortly.");
       }
       else { track("signup_completed", { method: "email" }); setAccount(result); }
-    } catch (errorValue) { setError(humanError(errorValue)); }
+    } catch (errorValue) {
+      track("signup_failed", { method: "email", step: "code", reason: failureReason(errorValue) });
+      setError(humanError(errorValue));
+    }
     finally { setBusy(false); }
   };
 
@@ -357,10 +363,10 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     try {
       const result = await resumeBeatGalerSignup(signupId);
       if ('signup_pending' in result) {
-        if (result.status === "ACTIVE") { setPhase("login"); setNotice("Your account is ready. Log in with your email."); }
+        if (result.status === "ACTIVE") { track("signup_completed", { method: "email" }); setPhase("login"); setNotice("Your account is ready. Log in with your email."); }
         else setNotice("Account setup is still in progress.");
       }
-      else setAccount(result);
+      else { track("signup_completed", { method: "email" }); setAccount(result); }
     } catch (errorValue) { setError(humanError(errorValue)); }
     finally { setBusy(false); }
   };
@@ -402,6 +408,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     // Medición: con un proveedor externo, registro o inicio de sesión se distinguen por la pantalla desde la que se pulsó.
     const signingUp = phase === "register";
     if (signingUp) track("signup_started", { method: provider });
+    const failed = (reason: string) => { if (signingUp) track("signup_failed", { method: provider, step: "provider", reason }); };
     try {
       const started = await startWebOAuth(provider);
       if (!started.authorizationUrl || !started.flowId) throw new Error("Could not start provider sign-in. Try again.");
@@ -409,6 +416,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
       const popup = window.open(started.authorizationUrl, "beatgaler-oauth", "popup,width=540,height=720,resizable=yes,scrollbars=yes");
       oauthPopup.current = popup;
       if (!popup) {
+        failed("POPUP_BLOCKED");
         setOauthState("blocked");
         setBusy(false);
         return;
@@ -417,11 +425,13 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
       const startedAt = Date.now();
       while (Date.now() - startedAt < 10 * 60 * 1000) {
         if (oauthCancelled.current) {
+          failed("CANCELLED");
           setOauthState("cancelled");
           setNotice("Provider sign-in cancelled. You can retry whenever you are ready.");
           return;
         }
         if (popup.closed) {
+          failed("POPUP_CLOSED");
           setOauthState("cancelled");
           setNotice("Provider window closed before sign-in finished. Retry to continue.");
           return;
@@ -435,9 +445,11 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
         setAccount(user);
         return;
       }
+      failed("TIMEOUT");
       setOauthState("error");
       setError("Provider sign-in timed out. Retry to start a fresh sign-in.");
     } catch (errorValue) {
+      failed(failureReason(errorValue));
       setOauthState("error");
       setError(humanError(errorValue));
     } finally {
@@ -470,7 +482,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
 
 
   const registering = phase === "register";
-  const title = registering ? "Create your Galer"
+  const title = registering ? "Create account"
     : phase === "signup-verify" ? "Check your email"
     : phase === "mfa" ? "Two-step verification"
       : phase === "reset-request" ? "Reset your password"
@@ -510,12 +522,12 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
             <h1 ref={headingRef} tabIndex={-1} id="beatgaler-auth-title" className="bg-auth-title">{title}</h1>
             <p className="bg-auth-subtitle">
               {registering ? "A private place for your beats."
-                : phase === "signup-verify" ? "Enter the code we sent to finish creating your account."
+                : phase === "signup-verify" ? "If this email can be used, a 6-digit code is on its way."
                 : phase === "mfa" ? "Use your authenticator or one unused recovery code."
                   : phase === "reset-request" ? "We will send reset instructions without revealing whether an account exists."
                       : phase === "reset-complete" ? "Enter the 6-digit code from the email and set a new password."
                         : phase === "offline" ? "Your saved session was kept. Retry when your connection is back."
-                          : "Log in to your Galer."}
+                          : "Log in to your account."}
             </p>
 
             <div className="bg-auth-live" aria-live="polite" aria-atomic="true">
@@ -534,25 +546,25 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
                   : <AuthField id="auth-login-identifier" label="Email" placeholder="you@email.com" type="email" autoFocus={emailStep === "typing"} value={identifier} onChange={setIdentifier} autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required
                       end={emailStep === "typing" && <SubmitButton variant="primary" size={36} icon="back" label="Continue" />} />}
               {emailStep === "rest" && (registering ? <>
-                <AuthField id="auth-register-username" label="Username" autoFocus value={usernameBase} onChange={value => setUsernameBase(value.toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, 20))} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required hint="BeatGaler adds four random numbers to normal usernames." />
-                <AuthField id="auth-register-password" label="Password" type="password" value={password} onChange={setPassword} autoComplete="new-password" minLength={8} required />
-                <AuthField id="auth-register-confirm" label="Confirm password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} required />
-                <SubmitButton variant="primary" size={48} busy={busy}>Create Galer</SubmitButton>
+                {/* Typed once: it can be seen. The name is given (its owner changes it in My profile). */}
+                <AuthField id="auth-register-password" label="Password" type={passwordShown ? "text" : "password"} autoFocus value={password} onChange={setPassword} autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={8} required hint="At least 8 characters."
+                  end={<Button variant="bare" size={36} aria-pressed={passwordShown} aria-label="Show password" onClick={() => setPasswordShown(shown => !shown)}>{passwordShown ? "Hide" : "Show"}</Button>} />
+                <SubmitButton variant="primary" size={48} busy={busy}>Create account</SubmitButton>
               </> : <>
                 <AuthField id="auth-login-password" label="Password" type="password" autoFocus value={password} onChange={setPassword} autoComplete="current-password" required />
                 <SubmitButton variant="primary" size={48} busy={busy}>Log in</SubmitButton>
               </>)}
               {registering
-                ? <small className="bg-auth-links"><span>Already have a Galer? <button type="button" onClick={() => go("login")}>Log in</button></span></small>
+                ? <small className="bg-auth-links"><span>Already have an account? <button type="button" onClick={() => go("login")}>Log in</button></span></small>
                 : <small className="bg-auth-links">
                     {emailStep !== "start" && <span><button type="button" onClick={() => go("reset-request")}>Forgot password?</button></span>}
-                    <span>New here? <button type="button" onClick={() => go("register")}>Create Galer</button></span>
+                    <span>New here? <button type="button" onClick={() => go("register")}>Sign up</button></span>
                   </small>}
             </form>}
 
             {phase === "signup-verify" && <form className="bg-auth-form" onSubmit={confirmSignup}>
               <AuthField id="auth-signup-code" name="code" label="Verification code" autoFocus value={signupCode} onChange={value => setSignupCode(formatSignupVerificationCode(value))} inputMode="numeric" autoComplete="one-time-code" maxLength={7} pattern="[0-9]{3}-[0-9]{3}" placeholder="123-123" required />
-              <SubmitButton variant="primary" size={48} busy={busy}>Verify and create account</SubmitButton>
+              <SubmitButton variant="primary" size={48} busy={busy}>Confirm</SubmitButton>
               <Button size={48} disabled={busy} onClick={() => void resendSignup()}>Resend code</Button>
               <small className="bg-auth-links">
                 <span><button type="button" disabled={busy} onClick={() => void retrySignup()}>Check setup status</button></span>

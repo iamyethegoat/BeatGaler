@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { MyProfile, handleParts, type MyProfileLook } from "../../src/features/profile/MyProfile";
-import { requestMyProfile, takeMyProfileRequest } from "../../src/features/profile/myProfileIntent";
+import { requestBeatEdit, requestMyProfile, takeMyProfileRequest } from "../../src/features/profile/galleryIntent";
 import { createMyProfileApi, type MyProfile as Profile } from "../../src/features/profile/myProfileApi";
 import type { LookLayer, LookPiece, LooksApi, LooksMe } from "../../src/features/looks/looksApi";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
@@ -374,6 +374,18 @@ describe("the owner's public page", () => {
     requestMyProfile();
     expect(takeMyProfileRequest()).toBe(true);
     expect(takeMyProfileRequest()).toBe(false);
+  });
+
+  it("Edit on a beat of your page opens the Gallery's editor on that beat, only that time", async () => {
+    requestBeatEdit("g2");
+    const g = await mountGallery({ profile: true });
+    const editor = () => document.querySelector<HTMLElement>('[data-beat-object][data-mode="edit"]');
+    expect(editor()?.dataset.beatObject).toBe("g2");
+    expect(editor()!.querySelector<HTMLInputElement>('input[aria-label="Beat name"]')!.value).not.toBe("");
+    await g.teardown();
+    const again = await mountGallery({ profile: true });
+    expect(again.el.querySelector("[data-beat-object]")).toBeNull();
+    await again.teardown();
   });
 });
 

@@ -2,7 +2,7 @@
 // Beta testers (beta-testers.js, migration 0114) against the throwaway PostgreSQL that `node scripts/run-cloud-tests.mjs --integration`
 // creates for this file (DATABASE_URL). No network, no provider.
 // Covers: a personal link is redeemed once, by one account, also when many try at the same time; the place is a grant that Access
-// resolves as Producer until the end of the beta and then as Free, with the beta dates in the plan; a paying account keeps the
+// resolves as Studio until the end of the beta and then as Free, with the beta dates in the plan; a paying account keeps the
 // higher plan; nothing from the end date on; an unfinished sign-up uses no link; one beta grant per account for life (index of
 // 0114); the owner's list says who used each link.
 const test = require('node:test');
@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const { Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { createAccessRuntime } = require('../access-runtime');
+const { FAIR_USE_MAX_BEATS } = require('../plan-definitions');
 const { BETA, redeemBetaLink, createBetaLink, listBetaLinks, isBetaTester } = require('../beta-testers');
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -32,7 +33,7 @@ const planAt = (id, now) => createAccessRuntime({ pool, now: () => now }).resolv
 test.before(async () => { await applyMigrations(pool); owner = await user(); });
 test.after(async () => { await pool.end(); });
 
-test('a link gives Producer until the end of the beta, then Free; the plan carries the beta dates from then on', async () => {
+test('a link gives Studio until the end of the beta, then Free; the plan carries the beta dates from then on', async () => {
   const id = await user();
   const code = await link();
   assert.match(code, /^[a-z0-9]{10}$/);
@@ -43,15 +44,19 @@ test('a link gives Producer until the end of the beta, then Free; the plan carri
   const row = (await pool.query('SELECT * FROM entitlements WHERE user_id=$1', [id])).rows;
   assert.equal(row.length, 1);
   assert.deepEqual([row[0].plan_id, row[0].source, row[0].source_key, row[0].starts_at.getTime(), row[0].expires_at.toISOString()],
-    ['paid_entry', 'beta_tester', code, NOW, '2027-03-31T23:59:59.000Z']);
+    ['highest_paid', 'beta_tester', code, NOW, '2027-03-31T23:59:59.000Z']);
 
   const during = await planAt(id, NOW);
   assert.deepEqual([during.effective_plan_id, during.base_plan_id, during.access_source, during.effective_until],
-    ['paid_entry', 'free', 'beta_tester', BETA.endsAt]);
+    ['highest_paid', 'free', 'beta_tester', BETA.endsAt]);
   assert.equal(during.initial_checkout_allowed, true);
   const dates = { ends_at: BETA.endsAt, notice_from: BETA.noticeFrom, discount_from: BETA.discountFrom, discount_until: BETA.discountUntil };
   assert.deepEqual(during.beta, dates);
-  assert.equal((await planAt(id, BETA.endsAt - 1)).effective_plan_id, 'paid_entry');
+  assert.equal((await planAt(id, BETA.endsAt - 1)).effective_plan_id, 'highest_paid');
+  // Studio's own limits while it lasts (no commercial limit of beats), Free's from the next instant on.
+  const limits = async now => { const access = createAccessRuntime({ pool, now: () => now }); return [(await access.catalogAccess(id)).maxBeats, await access.projectAccess(id).then(project => project.maxBytes, error => error.code)]; };
+  assert.deepEqual(await limits(NOW), [FAIR_USE_MAX_BEATS, 1_900_000_000]);
+  assert.deepEqual(await limits(BETA.endsAt), [20, 'PROJECT_UPLOAD_DENIED']);
   const after = await planAt(id, BETA.endsAt);
   assert.equal(after.effective_plan_id, 'free');
   assert.deepEqual(after.beta, dates); // the notices and the discount still know them
@@ -98,15 +103,17 @@ test('one account on several links at the same time: one grant, one link used', 
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM beta_links WHERE redeemed_by=$1', [id])).rows[0].n, 1);
 });
 
-test('a paying account keeps the higher plan; the beta never lowers it', async () => {
+test('a paying account keeps its subscription; Access gives the higher of the two plans', async () => {
   const id = await user();
   await pool.query(`INSERT INTO billing_subscription_state(user_id,plan_id,status,paid_through,cancel_at_period_end)
-    VALUES($1,'highest_paid','canceled',$2,true)`, [id, new Date(NOW + 20 * 86_400_000)]);
+    VALUES($1,'paid_entry','canceled',$2,true)`, [id, new Date(NOW + 20 * 86_400_000)]);
   assert.equal((await redeemBetaLink(pool, id, await link(), at)).result, 'ok');
-  assert.equal((await planAt(id, NOW)).effective_plan_id, 'highest_paid');
-  // The subscription ends before the beta does: Producer remains until the end of the beta.
-  const later = await planAt(id, NOW + 30 * 86_400_000);
-  assert.deepEqual([later.effective_plan_id, later.access_source], ['paid_entry', 'beta_tester']);
+  // It pays Producer: Studio is the beta's, and the subscription is untouched below it.
+  const both = await planAt(id, NOW);
+  assert.deepEqual([both.base_plan_id, both.effective_plan_id, both.access_source], ['paid_entry', 'highest_paid', 'beta_tester']);
+  // Paid past the end of the beta, Producer is what remains.
+  await pool.query('UPDATE billing_subscription_state SET paid_through=$2 WHERE user_id=$1', [id, new Date(BETA.endsAt + 20 * 86_400_000)]);
+  assert.equal((await planAt(id, BETA.endsAt)).effective_plan_id, 'paid_entry');
 });
 
 test('an unfinished sign-up or an unknown account uses no link', async () => {

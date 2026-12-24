@@ -68,12 +68,11 @@ it("ordenar abre el menú de la computadora: elegir otro orden lo pide ascendent
   expect(setSortBy.mock.calls).toEqual([["bpm", "asc"], ["name", "desc"]]);
 });
 
-it("☰ abre Library, People y Store (pronto), sin Packs; People lleva a People y cierra la hoja", () => {
+it("☰ abre Library y People, sin Packs ni una tienda que no existe como lugar; People lleva a People y cierra la hoja", () => {
   const { host } = gallery();
   tap(labelled("Sections"));
   const menu = document.querySelector<HTMLElement>('[role="dialog"] [role="menu"]')!;
-  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Library", "People", "Store"]);
-  expect(named("StoreComing soon", menu)!.disabled).toBe(true);
+  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Library", "People"]);
   tap([...menu.querySelectorAll<HTMLElement>("button")][1]);
   expect(host.textContent).toContain("People is open");
   expect(document.querySelector('[role="dialog"]')).toBeNull();

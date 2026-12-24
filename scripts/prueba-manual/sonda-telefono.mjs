@@ -112,9 +112,37 @@ try {
     await sleep(1500);
     await shot('12-aviso');
 
+    // Los planes de un beta tester: durante la beta y en los días de su descuento.
+    for (const [name, day] of [['18-planes-beta', '2027-03-20'], ['19-planes-descuento', '2027-04-05']]) {
+      await browser.url(`${page('folders')}?looks=1&day=${day}`);
+      await (await browser.$('.bgl-near-limit button')).waitForExist({ timeout: 30_000 });
+      await sleep(600);
+      await shot(`${name}-aviso`);
+      await tap('.bgl-near-limit button', 'See plans');
+      await shot(name);
+      await browser.execute(() => { const page = [...document.querySelectorAll('.bg-push-page')].at(-1); page.scrollTop = page.scrollHeight; });
+      await shot(`${name}-abajo`);
+    }
+
     await browser.url(page('phonePlayer'));
     await sleep(4000);
     await shot('13-reproductor-pequeno');
+    // Deslizar el título: pasa por debajo de la portada (su pista lo corta) y, al soltar, sale mientras entra el siguiente.
+    await finger('pointerdown', '.bgp-mini');
+    await finger('pointermove', null, -20, 0);
+    await finger('pointermove', null, -50, 0);
+    await shot('13a-reproductor-deslizando');
+    await finger('pointermove', null, -110, 0);
+    await say('el título no se dibuja sobre la portada ni el botón (true)', () => {
+      const mini = document.querySelector('.bgp-mini'), track = mini.querySelector('[data-track]').getBoundingClientRect();
+      return getComputedStyle(mini.querySelector('[data-track]')).overflow === 'hidden' && track.left >= mini.firstElementChild.getBoundingClientRect().right && track.right <= mini.lastElementChild.getBoundingClientRect().left;
+    });
+    await finger('pointerup', null, -110, 0);
+    await sleep(140);
+    await browser.saveScreenshot(path.join(OUT, '13b-reproductor-pasando.png'));
+    await say('a media animación: sale uno y entra el otro', () => [...document.querySelectorAll('.bgp-mini [data-slide]')].map((node) => `${node.hasAttribute('data-leaving') ? 'sale' : 'entra'}: ${node.textContent}`));
+    await sleep(900);
+    await say('tras deslizar queda solo el siguiente', () => [...document.querySelectorAll('.bgp-mini [data-slide]')].map((node) => node.textContent));
     // Seleccionando, la barra de selección va delante del reproductor en la página: la cápsula se retira.
     await browser.execute(() => { const dock = document.createElement('div'); dock.className = 'bgs-dock'; dock.dataset.sonda = ''; document.querySelector('.bgp-dock').before(dock); });
     await shot('14-capsula-con-seleccion');

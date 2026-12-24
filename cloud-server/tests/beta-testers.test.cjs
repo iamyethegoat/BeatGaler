@@ -61,11 +61,11 @@ const usersNamed = (...ids) => new Map(ids.map(id => [id, {}]));
 const linksNamed = (...codes) => new Map(codes.map(code => [code, { redeemed_by: null, redeemed_at: null }]));
 const A = 'aaaaaaaaaa'; const B = 'bbbbbbbbbb';
 
-test('a personal link gives Producer until the end of the beta, to one account, once', async () => {
+test('a personal link gives Studio until the end of the beta, to one account, once', async () => {
   const db = fakePool({ users: usersNamed('u1', 'u2'), links: linksNamed(A) });
   assert.deepEqual(await redeemBetaLink(db.pool, 'u1', ` ${A.toUpperCase()} `, () => BEFORE), { result: 'ok', until: BETA.endsAt });
   assert.deepEqual(db.grants.map(row => ({ ...row, starts_at: row.starts_at.getTime(), expires_at: row.expires_at.toISOString() })), [{
-    id: 'beta_u1', user_id: 'u1', plan_id: 'paid_entry', source: 'beta_tester', source_key: A,
+    id: 'beta_u1', user_id: 'u1', plan_id: 'highest_paid', source: 'beta_tester', source_key: A,
     starts_at: BEFORE, expires_at: '2027-03-31T23:59:59.000Z',
   }]);
   assert.equal(db.links.get(A).redeemed_by, 'u1');

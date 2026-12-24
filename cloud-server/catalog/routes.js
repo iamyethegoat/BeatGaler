@@ -27,6 +27,7 @@
 //    colaborador lo lee por su permiso, abajo).
 //    GET /beats/:id/history, GET /beats/:id/history/:historyId, POST /beats/:id/history/:historyId/files/:slotKey/access y
 //    POST /beats/:id/history/:historyId/restore (Idempotency-Key, era/época, If-Match "N", {keepCurrentName?: true}).
+//  - Ola 7 (BEATGALER_STORE_ENABLED): /context anuncia capabilities.store solo con la tienda encendida (/store/v1, store/routes.js, aparte).
 //  - Ola 8 (BEATGALER_LOOKS_ENABLED): /context anuncia capabilities.looks cuando /looks/v1 está montado (looks/routes.js, aparte).
 //  - Cowork (Ola 6, además BEATGALER_COWORK_ENABLED; apagada → 404): GET /cowork, GET /cowork/folders (carpetas compartidas conmigo),
 //    invitaciones y enlaces (solo de carpetas desde el 19-dic-2026: uno de beat → 400 SCOPE_FOLDER_ONLY), respuestas y cierres de un
@@ -98,7 +99,7 @@ function queryLimit(req) {
 const pick = (b, names) => Object.fromEntries(names.filter((n) => Object.hasOwn(b, n)).map((n) => [n, b[n]]));
 const COWORK_REPLACE_FIELDS = Object.freeze(['kind', 'parts', 'keys', 'metadata', 'beatId', 'expectedVersion']);
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, authenticate, getActor, log = () => {} } = {}) {
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, store = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -133,7 +134,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   // The same context shape from GET /context and from provisioning: a brand-new library must also announce Direct B.
   const withCapabilities = (context) => ({ ...context, capabilities: { read: true, provision: false, mutate: false, operations: false, direct: Boolean(direct), prefixPacks: Boolean(prefixPacks),
     social: Boolean(social), ...(doors && social?.send && { inboxSend: true }), sharing: Boolean(doors && doors.shares && doors.sharePublic), profile: Boolean(publicSide), folders: Boolean(publicSide), visibility: Boolean(publicSide),
-    reports: Boolean(publicSide), history: Boolean(history), cowork: Boolean(cowork), looks: Boolean(looks) }, limits: API_LIMITS });
+    reports: Boolean(publicSide), history: Boolean(history), cowork: Boolean(cowork), looks: Boolean(looks), ...(store && { store: true }) }, limits: API_LIMITS });
   router.get(`${CATALOG_PREFIX}/context`, handle(async (_req, _res, userId) => ({ body: withCapabilities(await authority.resolveContext({ userId })) })));
   router.post(`${CATALOG_PREFIX}/library/provision`, handle(async (_req, _res, userId) => {
     // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503 y no

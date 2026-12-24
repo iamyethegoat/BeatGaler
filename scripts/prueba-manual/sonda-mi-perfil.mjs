@@ -1,6 +1,8 @@
 // «My profile»: capturas de la ventana única del perfil en computadora (1440×900) y en teléfono (390×844) sobre el fixture
 // tests/visual/folders.html con `looks=1` (la Gallery real con dobles: perfil, foto por piezas e invitaciones). Todo local.
-// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal>
+// Con `publico` al final solo mira la página pública (`open=page`): propia y ajena, tres perfiles, oscuro y claro, menú de un beat.
+// Con `carpeta`, solo la página de una carpeta pública, también a 320 px.
+// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal> [publico|carpeta]
 import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
@@ -18,8 +20,8 @@ const server = await createServer({ root: ROOT, mode: 'web', envDir: path.join(T
 await server.listen();
 const { chromedriver, chromeBinary } = localChromeOptions();
 
-async function session(phone, run) {
-  const [width, height] = phone ? [390, 844] : [1440, 900];
+async function session(phone, run, phoneWidth = 390) {
+  const [width, height] = phone ? [phoneWidth, 844] : [1440, 900];
   const browser = await remote({ logLevel: 'error', capabilities: { browserName: 'chrome', 'goog:loggingPrefs': { browser: 'ALL' },
     'goog:chromeOptions': {
       binary: chromeBinary,
@@ -66,7 +68,78 @@ const overflowing = () => [...document.querySelectorAll('.bgmp *')].filter((node
 
 const size = () => { const box = document.querySelector('.bg-object:has(> .bgmp)'); const rect = box.getBoundingClientRect(); return { ancho: Math.round(rect.width), alto: Math.round(rect.height), seDesplaza: box.scrollHeight > box.clientHeight + 1 || document.querySelector('.bgo-layer > .bg-scrim').scrollHeight > innerHeight + 1, pantalla: [innerWidth, innerHeight] }; };
 
+/** La página pública: el perfil propio y el ajeno, el menú de un beat (clic derecho; en el teléfono, mantener pulsado) y su ventana. */
+async function publicPage({ browser, shot, tap, say }, phone) {
+  const pre = phone ? 'tel' : 'pc';
+  const open = async (query) => { await browser.url(`${PAGE}&open=page&${query}`); await sleep(3500); };
+  const first = (selector) => browser.$(`.bg-card:has(.bg-card-title) ${selector}`);
+  const menu = async () => {
+    const cover = await first('.bg-card-cover');
+    if (!phone) await cover.click({ button: 'right' });
+    else {
+      const { x, y } = await browser.execute((node) => { const box = node.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; }, cover);
+      await browser.action('pointer', { parameters: { pointerType: 'touch' } }).move({ x, y }).down().pause(800).up().perform();
+    }
+    await sleep(500);
+    await say('menú', () => [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent));
+  };
+  for (const [name, query] of [['propio', 'as=purp4821'], ['ajeno-maya', 'as=maya0713&visitor=1'], ['ajeno-kenji', 'as=kenji2208&visitor=1']]) for (const theme of ['oscuro', 'claro']) {
+    await open(`${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    if (!phone) await (await first('.bg-card-cover')).moveTo();
+    await shot(`${pre}-${name}-${theme}`);
+    await say('tags del primer beat', () => { const tags = document.querySelector('.bg-card .bg-card-tags'); return tags && [...tags.children].map((node) => node.textContent || getComputedStyle(node).backgroundColor); });
+    if (name === 'ajeno-kenji') continue;
+    await menu();
+    await shot(`${pre}-${name}-${theme}-menu`);
+    await open(`${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    await browser.execute(() => { document.querySelector('.lab-gallery-main').scrollTop = 260; });
+    await sleep(500);
+    await shot(`${pre}-${name}-${theme}-bajando`);
+  }
+  await open('as=maya0713&visitor=1');
+  await tap('.bg-card-name > button:not(.bg-card-more)');
+  await shot(`${pre}-ajeno-maya-details`);
+  await open('as=maya0713&visitor=1&theme=light');
+  await tap('.bg-card-name > button:not(.bg-card-more)');
+  await shot(`${pre}-ajeno-maya-details-claro`);
+  await open('as=maya0713&visitor=1');
+  await tap('.bg-pile');
+  await shot(`${pre}-carpeta`);
+  await open('');
+  await shot(`${pre}-vacio`);
+}
+
+/** Una carpeta pública: propia y ajena, oscuro y claro, bajando y con el menú de una fila. */
+async function folderPage({ browser, shot, tap, scroll, say }, pre) {
+  const row = '.bg-list > [data-hold-menu]:nth-child(2)';
+  for (const [name, query] of [['propia', 'as=purp4821'], ['ajena', 'as=maya0713&visitor=1']]) for (const theme of ['oscuro', 'claro']) {
+    await browser.url(`${PAGE}&open=page&${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    await sleep(3500);
+    await tap('.bg-pile');
+    await sleep(1500);
+    await shot(`${pre}-${name}-${theme}`);
+    await say('se sale por la derecha', () => [...document.querySelectorAll('.bgp *')].filter((node) => !node.closest('.bgp-aura') && node.getBoundingClientRect().right > innerWidth + 1).map((node) => node.className || node.tagName).slice(0, 5));
+    if (pre === 'pc') await browser.$(row).click({ button: 'right' });
+    else {
+      const { x, y } = await browser.execute((selector) => { const box = document.querySelector(selector).getBoundingClientRect(); return { x: Math.round(box.left + 90), y: Math.round(box.top + box.height / 2) }; }, row);
+      await browser.action('pointer', { parameters: { pointerType: 'touch' } }).move({ x, y }).down().pause(800).up().perform();
+    }
+    await shot(`${pre}-${name}-${theme}-menu`);
+    if (theme === 'claro') continue;
+    await browser.keys('Escape');
+    await sleep(500);
+    await scroll('.lab-gallery-main', 260);
+    await shot(`${pre}-${name}-${theme}-bajando`);
+  }
+}
+
 try {
+  if (process.argv[4] === 'carpeta') {
+    await session(false, (tools) => folderPage(tools, 'pc'));
+    await session(true, (tools) => folderPage(tools, 'tel'));
+    await session(true, (tools) => folderPage(tools, 'tel320'), 320);
+  } else if (process.argv[4] === 'publico') for (const phone of [false, true]) await session(phone, (tools) => publicPage(tools, phone));
+  else {
   await session(false, async ({ browser, shot, tap, type, say, escape }) => {
     await tap('button[aria-label="Places"]');
     await shot('pc-01-navegacion-public-gallery');
@@ -131,4 +204,5 @@ try {
     await sleep(5000);
     await shot('tel-08-pagina-publica-con-plan');
   });
+  }
 } finally { await server.close(); }

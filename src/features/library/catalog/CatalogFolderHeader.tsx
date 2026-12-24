@@ -15,7 +15,7 @@ function FolderName({ name, onRename, editing }: { name: string; onRename: (name
   const [draft, setDraft] = useState<string | null>(editing ? name : null);
   if (draft === null) return <h1><button type="button" className="bgf-name" title="Rename" onClick={() => setDraft(name)}>{name}</button></h1>;
   const save = () => { const next = draft.trim(); setDraft(null); if (next && next !== name) onRename(next); };
-  return <h1><input className="bgf-name" aria-label="Folder name" autoFocus maxLength={NAME_MAX} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={save}
+  return <h1><input className="bgf-name" aria-label="Folder name" autoFocus onFocus={(event) => { if (editing) event.target.select(); }} maxLength={NAME_MAX} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={save}
     onKeyDown={(event) => { if (event.key === "Enter") save(); else if (event.key === "Escape") { event.stopPropagation(); setDraft(null); } }} /></h1>;
 }
 

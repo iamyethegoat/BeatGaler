@@ -23,8 +23,9 @@ import { Button } from "../../../design-system/components";
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
+import { useGalleryFunnel } from "./useGalleryFunnel";
 import type { CatalogServices } from "./catalogLibraryProvider";
-import { useOpenSavedCopy } from "./catalogCopies";
+import { useOpenAskedBeat } from "./useOpenAskedBeat";
 import { useCatalogGalleryScope } from "./useCatalogGalleryScope";
 import { appAlert } from "../../../lib/dialog";
 import { FloatingNotice } from "../../../components/FloatingNotice";
@@ -38,6 +39,7 @@ import { publisherEnabled } from "../../publishing/publisherSwitch";
 import { useGallerySharing } from "../../sharing/useGallerySharing";
 import { useOwnerPacks, usePackRoute } from "../../sharing/useOwnerPacks";
 import { InboxLayer } from "../../social/inbox/InboxObject";
+import { usePurchasesInGallery } from "../../store/orders/usePurchasesInGallery";
 import { useCoworkInvite } from "../../social/cowork/useCoworkInvite";
 import { useCoworkOpen } from "../../social/cowork/coworkOpen";
 import { AccountMenu } from "../shell/HeaderMenus";
@@ -52,15 +54,19 @@ import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
 import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
-import { takeMyProfileRequest } from "../../profile/myProfileIntent";
+import { takeMyProfileRequest } from "../../profile/galleryIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
+import { useSelling } from "../../store/seller/useSelling";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
+import { pickedFiles } from "../../import/bulk/folderFiles";
 import { usePhone } from "../../../lib/phone";
 import { PhoneChrome, PhoneTopRows } from "../../phone/PhoneChrome";
 import { PhonePlayer } from "../../phone/PhonePlayer";
 import { DragTray } from "../../phone/DragTray";
+import { track } from "../../analytics/analytics";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
+import { NextStep, showsNextStep } from "./NextStep";
 
 /** Whether the account signs in with X («My profile»: its @ is its X username). */
 const openPublicProfile = (handle: string) => window.location.assign(publicProfilePath({ handle }));
@@ -106,7 +112,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { snapshot, interaction, playback, audio, currentBeat, notice, actions } = scope;
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
-  useOpenSavedCopy(services.mutations, setDrawer);
+  useGalleryFunnel({ beats: snapshot.provisional ? null : snapshot.totalLibrary, adding: scope.imports.showAdd, reviewId: scope.imports.review?.beat.id ?? null, playing: audio.isPlaying, folder: scope.imports.folder });
+  useOpenAskedBeat(services, setDrawer, actions.notify);
+  usePurchasesInGallery({ api: services.purchases ?? null, mutations: services.mutations, setDrawer, refresh: actions.refreshShared, notify: actions.notify });
   // Ola 6: the folders friends share with me, next to mine (owner's face; Open, Leave), and a shared folder open as the same Gallery.
   const { search: searchText, includedTags: included, excludedTags: excluded, sharedOnly: sharedTagOn } = scope.filters;
   const sharedFolderRefresh = useRef<() => void>(() => {});
@@ -193,6 +201,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   }, [setDrawer]);
   const visibility = useCatalogBeatVisibility({ enabled: services.visibility === true, mutations: services.mutations, profile, requireProfile,
     rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation, onSaved: onSharingSaved });
+  // Ola 7: selling beats (Settings → Selling, «For sale» in Edit, «Sell» on a selection), where the store is on.
+  const selling = useSelling({ service: services.selling ?? null, accountId, mutations: services.mutations, handle: profile.handle, requireProfile,
+    makePublic: useCallback((beat: Beat) => visibility.save(beat, "PUBLIC"), [visibility.save]), rejectOffline: actions.rejectOfflineMutation, settings: { open: Boolean(scope.settings.entry), show: actions.setShowSettings },
+    closeEdit: useCallback(() => setDrawer(null), [setDrawer]), startSelecting: () => { if (!selectMode) actions.toggleSelection(null, false); }, finishSelection: actions.finishSelection, refresh: actions.refreshAfterMutation, notify: actions.notify });
   const moderation = useOwnerModeration({
     accountId,
     api: services.moderation,
@@ -284,6 +296,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
     );
   };
+  // With one to three beats of one's own and nothing else going on, what to do next (NextStep).
+  const nextStep = snapshot.status === "ready" && !snapshot.provisional && showsNextStep(snapshot.totalLibrary) && !filtering && !folders.inFolder && !sharedFolders.inFolder && !selectMode && scope.imports.folder.state.phase === "idle";
   return (
     // Copia local aún no revalidada con PostgreSQL: misma presentación, pero sin interacción (inert) hasta que llegue el primer bloque vigente.
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined} data-gallery-revealed={revealed ? "true" : undefined}
@@ -292,7 +306,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {packs.header || <Chrome scope={chromeScope} />}
       {packs.header && <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={chromeScope.pauseGallery} onSaveCopy={actions.onSaveCopy} notices={moderation.inboxNotices} cowork={chromeScope.cowork} onCoworkAccepted={refreshShared} />}
       {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
-        <SelectionDock compact={phone} onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
+        <SelectionDock compact={phone} onSend={onBulkSend} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack} onSell={selling.onBulkSell}
           onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename.tagRename && (
@@ -317,6 +331,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
               cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
               onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); clearTagFilters(); }} />
           </div>
+          {nextStep && <NextStep phone={phone} onChooseFolder={scope.imports.folder.chooseFolder && (() => { if (!actions.rejectOfflineMutation("Adding a beat")) void scope.imports.folder.chooseFolder!(); })} notify={actions.notify} />}
         </>}
       </div>
       {dropActive && !dropTargetId && <CatalogDropHint bottom={currentBeat ? 86 : 24} onBeats />}
@@ -328,10 +343,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {PublisherPanel && publishing && (
         <Suspense fallback={null}><PublisherPanel beats={publishing} accountId={accountId} catalog={services} hidden={Boolean(scope.settings.entry)} onSeePlans={() => scope.settings.openPlans("video_limit")} onClose={() => setPublishing(null)} /></Suspense>
       )}
-      {scope.imports.showAdd && <AddBeatModal key={droppedFile ? "drop" : "pick"} initialFile={droppedFile ?? undefined} onClose={closeAdd} onAdd={scope.imports.addBeatsAndReview} existingBeats={[]}
+      {scope.imports.showAdd && <AddBeatModal key={droppedFile ? "drop" : "pick"} initialFile={droppedFile ?? undefined} onClose={closeAdd} onAdd={scope.imports.addBeatsAndReview} onSeveral={(files) => { closeAdd(); void scope.imports.folder.bulk.read(pickedFiles(files), true); }}
         onChooseFolder={scope.imports.folder.chooseFolder ? () => { closeAdd(); void scope.imports.folder.chooseFolder!(); } : undefined} />}
       {(!scope.settings.entry || scope.imports.folder.uploading) && <BulkWindow bulk={scope.imports.folder.bulk} state={scope.imports.folder.state} limits={scope.imports.folder.limits} lifted={Boolean(currentBeat)}
-        onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? actions.openUpgrade : null} />}
+        onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? () => scope.settings.openPlans("folder_limit") : null} />}
       {scope.imports.review && !drawer && (
         <Drawer beat={scope.imports.review.beat} mode="edit" tagSuggestions={scope.filters.tagSuggestions} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
           onClose={scope.imports.cancelReview} onSkipCurrent={scope.imports.cancelReview} onSkipAll={scope.imports.cancelImport} isReviewNameTaken={() => false}
@@ -341,8 +356,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
-          me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
-          profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, onOpen: () => { scope.settings.setShowSettings(false); profile.open!(); } } : undefined} />
+          selling={selling.place} me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
+          profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, needsProfile: looks.needsProfile, onOpen: () => { scope.settings.setShowSettings(false); (looks.needsProfile ? looks.openCreate : profile.open!)(); } } : undefined} />
       )}
       {drawer && (
         <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.tagSuggestions}
@@ -351,7 +366,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
-          bulkVisibility={services.visibility}
+          bulkVisibility={services.visibility} renderSale={selling.renderSale}
           // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
           playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
           onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
@@ -370,17 +385,18 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {sharing.layer}
       {send && sending && <ObjectLayer kind="social" onClose={() => setSending(null)}>
         <SendToFriend beats={sending} send={send} onClose={() => setSending(null)}
-          onSent={() => { setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
+          onSent={() => { track("beat_shared", { how: "inbox" }); setSending(null); sharing.refresh(); actions.notify(successNotice("Sent to Inbox")); }} />
       </ObjectLayer>}
       {phone && <DragTray folders={folders} />}
       {visibility.layer}
+      {selling.layer}
       {folders.layer}
       {sharedFolders.layer}
       {invite.layer}
       {profile.layer}
       {looks.layer}
       {moderation.layer}
-      {upgradable && <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={actions.openUpgrade} lifted={Boolean(currentBeat)} />}
+      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={() => scope.settings.openPlans("near_limit")} lifted={Boolean(currentBeat)} />
       <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>

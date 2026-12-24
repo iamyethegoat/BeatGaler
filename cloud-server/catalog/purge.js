@@ -53,13 +53,16 @@ function evaluateBeatBlock({ opaque = false, pendingOperations = 0 } = {}) {
 }
 // Objeto de limpieza: referencias ajenas y retención (KEPT) antes que los flags de la biblioteca (DEFERRED).
 // Versiones vivas o retenidas de OTROS usuarios que apuntan al mismo mensaje (copias guardadas). También para el futuro borrado de cuentas:
-// MASTER no borrará esos mensajes. → número de referencias
+// MASTER no borrará esos mensajes. Ola 7: también los pedidos vivos de la tienda (pagados o en disputa) que leen ese mensaje, sean de
+// quien sean: el comprador conserva sus archivos aunque el vendedor purgue el beat. → número de referencias
 async function crossUserLiveRefs(queryable, { userId, chatId, messageId } = {}) {
-  return (await queryable.query(`SELECT count(*)::int AS n FROM catalog_media_objects o
+  return (await queryable.query(`SELECT (SELECT count(*)::int FROM store_order_parts p JOIN store_orders so ON so.order_id = p.order_id
+      WHERE p.chat_id = $2 AND p.message_id = $3::bigint AND so.status IN ('PAID', 'DISPUTED'))
+    + (SELECT count(*)::int FROM catalog_media_objects o
       JOIN catalog_part_locations l ON l.user_id = o.user_id AND l.object_id = o.object_id
       JOIN catalog_file_versions fv ON fv.user_id = l.user_id AND fv.generation_id = l.generation_id AND fv.file_id = l.file_id
     WHERE o.provider = 'telegram' AND o.chat_id = $2 AND o.message_id = $3::bigint AND o.user_id <> $1
-      AND (catalog_has_history_ref(l.user_id,l.generation_id,l.file_id) OR fv.status NOT IN ('DELETED', 'RETIRED') OR (fv.status = 'RETIRED' AND fv.retained_until > now()))`, [userId, String(chatId), String(messageId)])).rows[0].n;
+      AND (catalog_has_history_ref(l.user_id,l.generation_id,l.file_id) OR fv.status NOT IN ('DELETED', 'RETIRED') OR (fv.status = 'RETIRED' AND fv.retained_until > now()))) AS n`, [userId, String(chatId), String(messageId)])).rows[0].n;
 }
 function evaluateObjectBlock({ otherLiveRefs = 0, retainedUntilFuture = false, restoreHold = false, cleanupEnabled = true } = {}) {
   if (otherLiveRefs > 0) return 'SHARED_OBJECT';

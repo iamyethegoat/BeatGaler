@@ -49,6 +49,8 @@ export interface BeatGalerPlanDefinition {
   quotas: {
     max_beats: number | null;
     max_project_zip_bytes: number | null;
+    max_quick_packs?: number | null;
+    youtube_uploads_per_month?: number | null;
     max_active_devices?: number | null;
     max_simultaneous_sessions?: number | null;
   };
@@ -59,6 +61,9 @@ export interface BeatGalerAccount {
   username_source?: "beatgaler" | "x";
   official_username?: boolean;
   email?: string | null;
+  email_verified?: boolean;
+  /** The Cloud can send email. */
+  email_delivery_configured?: boolean;
   storage_ready: boolean;
   has_password?: boolean;
   mfa_enabled?: boolean;
@@ -261,9 +266,12 @@ export type PendingBeatGalerSignup = {
   expires_at?: string;
 };
 
-export async function registerBeatGalerAccount(usernameBase: string, email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
+/** What a new account's name starts with; Galer Cloud adds its 4 numbers. Its owner chooses another in My profile. */
+const NEW_ACCOUNT_NAME = "producer";
+
+export async function registerBeatGalerAccount(email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
   await settleBeatGalerLogout();
-  const result = await authRequest("/auth/register", { usernameBase, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
+  const result = await authRequest("/auth/register", { usernameBase: NEW_ACCOUNT_NAME, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
   if (result?.signup_pending) return result as PendingBeatGalerSignup;
   return await storeSession(result);
 }
@@ -378,6 +386,19 @@ export async function getBeatGalerAccountInfo(): Promise<BeatGalerAccount> {
   const token = getBeatGalerAuthToken();
   if (!token) throw new Error("Session expired. Sign in again.");
   return (await authRequest("/auth/account", {}, token)).user;
+}
+
+/** Whether the address of the app can be emailed to this account. */
+export async function canEmailAppLink(): Promise<boolean> {
+  const { email, email_verified, email_delivery_configured } = await getBeatGalerAccountInfo();
+  return Boolean(email && email_verified && email_delivery_configured);
+}
+
+/** Emails the address of the app to the account's own email. */
+export async function emailAppLink(): Promise<void> {
+  const token = getBeatGalerAuthToken();
+  if (!token) throw new Error("Session expired. Sign in again.");
+  await authRequest("/auth/email/app-link", {}, token);
 }
 
 export async function getBeatGalerCurrentPlan(): Promise<NonNullable<BeatGalerAccount["plan"]>> {

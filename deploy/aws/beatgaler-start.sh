@@ -78,6 +78,30 @@ if [ "${BEATGALER_MAIL_PROVIDER:-resend}" = resend ]; then
   export RESEND_API_KEY BEATGALER_MAIL_PROVIDER=resend
 fi
 
+# Ola 7 · tienda de beats: solo con BEATGALER_STORE_ENABLED=true (production.env) y solo el Cloud. Las dos claves de Stripe viven en
+# Secrets Manager (JSON {"STRIPE_SECRET_KEY","STRIPE_CONNECT_WEBHOOK_SECRET"}), nunca en un archivo. Con la tienda
+# encendida y sin las dos, el Cloud arranca igual con los pagos cerrados (store=no-payments) y lo avisa: un secreto mal puesto no tumba
+# el resto de la aplicación. Con la tienda apagada no se consulta.
+if [ "$ROLE" = cloud ] && [ "${BEATGALER_STORE_ENABLED:-}" = true ]; then
+  STRIPE_JSON="$(aws secretsmanager get-secret-value --secret-id 'beatgaler/prod/stripe' --region us-east-2 --query SecretString --output text)" \
+    || { echo "WARNING: the store is on but the secret beatgaler/prod/stripe cannot be read: starting with payments off" >&2; STRIPE_JSON=""; }
+  export STRIPE_JSON
+  STRIPE_OK=true
+  for name in STRIPE_SECRET_KEY STRIPE_CONNECT_WEBHOOK_SECRET; do
+    value="$(STRIPE_FIELD="$name" node -e '
+let v; try { v = JSON.parse(process.env.STRIPE_JSON)[process.env.STRIPE_FIELD]; } catch { v = ""; }
+process.stdout.write(typeof v === "string" ? v.trim() : "");
+')" || value=""
+    if [ -z "$value" ]; then
+      [ -z "$STRIPE_JSON" ] || echo "WARNING: the store is on but beatgaler/prod/stripe has no $name (expected JSON with STRIPE_SECRET_KEY and STRIPE_CONNECT_WEBHOOK_SECRET): starting with payments off" >&2
+      STRIPE_OK=false
+    fi
+    export "$name=$value"
+  done
+  [ "$STRIPE_OK" = true ] || unset STRIPE_SECRET_KEY STRIPE_CONNECT_WEBHOOK_SECRET
+  unset STRIPE_JSON STRIPE_OK value name
+fi
+
 export AWS_REGION="us-east-2"
 export BEATGALER_AWS_SECRET_ENVELOPE_ID="beatgaler/prod/control-plane-envelope"
 export BEATGALER_SECRET_ENVELOPE_PROVIDER="aws-secrets-manager"

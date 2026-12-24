@@ -8,6 +8,7 @@ import GuestGallery from "../../src/features/guest/GuestGallery";
 import { createGuestBeatBox, type GuestBeatBox, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 import { appAlert } from "../../src/lib/dialog";
+import { PHONE_QUERY } from "../../src/lib/phone";
 
 const tracked = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/features/analytics/analytics", () => ({ track: (event: string) => { tracked.push(event); } }));
@@ -75,7 +76,7 @@ describe("galería de invitado", () => {
     const ask = host.querySelector('[role="dialog"][aria-label="Create your account to add more beats"]')!;
     expect(ask.querySelector("h2")!.textContent).toBe("Create your account to add more beats");
     expect([...ask.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Log in", "/gallery"], ["Sign up", "/signup"]]);
-    expect(tracked).toEqual(["guest_gallery_opened", "guest_gallery_opened", "guest_second_beat_attempted"]);
+    expect(tracked).toEqual(["guest_gallery_opened", "add_opened", "guest_gallery_opened", "guest_second_beat_attempted"]);
     // «Not now» deja la galería como estaba, con su beat.
     await click(button("Not now"));
     expect(host.querySelector('[role="dialog"][aria-label="Create your account to add more beats"]')).toBeNull();
@@ -100,6 +101,50 @@ describe("galería de invitado", () => {
     expect(host.ownerDocument.body.textContent).not.toContain("Choose MP3 or WAV");
     expect(await box.list()).toHaveLength(1);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("un teléfono deja elegir varios archivos: el primero es el beat de la galería y, al guardarlo, se pide la cuenta para los demás", async () => {
+    const picker = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const node = picker(tag);
+      if (tag === "input") Object.defineProperty(node, "click", { value: () => {
+        if ((node as HTMLInputElement).type !== "file") return;
+        Object.defineProperty(node, "files", { value: ["Uno.mp3", "Dos.mp3", "Tres.mp3"].map((name) => new File(["mp3"], name, { type: "audio/mpeg" })) });
+        node.dispatchEvent(new Event("change"));
+      } });
+      return node;
+    }) as typeof document.createElement);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} }));
+    await open();
+    await click(button("Add beat"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Choose MP3 or WAV")));
+    expect(host.querySelector('[role="dialog"][aria-label="Create your account to add more beats"]')).toBeNull();
+    await click(button("Save and finish"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect((await box.list()).map((guest) => guest.meta.name)).toEqual(["Uno"]);
+    expect(host.querySelector('[role="dialog"][aria-label="Create your account to add more beats"]')).not.toBeNull();
+    expect(tracked).toEqual(["guest_gallery_opened", "add_opened", "review_opened", "guest_beat_added", "guest_second_beat_attempted"]);
+    vi.restoreAllMocks();
+  });
+  it("en un teléfono suena en el reproductor de teléfono, con su «+», y no ofrece nada que no haga", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} }));
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    await open();
+    expect(host.querySelector(".bg-catalog-status")!.textContent).not.toContain("Drop");
+    await act(async () => root.unmount()); root = createRoot(host);
+    await box.add({ file: audio(), fileName: "a.mp3", meta: meta("A") });
+    await open();
+    await click(host.querySelector('[aria-label="Play A"]'));
+    expect(host.querySelector(".bg-playbar")).toBeNull();
+    expect(host.querySelector(".bgp-mini")!.textContent).toContain("A");
+    await click(host.querySelector('.bgp-dock [aria-label="Add beat"]'));
+    expect(host.querySelector('[role="dialog"][aria-label="Create your account to add more beats"]')).not.toBeNull();
+    await click(button("Not now"));
+    await click(host.querySelector('[aria-label="More options for A"]'));
+    expect(document.body.textContent).toContain("Remove from library");
+    expect(document.body.textContent).not.toContain("Add to queue");
+    vi.restoreAllMocks();
   });
   it("al salir de la galería el beat que sonaba se detiene y su reproductor se libera", async () => {
     const made: HTMLAudioElement[] = [];

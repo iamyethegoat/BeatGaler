@@ -555,6 +555,8 @@ function createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
       (user_id, receipt_id, source, deleted_at) VALUES ($1, $2, 'ACCOUNT_DELETE', statement_timestamp()) RETURNING deleted_at`,
     [userId, receiptId]), 1);
     await revokeCapabilities(tx, userId, null, 'account_delete');
+    // Links, profile, friendships and shared editing end here, and a paid subscription is queued for cancellation (0117).
+    await tx.query('SELECT account_close($1)', [userId]);
     return { ok: true, deleted: true, receipt: { id: receiptId, deleted_at: new Date(deletedAt).toISOString(),
       purge_at: new Date(new Date(deletedAt).getTime() + days * 86_400_000).toISOString(),
       retention_days: days, provider_cleanup: 'local_credentials_removed' } };

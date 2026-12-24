@@ -2,7 +2,7 @@
 
 Propone BPM y tonalidad al añadir un beat. Corre **entero en el navegador** (Worker + WebAssembly): ningún byte pasa por el Cloud.
 
-**Estado (2026-12-23):** conectado a Bulk Upload (`src/features/import/bulk/`), BPM y tonalidad. Lo dudoso (`review`) se deja vacío.
+**Estado (2026-12-23):** conectado al añadir un beat y a la subida de carpetas, BPM y tonalidad. Lo dudoso (`review`) se deja vacío.
 
 ## Uso
 
@@ -19,19 +19,13 @@ const { bpm, key } = await suggestBeatFacts({ file, fileName, tags: { bpm: metad
 - No rechaza por un archivo que no se pueda analizar (el campo queda `null`); solo rechaza si se aborta `signal`.
 - Se puede llamar para todos los archivos a la vez: el audio se analiza **de uno en uno**.
 
-## Cómo conectarlo en Bulk Upload
+## Dónde se usa
 
-1. **No meterlo en `hydrated`** (`src/platform/webImport.ts`): la revisión y el guardado esperan esa promesa y se frenarían. Llamarlo después, por separado, con su propio estado por fila.
-2. `file`: para un MP3, el original. Para un WAV, el MASTER ya convertido (`preparedFiles(id)`): evita tener dos WAV decodificados en memoria. `fileName`: siempre el nombre original.
-3. `signal`: abortar al quitar la fila o cancelar el lote.
-4. Rellenar solo si el campo sigue vacío **y** el usuario no lo ha tocado, aunque lo haya dejado vacío a propósito.
-5. **La subida nunca espera al análisis.** Si el beat se guarda antes, aplicar el resultado con un PATCH normal (`expectedVersion`) solo si el campo sigue vacío; ante conflicto, no insistir.
-6. Un beat con `review` se puede guardar igual: es un aviso, no un bloqueo.
-7. En teléfono, para empezar, solo etiquetas y nombre (`readFilenameHints`): la primera vez con audio se descargan unos 20 MB.
+`src/features/import/beatFacts.ts` es el único sitio que lo llama, para un beat suelto y para una carpeta:
 
-UI mínima: valor con marca de «detected», opción de mitad/doble junto al BPM y un filtro de los que hay que revisar. Seguir `AGENTS.md`.
-
-Pruebas que faltan al conectar: lote mixto, cancelar a mitad, editar mientras analiza, y guardar antes de que termine.
+- Lo escrito manda: etiquetas del archivo, luego su nombre. Solo se escucha lo que falta, y lo dudoso queda vacío.
+- **Nada espera al análisis.** Un beat suelto lo recibe en su revisión, salvo en los campos que la persona ya tocó. Si se guardó antes, se rellena después con un PATCH normal, solo donde sigue vacío.
+- En teléfono solo etiquetas y nombre: la primera vez con audio se descargan unos 20 MB.
 
 ## Modelos
 

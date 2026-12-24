@@ -1,44 +1,26 @@
-/* The visitor's page (Ola 3 · W5): ported as it is from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a,
-   brand on top) and, from 900px, the pack page of Gallery2 Visual (.vx-pack). Layout only: pile, rows, buttons and playbar are the
-   design system's and the app's own pieces. */
+/* The visitor's page (Ola 3 · W5), from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a, brand on top).
+   The cover, the title and the list are collection.css's. Layout only: pile, rows, buttons and playbar are the design system's and the app's own pieces. */
 .sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: clip; padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
 /* With the playbar, the end of the list stays above it. */
 .sm[data-started] { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 
-/* The pack page's soft glow, in the colour of its first beat. */
-.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(env(safe-area-inset-top) - 150px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%; pointer-events: none;
+/* The soft glow of a beat's link, in the colour of its cover. */
+.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(50% - 360px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, var(--sm-glow), transparent); opacity: .3; filter: blur(40px); transition: background 600ms var(--bg-ease); }
-.sm-head, .sm-body, .sm-brand { position: relative; z-index: 1; }
-.sm[data-kind="link"] > .sm-glow { top: calc(50% - 360px); }
-
-/* Head: one column, centred, as the pack page's aside. */
-.sm-head { display: grid; justify-items: center; text-align: center; }
-.sm-head > .bg-pile { width: 220px; cursor: default; }
-.sm-head > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; line-height: 1.15; margin: 24px 8px 4px; overflow-wrap: anywhere; }
-.sm-head > p { color: var(--bg-text-3); margin: 0; display: flex; align-items: center; gap: 8px; }
-.sm-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 20px; }
-/* Play and Pause take the same room, so the button beside it never moves. */
-.sm-acts > .bg-btn:first-child { min-width: 116px; }
-.sm-head + .bg-list { margin-top: 32px; }
-/* A cover still on its way: the dark square of a cover not yet decoded. */
-.sm .bg-row > img, .sm-head > .bg-pile > img { background: #161617; }
+.sm-body, .sm-brand { position: relative; z-index: 1; }
 
 /* A beat's link: the beat object's cover, a little smaller. The page sits in the middle of the screen. */
-.sm[data-kind="link"] { display: grid; align-content: center; }
+.sm[data-kind="link"] { display: grid; align-content: center; padding-top: calc(64px + env(safe-area-inset-top)); } /* On a short screen, the cover stays below the bar. */
 .sm-cover { display: block; width: 260px; height: 260px; border-radius: var(--bg-r-24); object-fit: cover; background: #161617; box-shadow: 0 40px 60px -30px #000; }
 .sm-one > .sm-cover { margin-bottom: 4px; }
 
 /* BeatGaler: its box and name lead to the Landing, with Log in and Sign up. Quiet: small, greyed, never white like Play.
    A thin bar on top that scrolls away with the page (variant A, chosen by the owner). */
 .sm-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 44px; margin: -28px 0 24px; padding: 0 4px 0 8px; }
-.sm-brand-home { display: inline-flex; align-items: center; gap: 8px; color: var(--bg-text-2); text-decoration: none; font-weight: 600; font-size: 14px; }
 .sm-brand-entry { display: flex; align-items: center; gap: 4px; }
 .sm-brand .bg-btn { color: var(--bg-text-2); }
 /* Where the page sits in the middle of the screen (a beat's link, the missing link), it keeps to the top edge. */
 .sm:is([data-kind="link"], .sm-gone) > .sm-brand { position: absolute; left: 12px; right: 12px; margin: 0; top: calc(12px + env(safe-area-inset-top)); }
-
-.sm-row-actions { display: flex; align-items: center; flex: none; margin-inline-start: auto; }
-.sm-row-actions [aria-haspopup="menu"] > .bg-icon { rotate: 90deg; }
 
 /* Notices: the system's toast, allowed to take two lines on a phone. */
 .sm-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px;
@@ -68,10 +50,10 @@
 /* Loading: the same shapes, empty. One markup for both kinds (share.html paints it before any script): the kind picks the cover. */
 .sm-skel { display: block; background: var(--bg-fill-1); border-radius: 8px; animation: sm-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes sm-pulse { from { opacity: .55; } to { opacity: 1; } }
-.bg-pile > .sm-skel { position: absolute; inset: 5%; border-radius: 10px; }
-.bg-pile > .sm-skel:nth-child(1) { transform: rotate(-9deg) translate(-5%, -3%); background: #151516; animation: none; }
-.bg-pile > .sm-skel:nth-child(2) { transform: rotate(7deg) translate(5%, -3.5%); background: #1b1b1d; animation: none; }
-.bg-pile > .sm-skel:nth-child(3) { background: #232325; box-shadow: 0 10px 22px -10px #000; }
+.bg-pile > .sm-skel { position: absolute; }
+.bg-pile > .sm-skel:nth-child(1) { background: #151516; animation: none; }
+.bg-pile > .sm-skel:nth-child(2) { background: #1b1b1d; animation: none; }
+.bg-pile > .sm-skel:nth-child(3) { background: #232325; }
 .sm-skel.sm-cover { box-shadow: none; }
 .sm[data-kind="pack"] .sm-skel.sm-cover, .sm[data-kind="link"][aria-busy] :is(.bg-pile, .sm-skel-round, .bg-list) { display: none; }
 .sm-skel-title { width: 168px; height: 30px; margin: 28px 0 10px; }
@@ -83,18 +65,12 @@
 .sm-skel-note { width: 72px; height: 10px; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { .sm-skel, .sm-spin { animation: none; } }
 
-/* A computer: the pack page of Gallery2 Visual (.vx-pack), the aside beside the list; a beat's link keeps its centred column. */
+/* A computer: the same cover and title, larger and still, beside the list; a beat's link keeps its centred column. */
 @media (min-width: 900px) {
   .sm { padding: 16px 56px 64px; }
   .sm[data-started] { padding-bottom: 140px; }
   .sm-brand { margin: 0 0 40px; }
   .sm:is([data-kind="link"], .sm-gone) > .sm-brand { left: 56px; right: 56px; top: 16px; }
-  .sm[data-kind="pack"] > .sm-glow { display: none; }
-  .sm[data-kind="pack"] > .sm-body { display: grid; grid-template-columns: 1fr minmax(0, 520px); gap: 40px; align-items: start; width: min(1100px, 100%); margin: 0 auto; }
-  .sm[data-kind="pack"] .sm-head { position: sticky; top: 120px; padding-top: 24px; }
-  .sm[data-kind="pack"] .sm-head > .bg-pile { width: 340px; }
-  .sm[data-kind="pack"] .sm-head > h1 { margin: 28px 0 4px; }
-  /* The beats sit on the page itself: no well behind them (owner, 2026-12-16). */
-  .sm[data-kind="pack"] .sm-head + .bg-list { margin-top: 0; background: none; border-radius: 0; padding: 0; }
+  .sm[data-kind="pack"] > .sm-brand { width: min(1120px, 100%); margin: 0 auto 56px; padding: 0; }
   .sm-cover { width: 340px; height: 340px; }
 }

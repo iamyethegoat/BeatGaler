@@ -8,18 +8,21 @@ export interface FakeImportPort {
   released: string[];
   /** Registra el archivo retenido de un beat de revisión (como hace «Add beat» al elegirlo). */
   retain(beatId: string, file: File, slots?: { MASTER?: File | Blob; WAV?: File | Blob; PROJECT?: File | Blob }): void;
+  /** The BPM and key still being listened to, by beat. */
+  hearing: Map<string, Promise<{ bpm: string; key: string }>>;
   reset(): void;
-  port: { fileForBeat(id: string): File | null; slotFilesForBeat(id: string): { MASTER?: File | Blob; WAV?: File | Blob; PROJECT?: File | Blob }; releaseBeat(id: string): void; pickSlotFile(id: string, kind: string): Promise<File | null> };
+  port: { fileForBeat(id: string): File | null; slotFilesForBeat(id: string): { MASTER?: File | Blob; WAV?: File | Blob; PROJECT?: File | Blob }; hearing(id: string): Promise<{ bpm: string; key: string }> | null; releaseBeat(id: string): void; pickSlotFile(id: string, kind: string): Promise<File | null> };
 }
 export function createFakeImportPort(): FakeImportPort {
-  const files: FakeImportPort["files"] = new Map(); const released: string[] = [];
+  const files: FakeImportPort["files"] = new Map(); const released: string[] = []; const hearing: FakeImportPort["hearing"] = new Map();
   return {
-    files, released,
+    files, released, hearing,
     retain(beatId, file, slots = {}) { files.set(beatId, { file, slots: { ...slots } }); },
-    reset() { files.clear(); released.length = 0; },
+    reset() { files.clear(); hearing.clear(); released.length = 0; },
     port: {
       fileForBeat: (id) => files.get(id)?.file ?? null,
       slotFilesForBeat: (id) => ({ ...(files.get(id)?.slots ?? {}) }),
+      hearing: (id) => hearing.get(id) ?? null,
       releaseBeat: (id) => { released.push(id); files.delete(id); },
       pickSlotFile: async () => null,
     },

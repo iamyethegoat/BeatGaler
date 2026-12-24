@@ -1,9 +1,11 @@
 // The player on a phone, on the desktop playbar's own wiring (PlayerProps): a small glass capsule over the Gallery and, on a tap,
 // the large player as a sheet. The title (small, only its words move) and the cover (large) also swipe sideways to the previous or next beat.
 import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
+import { ObjectLayer } from "../../components/ObjectLayer";
 import { Artwork } from "../../components/ui";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
-import { Button, GlassObject, Icon, Overlay } from "../../design-system/components";
+import { Button, GlassObject, Icon } from "../../design-system/components";
+import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { pullsSheet } from "../../design-system/phoneLayers";
 import { usePointerGesture } from "../../design-system/usePointerGesture";
 import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
@@ -18,17 +20,20 @@ import "./phone-player.css";
 const SWIPE_PX = 64, SWIPE_SPEED = .4;
 /** A swipe whose beat never came (nothing before or after it) gives the old one back after this long. */
 const SWIPE_GIVE_UP_MS = 1500;
+/** The beat that leaves is taken away once it is out, should its transition never say so. */
+const SWIPE_OUT_MS = 600;
 
-/** The beat shown where it can be swiped sideways for the next or the previous one: it follows the finger and the new one comes in
- *  from the side it was called from. `pull`: it is also where its sheet is pulled down from (phoneLayers.ts), so a finger that goes
- *  up or down is the sheet's. `end` stays still beside it. */
+/** The beat shown where it can be swiped sideways for the next or the previous one: it follows the finger, leaves by the side it was
+ *  pushed to and the new one comes in from the other, both at once when the new one is already the player's. They move inside a
+ *  track of their own, so the `lead` (the cover) and the `end` beside it stay still and are never drawn over. `pull`: it is also
+ *  where its sheet is pulled down from (phoneLayers.ts), so a finger that goes up or down is the sheet's. */
 function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...div }: HTMLAttributes<HTMLDivElement> & {
   beatId: string; step: ((by: 1 | -1) => void) | null; onTap?: () => void; pull?: boolean; lead?: ReactNode; end?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   /** The gesture is this one's (sideways) or the sheet's; null until the finger's first step says. */
   const mine = useRef<boolean | null>(null);
-  const slide = () => ref.current?.querySelector<HTMLElement>("[data-slide]");
+  const slide = () => ref.current?.querySelector<HTMLElement>("[data-slide]:not([data-leaving])");
   usePointerGesture(ref, {
     edgeGuard: true,
     start(event, gesture) {
@@ -46,10 +51,19 @@ function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...
       const by = dx < 0 ? 1 : -1, node = slide();
       if (mine.current && step && (Math.abs(dx) > SWIPE_PX || vx * -by > SWIPE_SPEED)) {
         ref.current!.dataset.dir = by > 0 ? "next" : "prev";
-        // The beat that was swiped away goes on out of sight: the next one comes in when it is the player's (a new slide), and
-        // this one is never seen coming back. Should no other beat come (nothing after it), it returns.
-        if (node) { node.style.transition = ""; node.style.transform = `translateX(${-by * 60}%)`; node.style.opacity = "0"; }
-        window.setTimeout(() => { if (slide() === node) node?.removeAttribute("style"); }, SWIPE_GIVE_UP_MS);
+        if (node) {
+          // A copy of the beat that was swiped away goes on out from where the finger left it, while the slide itself waits out of
+          // sight: the next beat comes in when it is the player's (a new slide). Should no other beat come, this one returns.
+          const leaving = cloneDrawn(node);
+          leaving.dataset.leaving = ""; leaving.setAttribute("aria-hidden", "true");
+          node.parentElement!.append(leaving);
+          node.style.opacity = "0";
+          void leaving.offsetWidth; // it starts from where it is
+          leaving.style.transition = ""; leaving.style.transform = `translateX(${-by * 100}%)`; leaving.style.opacity = "0";
+          const remove = () => leaving.remove();
+          leaving.addEventListener("transitionend", remove); window.setTimeout(remove, SWIPE_OUT_MS);
+          window.setTimeout(() => { if (slide() === node) node.removeAttribute("style"); }, SWIPE_GIVE_UP_MS);
+        }
         step(by);
         return;
       }
@@ -58,7 +72,7 @@ function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...
     tap: onTap,
   });
   // A beat that came in after a swipe forgets its side, so the one after it (the song ended) just appears.
-  return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}>{lead}<div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div>{end}</div>;
+  return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}>{lead}<div data-track=""><div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div></div>{end}</div>;
 }
 
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -69,10 +83,10 @@ function Times({ clock }: { clock: AudioClock }) {
 }
 
 /** The lock screen and the headphones: the beat's name, and their play, pause, next and previous. */
-function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps) {
+function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps, on: boolean) {
   const latest = useRef({ onToggle, onNext, onPrev });
   latest.current = { onToggle, onNext, onPrev };
-  const session = typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata === "function" ? navigator.mediaSession : null;
+  const session = on && typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata === "function" ? navigator.mediaSession : null;
   useEffect(() => {
     if (!session) return;
     session.metadata = new MediaMetadata({ title: beat.name, artist: playerMetaLabel(beat.key, beat.bpm) });
@@ -85,7 +99,7 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
   useEffect(() => { if (session) session.playbackState = playing ? "playing" : "paused"; }, [session, playing]);
 }
 
-export function PhonePlayer(props: PlayerProps) {
+export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {
   const { beat, playing, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
     onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);
@@ -93,7 +107,7 @@ export function PhonePlayer(props: PlayerProps) {
   const seek = useRef<HTMLDivElement | null>(null);
   const step = controlsDisabled ? null : (by: 1 | -1) => (by > 0 ? onNext : onPrev)();
   const close = () => { setOpen(false); setMenu(false); if (showQueue) onToggleQueue(); };
-  useMediaSession(props);
+  useMediaSession(props, lockScreen);
 
   const meta = playerMetaLabel(beat.key, beat.bpm);
   const actions = playbarActions(props);
@@ -110,7 +124,7 @@ export function PhonePlayer(props: PlayerProps) {
       </div>
 
       {open && (
-        <Overlay onClose={close}>
+        <ObjectLayer kind="player" onClose={close}>
           <GlassObject size="large" tint={beat.image_preview_base64 || beat.image_base64} labelledBy="bgp-title">
             <div className="bgp-sheet" data-playing={playing ? "" : undefined}>
               <BeatSwipe className="bgp-cover" beatId={beat.id} step={step} pull><Artwork beat={beat} size={340} fill radius={16} /></BeatSwipe>
@@ -130,16 +144,16 @@ export function PhonePlayer(props: PlayerProps) {
               </div>
             </div>
           </GlassObject>
-        </Overlay>
+        </ObjectLayer>
       )}
       {open && showQueue && (
-        <Overlay onClose={onToggleQueue}>
+        <ObjectLayer kind="over" onClose={onToggleQueue}>
           <GlassObject size="small" title="Up Next">
             <div className="bg-menu bg-playbar-queue bgp-list">
               {queue.length ? <QueueList queue={queue} currentIndex={currentIndex} onPlay={onPlayQueueIndex} /> : <h5>Nothing in queue</h5>}
             </div>
           </GlassObject>
-        </Overlay>
+        </ObjectLayer>
       )}
       {open && menu && <PhoneMenuSheet title={beat.name} items={actions} onClose={() => setMenu(false)} onPick={(id) => { close(); actions.find((action) => action.id === id)?.run(); }} />}
     </>

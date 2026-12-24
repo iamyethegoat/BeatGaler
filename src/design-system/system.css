@@ -108,11 +108,16 @@ a.bg-btn { text-decoration: none; }
 .bg-row-meta[data-tone="money"] { color: var(--bg-green); font-weight: 600; font-size: 14px; }
 .bg-row-dot { position: absolute; left: -1px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--bg-blue); box-shadow: 0 0 10px 1px rgba(109, 180, 255, .8); }
 .bg-row > .bg-row-remove { opacity: 0; }
-.bg-row:hover > .bg-row-remove, .bg-row > .bg-row-remove:focus-visible { opacity: 1; }
+/* In an object its place would read as a crooked margin, and a finger has no hover to bring it out: there it is always in sight. */
+.bg-object .bg-row > .bg-row-remove { opacity: .45; }
+@media (hover: none) { .bg-row > .bg-row-remove { opacity: .45; } }
+.bg-row:hover > .bg-row-remove, .bg-object .bg-row:hover > .bg-row-remove, .bg-row > .bg-row-remove:focus-visible { opacity: 1; }
 
 /* Field: sunk inside an object, glass when it floats. */
 .bg-field { height: var(--bg-h-44); border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--bg-text-3); min-width: 0; transition: box-shadow var(--bg-fast) var(--bg-ease); }
 .bg-field > input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; padding: 0; }
+/* Under a finger no text to write is smaller than 16px: iOS would zoom the page when it takes the focus. */
+@media (pointer: coarse) { .bg-field > input { font-size: max(16px, 1em); } }
 .bg-field > input::placeholder { color: var(--bg-text-3); }
 /* A field the browser filled in keeps the field's look instead of the browser's own background. */
 .bg-field > input:-webkit-autofill { -webkit-text-fill-color: var(--bg-text-1); caret-color: var(--bg-text-1); transition: background-color 100000s; }
@@ -127,6 +132,9 @@ a.bg-btn { text-decoration: none; }
 
 /* Tag chip. The text is centred by weight: lowercase sits low when centred by its box. */
 /* «Beta» beside BeatGaler's name: quiet, the size of the smallest type whatever the size of the name. */
+.bg-brand { margin-right: auto; color: var(--bg-text-1); font-size: 26px; font-weight: 730; letter-spacing: -.085em; line-height: 1; white-space: nowrap; text-decoration: none; }
+/* On a phone the name goes alone: beside it there is only room for the page's buttons. */
+@media (max-width: 760px) { .bg-brand { font-size: 22px; } .bg-brand > .bg-beta { display: none; } }
 .bg-beta { display: inline-block; margin-left: 8px; padding: 3px 7px 4px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); color: var(--bg-text-2); font: 600 11px/1 var(--bg-font); letter-spacing: .02em; vertical-align: middle; }
 .bg-chip { height: var(--bg-h-28); padding: 0 12px 1.5px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; color: var(--bg-text-1); }
 .bg-chip[data-size="20"] { height: 20px; padding: 0 8px 1.5px; font-size: 11px; }
@@ -158,7 +166,6 @@ a.bg-btn { text-decoration: none; }
 .bg-stars > button:hover > svg[data-off] { opacity: .4; }
 .bg-stars > button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 1px; border-radius: 2px; }
 .bg-card-meta { margin-left: auto; font-size: 12px; color: var(--bg-text-3); white-space: nowrap; }
-.bg-card-price { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--bg-green); }
 .bg-card-tags { display: flex; align-items: center; gap: 5px; margin-top: 6px; height: 20px; }
 .bg-tagdot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
 .bg-chip[data-tinted] { background: color-mix(in srgb, var(--tint) 26%, var(--bg-fill-1)); color: color-mix(in srgb, var(--tint) 30%, var(--bg-text-1)); }

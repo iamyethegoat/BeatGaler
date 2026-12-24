@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { Button, Icon } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
-import { isLooksError, previewLayers, REQUIRED, TAB_OF, type InviteState, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
+import { isLooksError, previewLayers, REQUIRED, TAB_OF, type LookLayer, type LookPiece, type LooksApi, type LooksMe, type LookSlot, type LookTab, type LockedGoal, type OwnedPiece } from "./looksApi";
 import { SlideRow } from "./SlideRow";
 
 const TABS: readonly { value: LookTab; label: string }[] = [

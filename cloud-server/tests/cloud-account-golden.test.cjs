@@ -38,6 +38,7 @@ const sessionRoutes = {
   '/auth/email/change/start': { email: 'changed@example.test' },
   '/auth/email/change/resend': {},
   '/auth/email/change/confirm': {},
+  '/auth/email/app-link': {},
   '/auth/account/export': {},
   '/auth/account/delete': {},
 };

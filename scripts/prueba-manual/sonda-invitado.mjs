@@ -136,7 +136,7 @@ try {
     await press('Sign up');
     const stamp = Date.now().toString(36);
     const mail = 'invitado-' + stamp + '@prueba.local';
-    await register(browser, { username: 'invitado' + stamp, email: mail, password: 'Invitado-prueba-2026!' });
+    await register(browser, { email: mail, password: 'Invitado-prueba-2026!' });
     const code = await waitFor(async () => {
       const inbox = await (await fetch(values.bandeja + '/correo')).text();
       const at = inbox.lastIndexOf(mail);

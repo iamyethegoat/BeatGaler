@@ -193,6 +193,15 @@ describe("folders follow the server's capability", () => {
     await g.teardown();
   });
 
+  it("with every beat in a folder the piles are the Gallery, not «No beats found»; an open folder without beats says so and has no filters to clear", async () => {
+    const g = await mountGallery({ server: { folders: [{ ...twoFolders()[0], beatIds: ["g0", "g1", "g2", "g3", "g4", "g5"] }, { ...twoFolders()[1], beatIds: [] }] } });
+    expect(g.cards()).toEqual([]);
+    expect(g.piles()).toHaveLength(2);
+    expect(g.el.querySelector("[data-catalog-state]")).toBeNull();
+    await g.openFolder("Best of");
+    expect(g.el.querySelector("[data-catalog-state]")!.textContent).toBe("Empty folder");
+    await g.teardown();
+  });
   it("a search looks in the whole library and the piles step aside; clearing it brings them back", async () => {
     const g = await mountGallery();
     press(g.el.querySelector('button[aria-label="Search beats"]'));
@@ -565,6 +574,60 @@ describe("holding a beat and dropping it on a folder", () => {
     await flush(8);
     expect([...(g.ola4.of("POST", `/folders/${F2}/items`)[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4"]);
     expect(g.services.interaction.getSnapshot().selection.count).toBe(0);
+    await g.teardown();
+  });
+});
+
+describe("dropping a beat on another", () => {
+  const cover = (g: Awaited<ReturnType<typeof mountGallery>>, id: string) => g.el.querySelector(`[data-beat-card-id="${id}"] .bg-card-cover`)!;
+  const nameField = (g: Awaited<ReturnType<typeof mountGallery>>) => g.el.querySelector<HTMLInputElement>('input[aria-label="Folder name"]');
+
+  it("marks the beat below, and makes a folder of the two that opens with its name ready to type", async () => {
+    const g = await mountGallery();
+    expect(dragBeat(cover(g, "g0"), cover(g, "g4"))).toEqual({ lifted: true, marked: true });
+    await flush(12);
+    expect(g.ola4.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
+    expect(g.cards().sort()).toEqual(["g0", "g4"]);
+    const field = nameField(g)!;
+    expect(document.activeElement).toBe(field);
+    expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe("New folder");
+    type(field, "Duets");
+    act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await flush(8);
+    expect(g.ola4.of("PATCH", `/folders/${folderId(3)}`)[0].body).toEqual({ name: "Duets" });
+    expect(g.el.querySelector(".bgf-head h1")?.textContent).toBe("Duets");
+    await g.teardown();
+  });
+
+  it("a second folder made this way gets a name of its own", async () => {
+    const g = await mountGallery({ server: { folders: [{ folderId: F1, name: "new folder", visibility: "PRIVATE", version: 1, beatIds: ["g1"] }] } });
+    dragBeat(cover(g, "g0"), cover(g, "g4"));
+    await flush(12);
+    expect(g.ola4.of("POST", "/folders")[0].body.name).toBe("New folder 2");
+    await g.teardown();
+  });
+
+  it("selecting, the whole selection goes in with the beat below, and the selection ends", async () => {
+    const g = await mountGallery();
+    await g.select("g0"); await g.select("g5");
+    dragBeat(cover(g, "g5"), cover(g, "g4"));
+    await flush(12);
+    expect([...(g.ola4.of("POST", "/folders")[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4", "g5"]);
+    expect(g.services.interaction.getSnapshot().selection.count).toBe(0);
+    await g.teardown();
+  });
+
+  it("nothing happens on itself, on another beat of the same selection, or inside a folder", async () => {
+    const g = await mountGallery();
+    expect(dragBeat(cover(g, "g0"), cover(g, "g0")).marked).toBe(false);
+    await g.select("g0"); await g.select("g5");
+    dragBeat(cover(g, "g0"), cover(g, "g5"));
+    await act(async () => { await g.services.interaction.clearSelection(); });
+    await g.openFolder("Late nights");
+    expect(g.cards().sort()).toEqual(["g1", "g2"]);
+    expect(dragBeat(cover(g, "g1"), cover(g, "g2")).marked).toBe(false);
+    await flush(8);
+    expect(g.ola4.of("POST", "/folders")).toEqual([]);
     await g.teardown();
   });
 });

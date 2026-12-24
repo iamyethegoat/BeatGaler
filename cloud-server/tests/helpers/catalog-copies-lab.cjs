@@ -19,6 +19,8 @@ const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('./catalog-fake-mtproto.cjs');
 const { seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('./catalog-file-keys.cjs');
 const { buildDoors } = require('../../catalog/shared-media.js');
+const { insertDoorInTx } = require('../../catalog/door-store.js');
+const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { catalogLimits } = require('../../access-runtime.js');
 const { createSavedCopies } = require('../../catalog/saved-copies.js');
 const { createInbox } = require('../../social/inbox.js');
@@ -91,10 +93,19 @@ async function seedBeat(pool, m, lib, name) {
 const sharing = (pool, lib, beatId, privacy) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, $3)
   ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, version = catalog_beat_sharing.version + 1`, [lib.userId, beatId, privacy]);
 const openDoor = (m, lib, beatId, over) => m.doorStore.createDoor({ ...hdrOf(lib), idempotencyKey: key(), mode: 'OPEN', beatIds: [beatId], ...over });
+// Una puerta PURCHASE como la escribiría un módulo del servidor: el dueño ya no puede abrirla a mano (door-store responde KIND_MANAGED), pero
+// la regla de acceso de ese tipo sigue en doors.js y se sigue probando.
+async function purchaseDoor(pool, m, lib, beatId, memberUserIds) {
+  return createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(lib.userId, { era: lib.era, epoch: lib.epoch }, async ({ client, uid }) => {
+    const door = await insertDoorInTx(client, uid, { kind: 'PURCHASE', mode: 'RESTRICTED', beatIds: [beatId] });
+    await client.query('INSERT INTO access_door_members(owner_user_id, door_id, member_user_id) SELECT $1, $2, unnest($3::text[])', [uid, door.doorId, memberUserIds]);
+    return door;
+  });
+}
 // Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
 const tokenOf = (share) => share.path.split('/').pop();
 const linkFor = async (m, lib, beatId) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId }); return { ...link, doorToken: tokenOf(link) }; };
 const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };
 const currentFile = async (pool, uid, beatId, slot) => (await pool.query('SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = $3', [uid, beatId, slot])).rows[0].file_id;
 
-module.exports = { prepareLab, auth, modules, nativeLibrary, hdrOf, drain, seedBeat, sharing, openDoor, tokenOf, linkFor, packFor, currentFile, key, sha };
+module.exports = { prepareLab, auth, modules, nativeLibrary, hdrOf, drain, seedBeat, sharing, openDoor, purchaseDoor, tokenOf, linkFor, packFor, currentFile, key, sha };

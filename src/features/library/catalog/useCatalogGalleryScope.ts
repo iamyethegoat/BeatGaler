@@ -9,7 +9,7 @@ import { getBeatGalerAccountInfo, logoutBeatGalerAccount } from "../../auth/webS
 import { createKnownGalleryCards } from "./catalogGalleryCards";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { createGallerySelection, renameView, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
-import { useCatalogPlayback } from "./catalogPlaybackSession";
+import { shownBeatId, useCatalogPlayback } from "./catalogPlaybackSession";
 import { createGalleryPlaybackCommands, linkPlayback, reportPlaybackFailure } from "./catalogPlaybackLink";
 import { createGalleryBeatEditor, dispatchWebDrawerSave } from "./catalogBeatEditor";
 import { appAlert, appConfirm } from "../../../lib/dialog";
@@ -47,7 +47,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const [artworkUrls, setArtworkUrls] = useState<Record<string, string>>({});
   const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot;
   const { refreshAfterMutation, reloadLibrary } = querySession;
-  const { plans, entry: settingsEntry, setShowSettings, openPlans, onCapacityChanged, retryBlocked, requireProjectUpload, importEvents, guestCards } = useGalleryPlans(accountId, { ready: !snapshot.provisional, importBeat: mutations.importBeat, refresh: refreshAfterMutation, notify: (notice) => setNotice(notice) });
+  const { plans, entry: settingsEntry, setShowSettings, openPlans, onCapacityChanged, retryBlocked, requireProjectUpload, importEvents, guestCards } = useGalleryPlans(accountId, { ready: !snapshot.provisional, libraryBeats: () => snapshotRef.current.provisional ? null : snapshotRef.current.totalLibrary, importBeat: mutations.importBeat, refresh: refreshAfterMutation, notify: (notice) => setNotice(notice) });
   const importPorts = useRef({ mutations, refreshLibrary: refreshAfterMutation }); importPorts.current = { mutations, refreshLibrary: refreshAfterMutation };
   const [importSession] = useState(() => createImportSession({
     get mutations() { return importPorts.current.mutations; },
@@ -99,7 +99,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }), [session, knownDto, audio.playingId, clock, togglePause, setNotice]);
   const [showQueue, setShowQueue] = useState(false);
   const queuedBeats = useMemo(() => playback.queue.map((t) => beatById(t.beatId)), [playback.queue, beatById]);
-  const currentBeat = audio.playingId ? beatById(audio.playingId) : undefined;
+  const shownId = shownBeatId(playback, audio.playingId), currentBeat = shownId ? beatById(shownId) : undefined;
   useEffect(() => { if (playback.queue.length === 0) setShowQueue(false); }, [playback.queue.length]);
 
   // ---- Drawer, edición, papelera, lote ----
@@ -123,7 +123,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const { residentIds, pendingCards } = useMemo(() => projectPendingCards([...guestCards, ...pendingImports], snapshot.blocks),
     [guestCards, pendingImports, snapshot.blocks]);
   useEffect(() => { importSession.noteResident(residentIds); }, [importSession, residentIds]);
-  const folder = useBulkImport({ api: services.api, plan: plans.current, mutations, onImported: importEvents.onImported, refreshLibrary: refreshAfterMutation });
+  const folder = useBulkImport({ api: services.api, plan: plans.current, mutations, onImported: importEvents.onFolderImported, refreshLibrary: refreshAfterMutation });
   useEffect(() => { services.mainPack?.setBatchOpen(batchOpen || folder.uploading); }, [services.mainPack, batchOpen, folder.uploading, review, uploads.length]);
   useEffect(() => { if (!snapshot.provisional) void importSession.resumePending(); }, [importSession, snapshot.provisional]);
 

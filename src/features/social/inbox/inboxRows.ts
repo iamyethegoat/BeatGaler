@@ -2,6 +2,7 @@
 // waves add kinds without breaking the Web. Words follow the approved Inbox (Studio, Gallery2 Visual).
 import type { Notification, UserCard } from "../socialApi";
 import { coworkInviteNote } from "../cowork/coworkText";
+import { licenseTitle, money } from "../../store/licenses";
 
 /** A part of the row's title: names go in bold. */
 export type TitlePart = string | { bold: string };
@@ -24,8 +25,12 @@ export interface InboxRowModel {
   /** BEAT_RECEIVED: what its download is tagged with. */
   beatBpm?: string;
   beatKey?: string;
+  /** PURCHASE_READY (Ola 7): the order whose beat «Open» shows in the Gallery. */
+  orderId?: string;
   canSave?: boolean;
   saved?: boolean;
+  /** SALE (Ola 7): it opens Settings → Selling, on the sales. */
+  sale?: boolean;
   /** LOOK_UNLOCK / LOOK_GIFT (Ola 8): the piece's own drawing, in place of a person's picture. */
   image?: string;
 }
@@ -108,6 +113,18 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       const image = asset && asset.kind === "SVG" && typeof asset.src === "string" && /^\/looks\/[a-z0-9-]+\.svg$/.test(asset.src) ? asset.src : undefined;
       const title: TitlePart[] = notice.kind === "LOOK_GIFT" ? ["BeatGaler gave you ", { bold: name }] : ["You unlocked ", { bold: name }];
       return { ...base, actor: null, title, note: "New for your picture", image };
+    }
+    case "PURCHASE_READY": {
+      // Ola 7: a beat I bought with this account: paid, with its files ready.
+      const orderId = text(notice.subject.orderId), tier = text(notice.subject.tier);
+      if (!orderId) return null;
+      return { ...base, actor: null, title: ["You bought ", { bold: text(notice.subject.name) || "a beat" }], note: [tier && licenseTitle(tier), "Your files are ready"].filter(Boolean).join(" · "), orderId };
+    }
+    case "SALE": {
+      // Ola 7 (0120): someone bought a license from me.
+      const buyer = text(notice.subject.buyerName);
+      return { ...base, actor: null, sale: true, title: [buyer ? { bold: buyer } : "Someone", " bought ", { bold: text(notice.subject.name) || "your beat" }],
+        note: [licenseTitle(text(notice.subject.tier)), number(notice.subject.amountMinor) ? money(number(notice.subject.amountMinor)) : ""].filter(Boolean).join(" · ") };
     }
     default:
       return null;

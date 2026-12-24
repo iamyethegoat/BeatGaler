@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // F4 — a beat under a finger on a phone: holding it lifts the card and opens its menu (the desktop's entries plus «Select»); moving
 // after that closes the menu and carries the card to a folder of the tray, to «New folder» or onto another beat; «···» opens the same
-// menu with nothing lifted. A finger that scrolls or starts at the screen's edge never lifts a card, and on a computer a beat dropped on
-// another does nothing. The catalog and the folders are doubles that follow the contract.
+// menu with nothing lifted. A finger that scrolls or starts at the screen's edge never lifts a card, and on a computer there is neither
+// that menu nor the tray, nor is the name asked first. The catalog and the folders are doubles that follow the contract.
 import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
@@ -176,7 +176,7 @@ it("un dedo que desliza, o que empieza en el borde de la pantalla, nunca levanta
   expect(menuLabels()).toEqual([]);
 });
 
-it("en computadora mantener no abre ningún menú, no hay Select ni bandeja, y soltar un beat sobre otro no hace nada", async () => {
+it("en computadora mantener no abre ningún menú, no hay Select ni bandeja, y un beat soltado sobre otro hace la carpeta sin preguntar", async () => {
   const g = await gallery({ phone: false });
   expect(document.querySelector(".bg-drag-tray")).toBeNull();
   hold("g0");
@@ -185,7 +185,7 @@ it("en computadora mantener no abre ningún menú, no hay Select ni bandeja, y s
   carryTo("g0", cover("g4"));
   await flush();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(g.ola4.of("POST", "/folders")).toEqual([]);
+  expect(g.ola4.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
   act(() => { card("g0").querySelector<HTMLElement>(".bg-card-more")!.click(); });
   expect(menuLabels()).toContain("Edit");
   expect(menuLabels()).not.toContain("Select");

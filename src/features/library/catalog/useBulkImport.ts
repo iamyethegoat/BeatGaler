@@ -1,7 +1,8 @@
 // The folder import, wired to this account's Gallery.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CurrentPlan } from "../../billing/billingPresentation";
-import { createBulkImport, type BulkLimits, type BulkPorts, type Facts } from "../../import/bulk/bulkImport";
+import { createBulkImport, type BulkLimits, type BulkPorts } from "../../import/bulk/bulkImport";
+import { fillDetails } from "../../import/beatFacts";
 import { nameKey } from "../../import/bulk/bulkPlan";
 import { canChooseFolder, pickFolder } from "../../import/bulk/folderFiles";
 import type { CatalogApi } from "./catalogApi";
@@ -18,14 +19,6 @@ export async function readLibrary(api: Pick<CatalogApi, "listBeats">): Promise<{
     cursor = page.nextCursor;
   }
   return { names, used };
-}
-
-/** What was heard only fills what is still empty; a beat the owner changed meanwhile is left as it is. */
-export async function fillDetails({ getBeat, patchBeat }: Pick<CatalogMutations, "getBeat" | "patchBeat">, beatId: string, found: Facts): Promise<void> {
-  const beat = await getBeat(beatId);
-  if (beat.state !== "ACTIVE") return;
-  const patch = { ...(found.bpm && !beat.bpm && { bpm: found.bpm }), ...(found.key && !beat.key && { key: found.key }) };
-  if (Object.keys(patch).length) await patchBeat({ beatId, expectedVersion: beat.version, patch });
 }
 
 const online = () => (navigator.onLine === false ? new Promise<void>((resolve) => window.addEventListener("online", () => resolve(), { once: true })) : Promise.resolve());

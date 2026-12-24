@@ -6,31 +6,13 @@
   font-family: "SF Pro Text", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
   font-synthesis: none;
 
-  --bg-canvas: #090909;
   --bg-surface: #101010;
-  --bg-raised: #151515;
-  --bg-hover: #1c1c1c;
-  --bg-pressed: #222222;
-
   --text-primary: #f2f2f2;
   --text-secondary: #b0b0b0;
   --text-muted: #8b8b8b;
-  --text-disabled: #666666;
-  --text-inverse: #101010;
 
   --border-subtle: #242424;
-  --border-default: #343434;
-  --border-strong: #4a4a4a;
   --focus-ring: #f2f2f2;
-
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-7: 28px;
-  --space-8: 32px;
 
   --motion-fast: 120ms;
   --motion-normal: 180ms;

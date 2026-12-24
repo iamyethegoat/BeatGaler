@@ -15,8 +15,9 @@ const DIGITS_TAIL_RE = /[0-9]{4}$/;
 const BASE_MAX = 20 - DIGITS;
 
 // §2.1 más las rutas de la Ola 3 (/p/, /l/) [I-10], la de la Ola 6 (/collab, el enlace para colaborar) y /beta (el enlace de los beta testers).
+// Ola 7: /copyright. Sus otras rutas (/o/ y /store-terms) no caben en la forma de un @ (HANDLE_RE: 3 a 20 caracteres, sin guiones).
 const RESERVED_HANDLES = Object.freeze(new Set([
-  'about', 'account', 'admin', 'api', 'app', 'assets', 'auth', 'b', 'beat', 'beats', 'beatgaler', 'beta', 'billing', 'blog', 'catalog', 'cloud', 'collab', 'create',
+  'about', 'account', 'admin', 'api', 'app', 'assets', 'auth', 'b', 'beat', 'beats', 'beatgaler', 'beta', 'billing', 'blog', 'catalog', 'cloud', 'collab', 'copyright', 'create',
   'docs', 'download', 'explore', 'f', 'folder', 'folders', 'galer', 'gallery', 'help', 'home', 'inbox', 'l', 'legal', 'link', 'links', 'login',
   'logout', 'me', 'moderation', 'p', 'pack', 'packs', 'people', 'plan', 'plans', 'privacy', 'profile', 'public', 'readyz', 'report', 'root', 'save',
   'security', 'settings', 'share', 'signup', 'static', 'store', 'studio', 'support', 'system', 'terms', 'u', 'user', 'www', 'x', 'youtube',

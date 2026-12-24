@@ -47,7 +47,10 @@ fi
 WNEW="$WR/releases/$ID"
 PREV_WEB="$(readlink -f "$WR/current")"
 if [ ! -f "$WNEW/.well-known/source-sha.txt" ]; then
-  mkdir -p "$WNEW.partial"; tar -xzf "$TMP/web.tgz" -C "$WNEW.partial"; chown -R ec2-user:ec2-user "$WNEW.partial"; mv "$WNEW.partial" "$WNEW"
+  mkdir -p "$WNEW.partial"; tar -xzf "$TMP/web.tgz" -C "$WNEW.partial"
+  # Las pestañas abiertas siguen pidiendo los /assets de la versión con la que cargaron: la nueva se lleva los de las últimas releases.
+  bash "$NEW/deploy/aws/carry-web-assets.sh" "$WR/releases" "$WNEW.partial" "$ID" "$(basename "$PREV_WEB")"
+  chown -R ec2-user:ec2-user "$WNEW.partial"; mv "$WNEW.partial" "$WNEW"
 fi
 [ "$(tr -d '[:space:]' < "$WNEW/.well-known/source-sha.txt")" = "$SHA" ] || { echo "STOP: web source-sha mismatch" >&2; exit 5; }
 

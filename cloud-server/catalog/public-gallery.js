@@ -117,7 +117,8 @@ function accessItemsOf(raw) {
 
 // looks (Ola 8, con BEATGALER_LOOKS_ENABLED): { looksInTx, hasInTx }. El perfil lleva la foto del dueño (look: {layers} | null) y, como nada
 // sale en público sin «Create profile» (decisión del dueño, 19-dic), el perfil de quien aún no la creó responde el mismo 404. null: como antes.
-function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null, planTagOf = null } = {}) {
+// store (Ola 7): true con la tienda encendida; el perfil lo anuncia (capabilities.store) para que la página pública pida precios.
+function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null, planTagOf = null, store = false } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createPublicGallery requires the pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createPublicGallery requires the library transaction');
   if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function') throw new Error('createPublicGallery requires sharedMedia.issueSharedAccessMany');
@@ -184,6 +185,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
       ownerId: uid,
       profile: { ...profileDto(r), ...(looks && { look: (await looks.looksInTx(client, [uid]))[uid] ?? null }) },
       viewer: { isOwner: viewerId !== null && viewerId === uid },
+      ...(store && { capabilities: { store: true } }),
     }));
     // El plan del dueño ({label, betaTester}: solo su nombre, nada de pagos), leído ya fuera de la instantánea del catálogo.
     if (planTagOf) body.profile.plan = await planTagOf(ownerId);

@@ -5,7 +5,7 @@ import {
   revokeAllBeatGalerSessions, revokeBeatGalerSession, type BeatGalerAccount, type BeatGalerSessionInfo,
 } from "../features/auth/webSession";
 import MfaRecoveryCodes, { downloadTextFile } from "./MfaRecoveryCodes";
-import { ACCOUNT_DELETION_ENABLED } from "./accountDeletionPolicy";
+import type { CurrentPlan } from "../features/billing/billingPresentation";
 import type { AccountSettings } from "./SettingsAccount";
 import { FormActions, FormBlock, FormNote, IdentityFields, PlaceStatus, SettingsField } from "./settingsParts";
 
@@ -14,14 +14,17 @@ const when = (iso?: string | null) => iso ? new Date(iso).toLocaleString() : "ne
 const sessionName = (session: BeatGalerSessionInfo) => session.client_name ?? "Web browser";
 
 // The rows of Account that act on the whole account: sessions (listed on demand), recovery codes, data export and deletion
-// (immediate, see accountDeletionPolicy.ts). Each asks for the identity check inside its own form.
-export default function AccountSecurityActions({ model: m, account }: { model: AccountSettings; account: BeatGalerAccount }) {
+// (immediate: 0117_account_close.sql says what ends and what stays, and the form tells it). Each asks for the identity check inside its own form.
+export default function AccountSecurityActions({ model: m, account, plan }: { model: AccountSettings; account: BeatGalerAccount; plan: CurrentPlan | null }) {
   const [sessions, setSessions] = useState<BeatGalerSessionInfo[] | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
-  const [deleteText, setDeleteText] = useState("");
+  const [typedName, setTypedName] = useState("");
   const { busy } = m;
   const sessionsOpen = m.openForm === "sessions";
   const others = (sessions ?? []).filter(session => !session.current);
+  const name = `@${account.username}`;
+  // Without the plan at hand, the line about paying is shown: better said twice than missed.
+  const paying = !plan || !!plan.access?.commercialAccessPlanId;
   const identity = account.has_password && <IdentityFields code={!!account.mfa_enabled} value={m.identity} onChange={m.setIdentity} />;
 
   const loadSessions = async () => setSessions(await listBeatGalerSessions());
@@ -56,7 +59,7 @@ export default function AccountSecurityActions({ model: m, account }: { model: A
     m.closeForm();
   });
   const deleteAccount = () => m.run("delete", async () => {
-    if (deleteText.trim() !== "DELETE") throw new Error("Type DELETE to confirm.");
+    if (!account.has_password && typedName.trim().replace(/^@/, "").toLowerCase() !== account.username.toLowerCase()) throw new Error(`Type ${name} to confirm.`);
     await deleteBeatGalerAccount(await m.permit());
   });
 
@@ -103,20 +106,20 @@ export default function AccountSecurityActions({ model: m, account }: { model: A
       </FormBlock>}
       <PlaceStatus status={m.status} place="export" />
 
-      {ACCOUNT_DELETION_ENABLED && <>
-        <Row hover={false} title="Delete account"
-          end={<Button size={36} variant="danger" disabled={busy} aria-expanded={m.openForm === "delete"} onClick={() => { setDeleteText(""); m.toggle("delete"); }}>Delete</Button>} />
-        {m.openForm === "delete" && <FormBlock name="delete">
-          <FormNote tone="warn">This deletes your BeatGaler account and signs out every session. It cannot be undone.</FormNote>
-          <SettingsField placeholder="Type DELETE" value={deleteText} onChange={setDeleteText} autoComplete="off" />
-          {identity}
-          <FormActions>
-            <Button size={36} variant="confirm" disabled={busy} onClick={() => void deleteAccount()}>Delete permanently</Button>
-            <Button size={36} disabled={busy} onClick={() => m.toggle("delete")}>Cancel</Button>
-          </FormActions>
-        </FormBlock>}
-        <PlaceStatus status={m.status} place="delete" />
-      </>}
+      <Row hover={false} title="Delete account"
+        end={<Button size={36} variant="danger" disabled={busy} aria-expanded={m.openForm === "delete"} onClick={() => { setTypedName(""); m.toggle("delete"); }}>Delete</Button>} />
+      {m.openForm === "delete" && <FormBlock name="delete">
+        <FormNote tone="warn">You lose your beats, folders, links and profile right away. This can't be undone. Download what you want to keep first.</FormNote>
+        {paying && <FormNote>Your paid plan ends now: no more charges, no refund for the time left.</FormNote>}
+        <FormNote>We keep your {account.email && "email, "}username, payment records and stored files. Copies other people saved stay with them.{account.email && " You can't sign up again with this email."}</FormNote>
+        {/* With a password it confirms; without one, the name, and then the provider asks. */}
+        {identity || <SettingsField placeholder={`Type ${name}`} value={typedName} onChange={setTypedName} autoComplete="off" />}
+        <FormActions>
+          <Button size={36} variant="confirm" disabled={busy} onClick={() => void deleteAccount()}>Delete my account</Button>
+          <Button size={36} disabled={busy} onClick={() => m.toggle("delete")}>Cancel</Button>
+        </FormActions>
+      </FormBlock>}
+      <PlaceStatus status={m.status} place="delete" />
     </div>
   </>;
 }

@@ -29,7 +29,7 @@ function candidateFor(fileName: string) {
 }
 function mount(maxNameChars: number | null = 50) {
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-  act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} onCandidateHydrated={hydrated} existingBeats={[]} maxNameChars={maxNameChars ?? undefined} />); });
+  act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} onCandidateHydrated={hydrated} onSeveral={vi.fn()} maxNameChars={maxNameChars ?? undefined} />); });
 }
 const q = (sel: string) => host.querySelector(sel) as HTMLElement | null;
 async function pick() { const btn = Array.from(host.querySelectorAll("button")).find((b) => /Choose MP3 or WAV/.test(b.textContent || ""))!; await act(async () => { btn.click(); }); await flush(); }

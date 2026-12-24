@@ -63,8 +63,8 @@ try {
   await step('1-LANDING', async () => {
     await browser.url(POSTGRES + '/'); await sleep(1500);
     await logout(); await browser.url(POSTGRES + '/'); await sleep(1500);
-    const s = await ex(() => ({ h1: document.querySelector('h1')?.textContent || '', login: [...document.querySelectorAll('a')].some((a) => a.textContent.trim() === 'Log in'), create: /Create Gallery/.test(document.body.innerText) }));
-    return s.h1 === 'BeatGaler' && s.login && s.create ? true : { why: `landing inesperada ${JSON.stringify(s)}` };
+    const s = await ex(() => ({ h1: document.querySelector('h1')?.textContent || '', login: [...document.querySelectorAll('a')].some((a) => a.textContent.trim() === 'Log in'), create: !!document.querySelector('main a[href="/create"]') }));
+    return s.h1 === 'All your beats, in one place.' && s.login && s.create ? true : { why: `landing inesperada ${JSON.stringify(s)}` };
   });
 
   await step('2-SESSION', async () => {

@@ -19,7 +19,7 @@ import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
 import type { AccountLook } from "../features/library/shell/HeaderMenus";
 import { useAppTheme } from "./appTheme";
-import { AccountPane, useAccountSettings, type SettingsProfile } from "./SettingsAccount";
+import { AccountPane, ProfileButton, useAccountSettings, type SettingsProfile } from "./SettingsAccount";
 import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
@@ -47,12 +47,14 @@ interface Props {
   onTrashEmptied?: () => void;
   /** Ola 4: el perfil del dueño (su @, su foto y «My profile»), solo donde el servidor tiene perfiles. */
   profile?: SettingsProfile;
+  /** Ola 7: selling beats, where the store is on; `first`: Settings opens there. */
+  selling?: { pane: ReactNode; first: boolean };
   /** Phone: Settings is the profile page; its header shows the account's picture and «My profile» (F5). */
   me?: { look: AccountLook | null; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
 }
 
-type Section = "plan" | "account" | "preferences" | "trash";
-const SECTIONS: readonly [Section, string, IconName][] = [["plan", "Plan", "card"], ["account", "Account", "user"], ["preferences", "Preferences", "sun"], ["trash", "Trash", "trash"]];
+type Section = "plan" | "account" | "selling" | "preferences" | "trash";
+const SECTIONS: readonly [Section, string, IconName][] = [["plan", "Plan", "card"], ["account", "Account", "user"], ["selling", "Selling", "tag"], ["preferences", "Preferences", "sun"], ["trash", "Trash", "trash"]];
 const SETTINGS_PLANS_ENTRY: PlansEntry = { source: "settings" };
 // Motivo por el que se abrieron los planes sin pedirlos.
 const PLANS_REASON: Partial<Record<PlansEntry["source"], { heading: string; body: string }>> = {
@@ -71,7 +73,7 @@ export default function SettingsPanel(props: Props) {
   const plansEntry = props.plansEntry ?? SETTINGS_PLANS_ENTRY;
   const phone = usePhone();
   // Computer: the open place. Phone: the page pushed over the profile (null = the profile itself).
-  const [active, setActive] = useState<Section | null>(props.plansEntry ? "plan" : phone ? null : "account");
+  const [active, setActive] = useState<Section | null>(props.plansEntry ? "plan" : props.selling?.first ? "selling" : phone ? null : "account");
   const [theme, setTheme] = useAppTheme();
   const account = useAccountSettings();
   const [preferenceBusy, setPreferenceBusy] = useState(false);
@@ -180,7 +182,7 @@ export default function SettingsPanel(props: Props) {
   // Phone: the profile's link and «Log out» are on the profile page itself.
   const accountPane = <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} {...(phone ? null : { profile: props.profile, onLogOut: logOut })} />;
 
-  const preferencesPane = <Pane title="Preferences">
+  const preferencesPane = <Pane title={phone ? "Appearance & cache" : "Preferences"}>
     <List>
       <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
       {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
@@ -204,7 +206,7 @@ export default function SettingsPanel(props: Props) {
     <FormStatus error={trashError} />
   </Pane>;
 
-  const panes: Record<Section, ReactNode> = { plan: planPane, account: accountPane, preferences: preferencesPane, trash: trashPane };
+  const panes: Record<Section, ReactNode> = { plan: planPane, account: accountPane, selling: props.selling?.pane, preferences: preferencesPane, trash: trashPane };
 
   if (phone) {
     const { me, profile } = props;
@@ -219,7 +221,7 @@ export default function SettingsPanel(props: Props) {
               {me?.look && <ProfileLook layers={me.look.layers} size={96} />}
               {profile && <h2>@{profile.handle}</h2>}
               <div>
-                {profile && <Button size={36} onClick={profile.onOpen}>My profile</Button>}
+                {profile && <ProfileButton profile={profile} />}
               </div>
             </header>
             <List>
@@ -232,6 +234,7 @@ export default function SettingsPanel(props: Props) {
             </List>
             <List>
               <Row title="Account" onClick={open("account")} />
+              {props.selling && <Row title="Selling" onClick={open("selling")} />}
               <Row title="Appearance & cache" onClick={open("preferences")} />
               <Row title="Trash" onClick={open("trash")} />
             </List>
@@ -254,7 +257,7 @@ export default function SettingsPanel(props: Props) {
           <div className="bgst-settings" data-settings={active}>
             <nav aria-label="Settings">
               <h3 id="bgst-settings-title">Settings</h3>
-              {SECTIONS.map(([id, label, icon]) => <button type="button" key={id} aria-current={active === id ? "true" : undefined} onClick={() => setActive(id)}><Icon name={icon} />{label}</button>)}
+              {SECTIONS.filter(([id]) => panes[id]).map(([id, label, icon]) => <button type="button" key={id} aria-current={active === id ? "true" : undefined} onClick={() => setActive(id)}><Icon name={icon} />{label}</button>)}
               {/* Los textos legales viven solo en /privacy y /terms; se abren aparte para no cerrar la Gallery ni cortar la reproducción. */}
               <p>
                 {([["/privacy", "Privacy Policy"], ["/terms", "Terms of Service"]] as const).map(([href, label]) => <a key={href} href={href} target="_blank" rel="noreferrer">{label}</a>)}

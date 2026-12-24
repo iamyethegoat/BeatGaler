@@ -3,6 +3,7 @@
 // for it (`takeLift`) and from then on the card follows the finger, small, until it is let go. Styles: phone-drag.css.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { leave, still } from "../../design-system/phoneLayers";
 import type { BeatDragPicture } from "../library/catalog/useBeatDrag";
 import "./phone-drag.css";
@@ -25,11 +26,8 @@ export function takeLift(): BeatDragPicture | null { const picture = lifted; lif
 /** A copy of the card over the page, exactly where the card is (which hides meanwhile); it grows and shrinks around the finger. */
 function liftCard(card: HTMLElement, x: number, y: number) {
   const box = card.getBoundingClientRect();
-  const copy = card.cloneNode(true) as HTMLElement;
-  // A cover drawn on a canvas does not come with the copy.
-  const drawn = card.querySelectorAll("canvas");
-  copy.querySelectorAll("canvas").forEach((canvas, at) => { if (drawn[at].width) canvas.getContext("2d")?.drawImage(drawn[at], 0, 0); });
-  copy.classList.add("bg-hold-card");
+  const copy = cloneDrawn(card);
+  copy.classList.add("bg-root", "bg-hold-card"); // out of its page it still needs the system's ink and font
   copy.setAttribute("aria-hidden", "true");
   for (const id of ["data-beat-card-id", "data-beat-slot-id"]) copy.removeAttribute(id);
   Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, transformOrigin: `${x - box.left}px ${y - box.top}px`, pointerEvents: "none" });

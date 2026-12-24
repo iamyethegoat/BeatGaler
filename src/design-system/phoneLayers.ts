@@ -2,6 +2,7 @@
 // leaves with its own movement although its owner simply stops rendering it. Styles: phone.css.
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { usePhone } from "../lib/phone";
+import { cloneDrawn } from "./cloneDrawn";
 import { usePointerGesture } from "./usePointerGesture";
 import "./phone.css";
 
@@ -30,7 +31,7 @@ export function leave(node: HTMLElement, ms = LEAVE_MS) {
     const [gone, from] = !node.parentNode ? [node, parent] : wrapped ? [parent, home] : [];
     if (!gone || gone.parentNode || !from?.isConnected) return;
     node.dataset.leaving = "";
-    const ghost = gone.cloneNode(true) as HTMLElement;
+    const ghost = cloneDrawn(gone);
     ghost.setAttribute("inert", "");
     ghost.setAttribute("aria-hidden", "true");
     from.appendChild(ghost);

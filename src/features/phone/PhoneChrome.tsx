@@ -78,7 +78,6 @@ export const PhoneChrome = memo(function PhoneChrome({ scope }: { scope: Gallery
       { id: "gallery", label: "Library", icon: "grid", current: place === "gallery" },
       soonUnless(social, { id: "people", label: "People", icon: "people", current: place === "people" }),
       ...(scope.onPublicGallery ? [{ id: "public", label: "Public gallery", icon: "user" } as const] : []),
-      soonUnless(false, { id: "store", label: "Store", icon: "card" }),
     ]} />}
     <GalleryLayers scope={scope} places={menu} />
   </>;

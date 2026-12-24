@@ -1,6 +1,7 @@
 // Ola 3 (W5) — La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
-// aprobado en Studio (W5a, marca arriba) portado tal cual y, en un ordenador, la página del pack de Gallery2 Visual. Piezas del sistema (Row,
-// List, Button, la pila) y la playbar de la app (Gallery2) con la cola y las acciones del pack.
+// aprobado en Studio (W5a, marca arriba); el pack, desde el 24-dic-2026, más sobrio: la portada grande con aire, debajo el título, quién lo
+// comparte y Play a la derecha, y la lista limpia (al lado en un ordenador). Piezas del sistema (Row, List, Button, la pila) y la playbar de la
+// app (Gallery2) con la cola y las acciones del pack.
 //  - Suena con `sharePlayer` (MSE, ManagedMediaSource en iPhone o arranque por tramos); el toque llama a `play()` de forma síncrona. La cabecera
 //    del primer beat se prepara al montar (tras las portadas): tocar Play suena al momento.
 //  - Portadas descifradas en memoria (`shareMedia`): primero las de la pila (o la del enlace), luego las filas cuando se ven; sin portada, el
@@ -9,14 +10,15 @@
 //  - Descargas: MP3 por beat cuyo MASTER está listo; «Download all» en un ZIP sin compresión, con su avance en el botón.
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
+import { Brand } from "../design-system/Brand";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
-import { Button, Icon, List, MenuButton, Row, shortKey } from "../design-system/components";
+import { Button, Icon, List, MenuButton, Row } from "../design-system/components";
 import { pickCovers } from "../design-system/pileCovers";
+import { Collection, PENDING_COVER, beatNote } from "./Collection";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
-import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSession";
 import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import { useVisitorLogin } from "../features/moderation/useVisitorLogin";
@@ -24,6 +26,8 @@ import type { ShareBeat, SharePage } from "./shareApi";
 import { COVERS_FIRST_MAX_MS, type ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { createSharePlayer, type SharePlayer, type SharePlayerState } from "./sharePlayer";
+import { useQueueControls } from "./useQueueControls";
+import { VisitorPlayer, preloadVisitorPlayer } from "./VisitorPlayer";
 import "./share.css";
 
 /** The texts the visitor can read about the link itself. None names the storage provider. */
@@ -47,29 +51,21 @@ export interface ShareSession {
   onBusy(listener: (retryAfterMs: number) => void): () => void;
 }
 
-// The playbar (with its glass) is only seen once something plays: it is fetched right after the page is drawn, not before it, so the
-// page stays light (≤ 90 KB). The sound never waits for it: it lives in `sharePlayer`.
-const loadPlayer = () => import("../components/Player");
-const Player = lazy(loadPlayer);
 const ShareReport = lazy(() => import("./ShareReport"));
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
-/** A cover on its way: an empty picture over the dark square of share.css. A valid 1×1 transparent GIF: Safari draws a broken-image
- *  icon for an invalid one (Chrome draws nothing). */
-const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 
-const noteOf = (beat: ShareBeat) => [beat.bpm ? `${beat.bpm} BPM` : "", beat.key ? shortKey(beat.key) : ""].filter(Boolean).join(" · ");
 /** A touch device (a phone or an iPad): less memory to build the ZIP in. */
 const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
  *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */
-function ShareBrand() {
+export function ShareBrand() {
   const { signedIn } = useVisitorLogin();
   return (
     <nav className="sm-brand" data-where="top" aria-label="BeatGaler">
-      <a className="sm-brand-home" href="/" aria-label="BeatGaler home">beat galer</a>
+      <Brand />
       <span className="sm-brand-entry">{signedIn ? <a className="bg-btn" data-size="36" href="/gallery">Open Gallery</a> : <>
         <a className="bg-btn" data-variant="bare" data-size="36" href="/login">Log in</a><a className="bg-btn" data-size="36" href="/signup">Sign up</a></>}</span>
     </nav>
@@ -107,7 +103,7 @@ export function ShareGone({ text, onRetry }: { text: string; onRetry?: () => voi
   );
 }
 
-/** The main colour of a picture, as the eye sees it (Studio's `useMainColors`, first colour): the glow behind the pack. */
+/** The main colour of a picture, as the eye sees it (Studio's `useMainColors`, first colour): the glow behind a beat's link. */
 function useMainColor(image: string | null | undefined): string | null {
   const [color, setColor] = useState<string | null>(null);
   useEffect(() => {
@@ -179,7 +175,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const body = useRef<HTMLDivElement | null>(null);
   const pile = useMemo(() => (pack ? pileOf(beats) : beats.slice(0, 1)), [pack, beats]);
   const { covers, artwork } = useCovers(media, beats, pile, body);
-  const glow = useMainColor(loadedCover(covers[beats[0]?.beatId]));
+  const glow = useMainColor(pack ? null : loadedCover(covers[beats[0]?.beatId]));
   const [player, setPlayer] = useState<SharePlayer | null>(null);
   const [state, setState] = useState<SharePlayerState>(IDLE);
   const playing = useSyncExternalStore((listener) => {
@@ -189,10 +185,6 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const [reportBeat, setReportBeat] = useState<ShareBeat | null>(null);
   const [busyUntil, setBusyUntil] = useState(0);
   const [toast, setToast] = useState<{ text: string; download?: boolean } | null>(null);
-  const multi = pack && beats.length > 1;
-  const [order, setOrder] = useState<number[] | null>(null);
-  const [repeat, setRepeat] = useState<RepeatMode>("off");
-  const [showQueue, setShowQueue] = useState(false);
   const [volume, setVolume] = useState(() => audio.volume);
   const [zipping, setZipping] = useState<number | null>(null);
   const downloading = useRef(new Set<string>());
@@ -207,7 +199,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       onChange: setState,
     });
     setPlayer(created);
-    void loadPlayer().catch(() => {});
+    void preloadVisitorPlayer(); // seen only once something plays: fetched after the page is drawn, and the sound never waits for it
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
   useEffect(() => { document.title = `${page.title} — BeatGaler`; }, [page.title]);
@@ -258,30 +250,8 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   };
   const playButton = () => { if (!player) return; if (pausable) player.pause(); else player.play(started && !state.error ? state.index : 0); };
 
-  function toggleShuffle() {
-    if (!player) return;
-    let nextOrder: number[] | null = null;
-    if (!order) {
-      const currentIndex = player.state().index;
-      const other = beats.flatMap((_, index) => index === currentIndex ? [] : [index]);
-      for (let index = other.length - 1; index > 0; index--) {
-        const pick = Math.floor(Math.random() * (index + 1));
-        [other[index], other[pick]] = [other[pick], other[index]];
-      }
-      nextOrder = [currentIndex, ...other];
-    }
-    player.setOrder(nextOrder);
-    setOrder(nextOrder);
-  }
-  function cycleRepeat() {
-    const mode = repeat === "off" ? "all" : repeat === "all" ? "one" : "off";
-    player?.setRepeat(mode);
-    setRepeat(mode);
-  }
-  const queue = useMemo(() => {
-    const items = beats.map(beat => playerBeat(beat, loadedCover(covers[beat.beatId]) ?? undefined));
-    return order ? order.map(index => items[index]) : items;
-  }, [beats, covers, order]);
+  const items = useMemo(() => beats.map(beat => playerBeat(beat, loadedCover(covers[beat.beatId]) ?? undefined)), [beats, covers]);
+  const queue = useQueueControls(player, items, state.index);
 
   const ports = { media, ownerName: page.ownerName, artworkUrl: artwork };
   const downloadBeat = (beat: ShareBeat) => {
@@ -316,25 +286,17 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const link = beats[0];
   return (
     <main className="sm bg-root" data-kind={pack ? "pack" : "link"} data-started={started ? "" : undefined} style={{ "--sm-glow": glow ?? "transparent" } as CSSProperties}>
-      <i className="sm-glow" aria-hidden="true" />
+      {!pack && <i className="sm-glow" aria-hidden="true" />}
       <ShareBrand />
       {busy && <div className="sm-toast sm-busy" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
-      <div className="sm-body" ref={body}>
-        {pack ? <>
-          <header className="sm-head">
-            <div className="bg-pile">{[...pile].reverse().map((beat) => <img key={beat.beatId} src={covers[beat.beatId]} alt="" draggable={false} />)}</div>
-            <h1>{page.title}</h1>
-            <p>{[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")}</p>
-            <div className="sm-acts">
-              <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
-              <Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
-                data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />
-            </div>
-          </header>
+      {pack ? <Collection body={body} covers={[...pile].reverse().map(beat => ({ id: beat.beatId, src: covers[beat.beatId] }))} title={page.title}
+          note={[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")} playing={pausable} onPlay={playButton}
+          actions={<Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
+            data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />}>
           <List>
             {beats.map((beat, index) => {
               const actions = beatActions(beat);
-              return <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={noteOf(beat)}
+              return <Row key={beat.beatId} large image={covers[beat.beatId]} title={beat.name} note={beatNote(beat)}
                 current={started && state.index === index} onClick={() => playAt(index)}
                 end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
                   {mp3Of(beat) && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => downloadBeat(beat)} />}
@@ -346,26 +308,21 @@ export function SharePackPage({ session }: { session: ShareSession }) {
                 </div>} />;
             })}
           </List>
-        </> : link && (
-          <header className="sm-head sm-one">
+        </Collection> : link && (
+          <div className="sm-body" ref={body}><header className="sm-head sm-one">
             <img className="sm-cover" src={covers[link.beatId]} alt="" draggable={false} />
             <h1>{link.name}</h1>
-            <p>{[owner, noteOf(link)].filter(Boolean).join(" · ")}</p>
+            <p>{[owner, beatNote(link)].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">
               <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
               {mp3Of(link) && <Button float size={48} icon="download" label="Download" onClick={() => downloadBeat(link)} />}
               {beatActions(link).map(action => <Button key={action.id} variant={action.id === "report" ? "bare" : "normal"} size={36} onClick={action.run}>{action.label}</Button>)}
             </div>
-          </header>
+          </header></div>
         )}
-      </div>
-      {current && player && <ShareErrorBoundary><Suspense fallback={null}><Player beat={playerBeat(current, loadedCover(covers[current.beatId]) ?? undefined)} playing={pausable} clock={clock} volume={volume}
-        queue={queue} currentIndex={order?.indexOf(state.index) ?? state.index} showQueue={showQueue} canShowQueue={multi}
-        controlsDisabled={!multi} shuffleEnabled={order !== null} repeatMode={repeat}
+      {current && player && <ShareErrorBoundary><VisitorPlayer beat={items[state.index]} playing={pausable} clock={clock} volume={volume} {...queue}
         menuActions={beatActions(current)} onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())}
-        onPrev={() => player.prev()} onNext={() => player.next()} onVolumeChange={value => { audio.volume = value; setVolume(audio.volume); }}
-        onToggleShuffle={toggleShuffle} onCycleRepeat={cycleRepeat} onToggleQueue={() => setShowQueue(open => !open)}
-        onPlayQueueIndex={index => player.play(order?.[index] ?? index)} /></Suspense></ShareErrorBoundary>}
+        onVolumeChange={value => { audio.volume = value; setVolume(audio.volume); }} /></ShareErrorBoundary>}
       {reportBeat && session.report?.submit && <Suspense fallback={null}>
         <ShareReport submit={session.report.submit} target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
           subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />

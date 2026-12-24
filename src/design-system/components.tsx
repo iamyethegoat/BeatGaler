@@ -37,6 +37,7 @@ const ICONS = {
   pack: <><rect x="3" y="6" width="14" height="10.500" rx="2" /><path d="M6.500 6V4.500a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V6M3 10.500h14" /></>,
   out: <path d="M8 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3M12.500 6.500 16 10l-3.500 3.500M16 10H8" />,
   card: <><rect x="2.500" y="4.500" width="15" height="11" rx="2.200" /><path d="M2.500 8.500h15" /></>,
+  tag: <><path d="M10.300 3.500H16a.5.5 0 0 1 .5.5v5.700a1.500 1.500 0 0 1-.44 1.060l-5.600 5.600a1.500 1.500 0 0 1-2.120 0L3.640 11.660a1.500 1.500 0 0 1 0-2.120l5.600-5.600a1.500 1.500 0 0 1 1.060-.44z" /><circle cx="13" cy="7" r="1.100" /></>,
   gift: <><rect x="3.500" y="9" width="13" height="7.500" rx="1.500" /><rect x="2.500" y="6" width="15" height="3" rx="1" /><path d="M10 6v10.500M10 6c-.9-2.400-3.800-3.100-4.200-1.500C5.400 6.100 8 6 10 6zm0 0c.9-2.400 3.800-3.100 4.200-1.500.4 1.600-2.200 1.500-4.200 1.500z" /></>,
   heart: <path d="M10 16.300C5.800 13.500 3 11 3 7.900 3 5.900 4.500 4.300 6.500 4.300c1.400 0 2.700.8 3.500 2 .8-1.200 2.100-2 3.500-2 2 0 3.500 1.600 3.500 3.600 0 3.100-2.800 5.600-7 8.400z" />,
   image: <><rect x="3" y="3.500" width="14" height="13" rx="2.200" /><circle cx="7.500" cy="8" r="1.400" /><path d="M3.500 14.500l4-4 3 3 2.500-2.500 3.500 3.500" /></>,
@@ -333,7 +334,7 @@ export function PileCover({ src, slot }: { src: string | null | undefined; slot:
 export function PileCard({ title, note, covers, tone, onOpen, onMore, onContext }: { onContext?: (x: number, y: number) => void; title: string; note: ReactNode; covers: readonly (string | null)[]; tone?: Visibility; onOpen?: () => void; onMore?: (anchor: HTMLElement) => void }) {
   const menu = useContextMenu();
   return (
-    <article className="bg-card" {...menu(onContext)}>
+    <article className="bg-card" {...menu(onContext && ((x, y) => onContext(x, y)))}>
       <button type="button" className="bg-pile" aria-label={`Open ${title}`} onClick={onOpen}>
         {covers.slice(0, 3).map((cover, index) => <PileCover key={index} src={cover} slot={PILE_CARD_PX} />)}
       </button>

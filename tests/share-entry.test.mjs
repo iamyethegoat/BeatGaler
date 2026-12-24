@@ -22,8 +22,8 @@ async function withDevServer(run) {
   }
 }
 
-test('the dev server opens /p/* and /l/* with share.html, painted skeleton included, and the rest with the app', () => withDevServer(async (_server, origin) => {
-  for (const path of ['/p/AbCdEfGhIjKlMnOpQrStUv', '/l/AbCdEfGhIjKlMnOpQrStUv']) {
+test('the dev server opens /p/*, /l/* and /o/* with share.html, painted skeleton included, and the rest with the app', () => withDevServer(async (_server, origin) => {
+  for (const path of ['/p/AbCdEfGhIjKlMnOpQrStUv', '/l/AbCdEfGhIjKlMnOpQrStUv', '/o/AbCdEfGhIjKlMnOpQrStUv']) {
     const html = await (await fetch(origin + path)).text();
     assert.match(html, /src="\/src\/share\/main\.tsx"/, path);
     assert.match(html, /<div id="root"><main class="sm bg-root" data-kind="pack" aria-busy="true"/, `${path} paints the skeleton before any script`);
@@ -44,6 +44,7 @@ test('share.html paints the skeleton the page renders (no jump when React takes 
   assert.equal(rootOf(served), rootOf(`<div id="root">${renderToStaticMarkup(createElement(ShareSkeleton, { kind: 'pack' }))}</div>`));
   const kindAt = (path) => new JSDOM(served, { url: `http://share.test${path}`, runScripts: 'dangerously' }).window.document.querySelector('#root > main').getAttribute('data-kind');
   assert.equal(kindAt('/l/AbCdEfGhIjKlMnOpQrStUv'), 'link');
+  assert.equal(kindAt('/o/AbCdEfGhIjKlMnOpQrStUv'), 'link');
   assert.equal(kindAt('/p/AbCdEfGhIjKlMnOpQrStUv'), 'pack');
 }));
 
@@ -79,10 +80,35 @@ test('the share entry does not load the gallery, the session or the fetch bounda
   const modules = await runtimeGraph(server, '/src/share/main.tsx');
   assert.ok(modules.includes('/src/share/ShareApp.tsx'));
   assert.ok(modules.includes('/src/features/cloud/webTransportWorkerClient.ts'), 'it starts the data Worker');
-  for (const piece of ['/src/share/SharePackPage.tsx', '/src/share/sharePlayer.ts', '/src/share/shareMedia.ts', '/src/share/shareTransport.ts']) {
+  for (const piece of ['/src/share/SharePackPage.tsx', '/src/share/sharePlayer.ts', '/src/share/shareMedia.ts', '/src/share/shareTransport.ts', '/src/features/store/orders/OrderPage.tsx']) {
     assert.ok(modules.includes(piece), `the page is wired to ${piece}`);
   }
   const forbidden = [/\/src\/features\/library\//, /\/src\/app\//, /webSession/, /webFetchBoundary/, /catalogMediaClient/, /catalogIdb/, /indexedDb/i, /@mtcute/];
   const offenders = modules.filter((id) => !SHARED_FROM_LIBRARY.has(id) && forbidden.some((re) => re.test(id)));
   assert.deepEqual(offenders, []);
+}));
+
+test('the logo: both pages, the manifest and /favicon.ico name files that are served as what they are, at the size they say', () => withDevServer(async (_server, origin) => {
+  const image = async (address, sizes) => {
+    const served = await fetch(origin + new URL(address, 'https://beatgaler.com').pathname);
+    const type = served.headers.get('content-type');
+    assert.match(type, /^image\//, address);
+    const bytes = Buffer.from(await served.arrayBuffer());
+    if (type === 'image/png') {
+      assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, sizes, address);
+    }
+  };
+  for (const page of ['/', '/p/AbCdEfGhIjKlMnOpQrStUv']) {
+    const { document } = new JSDOM(await (await fetch(origin + page)).text()).window;
+    const icons = [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')];
+    assert.equal(icons.length, 4, page);
+    for (const link of icons) await image(link.getAttribute('href'), link.rel === 'apple-touch-icon' ? '180x180' : link.getAttribute('sizes'));
+    const preview = document.querySelector('meta[property="og:image"]').content;
+    assert.match(preview, /^https:\/\/beatgaler\.com\//, 'a preview needs the whole address');
+    await image(preview, '1200x630');
+  }
+  await image('/favicon.ico');
+  const manifest = await (await fetch(`${origin}/manifest.json`)).json();
+  for (const icon of manifest.icons) await image(icon.src, icon.sizes);
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable'));
 }));
