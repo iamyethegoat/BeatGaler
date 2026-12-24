@@ -146,7 +146,7 @@ if (open === "page") {
   const tagSets = [["dark", "trap", "melodic", "guitar loop"], ["rage"], [], ["ambient", "late night drive", "youtube"], ["trap", "drill", "uk", "sample", "piano"], ["r&b soul with a long name", "trap"]];
   const beats = full ? names.map((name, i) => ({ beatId: `g${i}`, name: i === 3 ? "Drift through the longest night of the year" : name, bpm: i === 2 ? null : 120 + i, key: i === 2 ? null : i % 2 ? "D minor" : "G major",
     tags: tagSets[i % tagSets.length], color: "#333333", color2: null, artwork: null, publishedOn: "2026-12-16", price: null, owner: { handle } })) : [];
-  const folder = { folderId: folderId(2), name: "Best of", beatCount: 4, coverBeatIds: ["g3", "g4", "g5", "g6"] };
+  const folder = { folderId: folderId(2), name: "Best of", beatCount: 9, coverBeatIds: ["g3", "g4", "g5", "g6"] };
   if (isOwner) for (const [tag, color] of [["trap", "#FF3B30"], ["melodic", "#007AFF"], ["guitar loop", "#AF52DE"], ["piano", "#34C759"], ["drill", "#FF9500"]]) setTagColor(tag, color);
   const owner = { handle, line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: beats.length, publicFolders: full ? 1 : 0, plan: { label: "Studio", betaTester: true },
     look: { layers: [{ slot: "BACKGROUND", itemId: "bg", asset: { kind: "COLOR", color: back } }, { slot: "SILHOUETTE", itemId: "sil", asset: { kind: "COLOR", color: front } }] } };
@@ -156,7 +156,7 @@ if (open === "page") {
     if (url.pathname.endsWith("/tags")) return Response.json({ tags: [...new Set(beats.flatMap((beat) => beat.tags))].map((label) => ({ label, count: 1 })) });
     if (url.pathname.endsWith("/folders")) return Response.json({ items: full ? [folder] : [], nextCursor: null });
     if (url.pathname.endsWith(`/folders/${folder.folderId}`)) return Response.json({ folder });
-    const shown = url.pathname.includes("/folders/") ? beats.slice(3, 7) : beats.filter((beat) => (!tag || beat.tags.includes(tag)) && (!q || beat.name.toLowerCase().includes(q)));
+    const shown = url.pathname.includes("/folders/") ? beats.slice(3, 12) : beats.filter((beat) => (!tag || beat.tags.includes(tag)) && (!q || beat.name.toLowerCase().includes(q)));
     return Response.json({ items: shown, nextCursor: null });
   });
   const done = async () => undefined;

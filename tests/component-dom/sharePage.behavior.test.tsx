@@ -5,11 +5,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton } from "../../src/share/SharePackPage";
 import { createShareApi, type SharePage } from "../../src/share/shareApi";
 import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { stubPhoneMedia } from "./phoneMedia";
 import { beat, mp3File, savedFiles, sessionDouble } from "../helpers/shareDoubles";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,6 +20,9 @@ const PACK: SharePage = {
   beats: [beat("b1", "Vanta", { hasArtwork: true, files: mp3File() }), beat("b2", "Kairo", { bpm: 144, key: "G minor", files: mp3File() }), beat("b3", "Fable", { bpm: null, key: null })],
 };
 const LINK: SharePage = { kind: "LINK", title: "Kairo", ownerName: "purp", expiresAt: null, beats: [beat("b2", "Kairo", { bpm: 144, key: "G minor", files: mp3File() })] };
+
+// The playbars are fetched on demand: transformed here once, so no test waits for that on a busy machine.
+beforeAll(async () => { await Promise.all([import("../../src/components/Player"), import("../../src/features/phone/PhonePlayer")]); }, 60_000);
 
 let host: HTMLDivElement;
 let root: Root | null = null;
@@ -153,6 +157,25 @@ describe("visitor's page", () => {
       slider.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(audio.volume).toBe(0.4);
+  });
+
+  it("on a phone the playbar is the phone's own, which fits the screen, and goes through the pack; the lock screen stays the audio engine's", async () => {
+    const metadata = vi.fn();
+    vi.stubGlobal("MediaMetadata", class { constructor(init: unknown) { metadata(init); } });
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value: { metadata: null, playbackState: "none", setActionHandler: vi.fn() } });
+    stubPhoneMedia();
+    try {
+      await show(PACK);
+      act(() => button("Play")!.click());
+      await vi.waitFor(async () => { await settle(); expect(button("Now playing: Vanta") ?? host.querySelector('[aria-label="Now playing: Vanta"]')).not.toBeNull(); }, 5_000);
+      expect(host.querySelector(".bg-playbar")).toBeNull();
+      act(() => host.querySelector<HTMLElement>('[aria-label="Now playing: Vanta"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(item => item.getAttribute("aria-label") === "Next")!.click());
+      expect(rows()[1].getAttribute("aria-current")).toBe("true");
+      expect(document.querySelector("#bgp-title")?.textContent).toBe("Kairo");
+      expect(metadata.mock.calls.every(([init]) => init.artist === "purp")).toBe(true); // whose beat it is, never its key and BPM
+      expect(metadata).toHaveBeenCalled();
+    } finally { Reflect.deleteProperty(navigator, "mediaSession"); }
   });
 
   it("offers a download for each ready beat, writes the owner as the MP3's author and counts it", async () => {

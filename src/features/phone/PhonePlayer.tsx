@@ -81,10 +81,10 @@ function Times({ clock }: { clock: AudioClock }) {
 }
 
 /** The lock screen and the headphones: the beat's name, and their play, pause, next and previous. */
-function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps) {
+function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps, on: boolean) {
   const latest = useRef({ onToggle, onNext, onPrev });
   latest.current = { onToggle, onNext, onPrev };
-  const session = typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata === "function" ? navigator.mediaSession : null;
+  const session = on && typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata === "function" ? navigator.mediaSession : null;
   useEffect(() => {
     if (!session) return;
     session.metadata = new MediaMetadata({ title: beat.name, artist: playerMetaLabel(beat.key, beat.bpm) });
@@ -97,7 +97,7 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
   useEffect(() => { if (session) session.playbackState = playing ? "playing" : "paused"; }, [session, playing]);
 }
 
-export function PhonePlayer(props: PlayerProps) {
+export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {
   const { beat, playing, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
     onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);
@@ -105,7 +105,7 @@ export function PhonePlayer(props: PlayerProps) {
   const seek = useRef<HTMLDivElement | null>(null);
   const step = controlsDisabled ? null : (by: 1 | -1) => (by > 0 ? onNext : onPrev)();
   const close = () => { setOpen(false); setMenu(false); if (showQueue) onToggleQueue(); };
-  useMediaSession(props);
+  useMediaSession(props, lockScreen);
 
   const meta = playerMetaLabel(beat.key, beat.bpm);
   const actions = playbarActions(props);

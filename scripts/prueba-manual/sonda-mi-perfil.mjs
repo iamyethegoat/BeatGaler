@@ -1,7 +1,8 @@
 // «My profile»: capturas de la ventana única del perfil en computadora (1440×900) y en teléfono (390×844) sobre el fixture
 // tests/visual/folders.html con `looks=1` (la Gallery real con dobles: perfil, foto por piezas e invitaciones). Todo local.
 // Con `publico` al final solo mira la página pública (`open=page`): propia y ajena, tres perfiles, oscuro y claro, menú de un beat.
-// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal> [publico]
+// Con `carpeta`, solo la página de una carpeta pública, también a 320 px.
+// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal> [publico|carpeta]
 import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
@@ -19,8 +20,8 @@ const server = await createServer({ root: ROOT, mode: 'web', envDir: path.join(T
 await server.listen();
 const { chromedriver, chromeBinary } = localChromeOptions();
 
-async function session(phone, run) {
-  const [width, height] = phone ? [390, 844] : [1440, 900];
+async function session(phone, run, phoneWidth = 390) {
+  const [width, height] = phone ? [phoneWidth, 844] : [1440, 900];
   const browser = await remote({ logLevel: 'error', capabilities: { browserName: 'chrome', 'goog:loggingPrefs': { browser: 'ALL' },
     'goog:chromeOptions': {
       binary: chromeBinary,
@@ -108,8 +109,36 @@ async function publicPage({ browser, shot, tap, say }, phone) {
   await shot(`${pre}-vacio`);
 }
 
+/** Una carpeta pública: propia y ajena, oscuro y claro, bajando y con el menú de una fila. */
+async function folderPage({ browser, shot, tap, scroll, say }, pre) {
+  const row = '.bg-list > [data-hold-menu]:nth-child(2)';
+  for (const [name, query] of [['propia', 'as=purp4821'], ['ajena', 'as=maya0713&visitor=1']]) for (const theme of ['oscuro', 'claro']) {
+    await browser.url(`${PAGE}&open=page&${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    await sleep(3500);
+    await tap('.bg-pile');
+    await sleep(1500);
+    await shot(`${pre}-${name}-${theme}`);
+    await say('se sale por la derecha', () => [...document.querySelectorAll('.bgp *')].filter((node) => !node.closest('.bgp-aura') && node.getBoundingClientRect().right > innerWidth + 1).map((node) => node.className || node.tagName).slice(0, 5));
+    if (pre === 'pc') await browser.$(row).click({ button: 'right' });
+    else {
+      const { x, y } = await browser.execute((selector) => { const box = document.querySelector(selector).getBoundingClientRect(); return { x: Math.round(box.left + 90), y: Math.round(box.top + box.height / 2) }; }, row);
+      await browser.action('pointer', { parameters: { pointerType: 'touch' } }).move({ x, y }).down().pause(800).up().perform();
+    }
+    await shot(`${pre}-${name}-${theme}-menu`);
+    if (theme === 'claro') continue;
+    await browser.keys('Escape');
+    await sleep(500);
+    await scroll('.lab-gallery-main', 260);
+    await shot(`${pre}-${name}-${theme}-bajando`);
+  }
+}
+
 try {
-  if (process.argv[4] === 'publico') for (const phone of [false, true]) await session(phone, (tools) => publicPage(tools, phone));
+  if (process.argv[4] === 'carpeta') {
+    await session(false, (tools) => folderPage(tools, 'pc'));
+    await session(true, (tools) => folderPage(tools, 'tel'));
+    await session(true, (tools) => folderPage(tools, 'tel320'), 320);
+  } else if (process.argv[4] === 'publico') for (const phone of [false, true]) await session(phone, (tools) => publicPage(tools, phone));
   else {
   await session(false, async ({ browser, shot, tap, type, say, escape }) => {
     await tap('button[aria-label="Places"]');
