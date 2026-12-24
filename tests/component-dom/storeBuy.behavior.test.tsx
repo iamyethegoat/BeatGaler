@@ -24,7 +24,7 @@ const license = (tier: LicenseTier, name: string, priceMinor: number, more: Part
 });
 const EXCLUSIVE = license("EXCLUSIVE", "Exclusive", 49900, { files: ["MP3", "WAV", "STEMS", "PROJECT"], limits: { audioStreams: null, sales: null, musicVideos: null, videoStreams: null, exclusive: true } });
 const OFFER = {
-  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, termsVersion: "v1", buyerCountries: ["US", "MX"], priorLicenses: 2,
+  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, samples: false, termsVersion: "v2", buyerCountries: ["US", "MX"], priorLicenses: 2,
   licenses: [license("BASIC", "Basic", 2900), license("PREMIUM", "Premium", 4950, { files: ["MP3", "WAV"] }), EXCLUSIVE],
 };
 const PAY = "https://pay.example.test/session", TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -152,7 +152,7 @@ it("without an account: sends what the buyer saw and wrote, remembers the purcha
   const { client, buyer, leave } = await sheet({}, { tier: "PREMIUM" });
   await fillIn();
   await press("Pay $49.50");
-  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
+  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, files: ["MP3", "WAV"], samples: false, termsVersion: "v2", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
   expect(buyer.checkout).not.toHaveBeenCalled();
   expect(leave).toHaveBeenCalledWith(PAY);
   expect(purchaseOfOrder(`/o/${TOKEN}`)).toMatchObject({ beatId: "b1", tier: "PREMIUM", account: false });
@@ -223,6 +223,53 @@ it("a price that changed: shows the new one and asks to accept again before char
   expect(client.checkout).toHaveBeenCalledTimes(1);
 });
 
+it("the stems were taken away with the sheet open: says what it brings now, asks to accept again and sends what was seen last", async () => {
+  const full = license("UNLIMITED", "Unlimited", 19900, { files: ["MP3", "WAV", "STEMS"] }), less = { ...full, files: ["MP3", "WAV"] as License["files"] };
+  const offers = [{ ...OFFER, licenses: [full] }, { ...OFFER, licenses: [less] }];
+  const checkout = vi.fn().mockRejectedValueOnce(refused(409, "FILES_CHANGED", { files: less.files })).mockResolvedValue({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` });
+  const { leave } = await sheet({ offer: vi.fn(async () => offers.shift()), checkout }, { tier: "UNLIMITED" });
+  expect(document.querySelector(".bgb-gist")!.textContent).toMatch(/^MP3, WAV, stems/);
+  await fillIn();
+  await press("Pay $199");
+  expect(alertText()).toBe("Unlimited now brings: MP3, WAV. Accept it again to pay.");
+  expect(document.querySelector(".bgb-gist")!.textContent).not.toContain("stems");
+  await press("Pay $199");
+  expect(checkout).toHaveBeenCalledTimes(1); // not accepted yet
+  await act(async () => { (field("accept") as HTMLInputElement).click(); });
+  await press("Pay $199");
+  expect(checkout.mock.calls.map(([input]) => input.files)).toEqual([["MP3", "WAV", "STEMS"], ["MP3", "WAV"]]);
+  expect(leave).toHaveBeenCalledWith(PAY);
+});
+
+const NOTICE = "Contains uncleared samples";
+it("a beat with uncleared samples says just that, while choosing and before paying, and the server is told it was seen", async () => {
+  const { client } = await sheet({ offer: vi.fn(async () => ({ ...OFFER, samples: true })) });
+  expect(document.querySelector(".bgb-beat")!.textContent).toBe(`Night Drive@maya${NOTICE}`);
+  await press(/^Exclusive/);
+  expect(document.querySelector(".bgb-gist")!.textContent).toBe(`MP3, WAV, stems, projectNo limits, and nobody else can buy it10 years${NOTICE}`);
+  expect(document.querySelector(".bgb-accept")!.textContent).not.toMatch(/samples/);
+  await fillIn();
+  await press("Pay $499");
+  expect(client.checkout.mock.calls[0][0]).toMatchObject({ samples: true });
+});
+
+it("a beat without them says nothing about samples; if they are declared with the sheet open, it is told and accepted again", async () => {
+  const offers = [OFFER, { ...OFFER, samples: true }];
+  const checkout = vi.fn().mockRejectedValueOnce(refused(409, "SAMPLES_CHANGED", { samples: true })).mockResolvedValue({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` });
+  const { leave } = await sheet({ offer: vi.fn(async () => offers.shift()), checkout }, { tier: "PREMIUM" });
+  expect(page()).not.toContain(NOTICE);
+  await fillIn();
+  await press("Pay $49.50");
+  expect(alertText()).toBe("This beat contains uncleared samples. Accept again to pay.");
+  expect(document.querySelector(".bgb-gist")!.textContent).toContain(NOTICE);
+  await press("Pay $49.50");
+  expect(checkout).toHaveBeenCalledTimes(1); // not accepted yet
+  await act(async () => { (field("accept") as HTMLInputElement).click(); });
+  await press("Pay $49.50");
+  expect(checkout.mock.calls.map(([input]) => input.samples)).toEqual([false, true]);
+  expect(leave).toHaveBeenCalledWith(PAY);
+});
+
 it("a license withdrawn meanwhile goes back to the others; an exclusive sold meanwhile ends the sale", async () => {
   const less = { ...OFFER, licenses: [OFFER.licenses[0]] };
   let offers: unknown[] = [OFFER, less];
@@ -263,6 +310,20 @@ it("back from an exclusive's payment page, the hold is one's own: paying again r
   await press("Pay $499");
   expect(checkout).toHaveBeenCalledTimes(2);
   expect(leave.mock.calls).toEqual([[PAY], [PAY]]);
+});
+
+it("back from an exclusive's payment page to accept what changed, it says the hold is one's own and doesn't go back to the old payment", async () => {
+  const offers = [OFFER, { ...OFFER, samples: true }];
+  const checkout = vi.fn().mockResolvedValueOnce({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` }).mockRejectedValueOnce(refused(409, "SAMPLES_CHANGED", { samples: true })).mockRejectedValue(refused(409, "EXCLUSIVE_UNAVAILABLE"));
+  const { leave } = await sheet({ offer: vi.fn(async () => offers.shift()), checkout }, { tier: "EXCLUSIVE" });
+  await fillIn();
+  await press("Pay $499");
+  await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+  await press("Pay $499");
+  await act(async () => { (field("accept") as HTMLInputElement).click(); });
+  await press("Pay $499");
+  expect(alertText()).toBe("The payment you started before is still holding this exclusive. Try again in half an hour.");
+  expect(leave.mock.calls).toEqual([[PAY]]);
 });
 
 it("the exclusive tells the earlier licenses that stay valid; the whole contract can be read before accepting", async () => {

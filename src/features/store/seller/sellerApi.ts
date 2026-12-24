@@ -16,12 +16,14 @@ export interface SellerStatus {
 }
 export interface BeatListing {
   listing: {
-    beatId: string; public: boolean; soldExclusive: boolean;
-    tiers: { tier: LicenseTier; priceMinor: number; includeProject: boolean; files: FileClass[]; /** What the beat lacks for this license. */ missing: FileClass[]; available: boolean }[];
+    beatId: string; public: boolean; soldExclusive: boolean; /** It has samples that are not cleared. */ samples: boolean;
+    tiers: { tier: LicenseTier; priceMinor: number; includeProject: boolean; /** What the buyer gets. */ files: FileClass[]; /** What the beat needs to be sold with this license. */ missing: FileClass[]; available: boolean }[];
   };
   sellerState: SellerState | "NONE";
 }
 export type ListingTiers = Partial<Record<LicenseTier, { priceMinor: number }>>;
+/** `samples`: whether it contains uncleared samples; absent = as it was. */
+export interface SaleOptions { includeProject?: boolean; samples?: boolean }
 export interface Sale {
   orderId: string; status: "PAID" | "DISPUTED" | "REFUNDED" | "REVOKED" | string; beatId: string; beatName: string; tier: string;
   amountMinor: number; currency: string; buyerName: string; paidAt: string;
@@ -34,15 +36,23 @@ export function createSellerApi(options: StoreAccountOptions) {
     status: () => request<SellerStatus>("GET", "/seller"),
     /** Reads the account again in Stripe (on the way back from it). */
     refresh: () => request<SellerStatus>("POST", "/seller/refresh"),
-    /** The producer's signature of the store terms, and the address where Stripe goes on. Can be repeated. */
-    connect: (input: { country: string; legalName: string; termsVersion: string }) => request<{ url: string }>("POST", "/seller/onboarding", { ...input, accept: true }),
+    /** The producer's signature of the store terms, and the address where Stripe goes on: none if the account can already be paid. Can be repeated. */
+    connect: (input: { country: string; legalName: string; termsVersion: string }) => request<{ url: string | null }>("POST", "/seller/onboarding", { ...input, accept: true }),
     listing: (beatId: string, signal?: AbortSignal) => request<BeatListing>("GET", listingPath(beatId), undefined, signal),
     /** Leaves exactly these licenses on sale; none takes the beat off sale. */
-    sell: (beatId: string, tiers: ListingTiers, includeProject = false) => request<BeatListing>("PUT", listingPath(beatId), { tiers, includeProject }),
+    sell: (beatId: string, tiers: ListingTiers, { includeProject = false, samples }: SaleOptions = {}) => request<BeatListing>("PUT", listingPath(beatId), { tiers, includeProject, samples }),
     sales: (signal?: AbortSignal) => request<{ sales: Sale[] }>("GET", "/seller/sales", undefined, signal).then((body) => body.sales),
   });
 }
 export type SellerApi = ReturnType<typeof createSellerApi>;
+
+/** What the producer still has to do in Settings → Selling before anyone can buy; undefined when there is nothing. */
+export interface SellerStep { title: string; note: string; action: string; /** «… to start selling». */ todo: string }
+export function sellerStep(state: SellerState | "NONE"): SellerStep | undefined {
+  if (state === "READY") return undefined;
+  return state === "SIGNATURE_REQUIRED" ? { title: "New Store Terms", note: "Nobody can buy until you accept them", action: "Review", todo: "Accept the new Store Terms" }
+    : { title: "Connect Stripe", note: "Nobody can buy until you do", action: "Connect", todo: "Connect Stripe" };
+}
 
 /** What went wrong, in the producer's words. */
 export function sellerErrorText(error: unknown): string {

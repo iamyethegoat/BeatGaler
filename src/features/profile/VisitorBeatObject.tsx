@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Button, Chip, GlassObject } from "../../design-system/components";
 import type { PublicBeat } from "./publicProfileApi";
@@ -17,17 +18,17 @@ export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isO
   return () => onSaveCopy(beat);
 }
 
-export function VisitorBeatObject({ beat, cover, tagColors, onClose, onEdit, onPlay, onDownload, onSaveCopy, onReport, saving }: {
-  beat: PublicBeat; cover?: string; /** By normalised name. */ tagColors: Readonly<Record<string, string>>; /** The owner's own beat, opened by its link. */ onEdit?: () => void; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
+export function VisitorBeatObject({ beat, cover, backdrop, loading, tagColors, onClose, onEdit, onPlay, onDownload, onSaveCopy, onReport, saving }: {
+  beat: PublicBeat; cover?: string; /** Behind the cover while it is on its way (coverBackdrop). */ backdrop?: CSSProperties; /** Asked for and not sounding yet. */ loading?: boolean; /** By normalised name. */ tagColors: Readonly<Record<string, string>>; /** The owner's own beat, opened by its link. */ onEdit?: () => void; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
 }) {
   const forSale = useForSale(beat.beatId);
   return <ObjectLayer kind="beat" onClose={onClose}>
     <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose}>
       <div className="bgo-beat">
         <div className="bgo-beat-left">
-          <div className="bgo-beat-cover">{cover && <img src={cover} alt="" />}</div>
+          <div className="bgo-beat-cover" style={backdrop}>{cover && <img src={cover} alt="" />}</div>
           <div className="bgo-acts">
-            <Button size={36} variant={forSale ? undefined : "primary"} icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
+            <Button size={36} variant={forSale ? undefined : "primary"} icon="play" disabled={!onPlay} aria-busy={loading || undefined} onClick={onPlay}>Play</Button>
             {onEdit && <Button size={36} icon="edit" onClick={onEdit}>Edit</Button>}
             {onDownload && <Button size={36} icon="download" label="Download" onClick={onDownload} />}
             {onSaveCopy && <Button size={36} disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}

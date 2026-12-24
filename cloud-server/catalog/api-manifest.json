@@ -2043,12 +2043,13 @@
     "prefix": "/catalog/v1/public",
     "session": "opcional (salvo POST /public/reports). Pasa por el resolutor de sesión: una cookie caducada recibe su 401 y se borra; el cliente repite sin sesión.",
     "limits": {
-      "profilePerMin": 60,
-      "listPerMin": 120,
-      "tagsPerMin": 30,
-      "accessPerMin": 60,
-      "accessItemsPerHour": 1500,
+      "profilePerMin": 900,
+      "listPerMin": 600,
+      "tagsPerMin": 200,
+      "accessPerMin": 600,
+      "accessItemsPerHour": 15000,
       "handleCheckPerMin": 20,
+      "reportPerMin": 60,
       "signedFactor": 2
     },
     "limitsNote": "Por cuenta con sesión (el doble) o por origen sin ella (HMAC de la IP con una clave del proceso; la IP no se guarda). En memoria: un solo proceso Cloud (ADR-0004). handleCheckPerMin es por cuenta y no se duplica.",

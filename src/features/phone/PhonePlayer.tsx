@@ -100,7 +100,7 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
 }
 
 export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {
-  const { beat, playing, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
+  const { beat, playing, loading, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
     onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -117,7 +117,7 @@ export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /**
       <div className="bg-root bgp-dock">
         <BeatSwipe className="bgp-mini" beatId={beat.id} step={step} onTap={() => setOpen(true)} role="button" tabIndex={0} aria-label={`Now playing: ${beat.name}`}
           onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setOpen(true); } }}
-          lead={<Artwork beat={beat} size={44} radius={8} />} end={<Button variant="bare" icon={toggleIcon} label={toggle} onClick={onToggle} />}>
+          lead={<Artwork beat={beat} size={44} radius={8} />} end={<Button variant="bare" icon={toggleIcon} label={toggle} aria-busy={loading || undefined} onClick={onToggle} />}>
           <div className="bgp-now"><b>{beat.name}</b><small>{meta}</small></div>
         </BeatSwipe>
         {onAddBeat && <Button className="bgp-add" float icon="plus" label="Add beat" onClick={onAddBeat} />}
@@ -138,7 +138,7 @@ export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /**
               <div className="bgp-transport">
                 <button type="button" aria-label="Shuffle" aria-pressed={shuffleEnabled} disabled={controlsDisabled} onClick={onToggleShuffle}><ShuffleIcon active={shuffleEnabled} /></button>
                 <button type="button" aria-label="Previous" disabled={controlsDisabled} onClick={onPrev}><PlaybarSymbol src={backwardFillPng} size={30} /></button>
-                <button type="button" className="bgp-play" aria-label={toggle} onClick={onToggle}><Icon name={toggleIcon} /></button>
+                <button type="button" className="bgp-play" aria-label={toggle} aria-busy={loading || undefined} onClick={onToggle}><Icon name={toggleIcon} /></button>
                 <button type="button" aria-label="Next" disabled={controlsDisabled} onClick={onNext}><PlaybarSymbol src={forwardFillPng} size={30} /></button>
                 <button type="button" aria-label="Repeat" aria-pressed={repeatMode !== "off"} disabled={controlsDisabled} onClick={onCycleRepeat}><RepeatIcon mode={repeatMode} /></button>
               </div>

@@ -7,11 +7,19 @@
 
 /* The licenses: name and files on the left, price and switch in their own columns, whatever the prices are. */
 .bgsl-licenses .bg-row { gap: 12px; }
-.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 12px; transition: opacity var(--bg-fast) var(--bg-ease); }
-.bgsl-licenses .bg-field[data-price] > input { flex: 1; width: 100% !important; }
+.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 8px; justify-content: center; transition: opacity var(--bg-fast) var(--bg-ease); }
+.bgsl-licenses .bg-field[data-price] > input { flex: 0 1 auto; transition: none; }
 .bgsl-licenses [data-off] .bg-field[data-price]:not(:focus-within) { opacity: .4; }
-.bgsl-licenses [data-off] .bg-row-text { opacity: .55; }
+.bgsl-licenses [data-off] b { opacity: .55; }
+.bgsl-licenses [data-off] small { opacity: .8; }
 .bgsl-licenses .bg-row-text > small { white-space: normal; }
+/* Blocked: its files are missing. The reason stays readable; the button that adds the file takes the price's own column. */
+.bgsl-licenses [data-blocked] .bg-switch { opacity: .4; cursor: default; }
+.bgsl-licenses [data-blocked] .bg-btn { flex: none; width: 92px; padding: 0; }
+.bgsl-licenses [data-blocked]:has(.bg-btn) small { opacity: 1; color: var(--bg-text-2); }
+/* A file the beat doesn't have, in a license sold without it. The «no» is for screen readers. */
+.bgsl-without { color: var(--bg-red); text-decoration-thickness: 1.5px; }
+.bgsl-without > i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* The windows. */
 .bgsl-window { display: grid; gap: 12px; }
@@ -55,9 +63,12 @@
 
 /* Phone. Words and cards share the page's own margin, under the title. */
 :root[data-phone] :is(.bgsl-lead, .bgsl-prices > header, .bgst-check.bgsl-accept, .bgsl-money) { margin-inline: 0; }
+/* In a window the words start where its title does. */
+.bgsl-window > .bgsl-setup > :is(.bgsl-lead, .bgst-check.bgsl-accept) { margin-inline: 12px; text-wrap: pretty; }
+.bgsl-window > .bgsl-setup > .bg-btn { justify-self: stretch; }
 :root[data-phone] .bgsl-fields { grid-template-columns: minmax(0, 1fr); }
 :root[data-phone] .bgsl-setup > .bg-btn { justify-self: stretch; }
-:root[data-phone] .bgsl-licenses .bg-field[data-price] { width: 84px; }
+:root[data-phone] .bgsl-licenses :is(.bg-field[data-price], [data-blocked] .bg-btn) { width: 84px; }
 /* The card's buttons go under its words. */
 :root[data-phone] .bgsl-stripe { flex-wrap: wrap; }
 :root[data-phone] .bgsl-stripe > span { flex: 1 0 100%; }

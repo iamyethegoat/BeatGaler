@@ -16,13 +16,13 @@
       "vary": "Origin",
       "set-cookie": false
     },
-    "authText": {
-      "content-type": "text/plain; charset=utf-8",
+    "oauthPage": {
+      "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
       "permissions-policy": "camera=(), microphone=(), geolocation=()",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'sha256-1WP7247L4j8DEFi9hP6Zd8G8Jntf5JSTzL1eSBYuweg='; frame-ancestors 'none'; base-uri 'none'",
       "cache-control": "no-store",
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
@@ -188,8 +188,8 @@
       [403,"auth",{"code":"string","error":"string"}]
     ],
     "GET /auth/oauth/:provider/callback": [
-      [400,"authText","text"],
-      [400,"authText","text"]
+      [400,"oauthPage","html"],
+      [400,"oauthPage","html"]
     ],
     "POST /auth/oauth/poll": [
       [403,"auth",{"code":"string","error":"string"}],

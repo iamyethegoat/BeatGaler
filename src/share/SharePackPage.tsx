@@ -15,6 +15,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import type { CSSProperties } from "react";
 import { Button, Icon, List, MenuButton, Row } from "../design-system/components";
 import { pickCovers } from "../design-system/pileCovers";
+import { whenNear } from "../lib/nearView";
 import { Collection, PENDING_COVER, beatNote } from "./Collection";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
@@ -153,10 +154,9 @@ function useCovers(media: ShareMedia, beats: readonly ShareBeat[], first: readon
     };
     first.forEach(want);
     const rows = [...(body.current?.querySelectorAll(".bg-list > .bg-row") ?? [])];
-    if (typeof IntersectionObserver !== "function" || rows.length !== beats.length) { beats.forEach(want); return () => { alive = false; }; }
-    const seen = new IntersectionObserver((entries) => { for (const entry of entries) if (entry.isIntersecting) want(beats[rows.indexOf(entry.target)]); }, { rootMargin: "400px 0px" });
-    rows.forEach((row) => seen.observe(row));
-    return () => { alive = false; seen.disconnect(); };
+    if (rows.length !== beats.length) { beats.forEach(want); return () => { alive = false; }; }
+    const stop = whenNear(rows, (near) => near.forEach((at) => want(beats[at])));
+    return () => { alive = false; stop(); };
   }, [media, beats, first, body]);
   return useMemo(() => {
     const covers: Record<string, string> = {};

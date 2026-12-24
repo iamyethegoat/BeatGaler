@@ -17,7 +17,7 @@ import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags } from "./PlanTags";
 import { requestBeatEdit, requestMyProfile } from "./galleryIntent";
-import { PublicBeatGrid, publicCover, usePublicTagColors } from "./PublicBeatGrid";
+import { PublicBeatGrid, coverBackdrop, publicCover, usePublicTagColors } from "./PublicBeatGrid";
 import { ProfileTags } from "./ProfileTags";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
@@ -175,7 +175,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const isOwner = data?.viewer.isOwner === true;
   const tagColors = usePublicTagColors(isOwner);
   const ownerAccount = useCallback(() => (isOwner ? session.current : null), [isOwner]);
-  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, !!folderId, ownerAccount);
+  const media = useVisitorMedia(api, actions || error || profile?.publicBeats === 0 ? undefined : handle, setNotice, !!folderId, ownerAccount);
+  useEffect(() => { if (profile) media?.open(); }, [profile, media]);
   const coverOf = suppliedCover ?? media?.coverOf;
   // A folder is one list: its beats play one after another and the playbar goes through them. Elsewhere each plays alone (an empty list).
   const [listed, setListed] = useState<PublicBeat[]>([]);
@@ -239,7 +240,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const pages = !beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
     emptyText={folder ? "No beats in this folder yet" : query ? `No beats match “${query}”` : undefined} onBeats={folder && setListed}
     onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid list={!!folder}
-      beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} currentId={media?.current?.beatId} loadCover={media?.loadCover}
+      beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadingId={media?.loading ? media.current?.beatId : undefined} currentId={media?.current?.beatId} loadCover={media?.loadCover}
       folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
       onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
       onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
@@ -293,7 +294,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {!folder && pages}
     </main></div>
     {/* Over the page, not inside its scroller: there the header would show through them and, on a phone, they would shrink with it. */}
-    {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)} tagColors={tagColors}
+    {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)} backdrop={coverBackdrop(openBeat)} tagColors={tagColors}
+      loading={media?.loading && media.current?.beatId === openBeat.beatId}
       saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, isOwner)} onEdit={isOwner ? () => editBeat(openBeat) : undefined}
       onDownload={visitor.onDownload ? () => {
         void visitor.onDownload!(openBeat).catch(() => setNotice(errorNotice("Couldn't download this beat")));
@@ -301,7 +303,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
       onReport={!isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
       onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-    {media?.current && <VisitorPlayer beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
+    {media?.current && <VisitorPlayer beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing} loading={media.loading}
       volume={media.volume} {...queue} menuActions={[]} onToggle={media.toggle} onSeek={media.seek} onVolumeChange={media.setVolume} />}
     <Suspense fallback={null}>
       {report && <VisitorReportObject target={report.target}

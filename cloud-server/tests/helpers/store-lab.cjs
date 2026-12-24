@@ -87,6 +87,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     lib.handle = (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
     const link = await svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
     assert.match(link.url, /^https:\/\/connect\.stripe\.test\//);
+    assert.deepEqual([stripe.accounts.at(-1).handle, stripe.accounts.at(-1).profileUrl], [lib.handle, `${WEB}/${lib.handle}`], 'the account is born with the public profile as its website');
     assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
     lib.account = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [lib.userId])).provider_account_id;
     return lib;
@@ -98,7 +99,12 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     await svc.store.putListing({ ...hdrOf(lib), beatId, tiers: Object.fromEntries(Object.entries(tiers).map(([t, p]) => [t, p === null ? {} : { priceMinor: p }])) });
     return beatId;
   }
-  const buy = (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, termsVersion: licenses.TERMS_VERSION, accept: true,
+  // Lo que un comprador ve en la hoja: los archivos que hoy trae esa licencia en ese beat y los samples declarados.
+  const seen = async (lib, beatId, tier) => {
+    const listing = (await svc.store.getListing({ userId: lib.userId, beatId }).catch(() => null))?.listing;
+    return { files: listing?.tiers.find((t) => t.tier === tier)?.files ?? [], samples: listing?.samples ?? false };
+  };
+  const buy = async (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, ...await seen(lib, beatId, tier), termsVersion: licenses.TERMS_VERSION, accept: true,
     legalName: 'Bo Buyer', country: 'us', email: 'bo@buyer.invalid', ip: '203.0.113.9', ua: 'test-agent', limitKey: `k-${crypto.randomUUID()}`, ...over });
   const tokenOf = (order) => order.orderPath.split('/').pop();
   // El «pagado» de Stripe para un pedido, tal como lo creó la tienda (lo que cambie `over` es lo que falsea la prueba).

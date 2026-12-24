@@ -1,17 +1,18 @@
 'use strict';
 // Ola 3 · límites de la API pública /share/v1 (DISENO-OLA3 §2.1 y §5). En la memoria del proceso: un solo proceso Cloud (ADR-0004).
 // Las claves son hashes (origen del día, visitante, puerta), nunca una IP ni un token. Ventanas fijas por clave, con barrido cuando el mapa
-// crece: un atacante que inventa claves no hace crecer la memoria sin límite. Los valores se ajustan tras la puerta G-SHARE (LAB).
+// crece: un atacante que inventa claves no hace crecer la memoria sin límite. Un origen son muchas personas
+// (los teléfonos de una compañía salen por pocas IP): sus topes dejan llegar a unas 150 en un minuto, como VISITOR_CAPS.perOrigin.
 
 const SHARE_LIMITS = Object.freeze({
-  open: Object.freeze({ max: 30, windowMs: 60_000 }), // por origen
-  session: Object.freeze({ max: 30, windowMs: 60_000 }), // por origen
+  open: Object.freeze({ max: 200, windowMs: 60_000 }), // por origen
+  session: Object.freeze({ max: 400, windowMs: 60_000 }), // por origen; cada visita usa dos (reserva y vínculo)
   notFound: Object.freeze({ max: 20, windowMs: 10 * 60_000, blockMs: 10 * 60_000 }), // fallos 404 por origen → 429 durante blockMs
   accessVisitor: Object.freeze({ max: 240, windowMs: 60_000 }), // ítems de access por visitante
-  accessDoor: Object.freeze({ max: 2000, windowMs: 60_000 }), // ítems de access por puerta
+  accessDoor: Object.freeze({ max: 10_000, windowMs: 60_000 }), // ítems de access por puerta
   report: Object.freeze({ max: 6, windowMs: 60 * 60_000 }), // informes de flood por visitante
   playedMs: 30 * 60_000, // una reproducción por visitante, beat y puerta en esta ventana
-  inFlight: 64, // peticiones /share/v1 a la vez
+  inFlight: 400, // peticiones /share/v1 a la vez
 });
 const MAX_KEYS = 100_000;
 

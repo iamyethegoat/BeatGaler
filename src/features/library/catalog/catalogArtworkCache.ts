@@ -60,16 +60,19 @@ function indexedDbArtworkBackend(factory: IDBFactory | null, dbName: string): Ar
   };
 }
 
-export function createArtworkCache(options: { maxBytes?: number; maxEntryBytes?: number; touchEveryMs?: number; backend?: ArtworkBackend; now?: () => number; dbName?: string; /** IDBFactory inyectable (pruebas); por defecto el global. */ idb?: IDBFactory | null } = {}): ArtworkCache {
+export function createArtworkCache(options: { maxBytes?: number; maxEntryBytes?: number; /** Lo guardado hace más que esto se borra al abrir la caché. */ maxAgeMs?: number; touchEveryMs?: number; backend?: ArtworkBackend; now?: () => number; dbName?: string; /** IDBFactory inyectable (pruebas); por defecto el global. */ idb?: IDBFactory | null } = {}): ArtworkCache {
   const maxBytes = options.maxBytes ?? ARTWORK_CACHE_DEFAULTS.maxBytes;
   const maxEntryBytes = options.maxEntryBytes ?? ARTWORK_CACHE_DEFAULTS.maxEntryBytes;
+  const maxAgeMs = options.maxAgeMs ?? Infinity;
   const touchEveryMs = options.touchEveryMs ?? ARTWORK_CACHE_DEFAULTS.touchEveryMs;
   const now = options.now ?? (() => Date.now());
   let backend: ArtworkBackend = options.backend ?? indexedDbArtworkBackend(resolveIdbFactory(options.idb), options.dbName ?? ARTWORK_CACHE_DEFAULTS.dbName) ?? memoryArtworkBackend();
   const metrics: ArtworkCacheMetrics = { hits: 0, misses: 0, puts: 0, evictions: 0, bytes: 0, entries: 0 };
   // Índice en memoria (sin bytes), cargado una sola vez y de forma perezosa: el arranque de la Gallery no lo espera.
   let index: Promise<Map<string, ArtworkMeta>> | null = null;
-  const loadIndex = (): Promise<Map<string, ArtworkMeta>> => (index ??= backend.metas().then((list) => {
+  const loadIndex = (): Promise<Map<string, ArtworkMeta>> => (index ??= backend.metas().then((all) => {
+    const list = all.filter((e) => now() - e.storedAt <= maxAgeMs);
+    for (const e of all) if (!list.includes(e)) void safe(() => backend.remove(e.key), undefined);
     const m = new Map(list.map((e) => [e.key, e])); metrics.entries = m.size; metrics.bytes = list.reduce((n, e) => n + e.size, 0); return m;
   }, (e: unknown) => {
     // Un plazo vencido no apaga la caché ni la pasa a memoria: esta llamada ve un índice vacío y la siguiente vuelve a intentar.

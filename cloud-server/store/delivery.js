@@ -185,7 +185,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
       orderId: order.order_id, status: order.status, delivered: Boolean(order.delivered_at), available: live, beatId: order.beat_id, beatName: order.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: order.tier, licenseName: l.name,
       amountMinor: order.amount_minor, currency: order.currency, seller: { handle: l.sellerHandle ?? null, name: l.sellerName ?? null }, buyerName: order.buyer_legal_name,
       createdAt: new Date(order.created_at).toISOString(), paidAt: order.paid_at ? new Date(order.paid_at).toISOString() : null,
-      claimed: order.copy_beat_id !== null, license: { files: l.files, limits: l.limits, term: l.term, highlights: l.highlights, priorLicenses: l.priorLicenses ?? null },
+      claimed: order.copy_beat_id !== null, license: { files: l.files, limits: l.limits, term: l.term, highlights: l.highlights, priorLicenses: l.priorLicenses ?? null, samples: l.samples === true },
       terms: { version: order.terms_version, sha256: order.terms_sha256, text: order.terms_text },
       files: live ? files.filter((f) => f.key).map(({ row, parts }) => ({ slot: row.slotKey, role: row.role, filename: row.filename, mime: row.mime,
         plainSize: parts.reduce((n, p) => n + Number(p.plain_size), 0) })) : [],

@@ -30,6 +30,8 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **A7. If the producer leaves.** Your license and your purchased files do not depend on the producer keeping the beat or the account.
 
+**A8. Beats with samples.** Some beats contain samples of other people's music that are not cleared yet. The producer must say so, and you see it before you pay. The license does not cover those samples: get permission from their owners, or take them out, before you release your song or earn money from it. If you don't, services can remove your song and the owners can make a claim against you.
+
 ---
 
 ## Part B. If you sell
@@ -38,10 +40,13 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **B2. Who can sell.** You must be at least 18, use your real legal name, live in a country where the store is available to sellers, and have your own Stripe account in good standing. Stripe's terms apply between you and Stripe. You pay Stripe's fees.
 
-**B3. Your rights in the beat.** Only sell beats that you made or have all the rights to. In particular:
+**B3. Your rights in the beat.** Only sell beats that you made or have the rights to sell. In particular:
 
-- Clear every sample of someone else's recording or composition before you sell.
-- Royalty-free sounds are fine if their license allows you to sell beats that contain them. Check that it also allows you to deliver stems.
+- If a beat contains a sample of someone else's recording or composition that is not cleared, you must turn on "Contains uncleared samples" before you sell it. We show it to the buyer and it goes in the contract.
+- Saying so does not give you permission to use the sample, and it does not make the sale legal everywhere. If the owner of the sample makes a claim, we remove the beat, as the [Copyright Policy](/copyright) says.
+- Selling a beat without saying that it has an uncleared sample breaks these terms and the license you signed.
+- What you say when a beat is sold stays in that sale. Changing it later does not change earlier sales.
+- Royalty-free sounds are not samples for this rule. They are fine if their license allows you to sell beats that contain them. Check that it also allows you to deliver stems.
 - If someone else worked on the beat, have their written permission to sell it.
 - Do not sell a beat after selling its exclusive rights anywhere.
 
@@ -93,8 +98,11 @@ BeatGaler provides the software: the store page, the license template, the deliv
 **Turning on selling, required box (not pre-checked):**
 > I am at least 18 and I agree to the [Store Terms]. I sign every license sold from my store with the legal name above.
 
+**License sheet and order, beats with samples only:**
+> Contains uncleared samples
+
 **Turning on "For sale" for a beat:**
-> I made this beat or have all the rights to sell it, including any samples.
+> I made this beat or have the rights to sell it, except any samples declared here.
 
 **Country not available:**
 > The store isn't available in your country yet.

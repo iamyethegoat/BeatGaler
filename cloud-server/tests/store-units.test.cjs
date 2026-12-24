@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v1.en.md) y el
+// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v2.en.md) y el
 // cliente de Stripe por HTTP con un `fetch` doble (store/stripe.js). Sin red ni base de datos.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,11 +10,14 @@ const { createStripeFake } = require('./helpers/stripe-fake.cjs');
 
 const base = { sellerName: 'Ana Seller', sellerHandle: 'ana', sellerCountry: 'US', sellerSignedAt: '2026-12-01T10:00:00Z', buyerName: 'Bo Buyer', beatTitle: 'Haze', date: '2026-12-24T12:30:00Z', orderId: 'order-1' };
 
+const ALL = ['MP3', 'WAV', 'STEMS', 'PROJECT'];
+const filesFor = (tier, has = ALL, opts) => licenses.filesOf(tier, has, opts);
+
 test('las 5 licencias: precios sugeridos, archivos y límites aprobados; comisión 0 en un solo valor', () => {
-  assert.deepEqual(licenses.TIERS.map((t) => [t, licenses.licenseOf(t).suggestedPriceMinor, licenses.filesOf(t)]), [
+  assert.deepEqual(licenses.TIERS.map((t) => [t, licenses.licenseOf(t).suggestedPriceMinor, filesFor(t)]), [
     ['BASIC', 2900, ['MP3']], ['PREMIUM', 4900, ['MP3', 'WAV']], ['TRACKOUT', 9900, ['MP3', 'WAV', 'STEMS']], ['UNLIMITED', 19900, ['MP3', 'WAV', 'STEMS']], ['EXCLUSIVE', 49900, ['MP3', 'WAV', 'STEMS']]]);
-  assert.deepEqual(licenses.filesOf('EXCLUSIVE', { includeProject: true }), ['MP3', 'WAV', 'STEMS', 'PROJECT']);
-  assert.deepEqual(licenses.filesOf('UNLIMITED', { includeProject: true }), ['MP3', 'WAV', 'STEMS'], 'the project only travels with the exclusive');
+  assert.deepEqual(filesFor('EXCLUSIVE', ALL, { includeProject: true }), ['MP3', 'WAV', 'STEMS', 'PROJECT']);
+  assert.deepEqual(filesFor('UNLIMITED', ALL, { includeProject: true }), ['MP3', 'WAV', 'STEMS'], 'the project only travels with the exclusive');
   const l = (t) => licenses.licenseOf(t).limits;
   assert.deepEqual([l('BASIC').audioStreams, l('BASIC').sales, l('BASIC').videoStreams, l('BASIC').contentId], [100_000, 2_000, 0, 'NONE']);
   assert.deepEqual([l('PREMIUM').audioStreams, l('TRACKOUT').audioStreams, l('UNLIMITED').audioStreams, l('EXCLUSIVE').exclusive], [250_000, 500_000, null, true]);
@@ -24,18 +27,38 @@ test('las 5 licencias: precios sugeridos, archivos y límites aprobados; comisi�
   assert.throws(() => licenses.licenseOf('GOLD'));
 });
 
-test('el contrato sale de license-v1.en.md: sin huecos, con huella, igual que el resumen; la exclusiva nunca dice «perpetual»', () => {
+test('qué hace falta para vender cada licencia, y qué se incluye solo si el beat lo tiene', () => {
+  const sells = (has) => licenses.TIERS.filter((t) => !licenses.missingFiles(t, has).length);
+  assert.deepEqual(sells(['MP3']), ['BASIC']);
+  assert.deepEqual(sells(['MP3', 'WAV']), ['BASIC', 'PREMIUM', 'UNLIMITED', 'EXCLUSIVE']);
+  assert.deepEqual(sells(['MP3', 'WAV', 'STEMS']), licenses.TIERS);
+  assert.deepEqual(sells(['MP3', 'STEMS']), ['BASIC'], 'stems alone open nothing');
+  assert.deepEqual([licenses.missingFiles('TRACKOUT', ['MP3']), licenses.missingFiles('TRACKOUT', ['MP3', 'WAV'])], [['WAV', 'STEMS'], ['STEMS']]);
+  for (const t of ['UNLIMITED', 'EXCLUSIVE']) assert.deepEqual([filesFor(t, ['MP3', 'WAV']), filesFor(t, ['MP3', 'WAV', 'STEMS'])], [['MP3', 'WAV'], ['MP3', 'WAV', 'STEMS']], t);
+  assert.deepEqual(filesFor('PREMIUM'), ['MP3', 'WAV'], 'what a license does not include is never added');
+  assert.deepEqual(filesFor('EXCLUSIVE', ['MP3', 'WAV'], { includeProject: true }), ['MP3', 'WAV'], 'a project the beat does not have is not promised');
+  // El resumen y la fila «Files» del contrato dicen esos mismos archivos; nada que no se entrega.
+  const files = filesFor('UNLIMITED', ['MP3', 'WAV']);
+  const text = licenses.renderTerms({ ...base, tier: 'UNLIMITED', files, priceMinor: 19900 }).text;
+  assert.match(text, /\| \*\*Files\*\* \| MP3, WAV \|/);
+  assert.ok(!text.includes('Track stems'));
+  assert.deepEqual(licenses.summaryOf('UNLIMITED', { files }).files, ['MP3', 'WAV']);
+  assert.throws(() => licenses.renderTerms({ ...base, tier: 'TRACKOUT', files, priceMinor: 9900 }), TypeError, 'no contract without the files it needs');
+});
+
+test('el contrato sale de license-v2.en.md: sin huecos, con huella, igual que el resumen; la exclusiva nunca dice «perpetual»', () => {
   // Los valores por licencia del código son, palabra por palabra, los del documento legal.
   const flat = (o) => (typeof o === 'string' ? [o] : Object.values(o).flatMap(flat));
   assert.deepEqual(flat(licenses.TEXT).filter((t) => t && t !== licenses.TEXT.noLimits && !licenses.LICENSE_SOURCE.includes(t)), []);
   for (const tier of licenses.TIERS) {
     for (const sellerCountry of ['US', 'MX']) {
       const priceMinor = licenses.licenseOf(tier).suggestedPriceMinor;
-      const t = licenses.renderTerms({ ...base, tier, sellerCountry, priceMinor, priorLicenses: 2 });
-      const again = licenses.renderTerms({ ...base, tier, sellerCountry, priceMinor, priorLicenses: 2 });
-      assert.deepEqual([t.version, t.sha256, t.sha256], ['v1', again.sha256, crypto.createHash('sha256').update(t.text).digest('hex')]);
+      const files = filesFor(tier);
+      const t = licenses.renderTerms({ ...base, tier, files, sellerCountry, priceMinor, priorLicenses: 2 });
+      const again = licenses.renderTerms({ ...base, tier, files, sellerCountry, priceMinor, priorLicenses: 2 });
+      assert.deepEqual([t.version, t.sha256, t.sha256], ['v2', again.sha256, crypto.createHash('sha256').update(t.text).digest('hex')]);
       assert.ok(!/\{\{|\}\}|undefined|perpetual/i.test(t.text), `${tier} has no gaps`);
-      const summary = licenses.summaryOf(tier, { sellerCountry });
+      const summary = licenses.summaryOf(tier, { files, sellerCountry });
       // Lo que promete el resumen está en el contrato: cada límite y el plazo.
       for (const line of summary.highlights.filter((h) => !h.startsWith('Term:'))) assert.ok(t.text.includes(line), `${tier}: ${line}`);
       assert.ok(t.text.includes(licenses.termOf(tier, sellerCountry).clause));
@@ -46,14 +69,38 @@ test('el contrato sale de license-v1.en.md: sin huecos, con huella, igual que el
     }
   }
   assert.deepEqual(['BASIC', 'EXCLUSIVE'].flatMap((t) => ['US', 'MX'].map((c) => licenses.termOf(t, c).label)), ['10 years', '10 years', 'As long as copyright lasts', '15 years']);
-  const ex = licenses.renderTerms({ ...base, tier: 'EXCLUSIVE', includeProject: true, priceMinor: 49900, priorLicenses: 3 }).text;
+  const ex = licenses.renderTerms({ ...base, tier: 'EXCLUSIVE', files: filesFor('EXCLUSIVE', ALL, { includeProject: true }), priceMinor: 49900, priorLicenses: 3 }).text;
   assert.ok(ex.includes('3 earlier licenses') && ex.includes('Project file') && !ex.includes('When a limit is reached'));
-  assert.ok(licenses.renderTerms({ ...base, tier: 'BASIC', priceMinor: 2900 }).text.includes('**When a limit is reached,**'));
-  assert.notEqual(licenses.renderTerms({ ...base, tier: 'BASIC', priceMinor: 2900 }).sha256, licenses.renderTerms({ ...base, tier: 'BASIC', priceMinor: 3000 }).sha256);
+  assert.ok(licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 2900 }).text.includes('**When a limit is reached,**'));
+  assert.notEqual(licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 2900 }).sha256, licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 3000 }).sha256);
   // Un nombre con llaves o saltos de línea no puede colar texto en el contrato.
-  for (const bad of ['{{price}}', 'a\nb', 'a|b', '']) assert.throws(() => licenses.renderTerms({ ...base, tier: 'BASIC', priceMinor: 2900, buyerName: bad }), TypeError);
-  assert.throws(() => licenses.renderTerms({ ...base, tier: 'BASIC', priceMinor: 50 }), TypeError);
+  for (const bad of ['{{price}}', 'a\nb', 'a|b', '']) assert.throws(() => licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 2900, buyerName: bad }), TypeError);
+  assert.throws(() => licenses.renderTerms({ ...base, tier: 'BASIC', files: ['MP3'], priceMinor: 50 }), TypeError);
   assert.match(licenses.SELLER_TERMS.sha256, /^[0-9a-f]{64}$/);
+});
+
+test('samples sin limpiar: el contrato licencia solo lo del productor, prohíbe publicar y Content ID hasta limpiarlos; sin declararlos, la garantía de siempre', () => {
+  for (const tier of licenses.TIERS) {
+    const files = filesFor(tier);
+    const at = { ...base, tier, files, priceMinor: licenses.licenseOf(tier).suggestedPriceMinor };
+    const clean = licenses.renderTerms(at).text;
+    assert.match(clean, /\| \*\*Samples\*\* \| None that need to be cleared \|/);
+    assert.match(clean, /the Beat contains no recording or composition by someone else without permission/);
+    assert.match(clean, /without saying that it has a sample that is not cleared breaks this promise/);
+    assert.ok(!clean.includes('uncleared samples'), `${tier}: nothing about uncleared samples when there are none`);
+    assert.ok(!licenses.summaryOf(tier, { files }).highlights.some((h) => /sample/i.test(h)));
+
+    const dirty = licenses.renderTerms({ ...at, samples: true }).text;
+    assert.ok(!/\{\{|\}\}|undefined/.test(dirty));
+    assert.match(dirty, /\| \*\*Samples\*\* \| Contains uncleared samples\. See section 9 \|/);
+    assert.ok(!dirty.includes('the Beat contains no recording or composition by someone else'), `${tier}: the promise that is not true is gone`);
+    for (const said of [/gives no rights in the samples/, /does not promise that their owners will give permission/, /Before releasing, selling or streaming the New Song.*must get written permission/, /it applies before everything else in this agreement/]) assert.match(dirty, said);
+    // §8 vale para las cinco: la exclusiva puede registrar la canción, pero no hasta limpiarlos.
+    assert.match(/## 8\. Content ID\n\n(.*)/.exec(dirty)[1], /Until the samples are cleared, the Licensee may not register the New Song/, tier);
+    const summary = licenses.summaryOf(tier, { files, samples: true });
+    assert.deepEqual([summary.samples, summary.highlights[0]], [true, 'Contains uncleared samples.']);
+    assert.ok(dirty.includes(summary.highlights[0].slice(0, -1)));
+  }
 });
 
 test('firma del webhook de Stripe: solo el cuerpo exacto, el secreto correcto y una hora reciente', () => {
@@ -82,7 +129,7 @@ test('cliente de Stripe: la cuenta del productor por Accounts v2 (alta, enlace, 
   const { id } = await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' });
   assert.match(id, /^acct_/);
   assert.deepEqual([fake.calls.at(-1).route, fake.calls.at(-1).headers['stripe-version'], fake.calls.at(-1).headers['idempotency-key'], fake.calls.at(-1).headers['stripe-account'], fake.calls.at(-1).body],
-    ['POST /v2/core/accounts', API_VERSION, `bg-seller-${crypto.createHash('sha256').update(JSON.stringify(['u1', 'mx', 'Ana Seller'])).digest('hex')}`, undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
+    ['POST /v2/core/accounts', API_VERSION, `bg-seller-${crypto.createHash('sha256').update(JSON.stringify(['u1', null, fake.calls.at(-1).body])).digest('hex')}`, undefined, { display_name: 'Ana Seller', dashboard: 'full', identity: { country: 'mx' },
       configuration: { merchant: { capabilities: { card_payments: { requested: true } } } }, defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } }, metadata: { beatgaler_user_id: 'u1' } }]);
   assert.equal((await stripe.createAccount({ country: 'MX', userId: 'u1', displayName: 'Ana Seller' })).id, id, 'the same producer never gets two accounts');
   // Otro país u otro nombre es otra petición para Stripe (repetir la clave con otro cuerpo sería un error suyo).
@@ -145,4 +192,37 @@ test('correo de una compra: el enlace del pedido es un enlace, no un código, y 
   assert.doesNotMatch(mail.html + mail.text, /did not request|letter-spacing:6px/);
   // Los correos con código siguen igual.
   assert.match(renderAccountEmail('password_reset', '123456').html, /letter-spacing:6px[^>]*>123456</);
+});
+
+test('alta de vendedor: la cuenta nace con lo que ya sabemos para que Stripe no lo pregunte; nada privado; un dato opcional rechazado no impide el alta', async () => {
+  const calls = [];
+  let reject = false;
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ key: init.headers['idempotency-key'], body });
+    if (reject && body.configuration.merchant.mcc) return { ok: false, status: 400, json: async () => ({ error: { code: 'invalid_fields', message: "Some fields in the request were invalid: 'configuration.merchant.mcc: nope'" } }) };
+    return { ok: true, status: 200, json: async () => ({ id: 'acct_1New' }) };
+  };
+  const stripe = createStripeClient({ secretKey: 'sk_test_unitkey0123456789', fetchImpl });
+  const input = { country: 'MX', userId: 'u1', displayName: 'Ana Seller', handle: 'a.very_long.producer77', profileUrl: 'https://beatgaler.com/a.very_long.producer77' };
+  await stripe.createAccount(input);
+  const { body } = calls[0];
+  assert.deepEqual([body.configuration.merchant.mcc, body.configuration.merchant.statement_descriptor, body.configuration.merchant.support, body.defaults.profile],
+    ['5815', { descriptor: 'BEATGALER A.VERY_LONG.', prefix: 'BEATGALER' }, { url: input.profileUrl }, { business_url: input.profileUrl, product_description: 'Beat licenses (digital music files) sold through BeatGaler.' }]);
+  // Lo que ve el comprador en su extracto cumple las reglas de Stripe con cualquier @ (3 a 20 caracteres de [a-z0-9._]).
+  for (const handle of ['abc', '123', 'a.b', 'x'.repeat(20), '9._9._9._9._9._9._9.']) {
+    await stripe.createAccount({ ...input, handle });
+    const { descriptor, prefix } = calls.at(-1).body.configuration.merchant.statement_descriptor;
+    assert.ok(/^[A-Z0-9._ ]{5,22}$/.test(descriptor) && /[A-Z]/.test(descriptor) && descriptor === descriptor.trim() && /^[A-Z]{2,10}$/.test(prefix), descriptor);
+  }
+  // Ni correo, ni teléfono, ni tipo de persona: eso lo contesta el productor en Stripe.
+  assert.doesNotMatch(JSON.stringify(body), /email|phone|entity_type|individual|company/);
+  // Stripe rechaza un dato opcional → la cuenta se crea igual, sin ellos, y como otra petición (otra clave).
+  reject = true; calls.length = 0;
+  assert.deepEqual(await stripe.createAccount(input), { id: 'acct_1New' });
+  assert.deepEqual([calls.length, calls[1].body.configuration.merchant, calls[1].body.defaults.profile, calls[0].key !== calls[1].key], [2, { capabilities: { card_payments: { requested: true } } }, undefined, true]);
+  // Repetir la misma petición lleva la misma clave (Stripe devuelve la misma cuenta); un país no admitido no se reintenta.
+  reject = false; calls.length = 0;
+  await stripe.createAccount(input); await stripe.createAccount(input);
+  assert.equal(calls[0].key, calls[1].key);
 });
