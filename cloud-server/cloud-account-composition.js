@@ -80,6 +80,7 @@ const EMAIL_GUARDS = Object.freeze({
   'POST /auth/email/change/start': ['I > A+R > S! > CSRF > P16 > B > Q'],
   'POST /auth/email/change/resend': ['I > A > S! > CSRF > P16 > B > Q'],
   'POST /auth/email/change/confirm': ['I > A > S! > CSRF > P16 > B > Q'],
+  'POST /auth/email/app-link': ['I > A > S! > CSRF > P256 > B > Q'],
 });
 
 // Inventory of U2 (inventario-U1.md §1): export and deletion with a recent permit, over P2-A/P9-B.
@@ -343,7 +344,7 @@ function createAccountComposition({
     routerModule('account-mfa', createAccountMfaRoutes({ ...common, provePassword, factorProof }), MFA_GUARDS),
     routerModule('account-oauth', createAccountOAuthRoutes({ ...common, ...oauth }), OAUTH_GUARDS),
     routerModule('account-email', createAccountEmailRoutes({ ...common, deliveryConfigured, publicDelivery: deliveryWindow,
-      requestVerificationWithinBudget }), EMAIL_GUARDS),
+      requestVerificationWithinBudget, sendMail: sesNotifier }), EMAIL_GUARDS),
     routerModule('account-lifecycle', createAccountLifecycleRoutes({ ...common, retentionDays: ACCOUNT_RETENTION_DAYS }),
       LIFECYCLE_GUARDS),
   ]);

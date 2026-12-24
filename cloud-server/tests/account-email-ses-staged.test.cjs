@@ -72,6 +72,14 @@ for (const [kind, token] of [['password_reset', '909-697'], ['email_change_confi
   if (token) assert.ok(html.includes(`>${token}</div>`));
 }
 
+// El único con enlace: el que la persona pide para abrir la app en su computadora. Lleva a la app y a ningún otro sitio.
+{
+  const { subject, text, html } = renderAccountEmail('app_link');
+  assert.equal(subject, 'Open BeatGaler on your computer');
+  assert.deepEqual([...html.matchAll(/href="([^"]*)"/g)].map(match => match[1]), ['https://beatgaler.com/gallery']);
+  assert.ok(text.includes('https://beatgaler.com/gallery'));
+}
+
 assert.equal(EMAIL_TEMPLATES.email_change_confirmation.requiresToken, true);
 assert.equal(EMAIL_TEMPLATES.email_changed_notice.requiresToken, false);
 

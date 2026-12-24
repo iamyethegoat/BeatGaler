@@ -59,6 +59,9 @@ export interface BeatGalerAccount {
   username_source?: "beatgaler" | "x";
   official_username?: boolean;
   email?: string | null;
+  email_verified?: boolean;
+  /** The Cloud can send email. */
+  email_delivery_configured?: boolean;
   storage_ready: boolean;
   has_password?: boolean;
   mfa_enabled?: boolean;
@@ -378,6 +381,19 @@ export async function getBeatGalerAccountInfo(): Promise<BeatGalerAccount> {
   const token = getBeatGalerAuthToken();
   if (!token) throw new Error("Session expired. Sign in again.");
   return (await authRequest("/auth/account", {}, token)).user;
+}
+
+/** Whether the address of the app can be emailed to this account. */
+export async function canEmailAppLink(): Promise<boolean> {
+  const { email, email_verified, email_delivery_configured } = await getBeatGalerAccountInfo();
+  return Boolean(email && email_verified && email_delivery_configured);
+}
+
+/** Emails the address of the app to the account's own email. */
+export async function emailAppLink(): Promise<void> {
+  const token = getBeatGalerAuthToken();
+  if (!token) throw new Error("Session expired. Sign in again.");
+  await authRequest("/auth/email/app-link", {}, token);
 }
 
 export async function getBeatGalerCurrentPlan(): Promise<NonNullable<BeatGalerAccount["plan"]>> {

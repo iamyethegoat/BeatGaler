@@ -63,6 +63,7 @@ import { PhonePlayer } from "../../phone/PhonePlayer";
 import { DragTray } from "../../phone/DragTray";
 import { track } from "../../analytics/analytics";
 import { NearLimitNotice } from "../../billing/NearLimitNotice";
+import { NextStep, showsNextStep } from "./NextStep";
 
 /** Whether the account signs in with X («My profile»: its @ is its X username). */
 const openPublicProfile = (handle: string) => window.location.assign(publicProfilePath({ handle }));
@@ -287,6 +288,8 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         playing={audio.playingId === beat.id && audio.isPlaying} selected={scope.isSelected(beat.id)} selectedCount={selectedCount} selectMode={selectMode} />
     );
   };
+  // With one to three beats of one's own and nothing else going on, what to do next (NextStep).
+  const nextStep = snapshot.status === "ready" && !snapshot.provisional && showsNextStep(snapshot.totalLibrary) && !filtering && !folders.inFolder && !sharedFolders.inFolder && !selectMode && scope.imports.folder.state.phase === "idle";
   return (
     // Copia local aún no revalidada con PostgreSQL: misma presentación, pero sin interacción (inert) hasta que llegue el primer bloque vigente.
     <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page" data-catalog-mode="postgres" data-account={accountId} data-place={packs.onPage ? "pack" : undefined} data-gallery-revealed={revealed ? "true" : undefined}
@@ -320,6 +323,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
               cardAttributes={(item, ordinal) => ({ "data-card": item.id, "data-ordinal": String(ordinal), "data-selected": scope.isSelected(item.id) ? "true" : "false", "data-playing": playback.current?.beatId === item.id ? "true" : "false" })}
               onGoToStart={() => { void services.store.loadFirst(); }} onAddBeat={openAdd} onClearFilters={() => { scope.filters.setSearch(""); clearTagFilters(); }} />
           </div>
+          {nextStep && <NextStep phone={phone} onChooseFolder={scope.imports.folder.chooseFolder && (() => { if (!actions.rejectOfflineMutation("Adding a beat")) void scope.imports.folder.chooseFolder!(); })} notify={actions.notify} />}
         </>}
       </div>
       {dropActive && !dropTargetId && <CatalogDropHint bottom={currentBeat ? 86 : 24} onBeats />}

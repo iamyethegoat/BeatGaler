@@ -408,3 +408,43 @@ test('public verification returns the same 202 after its window, with a 1200 ms 
   assert.deepEqual(alerts, ['PUBLIC_DELIVERY_FAILED']);
   assert.equal((await server.request('/auth/email/change', { raw: '{' })).status, 409);
 });
+
+test('the app link goes only to the confirmed email of the session, and says when it cannot be sent', async t => {
+  const sent = [];
+  let profile = { user: { email: 'owner@example.test' }, status: { email_verified: true } };
+  let signedIn = true;
+  let sendMail = async message => { sent.push(message); };
+  const server = await listen(createAccountEmailRoutes({
+    ...testGuards({ resolveActor: async () => signedIn ? { userId: 'u', sessionHash: 'h' } : null }),
+    accounts: { profile: async actor => { assert.equal(actor.userId, 'u'); return profile; } }, sendMail: message => sendMail(message),
+  }));
+  t.after(server.close);
+  const post = body => server.request('/auth/email/app-link', { body });
+  assert.deepEqual((await post({ email: 'other@example.test', to: 'other@example.test' })).body, { ok: true });
+  assert.deepEqual(sent, [{ kind: 'app_link', to: 'owner@example.test' }]);
+  profile = { user: { email: 'owner@example.test' }, status: { email_verified: false } };
+  assert.equal((await post({})).body.code, 'APP_LINK_EMAIL_REQUIRED');
+  profile = { user: { email: null }, status: { email_verified: false } };
+  assert.equal((await post({})).status, 409);
+  signedIn = false;
+  assert.equal((await post({})).status, 401);
+  assert.equal(sent.length, 1);
+  signedIn = true;
+  profile = { user: { email: 'owner@example.test' }, status: { email_verified: true } };
+  sendMail = async () => { throw new Error('provider said no to owner@example.test'); };
+  const failed = await post({});
+  assert.equal(failed.status, 503);
+  assert.equal(failed.body.code, 'APP_LINK_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(failed.body), /example/);
+});
+
+test('the app link has its own limit: three a day per account', async () => {
+  const { createDurableAuthAbuseControls } = require('../auth-durable-abuse-controls');
+  const asked = [];
+  const controls = createDurableAuthAbuseControls({ pool: { query: async () => ({}) }, env: {},
+    store: { consume: async (scope, key, limit, windowMs) => { asked.push([scope, key, limit, windowMs]); return { allowed: true }; } } });
+  const req = { ip: '127.0.0.1', headers: {}, body: {}, beatgalerSessionSecurity: { userId: 'u' } };
+  await controls.target('/auth/email/app-link', req, {}, () => {});
+  assert.deepEqual(asked[0], ['/auth/email/app-link:target', 'user:u', 3, 24 * 60 * 60_000]);
+  assert.equal(asked[1][0], 'auth-email-send:global', 'it also counts for the limit of all account email');
+});

@@ -12,6 +12,7 @@ const invalidVerification = [400, 'EMAIL_VERIFICATION_INVALID', 'Verification li
 const invalidChange = [400, 'EMAIL_CHANGE_INVALID', 'Email-change code is invalid or expired.'];
 const passwordPolicy = [400, 'PASSWORD_POLICY', 'Password must be 8-200 characters.'];
 const noDelivery = [503, 'EMAIL_CHANGE_DELIVERY_UNAVAILABLE', 'Email delivery is temporarily unavailable.'];
+const noAppLink = [503, 'APP_LINK_UNAVAILABLE', 'The email could not be sent. Try again later.'];
 const emailConflict = [409, 'EMAIL_CHANGE_CONFLICT', 'That email is already attached to another BeatGaler account.'];
 const changeErrors = {
   EMAIL_CHANGE_DELIVERY_UNAVAILABLE: noDelivery, REAUTH_REQUIRED: recentReauth,
@@ -29,6 +30,11 @@ const changeErrors = {
   EMAIL_CHANGE_RESEND_LIMIT: [429, 'EMAIL_CHANGE_RESEND_LIMIT', 'Confirmation message limit reached. Start again later.'],
 };
 
+const appLinkErrors = {
+  APP_LINK_EMAIL_REQUIRED: [409, 'APP_LINK_EMAIL_REQUIRED', 'This account has no confirmed email.'],
+  APP_LINK_UNAVAILABLE: noAppLink,
+};
+
 function emailInput(optional) {
   return textInput(req => req.body?.email, 'email', 254, { optional, normalize(value) {
     const email = value.trim().toLowerCase();
@@ -39,7 +45,7 @@ function emailInput(optional) {
 
 function createAccountEmailRoutes(deps) {
   const { express, accounts, deliveryConfigured, publicDelivery, requestVerificationWithinBudget,
-    notifyRevoked, clearSession, derivePassword = hashPassword } = deps;
+    notifyRevoked, clearSession, sendMail = null, derivePassword = hashPassword } = deps;
   const router = express.Router();
   const route = (path, spec, handler) => addRoute(router, deps, { path, ...spec }, handler);
   const token = textInput(req => req.body?.token, 'token', 512, { optional: true });
@@ -101,6 +107,15 @@ function createAccountEmailRoutes(deps) {
     clearSession(req, res);
     notifyRevoked(actor.userId);
     return res.json(result);
+  });
+  // «Email me the link» (a phone's Gallery): the app's address, only to the account's own confirmed email. Nothing in the
+  // request says who it goes to or what it says. Sent here, not through the outbox: a failure is told, never retried later.
+  route('/auth/email/app-link', { session: 'required', errors: appLinkErrors }, async (req, res) => {
+    if (typeof sendMail !== 'function') throw failure('APP_LINK_UNAVAILABLE');
+    const { user, status } = await accounts.profile(req.accountActor);
+    if (!user.email || !status.email_verified) throw failure('APP_LINK_EMAIL_REQUIRED');
+    try { await sendMail({ kind: 'app_link', to: user.email }); } catch { throw failure('APP_LINK_UNAVAILABLE'); }
+    return res.json({ ok: true });
   });
   return router;
 }

@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { isIP } = require('node:net');
 const { signupInput } = require('./pending-signup-boundary');
 
+const APP_LINK_ROUTE = '/auth/email/app-link';
 const SEND_ROUTES = new Set([
   '/auth/register',
   '/auth/signup/resend',
@@ -12,6 +13,7 @@ const SEND_ROUTES = new Set([
   '/auth/password/reset/request',
   '/auth/email/change/start',
   '/auth/email/change/resend',
+  APP_LINK_ROUTE,
 ]);
 
 // Anyone can send these with someone else's email, so a limit by email alone would let them lock out its owner (N4).
@@ -57,10 +59,12 @@ function routePolicy(routePath, env = requiredEnv()) {
     return { windowMs: sendWindow, ipMax: positiveInt(env.BEATGALER_AUTH_SEND_IP_MAX, 30), targetMax: genericTarget };
   }
   if (SEND_ROUTES.has(route)) {
+    // The link to the app never changes: three a day per account are plenty.
+    const appLink = route === APP_LINK_ROUTE;
     return {
-      windowMs: sendWindow,
+      windowMs: appLink ? 24 * 60 * 60_000 : sendWindow,
       ipMax: positiveInt(env.BEATGALER_AUTH_SEND_IP_MAX, 30),
-      targetMax: positiveInt(env.BEATGALER_AUTH_SEND_TARGET_MAX, 5),
+      targetMax: appLink ? 3 : positiveInt(env.BEATGALER_AUTH_SEND_TARGET_MAX, 5),
       globalWindowMs: globalWindow,
       globalMax: positiveInt(env.BEATGALER_AUTH_GLOBAL_SEND_MAX, 1000),
     };

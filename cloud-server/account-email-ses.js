@@ -36,6 +36,16 @@ const EMAIL_TEMPLATES = Object.freeze({
     intro: 'The sign-in email on your BeatGaler account was changed. If you did not make this change, secure your account and contact support.',
     requiresToken: false,
   }),
+  // Lo pide la propia persona desde el teléfono (/auth/email/app-link): el único correo de cuenta con enlace, el de la portada.
+  app_link: Object.freeze({
+    name: 'APP_LINK',
+    heading: 'Open BeatGaler on your computer',
+    subject: 'Open BeatGaler on your computer',
+    intro: 'Log in there and add your whole beats folder at once. You’ll hear them all on your phone.',
+    requiresToken: false,
+    link: 'https://beatgaler.com/gallery',
+    note: 'You asked for this email from your phone.',
+  }),
   // Ola 7 · el enlace personal de una compra (store/delivery.js): el «token» es la URL del pedido.
   store_purchase: Object.freeze({
     name: 'STORE_PURCHASE',
@@ -78,10 +88,11 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-// Diseño único de los correos de cuenta: centrado, sin enlaces ni botones.
-function layoutHtml({ heading, intro, token, notes }) {
+// Diseño único de los correos de cuenta: centrado y sin botones; sin enlaces, salvo el que la propia persona pide (`link`).
+function layoutHtml({ heading, intro, token, link = '', notes }) {
   const noteHtml = notes.map((note, index) => `<p style="margin:0 0 ${index === notes.length - 1 ? 38 : 22}px;font-size:${index === 0 ? 15 : 14}px;line-height:23px;color:#6b7280;">${escapeHtml(note)}</p>`).join('');
   const tokenHtml = token ? `<div style="margin:0 0 30px;font-size:42px;line-height:50px;font-weight:700;letter-spacing:6px;color:#111111;white-space:nowrap;">${token}</div>` : '';
+  const linkHtml = link ? `<p style="margin:0 0 30px;font-size:18px;line-height:26px;font-weight:700;"><a href="${escapeHtml(link)}" style="color:#111111;">${escapeHtml(link.replace(/^https:\/\//, ''))}</a></p>` : '';
   return `<!doctype html>
 <html>
 <body style="margin:0;padding:0;background-color:#ffffff;color:#111111;font-family:Arial,Helvetica,sans-serif;">
@@ -94,7 +105,7 @@ function layoutHtml({ heading, intro, token, notes }) {
               <div style="margin:0 0 42px;font-size:20px;line-height:28px;font-weight:700;color:#111111;">BeatGaler</div>
               <h1 style="margin:0 0 24px;font-size:30px;line-height:38px;font-weight:700;color:#111111;">${escapeHtml(heading)}</h1>
               <p style="margin:0 0 22px;font-size:16px;line-height:24px;color:#5f6368;">${escapeHtml(intro)}</p>
-              ${tokenHtml}
+              ${tokenHtml}${linkHtml}
               ${noteHtml}
               <p style="margin:0;font-size:15px;line-height:23px;color:#6b7280;">Thanks,<br>BeatGaler</p>
             </td>
@@ -152,8 +163,8 @@ function renderAccountEmail(kind, token, expiresAt) {
     return {
       template_name: template.name,
       subject: template.subject,
-      text: `${template.intro}\n\n${note}`,
-      html: layoutHtml({ heading: template.heading, intro: template.intro, token: '', notes: [note] }),
+      text: [template.intro, template.link, note].filter(Boolean).join('\n\n'),
+      html: layoutHtml({ heading: template.heading, intro: template.intro, token: '', link: template.link, notes: [note] }),
     };
   }
   if (kind === 'email_verification') return renderVerificationEmail(template, rawToken);

@@ -20,7 +20,8 @@
 .bg-catalog-status { grid-column: 1 / -1; padding: 80px 0; display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--bg-text-3); }
 .bg-catalog-status > b { color: var(--bg-text-1); font-size: 20px; font-weight: 600; margin-bottom: 4px; }
 .bg-catalog-status > p { margin: 0; }
-.bg-catalog-status > .bg-btn { margin-top: 20px; }
+.bg-catalog-status > .bg-btn, .bg-catalog-status > .bg-catalog-status-done { margin-top: 20px; }
+.bg-catalog-status > .bg-catalog-status-done { color: var(--bg-text-1); line-height: 40px; }
 /* Notices about the position (library changed, old link), above the track. */
 .bg-catalog-track-notice { width: var(--gallery-page-width); margin: 0 auto; padding: 0 0 12px; text-align: center; font-size: 12px; color: var(--bg-text-3); }
 
