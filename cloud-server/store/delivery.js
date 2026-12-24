@@ -335,4 +335,4 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   return Object.freeze({ deliver, open, access, visitorDoor, claim, revoke, retireCopyFiles, orderById });
 }
 
-module.exports = { HOLD_GENERATION, DeliveryError, createDelivery };
+module.exports = { DeliveryError, createDelivery };

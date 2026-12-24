@@ -42,7 +42,6 @@ function formEncode(value, prefix = '', out = new URLSearchParams()) {
 function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase = API_BASE, timeoutMs = TIMEOUT_MS } = {}) {
   if (typeof secretKey !== 'string' || !/^(sk|rk)_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)) throw new Error('createStripeClient requires a Stripe secret key');
   if (typeof fetchImpl !== 'function') throw new Error('createStripeClient requires fetch');
-  const livemode = secretKey.includes('_live_');
 
   // body → formulario (API v1); json → cuerpo JSON (API v2).
   async function call(method, path, { body = null, json: jsonBody = null, account = null, idempotencyKey = null } = {}) {
@@ -72,7 +71,6 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
   }
 
   return Object.freeze({
-    livemode,
     // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después; sin nombre visible Stripe no deja abrir
     // su página de pago. Un país donde Stripe no abre cuentas → StripeError('COUNTRY_UNSUPPORTED').
     async createAccount({ country, userId, displayName }) {
@@ -123,6 +121,8 @@ function accountFacts(a) {
     id: String(a.id), chargesEnabled: card?.status === 'active', payoutsEnabled: caps.stripe_balance?.payouts?.status === 'active',
     detailsSubmitted: Boolean(card) && !(card.status_details || []).some((d) => d && d.resolution === 'provide_info'),
     country: typeof country === 'string' && /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : null,
+    // Stripe crea la cuenta pero no la deja cobrar en ese país (capacidad «unsupported» por unsupported_country).
+    countrySupported: !(card?.status === 'unsupported' && (card.status_details || []).some((d) => d && d.code === 'unsupported_country')),
   };
 }
 
@@ -155,4 +155,4 @@ function signPayload({ rawBody, secret, timestamp = Math.floor(Date.now() / 1000
   return `t=${timestamp},v1=${crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex')}`;
 }
 
-module.exports = { ACCOUNT_RE, API_VERSION, StripeError, formEncode, createStripeClient, accountFacts, verifyWebhook, signPayload };
+module.exports = { ACCOUNT_RE, API_VERSION, StripeError, createStripeClient, verifyWebhook, signPayload };

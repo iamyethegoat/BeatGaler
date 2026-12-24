@@ -58,11 +58,11 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
 }
 
 // La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US' } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
   const m = modules(pool);
   const stripe = stripeDouble();
   const mails = [];
-  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers }, webOrigin: WEB, stripe,
+  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles }, webOrigin: WEB, stripe,
     inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
   stops.push(svc.stop);
   let evt = 0;

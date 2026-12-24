@@ -116,7 +116,7 @@ const LISTINGS_SQL = 'SELECT beat_id, tier, price_minor, include_project FROM st
 // Exclusiva vendida (expires_at NULL) o reservada todavía.
 const HOLDS_SQL = 'SELECT beat_id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)';
 const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, charges_enabled, payouts_enabled, details_submitted, disconnected_at,
-    terms_version, signed_at, closed_at
+    terms_version, signed_at, closed_at, (SELECT p.handle FROM catalog_public_profiles p WHERE p.user_id = store_sellers.user_id) AS handle
   FROM store_sellers WHERE user_id = $1`;
 
 // Lo que el pedido enseña del beat además del nombre: BPM (número) y tonalidad, o null.
@@ -139,6 +139,15 @@ const PRIOR_SQL = `SELECT count(*)::int AS n FROM store_orders WHERE seller_user
 function countrySet(raw) {
   return new Set(String(raw ?? '').split(',').map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)));
 }
+// «ana:MX, @bo:ar» → Map de @ → Set de países: productores concretos que pueden vender desde un país que seguimos teniendo cerrado.
+function sellerExceptions(raw) {
+  const out = new Map();
+  for (const item of String(raw ?? '').split(',')) {
+    const [handle, country] = item.trim().replace(/^@/, '').toLowerCase().split(':');
+    if (handle && /^[a-z]{2}$/.test(country || '')) out.set(handle, (out.get(handle) || new Set()).add(country.toUpperCase()));
+  }
+  return out;
+}
 function countryOf(raw) {
   if (typeof raw !== 'string' || !/^[A-Za-z]{2}$/.test(raw)) throw inputInvalid('COUNTRY');
   return raw.toUpperCase();
@@ -156,7 +165,8 @@ function tiersOf(rows, classes, { sold, ready, isPublic }) {
 // stripe: el cliente (store/stripe.js) o un doble con sus mismos métodos; null → vender y comprar responden 503 STORE_PAYMENTS_UNAVAILABLE.
 // webOrigin: el origen de la Web (las páginas a las que vuelve Stripe). delivery: store/delivery.js (el enlace de «mis compras»).
 // buyerCountries, sellerCountries: los países abiertos (Set de ISO); vacíos → nadie compra ni vende (falla cerrado).
-function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyerCountries = new Set(), sellerCountries = new Set(), limits = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
+// sellerHandles: excepciones a sellerCountries (sellerExceptions); solo saltan ese filtro, nada más.
+function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyerCountries = new Set(), sellerCountries = new Set(), sellerHandles = new Map(), limits = null, now = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createStore requires a pool');
   if (!authority) throw new Error('createStore requires the catalog authority');
   if (typeof webOrigin !== 'string' || !/^https?:\/\/[^/]+$/.test(webOrigin)) throw new Error('createStore requires the Web origin');
@@ -165,12 +175,13 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   const emails = createEmailBox({ keyring });
   const lim = limits || createShareLimits({ limits: STORE_LIMITS, now: () => new Date(now()).getTime() });
   const take = (name, key, n = 1) => { const ms = lim.take(name, key, n); if (ms) throw rateLimited(ms); };
+  const sellerCountryOpen = (country, handle) => sellerCountries.has(country) || Boolean(sellerHandles.get(handle)?.has(country));
   // Vende quien tiene la cuenta de Stripe lista, firmó las condiciones vigentes y está en un país abierto a vendedores.
   function sellerState(s) {
     if (!s) return 'NONE';
     if (s.closed_at) return 'CLOSED';
     if (s.disconnected_at) return 'DISCONNECTED';
-    if (!sellerCountries.has(s.country)) return 'COUNTRY_NOT_AVAILABLE';
+    if (!sellerCountryOpen(s.country, s.handle)) return 'COUNTRY_NOT_AVAILABLE';
     if (s.terms_version !== licenses.SELLER_TERMS.version) return 'SIGNATURE_REQUIRED';
     if (s.charges_enabled) return 'READY';
     return s.details_submitted ? 'RESTRICTED' : 'ONBOARDING';
@@ -216,8 +227,10 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   // GET /store/v1/seller
   async function sellerStatus({ userId }) {
     const s = (await pool.query(SELLER_SQL, [userId])).rows[0] || null;
+    // Los países en los que ESTA cuenta puede vender: los abiertos y, si tiene excepción, los suyos.
+    const own = sellerHandles.size ? sellerHandles.get((await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [userId])).rows[0]?.handle) : null;
     return { seller: sellerDto(s), feeBps: licenses.PLATFORM_FEE_BPS, currency: licenses.CURRENCY, paymentsConfigured: Boolean(stripe),
-      sellerCountries: [...sellerCountries].sort(), sellerTerms: licenses.SELLER_TERMS };
+      sellerCountries: [...new Set([...sellerCountries, ...(own || [])])].sort(), sellerTerms: licenses.SELLER_TERMS };
   }
   // POST /store/v1/seller/onboarding {country, legalName, accept: true, termsVersion} → la URL del alta de Stripe. Es la FIRMA del productor:
   // guarda la versión y la huella de las condiciones (licenses.SELLER_TERMS), la fecha, la IP y el navegador. Repetible: reutiliza la
@@ -230,15 +243,21 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     let s = (await pool.query(SELLER_SQL, [userId])).rows[0] || null;
     const at = new Date(now());
     const signature = [licenses.SELLER_TERMS.version, licenses.SELLER_TERMS.sha256, at, ip ? String(ip).slice(0, 64) : null, ua ? String(ua).slice(0, 512) : null];
-    if (!sellerCountries.has(s ? s.country : countryOf(country))) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'SELLER' });
+    const handle = s ? s.handle : (await pool.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [userId])).rows[0]?.handle;
+    if (!sellerCountryOpen(s ? s.country : countryOf(country), handle)) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'SELLER' });
     if (!s) {
-      if (!(await pool.query('SELECT 1 FROM catalog_public_profiles WHERE user_id = $1', [userId])).rowCount) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
+      if (!handle) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
+      const noStripe = () => conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
       let account;
       try { account = await api.createAccount({ country: countryOf(country), userId, displayName: name }); } catch (error) {
         // Stripe no abre cuentas en ese país, aunque esté en nuestra lista: el mismo aviso que un país cerrado.
-        if (error && error.code === 'COUNTRY_UNSUPPORTED') throw conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
+        if (error && error.code === 'COUNTRY_UNSUPPORTED') throw noStripe();
         throw providerError(error);
       }
+      // Hay países en los que la cuenta se crea pero nunca podrá cobrar: se dice ahora, no tras rellenar el alta.
+      let facts;
+      try { facts = await api.retrieveAccount(account.id); } catch (error) { throw providerError(error); }
+      if (!facts.countrySupported) throw noStripe();
       await pool.query(`INSERT INTO store_sellers(user_id, provider_account_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua)
         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9) ON CONFLICT (user_id) DO NOTHING`, [userId, account.id, countryOf(country), name, ...signature]);
       s = (await pool.query(SELLER_SQL, [userId])).rows[0];
@@ -514,6 +533,6 @@ function recordEvent(client, orderId, kind, { ip = null, ua = null, detail = {} 
 }
 
 module.exports = {
-  TOKEN_RE, ORDER_ID_RE, STORE_LIMITS, CHECKOUT_TTL_MS, HOLD_TTL_MS, PENDING_TTL_MS,
-  conflict, rateLimited, countrySet, orderHolder, orderPath, legalNameOf, emailOf, createOrderTokens, createEmailBox, recordEvent, salesByCountry, createStore,
+  countrySet, sellerExceptions, TOKEN_RE, ORDER_ID_RE,
+  conflict, rateLimited, orderHolder, orderPath, recordEvent, salesByCountry, createStore,
 };

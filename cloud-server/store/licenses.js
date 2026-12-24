@@ -19,9 +19,6 @@ const PRICE_MAX_MINOR = 1_000_000; // 10 000 US$ (el tope de PriceField en la We
 // Comisión de BeatGaler por venta, en puntos básicos (propietario, 22-dic: 0 % para todos). Es el único sitio donde vive: con otro valor,
 // el checkout la cobra como application_fee_amount del cargo directo y la guarda en store_orders.fee_minor.
 const PLATFORM_FEE_BPS = 0;
-// Clases de archivo de una licencia → qué slots del beat entrega. MP3 lleva siempre la portada si existe.
-const FILE_CLASSES = Object.freeze(['MP3', 'WAV', 'STEMS', 'PROJECT']);
-
 const U = null; // sin límite
 const license = (name, files, suggestedPriceMinor, limits) => Object.freeze({ name, files: Object.freeze(files), suggestedPriceMinor, limits: Object.freeze(limits) });
 // limits: audioStreams, sales, musicVideos, videoStreams (0 = el video no se monetiza), radioStations: número o null (ilimitado);
@@ -169,6 +166,6 @@ function renderTerms({ tier, includeProject = false, sellerName, sellerHandle, s
 }
 
 module.exports = {
-  TERMS_VERSION, SELLER_TERMS, CURRENCY, PRICE_MIN_MINOR, PRICE_MAX_MINOR, PLATFORM_FEE_BPS, FILE_CLASSES, TIERS, LICENSES, COMMON, TEXT, LICENSE_SOURCE,
-  isTier, licenseOf, filesOf, fileClassOf, feeOf, termOf, limitLines, summaryOf, renderTerms,
+  TERMS_VERSION, SELLER_TERMS, CURRENCY, PRICE_MIN_MINOR, PRICE_MAX_MINOR, PLATFORM_FEE_BPS, TIERS, TEXT, LICENSE_SOURCE,
+  isTier, licenseOf, filesOf, fileClassOf, feeOf, termOf, summaryOf, renderTerms,
 };
