@@ -62,10 +62,9 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
   return op.beatId;
 }
 
-// La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789' } = {}) {
+// La tienda sobre el laboratorio. stripe: el doble, o un cliente real en modo de prueba (scripts/prueba-manual/pago-iva-real.mjs). → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789', stripe = stripeDouble() } = {}) {
   const m = modules(pool);
-  const stripe = stripeDouble();
   const pp = createPaypalFake();
   const mails = []; const logs = [];
   const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal, BEATGALER_STORE_TAX_COUNTRIES: taxes, STRIPE_PUBLISHABLE_KEY: publishableKey }, webOrigin: WEB, stripe,
