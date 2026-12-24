@@ -50,10 +50,10 @@ const BEHIND = { inert: "", "aria-hidden": true };
 
 const Brand = () => <a className="lab-brand-link" href="/" aria-label="BeatGaler home">beat galer<BetaTag /></a>;
 
-/** `behind`: only the ring of covers, as the still backdrop of the entry object; it is not a visit to the Landing and nothing in it can be reached. */
+/** `behind`: only the ring of covers, always dark as the object is, as the still backdrop of the entry object; it is not a visit to the Landing and nothing in it can be reached. */
 export default function LandingPage({ behind = false }: { behind?: boolean }) {
   return behind
-    ? <div className="bg-root bg-design lab-landing-page" {...BEHIND}><header className="lab-landing-header"><Brand /></header><Orbit stopped={false} /></div>
+    ? <div className="bg-root bg-dark bg-design lab-landing-page" {...BEHIND}><header className="lab-landing-header"><Brand /></header><Orbit stopped={false} /></div>
     : <Landing />;
 }
 
