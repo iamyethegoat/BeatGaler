@@ -69,6 +69,7 @@ const T = (name) => `Sonda${name}`.padEnd(22, 'x').slice(0, 22);
 makeOrder({ token: T('Ready'), status: 'PAID' });
 makeOrder({ token: T('Exclusive'), status: 'PAID', beatId: 'b2', l: withProject[4], tier: 'EXCLUSIVE' });
 makeOrder({ token: T('Samples'), status: 'PAID', beatId: 'b7' });
+makeOrder({ token: T('Country'), status: 'REVOKED', refund: 'DONE', countryMismatch: true });
 for (const status of ['PENDING', 'DISPUTED', 'REFUNDED', 'EXPIRED']) makeOrder({ token: T(status), status });
 const pay = (order) => setTimeout(() => {
   const token = [...orders].find(([, item]) => item === order)?.[0], tier = order.tier;
@@ -86,7 +87,7 @@ function store(route, body) {
   if (route === 'public/offer') {
     if (!beat || (!sold.has(beat.beatId) && !forSale(beat.beatId).length)) throw gone();
     return { beatId: beat.beatId, name: beat.name, seller: { handle: 'maya', name: 'Maya Sample', country: 'CA' }, currency: 'usd', soldExclusive: sold.has(beat.beatId), samples: samplesOf(beat.beatId), termsVersion: 'v2', priorLicenses: 3,
-      buyerCountries: ['US', 'CA', 'MX', 'GB', 'ES', 'FR', 'DE'], licenses: forSale(beat.beatId) };
+      buyerCountries: ['US', 'CA', 'MX'], europeCountries: samplesOf(beat.beatId) ? [] : ['GB', 'ES', 'FR', 'DE'], licenses: forSale(beat.beatId) };
   }
   const l = LICENSES.find((item) => item.tier === body.tier);
   if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v2', text: contract(l, '[Your legal name]', beat.name) };
@@ -113,7 +114,7 @@ function sellerStore(route, body) {
   const licenses = onSale();
   if (route === 'public/prices') return { currency: 'usd', prices: licenses.length ? { g29: { fromMinor: Math.min(...licenses.map((item) => item.priceMinor)), soldExclusive: false } } : {} };
   if (!licenses.length) throw gone();
-  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: false, termsVersion: 'v2', priorLicenses: 0, buyerCountries: ['US', 'MX'], licenses };
+  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: false, termsVersion: 'v2', priorLicenses: 0, buyerCountries: ['US', 'MX'], europeCountries: [], licenses };
   const l = licenses.find((item) => item.tier === body.tier);
   if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v2', text: contract(l, '[Your legal name]', AFTERGLOW.name) };
   if (route !== 'public/checkout' || body.priceMinor !== l.priceMinor) throw new Refused(409, 'PRICE_CHANGED', { priceMinor: l.priceMinor });
@@ -224,6 +225,7 @@ const tap = (selector) => async (b) => { const el = await b.$(selector); await e
 const write = (name, value) => async (b) => { const el = await b.$(`[name="${name}"]`); await el.waitForExist({ timeout: 30_000 }); await el.setValue(value); };
 const seen = (selector) => async (b) => { await b.$(selector).waitForExist({ timeout: 30_000 }); };
 const fill = (legalName) => [write('legalName', legalName), write('email', 'sam@example.com'), async (b) => { await b.$('[name="country"]').selectByAttribute('value', 'US'); }, tap('[name="accept"]')];
+const country = (value) => async (b) => { await b.$('[name="country"]').selectByAttribute('value', value); };
 const failing = (legalName, tier = 2) => [tap('.bgb-price'), tap(`.bgb-tiers li:nth-child(${tier}) button`), ...fill(legalName), tap('.bgb-pay [type="submit"]'), () => sleep(900)];
 const SHOTS = [
   ['01-perfil', '/maya', [seen('.bgb-price')]],
@@ -245,6 +247,12 @@ const SHOTS = [
   ['11-exclusiva-reservada', '/maya', failing('Taken Sample', 5)],
   ['12-error-de-pago', '/maya', failing('Provider Sample')],
   ['13-exclusiva-vendida', '/maya/b/b4?buy', [seen('.bgb-message')]],
+  ['40-europa-licencias', '/maya', [tap('.bgb-price'), seen('.bgb-tier b')]],
+  ['41-europa-casilla', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), ...fill('Sam Sample'), country('DE'), seen('[name="withdrawal"]')]],
+  ['42-europa-falta-la-casilla', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), ...fill('Sam Sample'), country('GB'), tap('.bgb-pay [type="submit"]')]],
+  ['43-europa-exclusiva', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(5) button'), ...fill('Sam Sample'), country('DE')]],
+  ['44-europa-con-samples', '/maya/b/b7?buy=PREMIUM', [...fill('Sam Sample'), country('DE')]],
+  ['45-otro-pais-devuelto', `/o/${T('Country')}`, [seen('.bgb-order-head')]],
   ['20-confirmando', `/o/${T('PENDING')}`, [seen('.sm-spin')]],
   ['21-comprado', `/o/${T('Ready')}`, [seen('.bgb-order-head img')]],
   ['22-descargando', `/o/${T('Exclusive')}`, [seen('.bgb-order-head img'), tap('[aria-label="Download WAV"]')]],

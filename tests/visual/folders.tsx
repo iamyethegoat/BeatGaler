@@ -21,7 +21,7 @@ import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, parsePublicProfileRoute } from "../../src/features/profile/publicProfileApi";
 import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
-import type { Sale, SellerState } from "../../src/features/store/seller/sellerApi";
+import type { EuropeState, Sale, SellerState } from "../../src/features/store/seller/sellerApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import { setTagColor } from "../../src/lib/tagColors";
 import "../../src/styles/design-foundations.css";
@@ -84,7 +84,7 @@ const facts = new Map<string, FakeStoreBeat>(Array.from({ length: N }, (_, i) =>
 const sale = (n: number, beatName: string, tier: string, amountMinor: number, buyerName: string, day: number, status = "PAID"): Sale =>
   ({ orderId: `00000000-0000-4000-8000-00000000000${n}`, status, beatId: `g${n}`, beatName, tier, amountMinor, currency: "usd", buyerName, paidAt: `2026-12-${day}T18:00:00.000Z` });
 const remote = seller === "remote";
-const store = seller !== null && !remote ? storeServer({ seller: seller === "none" ? null : sellerOf(seller as SellerState), beats: (id) => facts.get(id) ?? null,
+const store = seller !== null && !remote ? storeServer({ seller: seller === "none" ? null : sellerOf(seller as SellerState, { europe: asked.get("europe") as EuropeState | null }), beats: (id) => facts.get(id) ?? null,
   sales: asked.has("empty") ? [] : [sale(1, "Kairo", "PREMIUM", 4900, "Mika Sol", 24), sale(2, "Vanta", "BASIC", 2900, "Jordan Lee", 23), sale(3, "Night Drive", "EXCLUSIVE", 49900, "Studio Nord", 21), sale(4, "Bloom", "BASIC", 2900, "T. Okafor", 19, "REFUNDED"), sale(5, "Drift", "PREMIUM", 4900, "Lena Voss", 18, "DISPUTED")] }) : null;
 /** The folders' covers point at a file, like the server's: the media double below paints it. */
 const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
