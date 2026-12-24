@@ -98,7 +98,9 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     await svc.store.putListing({ ...hdrOf(lib), beatId, tiers: Object.fromEntries(Object.entries(tiers).map(([t, p]) => [t, p === null ? {} : { priceMinor: p }])) });
     return beatId;
   }
-  const buy = (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, termsVersion: licenses.TERMS_VERSION, accept: true,
+  // Lo que un comprador ve en la hoja: los archivos que hoy trae esa licencia en ese beat.
+  const filesSeen = async (lib, beatId, tier) => (await svc.store.getListing({ userId: lib.userId, beatId }).catch(() => null))?.listing.tiers.find((t) => t.tier === tier)?.files ?? [];
+  const buy = async (lib, beatId, tier, priceMinor, over = {}) => svc.store.checkout({ handle: lib.handle, beatId, tier, priceMinor, files: over.files ?? await filesSeen(lib, beatId, tier), termsVersion: licenses.TERMS_VERSION, accept: true,
     legalName: 'Bo Buyer', country: 'us', email: 'bo@buyer.invalid', ip: '203.0.113.9', ua: 'test-agent', limitKey: `k-${crypto.randomUUID()}`, ...over });
   const tokenOf = (order) => order.orderPath.split('/').pop();
   // El «pagado» de Stripe para un pedido, tal como lo creó la tienda (lo que cambie `over` es lo que falsea la prueba).

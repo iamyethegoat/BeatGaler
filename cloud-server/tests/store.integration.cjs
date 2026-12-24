@@ -195,6 +195,43 @@ test('comprar con cuenta: copia comprada que no cuenta en el límite; el vendedo
   await rejects(s.store.license({ userId: C.userId, orderId: order.orderId }), 'NOT_FOUND');
 });
 
+test('stems opcionales: Unlimited y Exclusive se venden sin ellos; oferta, contrato, pedido y entrega dicen los mismos archivos, también si cambian con la hoja abierta', async () => {
+  const s = shop();
+  const A = await s.seller();
+  const tiers = { PREMIUM: null, TRACKOUT: null, UNLIMITED: null, EXCLUSIVE: null };
+  const offerOf = async (beatId) => (await s.store.offer({ handle: A.handle, beatId, limitKey: 'o' })).licenses.map((l) => [l.tier, l.files.join()]);
+  const without = await s.forSale(A, 'No stems', tiers);
+  assert.deepEqual(await offerOf(without), [['PREMIUM', 'MP3,WAV'], ['UNLIMITED', 'MP3,WAV'], ['EXCLUSIVE', 'MP3,WAV']]);
+  const preview = await s.store.termsPreview({ handle: A.handle, beatId: without, tier: 'UNLIMITED', limitKey: 'o' });
+  assert.match(preview.text, /\*\*Files\*\* \| MP3, WAV \|/);
+  const order = await s.buy(A, without, 'UNLIMITED', 19900);
+  await s.pay(order);
+  const [row, opened] = [await orderRow(order.orderId), await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })];
+  assert.match(row.terms_text, /\*\*Files\*\* \| MP3, WAV \|/);
+  assert.deepEqual([row.status, row.files, JSON.parse(row.license_json).files, opened.order.license.files, slotsOf(opened)], ['PAID', ['MP3', 'WAV'], ['MP3', 'WAV'], ['MP3', 'WAV'], ['FILES:0', 'MASTER']]);
+
+  // Con stems van incluidos. Si el vendedor los quita con la hoja abierta, nadie paga por lo que ya no hay: se dice y se vuelve a aceptar.
+  const beat = await s.forSale(A, 'With stems', tiers, { stems: true });
+  assert.deepEqual(await offerOf(beat), [['PREMIUM', 'MP3,WAV'], ['TRACKOUT', 'MP3,WAV,STEMS'], ['UNLIMITED', 'MP3,WAV,STEMS'], ['EXCLUSIVE', 'MP3,WAV,STEMS']]);
+  const seen = ['MP3', 'WAV', 'STEMS'];
+  const bought = await s.buy(A, beat, 'UNLIMITED', 19900, { files: seen });
+  await s.pay(bought);
+  const paying = await s.buy(A, beat, 'UNLIMITED', 19900, { files: seen }); // en la página de pago cuando desaparecen
+  await pool.query("DELETE FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'FILES:1'", [A.userId, beat]);
+  assert.deepEqual(await offerOf(beat), [['PREMIUM', 'MP3,WAV'], ['UNLIMITED', 'MP3,WAV'], ['EXCLUSIVE', 'MP3,WAV']]);
+  const orders = (await one('SELECT count(*)::int AS n FROM store_orders')).n;
+  await rejects(s.buy(A, beat, 'UNLIMITED', 19900, { files: seen }), 'FILES_CHANGED', (e) => assert.deepEqual(e.detail.files, ['MP3', 'WAV']) ?? true);
+  await rejects(s.buy(A, beat, 'TRACKOUT', 9900, { files: seen }), 'NOT_FOR_SALE');
+  assert.equal((await one('SELECT count(*)::int AS n FROM store_orders')).n, orders, 'a refusal leaves nothing behind');
+  assert.deepEqual((await orderRow((await s.buy(A, beat, 'UNLIMITED', 19900, { files: ['WAV', 'MP3'] })).orderId)).files, ['MP3', 'WAV']);
+  // Lo ya comprado no cambia; quien pagó por unos stems que ya no se pueden entregar recibe su dinero.
+  assert.deepEqual([(await orderRow(bought.orderId)).files, slotsOf(await s.delivery.open({ token: s.tokenOf(bought), originKey: 'o' }))], [seen, ['FILES:0', 'FILES:1', 'MASTER']]);
+  await s.pay(paying);
+  for (let i = 0; i < 4; i++) await s.retryNow();
+  const undelivered = await orderRow(paying.orderId);
+  assert.deepEqual([undelivered.status, undelivered.refund_state, undelivered.delivered_at], ['REVOKED', 'DONE', null]);
+});
+
 test('exclusiva: dos compradores a la vez → una sola reserva; quien paga segundo tras caducar la reserva recibe su dinero de vuelta', async () => {
   const s = shop();
   const A = await s.seller();
@@ -657,7 +694,11 @@ test('HTTP: bandera apagada → 404 en todo; encendida → oferta pública, chec
     assert.match((await on.call('POST', '/store/v1/public/terms', { headers: PUB, body: { handle: A.handle, beatId: beat, tier: 'BASIC' } })).body.text, /Basic/i);
     // Con sesión: sin ella 401; el importe que mande el cliente de más no cuenta.
     assert.equal((await on.call('POST', '/store/v1/checkout', { body: {} })).status, 401);
-    const input = { handle: A.handle, beatId: beat, tier: 'BASIC', priceMinor: 2900, termsVersion: 'v1', accept: true, legalName: 'Bo Buyer', country: 'US', amountMinor: 1, files: ['MP3', 'WAV', 'STEMS'], sellerAccountId: 'acct_evil' };
+    const input = { handle: A.handle, beatId: beat, tier: 'BASIC', priceMinor: 2900, termsVersion: 'v1', accept: true, legalName: 'Bo Buyer', country: 'US', amountMinor: 1, files: ['MP3'], sellerAccountId: 'acct_evil' };
+    // Los archivos que dice el cliente solo sirven para negarse si no son los que se entregan: nunca los cambian.
+    const greedy = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, files: ['MP3', 'WAV', 'STEMS'] } });
+    assert.deepEqual([greedy.status, greedy.body.code, greedy.body.detail.files], [409, 'FILES_CHANGED', ['MP3']]);
+    assert.equal((await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, files: undefined } })).body.detail.reason, 'FILES');
     const bought = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: input });
     assert.deepEqual([bought.status, Object.keys(bought.body).sort()], [200, ['checkoutUrl', 'orderId', 'orderPath']]);
     const row = await orderRow(bought.body.orderId);

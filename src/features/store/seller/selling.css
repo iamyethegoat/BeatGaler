@@ -12,6 +12,15 @@
 .bgsl-licenses [data-off] .bg-field[data-price]:not(:focus-within) { opacity: .4; }
 .bgsl-licenses [data-off] .bg-row-text { opacity: .55; }
 .bgsl-licenses .bg-row-text > small { white-space: normal; }
+/* Blocked: its files are missing. The reason stays readable; the button that adds the file takes the price's own column. */
+.bgsl-licenses [data-blocked] .bg-switch { opacity: .4; cursor: default; }
+.bgsl-licenses [data-blocked] .bg-btn { flex: none; width: 92px; padding: 0; }
+.bgsl-licenses [data-blocked]:has(.bg-btn) .bg-row-text { opacity: 1; }
+.bgsl-licenses [data-blocked]:has(.bg-btn) b { opacity: .55; }
+.bgsl-licenses [data-blocked]:has(.bg-btn) small { color: var(--bg-text-2); }
+/* A file the beat doesn't have, in a license sold without it. The «no» is for screen readers. */
+.bgsl-without { color: var(--bg-red); text-decoration-thickness: 1.5px; }
+.bgsl-without > i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* The windows. */
 .bgsl-window { display: grid; gap: 12px; }
@@ -57,7 +66,7 @@
 :root[data-phone] :is(.bgsl-lead, .bgsl-prices > header, .bgst-check.bgsl-accept, .bgsl-money) { margin-inline: 0; }
 :root[data-phone] .bgsl-fields { grid-template-columns: minmax(0, 1fr); }
 :root[data-phone] .bgsl-setup > .bg-btn { justify-self: stretch; }
-:root[data-phone] .bgsl-licenses .bg-field[data-price] { width: 84px; }
+:root[data-phone] .bgsl-licenses :is(.bg-field[data-price], [data-blocked] .bg-btn) { width: 84px; }
 /* The card's buttons go under its words. */
 :root[data-phone] .bgsl-stripe { flex-wrap: wrap; }
 :root[data-phone] .bgsl-stripe > span { flex: 1 0 100%; }

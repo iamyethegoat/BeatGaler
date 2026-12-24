@@ -107,8 +107,8 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
   return router;
 }
 
-// Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
+// Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
+const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]

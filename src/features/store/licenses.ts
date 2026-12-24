@@ -3,14 +3,17 @@
 export type LicenseTier = "BASIC" | "PREMIUM" | "TRACKOUT" | "UNLIMITED" | "EXCLUSIVE";
 export type FileClass = "MP3" | "WAV" | "STEMS" | "PROJECT";
 
-/** `files`: what the license always brings. Exclusive also brings the project when the producer includes it with that beat. */
-export const LICENSES: readonly { tier: LicenseTier; name: string; files: readonly FileClass[]; suggestedMinor: number }[] = [
-  { tier: "BASIC", name: "Basic", files: ["MP3"], suggestedMinor: 2900 },
-  { tier: "PREMIUM", name: "Premium", files: ["MP3", "WAV"], suggestedMinor: 4900 },
-  { tier: "TRACKOUT", name: "Trackout", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 9900 },
-  { tier: "UNLIMITED", name: "Unlimited", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 19900 },
-  { tier: "EXCLUSIVE", name: "Exclusive", files: ["MP3", "WAV", "STEMS"], suggestedMinor: 49900 },
+/** `needs`: what a beat must have to be sold with the license. `extras`: what the license also brings if the beat has it. Exclusive also
+    brings the project when the producer includes it with that beat. */
+export const LICENSES: readonly { tier: LicenseTier; name: string; needs: readonly FileClass[]; extras: readonly FileClass[]; suggestedMinor: number }[] = [
+  { tier: "BASIC", name: "Basic", needs: ["MP3"], extras: [], suggestedMinor: 2900 },
+  { tier: "PREMIUM", name: "Premium", needs: ["MP3", "WAV"], extras: [], suggestedMinor: 4900 },
+  { tier: "TRACKOUT", name: "Trackout", needs: ["MP3", "WAV", "STEMS"], extras: [], suggestedMinor: 9900 },
+  { tier: "UNLIMITED", name: "Unlimited", needs: ["MP3", "WAV"], extras: ["STEMS"], suggestedMinor: 19900 },
+  { tier: "EXCLUSIVE", name: "Exclusive", needs: ["MP3", "WAV"], extras: ["STEMS"], suggestedMinor: 49900 },
 ];
+/** What a beat with these files still needs to be sold with the license. */
+export const missingFiles = ({ needs }: { needs: readonly FileClass[] }, has: readonly FileClass[]) => needs.filter((file) => !has.includes(file));
 export const licenseName = (tier: string) => LICENSES.find((license) => license.tier === tier)?.name ?? tier;
 /** «Premium license». */
 export const licenseTitle = (tier: string) => `${licenseName(tier)} license`;

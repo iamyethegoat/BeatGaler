@@ -17,7 +17,7 @@ export interface SellerStatus {
 export interface BeatListing {
   listing: {
     beatId: string; public: boolean; soldExclusive: boolean;
-    tiers: { tier: LicenseTier; priceMinor: number; includeProject: boolean; files: FileClass[]; /** What the beat lacks for this license. */ missing: FileClass[]; available: boolean }[];
+    tiers: { tier: LicenseTier; priceMinor: number; includeProject: boolean; /** What the buyer gets. */ files: FileClass[]; /** What the beat needs to be sold with this license. */ missing: FileClass[]; available: boolean }[];
   };
   sellerState: SellerState | "NONE";
 }

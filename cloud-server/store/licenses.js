@@ -3,6 +3,7 @@
 // Una sola tabla (LICENSES) de la que salen las tres cosas que ve la gente: el resumen de la hoja de compra (summaryOf), los archivos
 // que se entregan (filesOf) y el texto del contrato (renderTerms). Así el resumen y el contrato no pueden decir cosas distintas.
 // Cada productor pone el precio de cada licencia en cada beat; aquí solo está el sugerido.
+// Los archivos: `needs` son los que el beat debe tener para que la licencia se venda; `extras`, los que van incluidos si el beat los tiene.
 //
 // El texto del contrato es store/license-v1.en.md (lo que hay entre INICIO y FIN), copia del borrador legal del 24-dic-2026; las condiciones de
 // la tienda, store/store-terms.en.md. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
@@ -20,16 +21,16 @@ const PRICE_MAX_MINOR = 1_000_000; // 10 000 US$ (el tope de PriceField en la We
 // el checkout la cobra como application_fee_amount del cargo directo y la guarda en store_orders.fee_minor.
 const PLATFORM_FEE_BPS = 0;
 const U = null; // sin límite
-const license = (name, files, suggestedPriceMinor, limits) => Object.freeze({ name, files: Object.freeze(files), suggestedPriceMinor, limits: Object.freeze(limits) });
+const license = (name, needs, extras, suggestedPriceMinor, limits) => Object.freeze({ name, needs: Object.freeze(needs), extras: Object.freeze(extras), suggestedPriceMinor, limits: Object.freeze(limits) });
 // limits: audioStreams, sales, musicVideos, videoStreams (0 = el video no se monetiza), radioStations: número o null (ilimitado);
 // termYears: null = lo que dure el derecho de autor (15 años si el productor está en México: termOf); contentId: NONE (el artista no registra ni monetiza) | MONETIZE (monetiza hasta el tope, no registra) |
 // REGISTER (puede registrar); exclusive: el beat deja de venderse.
 const LICENSES = Object.freeze({
-  BASIC: license('Basic', ['MP3'], 2900, { audioStreams: 100_000, sales: 2_000, musicVideos: 1, videoStreams: 0, radioStations: 1, termYears: 10, contentId: 'NONE', exclusive: false }),
-  PREMIUM: license('Premium', ['MP3', 'WAV'], 4900, { audioStreams: 250_000, sales: 5_000, musicVideos: 1, videoStreams: 100_000, radioStations: 2, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
-  TRACKOUT: license('Trackout', ['MP3', 'WAV', 'STEMS'], 9900, { audioStreams: 500_000, sales: 10_000, musicVideos: 2, videoStreams: 500_000, radioStations: 3, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
-  UNLIMITED: license('Unlimited', ['MP3', 'WAV', 'STEMS'], 19900, { audioStreams: U, sales: U, musicVideos: U, videoStreams: U, radioStations: U, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
-  EXCLUSIVE: license('Exclusive', ['MP3', 'WAV', 'STEMS'], 49900, { audioStreams: U, sales: U, musicVideos: U, videoStreams: U, radioStations: U, termYears: null, contentId: 'REGISTER', exclusive: true }),
+  BASIC: license('Basic', ['MP3'], [], 2900, { audioStreams: 100_000, sales: 2_000, musicVideos: 1, videoStreams: 0, radioStations: 1, termYears: 10, contentId: 'NONE', exclusive: false }),
+  PREMIUM: license('Premium', ['MP3', 'WAV'], [], 4900, { audioStreams: 250_000, sales: 5_000, musicVideos: 1, videoStreams: 100_000, radioStations: 2, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
+  TRACKOUT: license('Trackout', ['MP3', 'WAV', 'STEMS'], [], 9900, { audioStreams: 500_000, sales: 10_000, musicVideos: 2, videoStreams: 500_000, radioStations: 3, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
+  UNLIMITED: license('Unlimited', ['MP3', 'WAV'], ['STEMS'], 19900, { audioStreams: U, sales: U, musicVideos: U, videoStreams: U, radioStations: U, termYears: 10, contentId: 'MONETIZE', exclusive: false }),
+  EXCLUSIVE: license('Exclusive', ['MP3', 'WAV'], ['STEMS'], 49900, { audioStreams: U, sales: U, musicVideos: U, videoStreams: U, radioStations: U, termYears: null, contentId: 'REGISTER', exclusive: true }),
 });
 const TIERS = Object.freeze(Object.keys(LICENSES));
 // Iguales en las cinco.
@@ -40,11 +41,15 @@ function licenseOf(tier) {
   if (!isTier(tier)) throw new TypeError(`unknown license tier: ${String(tier).slice(0, 40)}`);
   return LICENSES[tier];
 }
-// Los archivos de la licencia; el proyecto solo en la exclusiva y solo si el productor lo marcó en ese beat.
-function filesOf(tier, { includeProject = false } = {}) {
+// Lo que recibe quien compra esta licencia de un beat que tiene los archivos `has`: los necesarios y los extras que haya. El proyecto es un
+// extra solo de la exclusiva y solo si el productor lo marcó en ese beat. Es la única lista: resumen, contrato, pedido y entrega salen de ella.
+function filesOf(tier, has, { includeProject = false } = {}) {
   const l = licenseOf(tier);
-  return tier === 'EXCLUSIVE' && includeProject ? [...l.files, 'PROJECT'] : [...l.files];
+  const extras = tier === 'EXCLUSIVE' && includeProject ? [...l.extras, 'PROJECT'] : l.extras;
+  return [...l.needs, ...extras.filter((f) => has.includes(f))];
 }
+// Los archivos sin los que esta licencia no se puede vender y que el beat no tiene.
+const missingFiles = (tier, has) => licenseOf(tier).needs.filter((f) => !has.includes(f));
 // La clase de archivo de un slot del beat (por su rol), o null si ninguna licencia lo entrega (SAMPLES, LOOP, LEGACY_OTHER, METADATA).
 function fileClassOf({ slotKey, role } = {}) {
   if (slotKey === 'MASTER' || slotKey === 'ARTWORK') return 'MP3';
@@ -115,12 +120,12 @@ function limitLines(tier) {
 }
 const FILE_LABEL = Object.freeze({ MP3: 'MP3', WAV: 'WAV', STEMS: 'Track stems', PROJECT: 'Project file' });
 
-// Lo que la Web pinta de una licencia (hoja «Choose a license»). No lleva precio: el precio es del beat (offer).
-function summaryOf(tier, { includeProject = false, sellerCountry = null } = {}) {
+// Lo que la Web pinta de una licencia (hoja «Choose a license»). No lleva precio: el precio es del beat (offer). `files`: los de filesOf.
+function summaryOf(tier, { files, sellerCountry = null } = {}) {
   const l = licenseOf(tier);
   const term = termOf(tier, sellerCountry);
   return {
-    tier, name: l.name, files: filesOf(tier, { includeProject }), suggestedPriceMinor: l.suggestedPriceMinor,
+    tier, name: l.name, files: [...files], suggestedPriceMinor: l.suggestedPriceMinor,
     limits: { ...l.limits, ...COMMON, termYears: term.years }, term: term.label, highlights: [...limitLines(tier), `Term: ${term.label}.`], termsVersion: TERMS_VERSION,
   };
 }
@@ -130,14 +135,15 @@ function countryName(code) {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code; } catch { return code; }
 }
 
-// El contrato de una venta (Markdown), ya rellenado, con su huella. `date`: el momento de la aceptación del comprador; `sellerSignedAt`:
+// El contrato de una venta (Markdown), ya rellenado, con su huella. `files`: los de filesOf; `date`: el momento de la aceptación del comprador; `sellerSignedAt`:
 // cuándo firmó el productor las condiciones; `priorLicenses`: licencias anteriores de ese beat que siguen vivas (solo sale en la exclusiva).
-function renderTerms({ tier, includeProject = false, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0 } = {}) {
+function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0 } = {}) {
   const l = licenseOf(tier);
   const text = (v, field) => {
     if (typeof v !== 'string' || !v.trim() || /[{}|\r\n]/.test(v)) throw new TypeError(`renderTerms: ${field} must be a one-line text without braces`);
     return v.trim();
   };
+  if (!Array.isArray(files) || missingFiles(tier, files).length) throw new TypeError('renderTerms: files must bring what the license needs');
   if (!Number.isSafeInteger(priceMinor) || priceMinor < PRICE_MIN_MINOR || priceMinor > PRICE_MAX_MINOR) throw new TypeError('renderTerms: priceMinor out of range');
   if (!Number.isSafeInteger(priorLicenses) || priorLicenses < 0) throw new TypeError('renderTerms: priorLicenses must be a count');
   if (typeof sellerCountry !== 'string' || !/^[A-Z]{2}$/.test(sellerCountry)) throw new TypeError('renderTerms: sellerCountry must be an ISO country code');
@@ -147,7 +153,7 @@ function renderTerms({ tier, includeProject = false, sellerName, sellerHandle, s
     license_name: l.name, version: TERMS_VERSION, exclusivity: x ? 'Exclusive license' : 'Non-exclusive license', exclusivity_lower: x ? 'exclusive' : 'non-exclusive',
     order_id: text(orderId, 'orderId'), date: new Date(date).toISOString().slice(0, 10),
     seller_name: text(sellerName, 'sellerName'), seller_handle: text(sellerHandle, 'sellerHandle'), seller_country: countryName(sellerCountry), buyer_name: text(buyerName, 'buyerName'),
-    beat_title: text(beatTitle, 'beatTitle'), price: money(priceMinor), files: filesOf(tier, { includeProject }).map((f) => FILE_LABEL[f]).join(', '),
+    beat_title: text(beatTitle, 'beatTitle'), price: money(priceMinor), files: files.map((f) => FILE_LABEL[f]).join(', '),
     song_count: TEXT.songCount[x], transfer_exception: TEXT.transferException[x], sync_clause: TEXT.syncClause[x],
     exclusive_clause: TEXT.exclusiveClause[x], prior_licenses: String(priorLicenses), upgrade_note: TEXT.upgradeNote,
     limits: x ? TEXT.noLimits : limitLines(tier).map((line) => `- ${line}`).join('\n'), term_clause: termOf(tier, sellerCountry).clause,
@@ -167,5 +173,5 @@ function renderTerms({ tier, includeProject = false, sellerName, sellerHandle, s
 
 module.exports = {
   TERMS_VERSION, SELLER_TERMS, CURRENCY, PRICE_MIN_MINOR, PRICE_MAX_MINOR, PLATFORM_FEE_BPS, TIERS, TEXT, LICENSE_SOURCE,
-  isTier, licenseOf, filesOf, fileClassOf, feeOf, termOf, summaryOf, renderTerms,
+  isTier, licenseOf, filesOf, missingFiles, fileClassOf, feeOf, termOf, summaryOf, renderTerms,
 };

@@ -5,9 +5,9 @@
 // Reglas:
 //  - Cada productor cobra con SU cuenta de Stripe (cargo directo). BeatGaler no toca el dinero; su comisión es licenses.PLATFORM_FEE_BPS (0).
 //  - Solo se vende un beat que sale en público (public-visibility.publicBeatSql), de un productor con la cuenta lista, y solo las licencias
-//    cuyos archivos existen de verdad en el beat. Un beat privado, en la papelera o retirado deja de venderse sin borrar sus precios.
+//    cuyos archivos necesarios existen de verdad en el beat (licenses.missingFiles); los extras (stems, proyecto) se incluyen si los hay. Un beat privado, en la papelera o retirado deja de venderse sin borrar sus precios.
 //  - Importe, licencia, archivos y texto del contrato los fija el servidor al crear el pedido; del cliente solo se acepta lo que eligió
-//    (beat, licencia) y lo que vio (precio y versión de los términos), para negarse si ya no coincide.
+//    (beat, licencia) y lo que vio (precio, archivos y versión de los términos), para negarse si ya no coincide.
 //  - Exclusiva: una reserva única por beat dentro de la transacción que crea el pedido; dos compradores a la vez → uno recibe 409.
 //  - El pedido no depende del vendedor (sin claves foráneas): sobrevive a que borre el beat o la cuenta.
 // Sin esperas externas dentro de una transacción: Stripe se llama entre dos transacciones cortas.
@@ -158,8 +158,8 @@ function countryOf(raw) {
 // Las licencias de un beat tal como están guardadas y si hoy se pueden vender. → [{ tier, priceMinor, includeProject, files, missing, available }]
 function tiersOf(rows, classes, { sold, ready, isPublic }) {
   return rows.map((r) => {
-    const files = licenses.filesOf(r.tier, { includeProject: r.include_project });
-    const missing = files.filter((f) => !classes.includes(f));
+    const files = licenses.filesOf(r.tier, classes, { includeProject: r.include_project });
+    const missing = licenses.missingFiles(r.tier, classes);
     return { tier: r.tier, priceMinor: r.price_minor, includeProject: r.include_project, files, missing, available: missing.length === 0 && !sold && ready && isPublic };
   }).sort((a, b) => licenses.TIERS.indexOf(a.tier) - licenses.TIERS.indexOf(b.tier));
 }
@@ -392,7 +392,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
       termsVersion: licenses.TERMS_VERSION, buyerCountries: [...buyerCountries].sort(),
       // Licencias anteriores de este beat que siguen vivas: quien compra la exclusiva lo ve antes de pagar.
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n,
-      licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { includeProject: t.includeProject, sellerCountry: f.country }), priceMinor: t.priceMinor })),
+      licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { files: t.files, sellerCountry: f.country }), priceMinor: t.priceMinor })),
     };
   }
   // POST /store/v1/public/terms {handle, beatId, tier} → el contrato de esa licencia tal como quedará, con el nombre del comprador y el número por rellenar.
@@ -402,7 +402,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const { profile, seller, f } = await offerFacts(handle, beatId);
     const t = f.tiers.find((x) => x.tier === tier && x.available);
     if (!t) throw notFound('license');
-    const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country,
+    const terms = licenses.renderTerms({ tier, files: t.files, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country,
       sellerSignedAt: seller.signed_at, buyerName: '[Your legal name]', beatTitle: titleOf(f.name), priceMinor: t.priceMinor, date: now(), orderId: '[assigned at checkout]',
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n });
     return { tier, termsVersion: terms.version, text: terms.text };
@@ -410,16 +410,18 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
 
   // ---------- comprar ----------
   // POST /store/v1/checkout (con sesión) y /store/v1/public/checkout (sin cuenta):
-  //   {handle, beatId, tier, priceMinor, termsVersion, accept: true, legalName, country, email?} → { orderId, checkoutUrl, orderPath }
+  //   {handle, beatId, tier, priceMinor, files, termsVersion, accept: true, legalName, country, email?} → { orderId, checkoutUrl, orderPath }
   // country: el país que declara el comprador; fuera de la lista de países abiertos (o con la lista vacía) → 409 COUNTRY_NOT_AVAILABLE.
-  // priceMinor y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, TERMS_CHANGED) y nada se crea.
-  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, termsVersion, accept, legalName, country, email = null, ip = null, ua = null, limitKey } = {}) {
+  // priceMinor, files y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, FILES_CHANGED, TERMS_CHANGED) y
+  // nada se crea. Así nadie acepta unos stems que el vendedor quitó con la hoja abierta.
+  async function checkout({ buyerUserId = null, handle, beatId, tier, priceMinor, files, termsVersion, accept, legalName, country, email = null, ip = null, ua = null, limitKey } = {}) {
     const api = payments();
     take('checkout', limitKey);
     tierOf(tier);
     if (accept !== true) throw inputInvalid('ACCEPT_REQUIRED');
     const buyerName = legalNameOf(legalName);
     priceOf(priceMinor);
+    if (!Array.isArray(files)) throw inputInvalid('FILES');
     const buyerCountry = countryOf(country);
     if (!buyerCountries.has(buyerCountry)) throw conflict('COUNTRY_NOT_AVAILABLE', "the store isn't available in your country yet", { role: 'BUYER' });
     let buyerEmail = email === null || email === undefined ? null : emailOf(email);
@@ -432,15 +434,16 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (f.sold) throw conflict('SOLD_EXCLUSIVE', 'this beat was sold exclusively');
     if (!t || !t.available) throw conflict('NOT_FOR_SALE', 'this license is not for sale');
     if (t.priceMinor !== priceMinor) throw conflict('PRICE_CHANGED', 'the price changed', { priceMinor: t.priceMinor });
+    if (files.length !== t.files.length || !t.files.every((file) => files.includes(file))) throw conflict('FILES_CHANGED', 'the files of this license changed', { files: t.files });
 
     const orderId = randomUUID();
     const at = new Date(now());
     const { token, tokenHash, kekVersion } = tokens.tokenFor(orderId);
     const beatTitle = titleOf(f.name);
     const priorLicenses = (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, at])).rows[0].n;
-    const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
+    const terms = licenses.renderTerms({ tier, files: t.files, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
       buyerName, beatTitle, priceMinor: t.priceMinor, date: at, orderId, priorLicenses });
-    const license = { ...licenses.summaryOf(tier, { includeProject: t.includeProject, sellerCountry: seller.country }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
+    const license = { ...licenses.summaryOf(tier, { files: t.files, sellerCountry: seller.country }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
       ...(tier === 'EXCLUSIVE' && { priorLicenses }), beat: beatFactsOf(f) };
     const fee = licenses.feeOf(t.priceMinor);
 

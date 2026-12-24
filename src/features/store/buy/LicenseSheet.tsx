@@ -8,7 +8,7 @@ import { LicenseText } from "../orders/LicenseText";
 import type { BuyerApi } from "../buyerApi";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED, guessCountry } from "../countries";
-import { filesText, money, type LicenseTier } from "../licenses";
+import { filesText, money, type FileClass, type LicenseTier } from "../licenses";
 import { isStoreNotFound, storeRefusal, type License, type Offer, type StoreClient } from "../storeClient";
 import { buyerDraft, buyPath, isPaymentUrl, keepBuyerDraft, rememberPurchase, startedPurchase, type BuyerDraft, type StartedPurchase } from "./startedPurchase";
 import type { PublicBeat } from "../../profile/publicProfileApi";
@@ -92,7 +92,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
   const form = useRef<HTMLFormElement>(null);
   const change = (part: Partial<BuyerDraft>) => { setNotice(""); setDraft(known => ({ ...known, ...part })); };
   const countryClosed = draft.country !== "" && !offer.buyerCountries.includes(draft.country);
-  const payment = { handle, beatId: offer.beatId, tier: license.tier };
+  const payment = { handle, beatId: offer.beatId, tier: license.tier, files: license.files };
 
   useEffect(() => { setWithAccount(signedIn); }, [signedIn]);
   // Coming back with the browser's own Back, the page is the same one that left: it can pay again.
@@ -115,6 +115,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
     const { code, detail } = storeRefusal(error);
     switch (code) {
       case "PRICE_CHANGED": await refresh(false); setAccept(false); return show({ text: typeof detail.priceMinor === "number" ? `The price is now ${money(detail.priceMinor)}.` : "The price changed." });
+      case "FILES_CHANGED": await refresh(false); setAccept(false); return show({ text: Array.isArray(detail.files) ? `${license.name} now brings: ${filesText(detail.files as FileClass[])}. Accept it again to pay.` : "The files changed. Check them and accept again." });
       case "TERMS_CHANGED": await refresh(false); setAccept(false); return show({ text: "The license changed. Check it and accept it again." });
       case "NOT_FOR_SALE": await refresh(true); return show({ text: `${license.name} isn't for sale any more. Choose another license.` });
       case "SOLD_EXCLUSIVE": case "NOT_FOUND": return refresh(false);

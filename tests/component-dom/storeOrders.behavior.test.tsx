@@ -94,7 +94,7 @@ it("a confirmation that takes long says the page can be closed", async () => {
 });
 
 it("a canceled payment: nothing charged, the same payment or another license; from another tab, only the way back to the beat", async () => {
-  rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", account: false });
+  rememberPurchase({ orderPath: `/o/${TOKEN}`, checkoutUrl: "https://pay.example.test/s", handle: "maya", beatId: "b1", tier: "PREMIUM", files: ["MP3", "WAV"], account: false });
   await open([pending], { canceled: true });
   expect(page()).toContain("You weren't charged.");
   expect(button("Continue to payment")).toBeTruthy();

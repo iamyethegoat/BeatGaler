@@ -13,7 +13,7 @@ export interface Offer {
 }
 export interface BeatPrice { fromMinor: number | null; soldExclusive: boolean }
 export interface CheckoutInput {
-  handle: string; beatId: string; tier: LicenseTier; priceMinor: number; termsVersion: string; legalName: string; country: string;
+  handle: string; beatId: string; tier: LicenseTier; priceMinor: number; /** Los que el comprador vio: si ya no son esos, 409 FILES_CHANGED. */ files: readonly FileClass[]; termsVersion: string; legalName: string; country: string;
   /** Sin cuenta, obligatorio. */ email?: string;
 }
 export interface Checkout { orderId: string; checkoutUrl: string; orderPath: string }

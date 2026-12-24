@@ -9,15 +9,15 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 - Cada productor cobra con **su cuenta de Stripe** (Connect, cuenta v2 con panel completo, cargo directo). BeatGaler no toca el dinero. Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
 - 5 licencias fijas. El productor elige cuáles vende en cada beat y a qué precio (centavos de USD, 100–1 000 000).
 
-| tier | sugerido | archivos | plazo |
-|---|---|---|---|
-| `BASIC` | 2900 | MP3 | 10 años |
-| `PREMIUM` | 4900 | MP3, WAV | 10 años |
-| `TRACKOUT` | 9900 | MP3, WAV, STEMS | 10 años |
-| `UNLIMITED` | 19900 | MP3, WAV, STEMS | 10 años |
-| `EXCLUSIVE` | 49900 | MP3, WAV, STEMS (+PROJECT si `includeProject`) | lo que dure el derecho de autor; 15 años si el productor está en México |
+| tier | sugerido | necesita | incluye si el beat lo tiene | plazo |
+|---|---|---|---|---|
+| `BASIC` | 2900 | MP3 | – | 10 años |
+| `PREMIUM` | 4900 | MP3, WAV | – | 10 años |
+| `TRACKOUT` | 9900 | MP3, WAV, STEMS | – | 10 años |
+| `UNLIMITED` | 19900 | MP3, WAV | STEMS | 10 años |
+| `EXCLUSIVE` | 49900 | MP3, WAV | STEMS; PROJECT si `includeProject` | lo que dure el derecho de autor; 15 años si el productor está en México |
 
-- Se ofrece una licencia solo si: el beat es público, no es una copia, el vendedor está `READY`, no hay exclusiva vendida y **el beat tiene todos los archivos de esa licencia** (`MASTER` = MP3; `FILES:n` con rol `WAV` o `STEMS`; `PROJECT`). Mientras no exista la subida de stems, en la práctica solo Basic y Premium.
+- Se ofrece una licencia solo si: el beat es público, no es una copia, el vendedor está `READY`, no hay exclusiva vendida y **el beat tiene los archivos que esa licencia necesita** (`MASTER` = MP3; `FILES:n` con rol `WAV` o `STEMS`; `PROJECT`). Lo que se incluye «si lo tiene» nunca impide vender: `files` dice exactamente lo que recibe el comprador, igual en la oferta, el contrato, el pedido y la entrega.
 - Importe, archivos, vendedor y contrato los fija el servidor. El cliente manda lo que eligió y lo que vio; si ya no coincide, 409.
 
 ## 2. Textos legales (borradores, sin abogado)
@@ -72,8 +72,8 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 - **Saber si la tienda está encendida** (sin peticiones que den 404): `GET /catalog/v1/context` → `capabilities.store: true`, y `GET /catalog/v1/public/profiles/:handle` → `capabilities: { store: true }` junto a `profile` y `viewer`. Con la tienda apagada la clave no aparece.
 - **Poner en venta muchos beats:** `PUT /beats/:beatId/listing` no tiene límite de peticiones propio; cientos de beats, una petición por beat y 4 a la vez, pasan (se turnan en la biblioteca del dueño).
 - `Seller`: `{ state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
-- `Listing`: `{ beatId, public, soldExclusive, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que le faltan al beat para esa licencia.
-- `Checkout`: `{ handle, beatId, tier, priceMinor, termsVersion, accept: true, legalName, country, email? }`. `priceMinor` y `termsVersion` son lo que el comprador vio.
+- `Listing`: `{ beatId, public, soldExclusive, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que esa licencia necesita y el beat no tiene; `PUT` las admite (un archivo puede estar subiéndose) y la licencia no se ofrece hasta que estén.
+- `Checkout`: `{ handle, beatId, tier, priceMinor, files, termsVersion, accept: true, legalName, country, email? }`. `priceMinor`, `files` y `termsVersion` son lo que el comprador vio.
 
 ## 5. Rutas públicas — `/store/v1/public`
 
@@ -113,7 +113,7 @@ Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOK
 | `NOT_FOUND` | 404 | Bandera apagada, beat no público, enlace inexistente, lo ajeno |
 | `INPUT_INVALID` | 400 | `detail.reason`: `TIER`, `PRICE`, `LEGAL_NAME`, `EMAIL`, `COUNTRY`, `ACCEPT_REQUIRED`, `SLOTS`… |
 | `COUNTRY_NOT_AVAILABLE` | 409 | `detail.role`: `BUYER` o `SELLER`; con `detail.provider: true`, es Stripe quien no admite ese país |
-| `PRICE_CHANGED` / `TERMS_CHANGED` | 409 | Lo que vio ya no vale (`detail` trae el valor actual) |
+| `PRICE_CHANGED` / `FILES_CHANGED` / `TERMS_CHANGED` | 409 | Lo que vio ya no vale (`detail` trae el valor actual) |
 | `NOT_FOR_SALE` / `SOLD_EXCLUSIVE` / `EXCLUSIVE_UNAVAILABLE` | 409 | Licencia no ofrecida / exclusiva vendida / otro la está comprando ahora |
 | `OWN_BEAT` / `PROFILE_REQUIRED` / `BEAT_NOT_PUBLIC` | 409 | Comprarse a sí mismo / vender sin perfil público / poner precio a un beat privado |
 | `ORDER_NOT_AVAILABLE` | 409 | Pedido sin pagar, en disputa, devuelto o pausado (`detail.status`) |
@@ -183,7 +183,6 @@ Ningún valor de estos va al repositorio.
 ## 12. Pendiente y límites conocidos
 
 - Sin un cobro real de prueba (ver §11) y sin probar con Galer Cloud real.
-- Subida de stems (fuera de esta porción): sin ella no hay Trackout, Unlimited ni Exclusive.
 - Sin PDF del contrato: se entrega el texto.
 - La plantilla dice «a exclusive» en la sección 1 de la exclusiva (viene así del texto legal).
 - Cobrado y sin poder entregar (el vendedor borró el beat o un archivo de la licencia mientras se pagaba): tras 4 intentos el pedido pasa a `REVOKED`, el dinero se devuelve solo y queda `DELIVERY_FAILED` en su historial y en el registro. No hay correo de devolución propio (el comprador ve el estado en su enlace). Se eligió esto en vez de congelar los archivos al crear el pedido: congelar en cada intento de compra, pagado o no, añade escrituras y retenciones que limpiar.

@@ -1,9 +1,8 @@
 // The producer's side of /store/v1 as the contract tells it (docs/plans/tienda/CONTRATO.md), in memory: for the component tests and the
 // visual fixture. `beats` says which files and visibility each beat has; the rest of the catalog is another double's.
-import type { FileClass, LicenseTier } from "../../src/features/store/licenses";
+import { LICENSES, missingFiles, type FileClass, type LicenseTier } from "../../src/features/store/licenses";
 import type { Sale, Seller, SellerState } from "../../src/features/store/seller/sellerApi";
 
-const FILES: Record<LicenseTier, FileClass[]> = { BASIC: ["MP3"], PREMIUM: ["MP3", "WAV"], TRACKOUT: ["MP3", "WAV", "STEMS"], UNLIMITED: ["MP3", "WAV", "STEMS"], EXCLUSIVE: ["MP3", "WAV", "STEMS"] };
 const SUGGESTED: Record<LicenseTier, number> = { BASIC: 2900, PREMIUM: 4900, TRACKOUT: 9900, UNLIMITED: 19900, EXCLUSIVE: 49900 };
 export interface FakeStoreBeat { public: boolean; classes: FileClass[]; soldExclusive?: boolean }
 export const sellerOf = (state: SellerState, change: Partial<Seller> = {}): Seller => ({ state, country: "MX", legalName: "Alex Rivera", chargesEnabled: state === "READY", payoutsEnabled: state === "READY",
@@ -21,9 +20,9 @@ export function storeServer({ seller = null, beats, sales = [], countries = ["MX
   const status = () => ({ seller: state.seller, feeBps: 0, currency: "usd", paymentsConfigured: payments, sellerCountries: countries, sellerTerms: { version: "v1", sha256: "f".repeat(64) } });
   const listing = (beatId: string) => {
     const beat = beats(beatId)!, saved = listings.get(beatId), sold = Boolean(beat.soldExclusive);
-    return { listing: { beatId, public: beat.public, soldExclusive: sold, tiers: (Object.keys(FILES) as LicenseTier[]).filter((tier) => saved?.tiers[tier]).map((tier) => {
-      const missing = FILES[tier].filter((file) => !beat.classes.includes(file));
-      return { tier, priceMinor: saved!.tiers[tier]!, includeProject: tier === "EXCLUSIVE" && saved!.includeProject, files: FILES[tier], missing, available: !missing.length && !sold && beat.public && state.seller?.state === "READY" };
+    return { listing: { beatId, public: beat.public, soldExclusive: sold, tiers: LICENSES.filter(({ tier }) => saved?.tiers[tier]).map((license) => {
+      const { tier, needs, extras } = license, missing = missingFiles(license, beat.classes);
+      return { tier, priceMinor: saved!.tiers[tier]!, includeProject: tier === "EXCLUSIVE" && saved!.includeProject, files: [...needs, ...extras.filter((file) => beat.classes.includes(file))], missing, available: !missing.length && !sold && beat.public && state.seller?.state === "READY" };
     }) }, sellerState: state.seller?.state ?? "NONE", suggested: SUGGESTED };
   };
   /** null: not a route of the store. */

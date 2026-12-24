@@ -270,7 +270,7 @@ export function Field({ value, onChange, placeholder, icon, pill, float, clearab
 }
 /** Price: green, and when the price is confirmed (Enter or leaving) the field shrinks to the size of the price. */
 export const PRICE_LIMIT = 10000;
-export function PriceField({ value, onChange, label = "Price" }: { value: number; onChange: (value: number) => void; label?: string }) {
+export function PriceField({ value, onChange, label = "Price", disabled }: { value: number; onChange: (value: number) => void; label?: string; disabled?: boolean }) {
   const format = (amount: number) => (amount ? amount.toLocaleString("en-US") : "");
   const [text, setText] = useState(() => format(value));
   const [editing, setEditing] = useState(false);
@@ -279,7 +279,7 @@ export function PriceField({ value, onChange, label = "Price" }: { value: number
   return (
     <label className="bg-field" data-price="">
       <span aria-hidden="true">$</span>
-      <input inputMode="numeric" value={text} placeholder="Set price" aria-label={label} style={!editing && text ? { width: `${text.length + 0.3}ch` } : undefined}
+      <input inputMode="numeric" value={text} placeholder="Set price" aria-label={label} disabled={disabled} style={!editing && text ? { width: `${text.length + 0.3}ch` } : undefined}
         onFocus={() => setEditing(true)} onBlur={commit} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
     </label>

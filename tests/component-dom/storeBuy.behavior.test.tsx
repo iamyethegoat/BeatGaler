@@ -152,7 +152,7 @@ it("without an account: sends what the buyer saw and wrote, remembers the purcha
   const { client, buyer, leave } = await sheet({}, { tier: "PREMIUM" });
   await fillIn();
   await press("Pay $49.50");
-  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
+  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, files: ["MP3", "WAV"], termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
   expect(buyer.checkout).not.toHaveBeenCalled();
   expect(leave).toHaveBeenCalledWith(PAY);
   expect(purchaseOfOrder(`/o/${TOKEN}`)).toMatchObject({ beatId: "b1", tier: "PREMIUM", account: false });
@@ -221,6 +221,24 @@ it("a price that changed: shows the new one and asks to accept again before char
   await press("Pay $39");
   expect(alertText()).toMatch(/Tick the box/);
   expect(client.checkout).toHaveBeenCalledTimes(1);
+});
+
+it("the stems were taken away with the sheet open: says what it brings now, asks to accept again and sends what was seen last", async () => {
+  const full = license("UNLIMITED", "Unlimited", 19900, { files: ["MP3", "WAV", "STEMS"] }), less = { ...full, files: ["MP3", "WAV"] as License["files"] };
+  const offers = [{ ...OFFER, licenses: [full] }, { ...OFFER, licenses: [less] }];
+  const checkout = vi.fn().mockRejectedValueOnce(refused(409, "FILES_CHANGED", { files: less.files })).mockResolvedValue({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` });
+  const { leave } = await sheet({ offer: vi.fn(async () => offers.shift()), checkout }, { tier: "UNLIMITED" });
+  expect(document.querySelector(".bgb-gist")!.textContent).toMatch(/^MP3, WAV, stems/);
+  await fillIn();
+  await press("Pay $199");
+  expect(alertText()).toBe("Unlimited now brings: MP3, WAV. Accept it again to pay.");
+  expect(document.querySelector(".bgb-gist")!.textContent).not.toContain("stems");
+  await press("Pay $199");
+  expect(checkout).toHaveBeenCalledTimes(1); // not accepted yet
+  await act(async () => { (field("accept") as HTMLInputElement).click(); });
+  await press("Pay $199");
+  expect(checkout.mock.calls.map(([input]) => input.files)).toEqual([["MP3", "WAV", "STEMS"], ["MP3", "WAV"]]);
+  expect(leave).toHaveBeenCalledWith(PAY);
 });
 
 it("a license withdrawn meanwhile goes back to the others; an exclusive sold meanwhile ends the sale", async () => {

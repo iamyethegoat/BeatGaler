@@ -5,7 +5,7 @@ import type { Beat } from "../../../types";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
 import { Button, List, Row, Switch } from "../../../design-system/components";
-import { fileWord, money, type FileClass } from "../licenses";
+import { money, type FileClass } from "../licenses";
 import { listingTiers, pricesOf, type Prices } from "./prices";
 import { SellOne } from "./SellWindow";
 import { sellerErrorText, type BeatListing, type SellerApi } from "./sellerApi";
@@ -63,7 +63,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
     : available.length ? `From ${money(Math.min(...available.map((tier) => tier.priceMinor)))} · ${available.length} license${available.length === 1 ? "" : "s"}`
     : !isPublic ? "Private: nobody can buy it"
     : !ready ? "Connect Stripe to start selling"
-    : waiting ? `Add ${fileWord(waiting)} to start selling` : "Not on sale yet";
+    : waiting ? `${files[waiting] ? "Save the beat" : `Add ${waiting === "STEMS" ? "stems" : `the ${waiting}`}`} to start selling` : "Not on sale yet";
   const usable = Boolean(listing && !listing.soldExclusive && !busy);
   const openWindow = () => { if (usable) { setError(null); setOpen(true); } };
   return (
@@ -73,7 +73,7 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, prices, addres
           end={<span onClick={(event) => event.stopPropagation()}>{onSale && usable && <Button variant="ghost" onClick={openWindow}>Prices</Button>}<Switch label="For sale" checked={onSale && !listing?.soldExclusive} disabled={!usable} onChange={(on) => { if (on) openWindow(); else void save({}); }} /></span>} />
       </List>
       {open && listing && <OverLayer onClose={() => { if (!busy) setOpen(false); }}>
-        <SellOne initial={onSale ? pricesOf(listing.tiers, prices()) : prices()} onSale={onSale} isPublic={isPublic} address={address}
+        <SellOne initial={onSale ? pricesOf(listing.tiers, prices(), (Object.keys(files) as FileClass[]).filter((file) => files[file])) : prices()} onSale={onSale} isPublic={isPublic} address={address}
           project={has.PROJECT ? listing.tiers.some((tier) => tier.includeProject) : undefined} connect={ready ? undefined : () => void connect()} busy={busy} error={error} files={files} onAddFile={(file) => onPickFile(SLOT[file])}
           onSell={(chosen, includeProject) => void save(listingTiers(chosen), includeProject)} onClose={() => setOpen(false)} />
       </OverLayer>}

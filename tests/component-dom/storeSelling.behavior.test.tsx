@@ -2,6 +2,7 @@
 // Ola 7 · the producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
 // with the store off nothing shows; Settings → Selling connects Stripe and keeps the prices; «For sale» in Edit; «Sell» on a selection,
 // more than fits on screen included; the sales, also from the Inbox.
+import { createRequire } from "node:module";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
 import { SellingPane } from "../../src/features/store/seller/SellingPane";
 import { sellBeats, bulkText } from "../../src/features/store/seller/bulkSell";
+import { LICENSES } from "../../src/features/store/licenses";
 import { listingTiers, SUGGESTED } from "../../src/features/store/seller/prices";
 import { createSelectedBeatsReader, type SaleBeat } from "../../src/features/store/seller/selectedBeats";
 import { createSellerApi, type Sale } from "../../src/features/store/seller/sellerApi";
@@ -48,12 +50,27 @@ const write = (input: HTMLInputElement | HTMLSelectElement, value: string) => {
   Object.getOwnPropertyDescriptor(input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(input, value);
   act(() => { input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
 };
+/** The lines of the open window: the license, what it says and how it is (off = can be turned on; blocked = it can't). */
+const lines = () => [...document.querySelectorAll<HTMLElement>(".bgsl-window [data-license]")].map((line) => {
+  const control = line.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  return `${line.querySelector("b")!.textContent}: ${line.querySelector("small")!.textContent} [${control.disabled ? "blocked" : control.getAttribute("aria-checked") === "true" ? "on" : "off"}]`;
+});
+const crossedOut = () => [...document.querySelectorAll(".bgsl-window [data-license] s")].map((mark) => mark.closest("[data-license]")!.getAttribute("data-license"));
+const sent = (tiers: string[]) => Object.fromEntries(LICENSES.filter(({ tier }) => tiers.includes(tier)).map(({ tier, suggestedMinor }) => [tier, { priceMinor: suggestedMinor }]));
+const pick = async (opens: () => Promise<void>, name: string) => { // the browser's own file window, answered
+  const inputs: HTMLInputElement[] = [], click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) { inputs.push(this); });
+  await opens();
+  click.mockRestore();
+  const input = inputs.find((item) => item.type === "file")!;
+  Object.defineProperty(input, "files", { configurable: true, value: [new File([new Uint8Array(64)], name)] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+};
 const saleRow = () => document.querySelector<HTMLElement>('section[aria-label="For sale"]');
 const sale = (change: Partial<Sale> = {}): Sale => ({ orderId: "o1", status: "PAID", beatId: "g1", beatName: "Kairo", tier: "PREMIUM", amountMinor: 4900, currency: "usd", buyerName: "Mika Sol", paidAt: "2026-12-24T18:00:00.000Z", ...change });
 
 /** The signed-in Gallery of u1 (g0…g3): g0 is public with every file, g1 public without WAV or stems, g2 and g3 private. */
-async function mountGallery(store: Partial<Parameters<typeof storeServer>[0]> = {}, capabilities: Record<string, unknown> = {}) {
-  const facts: Record<string, FakeStoreBeat> = { g0: { public: true, classes: ["MP3", "WAV", "STEMS"] }, g1: { public: true, classes: ["MP3"] }, g2: { public: false, classes: ["MP3", "WAV"] }, g3: { public: false, classes: ["MP3"] } };
+async function mountGallery(store: Partial<Parameters<typeof storeServer>[0]> = {}, capabilities: Record<string, unknown> = {}, g0: FakeStoreBeat["classes"] = ["MP3", "WAV", "STEMS"]) {
+  const facts: Record<string, FakeStoreBeat> = { g0: { public: true, classes: g0 }, g1: { public: true, classes: ["MP3"] }, g2: { public: false, classes: ["MP3", "WAV"] }, g3: { public: false, classes: ["MP3"] } };
   const shown = (i: number) => { const f = facts[`g${i}`]; return { ...fakeBeats(4)[i], version: "1", manualRank: i * 1000, visibility: f.public ? "PUBLIC" : "PRIVATE", hasWav: f.classes.includes("WAV"), hasStems: f.classes.includes("STEMS") }; };
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(4) });
   const patches: string[] = [];
@@ -173,6 +190,8 @@ describe("Settings → Selling", () => {
     const prices = () => [...document.querySelectorAll<HTMLInputElement>(".bgsl-licenses input")].map((input) => input.value);
     expect(prices()).toEqual(["29", "49", "99", "199", "499"]);
     expect(toggle("Sell Exclusive")!.getAttribute("aria-checked")).toBe("false");
+    // No beat in front: nothing is blocked nor crossed out.
+    expect(document.querySelectorAll('.bgsl-licenses s, .bgsl-licenses :disabled')).toHaveLength(0);
     const basic = document.querySelector<HTMLInputElement>(".bgsl-licenses input")!;
     act(() => basic.focus()); write(basic, "35"); act(() => basic.blur());
     for (const root of roots) act(() => root.unmount()); roots = [];
@@ -220,18 +239,37 @@ describe("«For sale» in Edit", () => {
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
     expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
   });
-  it("each missing file has its own row, with what needs it and «Add», and does not stop the rest", async () => {
+  it("only the MP3: what can't be sold is off and blocked, says what it needs, and is not sent", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
     await press(toggle("For sale"));
-    const adds = () => [...document.querySelectorAll<HTMLButtonElement>('.bgsl-window button[aria-label^="Add "]')].map((button) => button.closest(".bg-row")!.textContent);
-    expect(adds()).toEqual(["WAVPremium and up need itAdd", "StemsTrackout and up need itAdd"]);
-    // Without the licenses that bring them there is nothing to add; one left alone is named alone.
-    await press(toggle("Sell Trackout"));
-    await press(toggle("Sell Unlimited"));
-    expect(adds()).toEqual(["WAVPremium needs itAdd"]);
+    expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: Needs the WAV [blocked]", "Trackout: Needs the WAV and stems [blocked]", "Unlimited: Needs the WAV [blocked]", "Exclusive: Needs the WAV [blocked]"]);
     await press(byText("Put on sale"));
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC"]), includeProject: false });
     expect(saleRow()!.textContent).toContain("From $29 · 1 license");
+  });
+  it("MP3 and WAV: Unlimited and Exclusive are sold without stems, crossed out; only Trackout is blocked", async () => {
+    const g = await mountGallery({}, {}, ["MP3", "WAV"]);
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: MP3, WAV [on]", "Trackout: Needs stems [blocked]", "Unlimited: MP3, WAV, no stems [on]", "Exclusive: MP3, WAV, no stems [off]"]);
+    expect(crossedOut()).toEqual(["UNLIMITED", "EXCLUSIVE"]);
+    await press(toggle("Sell Exclusive"));
+    await press(byText("Put on sale"));
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED", "EXCLUSIVE"]), includeProject: false });
+    expect(saleRow()!.textContent).toContain("4 licenses");
+  });
+  it("adding the file from its line brings the license back as it usually is, also on a beat already on sale; Save is still needed", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g1");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale"));
+    await press(byText("Prices"));
+    await pick(() => press(document.querySelector('[data-license="PREMIUM"] button[aria-label^="Add WAV"]')), "take.wav");
+    expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: MP3, WAV [on]", "Trackout: Needs stems [blocked]", "Unlimited: MP3, WAV, no stems [on]", "Exclusive: MP3, WAV, no stems [off]"]);
+    expect(document.body.textContent).toContain("Save the beat to add the WAV.");
+    await press(byText("Save", document.querySelector(".bgsl-window")!));
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED"]), includeProject: false });
   });
   it("a private beat is made public first, said and by one press; without Stripe the prices are kept and it says what is missing", async () => {
     const g = await mountGallery({ seller: null });
@@ -246,17 +284,28 @@ describe("«For sale» in Edit", () => {
 });
 
 describe("«Sell» on a selection", () => {
-  it("says how many lack a file and how many are private; one press puts them all on sale", async () => {
+  it("a license that some beat can't have is blocked for all, one line says why; one press puts them all on sale with the rest", async () => {
     const g = await mountGallery();
     await g.select("g0", "g1", "g2");
     await press(byText("Sell"));
-    expect(document.body.textContent).toContain("1 without WAV, 2 without stemsThose licenses start when you add the files");
+    expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: MP3, WAV [blocked]", "Trackout: MP3, WAV, stems [blocked]", "Unlimited: MP3, WAV, no stems [blocked]", "Exclusive: MP3, WAV, no stems [blocked]"]);
+    expect(document.body.textContent).toContain("1 beat without WAV, 2 without stemsSome licenses stay off without them");
     expect(document.body.textContent).toContain("Make 1 beat public");
     await press(byText("Put 3 beats on sale"));
     await flush();
     expect(g.puts().map(([path]) => path).sort()).toEqual(["/beats/g0/listing", "/beats/g1/listing", "/beats/g2/listing"]);
+    expect(g.puts().map(([, body]) => (body as { tiers: object }).tiers)).toEqual(Array(3).fill(sent(["BASIC"])));
     expect(g.patches).toEqual(["g2"]);
     expect(document.body.textContent).toContain("3 beats on sale");
+  });
+  it("only stems missing: Trackout alone is blocked, and the beats left private don't count", async () => {
+    const g = await mountGallery();
+    await g.select("g0", "g2");
+    await press(byText("Sell"));
+    expect(document.body.textContent).toContain("1 beat without stemsTrackout stays off without them");
+    expect(crossedOut()).toEqual(["UNLIMITED", "EXCLUSIVE"]);
+    await press(toggle("Make the private beats public")); // only g0 is left, with every file
+    expect(lines().filter((line) => /blocked|no stems/.test(line))).toEqual([]);
   });
   it("without making them public, the private ones are left alone", async () => {
     const g = await mountGallery();
@@ -267,6 +316,12 @@ describe("«Sell» on a selection", () => {
     expect(g.patches).toEqual([]);
     expect(g.puts().map(([path]) => path)).toEqual(["/beats/g0/listing"]);
   });
+});
+
+it("the licenses here are the server's: same files needed, same extras, same prices", () => {
+  const server = createRequire(import.meta.url)("../../cloud-server/store/licenses.js") as { TIERS: string[]; licenseOf: (tier: string) => { name: string; needs: string[]; extras: string[]; suggestedPriceMinor: number } };
+  expect(LICENSES.map(({ tier, name, needs, extras, suggestedMinor }) => ({ tier, name, needs, extras, suggestedMinor })))
+    .toEqual(server.TIERS.map((tier) => { const { name, needs, extras, suggestedPriceMinor } = server.licenseOf(tier); return { tier, name, needs, extras, suggestedMinor: suggestedPriceMinor }; }));
 });
 
 describe("many beats at once", () => {
