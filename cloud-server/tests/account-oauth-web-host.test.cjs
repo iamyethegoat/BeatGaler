@@ -5,6 +5,7 @@
 // the Web starts and collects on its own host, the provider returns to the public callback host.
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const http = require('node:http');
 const { test } = require('node:test');
@@ -150,6 +151,16 @@ async function returnToWeb(app, flow, first) {
     query: location.search.slice(1) });
 }
 
+// The page a person sees at the end: its own style is the only thing its policy lets in, and it asks for nothing else.
+function assertResultPage(response) {
+  const style = /<style>([\s\S]*?)<\/style>/.exec(response.text)?.[1];
+  assert.ok(style, response.text);
+  const hash = createHash('sha256').update(style).digest('base64');
+  assert.equal(response.headers['content-security-policy'],
+    `default-src 'none'; style-src 'sha256-${hash}'; frame-ancestors 'none'; base-uri 'none'`);
+  assert.doesNotMatch(response.text, /<script|<img|<link|url\(|https?:|state=|code=/);
+}
+
 test('H1: a Web host that differs from the callback host completes start → callback → poll', async t => {
   const app = await cloud(t);
   const flow = await app.start();
@@ -164,14 +175,23 @@ test('H1: a Web host that differs from the callback host completes start → cal
   assert.equal(finished.status, 200, finished.text);
   assert.match(finished.text, /Connected to BeatGaler/);
   // A sign-in done in the Web's own tab goes on from here; the way back carries nothing of the flow.
-  assert.match(finished.text, /<a href="\/login">/);
+  assert.match(finished.text, /<a href="\/login">Continue to BeatGaler<\/a>/);
+  assertResultPage(finished);
   const delivered = await app.poll(flow);
   assert.equal(delivered.status, 200, delivered.text);
   assert.equal(delivered.body.linked, false);
   assert.ok(delivered.cookies.some(line => line.startsWith('__Host-beatgaler_session=')), 'the Web host receives the session');
   assert.deepEqual(app.effects, ['candidate', 'complete', 'confirm']);
   // The return happens once, and only to the configured Web host.
-  assert.equal((await app.callback(flow)).status, 400);
+  const late = await app.callback(flow);
+  assert.equal(late.status, 400);
+  assertResultPage(late);
+  assert.doesNotMatch(late.text, /<a /, 'the callback host has no /login to send to');
+  // Reloading the last page on the Web host still leads somewhere.
+  const reloaded = await app.callback(flow, { host: WEB, cookie: flow.cookie });
+  assert.equal(reloaded.status, 400);
+  assertResultPage(reloaded);
+  assert.match(reloaded.text, /<a href="\/login">/);
 });
 
 test('H1: the Host header decides; X-Forwarded-Host and unknown hosts are refused', async t => {

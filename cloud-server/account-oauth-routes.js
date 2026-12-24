@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, permitHeader,
   sendError, textInput, unavailableCodes,
@@ -9,9 +10,22 @@ const { sameHash, secretHash } = require('./oauth-flow-primitives');
 
 const COOKIE_PREFIX = '__Host-beatgaler_oauth_';
 const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
-// Where the provider's window or tab ends: read, and its link tapped, on a phone too.
-const resultPage = body => `<html><head><meta name="viewport" content="width=device-width"></head><body>${body}</body></html>`;
-const expiredCallback = 'BeatGaler sign-in request expired. Return to BeatGaler and try again.';
+// The page where the provider's window or tab ends, with the look of the Web's entry and nothing to load. The headers every
+// answer carries allow nothing; this one also allows its own style, by hash.
+const RESULT_STYLE = `:root{color-scheme:dark}
+body{box-sizing:border-box;min-height:100vh;min-height:100svh;margin:0;padding:24px;display:grid;place-content:center;justify-items:center;text-align:center;background:#0b0b0b;color:rgba(255,255,255,.72);font:14px/1.5 "SF Pro Text","Segoe UI Variable Text","Segoe UI","Helvetica Neue",system-ui,sans-serif}
+h2{margin:0;font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.2;color:rgba(255,255,255,.96)}
+p{max-width:300px;margin:10px 0 0}
+a{margin-top:26px;padding:0 26px;border-radius:999px;background:#ececec;color:#101010;font-weight:600;line-height:48px;text-decoration:none}
+a:hover{background:#fff}
+a:focus-visible{outline:2px solid #fff;outline-offset:3px}`;
+const RESULT_POLICY = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(RESULT_STYLE).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'`;
+function sendResult(res, status, title, text, { link = true } = {}) {
+  res.set('Content-Security-Policy', RESULT_POLICY);
+  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? '<a href="/login">Continue to BeatGaler</a>' : ''}</body></html>`);
+}
+// /login is on the Web host: without it (`link: false`, the callback host) there is nowhere to send to.
+const sendExpired = (res, link) => sendResult(res, 400, 'This sign-in expired', 'Return to BeatGaler and try again.', { link });
 const restart = [400, null, 'OAuth sign-in request expired. Start again.'];
 const startInvalid = [400, 'OAUTH_START_INVALID', 'OAuth sign-in request is invalid.'];
 const browserRequired = [403, 'OAUTH_BROWSER_REQUIRED', 'Authentication service is temporarily unavailable. Please try again.'];
@@ -218,7 +232,7 @@ function createAccountOAuthRoutes(deps) {
     method: 'get', earlyGuards: [(_req, res, next) => { oauthHeaders(res); return next(); }],
     rejectInput(_req, res) {
       oauthHeaders(res);
-      return res.status(400).type('text').send(expiredCallback);
+      return sendExpired(res, false);
     },
     early: {
       host: webFields.host, provider: providerField(req => req.params.provider),
@@ -239,7 +253,7 @@ function createAccountOAuthRoutes(deps) {
       return res.redirect(303, `${returnTo.origin}${WEB_API_PATH}/auth/oauth/${name}/callback?${query}`);
     }
     const claim = allowedHost(host) ? oauthFlows.claimCallback({ provider: name, state, proof }) : null;
-    if (!claim) return res.status(400).type('text').send(expiredCallback);
+    if (!claim) return sendExpired(res, webHosts.has(host));
     returns.delete(claim.flowId);
     let changedUser;
     let reservation;
@@ -277,13 +291,11 @@ function createAccountOAuthRoutes(deps) {
       }
       if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
-      return res.status(status).type('html').send(resultPage(
-        '<h2>BeatGaler sign-in failed</h2><p><a href="/login">Return to BeatGaler</a> and try again.</p>'));
+      return sendResult(res, status, 'BeatGaler sign-in failed', 'Please try again from BeatGaler.');
     }
     if (changedUser) notifyRevoked(changedUser);
     // The link is for a sign-in done in the Web's own tab (popup blocked): the Web then collects it with this browser's cookie.
-    return res.type('html').send(resultPage(
-      '<h2>Connected to BeatGaler</h2><p>You can close this window or <a href="/login">continue to BeatGaler</a>.</p>'));
+    return sendResult(res, 200, 'Connected to BeatGaler', 'You can close this window or go on here.');
   });
 
   // H2: the owned poll. Before the IP quota (and so before the parser) only the cookies can say which flow this browser
