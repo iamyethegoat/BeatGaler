@@ -3,7 +3,8 @@
 // Países abiertos: BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_SELLER_COUNTRIES (ISO de 2 letras, separados por comas); vacías →
 // nadie compra o nadie vende.
 // Sin una STRIPE_SECRET_KEY válida (en producción, además, real: `_live_`) la tienda monta igual, pero vender y comprar responden 503 y
-// el registro lo dice; sin STRIPE_CONNECT_WEBHOOK_SECRET, el webhook 503. Una clave mala nunca impide arrancar el Cloud.
+// el registro lo dice; lo mismo sin un STRIPE_CONNECT_WEBHOOK_SECRET con forma
+// de secreto (`whsec_…`): cobrar sin poder recibir los avisos dejaría compras pagadas sin entregar. Una clave mala nunca impide arrancar el Cloud.
 const { startPeriodicPass } = require('../periodic-pass');
 const { isProduction } = require('../state-dir');
 const { createStripeClient } = require('./stripe');
@@ -22,11 +23,16 @@ function buildStoreServices({ pool, authority, keyring, fileKeys, env = {}, webO
     if (isProduction(env) && !/^(sk|rk)_live_/.test(secretKey)) log('[store] STRIPE_SECRET_KEY is not a live key: payments stay off in production');
     else try { client = createStripeClient({ secretKey }); } catch { log('[store] STRIPE_SECRET_KEY is not a valid Stripe key: payments stay off'); }
   }
+  let webhookSecret = String(env.STRIPE_CONNECT_WEBHOOK_SECRET || '').trim() || null;
+  if (stripe === undefined && client && !/^whsec_[A-Za-z0-9_]{8,}$/.test(webhookSecret || '')) {
+    log('[store] STRIPE_CONNECT_WEBHOOK_SECRET is missing or is not a webhook signing secret (whsec_…): payments stay off');
+    client = null; webhookSecret = null;
+  }
   const store = createStore({ pool, authority, keyring, stripe: client, webOrigin, log,
     buyerCountries: countrySet(env.BEATGALER_STORE_BUYER_COUNTRIES), sellerCountries: countrySet(env.BEATGALER_STORE_SELLER_COUNTRIES),
     sellerHandles: sellerExceptions(env.BEATGALER_STORE_SELLER_HANDLES) });
   const delivery = createDelivery({ store, fileKeys, inbox, sendMail });
-  const webhooks = createStoreWebhooks({ store, delivery, secret: String(env.STRIPE_CONNECT_WEBHOOK_SECRET || '').trim() || null,
+  const webhooks = createStoreWebhooks({ store, delivery, secret: webhookSecret,
     livemode: stripe === undefined && client ? secretKey.includes('_live_') : null });
   const sessions = sharePublic ? sharePublic.sessionsFor(({ token }) => delivery.visitorDoor({ token })) : null;
   // Cada minuto: eventos pendientes de reintento y pedidos sin pagar que caducaron.

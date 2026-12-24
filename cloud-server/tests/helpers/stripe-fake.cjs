@@ -30,6 +30,10 @@ function createStripeFake() {
     calls.push({ route, headers, body, query: Object.fromEntries(searchParams) });
     if (!/^Bearer sk_test_/.test(headers.authorization || '')) return fail(401, { type: 'invalid_request_error', message: 'Invalid API Key provided' });
 
+    // El productor desconectó la plataforma: Stripe ya no deja tocar esa cuenta.
+    const target = accounts.get(body.account || headers['stripe-account'] || (/acct_[A-Za-z0-9]+/.exec(pathname) || [])[0]);
+    if (target && target.revoked) return fail(403, { code: 'account_invalid', type: 'invalid_request_error', message: 'The provided key does not have access to that account, or it does not exist. Application access may have been revoked.' });
+
     if (route === 'POST /v1/accounts') {
       return fail(400, { type: 'invalid_request_error', message: 'Stripe no longer recommends Accounts v1 for new Connect integrations. Create connected accounts with POST /v2/core/accounts instead.' });
     }
@@ -85,7 +89,7 @@ function createStripeFake() {
     return fail(404, { type: 'invalid_request_error', message: `Unrecognized request URL (${route}).` });
   }
   const set = (accountId, status) => { accounts.get(accountId).status = status; };
-  return { fetch, accounts, calls, set };
+  return { fetch, accounts, calls, set, revoke: (accountId) => { accounts.get(accountId).revoked = true; } };
 }
 
 module.exports = { createStripeFake, VERSION };

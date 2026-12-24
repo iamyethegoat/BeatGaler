@@ -6,7 +6,7 @@
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
-const { salesByCountry } = require('../store/store');
+const { salesByCountry, storeIssues } = require('../store/store');
 
 const HELP = `moderation-cli — denuncias y retiradas (Ola 4)
 
@@ -23,6 +23,7 @@ Comandos:
   action rp-… --note "…"                           Actuar: OPEN → ACTIONED y el objetivo queda oculto para todos menos su dueño.
   dismiss rp-… --note "…"                          Desestimar: OPEN → DISMISSED; el objetivo no cambia.
   lift mh-… --reason "…"                           Levantar una retirada: el objetivo vuelve a verse.
+  store-issues                                     Tienda: avisos de Stripe que no se pudieron aplicar (FAILED) y devoluciones sin terminar. Solo lectura.
   store-sales                                      Tienda: lo vendido en 12 meses por país del comprador (y estado en EE. UU.). Solo lectura.
   purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.
@@ -58,6 +59,10 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
     if (command === 'list') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       return { exitCode: 0, result: { command, mode: 'read-only', ...(await desk.list({ state: parsed.flags.state || 'OPEN' })) } };
+    }
+    if (command === 'store-issues') {
+      if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
+      return { exitCode: 0, result: { command, mode: 'read-only', ...(await storeIssues(pool)) } };
     }
     if (command === 'store-sales') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);

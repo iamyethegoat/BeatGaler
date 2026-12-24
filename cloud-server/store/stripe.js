@@ -73,8 +73,9 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
   return Object.freeze({
     // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después; sin nombre visible Stripe no deja abrir
     // su página de pago. Un país donde Stripe no abre cuentas → StripeError('COUNTRY_UNSUPPORTED').
-    async createAccount({ country, userId, displayName }) {
-      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${crypto.createHash('sha256').update(JSON.stringify([userId, String(country).toLowerCase(), displayName])).digest('hex')}`, json: {
+    // replaces: la cuenta anterior de ese productor, a la que Stripe ya no da acceso → es otra petición (otra cuenta).
+    async createAccount({ country, userId, displayName, replaces = null }) {
+      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${crypto.createHash('sha256').update(JSON.stringify([userId, String(country).toLowerCase(), displayName, ...(replaces ? [replaces] : [])])).digest('hex')}`, json: {
         display_name: displayName, dashboard: 'full', identity: { country: String(country).toLowerCase() },
         configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
         defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
