@@ -64,10 +64,12 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 | `GET /beats/:beatId/listing` | `{ listing: Listing, sellerState, suggested: { tier: priceMinor } }` |
 | `PUT /beats/:beatId/listing` | `{ tiers: { BASIC: { priceMinor? }, … }, includeProject? }` → como el GET. Deja a la venta exactamente esas licencias (`{}` = ninguna). Sin `priceMinor`, el sugerido. |
 | `POST /checkout` | `Checkout` → `{ orderId, checkoutUrl, orderPath }` (`email` opcional: por defecto el de la cuenta) |
-| `GET /orders` | `{ orders: [{ orderId, status, beatName, tier, amountMinor, currency, sellerHandle, createdAt, paidAt, delivered, copyBeatId, orderPath }] }` (mis compras) |
+| `GET /orders` | `{ orders: [{ orderId, status, beatId, beatName, bpm, key, tier, amountMinor, currency, sellerHandle, createdAt, paidAt, delivered, copyBeatId, orderPath }] }` (mis compras) |
 | `GET /orders/:orderId/license` | `{ orderId, status, termsVersion, sha256, text }` (comprador con cuenta o vendedor) |
 | `POST /orders/claim` | `{ token }` → `{ beatId, slots?, replay }`. Instala la compra como copia en mi biblioteca. |
 
+- **Saber si la tienda está encendida** (sin peticiones que den 404): `GET /catalog/v1/context` → `capabilities.store: true`, y `GET /catalog/v1/public/profiles/:handle` → `capabilities: { store: true }` junto a `profile` y `viewer`. Con la tienda apagada la clave no aparece.
+- **Poner en venta muchos beats:** `PUT /beats/:beatId/listing` no tiene límite de peticiones propio; cientos de beats, una petición por beat y 4 a la vez, pasan (se turnan en la biblioteca del dueño).
 - `Seller`: `{ state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
 - `Listing`: `{ beatId, public, soldExclusive, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que le faltan al beat para esa licencia.
 - `Checkout`: `{ handle, beatId, tier, priceMinor, termsVersion, accept: true, legalName, country, email? }`. `priceMinor` y `termsVersion` son lo que el comprador vio.
@@ -88,7 +90,8 @@ Sin cookie ni CSRF, como `/share/v1`: siempre `POST`, JSON, cabecera `X-BeatGale
 
 - `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
 - `License`: `{ tier, name, files, priceMinor, suggestedPriceMinor, term, highlights: [frase], limits: {…}, termsVersion }`. `term` y `highlights` salen del mismo dato que el contrato: pintarlos tal cual. `term` nunca dice «perpetual».
-- `Order`: `{ orderId, status, delivered, available, beatName, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }] }`. `files` viene vacío si `available` es falso.
+- `Order`: `{ orderId, status, delivered, available, beatId, beatName, bpm, key, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }] }`. `files` viene vacío si `available` es falso. `beatId` es el id público del beat (el mismo del perfil); `bpm` es número o `null` y `key` texto o `null`, fijados al crear el pedido.
+- Rutas de la Web reservadas como @: `store` y `copyright` (`catalog/handle-rules.js`). `/o/` y `/store-terms` no pueden ser un @ por su forma (3 a 20 caracteres, sin guiones).
 - `orderPath` es `/o/<token>`. Stripe vuelve ahí tras pagar (`?canceled=1` si cancela). El alta del vendedor vuelve a `/?store=onboarding-return` (o `-refresh`): llamar entonces a `POST /seller/refresh`. **Falta en nginx** servir `/o/` como `/p/` y `/l/` (`deploy/web/beatgaler.com.conf`): va con la Web.
 - Tras pagar, el pedido pasa a `PAID` cuando llega el webhook (segundos): la página `/o/<token>` debe reintentar `orders/open` mientras vea `PENDING`.
 

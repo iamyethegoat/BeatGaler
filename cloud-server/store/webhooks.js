@@ -10,7 +10,7 @@
 // Un solo proceso Cloud (ADR-0004): la pasada periódica y el empujón tras recibir nunca corren dos a la vez (cola en memoria).
 
 const { sharedTx } = require('../catalog/library-tx');
-const { StripeError, verifyWebhook, accountFacts } = require('./stripe');
+const { StripeError, verifyWebhook, ACCOUNT_RE } = require('./stripe');
 const { ORDER_ID_RE, recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
 
@@ -176,9 +176,13 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
     });
     return 'PROCESSED';
   }
+  // Algo cambió en la cuenta de un productor. El aviso llega en el formato antiguo (v1) también para cuentas v2: solo dice cuál; el
+  // estado se lee de Stripe, con la misma lectura que «refresh».
   async function accountUpdated(payload) {
-    if (payload.object.id !== payload.account) return 'IGNORED';
-    return (await store.applyAccountFacts(pool, accountFacts(payload.object))).rowCount ? 'PROCESSED' : 'IGNORED';
+    if (payload.object.id !== payload.account || !ACCOUNT_RE.test(String(payload.account))) return 'IGNORED';
+    if (!(await pool.query('SELECT 1 FROM store_sellers WHERE provider_account_id = $1', [payload.account])).rowCount) return 'IGNORED';
+    await store.applyAccountFacts(pool, await payments().retrieveAccount(payload.account));
+    return 'PROCESSED';
   }
   // El productor desconectó BeatGaler de su Stripe: deja de vender (sus precios se conservan).
   async function deauthorized(payload) {

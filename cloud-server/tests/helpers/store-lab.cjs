@@ -1,6 +1,7 @@
 'use strict';
 // Ola 7 · la tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
-// y dos DOBLES, Stripe (un objeto con los métodos de store/stripe.js; la firma del webhook sí es la real) y Telegram (FAKE).
+// y dos DOBLES: Stripe (el cliente real de store/stripe.js sobre un Stripe de mentira por HTTP, stripe-fake.cjs; la firma del webhook sí
+// es la real) y Telegram (FAKE).
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { Readable } = require('stream');
@@ -9,7 +10,8 @@ const { ensureProfileInTx } = require('../../catalog/profiles');
 const { createLibraryTx } = require('../../catalog/library-tx');
 const { createInbox } = require('../../social/inbox');
 const { buildStoreServices } = require('../../store');
-const { signPayload } = require('../../store/stripe');
+const { signPayload, createStripeClient } = require('../../store/stripe');
+const { createStripeFake } = require('./stripe-fake.cjs');
 const licenses = require('../../store/licenses');
 const { modules, nativeLibrary, hdrOf, drain, sharing, key, sha } = require('./catalog-copies-lab.cjs');
 const { testKeyring } = require('./catalog-file-keys.cjs');
@@ -22,18 +24,19 @@ function storeLab(pool) {
 const stops = [];
 const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
 
-// El doble de Stripe: anota lo que la tienda le pide. Una cuenta nueva queda lista para cobrar al consultarla.
+// El doble de Stripe: el cliente real contra el Stripe de mentira, anotando lo que la tienda le pide. `fake.set(cuenta, estado)` cambia
+// lo que Stripe dice de una cuenta.
 function stripeDouble() {
-  let n = 0;
-  const d = { accounts: [], sessions: [], refunds: [], failNext: null,
-    async createAccount({ country, userId }) { const id = `acct_T${++n}${crypto.randomBytes(4).toString('hex')}`; d.accounts.push({ id, country, userId }); return { id }; },
-    async createAccountLink({ account, returnUrl }) { return { url: `https://connect.stripe.test/setup/${account}?return=${encodeURIComponent(returnUrl)}` }; },
-    async retrieveAccount(account) { return { id: account, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true, country: 'MX' }; },
+  const fake = createStripeFake();
+  const client = createStripeClient({ secretKey: 'sk_test_lab0123456789', fetchImpl: fake.fetch });
+  const d = { fake, accounts: [], sessions: [], refunds: [], failNext: null,
+    async createAccount(input) { const made = await client.createAccount(input); d.accounts.push({ id: made.id, ...input }); return made; },
+    createAccountLink: client.createAccountLink, retrieveAccount: client.retrieveAccount,
     async createCheckoutSession(input) {
       if (d.failNext) { const e = d.failNext; d.failNext = null; throw e; }
-      const id = `cs_test_${++n}${crypto.randomBytes(4).toString("hex")}`; d.sessions.push({ id, ...input }); return { id, url: `https://checkout.stripe.test/${id}` };
+      const made = await client.createCheckoutSession(input); d.sessions.push({ id: made.id, ...input }); return made;
     },
-    async refundPayment(input) { d.refunds.push(input); return { id: `re_${++n}` }; },
+    async refundPayment(input) { const made = await client.refundPayment(input); d.refunds.push(input); return made; },
   };
   return d;
 }

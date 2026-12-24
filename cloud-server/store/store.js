@@ -119,6 +119,11 @@ const SELLER_SQL = `SELECT user_id, provider_account_id, country, legal_name, ch
     terms_version, signed_at, closed_at
   FROM store_sellers WHERE user_id = $1`;
 
+// Lo que el pedido enseña del beat además del nombre: BPM (número) y tonalidad, o null.
+function beatFactsOf({ bpm, key }) {
+  const n = Number(bpm);
+  return { bpm: bpm !== '' && bpm !== null && Number.isFinite(n) && n > 0 ? n : null, key: typeof key === 'string' && key.trim() ? key.trim().slice(0, 32) : null };
+}
 // El título del beat en una línea, apto para el contrato (sin llaves ni barras de tabla).
 const titleOf = (name) => name.replace(/[{}|\r\n]/g, ' ');
 const nameOfDoc = (legacyJson) => {
@@ -229,7 +234,11 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (!s) {
       if (!(await pool.query('SELECT 1 FROM catalog_public_profiles WHERE user_id = $1', [userId])).rowCount) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
       let account;
-      try { account = await api.createAccount({ country: countryOf(country), userId }); } catch (error) { throw providerError(error); }
+      try { account = await api.createAccount({ country: countryOf(country), userId, displayName: name }); } catch (error) {
+        // Stripe no abre cuentas en ese país, aunque esté en nuestra lista: el mismo aviso que un país cerrado.
+        if (error && error.code === 'COUNTRY_UNSUPPORTED') throw conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
+        throw providerError(error);
+      }
       await pool.query(`INSERT INTO store_sellers(user_id, provider_account_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua)
         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9) ON CONFLICT (user_id) DO NOTHING`, [userId, account.id, countryOf(country), name, ...signature]);
       s = (await pool.query(SELLER_SQL, [userId])).rows[0];
@@ -251,7 +260,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     await applyAccountFacts(pool, facts);
     return sellerStatus({ userId });
   }
-  // Los hechos de una cuenta conectada (de Stripe o de su webhook) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
+  // Los hechos de una cuenta conectada (leídos de Stripe) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
   function applyAccountFacts(queryable, facts) {
     return queryable.query(`UPDATE store_sellers SET charges_enabled = $2, payouts_enabled = $3, details_submitted = $4, updated_at = now()
       WHERE provider_account_id = $1`, [facts.id, facts.chargesEnabled, facts.payoutsEnabled, facts.detailsSubmitted]);
@@ -394,7 +403,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     const terms = licenses.renderTerms({ tier, includeProject: t.includeProject, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country, sellerSignedAt: seller.signed_at,
       buyerName, beatTitle, priceMinor: t.priceMinor, date: at, orderId, priorLicenses });
     const license = { ...licenses.summaryOf(tier, { includeProject: t.includeProject, sellerCountry: seller.country }), priceMinor: t.priceMinor, sellerHandle: profile.handle, sellerName: seller.legal_name,
-      ...(tier === 'EXCLUSIVE' && { priorLicenses }) };
+      ...(tier === 'EXCLUSIVE' && { priorLicenses }), beat: beatFactsOf(f) };
     const fee = licenses.feeOf(t.priceMinor);
 
     await sharedTx(pool, 'store', async (client) => {
@@ -457,9 +466,9 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   async function myOrders({ userId }) {
     const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, currency, license_json, created_at, paid_at, delivered_at, copy_beat_id, token_kek_version
       FROM store_orders WHERE buyer_user_id = $1 AND status <> 'EXPIRED' ORDER BY created_at DESC LIMIT ${LIST_MAX}`, [userId])).rows;
-    return { orders: rows.map((r) => ({
-      orderId: r.order_id, status: r.status, beatName: r.beat_name, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
-      sellerHandle: JSON.parse(r.license_json).sellerHandle ?? null, createdAt: iso(r.created_at), paidAt: iso(r.paid_at), delivered: r.delivered_at !== null,
+    return { orders: rows.map((r) => ({ r, l: JSON.parse(r.license_json) })).map(({ r, l }) => ({
+      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
+      sellerHandle: l.sellerHandle ?? null, createdAt: iso(r.created_at), paidAt: iso(r.paid_at), delivered: r.delivered_at !== null,
       copyBeatId: r.copy_beat_id, orderPath: orderPath(tokens.tokenFor(r.order_id, r.token_kek_version).token),
     })) };
   }
