@@ -31,7 +31,8 @@ function fnv1a64(str: string): Uint64Parts {
   return { lo, hi };
 }
 
-function rngFromSeed(text: string): () => number {
+/** Numbers from 0 to 1 that are always the same ones for the same text. */
+export function rngFromSeed(text: string): () => number {
   const { lo: a, hi: b } = fnv1a64(text);
   let s = (a ^ ((b << 13) | (b >>> 19)) ^ 0x9e3779b9) >>> 0;
   return () => {

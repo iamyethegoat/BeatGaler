@@ -64,6 +64,56 @@ async function freeName(client, uid, gen, name) {
   throw conflict('NAME_TAKEN', 'a beat with this name already exists', { name });
 }
 
+// La fuente sigue igual hasta el COMMIT: sus objetos PRESENT con el mismo mensaje y documento que se leyó y sus claves ACTIVE, con candado
+// compartido (la purga no los marca entretanto). Si no → 409 SOURCE_CHANGED sin escribir nada. files: [{ parts }] de SOURCE_PARTS_SQL.
+async function lockSourceInTx(client, { ownerId, files, keyIds }) {
+  const objectIds = [...new Set(files.flatMap((f) => f.parts.map((p) => p.object_id)))];
+  const objects = (await client.query('SELECT object_id, status, chat_id, message_id::text, document_id FROM catalog_media_objects WHERE user_id = $1 AND object_id = ANY($2::text[]) ORDER BY chat_id,message_id FOR SHARE', [ownerId, objectIds])).rows;
+  const byId = new Map(objects.map(o => [o.object_id, o]));
+  for (const { parts } of files) for (const p of parts) {
+    const o = byId.get(p.object_id);
+    if (!o || o.chat_id !== p.chat_id || o.message_id !== p.message_id || o.document_id !== p.document_id) throw sourceChanged();
+  }
+  await client.query(`SELECT catalog_lock_message(chat_id,message_id) FROM catalog_media_objects
+    WHERE user_id=$1 AND object_id=ANY($2::text[]) ORDER BY chat_id,message_id`, [ownerId, objectIds]);
+  const ids = [...new Set(keyIds)];
+  const keys = (await client.query('SELECT state FROM catalog_file_keys WHERE key_id = ANY($1::uuid[]) FOR SHARE', [ids])).rows;
+  if (objects.length !== objectIds.length || objects.some((o) => o.status !== 'PRESENT') || keys.length !== ids.length || keys.some((k) => k.state !== 'ACTIVE')) throw sourceChanged();
+}
+
+// Instala en el beat `beatId` del receptor los archivos de otro (sin bytes nuevos): versiones VERIFIED, partes, objetos propios con los mismos
+// mensajes, ubicaciones KNOWN, slots y una retención por archivo. files: [{ row: { slotKey, role, filename, mime }, parts }] con las columnas de
+// SOURCE_PARTS_SQL; wrapped[i]: la clave de files[i] ya envuelta para el receptor ({ keyId, wrappedKey, kekVersion }). También lo usa la
+// tienda (store/delivery.js) con reason 'PURCHASED'. → [fileId] en el orden de files.
+async function installFilesInTx(client, { uid, gen, beatId, copyId, files, wrapped, reason }) {
+  const holds = [];
+  for (const [i, { row, parts }] of files.entries()) {
+    const fileId = `cp-${copyId}-${row.slotKey.replace(':', '_')}`;
+    const first = parts[0];
+    await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, verified_sha256, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::bigint, $10, $11, 'VERIFIED')`,
+    [uid, gen, fileId, beatId, row.role, legacyPathOf(row.slotKey), row.filename, row.mime, first.file_size, first.file_declared, first.file_verified]);
+    for (const p of parts) {
+      await client.query(`INSERT INTO catalog_media_objects(user_id, object_id, provider, chat_id, message_id, document_id, sender_id, topic_id, verified_at, status)
+        VALUES ($1, $2, 'telegram', $3, $4::bigint, $5, $6, $7::bigint, now(), 'PRESENT') ON CONFLICT DO NOTHING`,
+      [uid, `tg:${p.chat_id}:${p.message_id}`, p.chat_id, p.message_id, p.document_id, p.sender_id, p.topic_id]);
+      // El receptor puede tener ya ese mensaje (otra copia que lo nombra): se reutiliza solo si sigue PRESENT y con el mismo documento.
+      const own = (await client.query("SELECT object_id, status, document_id FROM catalog_media_objects WHERE user_id = $1 AND provider = 'telegram' AND chat_id = $2 AND message_id = $3::bigint",
+        [uid, p.chat_id, p.message_id])).rows[0];
+      if (own.status !== 'PRESENT' || own.document_id !== p.document_id) throw sourceChanged();
+      await client.query('INSERT INTO catalog_file_parts(user_id, generation_id, file_id, part_index, size_bytes, plain_size, declared_sha256, verified_sha256) VALUES ($1, $2, $3, $4, $5::bigint, $6::bigint, $7, $8)',
+        [uid, gen, fileId, p.part_index, p.size_bytes, p.plain_size, p.declared_sha256, p.verified_sha256]);
+      await client.query(`INSERT INTO catalog_part_locations(user_id, generation_id, file_id, part_index, location, reference_class, object_id, provider, locator, verification_level, checksum_sha256, verified_at)
+        VALUES ($1, $2, $3, $4, 'PRIMARY', 'KNOWN', $5, 'telegram', $6, $7, $8, now())`,
+      [uid, gen, fileId, p.part_index, own.object_id, `direct:${p.message_id}`, p.verification_level, p.checksum_sha256]);
+    }
+    await client.query('INSERT INTO catalog_current_files(user_id, generation_id, beat_id, slot_key, file_id) VALUES ($1, $2, $3, $4, $5)', [uid, gen, beatId, row.slotKey, fileId]);
+    holds.push({ fileId, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion });
+  }
+  await fileKeysMod.insertHolds(client, { holderUserId: uid, generationId: gen, reason, holds });
+  return holds.map((h) => h.fileId);
+}
+
 // doorStore / decideAccess se inyectan para las pruebas (dobles de la firma de S5); por defecto, los reales sobre la misma transacción.
 function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, doorStore = null, catalogConfig, decideAccess = doors.decideAccess, inbox,
   now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
@@ -165,7 +215,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
       const gen = ctx.generation_id;
       const saved = (await client.query("SELECT beat_id FROM catalog_beat_copies WHERE user_id = $1 AND source_owner_id = $2 AND source_beat_id = $3 AND state = 'ACTIVE'", [uid, ownerId, beatId])).rows[0];
       if (saved) throw conflict('ALREADY_SAVED', 'this beat is already saved', { beatId: saved.beat_id });
-      const used = (await client.query("SELECT count(*)::int AS n FROM catalog_beat_copies WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE'", [uid, gen])).rows[0].n;
+      const used = (await client.query("SELECT count(*)::int AS n FROM catalog_beat_copies WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND purchase_order_id IS NULL", [uid, gen])).rows[0].n;
       if (max !== null && used >= max) throw conflict('COPY_LIMIT', 'saved copy limit reached', { used, max });
 
       // La fuente sigue igual: sus objetos PRESENT y sus claves ACTIVE, con candado compartido hasta el COMMIT (la purga no los marca entretanto).
@@ -184,49 +234,14 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
         if (!f.beat || !decideAccess({ ...f, viewerId: uid, doors: same, now: now() }).allowed)
           throw hidden();
       }
-      const objectIds = [...new Set(source.files.flatMap((f) => f.parts.map((p) => p.object_id)))];
-      const objects = (await client.query('SELECT object_id, status, chat_id, message_id::text, document_id FROM catalog_media_objects WHERE user_id = $1 AND object_id = ANY($2::text[]) ORDER BY chat_id,message_id FOR SHARE', [ownerId, objectIds])).rows;
-      const byId = new Map(objects.map(o => [o.object_id, o]));
-      for (const { parts } of source.files) for (const p of parts) {
-        const o = byId.get(p.object_id);
-        if (!o || o.chat_id !== p.chat_id || o.message_id !== p.message_id || o.document_id !== p.document_id) throw sourceChanged();
-      }
-      await client.query(`SELECT catalog_lock_message(chat_id,message_id) FROM catalog_media_objects
-        WHERE user_id=$1 AND object_id=ANY($2::text[]) ORDER BY chat_id,message_id`, [ownerId, objectIds]);
-      const keyIds = [...new Set(wrapped.map((w) => w.keyId))];
-      const keys = (await client.query('SELECT state FROM catalog_file_keys WHERE key_id = ANY($1::uuid[]) FOR SHARE', [keyIds])).rows;
-      if (objects.length !== objectIds.length || objects.some((o) => o.status !== 'PRESENT') || keys.length !== keyIds.length || keys.some((k) => k.state !== 'ACTIVE')) throw sourceChanged();
+      await lockSourceInTx(client, { ownerId, files: source.files, keyIds: wrapped.map((w) => w.keyId) });
 
       const copyBeatId = `b-${randomUUID()}`;
       const copyId = randomUUID();
       const rows = beatRowsFromDoc(nativeBeatDocument(copyBeatId, { ...source.metadata, name: await freeName(client, uid, gen, source.metadata.name) }));
       const slots = source.files.map((f) => f.row.slotKey);
       await insertBeatDoc(client, [uid, gen, copyBeatId], rows, { manualRank: await prependRank(client, uid, gen), hasArtwork: slots.includes('ARTWORK') });
-      const holds = [];
-      for (const [i, { row, parts }] of source.files.entries()) {
-        const fileId = `cp-${copyId}-${row.slotKey.replace(':', '_')}`;
-        const first = parts[0];
-        await client.query(`INSERT INTO catalog_file_versions(user_id, generation_id, file_id, beat_id, role, legacy_path, filename, mime, size_bytes, declared_sha256, verified_sha256, status)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::bigint, $10, $11, 'VERIFIED')`,
-        [uid, gen, fileId, copyBeatId, row.role, legacyPathOf(row.slotKey), row.filename, row.mime, first.file_size, first.file_declared, first.file_verified]);
-        for (const p of parts) {
-          await client.query(`INSERT INTO catalog_media_objects(user_id, object_id, provider, chat_id, message_id, document_id, sender_id, topic_id, verified_at, status)
-            VALUES ($1, $2, 'telegram', $3, $4::bigint, $5, $6, $7::bigint, now(), 'PRESENT') ON CONFLICT DO NOTHING`,
-          [uid, `tg:${p.chat_id}:${p.message_id}`, p.chat_id, p.message_id, p.document_id, p.sender_id, p.topic_id]);
-          // El receptor puede tener ya ese mensaje (otra copia que lo nombra): se reutiliza solo si sigue PRESENT y con el mismo documento.
-          const own = (await client.query("SELECT object_id, status, document_id FROM catalog_media_objects WHERE user_id = $1 AND provider = 'telegram' AND chat_id = $2 AND message_id = $3::bigint",
-            [uid, p.chat_id, p.message_id])).rows[0];
-          if (own.status !== 'PRESENT' || own.document_id !== p.document_id) throw sourceChanged();
-          await client.query('INSERT INTO catalog_file_parts(user_id, generation_id, file_id, part_index, size_bytes, plain_size, declared_sha256, verified_sha256) VALUES ($1, $2, $3, $4, $5::bigint, $6::bigint, $7, $8)',
-            [uid, gen, fileId, p.part_index, p.size_bytes, p.plain_size, p.declared_sha256, p.verified_sha256]);
-          await client.query(`INSERT INTO catalog_part_locations(user_id, generation_id, file_id, part_index, location, reference_class, object_id, provider, locator, verification_level, checksum_sha256, verified_at)
-            VALUES ($1, $2, $3, $4, 'PRIMARY', 'KNOWN', $5, 'telegram', $6, $7, $8, now())`,
-          [uid, gen, fileId, p.part_index, own.object_id, `direct:${p.message_id}`, p.verification_level, p.checksum_sha256]);
-        }
-        await client.query('INSERT INTO catalog_current_files(user_id, generation_id, beat_id, slot_key, file_id) VALUES ($1, $2, $3, $4, $5)', [uid, gen, copyBeatId, row.slotKey, fileId]);
-        holds.push({ fileId, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion });
-      }
-      await fileKeysMod.insertHolds(client, { holderUserId: uid, generationId: gen, reason: 'SAVED', holds });
+      await installFilesInTx(client, { uid, gen, beatId: copyBeatId, copyId, files: source.files, wrapped, reason: 'SAVED' });
       const savedAt = (await client.query(`INSERT INTO catalog_beat_copies(user_id, generation_id, beat_id, source_owner_id, source_beat_id, source_version, via_kind, via_door_id)
         VALUES ($1, $2, $3, $4, $5, $6::bigint, $7, $8) RETURNING saved_at`, [uid, gen, copyBeatId, ownerId, beatId, source.version, source.via.kind, source.via.doorId])).rows[0].saved_at;
 
@@ -246,4 +261,4 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
   return Object.freeze({ saveCopy });
 }
 
-module.exports = { createSavedCopies };
+module.exports = { SOURCE_PARTS_SQL, freeName, lockSourceInTx, installFilesInTx, createSavedCopies };

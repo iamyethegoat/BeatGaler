@@ -35,7 +35,8 @@ const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const MODES = new Set(['OPEN', 'RESTRICTED']);
 const DOOR_BEATS_MAX = 500;
 const FACTS_MANY_MAX = 48;
-const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK']);
+// PURCHASE: una compra no es una puerta que el dueño abra a mano; la entrega la tienda (store/delivery.js) con archivos congelados.
+const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK', 'PURCHASE']);
 const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
 const KINDS_SQL = 'SELECT kind, priority, scope, restricted_only, needs_token, requires_friend, grants_all_files FROM access_door_kinds';

@@ -1,6 +1,7 @@
 // Ola 3 (W5) — La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
-// aprobado en Studio (W5a, marca arriba) portado tal cual y, en un ordenador, la página del pack de Gallery2 Visual. Piezas del sistema (Row,
-// List, Button, la pila) y la playbar de la app (Gallery2) con la cola y las acciones del pack.
+// aprobado en Studio (W5a, marca arriba); el pack, desde el 24-dic-2026, más sobrio: la portada grande con aire, debajo el título, quién lo
+// comparte y Play a la derecha, y la lista limpia (al lado en un ordenador). Piezas del sistema (Row, List, Button, la pila) y la playbar de la
+// app (Gallery2) con la cola y las acciones del pack.
 //  - Suena con `sharePlayer` (MSE, ManagedMediaSource en iPhone o arranque por tramos); el toque llama a `play()` de forma síncrona. La cabecera
 //    del primer beat se prepara al montar (tras las portadas): tocar Play suena al momento.
 //  - Portadas descifradas en memoria (`shareMedia`): primero las de la pila (o la del enlace), luego las filas cuando se ven; sin portada, el
@@ -107,7 +108,7 @@ export function ShareGone({ text, onRetry }: { text: string; onRetry?: () => voi
   );
 }
 
-/** The main colour of a picture, as the eye sees it (Studio's `useMainColors`, first colour): the glow behind the pack. */
+/** The main colour of a picture, as the eye sees it (Studio's `useMainColors`, first colour): the glow behind a beat's link. */
 function useMainColor(image: string | null | undefined): string | null {
   const [color, setColor] = useState<string | null>(null);
   useEffect(() => {
@@ -179,7 +180,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const body = useRef<HTMLDivElement | null>(null);
   const pile = useMemo(() => (pack ? pileOf(beats) : beats.slice(0, 1)), [pack, beats]);
   const { covers, artwork } = useCovers(media, beats, pile, body);
-  const glow = useMainColor(loadedCover(covers[beats[0]?.beatId]));
+  const glow = useMainColor(pack ? null : loadedCover(covers[beats[0]?.beatId]));
   const [player, setPlayer] = useState<SharePlayer | null>(null);
   const [state, setState] = useState<SharePlayerState>(IDLE);
   const playing = useSyncExternalStore((listener) => {
@@ -316,7 +317,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
   const link = beats[0];
   return (
     <main className="sm bg-root" data-kind={pack ? "pack" : "link"} data-started={started ? "" : undefined} style={{ "--sm-glow": glow ?? "transparent" } as CSSProperties}>
-      <i className="sm-glow" aria-hidden="true" />
+      {!pack && <i className="sm-glow" aria-hidden="true" />}
       <ShareBrand />
       {busy && <div className="sm-toast sm-busy" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       <div className="sm-body" ref={body}>
@@ -326,7 +327,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             <h1>{page.title}</h1>
             <p>{[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")}</p>
             <div className="sm-acts">
-              <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} onClick={playButton}>{pausable ? "Pause" : "Play"}</Button>
+              <Button variant="primary" size={48} icon={pausable ? "pause" : "play"} label={pausable ? "Pause" : "Play"} onClick={playButton} />
               <Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
                 data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />
             </div>

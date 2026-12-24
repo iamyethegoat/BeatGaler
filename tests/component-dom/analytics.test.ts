@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { campaignProps, createAnalytics, track, type AnalyticsClient } from "../../src/features/analytics/analytics";
+import { beatsRange, campaignProps, createAnalytics, failureReason, track, type AnalyticsClient } from "../../src/features/analytics/analytics";
 import { openInApp } from "../../src/app/inAppNavigation";
 
 function fakeClient() {
@@ -61,6 +61,15 @@ describe("funnel measurement", () => {
     await flush();
     expect(posted).not.toHaveBeenCalled();
     posted.mockRestore();
+  });
+
+  it("tells the first and the second beat apart, and the rest by size", () => {
+    expect([0, 1, 2, 3, 5, 6, 20, 21, 100, 101].map(beatsRange)).toEqual(["0", "1", "2", "3-5", "3-5", "6-20", "6-20", "21-100", "21-100", "100+"]);
+  });
+
+  it("a failure is its known code, never its message", () => {
+    expect(failureReason({ code: "SIGNUP_CODE_INVALID", message: "me@example.com" })).toBe("SIGNUP_CODE_INVALID");
+    for (const error of [new Error("me@example.com"), { code: "me@example.com" }, { code: 23 }, null]) expect(failureReason(error)).toBe("UNKNOWN");
   });
 
   it("reports the campaign and only the host of the referring page", () => {

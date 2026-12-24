@@ -167,26 +167,28 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
       await pool.query(`INSERT INTO entitlements(id,user_id,plan_id,source,source_key,starts_at,expires_at)
         VALUES($1,$2,'paid_entry','beta_tester','beta',now() - interval '90 days',now() - interval '1 day')`, [`beta_${former}`, former]);
       const h = adapterHarness();
-      // The offer costs 699 for everyone and 210 for a beta tester (Producer only).
-      h.adapter.getCheckoutOffer = offerId => Object.freeze({ id: offerId, planId: offerId.startsWith('highest') ? 'highest_paid' : 'paid_entry', amountMinor: offerId.startsWith('highest') ? 1199 : 699 });
-      h.adapter.betaPrice = offerId => (offerId === 'paid_entry_monthly_v1' ? { amountMinor: 210, listMinor: 699 } : null);
+      // Both yearly offers have a beta price (4900 → 2516, 9900 → 4316); the monthly ones have none.
+      const normal = { paid_entry_monthly_v1: 699, highest_paid_monthly_v1: 1199, paid_entry_annual_v1: 4900, highest_paid_annual_v1: 9900 };
+      const beta = { paid_entry_annual_v1: { amountMinor: 2516, listMinor: 8388 }, highest_paid_annual_v1: { amountMinor: 4316, listMinor: 14388 } };
+      h.adapter.getCheckoutOffer = offerId => Object.freeze({ id: offerId, planId: offerId.startsWith('highest') ? 'highest_paid' : 'paid_entry', amountMinor: normal[offerId], priceFromProvider: offerId.includes('annual') });
+      h.adapter.betaPrice = offerId => beta[offerId] || null;
       const at = iso => createPersistentCheckoutService({ pool, externalWaitPool, adapter: h.adapter, allowedCallbackOrigins: ['https://app.beatgaler.test'], providerCallTimeoutMs: 500, now: () => new Date(iso) });
       const open = at('2027-04-02T12:00:00Z');
-      const seen = (userId, requestId, amountMinor, offerId) => { const input = checkoutInput(userId, requestId, offerId); return { ...input, request: { ...input.request, amountMinor } }; };
+      const seen = (userId, requestId, amountMinor, offerId = 'paid_entry_annual_v1') => { const input = checkoutInput(userId, requestId, offerId); return { ...input, request: { ...input.request, amountMinor } }; };
 
-      await open.createSession(seen(tester, 'request_beta_001', 210));
-      await open.createSession(seen(former, 'request_beta_002', 210));
+      await open.createSession(seen(tester, 'request_beta_001', 2516));
+      await open.createSession(seen(former, 'request_beta_002', 4316, 'highest_paid_annual_v1'));
       // Anyone else who sends the beta price is refused before Polar; at the normal price they buy as always.
-      await expectCode(open.createSession(seen(other, 'request_beta_003', 210)), 'BILLING_OFFER_PRICE_CHANGED');
-      await open.createSession(seen(other, 'request_beta_004', 699));
+      await expectCode(open.createSession(seen(other, 'request_beta_003', 2516)), 'BILLING_OFFER_PRICE_CHANGED');
+      await open.createSession(seen(other, 'request_beta_004', 4900));
       assert.deepEqual(h.calls.map(call => [call.userId, call.betaTester]), [[tester, true], [former, true], [other, false]]);
-      // A beta tester whose page still shows the normal price is not charged 699 behind a 210 payment page: the page reloads its prices.
+      // A beta tester whose page still shows the normal price is not charged 4900 behind a 2516 payment page: the page reloads its prices.
       const second = await newUser('beta_second');
       await pool.query(`INSERT INTO entitlements(id,user_id,plan_id,source,source_key,starts_at,expires_at)
         VALUES($1,$2,'paid_entry','beta_tester','beta',now() - interval '90 days',now() + interval '1 day')`, [`beta_${second}`, second]);
-      await expectCode(open.createSession(seen(second, 'request_beta_005', 699)), 'BILLING_OFFER_PRICE_CHANGED');
-      // Studio has no beta price.
-      await open.createSession(seen(second, 'request_beta_006', 1199, 'highest_paid_monthly_v1'));
+      await expectCode(open.createSession(seen(second, 'request_beta_005', 4900)), 'BILLING_OFFER_PRICE_CHANGED');
+      // By the month a beta tester pays the normal price.
+      await open.createSession(seen(second, 'request_beta_006', 699, 'paid_entry_monthly_v1'));
       assert.equal(h.calls.at(-1).betaTester, false);
 
       // Outside the window (the day before, the day after) a beta tester pays the normal price, whatever Polar still allows.
@@ -194,8 +196,8 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
         const late = await newUser(`beta_late_${index}`);
         await pool.query(`INSERT INTO entitlements(id,user_id,plan_id,source,source_key,starts_at,expires_at)
           VALUES($1,$2,'paid_entry','beta_tester','beta',now() - interval '90 days',now() - interval '1 day')`, [`beta_${late}`, late]);
-        await expectCode(at(day).createSession(seen(late, `request_beta_1${index}0`, 210)), 'BILLING_OFFER_PRICE_CHANGED');
-        await at(day).createSession(seen(late, `request_beta_1${index}1`, 699));
+        await expectCode(at(day).createSession(seen(late, `request_beta_1${index}0`, 2516)), 'BILLING_OFFER_PRICE_CHANGED');
+        await at(day).createSession(seen(late, `request_beta_1${index}1`, 4900));
         assert.equal(h.calls.at(-1).betaTester, false);
       }
     });

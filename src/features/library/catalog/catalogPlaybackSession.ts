@@ -12,8 +12,10 @@
 //    ended; repeat-all abre otra ronda (excluyendo la actual si N > 1); Next manual permite nueva ronda; repeat-one repite tras la cola.
 //    Historial de lo que sonó (máx. 100) con cursor: en Shuffle Previous retrocede y Next avanza por él antes de sortear (tras Previous,
 //    Next vuelve a la canción de la que se salió), sin sortear ni consumir la ronda.
-//  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat); la siguiente canción conocida sin consumir nada
-//    (cabeza de la cola o vecino secuencial) se precarga en segundo plano. Startup ≤14 referencias (prefetch acotado por el llamador).
+//  - Next sin esperas: sorteo y vecino traen el MASTER (sin pedir el detalle del beat). La canción pedida se publica en `pending` en el
+//    mismo instante (título y portada no esperan al audio) y los comandos siguientes parten de ella. El vecino secuencial se pregunta
+//    en cuanto se pide una canción; su audio (o el de la cabeza de la cola) se precarga cuando ya suena. En Shuffle no se adelanta nada:
+//    sortear consume la ronda. Startup ≤14 referencias (prefetch acotado por el llamador).
 //    Teardown explícito en logout/cambio de cuenta.
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { useSyncExternalStore } from "react";
@@ -29,6 +31,8 @@ export interface RoundState { roundId: string; setId: string; remaining: number;
 export interface PlaybackSnapshot {
   accountId: string;
   current: PlaybackTarget | null;
+  /** La canción pedida cuyo audio aún carga: es la que se muestra ya, y de la que parten Next y Previous. */
+  pending: PlaybackTarget | null;
   source: { url: string; cacheKey: string } | null;
   queue: PlaybackTarget[];
   repeat: RepeatMode;
@@ -66,40 +70,42 @@ export interface PlaybackSessionOptions {
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
 /** Ola 6: un beat compartido no está en mis conjuntos; para el servidor es «ninguna canción actual». */
 const mine = (beatId: string | null | undefined): string | null => (beatId && !isSharedKey(beatId) ? beatId : null);
-const PREFETCH_DELAY_MS = 400; // los clics rápidos no disparan una precarga por clic
+const PREFETCH_DELAY_MS = 400; // los clics rápidos no disparan una precarga de audio por clic
 const HISTORY_MAX = 100;
 
 export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   const { api } = options;
   const newKey = options.idempotencyKey ?? defaultIdempotencyKey;
   const consumerId = options.consumerId ?? `player-${Math.random().toString(36).slice(2, 10)}`;
-  const idle = (): PlaybackSnapshot => ({ accountId: options.accountId(), current: null, source: null, queue: [], repeat: "off", shuffle: false, round: null, query: null, status: "idle", lastCommand: null, error: null });
+  const idle = (): PlaybackSnapshot => ({ accountId: options.accountId(), current: null, pending: null, source: null, queue: [], repeat: "off", shuffle: false, round: null, query: null, status: "idle", lastCommand: null, error: null });
   let snapshot = idle();
   const listeners = new Set<() => void>();
   const emit = () => { for (const l of listeners) l(); };
   const set = (patch: Partial<PlaybackSnapshot>) => { snapshot = { ...snapshot, ...patch }; emit(); };
   let lease: MediaLease | null = null;
   let generation = 0;
-  let pendingBeatId: string | null = null;
   let pendingNext: { key: string; roundId: string; sequence: string } | null = null; // mismo comando en el retry
   // Canciones que de verdad sonaron (la más reciente al final); `cursor` señala la actual. Solo los comandos lo tocan (loadSource no lo sabe).
   let history: PlaybackTarget[] = [];
   let cursor = -1;
-  // Siguiente vecino ya pedido en segundo plano para la canción, el query y el repeat vigentes (Next lo usa sin volver a preguntar).
+  // Siguiente vecino ya pedido en segundo plano para la canción mostrada, el query y el repeat vigentes (Next lo usa sin volver a preguntar).
   let upcoming: { beatId: string; query: PlaybackQuery; repeat: RepeatMode; target: Promise<PlaybackTarget | null> } | null = null;
   let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   const assertGen = (g: number) => { if (g !== generation) throw Object.assign(new Error("playback session was torn down"), { code: "SESSION_TORN_DOWN" }); };
   const events: Array<(e: { kind: string; beatId: string | null }) => void> = [];
   const publish = (kind: string, beatId: string) => { for (const fn of events) fn({ kind, beatId }); };
+  /** Lo que el usuario ve como canción actual: la pedida si aún carga. */
+  const shown = (): PlaybackTarget | null => snapshot.pending ?? snapshot.current;
+  /** Deja sin efecto la carga en curso; quien llama publica el estado que sigue. */
   function invalidatePlay(): number {
-    pendingBeatId = null;
+    snapshot = { ...snapshot, pending: null };
     return ++generation;
   }
 
   // ---- fuente de audio: arrendada al media manager; un fallo de medios conserva el target. Devuelve lo que quedó sonando (null si no). ----
   async function loadSource(target: PlaybackTarget, g: number): Promise<PlaybackTarget | null> {
-    pendingBeatId = target.beatId;
-    set({ status: "loading", error: null });
+    set({ pending: target, status: "loading", error: null });
+    lookAhead();
     let file;
     let next: MediaLease;
     try {
@@ -109,16 +115,14 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
       next = await options.acquireSource(file.fileId, target.beatId);
     } catch (error) {
       if (g !== generation) return null;
-      pendingBeatId = null;
-      set({ current: lease ? snapshot.current : target, status: "error", error: error instanceof CatalogApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
+      set({ current: lease ? snapshot.current : target, pending: null, status: "error", error: error instanceof CatalogApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
       publish("unavailable", target.beatId);
       return null;
     }
     if (g !== generation) { next.release(); return null; }
-    pendingBeatId = null;
     const prev = lease; lease = next; prev?.release(); // la fuente anterior se libera solo tras tener la nueva (sin huecos ni revocación por evicción)
     const current = { ...target, fileId: file.fileId, version: target.version ?? file.version };
-    set({ current, source: { url: next.url, cacheKey: next.cacheKey }, status: "playing" });
+    set({ current, pending: null, source: { url: next.url, cacheKey: next.cacheKey }, status: "playing" });
     publish("play", target.beatId);
     schedulePrefetch();
     return current;
@@ -141,7 +145,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     if (r && !r.stale) return r; // completa incluida: el servidor responde beatId null y el comando decide si abre otra ronda
     return withFreshSet(q, g, async (setInfo) => {
       if (setInfo.memberCount === 0) { set({ round: null }); return null; }
-      const started = await api.startRound({ setId: setInfo.setId, currentBeatId: excludeCurrent ? mine(snapshot.current?.beatId) : null, consumerId, fromRoundId: r && r.stale ? r.roundId : null }); assertGen(g);
+      const started = await api.startRound({ setId: setInfo.setId, currentBeatId: excludeCurrent ? mine(shown()?.beatId) : null, consumerId, fromRoundId: r && r.stale ? r.roundId : null }); assertGen(g);
       const round: RoundState = { roundId: started.roundId, setId: started.setId ?? setInfo.setId, remaining: started.remaining, sequence: started.sequence, complete: started.remaining === 0, stale: false };
       set({ round });
       return round;
@@ -177,7 +181,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     const q = snapshot.query; if (!q || q.filters.shared) return null; // Ola 6: «Shared» no sigue por mi biblioteca
     return withFreshSet(q, g, async (setInfo) => {
       if (setInfo.memberCount === 0) return null; // query vacío: no inventa resultados ni interrumpe la canción
-      const n = await api.neighbor({ setId: setInfo.setId, beatId: mine(snapshot.current?.beatId), direction, sort: q.sort, order: q.order }); assertGen(g);
+      const n = await api.neighbor({ setId: setInfo.setId, beatId: mine(shown()?.beatId), direction, sort: q.sort, order: q.order }); assertGen(g);
       if (n.beatId === null) {
         if (snapshot.repeat === "all") { const wrap = await api.neighbor({ setId: setInfo.setId, beatId: null, direction, sort: q.sort, order: q.order }); assertGen(g); return wrap.beatId ? { beatId: wrap.beatId, version: wrap.version, fileId: wrap.fileId ?? null } : null; }
         return null;
@@ -185,30 +189,39 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
       return { beatId: n.beatId, version: n.version, fileId: n.fileId ?? null };
     });
   }
-  // ---- precarga: solo lo que se conoce sin consumir nada (cabeza de la cola o vecino secuencial); en Shuffle el sorteo consumiría la ronda ----
-  // Se hace cuando la canción lleva un instante sonando: con clics o Next seguidos solo la última precarga (Next sin precarga pregunta como antes).
-  function schedulePrefetch(): void {
+  // ---- adelanto: solo lo que se conoce sin consumir nada (cabeza de la cola o vecino secuencial); en Shuffle el sorteo consumiría la ronda ----
+  /** Pregunta ya por el vecino de la canción mostrada (una consulta ligera): Next cambia de canción sin esperar a la red. */
+  function lookAhead(): void {
     upcoming = null;
+    const from = shown(); const query = snapshot.query;
+    if (!options.prefetch || snapshot.shuffle || !from || !query) return; // sin precarga configurada no se adelanta nada
+    const target = neighbor("next", generation);
+    target.catch(() => {}); // quien lo use vuelve a preguntar
+    upcoming = { beatId: from.beatId, query, repeat: snapshot.repeat, target };
+  }
+  /** El vecino adelantado, si sigue valiendo para la canción mostrada, el query y el repeat actuales. */
+  function knownNeighbor(): Promise<PlaybackTarget | null> | null {
+    const u = upcoming;
+    return u && u.beatId === shown()?.beatId && u.query === snapshot.query && u.repeat === snapshot.repeat ? u.target : null;
+  }
+  // El audio de la siguiente se prepara cuando la canción lleva un instante sonando: con clics o Next seguidos solo la última lo precarga.
+  function schedulePrefetch(): void {
     if (prefetchTimer !== null) clearTimeout(prefetchTimer);
     const g = generation;
     prefetchTimer = setTimeout(() => { prefetchTimer = null; if (g === generation) prefetchNext(); }, PREFETCH_DELAY_MS);
   }
   function prefetchNext(): void {
-    upcoming = null;
     const warm = options.prefetch; if (!warm) return;
     const head = snapshot.queue[0];
     if (head) { if (head.fileId && !isSharedKey(head.beatId)) warm(head.fileId); return; } // Ola 6: lo compartido no se precarga (su permiso se pide al sonar)
-    const current = snapshot.current; const query = snapshot.query;
-    if (snapshot.shuffle || !current || !query) return;
-    const target = neighbor("next", generation);
-    upcoming = { beatId: current.beatId, query, repeat: snapshot.repeat, target };
-    target.then((t) => { if (t?.fileId) warm(t.fileId); }, () => {});
+    if (!knownNeighbor()) lookAhead(); // cambió el query o el repeat desde que se preguntó
+    knownNeighbor()?.then((t) => { if (t?.fileId) warm(t.fileId); }, () => {});
   }
-  /** El vecino precargado, si sigue valiendo para la canción, el query y el repeat actuales; si falló, se pregunta de nuevo. */
+  /** El vecino adelantado; si no vale o falló, se pregunta de nuevo. */
   function nextNeighbor(g: number): Promise<PlaybackTarget | null> {
-    const u = upcoming; upcoming = null;
+    const known = knownNeighbor(); upcoming = null;
     const fresh = () => neighbor("next", g);
-    return u && u.beatId === snapshot.current?.beatId && u.query === snapshot.query && u.repeat === snapshot.repeat ? u.target.catch(fresh) : fresh();
+    return known ? known.catch(fresh) : fresh();
   }
   // ---- historial con cursor ----
   /** Canción nueva (no un paso por el historial): lo que había por delante del cursor se descarta. */
@@ -217,11 +230,12 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     history = [...history.slice(0, cursor + 1), played].slice(-HISTORY_MAX); cursor = history.length - 1;
   }
   /** Un paso por el historial. El cursor se mueve ya (dos clics seguidos, dos pasos); sin canción actual (se borró) el cursor ya está en la anterior. */
-  async function step(delta: 1 | -1, g: number): Promise<PlaybackTarget | null> {
+  async function step(delta: 1 | -1): Promise<PlaybackTarget | null> {
     const at = delta < 0 && !snapshot.current ? cursor : cursor + delta;
     const target = history[at]; if (!target) return null;
     cursor = at;
-    if (target.beatId !== snapshot.current?.beatId) await loadSource(target, g);
+    if (target.beatId !== snapshot.current?.beatId) await loadSource(target, invalidatePlay());
+    else if (snapshot.pending) { invalidatePlay(); set({ status: "playing" }); } // de vuelta en la que suena: la pedida ya no hace falta
     return target;
   }
 
@@ -237,7 +251,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   function dequeue(beatId: string): void { set({ queue: snapshot.queue.filter((t) => t.beatId !== beatId) }); }
   function cancelPendingPlay(isPaused: boolean): void {
-    if (!pendingBeatId) return;
+    if (!snapshot.pending) return;
     invalidatePlay();
     set({ status: lease ? (isPaused ? "paused" : "playing") : "idle" });
   }
@@ -246,12 +260,12 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
     const queue = snapshot.queue.filter(kept);
     cursor = history.slice(0, cursor + 1).filter(kept).length - 1; history = history.filter(kept); // el cursor queda en la última que sonó y sigue
     upcoming = null;
-    const cancelled = pendingBeatId === beatId;
+    const cancelled = snapshot.pending?.beatId === beatId;
     if (cancelled) invalidatePlay();
     if (snapshot.current?.beatId === beatId) {
       const discarded = lease;
       lease = null;
-      set({ current: null, source: null, queue, status: pendingBeatId ? "loading" : "idle", error: null });
+      set({ current: null, source: null, queue, status: snapshot.pending ? "loading" : "idle", error: null });
       if (discarded) {
         publish("release", beatId);
         discarded.release();
@@ -263,7 +277,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   async function next({ reason = "manual" }: { reason?: "manual" | "ended" } = {}): Promise<PlaybackTarget | null> {
     const g = generation;
     if (snapshot.queue.length) { const [head, ...rest] = snapshot.queue; set({ queue: rest }); await play(head); return head; }
-    if (snapshot.shuffle && cursor + 1 < history.length) return step(1, g); // vuelve hacia la canción de la que se salió con Previous
+    if (snapshot.shuffle && cursor + 1 < history.length) return step(1); // vuelve hacia la canción de la que se salió con Previous
     if (snapshot.shuffle) {
       let drawn = await drawFromRound(g); if (g !== generation) return null;
       if (drawn === "complete") {
@@ -274,22 +288,23 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
         if (drawn === "complete" || drawn === null) { set({ status: "ended" }); return null; }
       }
       if (drawn === null) { if (reason === "ended") set({ status: "ended" }); return null; }
-      remember(await loadSource(drawn, g)); return drawn;
+      remember(await loadSource(drawn, invalidatePlay())); return drawn;
     }
     const n = await nextNeighbor(g); if (g !== generation) return null;
     if (!n) { if (reason === "ended") set({ status: "ended" }); return null; }
-    remember(await loadSource(n, g)); return n;
+    remember(await loadSource(n, invalidatePlay())); return n;
   }
-  /** `position` = avance (0–1) de la canción en el motor: solo aquí importa. Pasado el 5 %, vuelve al inicio (no consume cola ni ronda). */
+  /** `position` = avance (0–1) de la canción en el motor: solo aquí importa. Pasado el 5 %, vuelve al inicio (no consume cola ni ronda);
+   *  con otra canción pedida aún cargando, el avance es de la que suena, no de la mostrada: se retrocede desde la mostrada. */
   async function previous(position = 0): Promise<PlaybackTarget | null> {
     const g = generation;
-    if (snapshot.current && position > PREVIOUS_SEEK_THRESHOLD) { publish("seek0", snapshot.current.beatId); return snapshot.current; }
-    if (snapshot.shuffle) return step(-1, g); // sin historial no cambia de pista
+    if (snapshot.current && !snapshot.pending && position > PREVIOUS_SEEK_THRESHOLD) { publish("seek0", snapshot.current.beatId); return snapshot.current; }
+    if (snapshot.shuffle) return step(-1); // sin historial no cambia de pista
     const n = await neighbor("previous", g); if (g !== generation || !n) return null;
-    remember(await loadSource(n, g)); return n;
+    remember(await loadSource(n, invalidatePlay())); return n;
   }
   async function ended(): Promise<PlaybackTarget | null> {
-    if (pendingBeatId) return null;
+    if (snapshot.pending) return null;
     if (snapshot.queue.length) return next({ reason: "ended" }); // la cola tiene prioridad incluso sobre repeat-one
     if (snapshot.repeat === "one" && snapshot.current) { publish("replay", snapshot.current.beatId); return snapshot.current; } // explícito: no reinicia ronda
     return next({ reason: "ended" });
@@ -326,4 +341,9 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   });
 }
 export type CatalogPlaybackSession = ReturnType<typeof createCatalogPlaybackSession>;
+/** La canción que muestra la Playbar: la pedida desde el instante del gesto (su audio puede estar cargando); si no, la de la sesión
+ *  mientras el motor suena (`enginePlayingId`: sin motor sonando ni carga no hay Playbar). */
+export function shownBeatId(snapshot: PlaybackSnapshot, enginePlayingId: string | null): string | null {
+  return snapshot.pending?.beatId ?? (enginePlayingId && snapshot.current ? snapshot.current.beatId : enginePlayingId);
+}
 export function useCatalogPlayback(session: CatalogPlaybackSession): PlaybackSnapshot { return useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot); }

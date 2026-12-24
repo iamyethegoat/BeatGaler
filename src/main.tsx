@@ -22,6 +22,8 @@ installWebFetchBoundary();
 // Errores que nadie capturó (fuera del árbol de React o en promesas): se registran; la pantalla de error solo cubre los de render.
 window.addEventListener("error", (event) => reportError(event.error ?? event.message));
 window.addEventListener("unhandledrejection", (event) => reportError(event.reason));
+// A piece of the app that could not be fetched (a tab older than the release): whoever asked for it may swallow the failure, so it is recorded here.
+window.addEventListener("vite:preloadError", (event) => reportError(event.payload));
 
 class ErrorBoundary extends React.Component<{children: React.ReactNode}, {error: string | null}> {
   constructor(props: any) { super(props); this.state = { error: null }; }

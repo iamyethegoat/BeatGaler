@@ -356,6 +356,24 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
     });
   }
 
+  // Ola 7 · retirada por derechos de autor de un beat con ventas: además de dejar de venderse (ya no es público), el operador puede pausar las
+  // descargas de lo ya comprado mientras la retirada siga activa (store/delivery.js lo consulta). Queda en la auditoría de la retirada.
+  async function pausePurchases({ holdId, pause, moderator, dryRun } = {}) {
+    const actor = actorOf(moderator);
+    idOf(holdId, HOLD_ID_RE, 'HOLD_ID');
+    if (typeof pause !== 'boolean') throw inputInvalid('PAUSE');
+    return step({ dryRun }, async (client) => {
+      const h = (await client.query('SELECT hold_id, state, report_id, target_kind, target_id, pause_purchases FROM moderation_holds WHERE hold_id = $1 FOR UPDATE', [holdId])).rows[0];
+      if (!h) throw notFound('hold');
+      if (h.state !== 'ACTIVE' || h.target_kind !== 'BEAT') throw conflict('HOLD', h.state === 'ACTIVE' ? h.target_kind : h.state);
+      return { hold: h, change: `${h.hold_id}: downloads of purchases of BEAT ${h.target_id} ${pause ? 'paused' : 'resumed'}` };
+    }, async (client, { hold: h }) => {
+      await client.query('UPDATE moderation_holds SET pause_purchases = $2 WHERE hold_id = $1', [h.hold_id, pause]);
+      await event(client, { reportId: h.report_id, holdId: h.hold_id, actor, kind: 'HELD', detail: pause ? 'purchases paused' : 'purchases resumed' });
+      return { holdId: h.hold_id, pausePurchases: pause };
+    });
+  }
+
   // Apelación OPEN → UPHELD (se levanta la retirada y la denuncia pasa a RESTORED) o REJECTED (la retirada sigue).
   async function decideAppeal({ appealId, decision, moderator, note, dryRun } = {}) {
     const actor = actorOf(moderator); const text = noteOf(note, 'NOTE');
@@ -385,7 +403,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
     });
   }
 
-  return Object.freeze({ list, show, action, dismiss, lift, decideAppeal });
+  return Object.freeze({ list, show, action, dismiss, lift, pausePurchases, decideAppeal });
 }
 
 module.exports = { LIMITS, createModeration, createModerationDesk };

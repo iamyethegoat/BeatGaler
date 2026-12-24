@@ -177,7 +177,7 @@ describe("catalogPlaybackSession (V06)", () => {
 
 describe("catalogPlaybackSession: Next sin esperas", () => {
   const query: PlaybackQuery = { filters: { state: "ACTIVE", q: "", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "manual", order: "asc", revision: "7" };
-  function make() {
+  function make({ gated = false } = {}) {
     // Orden b0..b9; el servidor devuelve el MASTER junto al beat (sorteo y vecino).
     const neighbor = vi.fn(async ({ beatId, direction }: { beatId: string | null; direction: "next" | "previous" }) => { const i = beatId ? Number(beatId.slice(1)) : -1; const j = direction === "next" ? i + 1 : i - 1; return { beatId: `b${j}`, version: "1", fileId: `f-b${j}`, member: true, total: 10 }; });
     const draws = [{ beatId: "b7", fileId: "f-b7" as string | undefined }, { beatId: "b5", fileId: undefined }]; // el segundo, como un servidor anterior: sin MASTER
@@ -188,10 +188,16 @@ describe("catalogPlaybackSession: Next sin esperas", () => {
       consumeInRound: vi.fn(async ({ sequence }: { sequence: string }) => ({ consumed: true, remaining: 8, sequence: String(Number(sequence) + 1), roundComplete: false })),
     } as unknown as PlaybackApi;
     const resolveFile = vi.fn(async (beatId: string) => ({ fileId: `f-${beatId}`, version: "1" }));
-    const prefetch = vi.fn(); const acquired: string[] = [];
+    const prefetch = vi.fn(); const acquired: string[] = []; const released: string[] = [];
+    // `gated`: el audio de cada canción llega solo cuando la prueba lo abre (o lo hace fallar), como una red lenta.
+    const gates = new Map<string, { open(): void; fail(): void }>();
     const session = createCatalogPlaybackSession({ api, resolveSet: async () => ({ setId: "s1", memberCount: 10 }), resolveFile, prefetch, accountId: () => "acc", consumerId: "p",
-      acquireSource: async (fileId) => { acquired.push(fileId); return { url: `blob:${fileId}`, cacheKey: fileId, bytes: 1, release() {} }; } });
-    return { session, neighbor, resolveFile, prefetch, acquired, api };
+      acquireSource: async (fileId) => {
+        acquired.push(fileId);
+        if (gated) await new Promise<void>((open, fail) => { gates.set(fileId, { open, fail: () => fail(new Error("no audio")) }); });
+        return { url: `blob:${fileId}`, cacheKey: fileId, bytes: 1, release() { released.push(fileId); } };
+      } });
+    return { session, neighbor, resolveFile, prefetch, acquired, released, api, open: (fileId: string) => gates.get(fileId)!.open(), fail: (fileId: string) => gates.get(fileId)!.fail() };
   }
 
   it("la siguiente canción secuencial se precarga al empezar la actual y Next la usa sin volver a preguntar ni pedir el detalle del beat", async () => {
@@ -241,7 +247,65 @@ describe("catalogPlaybackSession: Next sin esperas", () => {
     await vi.waitFor(() => expect(h.prefetch).toHaveBeenCalledWith("f-b7"));
     await new Promise((r) => setTimeout(r, 450)); // más que la espera de la precarga: no llega ninguna atrasada
     expect(h.prefetch.mock.calls).toEqual([["f-b7"]]);
-    expect(h.neighbor).toHaveBeenCalledTimes(1);
+    expect(h.neighbor).toHaveBeenCalledTimes(3); // el vecino (consulta ligera) se pregunta al pedir cada canción; el audio, solo el de la última
     expect(h.acquired).toEqual(["f-b1", "f-b4", "f-b6"]);
+  });
+
+  it("Next con el siguiente ya conocido: la canción mostrada cambia en el acto, sin esperar al audio; si el audio falla, vuelve la que suena", async () => {
+    const h = make({ gated: true });
+    await h.session.setQuery(query);
+    const first = h.session.play({ beatId: "b1", version: "1", fileId: "f-b1" });
+    expect(h.session.getSnapshot().pending?.beatId).toBe("b1"); // un clic en una tarjeta también se muestra ya
+    h.open("f-b1"); await first;
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, status: "playing", current: { beatId: "b1" } });
+    await vi.waitFor(() => expect(h.neighbor).toHaveBeenCalledTimes(1)); // el vecino se pregunta sin esperar a la precarga del audio
+    await Promise.resolve(); await Promise.resolve();
+    expect(h.prefetch).not.toHaveBeenCalled();
+
+    const plays: string[] = []; h.session.onEvent((e) => { if (e.kind === "play") plays.push(e.beatId!); });
+    const second = h.session.next();
+    await vi.waitFor(() => expect(h.session.getSnapshot().pending?.beatId).toBe("b2"));
+    // el audio de b2 sigue sin llegar: lo que suena no cambió y el motor no recibió nada
+    expect(h.acquired).toEqual(["f-b1", "f-b2"]);
+    expect(h.session.getSnapshot()).toMatchObject({ status: "loading", current: { beatId: "b1" }, source: { url: "blob:f-b1" } });
+    expect(plays).toEqual([]);
+    // otro Next mientras carga parte de la mostrada (b2 → b3) y deja sin efecto la carga de b2
+    const third = h.session.next();
+    await vi.waitFor(() => expect(h.session.getSnapshot().pending?.beatId).toBe("b3"));
+    h.open("f-b2"); expect(await second).toMatchObject({ beatId: "b2" });
+    expect(h.session.getSnapshot()).toMatchObject({ pending: { beatId: "b3" }, current: { beatId: "b1" } });
+    expect(h.released).toEqual(["f-b2"]); expect(plays).toEqual([]);
+    h.open("f-b3"); await third;
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, status: "playing", current: { beatId: "b3" }, source: { url: "blob:f-b3" } });
+    expect(plays).toEqual(["b3"]);
+    // Anterior desde b3 (ya pasado b2 sin sonar): por el orden, b2
+    const back = h.session.previous();
+    await vi.waitFor(() => expect(h.session.getSnapshot().pending?.beatId).toBe("b2"));
+    h.fail("f-b2"); await back;
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, status: "error", current: { beatId: "b3" } });
+  });
+
+  it("mientras otra carga: el final de la canción no adelanta nada, Anterior retrocede desde la mostrada (no reinicia la que suena) y pausar deja la carga sin efecto", async () => {
+    const h = make({ gated: true });
+    await h.session.setQuery(query);
+    const seeks: string[] = []; h.session.onEvent((e) => { if (e.kind === "seek0") seeks.push(e.beatId!); });
+    const first = h.session.play({ beatId: "b1", version: "1", fileId: "f-b1" }); h.open("f-b1"); await first;
+    void h.session.next();
+    await vi.waitFor(() => expect(h.session.getSnapshot().pending?.beatId).toBe("b2"));
+    expect(await h.session.ended()).toBeNull();
+    // b1 suena por la mitad, pero lo mostrado es b2: Anterior va a b1, no al inicio de b1 con b2 todavía por llegar
+    const back = h.session.previous(.5);
+    await vi.waitFor(() => expect(h.acquired).toEqual(["f-b1", "f-b2", "f-b1"]));
+    expect(h.session.getSnapshot().pending?.beatId).toBe("b1"); expect(seeks).toEqual([]);
+    h.open("f-b1"); await back;
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, status: "playing", current: { beatId: "b1" } });
+    const again = h.session.next();
+    await vi.waitFor(() => expect(h.acquired).toHaveLength(4));
+    expect(h.session.getSnapshot().pending?.beatId).toBe("b2");
+    h.session.cancelPendingPlay(false);
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, status: "playing", current: { beatId: "b1" } });
+    h.open("f-b2"); await again;
+    expect(h.session.getSnapshot()).toMatchObject({ pending: null, current: { beatId: "b1" } });
+    expect(h.released).toEqual(["f-b1", "f-b2"]); // la fuente anterior de b1 (al recargarla) y la de b2, que llegó sin efecto
   });
 });

@@ -1,9 +1,9 @@
 'use strict';
 
 // Beta testers (owner, 2026-12-23). The owner creates personal links (beatgaler.com/beta/<code>), each good for one
-// account. Redeeming one gives Producer free, without a card, until the beta ends: a grant in `entitlements` that Access
-// resolves like any other (the higher of grant and subscription wins). After the beta, whoever held a place can buy
-// Producer with the beta discount of Polar during a short window (discountOpen, used by the checkout).
+// account. Redeeming one gives Studio free, without a card, until the beta ends: a grant in `entitlements` that Access
+// resolves like any other (the higher of grant and subscription wins). After the beta, whoever held a place can buy with the
+// beta discount of Polar during a short window (discountOpen, used by the checkout). Which products it covers is Polar's.
 // Every date of the beta lives here; the Web receives them in /plans/me (betaDates).
 
 const crypto = require('crypto');
@@ -16,7 +16,8 @@ const BETA = Object.freeze({
   /** The discount window: [discountFrom, discountUntil). Its last day is April 14 (UTC). */
   discountFrom: Date.parse('2027-04-01T00:00:00Z'),
   discountUntil: Date.parse('2027-04-15T00:00:00Z'),
-  planId: 'paid_entry',
+  /** The plan a place gives (not the ones the discount covers): Studio. */
+  planId: 'highest_paid',
   source: 'beta_tester',
 });
 const CODE_RE = /^[a-z0-9]{10}$/;
@@ -101,7 +102,7 @@ async function listBetaLinks(pool) {
   const { rows } = await pool.query(`
     SELECT l.code, l.created_at, l.redeemed_at, coalesce('@' || p.handle, u.username) AS used_by
     FROM beta_links l
-    LEFT JOIN users u ON u.id = l.redeemed_by
+    LEFT JOIN users u ON u.id = l.redeemed_by AND NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id)
     LEFT JOIN catalog_public_profiles p ON p.user_id = l.redeemed_by
     ORDER BY l.created_at DESC, l.code
     LIMIT 500

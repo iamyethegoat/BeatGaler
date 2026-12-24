@@ -6,6 +6,7 @@
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
+const { salesByCountry } = require('../store/store');
 
 const HELP = `moderation-cli — denuncias y retiradas (Ola 4)
 
@@ -22,6 +23,8 @@ Comandos:
   action rp-… --note "…"                           Actuar: OPEN → ACTIONED y el objetivo queda oculto para todos menos su dueño.
   dismiss rp-… --note "…"                          Desestimar: OPEN → DISMISSED; el objetivo no cambia.
   lift mh-… --reason "…"                           Levantar una retirada: el objetivo vuelve a verse.
+  store-sales                                      Tienda: lo vendido en 12 meses por país del comprador (y estado en EE. UU.). Solo lectura.
+  purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.
 
 Reincidencia: pendiente de política (D7); esta herramienta no la aplica.`;
@@ -39,6 +42,8 @@ const COMMANDS = Object.freeze({
   action: { n: 1, args: ([reportId], f) => ({ reportId, note: flag(f, 'note') }), target: (a) => a.reportId, call: (desk, a) => desk.action(a) },
   dismiss: { n: 1, args: ([reportId], f) => ({ reportId, note: flag(f, 'note') }), target: (a) => a.reportId, call: (desk, a) => desk.dismiss(a) },
   lift: { n: 1, args: ([holdId], f) => ({ holdId, reason: flag(f, 'reason') }), target: (a) => a.holdId, call: (desk, a) => desk.lift(a) },
+  purchases: { n: 2, args: ([holdId, what]) => { if (what !== 'pause' && what !== 'resume') throw usage('purchases needs pause or resume'); return { holdId, pause: what === 'pause' }; },
+    target: (a) => a.holdId, call: (desk, a) => desk.pausePurchases(a) },
   'appeal-decide': { n: 2, args: ([appealId, decision], f) => ({ appealId, decision, note: flag(f, 'note') }), target: (a) => a.appealId, call: (desk, a) => desk.decideAppeal(a) },
 });
 
@@ -53,6 +58,10 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
     if (command === 'list') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       return { exitCode: 0, result: { command, mode: 'read-only', ...(await desk.list({ state: parsed.flags.state || 'OPEN' })) } };
+    }
+    if (command === 'store-sales') {
+      if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
+      return { exitCode: 0, result: { command, mode: 'read-only', currency: 'usd', sales: await salesByCountry(pool) } };
     }
     if (command === 'show') {
       if (rest.length !== 1) throw usage('show needs one report id (rp-…)');

@@ -23,10 +23,11 @@ export default function PlansView({ plans, entry, reason }: Props) {
   const { current, currentLoading, currentError, catalog, catalogLoading, catalogError, portalAvailable, portalBusy, buying, payment, error } = plans;
   // The lower plan whose card is saying what changing to it means, before leaving for the subscriber portal.
   const [confirming, setConfirming] = useState<BeatGalerPlanId | null>(null);
-  // Monthly / Yearly shows where Galer Cloud sells a yearly price. A yearly subscriber opens on Yearly, everyone else on Monthly.
+  // Monthly / Yearly shows where Galer Cloud sells a yearly price. A yearly subscriber opens on Yearly, and so does whoever has a
+  // discount with a last day on a yearly price (a beta tester); everyone else on Monthly.
   const yearly = yearlyAvailable(catalog);
   const [chosen, setChosen] = useState<BeatGalerBillingInterval | null>(null);
-  const interval: BeatGalerBillingInterval = !yearly ? "month" : chosen ?? (current?.access?.billing.interval === "year" ? "year" : "month");
+  const interval: BeatGalerBillingInterval = !yearly ? "month" : chosen ?? (current?.access?.billing.interval === "year" || catalog.some(plan => planOffer(plan, "year")?.discount_until) ? "year" : "month");
   useEffect(() => { track("plans_viewed", { source: entry.source }); }, []);
   const notice = (text: string, action?: React.ReactNode, alert = false) => <div role={alert ? "alert" : "status"} className="bgst-notice"><span>{text}</span>{action}</div>;
   // A subscriber changes or cancels in the provider's portal: checkout is only for a first purchase.
@@ -63,6 +64,9 @@ export default function PlansView({ plans, entry, reason }: Props) {
           const price = planPriceParts(plan, interval);
           // A Polar discount on this price: its full price struck through and the saving, as Polar's payment page shows them.
           const discount = planDiscount(plan, interval);
+          // A plan held as a gift (a beta place, a free month) is not sold while it lasts, nor is a smaller one: it would add nothing.
+          // Unless its price has a discount that ends first.
+          const held = !subscriber && !discount?.ends && (isCurrent || holdsLess(plan));
           const canCheckout = !currentError && current?.initial_checkout_allowed === true && plan.checkout_available === true && !!planOffer(plan, interval)?.offer_id;
           return (
             <div key={plan.id} className="bgst-plan bg-dark" data-plan={plan.id} data-best={best ? "" : undefined}>
@@ -72,10 +76,10 @@ export default function PlansView({ plans, entry, reason }: Props) {
               {price?.billed && <span className="bgst-plan-billed">{price.billed}</span>}
               {discount && <span className="bgst-plan-saving"><s aria-label={`Full price ${discount.before}`}>{discount.before}</s><b>Save {discount.saving}</b>{interval === "year" ? (discount.firstYear ? " the first year" : " a year") : " a month"}{discount.ends && ` — ends ${discount.ends}`}</span>}
               <ul>{planFeatures(plan).map(feature => <li key={feature}><Icon name="check" />{feature}</li>)}</ul>
-              {isCurrent ? <>
-                {status.length > 0 && <p className="bgst-plan-note">{status.join(" · ")}</p>}
-                {manage && portal("Manage subscription", best)}
-              </> : subscriber ? manage && (confirming === plan.id ? <>
+              {isCurrent && status.length > 0 && <p className="bgst-plan-note">{status.join(" · ")}</p>}
+              {isCurrent && subscriber ? manage && portal("Manage subscription", best)
+              : held ? null
+              : subscriber ? manage && (confirming === plan.id ? <>
                 <p className="bgst-plan-note">Your beats and PROJECT files stay. Over the new beat limit, adding beats pauses until you are below it.</p>
                 <div className="bgst-plan-actions">{portal("Continue", best)}<Button size={48} onClick={() => setConfirming(null)}>Cancel</Button></div>
               </> : holdsLess(plan) ? <Button size={48} onClick={() => setConfirming(plan.id)}>Change plan</Button> : portal("Change plan", best))

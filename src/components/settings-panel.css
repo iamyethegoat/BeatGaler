@@ -93,13 +93,14 @@
 .bgst-price { margin: 34px 0 22px; display: flex; align-items: baseline; gap: 8px; }
 .bgst-price > b { font-size: 64px; font-weight: 600; letter-spacing: -.03em; line-height: 1; }
 .bgst-price > b > small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: rgba(255, 255, 255, .6); margin-right: 6px; }
-.bgst-price > small { color: rgba(255, 255, 255, .6); font-size: 14px; }
+.bgst-price > small { color: rgba(255, 255, 255, .6); font-size: 14px; white-space: nowrap; }
 /* A discounted price: the full price struck through and the saving as a solid pill, right under the price. */
 .bgst-plan > .bgst-plan-saving { margin: -14px 0 18px; display: flex; align-items: center; gap: 10px; font-size: 14px; color: rgba(255, 255, 255, .6); }
 /* A yearly price shows per month; this line says what is charged each year. */
 .bgst-plan > .bgst-plan-billed { margin: -14px 0 18px; font-size: 13px; }
 .bgst-plan > .bgst-plan-billed + .bgst-plan-saving { margin-top: -6px; }
 .bgst-plan-saving > s { text-decoration-thickness: 1.5px; color: var(--bg-red); }
+.bgst-plan[data-best] .bgst-plan-saving > s { color: rgba(255, 255, 255, .92); text-decoration-color: #e02424; text-decoration-thickness: 2px; }
 .bgst-plan-saving > b { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; color: #0b0b0c; background: #7ee2a8; }
 .bgst-plan > ul { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 9px; font-weight: 600; flex: 1; align-content: start; }
 .bgst-plan > ul > li { display: flex; align-items: center; gap: 10px; }
@@ -131,5 +132,13 @@
 :root[data-phone] .bgst-me > div { display: flex; gap: 8px; }
 :root[data-phone] .bgst-phone .bg-list { border-radius: var(--bg-r-24); background: var(--bg-fill-1); overflow: hidden; }
 :root[data-phone] .bg-push-page > .bgst-pane { padding: 0 16px calc(24px + var(--safe-bottom)); }
-:root[data-phone] .bg-push-page .bgst-pane > header { margin: 0 0 12px; }
+:root[data-phone] .bg-push-page .bgst-pane > header { margin: 0 0 12px; flex-wrap: wrap; gap: 10px 16px; }
+:root[data-phone] .bg-push-page .bgst-pane > header:has(> .bg-seg) > h2 { flex-basis: 100%; }
 :root[data-phone] .bg-push-page .bgst-body { overflow: visible; }
+/* The plans: the cards take the page's width and only the height of what they say; the price and its period stay on one line. */
+:root[data-phone] .bgst-plans { margin: 0 -20px -72px; }
+:root[data-phone] .bgst-plan { min-height: 0; padding: 24px 22px 22px; }
+:root[data-phone] .bgst-price { margin: 22px 0 20px; }
+:root[data-phone] .bgst-price > b { font-size: 48px; }
+:root[data-phone] .bgst-plan > .bgst-plan-saving { flex-wrap: wrap; gap: 6px 10px; }
+.bgst-plan-saving > :is(s, b) { white-space: nowrap; }
