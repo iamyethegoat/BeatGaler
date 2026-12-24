@@ -1,8 +1,8 @@
 // Lo que esta pestaña recuerda de una compra mientras quien compra está en la página de pago, y lo que ya escribió. En `sessionStorage`: se va al
 // cerrar la pestaña. El pedido de verdad está en el servidor; sin esto la página del pedido funciona igual, solo ofrece menos caminos de vuelta.
-import type { FileClass, LicenseTier } from "../licenses";
+import type { FileClass, LicenseTier, Samples } from "../licenses";
 
-export interface StartedPurchase { orderPath: string; checkoutUrl: string; handle: string; beatId: string; tier: LicenseTier; files: readonly FileClass[]; /** Se compró con la cuenta puesta. */ account: boolean }
+export interface StartedPurchase { orderPath: string; checkoutUrl: string; handle: string; beatId: string; tier: LicenseTier; files: readonly FileClass[]; samples: Samples; /** Se compró con la cuenta puesta. */ account: boolean }
 export interface BuyerDraft { legalName: string; email: string; country: string }
 
 const PURCHASE_KEY = "beatgaler:store-purchase:v1";
@@ -26,10 +26,10 @@ export function purchaseOfOrder(orderPath: string): StartedPurchase | null {
   const purchase = read<StartedPurchase>(PURCHASE_KEY);
   return purchase?.orderPath === orderPath ? purchase : null;
 }
-/** La misma compra ya empezada en esta pestaña con los mismos datos y archivos: su página de pago sigue abierta (una exclusiva queda reservada para ella). */
-export function startedPurchase({ beatId, tier, files }: Pick<StartedPurchase, "beatId" | "tier" | "files">, draft: BuyerDraft): StartedPurchase | null {
+/** La misma compra ya empezada en esta pestaña con los mismos datos, archivos y samples: su página de pago sigue abierta (una exclusiva queda reservada para ella). */
+export function startedPurchase({ beatId, tier, files, samples }: Pick<StartedPurchase, "beatId" | "tier" | "files" | "samples">, draft: BuyerDraft): StartedPurchase | null {
   const purchase = read<StartedPurchase>(PURCHASE_KEY), before = buyerDraft();
-  return purchase?.beatId === beatId && purchase.tier === tier && String(purchase.files) === String(files) && before?.legalName === draft.legalName && before.country === draft.country && before.email === draft.email ? purchase : null;
+  return purchase?.beatId === beatId && purchase.tier === tier && String(purchase.files) === String(files) && JSON.stringify(purchase.samples) === JSON.stringify(samples) && before?.legalName === draft.legalName && before.country === draft.country && before.email === draft.email ? purchase : null;
 }
 export const buyerDraft = () => read<BuyerDraft>(DRAFT_KEY);
 export const keepBuyerDraft = (draft: BuyerDraft) => write(DRAFT_KEY, draft);

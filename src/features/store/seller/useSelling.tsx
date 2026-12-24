@@ -3,16 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Beat } from "../../../types";
 import { ObjectLayer } from "../../../components/ObjectLayer";
+import { GlassObject } from "../../../design-system/components";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import { profileAddress } from "../../profile/myProfileApi";
+import { AcceptTerms } from "./AcceptTerms";
 import { BeatSale, type BeatSaleEdit } from "./BeatSale";
 import { bulkText, sellBeats } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
 import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
-import { sellerErrorText, type SellerApi, type SellerStatus } from "./sellerApi";
+import { sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
 import { SellingPane, type SellingView } from "./SellingPane";
-import { SellMany } from "./SellWindow";
+import { SellMany, type Pending } from "./SellWindow";
 import { onOpenSales, takeStoreReturn } from "./storeReturn";
 
 export interface SellingService extends SellerApi { /** Every beat of the current selection. */ selectedBeats: SelectedBeatsReader }
@@ -29,6 +31,7 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   const [first, setFirst] = useState(false);
   const [view, setView] = useState<SellingView>("setup");
   const [bulk, setBulk] = useState(false);
+  const [termsLater, setTermsLater] = useState(false);
   const [returned] = useState(takeStoreReturn);
   const { show, open: settingsOpen } = settings;
   const openSelling = useCallback((next: SellingView) => { setView(next); setFirst(true); show(true); }, [show]);
@@ -54,20 +57,27 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   const onBulkSell = useMemo(() => on ? () => { if (!rejectOffline("Selling beats")) setBulk(true); } : undefined, [on, rejectOffline]);
   if (!service || !status || !on) return { layer: null };
 
-  const ready = status.seller?.state === "READY";
+  const step = sellerStep(status.seller?.state ?? "NONE");
+  // Who was already selling finds out here that the store stopped, not when a sale doesn't come: once per visit, over the Gallery.
+  const { seller } = status;
+  const terms = seller?.state === "SIGNATURE_REQUIRED" && seller.chargesEnabled && !termsLater && !settingsOpen && !bulk;
   return {
     renderSale, onBulkSell,
     place: { first, pane: <SellingPane accountId={accountId} api={service} status={status} onStatus={setStatus} view={view} onView={setView}
       requireProfile={requireProfile && (() => { if (!requireProfile()) return false; show(false); return true; })}
       onChooseBeats={() => { show(false); startSelecting(); }} /> },
-    layer: bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={ready ? undefined : connect}
+    layer: terms ? <ObjectLayer kind="meta" onClose={() => setTermsLater(true)}>
+      <GlassObject size="small" title="Your store is paused" onClose={() => setTermsLater(true)}>
+        <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); say("Your store is open again"); }} go={(url) => window.location.assign(url)} /></div>
+      </GlassObject>
+    </ObjectLayer> : bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
       onClose={() => setBulk(false)} onDone={(notice) => { setBulk(false); finishSelection(); refresh(); notify(notice); }} />,
   };
 }
 
 /** «Sell» on a selection: reads every beat of it, says what will happen and does it. */
 function BulkSell({ service, mutations, accountId, requireProfile, connect, onClose, onDone }: {
-  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: () => void;
+  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: Pending;
   onClose: () => void; onDone: (notice: Notice) => void;
 }) {
   const [all, setAll] = useState<SaleBeat[] | null>(null);
@@ -82,20 +92,20 @@ function BulkSell({ service, mutations, accountId, requireProfile, connect, onCl
     return () => { closed.current = true; controller.abort(); };
   }, [service]);
   const mine = useMemo(() => all?.filter((beat) => !beat.copy) ?? null, [all]);
-  const sell = async (prices: Prices, publish: boolean) => {
-    const beats = mine?.filter((beat) => beat.public || publish) ?? [];
+  const sell = async (prices: Prices, { makePublic, ...options }: SaleOptions & { makePublic: boolean }) => {
+    const beats = mine?.filter((beat) => beat.public || makePublic) ?? [];
     if (beats.some((beat) => !beat.public) && requireProfile?.()) { onClose(); return; }
     setProgress(0); setError(null);
     try {
-      const result = await sellBeats({ beats, tiers: listingTiers(prices), api: service, mutations, onProgress: setProgress, stopped: () => closed.current });
+      const result = await sellBeats({ beats, tiers: listingTiers(prices), options, api: service, mutations, onProgress: setProgress, stopped: () => closed.current });
       const text = bulkText(result);
-      onDone(result.sold ? successNotice(connect ? `${text}. Connect Stripe to start selling` : text) : errorNotice(text));
+      onDone(result.sold ? successNotice(connect ? `${text}. ${connect.todo} to start selling` : text) : errorNotice(text));
     } catch (cause) { setError(sellerErrorText(cause)); setProgress(null); }
   };
   return (
     <ObjectLayer kind="meta" onClose={onClose}>
       <SellMany initial={initial} beats={mine} copies={(all?.length ?? 0) - (mine?.length ?? 0)}
-        connect={connect && (() => { onClose(); connect(); })} progress={progress} error={error} onSell={(prices, publish) => void sell(prices, publish)} onClose={onClose} />
+        connect={connect && { ...connect, run: () => { onClose(); connect.run(); } }} progress={progress} error={error} onSell={(prices, options) => void sell(prices, options)} onClose={onClose} />
     </ObjectLayer>
   );
 }

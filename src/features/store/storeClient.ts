@@ -1,19 +1,19 @@
 // Cliente de la tienda para quien compra sin cuenta (`/store/v1/public`, docs/plans/tienda/CONTRATO.md): va como en los enlaces, sin
 // credenciales y con el token del pedido solo en el cuerpo. Lo cargan el perfil público y la página de un pedido (la entrada ligera): no importa
 // la galería ni la sesión. Con cuenta, buyerApi. Con la tienda apagada, toda ruta responde 404.
-import type { FileClass, LicenseTier } from "./licenses";
+import type { FileClass, LicenseTier, Samples } from "./licenses";
 import { ShareApiError, shareVisitor, type MediaSlot, type ShareApi, type ShareMediaAccess } from "../../share/shareApi";
 
 /** `null` = sin límite. */
 export interface LicenseLimits { audioStreams: number | null; sales: number | null; musicVideos: number | null; videoStreams: number | null; exclusive: boolean }
 export interface License { tier: LicenseTier; name: string; files: FileClass[]; priceMinor: number; term: string; limits: LicenseLimits }
 export interface Offer {
-  beatId: string; name: string; seller: { handle: string; name: string }; soldExclusive: boolean; termsVersion: string; buyerCountries: string[];
+  beatId: string; name: string; seller: { handle: string; name: string }; soldExclusive: boolean; samples: Samples; termsVersion: string; buyerCountries: string[];
   /** Licencias anteriores de este beat que siguen vivas: se dice antes de pagar una exclusiva. */ priorLicenses: number; licenses: License[];
 }
 export interface BeatPrice { fromMinor: number | null; soldExclusive: boolean }
 export interface CheckoutInput {
-  handle: string; beatId: string; tier: LicenseTier; priceMinor: number; /** Los que el comprador vio: si ya no son esos, 409 FILES_CHANGED. */ files: readonly FileClass[]; termsVersion: string; legalName: string; country: string;
+  handle: string; beatId: string; tier: LicenseTier; priceMinor: number; /** Los que el comprador vio: si ya no son esos, 409 FILES_CHANGED. */ files: readonly FileClass[]; /** Lo mismo: 409 SAMPLES_CHANGED. */ samples: Samples; termsVersion: string; legalName: string; country: string;
   /** Sin cuenta, obligatorio. */ email?: string;
 }
 export interface Checkout { orderId: string; checkoutUrl: string; orderPath: string }
@@ -22,7 +22,7 @@ export type OrderStatus = "PENDING" | "PAID" | "DISPUTED" | "REFUNDED" | "REVOKE
 export interface OrderFile { slot: MediaSlot; role: string | null; filename: string; mime: string | null; plainSize: number }
 export interface Order {
   orderId: string; status: OrderStatus; delivered: boolean; available: boolean; /** El id público del beat, el de su perfil. */ beatId: string; beatName: string; bpm: number | null; key: string | null; tier: LicenseTier; licenseName: string; amountMinor: number;
-  seller: { handle: string; name: string }; claimed: boolean; terms: { text: string }; files: OrderFile[];
+  seller: { handle: string; name: string }; claimed: boolean; license: { samples: Samples }; terms: { text: string }; files: OrderFile[];
 }
 
 /** Lo que el servidor respondió, venga de la ruta pública (ShareApiError) o de la de la cuenta (CatalogApiError). Un fallo de red no tiene código. */

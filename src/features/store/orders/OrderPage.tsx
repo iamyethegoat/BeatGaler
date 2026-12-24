@@ -8,6 +8,7 @@ import { ShareBrand, ShareGone, ShareSkeleton } from "../../../share/SharePackPa
 import type { ShareTransportRuntime } from "../../../share/shareTransport";
 import { buyPath, purchaseOfOrder } from "../buy/startedPurchase";
 import { FILE_NAME, money } from "../licenses";
+import { SamplesNote } from "../SamplesNote";
 import { isStoreNotFound, storeClient, type Order, type OrderFile, type StoreClient } from "../storeClient";
 import { LicenseText } from "./LicenseText";
 import { createOrderFiles, type OrderFiles } from "./orderFiles";
@@ -97,6 +98,7 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
   return <Shell>
     {wait ? <Head title={wait.title} text={wait.text} busy={wait.busy} /> : <Head title="Purchased" text="Your files are ready." cover={cover} />}
     <p className="bgb-order-what"><b>{order.beatName}</b><span>{order.licenseName} license · {money(order.amountMinor)} · <a href={`/${handle}`}>@{handle}</a></span></p>
+    {paid && <SamplesNote samples={order.license.samples} />}
     {ready && insideApp() && <InsideApp />}
     {paid && <List>
       {ready && order.files.filter(file => file.slot !== "ARTWORK").map(file => <FileRow key={file.slot} file={file} save={progress => files.save(order, file, progress)} />)}

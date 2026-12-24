@@ -12,17 +12,18 @@ Agreement no. {{order_id}} · Effective Date: {{date}} · Terms {{version}}
 | **Licensee** (the buyer) | {{buyer_name}} |
 | **Beat** | {{beat_title}} |
 | **Files** | {{files}} |
+| **Samples** | {{samples}} |
 | **Price** | {{price}}, paid once |
 
 This agreement is between the Licensor and the Licensee. BeatGaler provides the software used to make it. BeatGaler is not the seller and is not a party.
 
 ## 1. What the Licensee may do
 
-The Licensor grants the Licensee a {{exclusivity_lower}}, worldwide license to use the Beat to make {{song_count}} by adding vocals, lyrics or other original material (the "New Song"), and to release, sell, stream, perform and promote the New Song within the limits in section 2. Edits of the same song, such as a clean or radio version, count as the same New Song.
+The Licensor grants the Licensee {{exclusivity_lower}}, worldwide license to use the Beat to make {{song_count}} by adding vocals, lyrics or other original material (the "New Song"), and to release, sell, stream, perform and promote the New Song within the limits in section 2. Edits of the same song, such as a clean or radio version, count as the same New Song.
 
 The Licensee may let distributors, labels, stores and platforms do these things for the New Song. The Licensee may not otherwise transfer this license{{transfer_exception}}.
 
-{{exclusive_clause}}
+{{exclusive_clause}}{{samples_notice}}
 
 ## 2. Limits
 
@@ -70,17 +71,17 @@ The Licensee must credit "Prod. by @{{seller_handle}}" wherever credits can be s
 
 ## 8. Content ID
 
-{{content_id}}
+{{content_id}}{{samples_content_id}}
 
 ## 9. The Licensor's promises
 
 The Licensor promises that:
 
-- they made the Beat or have all the rights needed to grant this license;
-- the Beat contains no recording or composition by someone else without permission. Royalty-free sounds used under their own license are allowed;
-- nobody else has an exclusive license to the Beat on the Effective Date.
+- {{rights_promise}}
+- {{samples_promise}}
+- nobody else has an exclusive license to the Beat on the Effective Date.{{samples_clause}}
 
-If someone claims rights in the Beat, each side tells the other promptly. If the claim is valid, section 10 applies.
+If someone claims rights in the Beat, each side tells the other promptly. {{claim_clause}}
 
 ## 10. Refunds
 
@@ -127,7 +128,7 @@ Licensee: {{buyer_name}}, {{buyer_signed_at}}
 
 | Field | Basic, Premium, Trackout, Unlimited | Exclusive |
 |---|---|---|
-| `exclusivity` / `exclusivity_lower` | Non-exclusive license / non-exclusive | Exclusive license / exclusive |
+| `exclusivity` / `exclusivity_lower` | Non-exclusive license / a non-exclusive | Exclusive license / an exclusive |
 | `song_count` | one new song | one or more new songs |
 | `transfer_exception` | *(empty)* | , except together with the New Song and with all the duties in this agreement |
 | `sync_clause` | Use the New Song in films, series, games, ads or other people's videos. Music videos are allowed within section 2. | Use the Beat in films, series, games or ads without the New Song. |
@@ -163,3 +164,29 @@ The short summary shown before buying must say the same: "10 years", "As long as
 | Basic | The Licensee may not register the Beat or the New Song in YouTube Content ID or any similar system, and may not earn money from videos of the New Song. |
 | Premium, Trackout, Unlimited | The Licensee may not register the Beat or the New Song in YouTube Content ID or any similar system. The Licensee may earn money from videos of the New Song within the limits in section 2. If the Licensor's own Content ID claims one of those videos, the Licensor releases the claim within 5 business days after notice. |
 | Exclusive | The Licensee may register the New Song in YouTube Content ID or a similar system if the rules of that system allow it. The Beat on its own may not be registered. Earlier licensees may be using the same Beat legally: the Licensee releases any claim against them within 5 business days after notice. The Licensor removes the Beat from any such system within 5 business days after the Effective Date. |
+
+### Samples
+
+The producer says, beat by beat, whether it contains samples that are not cleared yet, and can name them. The same words go in the store, the contract and the order.
+
+| Field | No uncleared samples | Declared |
+|---|---|---|
+| `samples` | None that need to be cleared | Contains uncleared samples. See section 9 |
+| `rights_promise` | they made the Beat or have all the rights needed to grant this license; | they made everything in the Beat except the uncleared samples, or have all the rights needed to license it; |
+| `samples_promise` | the Beat contains no recording or composition by someone else without permission. Royalty-free sounds used under their own license are allowed. Selling the Beat without saying that it has a sample that is not cleared breaks this promise; | they told the Licensee before the purchase that the Beat contains uncleared samples. If the Licensee asks which ones, the Licensor says everything they know about them within 5 business days; |
+| `claim_clause` | If the claim is valid, section 10 applies. | If the claim is valid and is not about the uncleared samples, section 10 applies. |
+
+When the producer names them, `samples` and `samples_clause` add: "Named by the Licensor:" and the names.
+
+`samples_notice`, `samples_content_id` and `samples_clause` are empty when no samples are declared. When they are:
+
+**`samples_notice`:**
+> **The Beat contains uncleared samples. The Licensee must clear them before releasing the New Song. Section 9 explains it, and it applies before everything else in this agreement.**
+
+**`samples_content_id`:**
+> **Until the samples are cleared, the Licensee may not register the New Song in any of these systems or earn money from videos of it.**
+
+**`samples_clause`:**
+> **Uncleared samples.** The Beat uses parts of recordings or songs that belong to other people who have not given permission yet. This license covers only what belongs to the Licensor. It gives no rights in the samples, and the Licensor does not promise that their owners will give permission or at what price.
+
+> Before releasing, selling or streaming the New Song, or using it in any other way to earn money, the Licensee must get written permission from the owners of each sample, for both the recording and the composition, or take the samples out. The Licensee pays for that permission. If the Licensee uses the New Song without it, the Licensee answers for it, not the Licensor. Not getting permission is not a reason for a refund, unless the law says so.

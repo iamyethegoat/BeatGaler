@@ -24,7 +24,7 @@ const license = (tier: LicenseTier, name: string, priceMinor: number, more: Part
 });
 const EXCLUSIVE = license("EXCLUSIVE", "Exclusive", 49900, { files: ["MP3", "WAV", "STEMS", "PROJECT"], limits: { audioStreams: null, sales: null, musicVideos: null, videoStreams: null, exclusive: true } });
 const OFFER = {
-  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, termsVersion: "v1", buyerCountries: ["US", "MX"], priorLicenses: 2,
+  beatId: "b1", name: "Night Drive", seller: { handle: "maya", name: "Maya Sample" }, soldExclusive: false, samples: null, termsVersion: "v2", buyerCountries: ["US", "MX"], priorLicenses: 2,
   licenses: [license("BASIC", "Basic", 2900), license("PREMIUM", "Premium", 4950, { files: ["MP3", "WAV"] }), EXCLUSIVE],
 };
 const PAY = "https://pay.example.test/session", TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -152,7 +152,7 @@ it("without an account: sends what the buyer saw and wrote, remembers the purcha
   const { client, buyer, leave } = await sheet({}, { tier: "PREMIUM" });
   await fillIn();
   await press("Pay $49.50");
-  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, files: ["MP3", "WAV"], termsVersion: "v1", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
+  expect(client.checkout).toHaveBeenCalledWith({ handle: "maya", beatId: "b1", tier: "PREMIUM", priceMinor: 4950, files: ["MP3", "WAV"], samples: null, termsVersion: "v2", legalName: "Sam Sample", country: "US", email: "sam@example.com" });
   expect(buyer.checkout).not.toHaveBeenCalled();
   expect(leave).toHaveBeenCalledWith(PAY);
   expect(purchaseOfOrder(`/o/${TOKEN}`)).toMatchObject({ beatId: "b1", tier: "PREMIUM", account: false });
@@ -238,6 +238,38 @@ it("the stems were taken away with the sheet open: says what it brings now, asks
   await act(async () => { (field("accept") as HTMLInputElement).click(); });
   await press("Pay $199");
   expect(checkout.mock.calls.map(([input]) => input.files)).toEqual([["MP3", "WAV", "STEMS"], ["MP3", "WAV"]]);
+  expect(leave).toHaveBeenCalledWith(PAY);
+});
+
+const NOTICE = "Contains uncleared samples. Clear them before you release your song on Spotify or anywhere else.";
+it("a beat with uncleared samples: said while choosing, before paying and in what is accepted, with their names; no license is told as free of them", async () => {
+  const unlimited = license("UNLIMITED", "Unlimited", 19900, { limits: { ...EXCLUSIVE.limits, exclusive: false } });
+  const { client } = await sheet({ offer: vi.fn(async () => ({ ...OFFER, samples: { which: "Nina Simone, Sinnerman" }, licenses: [OFFER.licenses[0], unlimited, EXCLUSIVE] })) });
+  expect(document.querySelector(".bgb-beat")!.textContent).toContain("Contains uncleared samples");
+  expect([...document.querySelectorAll(".bgb-tiers button small:last-child")].map(item => item.textContent)).toEqual(["100K streams · 2K sales · 1 video", "Unlimited streams, sales and videos once cleared", "No limits once cleared, and nobody else can buy it"]);
+  await press(/^Exclusive/);
+  expect(document.querySelector(".bgb-pay")!.textContent).toContain(`${NOTICE}Samples: Nina Simone, Sinnerman`);
+  expect(document.querySelector(".bgb-accept")!.textContent).toContain("I will clear the samples before I release my song.");
+  await fillIn();
+  await press("Pay $499");
+  expect(client.checkout.mock.calls[0][0]).toMatchObject({ samples: { which: "Nina Simone, Sinnerman" } });
+});
+
+it("a beat without them says nothing about samples; if they are declared with the sheet open, it is told and accepted again", async () => {
+  const offers = [OFFER, { ...OFFER, samples: { which: null } }];
+  const checkout = vi.fn().mockRejectedValueOnce(refused(409, "SAMPLES_CHANGED", { samples: { which: null } })).mockResolvedValue({ orderId: "o1", checkoutUrl: PAY, orderPath: `/o/${TOKEN}` });
+  const { leave } = await sheet({ offer: vi.fn(async () => offers.shift()), checkout }, { tier: "PREMIUM" });
+  expect(page()).not.toMatch(/sample(s|d)|cleared/);
+  await fillIn();
+  await press("Pay $49.50");
+  expect(alertText()).toBe("What the producer says about samples changed. Check it and accept again.");
+  expect(page()).toContain(NOTICE);
+  expect(page()).not.toContain("Samples:");
+  await press("Pay $49.50");
+  expect(checkout).toHaveBeenCalledTimes(1); // not accepted yet
+  await act(async () => { (field("accept") as HTMLInputElement).click(); });
+  await press("Pay $49.50");
+  expect(checkout.mock.calls.map(([input]) => input.samples)).toEqual([null, { which: null }]);
   expect(leave).toHaveBeenCalledWith(PAY);
 });
 

@@ -25,7 +25,7 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-beat > :is(img, i) { flex: none; width: 56px; height: 56px; border-radius: var(--bg-r-12); object-fit: cover; background: var(--bg-fill-1); }
 .bgb-beat > div { min-width: 0; }
 .bgb-beat h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; overflow-wrap: anywhere; }
-.bgb-beat small { font-size: 13px; color: var(--bg-text-3); }
+.bgb-beat small { display: block; font-size: 13px; color: var(--bg-text-3); }
 
 /* A license: what it is and what it costs, the files it brings and its limits, a line each. */
 .bgb-tiers { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }

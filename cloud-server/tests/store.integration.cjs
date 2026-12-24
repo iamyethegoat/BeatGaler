@@ -60,7 +60,7 @@ test('comprar sin cuenta: precio y archivos los fija el servidor; firma, repetic
 
   // El cliente no decide nada: otro precio, otra versión de términos, sin aceptar o una licencia que no se vende → nada se crea.
   await rejects(s.buy(A, beat, 'PREMIUM', 100), 'PRICE_CHANGED', (e) => e.detail.priceMinor === 5500);
-  await rejects(s.buy(A, beat, 'PREMIUM', 5500, { termsVersion: 'v0' }), 'TERMS_CHANGED');
+  await rejects(s.buy(A, beat, 'PREMIUM', 5500, { termsVersion: 'v1' }), 'TERMS_CHANGED');
   await rejects(s.buy(A, beat, 'PREMIUM', 5500, { accept: 'yes' }), 'INPUT_INVALID');
   await rejects(s.buy(A, beat, 'TRACKOUT', 9900), 'NOT_FOR_SALE');
   await rejects(s.buy(A, beat, 'UNLIMITED', 19900), 'NOT_FOR_SALE');
@@ -232,6 +232,73 @@ test('stems opcionales: Unlimited y Exclusive se venden sin ellos; oferta, contr
   assert.deepEqual([undelivered.status, undelivered.refund_state, undelivered.delivered_at], ['REVOKED', 'DONE', null]);
 });
 
+test('samples sin limpiar: se declaran al vender, el comprador los ve y los acepta, el contrato lo dice y el pedido los congela', async () => {
+  const s = shop();
+  const A = await s.seller();
+  const beat = await s.forSale(A, 'Flip', { BASIC: null, EXCLUSIVE: null });
+  const other = await s.forSale(A, 'Clean', { BASIC: null });
+  const put = (beatId, samples, tiers = { BASIC: {}, EXCLUSIVE: {} }) => s.store.putListing({ ...hdrOf(A), beatId, tiers, ...(samples !== undefined && { samples }) }).then((r) => r.listing.samples);
+  const offer = (beatId) => s.store.offer({ handle: A.handle, beatId, limitKey: 'o' });
+  assert.deepEqual([(await offer(beat)).samples, (await s.store.getListing({ userId: A.userId, beatId: beat })).listing.samples], [null, null], 'nothing declared');
+
+  // Declarar: con cuáles o sin decirlo; sin mandar el dato, se queda; apagarlo lo borra.
+  const which = 'Nina Simone, Sinnerman';
+  assert.deepEqual([await put(beat, { which: ` Nina Simone, \n| {Sinnerman} ` }), await put(beat, undefined), await put(beat, {})], [{ which }, { which }, { which }]);
+  assert.deepEqual([await put(beat, { which: '' }), await put(beat, null), await put(beat, {}), await put(beat, { which })], [{ which: null }, null, { which: null }, { which }]);
+  for (const bad of [true, 'yes', [], { which: 5 }, { which: 'x'.repeat(201) }]) await rejects(put(beat, bad), 'INPUT_INVALID', (e) => e.detail.reason === 'SAMPLES');
+  assert.equal(await put(beat, undefined, {}).then((v) => v.which), which, 'it survives taking the beat off sale');
+  await put(beat, undefined);
+
+  const seen = await offer(beat);
+  assert.deepEqual([seen.samples, seen.licenses.map((l) => l.highlights[0]), (await offer(other)).samples], [{ which }, ['Contains uncleared samples.', 'Contains uncleared samples.'], null]);
+  assert.match((await s.store.termsPreview({ handle: A.handle, beatId: beat, tier: 'BASIC', limitKey: 'o' })).text, /Contains uncleared samples.*Nina Simone, Sinnerman/);
+
+  // Quien tenía la hoja abierta sin el aviso (o con otro) no paga sin verlo.
+  const orders = async () => (await one('SELECT count(*)::int AS n FROM store_orders')).n;
+  const before = await orders();
+  for (const samples of [null, undefined, { which: null }, { which: 'Something else' }]) await rejects(s.buy(A, beat, 'BASIC', 2900, { samples }), 'SAMPLES_CHANGED', (e) => assert.deepEqual(e.detail.samples, { which }) ?? true);
+  await rejects(s.buy(A, other, 'BASIC', 2900, { samples: { which } }), 'SAMPLES_CHANGED', (e) => e.detail.samples === null);
+  assert.equal(await orders(), before, 'a refusal leaves nothing behind');
+
+  const order = await s.buy(A, beat, 'BASIC', 2900);
+  await s.pay(order);
+  const frozen = await orderRow(order.orderId);
+  assert.match(frozen.terms_text, /gives no rights in the samples[\s\S]*Nina Simone, Sinnerman/);
+  // Cambiarla después no toca lo ya comprado.
+  await put(beat, null);
+  const opened = (await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order;
+  assert.deepEqual([opened.license.samples, opened.terms.text, opened.license.highlights[0]], [{ which }, frozen.terms_text, 'Contains uncleared samples.']);
+  const clean = await s.buy(A, beat, 'BASIC', 2900);
+  await s.pay(clean);
+  assert.deepEqual([(await s.delivery.open({ token: s.tokenOf(clean), originKey: 'o' })).order.license.samples, /uncleared samples/.test((await orderRow(clean.orderId)).terms_text)], [null, false]);
+});
+
+test('paso a la v2: quien firmó la v1 no vende hasta aceptar, sin volver a Stripe; lo que se estaba pagando y los pedidos v1 siguen como estaban', async () => {
+  const s = shop();
+  const A = await s.seller();
+  const beat = await s.forSale(A, 'Old terms', { BASIC: null });
+  const [done, paying] = [await s.buy(A, beat, 'BASIC', 2900), await s.buy(A, beat, 'BASIC', 2900)];
+  await s.pay(done);
+  // Un pedido tal como lo dejó la v1: su texto y su resumen, sin samples.
+  await pool.query('ALTER TABLE store_orders DISABLE TRIGGER USER');
+  await pool.query(`UPDATE store_orders SET terms_version = 'v1', terms_text = '# v1 contract', license_json = ((license_json::jsonb) - 'samples')::text WHERE order_id = $1`, [done.orderId]);
+  await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');
+  await pool.query("UPDATE store_sellers SET terms_version = 'v1' WHERE user_id = $1", [A.userId]);
+
+  const state = async () => (await s.store.sellerStatus({ userId: A.userId })).seller.state;
+  assert.deepEqual([await state(), (await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses, (await s.store.prices({ handle: A.handle, beatIds: [beat], limitKey: 'o' })).prices], ['SIGNATURE_REQUIRED', [], {}]);
+  await rejects(s.buy(A, beat, 'BASIC', 2900), 'NOT_FOR_SALE');
+  await s.pay(paying);
+  assert.equal((await orderRow(paying.orderId)).status, 'PAID', 'who was already paying gets the beat');
+  const old = (await s.delivery.open({ token: s.tokenOf(done), originKey: 'o' })).order;
+  assert.deepEqual([old.terms.version, old.terms.text, old.license.samples, old.files.length > 0], ['v1', '# v1 contract', null, true]);
+
+  // Aceptar es un paso: sin enlace de Stripe, y sus precios siguen ahí.
+  assert.deepEqual(await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v2' }), { url: null });
+  assert.deepEqual([await state(), (await s.store.prices({ handle: A.handle, beatIds: [beat], limitKey: 'o' })).prices[beat].fromMinor], ['READY', 2900]);
+  assert.ok((await s.buy(A, beat, 'BASIC', 2900)).orderId);
+});
+
 test('exclusiva: dos compradores a la vez → una sola reserva; quien paga segundo tras caducar la reserva recibe su dinero de vuelta', async () => {
   const s = shop();
   const A = await s.seller();
@@ -374,7 +441,7 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   assert.equal((await orderRow(idle.orderId)).status, 'EXPIRED');
   s.stripe.failNext = new (require('../store/stripe').StripeError)('account_invalid', { status: 400 });
   await rejects(s.buy(A, beat, 'PREMIUM', 4900), 'PAYMENT_PROVIDER_UNAVAILABLE');
-  assert.equal((await one("SELECT count(*)::int AS n FROM store_orders WHERE status = 'PENDING'")).n, 0);
+  assert.equal((await one("SELECT count(*)::int AS n FROM store_orders WHERE status = 'PENDING' AND seller_user_id = $1", [A.userId])).n, 0);
 
   // Cobrado y sin poder entregar: el vendedor manda el beat a la papelera mientras el comprador paga. Tras unos intentos la venta se anula
   // y el dinero vuelve solo; queda en el historial del pedido.
@@ -418,7 +485,7 @@ test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; si
   await rejects(s.store.putListing({ ...hdrOf(A), beatId: beat, tiers: { BASIC: { priceMinor: 99 } } }), 'INPUT_INVALID');
   await rejects(s.store.putListing({ ...hdrOf(A), beatId: beat, tiers: { GOLD: {} } }), 'INPUT_INVALID');
   // Sin perfil público no se abre tienda.
-  await rejects(s.store.startOnboarding({ userId: B.userId, country: 'US', legalName: 'No Profile', accept: true, termsVersion: 'v1' }), 'PROFILE_REQUIRED');
+  await rejects(s.store.startOnboarding({ userId: B.userId, country: 'US', legalName: 'No Profile', accept: true, termsVersion: 'v2' }), 'PROFILE_REQUIRED');
 
   // Privado → deja de ofrecerse (los precios se conservan) y no se puede poner a la venta; público otra vez → vuelve.
   await sharing(pool, A, beat, 'PRIVATE');
@@ -450,7 +517,7 @@ test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; si
   // Desconecta otra vez y Stripe ya no deja ver aquella cuenta: «Connect again» le abre una nueva en vez de fallar.
   await s.send('account.application.deauthorized', { id: 'ca_2' }, { account: A.account });
   s.stripe.fake.revoke(A.account);
-  const relink = await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v1' });
+  const relink = await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v2' });
   const fresh = (await one('SELECT provider_account_id FROM store_sellers WHERE user_id = $1', [A.userId])).provider_account_id;
   assert.ok(relink.url.includes(fresh) && fresh !== A.account);
   assert.equal((await s.store.refreshSeller({ userId: A.userId })).seller.state, 'READY');
@@ -497,15 +564,15 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   // La firma del productor: sin aceptar o con otra versión no hay tienda; queda la versión, la huella, la fecha, la IP y el navegador.
   const N = await nativeLibrary(pool);
   await createLibraryTx({ pool, authority: s.m.a, variant: 'test' }).mutate(N.userId, { era: N.era, epoch: N.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
-  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', termsVersion: 'v1' }), 'INPUT_INVALID', (e) => e.detail.reason === 'ACCEPT_REQUIRED');
-  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', accept: true, termsVersion: 'v0' }), 'TERMS_CHANGED');
-  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'FR', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE');
+  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', termsVersion: 'v2' }), 'INPUT_INVALID', (e) => e.detail.reason === 'ACCEPT_REQUIRED');
+  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'TERMS_CHANGED');
+  await rejects(s.store.startOnboarding({ userId: N.userId, country: 'FR', legalName: 'New Seller', accept: true, termsVersion: 'v2' }), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([s.stripe.accounts.length, (await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n], [0, 0]);
   // Un país de nuestra lista en el que Stripe no abre cuentas: el mismo aviso, dicho por Stripe, y no queda vendedor a medias.
   // (VE: Stripe no crea la cuenta; AR: la crea pero no la dejará cobrar.)
   const wide = shop({ sellers: 'MX,VE,AR' });
   for (const country of ['VE', 'AR']) {
-    await rejects(wide.store.startOnboarding({ userId: N.userId, country, legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE', (e) => e.status === 409 && e.detail.role === 'SELLER' && e.detail.provider === true);
+    await rejects(wide.store.startOnboarding({ userId: N.userId, country, legalName: 'New Seller', accept: true, termsVersion: 'v2' }), 'COUNTRY_NOT_AVAILABLE', (e) => e.status === 409 && e.detail.role === 'SELLER' && e.detail.provider === true);
   }
   assert.equal((await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n, 0);
   // Un productor concreto puede vender desde un país que sigue cerrado para los demás: solo él y solo desde ese país.
@@ -513,7 +580,7 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const O = await nativeLibrary(pool);
   await createLibraryTx({ pool, authority: s.m.a, variant: 'test' }).mutate(O.userId, { era: O.era, epoch: O.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
   const own = shop({ sellers: 'US', handles: ` @${(await handleOf(O)).toUpperCase()}:mx , nobody:MX` });
-  const sign = (lib, country) => own.store.startOnboarding({ userId: lib.userId, country, legalName: 'Own Seller', accept: true, termsVersion: 'v1' });
+  const sign = (lib, country) => own.store.startOnboarding({ userId: lib.userId, country, legalName: 'Own Seller', accept: true, termsVersion: 'v2' });
   await rejects(sign(N, 'MX'), 'COUNTRY_NOT_AVAILABLE');
   await rejects(sign(O, 'FR'), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([(await own.store.sellerStatus({ userId: O.userId })).sellerCountries, (await own.store.sellerStatus({ userId: N.userId })).sellerCountries], [['MX', 'US'], ['US']]);
@@ -538,17 +605,17 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const step1 = shop({ sellers: '', handles: `${await handleOf(O)}:MX` });
   const [mine, other] = [await step1.store.sellerStatus({ userId: O.userId }), await step1.store.sellerStatus({ userId: N.userId })];
   assert.deepEqual([mine.seller.state, mine.sellerCountries, other.seller, other.sellerCountries], ['READY', ['MX'], null, []]);
-  await assert.rejects(step1.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'Other Seller', accept: true, termsVersion: 'v1' }),
+  await assert.rejects(step1.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'Other Seller', accept: true, termsVersion: 'v2' }),
     (e) => e.code === 'COUNTRY_NOT_AVAILABLE' && e.status === 409 && e.detail.role === 'SELLER' && !e.detail.provider);
   const A = await s.seller('Ana Seller', 'mx'); const U = await s.seller('Uma Seller', 'us');
   const sig = await one('SELECT terms_version, terms_sha256, signed_at, signed_ip, signed_ua FROM store_sellers WHERE user_id = $1', [A.userId]);
-  assert.deepEqual([sig.terms_version, sig.terms_sha256, sig.signed_ip, sig.signed_ua, sig.signed_at instanceof Date], ['v1', licenses.SELLER_TERMS.sha256, '198.51.100.7', 'seller-agent', true]);
+  assert.deepEqual([sig.terms_version, sig.terms_sha256, sig.signed_ip, sig.signed_ua, sig.signed_at instanceof Date], ['v2', licenses.SELLER_TERMS.sha256, '198.51.100.7', 'seller-agent', true]);
   // Unas condiciones nuevas: quien firmó las viejas deja de vender hasta volver a firmar.
   const beat = await s.forSale(A, 'Legal', { BASIC: null, EXCLUSIVE: null }, { stems: true });
   const uBeat = await s.forSale(U, 'Legal US', { EXCLUSIVE: null }, { stems: true });
-  await pool.query("UPDATE store_sellers SET terms_version = 'v0' WHERE user_id = $1", [A.userId]);
+  await pool.query("UPDATE store_sellers SET terms_version = 'v1' WHERE user_id = $1", [A.userId]);
   assert.deepEqual([(await s.store.sellerStatus({ userId: A.userId })).seller.state, (await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses], ['SIGNATURE_REQUIRED', []]);
-  await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v1' });
+  await s.store.startOnboarding({ userId: A.userId, legalName: 'Ana Seller', accept: true, termsVersion: 'v2' });
   assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller.state, 'READY');
 
   // País del comprador: obligatorio y dentro de la lista; con la lista vacía la tienda está cerrada. Lo mismo para vender.
@@ -557,7 +624,7 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const closed = shop({ buyers: '', sellers: '' });
   await rejects(closed.buy(A, beat, 'BASIC', 2900), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([(await closed.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses, (await closed.store.sellerStatus({ userId: A.userId })).seller.state], [[], 'COUNTRY_NOT_AVAILABLE']);
-  await rejects(closed.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE');
+  await rejects(closed.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', accept: true, termsVersion: 'v2' }), 'COUNTRY_NOT_AVAILABLE');
   assert.equal((await one('SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1', [A.userId])).n, 0);
 
   // Exclusiva: nunca «perpetual»; 15 años si el productor está en México; y cuántas licencias anteriores siguen vivas, antes de pagar.
@@ -694,7 +761,7 @@ test('HTTP: bandera apagada → 404 en todo; encendida → oferta pública, chec
     assert.match((await on.call('POST', '/store/v1/public/terms', { headers: PUB, body: { handle: A.handle, beatId: beat, tier: 'BASIC' } })).body.text, /Basic/i);
     // Con sesión: sin ella 401; el importe que mande el cliente de más no cuenta.
     assert.equal((await on.call('POST', '/store/v1/checkout', { body: {} })).status, 401);
-    const input = { handle: A.handle, beatId: beat, tier: 'BASIC', priceMinor: 2900, termsVersion: 'v1', accept: true, legalName: 'Bo Buyer', country: 'US', amountMinor: 1, files: ['MP3'], sellerAccountId: 'acct_evil' };
+    const input = { handle: A.handle, beatId: beat, tier: 'BASIC', priceMinor: 2900, termsVersion: 'v2', accept: true, legalName: 'Bo Buyer', country: 'US', amountMinor: 1, files: ['MP3'], sellerAccountId: 'acct_evil' };
     // Los archivos que dice el cliente solo sirven para negarse si no son los que se entregan: nunca los cambian.
     const greedy = await on.call('POST', '/store/v1/checkout', { headers: { authorization: `Bearer ${B.userId}` }, body: { ...input, files: ['MP3', 'WAV', 'STEMS'] } });
     assert.deepEqual([greedy.status, greedy.body.code, greedy.body.detail.files], [409, 'FILES_CHANGED', ['MP3']]);

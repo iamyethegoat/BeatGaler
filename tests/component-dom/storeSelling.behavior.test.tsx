@@ -154,7 +154,7 @@ describe("Settings → Selling", () => {
     expect(connect().disabled).toBe(false);
     await press(connect());
     const sent = h.server.calls.at(-1)!;
-    expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v1", accept: true }]);
+    expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v2", accept: true }]);
     expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
     expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
   });
@@ -198,6 +198,17 @@ describe("Settings → Selling", () => {
     await pane({ seller: sellerOf("READY") });
     expect(prices()[0]).toBe("35");
   });
+  it("new Store Terms: it says nobody can buy and what is new; one box and one button open the store again, without going to Stripe", async () => {
+    const h = await pane({ seller: sellerOf("SIGNATURE_REQUIRED") });
+    expect(document.body.textContent).toMatch(/Nobody can buy your beats until you accept them.*beats with samples you haven't cleared, if you say so/);
+    expect(document.body.textContent).toContain("with my legal name, Alex Rivera");
+    expect(byText("Accept")!.disabled).toBe(true);
+    await press(document.querySelector('input[type="checkbox"]'));
+    await press(byText("Accept"));
+    expect(h.server.calls.filter((call) => call.method === "POST").map((call) => [call.path, call.body])).toEqual([["/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v2", accept: true }]]);
+    expect(h.go).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Ready to sell");
+  });
   it("the sales: what, which license, who, when, how much, and what is not a plain sale; the money itself is in Stripe", async () => {
     await pane({ seller: sellerOf("READY"), sales: [sale(), sale({ orderId: "o2", beatName: "Bloom", tier: "BASIC", amountMinor: 2900, status: "REFUNDED" })] });
     await press(byText("Sales"));
@@ -233,7 +244,7 @@ describe("«For sale» in Edit", () => {
     await g.openEdit("g0");
     await press(toggle("For sale"));
     await press(byText("Put on sale"));
-    expect(g.puts()).toEqual([["/beats/g0/listing", { tiers: { BASIC: { priceMinor: 2900 }, PREMIUM: { priceMinor: 4900 }, TRACKOUT: { priceMinor: 9900 }, UNLIMITED: { priceMinor: 19900 } }, includeProject: false }]]);
+    expect(g.puts()).toEqual([["/beats/g0/listing", { tiers: { BASIC: { priceMinor: 2900 }, PREMIUM: { priceMinor: 4900 }, TRACKOUT: { priceMinor: 9900 }, UNLIMITED: { priceMinor: 19900 } }, includeProject: false, samples: null }]]);
     expect(saleRow()!.textContent).toContain("From $29 · 4 licenses");
     await press(toggle("For sale"));
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
@@ -245,7 +256,7 @@ describe("«For sale» in Edit", () => {
     await press(toggle("For sale"));
     expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: Needs the WAV [blocked]", "Trackout: Needs the WAV and stems [blocked]", "Unlimited: Needs the WAV [blocked]", "Exclusive: Needs the WAV [blocked]"]);
     await press(byText("Put on sale"));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC"]), includeProject: false });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC"]), includeProject: false, samples: null });
     expect(saleRow()!.textContent).toContain("From $29 · 1 license");
   });
   it("MP3 and WAV: Unlimited and Exclusive are sold without stems, crossed out; only Trackout is blocked", async () => {
@@ -256,7 +267,7 @@ describe("«For sale» in Edit", () => {
     expect(crossedOut()).toEqual(["UNLIMITED", "EXCLUSIVE"]);
     await press(toggle("Sell Exclusive"));
     await press(byText("Put on sale"));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED", "EXCLUSIVE"]), includeProject: false });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED", "EXCLUSIVE"]), includeProject: false, samples: null });
     expect(saleRow()!.textContent).toContain("4 licenses");
   });
   it("adding the file from its line brings the license back as it usually is, also on a beat already on sale; Save is still needed", async () => {
@@ -269,7 +280,7 @@ describe("«For sale» in Edit", () => {
     expect(lines()).toEqual(["Basic: MP3 [on]", "Premium: MP3, WAV [on]", "Trackout: Needs stems [blocked]", "Unlimited: MP3, WAV, no stems [on]", "Exclusive: MP3, WAV, no stems [off]"]);
     expect(document.body.textContent).toContain("Save the beat to add the WAV.");
     await press(byText("Save", document.querySelector(".bgsl-window")!));
-    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED"]), includeProject: false });
+    expect(g.puts().at(-1)![1]).toEqual({ tiers: sent(["BASIC", "PREMIUM", "UNLIMITED"]), includeProject: false, samples: null });
   });
   it("a private beat is made public first, said and by one press; without Stripe the prices are kept and it says what is missing", async () => {
     const g = await mountGallery({ seller: null });
@@ -280,6 +291,73 @@ describe("«For sale» in Edit", () => {
     expect(g.patches).toEqual(["g2"]);
     expect(g.puts()).toHaveLength(1);
     expect(saleRow()!.textContent).toMatch(/Connect Stripe to start selling/);
+  });
+});
+
+describe("beats with samples that are not cleared", () => {
+  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Which samples?"]');
+  const SAMPLES = "Contains samples that are not cleared";
+  it("off at first; on, it can say which ones, and what the producer signs changes; the beat remembers it", async () => {
+    const g = await mountGallery();
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    expect(toggle(SAMPLES)!.getAttribute("aria-checked")).toBe("false");
+    expect(field()).toBeNull();
+    expect(document.body.textContent).toContain("it has no uncleared samples.");
+    await press(toggle(SAMPLES));
+    expect(document.body.textContent).toContain("Buyers will be told about the samples.");
+    expect(document.body.textContent).not.toMatch(/no uncleared samples|royalty/i);
+    write(field()!, "Nina Simone, Sinnerman");
+    await press(byText("Put on sale"));
+    expect(g.puts().at(-1)![1]).toMatchObject({ samples: { which: "Nina Simone, Sinnerman" } });
+    await press(byText("Prices"));
+    expect([toggle(SAMPLES)!.getAttribute("aria-checked"), field()!.value]).toEqual(["true", "Nina Simone, Sinnerman"]);
+    await press(toggle(SAMPLES));
+    await press(byText("Save", document.querySelector(".bgsl-window")!));
+    expect(g.puts().at(-1)![1]).toMatchObject({ samples: null });
+  });
+  it("on a selection, one switch for all and no line to fill in; off, it does not erase what a beat already said", async () => {
+    const g = await mountGallery();
+    await g.select("g0", "g1");
+    await press(byText("Sell"));
+    await press(byText("Put 2 beats on sale"));
+    expect(g.puts().every(([, body]) => !("samples" in (body as object)))).toBe(true);
+    await g.select("g0", "g1");
+    await press(byText("Sell"));
+    await press(toggle(SAMPLES));
+    expect(field()).toBeNull();
+    await press(byText("Put 2 beats on sale"));
+    expect(g.puts().slice(-2).map(([, body]) => (body as { samples: unknown }).samples)).toEqual([{}, {}]);
+  });
+});
+
+describe("new Store Terms, for who was already selling", () => {
+  const paused = () => document.body.textContent!.includes("Your store is paused");
+  it("the Gallery says it by itself; accepting opens the store there, and it is not asked again", async () => {
+    const g = await mountGallery({ seller: sellerOf("SIGNATURE_REQUIRED") });
+    expect(paused()).toBe(true);
+    await press(document.querySelector('input[type="checkbox"]'));
+    await press(byText("Accept"));
+    expect(paused()).toBe(false);
+    expect(document.body.textContent).toContain("Your store is open again");
+    expect(g.server.state.seller).toMatchObject({ state: "READY", signedTermsVersion: "v2" });
+  });
+  it("closed, it can wait: the beat itself says why nobody can buy it, and leads to it", async () => {
+    const g = await mountGallery({ seller: sellerOf("SIGNATURE_REQUIRED") });
+    await press(document.querySelector('[role="dialog"] [aria-label="Close"], .bg-object [aria-label="Close"]'));
+    expect(paused()).toBe(false);
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    expect(document.body.textContent).toContain("New Store TermsNobody can buy until you accept them");
+    await press(byText("Put on sale"));
+    expect(saleRow()!.textContent).toContain("Accept the new Store Terms to start selling");
+    await press(byText("Prices"));
+    await press(byText("Review"));
+    expect(byText("Accept")).toBeTruthy();
+  });
+  it("who never finished with Stripe is not interrupted", async () => {
+    await mountGallery({ seller: sellerOf("SIGNATURE_REQUIRED", { chargesEnabled: false }) });
+    expect(paused()).toBe(false);
   });
 });
 

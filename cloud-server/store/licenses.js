@@ -5,15 +5,17 @@
 // Cada productor pone el precio de cada licencia en cada beat; aquí solo está el sugerido.
 // Los archivos: `needs` son los que el beat debe tener para que la licencia se venda; `extras`, los que van incluidos si el beat los tiene.
 //
-// El texto del contrato es store/license-v1.en.md (lo que hay entre INICIO y FIN), copia del borrador legal del 24-dic-2026; las condiciones de
-// la tienda, store/store-terms.en.md. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
-// nueva (v2): un pedido guarda su texto ya rellenado y su SHA-256, y nunca se vuelve a generar; un productor vuelve a firmar.
+// `samples`: lo que el productor declaró de ese beat: null (nada sin limpiar) o { which: cuáles | null }.
+//
+// El texto del contrato es store/license-v2.en.md (lo que hay entre INICIO y FIN); las condiciones de la tienda, store/store-terms.en.md.
+// v2 (24-dic-2026) añade los beats con samples sin limpiar; los pedidos v1 conservan su texto. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
+// nueva: un pedido guarda su texto ya rellenado y su SHA-256, y nunca se vuelve a generar; un productor vuelve a firmar.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const TERMS_VERSION = 'v1';
+const TERMS_VERSION = 'v2';
 const CURRENCY = 'usd';
 const PRICE_MIN_MINOR = 100; // 1 US$
 const PRICE_MAX_MINOR = 1_000_000; // 10 000 US$ (el tope de PriceField en la Web)
@@ -64,19 +66,19 @@ const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest
 
 // ---------- los textos ----------
 const readText = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8').replace(/\r\n/g, '\n');
-const LICENSE_SOURCE = readText('license-v1.en.md');
+const LICENSE_SOURCE = readText('license-v2.en.md');
 const TEMPLATE = (() => {
   const found = /<!-- INICIO -->\n([\s\S]*?)\n<!-- FIN -->/.exec(LICENSE_SOURCE);
-  if (!found) throw new Error('license-v1.en.md: the contract must sit between INICIO and FIN');
+  if (!found) throw new Error('license-v2.en.md: the contract must sit between INICIO and FIN');
   return `${found[1].trim()}\n`;
 })();
 // En la exclusiva no hay límites de cantidad: el resto de la sección 2 (definiciones y «al llegar a un límite») se omite.
 const LIMITS_REST_RE = /\n\nThe limits are totals[\s\S]*?\{\{upgrade_note\}\}/;
-if (!LIMITS_REST_RE.test(TEMPLATE)) throw new Error('license-v1.en.md: section 2 changed shape');
+if (!LIMITS_REST_RE.test(TEMPLATE)) throw new Error('license-v2.en.md: section 2 changed shape');
 // Lo que firma el productor al activar las ventas: la plantilla del contrato y las condiciones de la tienda, con una sola versión y huella.
 const SELLER_TERMS = Object.freeze({ version: TERMS_VERSION, sha256: sha256(`${TEMPLATE}\n${readText('store-terms.en.md')}`) });
 
-// Los valores de cada licencia, tal como los fija license-v1.en.md («Values for each license»; una prueba comprueba que coinciden).
+// Los valores de cada licencia, tal como los fija license-v2.en.md («Values for each license»; una prueba comprueba que coinciden).
 const TEXT = Object.freeze({
   songCount: ['one new song', 'one or more new songs'],
   transferException: ['', ', except together with the New Song and with all the duties in this agreement'],
@@ -97,7 +99,25 @@ const TEXT = Object.freeze({
     REGISTER: 'The Licensee may register the New Song in YouTube Content ID or a similar system if the rules of that system allow it. The Beat on its own may not be registered. Earlier licensees may be using the same Beat legally: the Licensee releases any claim against them within 5 business days after notice. The Licensor removes the Beat from any such system within 5 business days after the Effective Date.',
   }),
   noLimits: 'There are no limits of quantity.',
+  // [sin samples declarados, con samples sin limpiar]
+  samples: Object.freeze({
+    label: ['None that need to be cleared', 'Contains uncleared samples. See section 9'],
+    named: 'Named by the Licensor:',
+    notice: '**The Beat contains uncleared samples. The Licensee must clear them before releasing the New Song. Section 9 explains it, and it applies before everything else in this agreement.**',
+    contentId: '**Until the samples are cleared, the Licensee may not register the New Song in any of these systems or earn money from videos of it.**',
+    rights: ['they made the Beat or have all the rights needed to grant this license;', 'they made everything in the Beat except the uncleared samples, or have all the rights needed to license it;'],
+    promise: [
+      'the Beat contains no recording or composition by someone else without permission. Royalty-free sounds used under their own license are allowed. Selling the Beat without saying that it has a sample that is not cleared breaks this promise;',
+      'they told the Licensee before the purchase that the Beat contains uncleared samples. If the Licensee asks which ones, the Licensor says everything they know about them within 5 business days;',
+    ],
+    clause: [
+      '**Uncleared samples.** The Beat uses parts of recordings or songs that belong to other people who have not given permission yet. This license covers only what belongs to the Licensor. It gives no rights in the samples, and the Licensor does not promise that their owners will give permission or at what price.',
+      'Before releasing, selling or streaming the New Song, or using it in any other way to earn money, the Licensee must get written permission from the owners of each sample, for both the recording and the composition, or take the samples out. The Licensee pays for that permission. If the Licensee uses the New Song without it, the Licensee answers for it, not the Licensor. Not getting permission is not a reason for a refund, unless the law says so.',
+    ],
+    claim: ['If the claim is valid, section 10 applies.', 'If the claim is valid and is not about the uncleared samples, section 10 applies.'],
+  }),
 });
+const SAMPLES_HIGHLIGHT = 'Contains uncleared samples.';
 
 // El plazo de una licencia según el país del productor (ISO de 2 letras). → { key, label, clause, years | null }
 function termOf(tier, sellerCountry) {
@@ -121,12 +141,12 @@ function limitLines(tier) {
 const FILE_LABEL = Object.freeze({ MP3: 'MP3', WAV: 'WAV', STEMS: 'Track stems', PROJECT: 'Project file' });
 
 // Lo que la Web pinta de una licencia (hoja «Choose a license»). No lleva precio: el precio es del beat (offer). `files`: los de filesOf.
-function summaryOf(tier, { files, sellerCountry = null } = {}) {
+function summaryOf(tier, { files, sellerCountry = null, samples = null } = {}) {
   const l = licenseOf(tier);
   const term = termOf(tier, sellerCountry);
   return {
-    tier, name: l.name, files: [...files], suggestedPriceMinor: l.suggestedPriceMinor,
-    limits: { ...l.limits, ...COMMON, termYears: term.years }, term: term.label, highlights: [...limitLines(tier), `Term: ${term.label}.`], termsVersion: TERMS_VERSION,
+    tier, name: l.name, files: [...files], samples, suggestedPriceMinor: l.suggestedPriceMinor,
+    limits: { ...l.limits, ...COMMON, termYears: term.years }, term: term.label, highlights: [...(samples ? [SAMPLES_HIGHLIGHT] : []), ...limitLines(tier), `Term: ${term.label}.`], termsVersion: TERMS_VERSION,
   };
 }
 
@@ -136,8 +156,8 @@ function countryName(code) {
 }
 
 // El contrato de una venta (Markdown), ya rellenado, con su huella. `files`: los de filesOf; `date`: el momento de la aceptación del comprador; `sellerSignedAt`:
-// cuándo firmó el productor las condiciones; `priorLicenses`: licencias anteriores de ese beat que siguen vivas (solo sale en la exclusiva).
-function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0 } = {}) {
+// cuándo firmó el productor las condiciones; `samples`: lo declarado de ese beat; `priorLicenses`: licencias anteriores de ese beat que siguen vivas (solo sale en la exclusiva).
+function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sellerSignedAt, buyerName, beatTitle, priceMinor, date, orderId, priorLicenses = 0, samples = null } = {}) {
   const l = licenseOf(tier);
   const text = (v, field) => {
     if (typeof v !== 'string' || !v.trim() || /[{}|\r\n]/.test(v)) throw new TypeError(`renderTerms: ${field} must be a one-line text without braces`);
@@ -149,8 +169,10 @@ function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sel
   if (typeof sellerCountry !== 'string' || !/^[A-Z]{2}$/.test(sellerCountry)) throw new TypeError('renderTerms: sellerCountry must be an ISO country code');
   for (const [d, field] of [[date, 'date'], [sellerSignedAt, 'sellerSignedAt']]) if (!Number.isFinite(new Date(d ?? NaN).getTime())) throw new TypeError(`renderTerms: ${field} must be a valid date`);
   const x = l.limits.exclusive ? 1 : 0;
+  const s = samples ? 1 : 0;
+  const named = samples?.which ? ` ${TEXT.samples.named} ${text(samples.which, 'samples').replace(/\.$/, '')}.` : '';
   const values = {
-    license_name: l.name, version: TERMS_VERSION, exclusivity: x ? 'Exclusive license' : 'Non-exclusive license', exclusivity_lower: x ? 'exclusive' : 'non-exclusive',
+    license_name: l.name, version: TERMS_VERSION, exclusivity: x ? 'Exclusive license' : 'Non-exclusive license', exclusivity_lower: x ? 'an exclusive' : 'a non-exclusive',
     order_id: text(orderId, 'orderId'), date: new Date(date).toISOString().slice(0, 10),
     seller_name: text(sellerName, 'sellerName'), seller_handle: text(sellerHandle, 'sellerHandle'), seller_country: countryName(sellerCountry), buyer_name: text(buyerName, 'buyerName'),
     beat_title: text(beatTitle, 'beatTitle'), price: money(priceMinor), files: files.map((f) => FILE_LABEL[f]).join(', '),
@@ -158,6 +180,9 @@ function renderTerms({ tier, files, sellerName, sellerHandle, sellerCountry, sel
     exclusive_clause: TEXT.exclusiveClause[x], prior_licenses: String(priorLicenses), upgrade_note: TEXT.upgradeNote,
     limits: x ? TEXT.noLimits : limitLines(tier).map((line) => `- ${line}`).join('\n'), term_clause: termOf(tier, sellerCountry).clause,
     writer_share: String(COMMON.writerSharePercent), content_id: TEXT.contentId[l.limits.contentId],
+    samples: `${TEXT.samples.label[s]}${named && `.${named}`}`, rights_promise: TEXT.samples.rights[s], samples_promise: TEXT.samples.promise[s], claim_clause: TEXT.samples.claim[s],
+    samples_notice: s ? `\n\n${TEXT.samples.notice}` : '', samples_content_id: s ? ` ${TEXT.samples.contentId}` : '',
+    samples_clause: s ? `\n\n${TEXT.samples.clause[0]}${named}\n\n${TEXT.samples.clause[1]}` : '',
     seller_signed_at: stamp(sellerSignedAt), buyer_signed_at: stamp(date),
   };
   let out = x ? TEMPLATE.replace(LIMITS_REST_RE, '') : TEMPLATE;

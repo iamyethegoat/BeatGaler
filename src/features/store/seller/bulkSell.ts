@@ -2,13 +2,13 @@
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import type { SaleBeat } from "./selectedBeats";
-import type { ListingTiers, SellerApi } from "./sellerApi";
+import type { ListingTiers, SaleOptions, SellerApi } from "./sellerApi";
 
 const AT_ONCE = 4;
 export interface BulkResult { sold: number; /** Kept private by their folder. */ inFolder: number; failed: number }
 
-export async function sellBeats({ beats, tiers, api, mutations, onProgress, stopped = () => false }: {
-  /** Mine and public, or private ones to make public first. */ beats: readonly SaleBeat[]; tiers: ListingTiers; api: Pick<SellerApi, "sell">; mutations: Pick<CatalogMutations, "patchBeat">;
+export async function sellBeats({ beats, tiers, options, api, mutations, onProgress, stopped = () => false }: {
+  /** Mine and public, or private ones to make public first. */ beats: readonly SaleBeat[]; tiers: ListingTiers; options?: SaleOptions; api: Pick<SellerApi, "sell">; mutations: Pick<CatalogMutations, "patchBeat">;
   onProgress?: (done: number) => void; /** The window was closed: what is under way ends and nothing else starts. */ stopped?: () => boolean;
 }): Promise<BulkResult> {
   const result: BulkResult = { sold: 0, inFolder: 0, failed: 0 };
@@ -22,7 +22,7 @@ export async function sellBeats({ beats, tiers, api, mutations, onProgress, stop
         return;
       }
     }
-    try { await api.sell(beat.id, tiers); result.sold++; }
+    try { await api.sell(beat.id, tiers, options); result.sold++; }
     catch (error) {
       if (error instanceof CatalogApiError && error.status === 401) throw error;
       result.failed++;
