@@ -12,7 +12,7 @@ cd "$(git rev-parse --show-toplevel)"
 REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; FILE=/etc/beatgaler-production.env; DB=galer-cloud-prod
 # Lo que `env` enseña: banderas y destinos de avisos, nunca claves ni URLs con credenciales.
 SHOWN='^(export )?BEATGALER_([A-Z0-9_]+_ENABLED|MODERATION_ALERT_TO|MAIL_PROVIDER)='
-SAFE_VALUE='^[A-Za-z0-9@._+:/-]{0,200}$'
+SAFE_VALUE='^[A-Za-z0-9@._+:/,-]{0,200}$'
 SAFE_ARG='^[A-Za-z0-9@._+:/=-]{1,200}$'
 
 run() { # $1 = comando bash para la instancia
