@@ -1,3 +1,4 @@
+import type { Facts } from "../features/import/beatFacts";
 import type { AppSettings, Beat } from "../types";
 
 export interface PlatformPreferencesPort {
@@ -73,6 +74,8 @@ export interface PlatformImportPort {
   preparedFiles(beatId: string): Promise<PlatformImportSlotFiles>;
   /** Why preparing the beat's files failed, once it has; null while it goes on or after it worked. */
   preparationFailure(beatId: string): Error | null;
+  /** The BPM and key its audio says for what is still missing, while it is being listened to; null before, after, and on a phone. */
+  hearing(beatId: string): Promise<Facts> | null;
   pickSlotFile(beatId: string, kind: PlatformImportSlotKind): Promise<File | null>;
   releaseBeat(beatId: string): void;
 }

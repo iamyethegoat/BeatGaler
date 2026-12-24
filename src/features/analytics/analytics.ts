@@ -37,6 +37,8 @@ export type AnalyticsEvent =
   // Usarla. `place`: «guest» o «gallery». `beat_added` dice de dónde vino (`source`: single, folder, guest) y con cuántos queda (`beats`).
   | "add_opened" | "review_opened" | "beat_added" | "beat_played" | "beat_shared"
   | "folder_read" | "folder_finished"
+  // Desde el teléfono se pidió por correo la dirección de la app, para seguir en la computadora.
+  | "app_link_sent"
   | "beat_limit_reached" | "plans_viewed" | "checkout_started" | "checkout_ended"
   // Entrada sin registro (O2-7). Solo cuentan pasos: nunca llevan nombres ni datos de un beat.
   | "guest_gallery_opened" | "guest_beat_added" | "guest_second_beat_attempted" | "guest_migration_completed" | "guest_migration_failed";

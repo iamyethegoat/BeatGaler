@@ -52,6 +52,8 @@ function publicPlanCatalog(catalog, priced) {
       quotas: {
         max_beats: plan.quotas.max_beats,
         max_project_zip_bytes: plan.quotas.max_project_zip_bytes,
+        max_quick_packs: plan.quotas.max_quick_packs,
+        youtube_uploads_per_month: plan.quotas.youtube_uploads_per_month,
       },
       price: monthly ? publicPrice(monthly, catalog.currency)
         : { amount_minor: 0, currency: catalog.currency, interval: null, offer_id: null },

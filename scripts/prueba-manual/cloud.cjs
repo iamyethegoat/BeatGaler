@@ -53,6 +53,7 @@ const KIND_ES = {
   password_reset: 'Código para restablecer la contraseña (6 cifras, un solo uso, caduca en 15 min; escríbelo con este correo)',
   email_change_confirmation: 'Código para confirmar el correo nuevo (6 cifras, un solo uso, caduca en 15 min)',
   email_changed_notice: 'Aviso: el correo de la cuenta cambió',
+  app_link: 'Enlace para abrir la app en la computadora',
 };
 function deliver({ kind, to, token }) {
   const item = { n: mailbox.length + 1, at: new Date().toISOString(), kind: String(kind), to: String(to || ''), code: token ? String(token) : '' };

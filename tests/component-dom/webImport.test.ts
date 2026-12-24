@@ -1,18 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWebImportCandidate, webImportPort } from "../../src/platform/webImport";
+import { PHONE_QUERY } from "../../src/lib/phone";
+import { suggestBeatFacts } from "../../src/features/analysis/suggestBeatFacts";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 
 vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
+const id3 = vi.hoisted(() => ({ tags: {} as Record<string, string> }));
+vi.mock("../../src/features/analysis/suggestBeatFacts", () => ({ suggestBeatFacts: vi.fn(async () => ({ bpm: null, key: null })) }));
 vi.mock("../../src/lib/id3BrowserParser", () => ({
   browserId3Reader: {
     read: (_file: File, callbacks: import("../../src/lib/id3BrowserParser").BrowserId3Handlers) => {
-      callbacks.onSuccess({ tags: { TBPM: "140", TKEY: "Cm", genre: "Trap; Dark" } });
+      callbacks.onSuccess({ tags: id3.tags });
     },
   },
 }));
 
 describe("BeatGaler Web single-beat import", () => {
   beforeEach(() => {
+    id3.tags = { TBPM: "140", TKEY: "Cm", genre: "Trap; Dark" };
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       value: vi.fn(() => "blob:beat-preview"),
@@ -40,12 +45,40 @@ describe("BeatGaler Web single-beat import", () => {
 
     const hydrated = await candidate.hydrated;
     expect(hydrated.bpm).toBe("140");
-    expect(hydrated.key).toBe("Cm");
+    expect(hydrated.key).toBe("cm");
     expect(hydrated.tags).toEqual(["trap", "dark"]);
 
     webImportPort.releaseBeat(candidate.beat.id);
     expect(webImportPort.fileForBeat(candidate.beat.id)).toBeNull();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:beat-preview");
+  });
+
+  it("opens with the BPM and key of the file's name; the file's own tags win over them", async () => {
+    const named = createWebImportCandidate(new File(["a"], "Dark 150 F#m.mp3", { type: "audio/mpeg" }));
+    expect(named.beat).toMatchObject({ bpm: "150", key: "f#m" });
+    expect(await named.hydrated).toMatchObject({ bpm: "140", key: "cm" });
+    id3.tags = {};
+    expect(await createWebImportCandidate(new File(["a"], "Dark 150 F#m.mp3", { type: "audio/mpeg" })).hydrated).toMatchObject({ bpm: "150", key: "f#m" });
+  });
+
+  it("listens to the audio only for what is missing, without anyone waiting; a phone never does", async () => {
+    id3.tags = { TBPM: "140" };
+    const listen = vi.mocked(suggestBeatFacts).mockClear().mockResolvedValue({ bpm: null, key: { value: "am", source: "audio", review: false, alternatives: [] } });
+    const file = new File(["a"], "Night Drive.mp3", { type: "audio/mpeg" });
+    const { beat, hydrated } = createWebImportCandidate(file);
+    const hearing = webImportPort.hearing(beat.id);
+    expect(await hydrated).toMatchObject({ bpm: "140", key: "" });
+    webImportPort.releaseBeat(beat.id); // saved before it was heard
+    expect(await hearing).toEqual({ bpm: "", key: "am" });
+    expect(listen).toHaveBeenCalledWith(expect.objectContaining({ file, tags: { bpm: "140", key: "" } }));
+
+    listen.mockClear();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_QUERY }));
+    const phone = createWebImportCandidate(file);
+    await phone.hydrated;
+    expect(webImportPort.hearing(phone.beat.id)).toBeNull();
+    expect(listen).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("keeps the original WAV and prepares a generated MP3 as MASTER and playback source", async () => {

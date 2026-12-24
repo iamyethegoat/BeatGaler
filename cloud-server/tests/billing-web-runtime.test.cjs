@@ -80,7 +80,8 @@ test('Web catalog publishes the exact V1 prices and quotas without provider conf
   assert.deepEqual(plans.map(plan => plan.checkout_available), [false, false, false]);
   assert.equal(JSON.stringify(plans).includes('productId'), false);
   assert.equal(JSON.stringify(plans).includes('priceId'), false);
-  assert.equal(JSON.stringify(plans).includes('youtube'), false);
+  // The plan cards announce these from the plan definitions.
+  assert.deepEqual(plans.map(({ quotas }) => [quotas.max_quick_packs, quotas.youtube_uploads_per_month]), [[3, 31], [20, 60], [50, null]]);
   assert.throws(() => runtime.provider(), WebBillingUnavailableError);
 });
 

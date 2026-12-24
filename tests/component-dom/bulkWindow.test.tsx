@@ -7,7 +7,7 @@ import type { BulkState } from "../../src/features/import/bulk/bulkImport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const beat = (id: string) => ({ id, name: id, mp3: id, wav: null, project: null, stems: [], tags: [] });
-const base: BulkState = { phase: "ready", open: true, beats: [beat("Luna"), beat("Sol")], leftOut: [{ id: "x", name: "Mar.flac", why: "Only MP3 and WAV for now", beat: null }], used: 0, added: 0, settled: 0, detect: true, listening: 0, remaining: [], notes: [], stopping: false, full: false, error: null };
+const base: BulkState = { phase: "ready", open: true, beats: [beat("Luna"), beat("Sol")], leftOut: [{ id: "x", name: "Mar.flac", why: "Only MP3 and WAV for now", beat: null }], used: 0, added: 0, settled: 0, picked: false, detect: true, listening: 0, remaining: [], notes: [], stopping: false, full: false, error: null };
 let root: Root; let host: HTMLElement;
 beforeEach(() => { host = document.body.appendChild(document.createElement("div")); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
@@ -39,6 +39,15 @@ describe("BulkWindow", () => {
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Add")).toBe(false);
     press("Upgrade"); press("Choose another folder");
     expect(onUpgrade).toHaveBeenCalled(); expect(onChooseFolder).toHaveBeenCalled();
+  });
+  it("archivos elegidos en un teléfono: no habla de carpetas ni ofrece escuchar el audio", () => {
+    const { bulk, press } = mount({ picked: true, used: 19 }, 20);
+    expect(host.textContent).toContain("You chose 2 beats. You have room for 1.");
+    expect(host.textContent).not.toMatch(/folder/i);
+    press("Close");
+    expect(bulk.hide).toHaveBeenCalled();
+    mount({ picked: true });
+    expect(host.textContent).not.toContain("Find BPM and key");
   });
   it("subiendo: avisa al cerrar la pestaña, se puede parar o seguir navegando con la píldora", () => {
     const { bulk, press } = mount({ phase: "uploading", settled: 1 });

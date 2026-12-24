@@ -55,6 +55,20 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
+it("what is read from the file later fills the review, except the fields the person already touched", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  cleanup = async () => act(async () => root.unmount());
+  const show = (over: Partial<Beat>) => act(async () => root.render(<Drawer beat={{ ...beat(), ...over }} mode="edit" reviewInfo={{ current: 1, total: 1 }} onClose={() => undefined} onReleaseAudio={() => undefined} />));
+  const field = (label: string) => [...host.querySelectorAll("label")].find((l) => l.querySelector("small")?.textContent === label)!.querySelector("input")!;
+  await show({ bpm: "150", key: "" }); // the file's name
+  await show({ bpm: "140", key: "" }); // its tags
+  expect(field("BPM").value).toBe("140");
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field("BPM"), ""); field("BPM").dispatchEvent(new Event("input", { bubbles: true })); });
+  await show({ bpm: "141", key: "am" }); // its audio
+  expect([field("BPM").value, field("Key").value]).toEqual(["", "am"]);
+});
+
 describe("Review Beat Web Save progress", () => {
   it("keeps Review saving until the durable commit resolves and renders byte progress", async () => {
     let finish!: () => void;

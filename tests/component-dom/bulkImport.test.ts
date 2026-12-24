@@ -5,10 +5,10 @@ import JSZip from "jszip";
 import { describe, expect, it, vi } from "vitest";
 import { createBulkImport, roomFor, type BulkPorts } from "../../src/features/import/bulk/bulkImport";
 import { readFilenameHints } from "../../src/features/analysis/filenameHints";
-import { fillDetails } from "../../src/features/library/catalog/useBulkImport";
+import { fillDetails } from "../../src/features/import/beatFacts";
 import { readProjectDetails } from "../../src/features/import/bulk/beatDetails";
 import { freeName, planFolder } from "../../src/features/import/bulk/bulkPlan";
-import { droppedFolder, type FolderFile } from "../../src/features/import/bulk/folderFiles";
+import { droppedFolder, pickedFiles, type FolderFile } from "../../src/features/import/bulk/folderFiles";
 import { packProject } from "../../src/features/import/bulk/projectPackage";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { UnconvertibleWavError } from "../../src/features/import/unconvertibleWavError";
@@ -242,6 +242,17 @@ describe("BPM y tonalidad por el audio", () => {
     expect(bulk.getSnapshot()).toMatchObject({ added: 3, remaining: [], notes: [] });
     expect((ports.fillDetails as ReturnType<typeof vi.fn>).mock.calls).toEqual([["id-CCC", { bpm: "", key: "cm" }]]);
     expect(vi.mocked(reportError).mock.calls.map(([error]) => (error as Error).message)).toEqual(["x"]); // the failure is recorded, not shown
+  });
+  it("los archivos elegidos uno a uno entran todos con su nombre, un MP3 y su WAV juntos, y sin escuchar su audio", async () => {
+    const { bulk, ports } = setup({ library: async () => ({ names: new Set(["sol"]), used: 1 }) });
+    const files = pickedFiles([f("Luna 140bpm.mp3").file, f("Corto.mp3", 20_000).file, f("Sol.mp3").file, f("Luna 140bpm.wav").file, f("corto.mp3").file]);
+    await bulk.read(files, true);
+    expect(bulk.getSnapshot().beats.map((b) => b.name)).toEqual(["Luna 140bpm", "Corto", "corto 2"]);
+    expect(bulk.getSnapshot().leftOut.map((x) => x.why)).toEqual(["Already in your library"]);
+    await bulk.start();
+    expect(bulk.getSnapshot()).toMatchObject({ phase: "done", added: 3 });
+    expect((ports.importBeat as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ beat: { bpm: "140" }, files: { master: { name: "Luna 140bpm.mp3" }, wav: { name: "Luna 140bpm.wav" } } });
+    expect(ports.listen).not.toHaveBeenCalled();
   });
   it("nunca pisa lo que el dueño escribió mientras tanto", async () => {
     const patchBeat = vi.fn(async () => ({ status: "ok" }) as never), with_ = (beat: object) => ({ patchBeat, getBeat: async () => ({ state: "ACTIVE", version: "7", bpm: "", key: "", ...beat }) as never });

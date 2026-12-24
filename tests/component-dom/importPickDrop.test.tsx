@@ -115,7 +115,7 @@ describe("AddBeatModal(initialFile)", () => {
   beforeEach(() => { vi.clearAllMocks(); host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
   const candidate = (name: string) => { const beat = { id: `drop_${name}`, name: name.replace(/\.[^.]+$/, ""), mp3_path: name, tags: [] } as unknown as Beat; port.fromFile.mockReturnValue({ beat, hydrated: Promise.resolve(beat) }); port.fileForBeat.mockReturnValue(new File([], name)); return beat; };
-  const mountModal = (file: File, onAdd = vi.fn(), onClose = vi.fn()) => { act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} existingBeats={[]} maxNameChars={50} initialFile={file} />); }); return { onAdd, onClose }; };
+  const mountModal = (file: File, onAdd = vi.fn(), onClose = vi.fn()) => { act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} onSeveral={vi.fn()} maxNameChars={50} initialFile={file} />); }); return { onAdd, onClose }; };
   it("archivo soltado con nombre válido: se importa por el mismo flujo (onAdd con el beat) y cierra", async () => {
     const beat = candidate("Soltado corto.mp3"); const { onAdd, onClose } = mountModal(mp3("Soltado corto.mp3"));
     await act(async () => { await Promise.resolve(); });

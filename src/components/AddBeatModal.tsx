@@ -15,16 +15,17 @@ interface Props {
   /** `hydrated` (flujo web de un archivo): ID3 / WAV→MP3 listos; el catálogo los espera antes de importar. */
   onAdd: (beats: Beat[], hydrated?: Promise<Beat>[]) => void;
   onCandidateHydrated?: (beat: Beat) => void;
-  existingBeats: Beat[];
   /** Si se define, el nombre del beat no puede superarlo (code points): se pide editarlo antes de subir. Sin definir = flujo actual sin cambios. */
   maxNameChars?: number;
   /** Archivo soltado (arrastrar y soltar): entra por el MISMO flujo que «Choose MP3 or WAV» (validación de nombre incluida). */
   initialFile?: File;
+  /** A phone picks several files at once: more than one go in together. */
+  onSeveral: (files: File[]) => void;
   /** Offers to add a whole folder. */
   onChooseFolder?: () => void;
 }
 
-export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxNameChars, initialFile, onChooseFolder }: Props) {
+export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxNameChars, initialFile, onSeveral, onChooseFolder }: Props) {
   const phone = usePhone();
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -41,18 +42,17 @@ export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxN
     finally { setImporting(false); }
   }, [initialFile]);
 
-  const finishCandidates = (candidates: PlatformImportCandidate[], beats = candidates.map(candidate => candidate.beat)) => {
+  const finishCandidate = (candidate: PlatformImportCandidate, beat: Beat) => {
     // Review opens while WAV conversion and metadata hydration run in the background.
     handedOff.current = true;
-    onAdd(beats, candidates.map(candidate => candidate.hydrated));
+    onAdd([beat], [candidate.hydrated]);
     onClose();
-    for (const candidate of candidates) void candidate.hydrated.then(onCandidateHydrated).catch(error => {
+    void candidate.hydrated.then(onCandidateHydrated).catch(error => {
       if (platform.importer.fileForBeat(candidate.beat.id)) {
         void appAlert({ title: "Import failed", message: String(error), danger: true });
       }
     });
   };
-  const finishCandidate = (candidate: PlatformImportCandidate, beat: Beat) => finishCandidates([candidate], [beat]);
   // Cancelar o cerrar con un candidato pendiente libera el archivo elegido (el original nunca se modifica).
   const closeModal = () => {
     if (pending && !handedOff.current) platform.importer.releaseBeat(pending.candidate.beat.id);
@@ -65,18 +65,17 @@ export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxN
     setPending({ candidate, draft: candidate.beat.name });
   };
   acceptRef.current = acceptCandidate;
-  const acceptFiles = (files: File[]) => {
-    const candidates = files.map(file => platform.importer.fromFile(file));
-    if (candidates.length === 1) { acceptCandidate(candidates[0]); return; }
-    if (candidates.length) finishCandidates(candidates);
-  };
   const handleBrowserPick = async () => {
     if (importing) return;
     setImporting(true);
     setError(null);
     try {
-      // A phone picks several files; each one goes to the review queue, one after another.
-      if (phone) { acceptFiles(await pickAudioFiles({ multiple: true })); return; }
+      if (phone) {
+        const files = await pickAudioFiles({ multiple: true });
+        if (files.length > 1) onSeveral(files);
+        else if (files[0]) acceptCandidate(platform.importer.fromFile(files[0]));
+        return;
+      }
       const candidate = await platform.importer.pickBeat();
       if (!candidate) return;
       acceptCandidate(candidate);

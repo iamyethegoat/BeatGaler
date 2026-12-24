@@ -3,9 +3,9 @@ import { canUpgrade, planFeatures, planOffer, planPrice, planDiscount, planPrice
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
 
 const catalog: BeatGalerPlanDefinition[] = [
-  { id: "free", label: "Free", price: { amount_minor: 0, currency: "usd", interval: null, offer_id: null }, entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0 } },
-  { id: "paid_entry", label: "Producer", price: { amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry" }, entitlements: { upload_project: true, early_access: false }, quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000 } },
-  { id: "highest_paid", label: "Studio", price: { amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" }, entitlements: { upload_project: true, early_access: true }, quotas: { max_beats: null, max_project_zip_bytes: 1_900_000_000 } },
+  { id: "free", label: "Free", price: { amount_minor: 0, currency: "usd", interval: null, offer_id: null }, entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0, max_quick_packs: 3, youtube_uploads_per_month: 31 } },
+  { id: "paid_entry", label: "Producer", price: { amount_minor: 699, currency: "usd", interval: "month", offer_id: "entry" }, entitlements: { upload_project: true, early_access: false }, quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000, max_quick_packs: 20, youtube_uploads_per_month: 60 } },
+  { id: "highest_paid", label: "Studio", price: { amount_minor: 1199, currency: "usd", interval: "month", offer_id: "highest" }, entitlements: { upload_project: true, early_access: true }, quotas: { max_beats: null, max_project_zip_bytes: 1_900_000_000, max_quick_packs: 50, youtube_uploads_per_month: null } },
 ];
 
 type Plan = NonNullable<BeatGalerAccount["plan"]>;
@@ -32,9 +32,11 @@ describe("server-backed billing presentation", () => {
 
   it("renders Free, Entry and Highest limits, prices and Early Access from the catalog", () => {
     expect(catalog.map(plan => planPrice(plan))).toEqual(["$0", "USD 6.99 / month", "USD 11.99 / month"]);
-    expect(planFeatures(catalog[0])).toEqual(["Up to 20 beats", "New PROJECT uploads unavailable"]);
-    expect(planFeatures(catalog[1])).toEqual(["Up to 100 beats", "PROJECT uploads up to 1 GB"]);
-    expect(planFeatures(catalog[2])).toEqual(["Unlimited beats", "PROJECT uploads up to 1.9 GB", "Early Access included"]);
+    expect(planFeatures(catalog[0])).toEqual(["Up to 20 beats", "3 Quick Packs", "31 YouTube videos a month"]);
+    expect(planFeatures(catalog[1])).toEqual(["Up to 100 beats", "Projects up to 1 GB", "20 Quick Packs", "60 YouTube videos a month"]);
+    expect(planFeatures(catalog[2])).toEqual(["Unlimited beats", "Projects up to 1.9 GB", "50 Quick Packs", "Unlimited YouTube videos", "Early access to new features"]);
+    // A limit Galer Cloud does not send is not announced.
+    expect(planFeatures({ ...catalog[1], quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000 } })).toEqual(["Up to 100 beats", "Projects up to 1 GB"]);
     expect(planPrice({ ...catalog[1], price: undefined })).toBeNull();
     expect(catalog.map(plan => plan.id)).toEqual(["free", "paid_entry", "highest_paid"]);
   });

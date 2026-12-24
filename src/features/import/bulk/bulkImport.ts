@@ -4,22 +4,21 @@
 import { sleep } from "../../../lib/async";
 import { reportError } from "../../analytics/analytics";
 import { coverFileForUpload } from "../../../lib/coverImage";
-import { cleanTags, validateBpm, validateMusicKey } from "../../../lib/metadataValidation";
+import { cleanTags } from "../../../lib/metadataValidation";
 import { importFailureMessage } from "../../library/catalog/catalogImportSession";
 import { readOutcome } from "../../library/catalog/catalogBeatEditor";
 import type { CatalogMutations, TransferFiles } from "../../library/catalog/catalogMutations";
 import { UnconvertibleWavError } from "../unconvertibleWavError";
 import { createWebWavMaster } from "../webWavMaster";
 import { parseId3FromFile } from "../webAudioMetadata";
-import { readFilenameHints } from "../../analysis/filenameHints";
-import { suggestBeatFacts } from "../../analysis/suggestBeatFacts";
+import type { suggestBeatFacts } from "../../analysis/suggestBeatFacts";
+import { heardFacts, writtenFacts, type Facts } from "../beatFacts";
 import { readProjectDetails } from "./beatDetails";
-import { freeName, nameKey, planFolder, type BulkBeat, type BulkPlan, type LeftOut } from "./bulkPlan";
+import { freeName, nameKey, planFolder, planPicked, type BulkBeat, type BulkPlan, type LeftOut } from "./bulkPlan";
 import type { FolderFile } from "./folderFiles";
 import { packProject } from "./projectPackage";
 
 export interface BulkLimits { maxBeats: number | null; projects: boolean; maxProjectBytes: number | null }
-export interface Facts { bpm: string; key: string }
 export interface BulkPorts {
   importBeat: CatalogMutations["importBeat"];
   /** What the account already holds: the names of its beats (nameKey) and how many count for the plan, the trash included. */
@@ -48,6 +47,8 @@ export interface BulkState {
   leftOut: readonly LeftOut[];
   used: number;
   added: number;
+  /** Files chosen one by one (a phone), not a folder: all of them are wanted, and their audio is not listened to (the first time downloads 20 MB). */
+  picked: boolean;
   /** Whether to listen for the BPM and key that no file or name says. */
   detect: boolean;
   /** Beats already added whose BPM or key is still being listened for. */
@@ -62,7 +63,7 @@ export interface BulkState {
   full: boolean;
   error: string | null;
 }
-const EMPTY: BulkState = { phase: "idle", open: false, beats: [], leftOut: [], used: 0, added: 0, detect: true, listening: 0, settled: 0, remaining: [], notes: [], stopping: false, full: false, error: null };
+const EMPTY: BulkState = { phase: "idle", open: false, beats: [], leftOut: [], used: 0, added: 0, picked: false, detect: true, listening: 0, settled: 0, remaining: [], notes: [], stopping: false, full: false, error: null };
 
 const AT_ONCE = 2;
 const RETRY_AFTER_MS = [2_000, 10_000];
@@ -74,7 +75,7 @@ type Ending = { end: "added"; beatId: string | null } | { end: "taken" } | { end
 
 export interface BulkImport {
   /** Reads a folder and opens the window with what it holds. While one is uploading, it only shows it. */
-  read(files: FolderFile[] | Promise<FolderFile[]>): Promise<void>;
+  read(files: FolderFile[] | Promise<FolderFile[]>, picked?: boolean): Promise<void>;
   remove(id: string): void;
   /** Takes back something that was left out. */
   include(id: string): void;
@@ -98,7 +99,7 @@ export function roomFor(state: Pick<BulkState, "beats" | "used">, limits: BulkLi
 
 export function createBulkImport(ports: BulkPorts): BulkImport {
   const listeners = new Set<() => void>();
-  const convertWav = ports.convertWav ?? createWebWavMaster, readTags = ports.readTags ?? parseId3FromFile, wait = ports.wait ?? sleep, listen = ports.listen ?? suggestBeatFacts;
+  const convertWav = ports.convertWav ?? createWebWavMaster, readTags = ports.readTags ?? parseId3FromFile, wait = ports.wait ?? sleep, listen = ports.listen;
   let state = EMPTY;
   let source: BulkPlan["source"] = { files: new Map(), byName: new Map() };
   let names: ReadonlySet<string> = new Set();
@@ -115,10 +116,8 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
     const tags = await readTags((mp3 ?? wav)!);
     const projectFile = beat.project && source.files.get(beat.project.files[0]);
     const details = projectFile ? await readProjectDetails(projectFile) : null;
-    const title = readFilenameHints(beat.name);
-    const first = (check: typeof validateBpm, ...values: string[]) => { for (const value of values) { const r = check(value); if (r.valid && r.normalized) return r.normalized; } return ""; };
     const metadata = {
-      name: beat.name, bpm: first(validateBpm, tags.bpm, title.bpm, details?.bpm ?? ""), key: first(validateMusicKey, tags.key, title.key),
+      name: beat.name, ...writtenFacts(beat.name, tags, details?.bpm),
       tags: cleanTags([...beat.tags, ...tags.tags]).tags, rating: tags.rating, color: "#7a7a7a", color2: "#a0a0a0", image_base64: tags.image_base64,
     };
     const files: TransferFiles = { master: mp3 ?? await convertWav(wav!, signal), wav };
@@ -179,10 +178,7 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
     turn = turn.then(async () => {
       if (life.signal.aborted) return;
       try {
-        const { bpm, key } = await listen({ file, fileName: "", tags: { bpm: known.bpm, key: known.key }, signal: life.signal });
-        // Nobody reviews these one by one: what the analysis is not sure of stays empty.
-        const sure = (fact: typeof bpm) => fact?.source === "audio" && !fact.review ? fact.value : "";
-        const heard = { bpm: sure(bpm), key: sure(key) };
+        const heard = await heardFacts(file, known, life.signal, listen);
         if (heard.bpm || heard.key) { await ports.online(); await ports.fillDetails(beatId, heard); refreshSoon(); }
       } catch (error) { if (!life.signal.aborted) reportError(error); /* the beat simply stays without it */ }
       if (life.signal.aborted) return;
@@ -231,20 +227,20 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
   }
 
   return {
-    async read(files) {
+    async read(files, picked = false) {
       if (running) { update({ open: true }); return; }
       const mine = ++reading;
-      update({ ...empty(), phase: "reading", open: true });
+      update({ ...empty(), phase: "reading", open: true, picked, detect: !picked });
       try {
         const chosen = await files;
         const library = await ports.library();
-        const plan = await (ports.plan ?? planFolder)(chosen, library.names);
+        const plan = picked ? planPicked(chosen, library.names) : await (ports.plan ?? planFolder)(chosen, library.names);
         if (mine !== reading) return;
         names = library.names;
         source = plan.source;
         update({ phase: "ready", beats: plan.beats, leftOut: plan.leftOut, used: library.used });
       } catch {
-        if (mine === reading) update({ phase: "ready", error: "Check your connection and choose the folder again." });
+        if (mine === reading) update({ phase: "ready", error: "Check your connection and try again." });
       }
     },
     remove(id) {
