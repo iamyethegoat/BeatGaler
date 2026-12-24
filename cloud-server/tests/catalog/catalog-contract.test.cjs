@@ -29,15 +29,16 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
   // Ola 8 (0111): invitaciones por mes con premios que rotan. (0112): cuentan con el correo verificado y 5 beats subidos. (0113): desbloqueos con una sola medida, avisos y temporadas.
   // Beta testers (0114): personal beta links and one beta grant per account for life. Crecimiento (0115): meses gratis por invitar. Ola 7 (0120): la tienda de beats.
   // Borrar cuenta (0117): lo que termina con la cuenta y la cancelación de su suscripción.
-  // Tienda (0123): los samples sin limpiar que declara el productor.
-  assert.equal(all.length, 80);
-  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123']);
+  // Tienda (0123): los samples sin limpiar que declara el productor. (0125): el impuesto del comprador y sus dos cobros.
+  assert.equal(all.length, 81);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0125']);
   const named = new Set(all.map((m) => m.name));
   const expected = [
     '0117_account_close.sql',
     '0115_referral_months.sql',
     '0120_store.sql',
     '0123_store_samples.sql',
+    '0125_store_taxes.sql',
     '0114_beta_testers.sql',
     '0113_looks_unlocks.sql',
     '0112_looks_invites_qualify.sql',

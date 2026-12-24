@@ -7,6 +7,7 @@ const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
 const { salesByCountry, storeIssues } = require('../store/store');
+const { taxByQuarter, unfinishedTaxes } = require('../store/tax-report');
 
 const HELP = `moderation-cli — denuncias y retiradas (Ola 4)
 
@@ -25,6 +26,7 @@ Comandos:
   lift mh-… --reason "…"                           Levantar una retirada: el objetivo vuelve a verse.
   store-issues                                     Tienda: avisos de Stripe que no se pudieron aplicar (FAILED) y devoluciones sin terminar. Solo lectura.
   store-sales                                      Tienda: lo vendido en 12 meses por país del comprador (y estado en EE. UU.). Solo lectura.
+  store-taxes 2027 1                               Tienda: impuesto cobrado y devuelto en ese trimestre, por país, y cobros a medias. Solo lectura.
   purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.
 
@@ -67,6 +69,11 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
     if (command === 'store-sales') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       return { exitCode: 0, result: { command, mode: 'read-only', currency: 'usd', sales: await salesByCountry(pool) } };
+    }
+    if (command === 'store-taxes') {
+      const [year, quarter] = rest.map(Number);
+      if (rest.length !== 2 || !/^20\d\d$/.test(rest[0]) || !/^[1-4]$/.test(rest[1])) throw usage('store-taxes needs a year and a quarter (store-taxes 2027 1)');
+      return { exitCode: 0, result: { command, mode: 'read-only', ...(await taxByQuarter(pool, { year, quarter })), unfinished: await unfinishedTaxes(pool) } };
     }
     if (command === 'show') {
       if (rest.length !== 1) throw usage('show needs one report id (rp-…)');
