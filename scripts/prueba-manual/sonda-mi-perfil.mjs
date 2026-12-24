@@ -88,7 +88,7 @@ try {
     await shot('pc-05-my-profile-cambio-sin-guardar');
     await say('ventana con cambios', size);
     await say('desbordes con cambios', overflowing);
-    await tap('.bgmp-me button', 'Save');
+    await tap('.bgmp-foot button', 'Save');
     await sleep(900);
     await shot('pc-06-my-profile-guardado');
     await escape();
