@@ -4,12 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsHost as SettingsPanel } from "./settingsHost";
 
-// The deletion switch is a client constant; the tests turn it on only where they say so.
-const policy = vi.hoisted(() => ({ deletion: false }));
-vi.mock("../../src/components/accountDeletionPolicy", () => ({
-  get ACCOUNT_DELETION_ENABLED() { return policy.deletion; },
-}));
-
 const apiBase = window.location.origin + "/beatgaler-api";
 const markerKey = "beatgaler:web-session-present:v1";
 const csrfKey = "beatgaler:web-csrf:v1";
@@ -43,7 +37,6 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    policy.deletion = false;
     localStorage.clear(); sessionStorage.clear();
     localStorage.setItem(markerKey, "1");
     sessionStorage.setItem(csrfKey, "fake-csrf");
@@ -114,10 +107,10 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     await mount();
     const body = host.querySelector<HTMLElement>(".bgst-body")!;
     expect(Array.from(body.querySelectorAll(".bg-row-text > b"), item => item.textContent))
-      .toEqual(["@user", "Email", "Password", "Two-step verification", "Plan", "Sessions", "Recovery codes", "Export data"]);
+      .toEqual(["@user", "Email", "Password", "Two-step verification", "Plan", "Sessions", "Recovery codes", "Export data", "Delete account"]);
     expect(Array.from(body.querySelectorAll(".bg-row-text > small"), item => item.textContent)).toEqual(["Connected with X", account.email, "Free"]);
     expect(Array.from(body.querySelectorAll("button"), item => item.textContent || item.getAttribute("aria-label")))
-      .toEqual(["Disconnect", "Change", "Change", "Two-step verification", "View plans", "Manage sessions", "Regenerate", "Export"]);
+      .toEqual(["Disconnect", "Change", "Change", "Two-step verification", "View plans", "Manage sessions", "Regenerate", "Export", "Delete"]);
     expect(body.querySelectorAll("input, [data-account-form], [data-account-status], button:disabled")).toHaveLength(0);
     // Log out stays under what scrolls, inside the object.
     expect(host.querySelector(".bgst-pane > footer")!.textContent).toBe("Log out");
@@ -258,42 +251,63 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(codes[0]);
   });
 
-  it("con el interruptor apagado el borrado no se ofrece y nunca llama al servidor", async () => {
+  it("borrar la cuenta: dice qué se pierde y qué queda, confirma con la contraseña y sale", async () => {
+    routes["/auth/account/delete"] = () => reply({ error: "Session validation is temporarily unavailable.", code: "SESSION_AUTHORITY_UNAVAILABLE" }, 503);
     await mount();
-    // What does not work is not shown: no row, no switched-off button, no note about it.
-    expect(scope("account-data").textContent).not.toMatch(/Delete/);
-    expect(Array.from(scope("account-data").querySelectorAll("button"), item => item.textContent)).toEqual(["Regenerate", "Export"]);
-    expect(payloads("/auth/account/delete")).toHaveLength(0);
-    expect(payloads("/auth/reauth")).toHaveLength(0);
-  });
-
-  it("con el interruptor encendido pide DELETE, reautentica y borra; la falta de política se explica", async () => {
-    policy.deletion = true;
-    routes["/auth/account/delete"] = () => reply({ error: "Account deletion retention policy requires an explicit owner/legal decision.", code: "ACCOUNT_RETENTION_POLICY_REQUIRED" }, 503);
-    await mount();
-    // The consequence is explained when confirming, not as a permanent note.
-    expect(scope("account-data").textContent).not.toContain("signs out every session");
+    // The consequences are explained when confirming, not as a permanent note.
+    expect(host.textContent).not.toContain("You lose");
     await click("Delete");
-    expect(scope("account-data").textContent).toContain("This deletes your BeatGaler account and signs out every session.");
-    await fill("Type DELETE", "delete");
-    await click("Delete permanently");
-    expect(statusOf("delete")).toContain("Type DELETE to confirm.");
+    const form = () => host.querySelector<HTMLElement>('[data-account-form="delete"]')!;
+    expect(form().textContent).toContain("You lose your beats, folders, links and profile right away. This can't be undone.");
+    expect(form().textContent).toContain("We keep your email, username, payment records and stored files.");
+    expect(form().textContent).toContain("You can't sign up again with this email.");
+    // A free account has nothing to stop paying, and the password alone confirms: nothing else to type.
+    expect(form().textContent).not.toContain("paid plan");
+    expect(form().textContent).not.toMatch(/telegram/i);
+    expect(Array.from(form().querySelectorAll("input"), input => input.placeholder)).toEqual(["Current password", "Authenticator or recovery code"]);
+    await click("Delete my account");
+    expect(statusOf("delete")).toContain("Enter your current password to confirm your identity.");
     expect(payloads("/auth/reauth")).toHaveLength(0);
 
+    // A refusal deletes nothing: the session stays and it can be tried again.
     await identity();
-    await fill("Type DELETE", "DELETE");
-    await click("Delete permanently");
-    expect(payloads("/auth/account/delete")).toEqual([{ reauthToken: permit }]);
-    expect(statusOf("delete")).toContain("Account deletion is not available yet.");
+    await click("Delete my account");
+    expect(statusOf("delete")).toContain("Session validation is temporarily unavailable.");
     expect(signedOut()).toBe(0);
 
     routes["/auth/account/delete"] = () => reply({ ok: true, deleted: true, receipt: { id: "delete_abc", retention_days: 0 } });
     await identity();
-    await click("Delete permanently");
-    expect(payloads("/auth/reauth")).toEqual([{ password, mfaCode: "123456" }, { password, mfaCode: "123456" }]);
+    await click("Delete my account");
     expect(payloads("/auth/account/delete")).toEqual([{ reauthToken: permit }, { reauthToken: permit }]);
     expect(signedOut()).toBe(1);
     expect(localStorage.getItem(markerKey)).toBe("0");
+  });
+
+  it("borrar una cuenta de X sin contraseña pide escribir su @ antes de abrir X; con plan de pago avisa de que termina", async () => {
+    routes["/auth/account"] = () => reply({ user: { ...account, username: "PurpX", official_username: true, email: null, has_password: false, mfa_enabled: false, providers: { x: { connected: true, username: "PurpX" } } } });
+    routes["/plans/me"] = () => reply({ plan: { effective_plan_id: "paid_entry", label: "Producer", access: { commercialAccessPlanId: "paid_entry", commercialAccessState: "active", billing: {} } } });
+    routes["/auth/oauth/start"] = () => reply({ error: "X is not available.", code: "OAUTH_UNAVAILABLE" }, 503);
+    const popup = { closed: false, close: vi.fn(), location: { href: "" }, document: { write() {}, close() {}, body: {} }, focus() {} };
+    vi.stubGlobal("open", vi.fn(() => popup));
+    await mount();
+    await click("Delete");
+    const form = host.querySelector<HTMLElement>('[data-account-form="delete"]')!;
+    expect(form.textContent).toContain("Your paid plan ends now. No more charges, and no refund for the time left.");
+    expect(form.textContent).toContain("We keep your username, payment records and stored files.");
+    expect(form.textContent).not.toContain("sign up again");
+    expect(form.querySelectorAll("input")).toHaveLength(1);
+    const asked = () => requests.filter(request => /oauth|reauth/.test(request.route)).length;
+    for (const wrong of ["", "@someone"]) {
+      await fill("Type @PurpX", wrong);
+      await click("Delete my account");
+      expect(statusOf("delete")).toContain("Type @PurpX to confirm.");
+    }
+    expect(asked()).toBe(0);
+    await fill("Type @PurpX", " purpx ");
+    await click("Delete my account");
+    expect(asked()).toBeGreaterThan(0);
+    expect(payloads("/auth/account/delete")).toHaveLength(0);
+    expect(signedOut()).toBe(0);
   });
 
   it("desactivar MFA acepta un código de 6 cifras y el email nuevo puede contener «s»", async () => {

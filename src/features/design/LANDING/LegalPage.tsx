@@ -21,7 +21,7 @@ function Privacy() {
     <p>Google and YouTube access is subject to your authorization. BeatGaler's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
     <p>See the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. You can revoke access through <a href="https://security.google.com/settings/security/permissions">Google account permissions</a> and request deletion of associated data by contacting us.</p>
     <h2>5. Sharing and storage</h2><p>Information may be processed by service providers to operate hosting, authentication, storage, payments (Polar) and analytics (PostHog), or disclosed when required by law. User content made public or sent to YouTube at your direction is shared according to that action. We apply reasonable security measures; no system is completely secure.</p>
-    <h2>6. Your rights and deletion</h2><p>You may request access, correction, deletion or objection to processing as permitted by applicable law. Contact <a href="mailto:support@beatgaler.com">support@beatgaler.com</a> to exercise these rights or request deletion of your account or stored data.</p>
+    <h2>6. Your rights and deletion</h2><p>You may request access, correction, deletion or objection to processing as permitted by applicable law. Contact <a href="mailto:support@beatgaler.com">support@beatgaler.com</a> to exercise these rights.</p><p>You can delete your account in Settings, under Account. It takes effect right away: your sign-in is removed, your beats, folders, links, profile and friendships are gone from the Service, and a paid subscription is canceled. We keep your email address and username so the account cannot be opened again, the payment records we need for accounting, and your stored files and their details, which are no longer reachable through the Service. Copies that other people saved stay with them. To ask us to erase what we keep, write to <a href="mailto:support@beatgaler.com">support@beatgaler.com</a>.</p>
     <h2>7. Children</h2><p>BeatGaler is not directed at children under 13 or the applicable minimum age. We do not knowingly collect personal information from children without required authorization.</p>
     <h2>8. International transfers</h2><p>Service providers may process data outside your country of residence.</p>
     <h2>9. Changes</h2><p>We will post updates to this policy here with a revised date.</p>
@@ -40,7 +40,7 @@ function Terms(){
     <h2>7. Intellectual property</h2><p>The BeatGaler software, brand and design are protected by applicable intellectual property laws. These Terms do not transfer ownership of those elements.</p>
     <h2>8. Beta and availability</h2><p>Beta features may change or experience interruptions. Keep backups of important files. The Service is provided as available, subject to applicable law.</p>
     <h2>9. Limitation of liability</h2><p>Liability is limited to the extent permitted by applicable law. Nothing in these Terms limits rights that cannot legally be waived.</p>
-    <h2>10. Termination</h2><p>You may stop using the Service and request account deletion. We may suspend or terminate access for violations, abuse or legal requirements.</p>
+    <h2>10. Termination</h2><p>You may stop using the Service and delete your account in Settings at any time. Deleting it cancels a paid subscription right away, without a refund for the time left, except where the law requires one. We may suspend or terminate access for violations, abuse or legal requirements.</p>
     <h2>11. Changes</h2><p>Updated Terms will be posted here with a revised date.</p>
     <h2>12. Governing law</h2><p>The laws of Mexico apply, subject to mandatory applicable protections and jurisdiction rules.</p>
     <h2>13. Contact</h2><p><a href="mailto:support@beatgaler.com">support@beatgaler.com</a></p>
@@ -52,7 +52,7 @@ export default function LegalPage({kind}:{kind:"privacy"|"terms"}){
     <main className="lab-legal-content">
       <p className="lab-legal-eyebrow">BeatGaler</p>
       <h1>{kind==="privacy"?"Privacy Policy":"Terms of Service"}</h1>
-      <p className="lab-legal-updated">Last updated: December 7, 2026</p>
+      <p className="lab-legal-updated">Last updated: December 24, 2026</p>
       {kind==="privacy"?<Privacy/>:<Terms/>}
     </main>
     <SiteFooter/>

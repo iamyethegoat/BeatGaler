@@ -363,7 +363,8 @@ test('deletion removes all auth tables, cancels mail and retains signup and vaul
     [/^UPDATE pending_signups .*'ACTIVE'.*'CANCELLED'.*continuation_hash = NULL.*activation_until = NULL/, 1],
     [expiry[0], [pending]], [permit[0], [{ method: 'oauth:x' }], permit[2]],
     [/^UPDATE users SET password_hash = NULL.*password_salt = NULL.*password_hash_algorithm = NULL/, 1, [userId]]]);
-  const after = scripted([[/^INSERT INTO account_tombstones/, [{ deleted_at: date }]], revoke]);
+  const after = scripted([[/^INSERT INTO account_tombstones/, [{ deleted_at: date }]], revoke,
+    [/^SELECT account_close\(\$1\)$/, 1, [userId]]]); // 0117: after the tombstone, in the same transaction
   const result = await f.mail.transact(mail => f.auth.deleteAccount({
     mail,
     async query(sql, values) {
@@ -376,7 +377,7 @@ test('deletion removes all auth tables, cancels mail and retains signup and vaul
       if (sql.includes('INSERT INTO account_tombstones')) {
         assert.deepEqual([...remaining], [], 'the tombstone is written after the seven deletions');
       }
-      if (sql.includes('INSERT INTO account_tombstones') || sql.includes('UPDATE direct_capabilities')) {
+      if (sql.includes('INSERT INTO account_tombstones') || sql.includes('UPDATE direct_capabilities') || sql.includes('account_close')) {
         return after.query(sql, values);
       }
       return before.query(sql, values);

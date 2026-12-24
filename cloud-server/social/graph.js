@@ -10,7 +10,7 @@
 //    without telling them (shadow cooldown). Unfriending is silent too.
 //  - Blocking, in one transaction: removes the friendship, cancels pending requests both ways (and their notices) and clears each
 //    user from the other's Inbox. INBOX doors close by themselves (requires_friend); saved copies stay.
-//  - An invisible target (missing, provisional account or a block either way) is 404 USER_NOT_FOUND, whichever the case.
+//  - An invisible target (missing, provisional or deleted account, or a block either way) is 404 USER_NOT_FOUND, whichever the case.
 //  - Sending a request needs a final account and, if it has an e-mail, a verified one (403 ACCOUNT_NOT_VERIFIED).
 
 const crypto = require('crypto');
@@ -50,8 +50,10 @@ async function lockUsers(client, ...ids) {
   for (const id of [...new Set(ids.sort())]) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('social-user:' || $1, 0))`, [id]);
 }
 const friendCount = async (client, userId) => (await client.query(`SELECT count(*)::int AS n FROM social_friendships WHERE user_a = $1 OR user_b = $1`, [userId])).rows[0].n;
-// The ids among `ids` that viewerId may see: existing, final accounts with no block either way.
-const visibleIds = async (client, viewerId, ids) => (await client.query(`SELECT u.id FROM users u WHERE u.id = ANY($2::text[]) AND u.provisional_id IS NULL
+// A final account that was not deleted.
+const LIVE_USER = 'u.provisional_id IS NULL AND NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id)';
+// The ids among `ids` that viewerId may see: live accounts with no block either way.
+const visibleIds = async (client, viewerId, ids) => (await client.query(`SELECT u.id FROM users u WHERE u.id = ANY($2::text[]) AND ${LIVE_USER}
   AND NOT EXISTS (SELECT 1 FROM social_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $1))`,
 [viewerId, ids])).rows.map((r) => r.id);
 // Makes two users friends (both already locked) and settles the pending requests between them, plus the answered one (it may be a
@@ -223,7 +225,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     requireOther(userId, otherId);
     return tx(async (client) => {
       await lockUsers(client, userId, otherId);
-      if (!(await client.query('SELECT 1 FROM users WHERE id = $1 AND provisional_id IS NULL', [otherId])).rowCount) throw userNotFound();
+      if (!(await client.query(`SELECT 1 FROM users u WHERE u.id = $1 AND ${LIVE_USER}`, [otherId])).rowCount) throw userNotFound();
       await inbox.lockInboxes(client, [userId, otherId]); // it clears both Inboxes: lock them first, in id order
       const changed = (await client.query('INSERT INTO social_blocks(blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, otherId])).rowCount > 0;
       const [a, b] = pair(userId, otherId);
@@ -275,7 +277,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     });
   }
 
-  // Relationships of userId with each id that can see them (missing, provisional and "blocked me" ones are left out).
+  // Relationships of userId with each id that can see them (missing, provisional, deleted and "blocked me" ones are left out).
   // → Map(id → { relationship, requestId? })
   async function relationsOf(client, userId, ids) {
     const rows = (await client.query(`SELECT t.id,
@@ -284,7 +286,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
         (SELECT request_id FROM social_friend_requests WHERE from_user_id = $1 AND to_user_id = t.id AND state IN ('PENDING', 'DECLINED')
           AND (state = 'PENDING' OR declined_at > now() - interval '90 days') ORDER BY created_at DESC LIMIT 1) AS outgoing,
         (SELECT request_id FROM social_friend_requests WHERE from_user_id = t.id AND to_user_id = $1 AND state = 'PENDING' LIMIT 1) AS incoming
-      FROM unnest($2::text[]) AS t(id) JOIN users u ON u.id = t.id AND u.provisional_id IS NULL
+      FROM unnest($2::text[]) AS t(id) JOIN users u ON u.id = t.id AND ${LIVE_USER}
       WHERE t.id <> $1 AND NOT EXISTS (SELECT 1 FROM social_blocks WHERE blocker_id = t.id AND blocked_id = $1)`, [userId, ids])).rows;
     return new Map(rows.map((r) => [r.id,
       r.i_blocked ? { relationship: 'BLOCKED' } : r.friends ? { relationship: 'FRIEND' }

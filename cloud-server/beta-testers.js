@@ -102,7 +102,7 @@ async function listBetaLinks(pool) {
   const { rows } = await pool.query(`
     SELECT l.code, l.created_at, l.redeemed_at, coalesce('@' || p.handle, u.username) AS used_by
     FROM beta_links l
-    LEFT JOIN users u ON u.id = l.redeemed_by
+    LEFT JOIN users u ON u.id = l.redeemed_by AND NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id)
     LEFT JOIN catalog_public_profiles p ON p.user_id = l.redeemed_by
     ORDER BY l.created_at DESC, l.code
     LIMIT 500
