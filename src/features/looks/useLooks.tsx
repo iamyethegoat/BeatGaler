@@ -122,4 +122,3 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     layer,
   };
 }
-export type LooksScope = ReturnType<typeof useLooks>;
