@@ -242,7 +242,7 @@ test('cliente de PayPal: un solo token para todo, importes exactos, sin claves n
   // El token se renueva al caducar y también si PayPal lo retira antes.
   at += 10 * 3_600_000;
   await paypal.retrieveOrder(made[0].id);
-  fake.state.tokens++;
+  fake.state.retired = fake.state.tokens;
   await assert.rejects(paypal.retrieveOrder(made[0].id), (e) => e.status === 401 && e.retryable);
   assert.equal((await paypal.retrieveOrder(made[0].id)).status, 'PAYER_ACTION_REQUIRED');
   // Un importe con otra forma no coincide con nada; una orden que ya no existe es null.

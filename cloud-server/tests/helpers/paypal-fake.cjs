@@ -18,7 +18,7 @@ function createPaypalFake() {
   const calls = [];
   const answered = new Map(); // PayPal-Request-Id → la respuesta que ya dio
   const script = []; // lo que harán los próximos cobros: 'PENDING' | 'DECLINED' | {status, code} | 'CUT_BEFORE' | 'CUT_AFTER' | {license, tax}: cada parte
-  const state = { tokens: 0, down: false, gate: null };
+  const state = { tokens: 0, retired: 0, down: false, gate: null }; // tokens: los que ha dado; valen todos menos los `retired` primeros
 
   async function fetch(url, init = {}) {
     const { origin, pathname } = new URL(url);
@@ -33,7 +33,8 @@ function createPaypalFake() {
       state.tokens++;
       return reply(200, { access_token: `app-${state.tokens}`, token_type: 'Bearer', expires_in: 32400 });
     }
-    if (headers.authorization !== `Bearer app-${state.tokens}`) return reply(401, { name: 'AUTHENTICATION_FAILURE', message: 'Authentication failed due to invalid authentication credentials' });
+    const token = Number(/^Bearer app-(\d+)$/.exec(headers.authorization)?.[1]);
+    if (!(token > state.retired && token <= state.tokens)) return reply(401, { name: 'AUTHENTICATION_FAILURE', message: 'Authentication failed due to invalid authentication credentials' });
     if (route === 'POST /v1/notifications/verify-webhook-signature') {
       return reply(200, { verification_status: body.webhook_id === 'WH0TEST1234567890' && body.transmission_sig === `sig-${body.transmission_id}` ? 'SUCCESS' : 'FAILURE' });
     }
