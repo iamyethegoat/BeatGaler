@@ -235,9 +235,10 @@ describe("Settings → Selling", () => {
     expect(h.go).toHaveBeenCalledWith("https://www.paypal.com/checkoutnow?token=ORDER1");
   });
   it("who is paid by PayPal opens PayPal from the sales", async () => {
-    await pane({ seller: sellerOf("READY", { provider: "PAYPAL", country: "AR" }), sales: [sale()] });
+    await pane({ seller: sellerOf("READY", { provider: "PAYPAL", country: "AR" }), sales: [sale(), sale({ orderId: "o2", status: "REVOKED", refundDue: true })] });
     expect(document.body.textContent).toContain("Straight to your PayPal");
     await press(byText("Sales"));
+    expect(document.querySelector('[data-sale="o2"]')!.textContent).toContain("Refund it in PayPal");
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     await press(byText("Open PayPal"));
     expect(open.mock.calls[0][0]).toBe("https://www.paypal.com/");
@@ -266,6 +267,16 @@ describe("back from PayPal", () => {
     expect(byText("Connect PayPal")).toBeDefined();
     expect(window.location.search).toBe("");
   });
+  it.each([[2, "Ready to sell", 3], [3, "PayPal didn't answer", 3]])("PayPal doesn't answer %i times: it is asked again with the same approval", async (paypalSilent, text, asked) => {
+    const later = window.setTimeout; // its pauses, at once
+    const pauses = vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => later(run, ms === 2_000 ? 0 : ms)) as typeof window.setTimeout);
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" }, paypalSilent });
+    await flush();
+    pauses.mockRestore();
+    expect(document.body.textContent).toContain(text);
+    expect(g.server.calls.filter((call) => call.path === "/seller/paypal")).toHaveLength(asked);
+  });
   it("who said no in PayPal is back in the form, and nothing is connected", async () => {
     window.history.replaceState(null, "", "/gallery?store=paypal-canceled&token=ORDER1");
     const g = await mountGallery({ ...store, trip: { country: "AR" } });
@@ -293,6 +304,9 @@ describe("back from Stripe and «View» in the Inbox", () => {
   it("a sale is a row that says who bought what, and opens the sales", async () => {
     const row = inboxRow(notice(3, "SALE", { actor: null, subject: { orderId: "o1", beatId: "g1", name: "Kairo", tier: "PREMIUM", amountMinor: 4900, buyerName: "Mika Sol" } }), Date.now())!;
     expect(row).toMatchObject({ sale: true, title: [{ bold: "Mika Sol" }, " bought ", { bold: "Kairo" }], note: "Premium license · $49" });
+    // Paid with PayPal and couldn't be: the seller has to return it, and the sale says so.
+    const back = inboxRow(notice(4, "SALE", { actor: null, subject: { orderId: "o1", beatId: "g1", name: "Kairo", tier: "EXCLUSIVE", amountMinor: 4900, buyerName: "Mika Sol", refund: true } }), Date.now())!;
+    expect(back).toMatchObject({ sale: true, title: ["Refund ", { bold: "Mika Sol" }, " in PayPal"], note: "Kairo · $49 · The sale couldn't be completed" });
     await mountGallery({ sales: [sale()] });
     await act(async () => { openSales(); }); await flush();
     expect(document.querySelector('[data-sale="o1"]')).not.toBeNull();

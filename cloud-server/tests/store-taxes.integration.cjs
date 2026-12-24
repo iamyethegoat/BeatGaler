@@ -41,7 +41,7 @@ const trash = async (s, lib, beatId) => {
 const nothingKept = { license: 0, tax: 0, held: 0 };
 
 // ---------- Stripe ----------
-const stripeShop = (over) => shop({ buyers: 'US,MX', sellers: 'MX', taxes: 'DE,FR,GB', ...over });
+const stripeShop = (over) => shop({ buyers: 'US,MX,DE,FR,GB', sellers: 'MX', taxes: 'DE,FR,GB', ...over });
 async function forSale(tiers = { PREMIUM: 4900 }, s = stripeShop()) {
   const A = await s.seller();
   return { s, A, beat: await s.forSale(A, 'Berlin', tiers) };
@@ -179,6 +179,16 @@ test('Stripe: declara un país sin impuesto y paga desde uno que lo lleva: no se
   assert.equal((await row(order)).status, 'PAID');
 });
 
+test('Stripe: la licencia quedó en una cuenta sin acceso: el comprador no lee que no se le cobró y el operador la ve', async () => {
+  const { s, A, beat } = await forSale();
+  const order = await s.buy(A, beat, 'PREMIUM', 4900, DE);
+  await pool.query("UPDATE store_order_taxes SET state = 'CLOSED', problem = 'LICENSE_UNREACHABLE', license_payment_id = 'pi_lost', settled_at = now() WHERE order_id = $1", [order.orderId]);
+  await s.store.expireOrder(order.orderId, 'NOT_PAID');
+  const closed = await page(s, order);
+  assert.deepEqual([closed.status, closed.refund], ['EXPIRED', 'UNKNOWN']);
+  assert.deepEqual((await unfinishedTaxes(pool)).filter((t) => t.orderId === order.orderId).map((t) => [t.problem, t.licensePayment]), [['LICENSE_UNREACHABLE', 'pi_lost']]);
+});
+
 test('sin poder cobrar el impuesto, esos países quedan cerrados; sin lista de impuestos, todo como siempre', async () => {
   const s = shop({ buyers: 'US,DE', sellers: 'MX', taxes: 'DE,FR', publishableKey: 'sk_test_not_public' });
   const A = await s.seller();
@@ -200,7 +210,7 @@ const captures = (s) => s.pp.calls.filter((c) => /orders\/.*\/capture/.test(c.ro
 const refunds = (s) => s.pp.calls.filter((c) => c.route.endsWith('/refund')).map((c) => c.route.split('/').at(-2));
 const captureOf = (s, id, name) => s.pp.unitOf(id, name).payments?.captures[0];
 // Un pedido alemán a un productor de PayPal, aprobado por el comprador.
-async function approved({ s = shop({ paypal: 'AR', taxes: 'DE,FR' }), tier = 'PREMIUM', price = 4900, from = 'DE', ...over } = {}) {
+async function approved({ s = shop({ buyers: 'US,MX,DE,FR', paypal: 'AR', taxes: 'DE,FR' }), tier = 'PREMIUM', price = 4900, from = 'DE', ...over } = {}) {
   const A = await s.paypalSeller();
   const beat = await s.forSale(A, 'Sur', { [tier]: price });
   const order = await s.buy(A, beat, tier, price, { ...DE, ...over });
@@ -234,7 +244,7 @@ test('PayPal: una aprobación, dos cobros: la licencia al productor y el impuest
 });
 
 test('PayPal: quien paga desde otro país con impuesto no llega a pagar, con impuesto o sin él', async () => {
-  const s = shop({ paypal: 'AR', taxes: 'DE,FR' });
+  const s = shop({ buyers: 'US,MX,DE,FR', paypal: 'AR', taxes: 'DE,FR' });
   for (const [declared, from, tax] of [['de', 'FR', 'CLOSED'], ['de', null, 'CLOSED'], ['us', 'DE', undefined], ['us', 'IT', undefined]]) {
     const { order, look } = await approved({ s, country: declared, from });
     await look();
@@ -254,7 +264,7 @@ test('PayPal: quien paga desde otro país con impuesto no llega a pagar, con imp
 });
 
 test('PayPal: la orden de conectar la cuenta (1 USD) no se cobra tampoco si acabara anotada en un pedido con impuesto', async () => {
-  const s = shop({ paypal: 'AR', taxes: 'DE,FR' });
+  const s = shop({ buyers: 'US,MX,DE,FR', paypal: 'AR', taxes: 'DE,FR' });
   const connect = s.connectId(await s.sign(await s.producer(), 'ar'));
   s.pp.approve(connect, { country: 'DE' });
   const { order, id, look } = await approved({ s });
@@ -265,7 +275,7 @@ test('PayPal: la orden de conectar la cuenta (1 USD) no se cobra tampoco si acab
 });
 
 test('PayPal: cada parte por su cuenta: la licencia manda en la entrega; si no se cobra, el impuesto vuelve', async () => {
-  const s = shop({ paypal: 'AR', taxes: 'DE,FR' });
+  const s = shop({ buyers: 'US,MX,DE,FR', paypal: 'AR', taxes: 'DE,FR' });
   // La orden dice COMPLETED y nuestro impuesto está cobrado, pero la licencia sigue en revisión.
   const slow = await approved({ s });
   s.pp.script.push({ license: 'PENDING', tax: 'COMPLETED' });
@@ -312,7 +322,7 @@ test('PayPal: cada parte por su cuenta: la licencia manda en la entrega; si no s
 });
 
 test('PayPal: sin aprobar se cierra; una devolución cortada se repite; una disputa sobre el impuesto no quita la licencia', async () => {
-  const s = shop({ paypal: 'AR', taxes: 'DE,FR' });
+  const s = shop({ buyers: 'US,MX,DE,FR', paypal: 'AR', taxes: 'DE,FR' });
   const idle = await approved({ s });
   s.pp.orders.get(idle.id).status = 'VOIDED';
   await idle.look();

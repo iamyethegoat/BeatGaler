@@ -7,7 +7,7 @@ Conectado y **apagado**: con `BEATGALER_STORE_TAX_COUNTRIES` vacía nada cambia.
 - El impuesto se suma al precio (29 US$ + 5,51 de IVA alemán = 34,51) y se congela en `store_order_taxes` (0125), en la misma transacción que crea el pedido. La licencia la cobra el productor; el impuesto, la plataforma.
 - El comprador ve el desglose antes de pagar y marca una segunda casilla: quiere los archivos ya y pierde los 14 días (`deliverNow`).
 - Si la licencia se devuelve entera o se pierde en una disputa, el impuesto vuelve solo, después de ella. Una devolución parcial no lo mueve.
-- Tasas y territorios: `store/vat.js`. Un país con impuesto conocido que esté en la lista de compradores pero no en la de impuestos queda cerrado (también Corea, Chile, Turquía, India y Brasil).
+- Tasas y territorios: `store/vat.js`. Un país con impuesto solo se abre si está en las dos listas, la de compradores y la de impuestos (nunca Corea, Chile, Turquía, India y Brasil).
 - **País de quien paga.** Vale el declarado o uno abierto sin impuesto. Si es otro país con impuesto, o uno cerrado, no se vende.
 
 | | Stripe | PayPal |
@@ -33,6 +33,7 @@ Conectado y **apagado**: con `BEATGALER_STORE_TAX_COUNTRIES` vacía nada cambia.
 
 - `moderation-cli.js store-taxes 2027 1`: impuesto cobrado y devuelto en ese trimestre (UTC), por país y tasa, y los que no consiguen terminar. En centavos de US$: la UE se declara en euros y el Reino Unido en libras.
 - `TAX_NOT_CHARGED`: vendido sin poder cobrar el IVA (PayPal). `TAX_REVERSED`: PayPal nos lo quitó. En los dos, el IVA se debe igual.
+- `LICENSE_UNREACHABLE` (Stripe): el productor desconectó su cuenta a media compra. Pasado un día se devuelve el IVA y se cierra el pedido, pero no podemos ver si llegó a cobrar la licencia: preguntárselo con el id del pago (`licensePayment`). Una reserva sin cobrar caduca sola.
 
 ## Sin comprobar
 

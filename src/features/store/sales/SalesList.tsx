@@ -26,7 +26,7 @@ export function SalesList({ api, provider }: { api: Pick<SellerApi, "sales">; pr
         : !sales.length ? <Row hover={false} title="No sales yet" note="They show here and in your Inbox as they happen." />
         : sales.map((sale) => <div key={sale.orderId} data-sale={sale.orderId} data-status={sale.status}>
           <Row hover={false} title={sale.beatName} note={[licenseName(sale.tier), sale.buyerName, day(sale.paidAt)].join(" · ")}
-            meta={<>{STATE[sale.status] && <em>{STATE[sale.status]}</em>}{money(sale.amountMinor)}</>} metaTone={sale.status === "PAID" ? "money" : undefined} />
+            meta={<>{(sale.refundDue || STATE[sale.status]) && <em>{sale.refundDue ? "Refund it in PayPal" : STATE[sale.status]}</em>}{money(sale.amountMinor)}</>} metaTone={sale.status === "PAID" ? "money" : undefined} />
         </div>)}
     </List>
   </>;

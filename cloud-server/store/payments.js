@@ -48,7 +48,7 @@ function createPayments({ store, delivery }) {
       if (o.status === 'EXPIRED') {
         // Pagó un pedido que ya habíamos cerrado: no hay licencia que dar, se devuelve el dinero.
         const noted = await client.query("UPDATE store_orders SET refund_state = 'PENDING', provider_payment_id = $2, paid_at = coalesce(paid_at, now()) WHERE order_id = $1 AND refund_state IS NULL", [orderId, facts.payment]);
-        if (noted.rowCount) await recordEvent(client, orderId, 'PAID_AFTER_CLOSE', {});
+        if (noted.rowCount) { await recordEvent(client, orderId, 'PAID_AFTER_CLOSE', {}); await delivery.askRefund(client, o); }
         return 'REFUND';
       }
       const [card, billing] = [iso2(facts.cardCountry), iso2(facts.billingCountry)];
@@ -61,6 +61,7 @@ function createPayments({ store, delivery }) {
         await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1", [orderId]);
         await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
         await recordEvent(client, orderId, kind, { detail });
+        await delivery.askRefund(client, o);
         return 'REFUND';
       };
       if ([card, billing].some((c) => c && !tax.countryAllowed(c, o.buyer_country))) return annul('COUNTRY_MISMATCH', { declared: o.buyer_country, card, billing });
@@ -89,7 +90,7 @@ function createPayments({ store, delivery }) {
     const o = await delivery.orderById(pool, orderId);
     if (!o) return;
     if (o.refund_state === 'PENDING') {
-      if (o.provider === 'PAYPAL') return; // PayPal no deja devolver un cobro ajeno: queda en store-issues y lo devuelve el productor
+      if (o.provider === 'PAYPAL') return; // PayPal no deja devolver un cobro ajeno: lo devuelve el productor (askRefund) y queda en store-issues
       await payments('STRIPE').refundPayment({ account: o.seller_account_id, paymentIntent: o.provider_payment_id, orderId });
       await sharedTx(pool, 'store', async (client) => {
         await client.query("UPDATE store_orders SET refund_state = 'DONE' WHERE order_id = $1", [orderId]);
@@ -109,6 +110,7 @@ function createPayments({ store, delivery }) {
       if (!closed.rowCount) return;
       await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
       await recordEvent(client, orderId, 'DELIVERY_FAILED', { detail: { code } });
+      await delivery.askRefund(client, await delivery.orderById(client, orderId));
     });
     await settle(orderId);
   }

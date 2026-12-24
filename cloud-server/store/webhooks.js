@@ -75,7 +75,7 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null, 
     const handled = HANDLED.has(event.type) && (livemode === null || event.livemode === livemode);
     return save({ id: event.id, type: event.type, account: event.account, handled, payload: { created: event.created, account: event.account ?? null, object: slim(event.data.object) } });
   }
-  const receivePaypal = async ({ rawBody, headers }) => save(await paypal.readNotice({ rawBody, headers }));
+  const receivePaypal = async (notice) => save(await paypal.readNotice(notice));
 
   // ---------- efectos ----------
   const orderIdOf = (object) => {

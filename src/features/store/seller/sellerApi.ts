@@ -28,7 +28,7 @@ export type ListingTiers = Partial<Record<LicenseTier, { priceMinor: number }>>;
 export interface SaleOptions { includeProject?: boolean; samples?: boolean }
 export interface Sale {
   orderId: string; status: "PAID" | "DISPUTED" | "REFUNDED" | "REVOKED" | string; beatId: string; beatName: string; tier: string;
-  amountMinor: number; currency: string; buyerName: string; paidAt: string;
+  amountMinor: number; currency: string; buyerName: string; paidAt: string; /** The seller still has to return it, in PayPal. */ refundDue?: true;
 }
 
 export function createSellerApi(options: StoreAccountOptions) {

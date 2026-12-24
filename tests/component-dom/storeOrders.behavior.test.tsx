@@ -117,13 +117,22 @@ it("an order with a tax is paid on its own page: it doesn't ask by itself while 
 });
 
 it("paid from another country with a tax: it says why, that the money comes back, and the way to start again", async () => {
-  await open([order({ status: "REVOKED", available: false, delivered: false, files: [], countryMismatch: true })]);
+  await open([order({ status: "REVOKED", available: false, delivered: false, files: [], countryMismatch: true, refund: "BACK" })]);
   expect(host.querySelector("h1")!.textContent).toBe("This sale couldn't be completed");
-  expect(page()).toContain("choose the country where you live. Your payment is being returned.");
+  expect(page()).toContain("choose the country where you live. We're returning your payment.");
   expect([link("Back to the beat"), button("Read")]).toEqual(["/maya/b/b1?buy=PREMIUM", undefined]);
   act(() => root.unmount()); root = createRoot(host);
   await open([order({ status: "EXPIRED", available: false, delivered: false, files: [], countryMismatch: true })]);
   expect(page()).toContain("choose the country where you live. You weren't charged.");
+});
+
+it.each([
+  ["REVOKED", "SELLER", "The producer has to return your payment in PayPal."], ["REVOKED", "DONE", "Your payment was returned."], ["REVOKED", undefined, "The payment was reversed."],
+  ["EXPIRED", "SELLER", "The producer has to return your payment in PayPal."], ["EXPIRED", "BACK", "We're returning your payment."], ["EXPIRED", "UNKNOWN", "If you see a charge, write to"],
+] as const)("a sale that couldn't be (%s, money %s) says only what happens with the money", async (status, refund, text) => {
+  await open([order({ status, available: false, delivered: false, files: [], refund })]);
+  expect(page()).toContain(text);
+  expect(page()).not.toContain("You weren't charged");
 });
 
 it("a payment in review: it says so, without hurry, and the files show up when it clears", async () => {

@@ -24,13 +24,15 @@ Some territories have their own tax rules, and we don't sell there yet, even if 
 
 **A3. Price and payment.** Prices are in US dollars. Your bank may add a currency conversion fee. Stripe or PayPal processes the payment. BeatGaler never sees your card number.
 
-**VAT.** In the European Union and the United Kingdom, we add the VAT of your country. You see the price, the VAT and the total before you pay. You pay once, but you may see two charges: the license, to the producer, and the VAT, to BeatGaler. If one of the two can't be completed, the other is canceled or returned. BeatGaler pays the VAT to the tax authority. To prove your country, we keep the one you gave us, the one of your card or PayPal account and your IP address, for as long as tax law requires.
+**VAT.** In the European Union and the United Kingdom, we add the VAT of your country. You see the price, the VAT and the total before you pay. You pay once, but you may see two charges: the license, to the producer, and the VAT, to BeatGaler. If the license can't be charged, the VAT is canceled or returned. If the VAT can't be charged, with Stripe the license is canceled or returned too; with PayPal you still get your license. BeatGaler pays the VAT to the tax authority. To prove your country, we keep the one you gave us, the one of your card or PayPal account and your IP address, for as long as tax law requires.
 
 **A4. Delivery.** Your files and contract are ready when the payment is confirmed. With an account, they are in your gallery. Without an account, we email you a personal link. Keep that link private, and save your own copy of the files and the contract. We work to keep them available, but we cannot promise to host them forever.
 
 **A5. Refunds.** In the European Union and the United Kingdom, consumers normally have 14 days to cancel an online purchase. Your files are delivered right away, so before you pay we ask you to agree to that and to accept that you lose this right once they are delivered.
 
 Sales are final once the files are delivered, except in the cases listed in the license or where the law gives you a refund. Ask the producer first, or write to support@beatgaler.com and we will pass on your message. The producer makes the refund. When the full price is refunded, BeatGaler returns the VAT too. A refund ends your license.
+
+If you paid and the sale can't be completed, for example because someone else bought the exclusive first, you get your money back. With Stripe, BeatGaler makes the refund. With PayPal, only the producer can make it: we tell them, and they must do it.
 
 **A6. Earlier licenses.** The same beat may have been licensed to other artists. If you buy an Exclusive license, the licenses sold before yours stay valid until they end. We show you how many of them were sold on BeatGaler before you pay.
 
@@ -60,7 +62,7 @@ Sales are final once the files are delivered, except in the cases listed in the 
 
 **B5. Exclusive licenses.** When you sell an Exclusive license, all licenses of that beat stop being for sale on BeatGaler. You must also stop offering it everywhere else the same day, and remove it from Content ID. Licenses sold earlier stay valid, but you cannot renew or upgrade them.
 
-**B6. Refunds and disputes.** You make refunds yourself, from your payment account (Stripe or PayPal), and you must make the ones the license requires. Refunds, chargebacks and their fees come out of your balance there. If a sale can't be completed, for example because an exclusive was paid twice, the buyer must get the money back: BeatGaler makes that refund from your Stripe account, and with PayPal you make it as soon as we tell you. BeatGaler returns the VAT. We give you the records of acceptance and delivery to answer a dispute.
+**B6. Refunds and disputes.** You make refunds yourself, from your payment account (Stripe or PayPal), and you must make the ones the license requires. Refunds, chargebacks and their fees come out of your balance there. If a sale can't be completed, for example because an exclusive was paid twice, the buyer must get the money back. With Stripe, BeatGaler makes that refund from your account. With PayPal, BeatGaler can't: you get a notice in your BeatGaler Inbox and you must make the refund right away. BeatGaler returns the VAT. We give you the records of acceptance and delivery to answer a dispute.
 
 **B7. Taxes.** BeatGaler adds, collects and pays the VAT of buyers in the European Union and the United Kingdom. You don't receive that VAT and don't declare it for them. All other taxes on your sales, including your income tax, are yours: decide with your adviser which ones apply, and declare and pay them. If a law requires BeatGaler to collect another tax or report your sales to an authority, we will do it, and you must give us the information needed.
 

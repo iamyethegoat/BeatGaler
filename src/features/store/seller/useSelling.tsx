@@ -11,11 +11,14 @@ import { AcceptTerms } from "./AcceptTerms";
 import { BeatSale, type BeatSaleEdit } from "./BeatSale";
 import { bulkText, sellBeats } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
+import { storeRefusal } from "../storeClient";
 import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
 import { countryOf, providerOf, sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
 import { SellingPane, type SellingView } from "./SellingPane";
 import { SellMany, type Pending } from "./SellWindow";
 import { onOpenSales, takeStoreReturn } from "./storeReturn";
+
+const FINISH_AGAIN_MS = 2_000;
 
 export interface SellingService extends SellerApi { /** Every beat of the current selection. */ selectedBeats: SelectedBeatsReader }
 
@@ -43,7 +46,12 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
     let live = true;
     if (!service) return undefined;
     const paypal = returned === "paypal-return";
-    const comeBack = () => (paypal ? service.finishPaypal() : service.refresh())
+    // PayPal didn't answer the server: the same approval still counts, so it is asked again.
+    const finish = (left: number): Promise<SellerStatus> => service.finishPaypal().catch((cause) => {
+      if (!left || storeRefusal(cause).code !== "PAYMENT_PROVIDER_UNAVAILABLE") throw cause;
+      return new Promise((go) => window.setTimeout(go, FINISH_AGAIN_MS)).then(() => finish(left - 1));
+    });
+    const comeBack = () => (paypal ? finish(2) : service.refresh())
       .catch((cause) => { if (paypal) setFailed(sellerErrorText(cause, "PayPal")); return service.status(); });
     void (returned ? back.current ??= comeBack() : service.status())
       .then((next) => { if (live) { setStatus(next); if (returned) openSelling("setup"); } }, () => {});

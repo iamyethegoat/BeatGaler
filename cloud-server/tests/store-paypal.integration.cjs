@@ -14,6 +14,8 @@ const { prepareLab, hdrOf, nativeLibrary, key } = require('./helpers/catalog-cop
 const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 const { storeLab, WEB } = require('./helpers/store-lab.cjs');
 const { payerId } = require('./helpers/paypal-fake.cjs');
+const { createPaypalClient } = require('../store/paypal');
+const { createModerationCli } = require('../operator/moderation-cli');
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-cloud-tests --integration) is required');
@@ -26,6 +28,9 @@ const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
 const row = (order) => one('SELECT * FROM store_orders WHERE order_id = $1', [order.orderId]);
 const kinds = async (order) => (await pool.query('SELECT kind FROM store_order_events WHERE order_id = $1 ORDER BY event_seq', [order.orderId])).rows.map((r) => r.kind);
+// Lo que el productor tiene que devolver, según su Inbox.
+const refundNotices = async (lib) => (await pool.query("SELECT ref_id, subject_json FROM social_notifications WHERE user_id = $1 AND kind = 'SALE'", [lib.userId])).rows.filter((n) => JSON.parse(n.subject_json).refund).map((n) => n.ref_id);
+const shown = async (s, order) => (await s.delivery.open({ token: s.tokenOf(order), originKey: `o-${Math.random()}` })).order;
 const paypalId = async (order) => (await row(order)).provider_session_id;
 const captures = (s) => s.pp.countOf('/capture');
 const slots = async (s, order) => (await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order.files.map((f) => f.slot);
@@ -92,8 +97,15 @@ test('conectar: solo una cuenta de PayPal verificada y del país declarado; lo d
   for (const [reason, approve] of Object.entries(cases)) await rejects(attempt(approve), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === reason);
   await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); delete s.pp.orders.get(id).payer.payer_id; }), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === 'NO_ACCOUNT');
   await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); delete s.pp.orders.get(id).payer.address; }), 'PAYPAL_NOT_CONNECTED', (e) => e.detail.reason === 'OTHER_COUNTRY');
-  await rejects(attempt((id) => { s.pp.approve(id, { country: 'AR' }); s.pp.state.down = true; }), 'PAYMENT_PROVIDER_UNAVAILABLE');
+  assert.equal((await s.store.sellerStatus({ userId: Z.userId })).seller, null);
+  // PayPal no contesta: nada se pierde, y volver a preguntar conecta la misma aprobación. Una vez.
+  const Y = await s.producer();
+  s.pp.approve(s.connectId(await s.sign(Y, 'ar')), { country: 'AR' });
+  s.pp.state.down = true;
+  for (let i = 0; i < 2; i++) await rejects(s.store.finishPaypal({ userId: Y.userId }), 'PAYMENT_PROVIDER_UNAVAILABLE');
   s.pp.state.down = false;
+  assert.equal((await s.store.finishPaypal({ userId: Y.userId })).seller.state, 'READY');
+  await rejects(s.store.finishPaypal({ userId: Y.userId }), 'PAYPAL_CONNECT_EXPIRED');
   // Tarde: no vale aunque esté aprobada. Y empezar otra vez deja sin valor la orden anterior.
   s.pp.approve(s.connectId(await s.sign(Z, 'ar')), { country: 'AR' });
   await pool.query("UPDATE store_paypal_connects SET expires_at = now() - interval '1 minute' WHERE user_id = $1", [Z.userId]);
@@ -228,6 +240,17 @@ test('vuelve a la página del pedido (HTTP): la primera consulta cobra; el aviso
     assert.equal(await send(s.pp.notice('PAYMENT.CAPTURE.REFUNDED', s.pp.refundResource(id))), 500);
     s.pp.state.down = false;
     assert.equal((await row(order)).status, 'PAID');
+    // Basura a montones: ni una llamada a PayPal ni cupo gastado; un aviso bueno sigue entrando.
+    const asked = () => s.pp.countOf('verify-webhook-signature');
+    const before = asked();
+    const junk = [{}, { ...good.headers, 'paypal-cert-url': 'https://paypal.com.evil.invalid/c' }, { ...good.headers, 'paypal-transmission-time': 'now' }];
+    for (let i = 0; i < 330; i++) await rejects(s.webhooks.receivePaypal({ rawBody: good.rawBody, headers: junk[i % 3], originKey: 'flood' }), 'SIGNATURE_INVALID');
+    assert.deepEqual([asked() - before, await send(good)], [0, 200]);
+    // Con forma pero falsos: su origen se queda sin cupo y los demás siguen.
+    let last; let n = 0;
+    do last = await send(s.pp.notice('PAYMENT.CAPTURE.REFUNDED', s.pp.refundResource(id), { sig: 'sig-forged' })); while (last === 400 && ++n < 200);
+    assert.deepEqual([last, n < 101], [429, true]);
+    assert.equal((await s.webhooks.receivePaypal({ ...good, originKey: 'paypal' })).duplicate, true);
   } finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
   const off = express();
   off.use(createStorePublicRouter({ services: shop() }));
@@ -516,6 +539,14 @@ test('cobrado un pedido que ya estaba cerrado: no se entrega y queda para el ope
   assert.deepEqual([late.status, late.refund_state, late.delivered_at], ['EXPIRED', 'PENDING', null]);
   assert.deepEqual((await storeIssues(pool)).pendingRefunds.filter((r) => r.orderId === order.orderId).map((r) => [r.provider, r.payment]), [['PAYPAL', s.pp.captureResource(id).id]]);
   assert.deepEqual(s.stripe.refunds, []);
+  // Se lo decimos al productor, una vez, y el comprador lee quién se lo devuelve; cuando lo hace, que ya volvió.
+  await passOn(s, order);
+  const due1 = (await s.store.sales({ userId: A.userId })).sales.find((x) => x.orderId === order.orderId);
+  assert.deepEqual([await refundNotices(A), (await shown(s, order)).refund, due1.refundDue], [[order.orderId], 'SELLER', true]);
+  s.pp.settleCapture(id, 'REFUNDED');
+  await s.paypalNotice('PAYMENT.CAPTURE.REFUNDED', s.pp.refundResource(id));
+  const due2 = (await s.store.sales({ userId: A.userId })).sales.find((x) => x.orderId === order.orderId);
+  assert.deepEqual([(await shown(s, order)).refund, due2.refundDue, (await refundNotices(A)).length], ['DONE', undefined, 1]);
 
   s.pp.state.down = true;
   await rejects(s.buy(A, beat, 'PREMIUM', 4900), 'PAYMENT_PROVIDER_UNAVAILABLE', (e) => e.detail.providerCode === 'NETWORK');
@@ -523,4 +554,60 @@ test('cobrado un pedido que ya estaba cerrado: no se entrega y queda para el ope
   assert.equal((await one("SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING'", [A.userId])).n, 0);
   // La base no deja cambiar de proveedor un pedido.
   await assert.rejects(pool.query("UPDATE store_orders SET provider = 'STRIPE' WHERE order_id = $1", [order.orderId]));
+});
+
+test('store-close: un pedido atascado se cierra a mano y suelta su exclusiva, pero nunca si PayPal enseña un cobro, puede hacerlo o no contesta', async () => {
+  const s = shop({ paypal: 'AR' });
+  const api = createPaypalClient({ clientId: 'paypal-test-client-id', clientSecret: 'paypal-test-client-secret', webhookId: 'WH0TEST1234567890', fetchImpl: s.pp.fetch });
+  const cli = createModerationCli({ pool, confirm: async () => true, paypal: () => api });
+  const close = (order, ...more) => cli.run(['store-close', order.orderId, '--note', 'checked in PayPal', '--moderator', 'owner', ...more]);
+  const held = async (order) => (await one('SELECT count(*)::int AS n FROM store_exclusive_holds WHERE order_id = $1', [order.orderId])).n;
+
+  // Se pidió el cobro, no hubo respuesta y PayPal ya no tiene la orden: la tienda no se atreve a cerrarlo.
+  const lost = await approved('EXCLUSIVE', 49900, s);
+  s.pp.script.push('CUT_BEFORE');
+  await rejects(s.paypal.look(lost.order.orderId), 'NETWORK');
+  await rejects(close(lost.order, '--apply'), 'PAYPAL_MAY_HAVE_CHARGED'); // sigue aprobada: aún se puede cobrar
+  const kept = s.pp.orders.get(lost.id);
+  s.pp.orders.delete(lost.id);
+  await age(lost.order, '2 days');
+  await passOn(s, lost.order);
+  assert.deepEqual([(await row(lost.order)).status, await held(lost.order), (await storeIssues(pool)).openCaptures.some((x) => x.orderId === lost.order.orderId)], ['PENDING', 1, true]);
+  s.pp.state.down = true;
+  await rejects(close(lost.order, '--apply'), 'PAYMENT_PROVIDER_UNAVAILABLE');
+  s.pp.state.down = false;
+  const dry = await close(lost.order);
+  assert.deepEqual([dry.result.mode, dry.result.plan.paypal, dry.result.plan.becomes, (await row(lost.order)).status], ['dry-run', 'NOT_FOUND', 'EXPIRED', 'PENDING']);
+  assert.equal((await close(lost.order, '--apply')).result.result.status, 'EXPIRED');
+  assert.deepEqual([(await row(lost.order)).status, await held(lost.order)], ['EXPIRED', 0]);
+  assert.deepEqual(JSON.parse((await one("SELECT detail_json FROM store_order_events WHERE order_id = $1 AND kind = 'EXPIRED'", [lost.order.orderId])).detail_json), { reason: 'CLOSED_BY_OPERATOR', note: 'checked in PayPal', moderator: 'owner' });
+  assert.ok((await s.buy(lost.A, lost.beat, 'EXCLUSIVE', 49900)).orderId, 'it can be sold again');
+  await rejects(close(lost.order, '--apply'), 'ORDER_NOT_OPEN');
+  // Y si al final sí se había cobrado: no se entrega y el productor sabe que tiene que devolverlo.
+  s.pp.orders.set(lost.id, kept);
+  s.pp.unitOf(lost.id).payments = { captures: [s.pp.capture(s.pp.unitOf(lost.id), 'COMPLETED')] };
+  await s.paypal.look(lost.order.orderId);
+  assert.deepEqual([(await row(lost.order)).refund_state, await refundNotices(lost.A)], ['PENDING', [lost.order.orderId]]);
+
+  // Cobrado otra cosa (MISMATCH) o en revisión: se niega. Cuando el productor lo devuelve, se cierra solo.
+  const odd = await approved('EXCLUSIVE', 49900, s);
+  s.pp.script.push('CUT_BEFORE');
+  await rejects(s.paypal.look(odd.order.orderId), 'NETWORK');
+  s.pp.unitOf(odd.id).payments = { captures: [s.pp.capture(s.pp.unitOf(odd.id), 'COMPLETED', { amount: { currency_code: 'USD', value: '1.00' } })] };
+  await passOn(s, odd.order);
+  assert.equal((await row(odd.order)).capture_state, 'MISMATCH');
+  await rejects(close(odd.order, '--apply'), 'PAYPAL_SHOWS_A_CHARGE', (e) => e.detail.captures[0].status === 'COMPLETED');
+  const inReview = await approved('EXCLUSIVE', 49900, s);
+  s.pp.script.push('PENDING');
+  await s.paypal.look(inReview.order.orderId);
+  await rejects(close(inReview.order, '--apply'), 'PAYPAL_SHOWS_A_CHARGE');
+  s.pp.orders.delete(inReview.id);
+  await rejects(close(inReview.order, '--apply'), 'PAYPAL_MAY_HAVE_CHARGED');
+  assert.deepEqual([await held(odd.order), await held(inReview.order)], [1, 1]);
+  s.pp.settleCapture(odd.id, 'REFUNDED');
+  await passOn(s, odd.order);
+  assert.deepEqual([(await row(odd.order)).status, await held(odd.order)], ['EXPIRED', 0]);
+  // Un pedido de Stripe, uno que no existe o algo que no es un pedido.
+  await rejects(close({ orderId: '11111111-1111-4111-8111-111111111111' }), 'NOT_FOUND');
+  await rejects(close({ orderId: 'nope' }), 'NOT_FOUND');
 });

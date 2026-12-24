@@ -28,6 +28,7 @@ export interface Order {
   seller: { handle: string; name: string }; claimed: boolean; license: { samples: boolean }; terms: { text: string }; files: OrderFile[];
   tax?: { name: string; country: string; rateBps: number; taxMinor: number }; /** Falta pagarlo, y se paga en su propia página. */ pay?: { publishableKey: string };
   /** Se cerró porque quien pagó es de otro país que el que dijo. */ countryMismatch?: true;
+  /** El dinero de una venta que no pudo ser: vuelve solo (BACK), lo devuelve el productor en su PayPal (SELLER), ya volvió (DONE) o no se puede saber (UNKNOWN). */ refund?: "BACK" | "SELLER" | "DONE" | "UNKNOWN";
 }
 
 /** Lo que el servidor respondió, venga de la ruta pública (ShareApiError) o de la de la cuenta (CatalogApiError). Un fallo de red no tiene código. */

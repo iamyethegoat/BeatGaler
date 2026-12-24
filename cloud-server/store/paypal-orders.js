@@ -14,7 +14,7 @@ const { PaymentError } = require('./payment-error');
 const { NotReady, mismatchOf, createPayments } = require('./payments');
 const { recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
-const { isCharged, mainCapture, minorOf } = require('./paypal');
+const { isCharged, mainCapture, minorOf, noticeParts } = require('./paypal');
 const { createPaypalTaxes } = require('./paypal-tax');
 
 const APPROVE_MS = 3 * 3_600_000; // sin aprobar en este tiempo, el pedido se cierra (PayPal tampoco guarda la aprobación más)
@@ -126,7 +126,8 @@ function createPaypalOrders({ store, delivery, api }) {
     if (order && order.captures.length) return { order, captured: await apply(o, order) };
     if (!waiting) return { order };
     if (!order || order.status !== 'APPROVED') {
-      // Con el cobro ya pedido, una orden que no se puede leer o que consta cobrada sin su captura no se cierra: el dinero puede haber salido.
+      // Con el cobro ya pedido, una orden que no se puede leer o que consta cobrada sin su captura no se cierra: el dinero puede haber salido. Lo
+      // cierra el operador si PayPal no enseña ningún cobro (paypal-close.js).
       const unknown = order ? order.status === 'COMPLETED' : o.capture_state !== null;
       if (!unknown && (old || order?.status === 'VOIDED')) await close(orderId, 'NOT_APPROVED');
       return { order };
@@ -185,7 +186,10 @@ function createPaypalOrders({ store, delivery, api }) {
     // El recurso es la orden, la captura o, en una devolución, la devolución (que enlaza su captura).
     return { session: type === 'CHECKOUT.ORDER.APPROVED' ? text(r.id) : text(r.supplementary_data?.related_ids?.order_id), payment: captureOfLinks(r.links) || text(r.id) };
   }
-  async function readNotice({ rawBody, headers }) {
+  // Lo que no tiene forma de aviso de PayPal se rechaza sin gastar cupo, y un solo origen no agota el de todos.
+  async function readNotice({ rawBody, headers, originKey }) {
+    noticeParts({ rawBody, headers });
+    take('paypalNoticeFrom', originKey);
     take('paypalNotice', 'all');
     const event = await api.verifyWebhook({ rawBody, headers });
     if (!/^[A-Za-z0-9_-]{1,255}$/.test(event.id) || event.event_type.length > 160) throw new PaymentError('paypal', 'SIGNATURE_INVALID', { status: 400 });

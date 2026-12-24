@@ -70,4 +70,4 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 La excepción de `BEATGALER_STORE_SELLER_HANDLES` va por @: si ese productor cambia su @, deja de valer hasta que se actualice la variable y se reinicie el Cloud.
 
-Qué mirar si algo se queda a medias (solo lectura): `moderation-cli … store-issues` lista los avisos que no se pudieron aplicar, las devoluciones automáticas sin terminar y los cobros de PayPal sin resolver.
+Qué mirar si algo se queda a medias (solo lectura): `moderation-cli … store-issues` lista los avisos que no se pudieron aplicar, las devoluciones automáticas sin terminar y los cobros de PayPal sin resolver. Uno de estos últimos se cierra con `store-close` ([CONTRATO.md](CONTRATO.md) §13).

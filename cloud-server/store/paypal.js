@@ -60,6 +60,23 @@ function orderFacts(o) {
   };
 }
 
+// Un aviso con la forma de los de PayPal, sin comprobar aún su firma. → { signed, raw, event }; si no la tiene, SIGNATURE_INVALID (400)
+const SIGNED = Object.freeze({
+  auth_algo: ['paypal-auth-algo', /^[A-Za-z0-9]{1,64}$/], cert_url: ['paypal-cert-url', /^https:\/\/([a-z0-9-]+\.)+paypal\.com\/\S{1,900}$/],
+  transmission_id: ['paypal-transmission-id', /^[A-Za-z0-9-]{1,128}$/], transmission_sig: ['paypal-transmission-sig', /^[A-Za-z0-9+/=_-]{1,1024}$/],
+  transmission_time: ['paypal-transmission-time', /^\d{4}-\d\d-\d\dT[\d:.]{5,20}(Z|[+-]\d\d:?\d\d)$/],
+});
+function noticeParts({ rawBody, headers = {} } = {}) {
+  const bad = () => paypalError('SIGNATURE_INVALID', { status: 400 });
+  const signed = Object.fromEntries(Object.entries(SIGNED).map(([field, [header]]) => [field, headers[header]]));
+  if (!Buffer.isBuffer(rawBody) || !Object.entries(SIGNED).every(([field, [, re]]) => typeof signed[field] === 'string' && re.test(signed[field]))) throw bad();
+  const raw = rawBody.toString('utf8');
+  let event;
+  try { event = JSON.parse(raw); } catch { throw bad(); }
+  if (typeof event?.id !== 'string' || typeof event.event_type !== 'string' || !event.resource || typeof event.resource !== 'object') throw bad();
+  return { signed, raw, event };
+}
+
 // live: true → PayPal real; false → sandbox. webhookId: el del destino de avisos de esta app.
 function createPaypalClient({ clientId, clientSecret, webhookId, live = false, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, now = () => Date.now() } = {}) {
   if (![clientId, clientSecret].every((v) => typeof v === 'string' && /^[A-Za-z0-9_-]{20,200}$/.test(v))) throw new Error('createPaypalClient requires a client id and secret');
@@ -166,15 +183,9 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
       return { approved: o.status === 'APPROVED', account: own ? o.payer.payer_id : null, verified: source.paypal?.account_status === 'VERIFIED', country: o.payer?.address?.country_code ?? null };
     },
     // → el evento si PayPal dice que la firma vale; si no, SIGNATURE_INVALID (400). Sin respuesta de PayPal → un fallo que se reintenta.
-    async verifyWebhook({ rawBody, headers = {} } = {}) {
+    async verifyWebhook(notice) {
       const bad = () => paypalError('SIGNATURE_INVALID', { status: 400 });
-      const signed = { auth_algo: headers['paypal-auth-algo'], cert_url: headers['paypal-cert-url'], transmission_id: headers['paypal-transmission-id'],
-        transmission_sig: headers['paypal-transmission-sig'], transmission_time: headers['paypal-transmission-time'] };
-      if (!Buffer.isBuffer(rawBody) || !Object.values(signed).every((v) => typeof v === 'string' && v && v.length <= 1024)) throw bad();
-      const raw = rawBody.toString('utf8');
-      let event;
-      try { event = JSON.parse(raw); } catch { throw bad(); }
-      if (typeof event?.id !== 'string' || typeof event.event_type !== 'string' || !event.resource || typeof event.resource !== 'object') throw bad();
+      const { signed, raw, event } = noticeParts(notice);
       const envelope = JSON.stringify({ ...signed, webhook_id: webhookId });
       let answer;
       try { answer = await call('POST', '/v1/notifications/verify-webhook-signature', { body: `${envelope.slice(0, -1)},"webhook_event":${raw}}` }); } catch (error) {
@@ -187,4 +198,4 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
   });
 }
 
-module.exports = { createPaypalClient, isCharged, mainCapture, minorOf };
+module.exports = { createPaypalClient, noticeParts, isCharged, mainCapture, minorOf };

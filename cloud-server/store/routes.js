@@ -42,6 +42,9 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     return router;
   }
   const { store, delivery, webhooks, paypal, taxes, sessions } = services;
+  // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
+  const originSecret = crypto.randomBytes(32);
+  const originKeyOf = (req) => crypto.createHmac('sha256', originSecret).update(String(req.ip ?? '')).digest('hex');
 
   // Avisos: 2xx solo con el evento guardado; el proveedor reintenta lo demás. El efecto se aplica después (bandeja), sin hacerlo esperar.
   const hook = (receive) => async (req, res) => {
@@ -52,6 +55,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
       return res.status(200).json({ received: true });
     } catch (error) {
       if (error instanceof PaymentError && !error.retryable) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      if (error && error.code === 'RATE_LIMITED') return res.status(429).json({ error: 'too many requests', code: 'RATE_LIMITED', detail: {} });
       if (error && error.code === 'WEBHOOK_UNAVAILABLE') return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
       log(`[store] webhook receive failed code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
@@ -59,13 +63,9 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
   };
   const raw = express.raw({ type: () => true, limit: MAX_BODY_BYTES });
   router.post(WEBHOOK_PATH, raw, hook((req) => webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') })));
-  if (paypal) router.post(PAYPAL_WEBHOOK_PATH, raw, hook((req) => webhooks.receivePaypal({ rawBody: req.body, headers: req.headers })));
+  if (paypal) router.post(PAYPAL_WEBHOOK_PATH, raw, hook((req) => webhooks.receivePaypal({ rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
   else router.use(PAYPAL_WEBHOOK_PATH, (_req, res) => res.status(404).json(NOT_FOUND));
   router.use([WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
-
-  // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
-  const originSecret = crypto.randomBytes(32);
-  const originKeyOf = (req) => crypto.createHmac('sha256', originSecret).update(String(req.ip ?? '')).digest('hex');
 
   router.use(PUBLIC_PREFIX, (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');

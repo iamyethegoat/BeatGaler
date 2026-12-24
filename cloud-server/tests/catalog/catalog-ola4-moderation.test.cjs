@@ -72,6 +72,13 @@ test('la CLI simula por defecto y solo aplica con --apply y el id confirmado', a
   assert.deepEqual([applied.result.mode, applied.result.result.state, calls.slice(-2)], ['apply', 'ACTIONED', [true, false]]);
 });
 
+test('store-close pide una nota y las claves de PayPal; sin ellas no toca nada', async () => {
+  const cli = createModerationCli({ pool: {}, confirm: async () => true, createDesk: () => ({}) });
+  const id = crypto.randomUUID();
+  await assert.rejects(cli.run(['store-close', id, '--moderator', 'p', '--apply']), (e) => cli.describeError(e).exit_code === 2);
+  await assert.rejects(cli.run(['store-close', id, '--note', 'n', '--moderator', 'p', '--apply']), (e) => cli.describeError(e).code === 'PAYPAL_REQUIRED');
+});
+
 test('cada aviso tiene plantilla y no lleva token, datos de la otra parte ni dirección', () => {
   for (const [kind, template] of Object.entries(TEMPLATE_OF)) {
     const out = renderAccountEmail(template);

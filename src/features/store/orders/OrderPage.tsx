@@ -28,6 +28,13 @@ const sizeOf = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).t
 const insideApp = () => /Instagram|FBAN|FBAV|musical_ly|BytedanceWebview|TikTok/i.test(navigator.userAgent);
 
 const OTHER_COUNTRY = "You paid from a different country than the one you chose. Start again and choose the country where you live. ";
+/** Where the money of a sale that couldn't be is. */
+const REFUND: Record<NonNullable<Order["refund"]>, string> = {
+  BACK: "We're returning your payment.",
+  SELLER: "The producer has to return your payment in PayPal. If it doesn't arrive in a few days, write to support@beatgaler.com.",
+  DONE: "Your payment was returned.",
+  UNKNOWN: "If you see a charge, write to support@beatgaler.com.",
+};
 /** What the page says of an order that has nothing to download; null when its files are ready. */
 function standing(order: Order, slow: boolean): { title: string; text: string; busy?: boolean } | null {
   switch (order.status) {
@@ -40,8 +47,8 @@ function standing(order: Order, slow: boolean): { title: string; text: string; b
     case "DISPUTED": return { title: "Downloads are paused", text: "This payment is being disputed. Your files come back if the payment stands." };
     case "REFUNDED": return { title: "Refunded", text: "The payment was returned, so this license has ended." };
     case "REVOKED": if (order.delivered) return { title: "This license has ended", text: "The payment was reversed." };
-      return { title: "This sale couldn't be completed", text: `${order.countryMismatch ? OTHER_COUNTRY : ""}Your payment is being returned.` };
-    case "EXPIRED": return { title: "This payment wasn't completed", text: `${order.countryMismatch ? OTHER_COUNTRY : ""}You weren't charged.` };
+      return { title: "This sale couldn't be completed", text: `${order.countryMismatch ? OTHER_COUNTRY : ""}${order.refund ? REFUND[order.refund] : "The payment was reversed."}` };
+    case "EXPIRED": return { title: "This payment wasn't completed", text: `${order.countryMismatch ? OTHER_COUNTRY : ""}${order.refund ? REFUND[order.refund] : "You weren't charged."}` };
   }
 }
 

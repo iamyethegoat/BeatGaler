@@ -41,6 +41,19 @@ class DeliveryError extends Error {
   constructor(code) { super(`order delivery failed (${code})`); this.name = 'DeliveryError'; this.code = code; }
 }
 
+// Cierra un pedido en la transacción del llamador: suelta sus retenciones y su exclusiva, que vuelve a venderse. status: REFUNDED | REVOKED;
+// EXPIRED solo si nunca se cobró. → true si lo cerró ahora
+async function closeInTx(client, orderId, status, detail) {
+  const was = (await client.query('SELECT status FROM store_orders WHERE order_id = $1 FOR UPDATE', [orderId])).rows[0]?.status;
+  if (!was || ['REFUNDED', 'REVOKED', 'EXPIRED'].includes(was) || (status === 'EXPIRED' && was !== 'PENDING')) return false;
+  await client.query('UPDATE store_orders SET status = $2, closed_at = now() WHERE order_id = $1', [orderId, status]);
+  const slots = (await client.query('SELECT slot_key FROM store_order_files WHERE order_id = $1', [orderId])).rows.map((r) => r.slot_key);
+  if (slots.length) await fileKeysMod.releaseHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, fileIds: slots });
+  await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
+  await recordEvent(client, orderId, status, { detail });
+  return true;
+}
+
 // store: createStore(...). fileKeys: file-keys.createFileKeys. inbox: el de /social/v1 o null. sendMail: el notificador de correo o null.
 function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {}) {
   if (!store || !store.parts) throw new Error('createDelivery requires the store');
@@ -197,11 +210,14 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   const license = (order) => JSON.parse(order.license_json);
   // Lo que el pedido dice de su impuesto y de por qué se cerró. `pay`: falta pagarlo en su propia página, con esta clave de Stripe.
   async function extrasOf(order) {
-    const t = (await pool.query('SELECT provider, state, tax_name, country, rate_bps, tax_minor FROM store_order_taxes WHERE order_id = $1', [order.order_id])).rows[0];
+    const t = (await pool.query('SELECT provider, state, problem, tax_name, country, rate_bps, tax_minor FROM store_order_taxes WHERE order_id = $1', [order.order_id])).rows[0];
     const paying = t && t.provider === 'STRIPE' && order.status === 'PENDING' && ['CARD', 'FORWARD', 'BACK'].includes(t.state);
     const closed = ['EXPIRED', 'REVOKED'].includes(order.status) && !order.delivered_at;
     const mismatch = closed && (await pool.query("SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'COUNTRY_MISMATCH' LIMIT 1", [order.order_id])).rowCount > 0;
-    return { ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && publishableKey && { pay: { publishableKey } }), ...(mismatch && { countryMismatch: true }) };
+    // El dinero de una venta que no pudo ser. BACK: vuelve; SELLER: lo devuelve el productor en su PayPal; DONE: ya volvió; UNKNOWN: su cuenta no
+    // nos deja comprobarlo.
+    const refund = order.refund_state === 'DONE' ? 'DONE' : order.refund_state ? (order.provider === 'PAYPAL' ? 'SELLER' : 'BACK') : t?.problem === 'LICENSE_UNREACHABLE' ? 'UNKNOWN' : null;
+    return { ...(refund && { refund }), ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && publishableKey && { pay: { publishableKey } }), ...(mismatch && { countryMismatch: true }) };
   }
   function orderDto(order, files, live) {
     const l = license(order);
@@ -323,21 +339,18 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   }
 
   // ---------- retirar (reembolso, disputa perdida, segunda exclusiva, cobro que PayPal rechazó) ----------
-  // Cierra el pedido con `status` (REFUNDED | REVOKED; EXPIRED solo si nunca se cobró), libera sus retenciones y su exclusiva. Idempotente.
-  // → true si lo cerró ahora
+  // Cierra el pedido (closeInTx) y retira de la copia del comprador lo que le dio. Idempotente. → true si lo cerró ahora
   async function revoke(orderId, status, reason) {
-    const closed = await sharedTx(pool, 'store', async (client) => {
-      const o = await orderById(client, orderId, 'FOR UPDATE');
-      if (!o || ['REFUNDED', 'REVOKED', 'EXPIRED'].includes(o.status) || (status === 'EXPIRED' && o.status !== 'PENDING')) return false;
-      await client.query('UPDATE store_orders SET status = $2, closed_at = now() WHERE order_id = $1', [orderId, status]);
-      const slots = (await client.query('SELECT slot_key FROM store_order_files WHERE order_id = $1', [orderId])).rows.map((r) => r.slot_key);
-      if (slots.length) await fileKeysMod.releaseHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, fileIds: slots });
-      await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]); // una exclusiva devuelta vuelve a venderse
-      await recordEvent(client, orderId, status, { detail: { reason } });
-      return true;
-    });
+    const closed = await sharedTx(pool, 'store', (client) => closeInTx(client, orderId, status, { reason }));
     await retireCopyFiles(orderId);
     return closed;
+  }
+  // Una venta de PayPal que no pudo ser: el dinero lo tiene que devolver el productor (a nosotros PayPal no nos deja). Se le dice en su Inbox, en
+  // la transacción que lo anota.
+  async function askRefund(client, order) {
+    if (!inbox || order.provider !== 'PAYPAL' || !(await client.query('SELECT 1 FROM users WHERE id = $1', [order.seller_user_id])).rowCount) return;
+    await inbox.notify(client, { userId: order.seller_user_id, kind: 'SALE', refId: order.order_id,
+      subject: { orderId: order.order_id, beatId: order.beat_id, name: order.beat_name, tier: order.tier, amountMinor: order.amount_minor, buyerName: order.buyer_legal_name, refund: true } });
   }
   // La copia del comprador pierde los archivos de pago que le dio este pedido. Corre en la biblioteca del comprador con su era y época
   // vigentes (no hay cliente que las traiga); si la biblioteca no admite cambios ahora, lanza y el evento se reintenta.
@@ -365,7 +378,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     });
   }
 
-  return Object.freeze({ readSource, freeze, deliver, paused, open, orderToPay, access, visitorDoor, claim, revoke, retireCopyFiles, orderById });
+  return Object.freeze({ readSource, freeze, deliver, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById });
 }
 
-module.exports = { DeliveryError, createDelivery };
+module.exports = { DeliveryError, closeInTx, createDelivery };

@@ -48,6 +48,7 @@ const STORE_LIMITS = Object.freeze({
   notFound: Object.freeze({ max: 20, windowMs: 10 * MINUTE, blockMs: 10 * MINUTE }), // enlaces de pedido inexistentes por origen
   paypalNudge: Object.freeze({ max: 1, windowMs: 5_000 }), // mirar un pedido en PayPal mientras su página espera
   paypalNotice: Object.freeze({ max: 300, windowMs: MINUTE }), // comprobar una firma cuesta una llamada a PayPal
+  paypalNoticeFrom: Object.freeze({ max: 100, windowMs: MINUTE }), // de ellas, por origen
   playedMs: 1,
 });
 
@@ -323,14 +324,16 @@ function createStore({ pool, authority, keyring, stripe = null, paypal = null, w
     } catch (error) { throw providerError(error); }
   }
   // POST /store/v1/seller/paypal: el productor vuelve de aprobar en PayPal la orden que creó startOnboarding. Se lee la de ESE usuario, que
-  // guardamos nosotros (de la dirección no se cree nada), y vale una vez. La cuenta que cobra es la que la aprobó, si está verificada y es del
+  // guardamos nosotros (de la dirección no se cree nada), y vale una vez: se borra después de leerla, para que un corte con PayPal se pueda repetir. La cuenta que cobra es la que la aprobó, si está verificada y es del
   // país que declaró. La orden no se cobra nunca.
   async function finishPaypal({ userId } = {}) {
     const api = payments('PAYPAL');
-    const trip = (await pool.query('DELETE FROM store_paypal_connects WHERE user_id = $1 AND expires_at > $2::timestamptz RETURNING *', [userId, new Date(now())])).rows[0];
-    if (!trip) throw conflict('PAYPAL_CONNECT_EXPIRED', 'connect PayPal again');
+    const trip = (await pool.query('SELECT * FROM store_paypal_connects WHERE user_id = $1 AND expires_at > $2::timestamptz', [userId, new Date(now())])).rows[0];
+    const again = () => conflict('PAYPAL_CONNECT_EXPIRED', 'connect PayPal again');
+    if (!trip) throw again();
     let who;
     try { who = await api.readConnectOrder(trip.paypal_order_id); } catch (error) { throw providerError(error); }
+    if (!(await pool.query('DELETE FROM store_paypal_connects WHERE user_id = $1 AND paypal_order_id = $2 RETURNING 1', [userId, trip.paypal_order_id])).rowCount) throw again();
     const { account } = who;
     const reason = !who.approved ? 'NOT_APPROVED' : !account ? 'NO_ACCOUNT' : !who.verified ? 'NOT_VERIFIED' : who.country !== trip.country || !paypalCountries.has(trip.country) ? 'OTHER_COUNTRY' : null;
     if (reason) throw conflict('PAYPAL_NOT_CONNECTED', 'that PayPal account cannot be connected', { reason });
@@ -597,11 +600,11 @@ function createStore({ pool, authority, keyring, stripe = null, paypal = null, w
   }
   // GET /store/v1/seller/sales: lo vendido (pagado alguna vez). El dinero de verdad lo ve el productor en su Stripe o su PayPal.
   async function sales({ userId }) {
-    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, fee_minor, currency, buyer_legal_name, buyer_user_id, paid_at, closed_at
+    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, fee_minor, currency, buyer_legal_name, buyer_user_id, paid_at, closed_at, provider = 'PAYPAL' AND refund_state = 'PENDING' AS refund_due
       FROM store_orders WHERE seller_user_id = $1 AND paid_at IS NOT NULL ORDER BY paid_at DESC LIMIT ${LIST_MAX}`, [userId])).rows;
     return { sales: rows.map((r) => ({
       orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name, tier: r.tier, amountMinor: r.amount_minor, feeMinor: r.fee_minor, currency: r.currency,
-      buyerName: r.buyer_legal_name, buyerUserId: r.buyer_user_id, paidAt: iso(r.paid_at), closedAt: iso(r.closed_at),
+      buyerName: r.buyer_legal_name, buyerUserId: r.buyer_user_id, paidAt: iso(r.paid_at), closedAt: iso(r.closed_at), ...(r.refund_due && { refundDue: true }),
     })) };
   }
   // GET /store/v1/orders/:orderId/license: el contrato congelado, para el comprador con cuenta o el vendedor.
