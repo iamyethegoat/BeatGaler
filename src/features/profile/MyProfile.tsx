@@ -1,8 +1,9 @@
-// «My profile» (owner, 23-dic): one window for everything that is yours to show, no larger than the uploader's and without scrolling.
-// On the left the picture and, right under it, the way to your public gallery and to X; your name as Discord shows it — the name
+// «My profile» (owner, 23-dic): one window for everything that is yours to show, no larger than the uploader's, laid out as it is
+// (a sunk card on the left, the work on the right, the foot with the one action) and without scrolling.
+// In the card the picture and, right under it, the way to your public gallery and to X; your name as Discord shows it — the name
 // large and, under it, always, the whole @ with the 4 numbers BeatGaler gave the account, which never change (the server holds that
-// rule; with X the @ is the X username and does not change either) — with your plan beside it; your line; and «Save». On the right
-// the picture's pieces, with everything still to unlock, and inviting. The name and the line are written right where they show, in
+// rule; with X the @ is the X username and does not change either) — with your plan beside it; and your line. On the right
+// the picture's pieces, with everything still to unlock, inviting in a card of its own, and «Save» in the foot. The name and the line are written right where they show, in
 // the room they already have (nothing moves), and what is not saved yet carries an asterisk. «Save» has its own place and waits,
 // off, until something changed: one save keeps the picture (/looks/v1) and then the @ and the line (/catalog/v1/me/profile).
 import { useEffect, useRef, useState } from "react";
@@ -92,10 +93,10 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
   const badShape = !shaped || (changed && known === "shape");
   const hint: { text: string; tone?: "ok" | "bad" } =
     profile?.held ? { text: "Hidden from others after a report. Your name can't change now." }
-    : xName ? { text: "Your X username. It can't be changed." }
+    : xName ? { text: "" }
     : coolingUntil ? { text: `You can change it again on ${day(coolingUntil)}.` }
     : badShape ? { text: "Letters, numbers, dots or _", tone: "bad" }
-    : !changed ? { text: "Your numbers never change. The name can, once every 30 days." }
+    : !changed ? { text: "" }
     : known === "taken" ? { text: "Taken", tone: "bad" }
     : known === "free" ? { text: "Available", tone: "ok" }
     : { text: "Checking…" };
@@ -151,7 +152,7 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
             {canTakeX ? <Button size={36} aria-pressed={useX} onClick={() => setUseX((on) => !on)}>{useX ? `Keep @${current}` : `Use your X username @${xOffer}`}</Button>
               : !xConnected && !xName && onConnectX && <Button size={36} aria-label="Connect with X" title="Get your real @: your X username, without numbers" onClick={onConnectX}>Connect with<Icon name="xlogo" /></Button>}
           </div>
-          <label className="bgmp-name">
+          <label className="bgmp-name" title={xName ? "Your X username. It can't be changed." : undefined}>
             <input aria-label="Name" size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : xName ? current : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}
               onChange={(event) => setName(event.target.value)} />
             {mark(changed, !locked && !useX)}
@@ -164,14 +165,17 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
             <input aria-label="Line" size={Math.max(line.length, 10)} value={line} placeholder="Add a line" maxLength={LINE_MAX} onChange={(event) => setLine(event.target.value)} />
             {mark(lineChanged, true)}
           </label>
-          <p className="bgmp-hint" data-tone={hint.tone} role={hint.tone === "bad" ? "alert" : undefined}>{hint.text}</p>
-          <Button variant="primary" disabled={!dirty || !canSave} onClick={() => { void save(); }}>Save</Button>
-          {said && <p className="bgo-error" role="alert">{said}</p>}
         </div>
         {look && draft && <div className="bgmp-side">
           <div className="bgmp-pieces"><LookPieces me={look.me} draft={draft} rows /></div>
           {look.me.invite && look.inviteHandle && <InvitePanel invite={look.me.invite} handle={look.inviteHandle} onCopy={look.copyInvite} />}
         </div>}
+        {/* The foot, as the uploader's: what the name is told on one side, «Save» on the other. */}
+        <footer className="bgmp-foot">
+          {said ? <p className="bgo-error" role="alert">{said}</p>
+            : <p className="bgmp-hint" data-tone={hint.tone} role={hint.tone === "bad" ? "alert" : undefined}>{hint.text}</p>}
+          <Button variant="primary" disabled={!dirty || !canSave} onClick={() => { void save(); }}>Save</Button>
+        </footer>
       </div>
     </GlassObject>
   );

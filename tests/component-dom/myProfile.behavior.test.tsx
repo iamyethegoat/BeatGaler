@@ -83,7 +83,7 @@ function mountWindow({ profile = profileOf() as Profile | null, suggestion = "pu
   const save = () => byText("Save", el);
   const checks = () => ola4.of("GET", "/me/profile/handle-check");
   const puts = () => ola4.of("PUT", "/me/profile");
-  return { el, ola4, ports, name, line, unsaved, hint, save, checks, puts, said: () => el.querySelector('.bgmp-me > [role="alert"]')?.textContent };
+  return { el, ola4, ports, name, line, unsaved, hint, save, checks, puts, said: () => el.querySelector('.bgmp-foot > .bgo-error')?.textContent };
 }
 
 describe("My profile", () => {
@@ -94,7 +94,8 @@ describe("My profile", () => {
     expect(o.name().value).toBe("purp");
     expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp4821");
     expect(o.unsaved()).toEqual([]);
-    expect(o.hint().textContent).toBe("Your numbers never change. The name can, once every 30 days.");
+    // Nothing is explained until there is something to say about the name.
+    expect(o.hint().textContent).toBe("");
     expect(o.line().value).toBe("Producer · Mexico City");
     // «Save» has its place from the start, off until something changes.
     expect(o.save()!.disabled).toBe(true);
@@ -147,7 +148,7 @@ describe("My profile", () => {
     expect(o.el.querySelector(".bgmp-at")!.textContent).toBe("@purp");
     expect(o.name().value).toBe("purp");
     expect(o.name().disabled).toBe(true);
-    expect(o.hint().textContent).toBe("Your X username. It can't be changed.");
+    expect(o.name().closest("label")!.title).toBe("Your X username. It can't be changed.");
     expect(o.el.querySelector('button[aria-label="Connect with X"]')).toBeNull();
     type(o.line(), "Tokyo");
     expect(o.save()!.disabled).toBe(false);
