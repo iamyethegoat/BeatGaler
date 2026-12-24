@@ -10,6 +10,7 @@
 //    and the beat follows it (as the picture the menu lifted, when it gives one). Presses beside the screen's edges are the browser's.
 // No interface of its own beyond the lifted picture (beatDrag.css); what a drop does is the caller's (`drop`).
 import { useEffect, useRef, type RefObject } from "react";
+import { cloneDrawn } from "../../../design-system/cloneDrawn";
 import { SIDE_PX } from "../../../design-system/usePointerGesture";
 import "./beatDrag.css";
 
@@ -54,10 +55,10 @@ function ghostOf(card: HTMLElement, count: number): BeatDragPicture {
   const ghost = document.createElement("div");
   ghost.className = "bg-root bg-beat-ghost";
   ghost.setAttribute("aria-hidden", "true");
-  const cover = card.querySelector(".bg-card-cover");
+  const cover = card.querySelector<HTMLElement>(".bg-card-cover");
   const picture = document.createElement("div");
   picture.className = "bg-beat-ghost-cover";
-  if (cover) picture.append(...[...cover.childNodes].filter((node) => !(node instanceof SVGElement)).map((node) => node.cloneNode(true)));
+  if (cover) picture.append(...[...cloneDrawn(cover).childNodes].filter((node) => !(node instanceof SVGElement)));
   ghost.append(picture);
   if (count > 1) { const badge = document.createElement("b"); badge.textContent = String(count); ghost.append(badge); }
   document.body.append(ghost);

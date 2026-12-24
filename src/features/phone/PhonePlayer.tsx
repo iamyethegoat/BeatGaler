@@ -5,6 +5,7 @@ import { ObjectLayer } from "../../components/ObjectLayer";
 import { Artwork } from "../../components/ui";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
 import { Button, GlassObject, Icon } from "../../design-system/components";
+import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { pullsSheet } from "../../design-system/phoneLayers";
 import { usePointerGesture } from "../../design-system/usePointerGesture";
 import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
@@ -53,7 +54,7 @@ function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...
         if (node) {
           // A copy of the beat that was swiped away goes on out from where the finger left it, while the slide itself waits out of
           // sight: the next beat comes in when it is the player's (a new slide). Should no other beat come, this one returns.
-          const leaving = node.cloneNode(true) as HTMLElement;
+          const leaving = cloneDrawn(node);
           leaving.dataset.leaving = ""; leaving.setAttribute("aria-hidden", "true");
           node.parentElement!.append(leaving);
           node.style.opacity = "0";
