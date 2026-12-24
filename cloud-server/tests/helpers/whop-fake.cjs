@@ -9,14 +9,14 @@ const fail = (status, type, message = type) => reply(status, { error: { type, me
 const money = (minor, currency = 'usd') => ({ currency, amount: (minor / 100).toFixed(2), decimals: 2, display_decimals: 2 });
 const VAT = { DE: 19, ES: 21, FR: 20, HU: 27, GB: 20 };
 
-// → { fetch, accounts, products, variants, payments (Map id → …), calls, verify(cuenta), pay(sesión, opciones) → pago }
+// → { fetch, accounts, products, variants, payments (Map id → …), calls, on (se espera antes de contestar cada llamada; lo que devuelva es la respuesta), verify(cuenta), pay(sesión, opciones) → pago }
 // opciones de pay: { country, card, currency, subtotal, tax, status }. fake.taxCategory: la que Whop deja puesta aunque se pida otra.
 function createWhopFake() {
   let n = 0;
   const id = (prefix) => `${prefix}_${++n}${crypto.randomBytes(5).toString('hex')}`;
   const [accounts, products, variants, pages, payments] = [new Map(), new Map(), new Map(), new Map(), new Map()];
   const calls = [];
-  const fake = { accounts, products, variants, pages, payments, calls, taxCategory: null, balance: true, failNext: null };
+  const fake = { accounts, products, variants, pages, payments, calls, taxCategory: null, balance: true, failNext: null, on: null };
 
   fake.fetch = async (url, init = {}) => {
     const { host, pathname, searchParams } = new URL(url);
@@ -25,6 +25,8 @@ function createWhopFake() {
     calls.push({ host, route, headers: init.headers, body });
     if (init.headers.authorization !== 'Bearer whop_lab_0123456789abcdef') return fail(401, 'unauthorized');
     if (fake.failNext && route.startsWith(fake.failNext)) { fake.failNext = null; return fail(500, 'internal_server_error', 'private detail bo@buyer.invalid'); }
+    const instead = await fake.on?.(route, searchParams);
+    if (instead) return instead;
     const [, , kind, target, action] = route.split(/[ /]/);
 
     if (route === 'POST /accounts') {
@@ -91,13 +93,14 @@ function createWhopFake() {
   // El productor se verificó en la página de Whop.
   fake.verify = (account, status = 'approved') => { accounts.get(account).verification.individual = { status }; };
   // El comprador paga en la página de ese pedido. Sin nada raro: el precio de la variante más el impuesto de su país, con tarjeta de allí.
-  fake.pay = (session, { country = 'DE', card = country, currency = 'usd', subtotal, tax, status = 'paid' } = {}) => {
+  fake.pay = (session, { country = 'DE', card = country, currency = 'usd', subtotal, discount = 0, tax, status = 'paid' } = {}) => {
     const v = variants.get(session);
-    const net = subtotal ?? Math.round(v.initial_price * 100);
+    const price = subtotal ?? Math.round(v.initial_price * 100);
+    const net = price - discount;
     const vat = tax ?? Math.round(net * (VAT[country] ?? 0) / 100);
     const p = {
       id: id('pay'), status, substatus: status === 'paid' ? 'succeeded' : status, account_id: v.account.id, variant_id: v.id, product_id: v.product.id, checkout_configuration_id: null, currency,
-      total: money(net + vat, currency), subtotal: money(net, currency), amount_charged: money(net + vat, currency), refunded_amount: money(0, currency), auto_refunded: false,
+      total: money(net + vat, currency), subtotal: money(price, currency), amount_charged: money(net + vat, currency), refunded_amount: money(0, currency), auto_refunded: false,
       tax: { amount: money(vat, currency), charged_amount: money(vat, currency), refunded_amount: money(0, currency), behavior: 'exclusive' },
       payment_method_type: 'card', payment_instrument: { payment_method_type: 'card', card: { brand: 'visa', last4: '4242', issuing_country: card }, crypto: null }, customer_email: 'bo@buyer.invalid',
       billing_address: { name: 'Test Bu', line1: 'Invalidenstrasse 1', line2: null, city: 'Berlin', state: null, postal_code: '10115', country }, metadata: { ...pages.get(session)?.metadata },

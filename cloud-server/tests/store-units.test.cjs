@@ -250,6 +250,9 @@ test('firma del webhook de Whop: el ejemplo oficial, el cuerpo exacto y una hora
   };
   assert.deepEqual([read('payment.succeeded', { id: 'pay_1' }), read('refund.updated', { id: 'rf_1', payment_id: 'pay_2' }), read('dispute.created', { id: 'dp_1', payment: { id: 'pay_3' } }), read('account.updated', { id: 'biz_1A' })].map((e) => [e.account, e.payment]),
     [['biz_1A', 'pay_1'], ['biz_1A', 'pay_2'], ['biz_1A', 'pay_3'], ['biz_1A', null]]);
+  // Un webhook creado sin fijar la versión llama a la cuenta de otra manera.
+  const old = Buffer.from(JSON.stringify({ id: 'msg_2', type: 'payment.succeeded', company_id: 'biz_1A', data: { id: 'pay_1' } }));
+  assert.equal(verifyWhopWebhook({ rawBody: old, headers: signWhopPayload({ rawBody: old, secret, id: 'msg_2' }), secret }).account, 'biz_1A');
 });
 
 test('cliente de Whop: el servidor sale del modo, los importes son exactos y un error solo lleva su código', async () => {
@@ -262,6 +265,8 @@ test('cliente de Whop: el servidor sale del modo, los importes son exactos y un 
   assert.deepEqual([fake.variants.get(page.id).initial_price, new Set(fake.calls.map((c) => c.host)).size, fake.calls[0].host], [29.99, 1, 'sandbox-api.whop.com']);
   const p = await whop.retrievePayment(fake.pay(page.id, { country: 'DE' }).id);
   assert.deepEqual([p.orderId, p.session, p.amountMinor, p.taxMinor, p.currency, p.country, p.card, p.paid, p.refunded], ['ord-1', page.id, 2999, 570, 'usd', 'DE', 'DE', true, false]);
+  const cheaper = await whop.retrievePayment(fake.pay(page.id, { country: 'DE', discount: 1000 }).id);
+  assert.deepEqual([cheaper.amountMinor, cheaper.taxMinor], [1999, 380], 'what was paid for the license, not its list price');
   // Un fallo a medias no deja nada a la venta.
   fake.failNext = 'POST /checkout_configurations';
   await assert.rejects(whop.createCheckoutSession(order), (e) => e.code === 'INTERNAL_SERVER_ERROR' && e.retryable && !JSON.stringify([e.message, e]).match(/whop_lab|buyer/));

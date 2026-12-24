@@ -669,13 +669,16 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   assert.equal((await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses.length, 2);
 
   // Países tras el pago: el de facturación y el de la tarjeta quedan en el pedido; una tarjeta de un país cerrado y distinto del declarado
-  // se anota para el operador sin tocar la venta (los de Europa, en store-europe.integration.cjs). Y la consulta de operador: lo vendido en 12 meses por país (y estado en EE. UU.).
+  // se anota para el operador sin tocar la venta (la facturación, en store-europe.integration.cjs). Y la consulta de operador: lo vendido en 12 meses por país (y estado en EE. UU.).
+  const charge = (order, country) => s.send('charge.succeeded', { id: 'ch_c', payment_intent: s.paidEvent(order)[0].payment_intent, metadata: { beatgaler_order_id: order.orderId }, payment_method_details: { card: { country } } }, { account: A.account });
+  await charge(first, 'US');
   const odd = await s.buy(A, beat, 'BASIC', 2900, { country: 'MX' });
-  s.stripe.fake.cards.set(s.paidEvent(odd)[0].payment_intent, 'BR');
+  await charge(odd, 'FR'); // el cargo puede llegar antes que el «pagado»
   await s.send('checkout.session.completed', { ...s.paidEvent(odd)[0], customer_details: { address: { country: 'MX' } } }, { account: A.account });
+  await s.retryNow(); // el cargo esperaba a que el pedido tuviera su pago
   const facts = async (o) => { const r = await orderRow(o.orderId); return [r.buyer_country, r.billing_country, r.billing_region, r.card_country, r.status]; };
-  assert.deepEqual([await facts(first), await facts(odd)], [['US', 'US', 'CA', 'US', 'PAID'], ['MX', 'MX', null, 'BR', 'PAID']]);
-  assert.deepEqual((await pool.query("SELECT order_id::text AS id, detail_json FROM store_order_events WHERE kind = 'COUNTRY_MISMATCH'")).rows, [{ id: odd.orderId, detail_json: '{"declared":"MX","billing":"MX","card":"BR"}' }]);
+  assert.deepEqual([await facts(first), await facts(odd)], [['US', 'US', 'CA', 'US', 'PAID'], ['MX', 'MX', null, 'FR', 'PAID']]);
+  assert.deepEqual((await pool.query("SELECT order_id::text AS id, detail_json FROM store_order_events WHERE kind = 'COUNTRY_MISMATCH'")).rows, [{ id: odd.orderId, detail_json: '{"declared":"MX","card":"FR"}' }]);
   await pool.query('ALTER TABLE store_orders DISABLE TRIGGER USER');
   await pool.query("UPDATE store_orders SET paid_at = now() - interval '13 months' WHERE seller_user_id <> $1 AND paid_at IS NOT NULL", [A.userId]); // lo de otras pruebas, fuera de la ventana
   await pool.query('ALTER TABLE store_orders ENABLE TRIGGER USER');

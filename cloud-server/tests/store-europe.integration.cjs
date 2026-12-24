@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { storeIssues } = require('../store/store');
+const { StripeError } = require('../store/stripe');
 const { prepareLab, hdrOf } = require('./helpers/catalog-copies-lab.cjs');
 const { storeLab, WEB } = require('./helpers/store-lab.cjs');
 
@@ -105,27 +106,35 @@ test('el país decide la vía: Europa por Whop y nunca por Stripe; sin exclusiva
   assert.deepEqual([(await off.buy(C, other, 'BASIC', 2900)).orderId.length, off.whop.calls.length], [36, 0]);
 });
 
-test('Stripe: la facturación o la tarjeta de Europa devuelven siempre, también con Europa apagada; una exclusiva devuelta sigue a la venta', async () => {
+test('Stripe: decide la facturación, también con Europa apagada; la tarjeta y otro país abierto solo se anotan; una exclusiva devuelta sigue a la venta', async () => {
   const s = shop();
   const A = await s.seller(); const beat = await s.forSale(A, 'Loop', { BASIC: 2900, EXCLUSIVE: 50000 });
   const pay = async (tier, price, billing, card) => {
     const order = await s.buy(A, beat, tier, price);
     const [object, opts] = s.paidEvent(order, { customer_details: { address: billing ? { country: billing } : {} } });
-    s.stripe.fake.cards.set(object.payment_intent, card);
     await s.send('checkout.session.completed', object, opts);
+    await s.send('charge.succeeded', { id: 'ch_1', payment_intent: object.payment_intent, payment_method_details: { card: { country: card } } }, opts);
     return order;
   };
-  for (const [billing, card] of [['US', 'FR'], ['DE', 'US'], ['GB', 'GB'], ['BR', 'US'], [null, 'US']]) {
+  for (const [billing, card] of [['DE', 'US'], ['GB', 'GB'], ['BR', 'US'], [null, 'US']]) {
     const order = await pay('BASIC', 2900, billing, card);
     assert.deepEqual(await stateOf(order), ['REVOKED', 'DONE', false], `${billing}/${card}`);
     const shown = (await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order;
-    assert.deepEqual([shown.refund, shown.countryMismatch, shown.files], ['DONE', true, []]);
+    assert.deepEqual([shown.refund, shown.countryClosed, shown.files], ['DONE', true, []]);
   }
   await pay('EXCLUSIVE', 50000, 'DE', 'DE');
-  const sold = await pay('EXCLUSIVE', 50000, 'MX', 'US'); // otro país abierto vale
-  assert.deepEqual(await stateOf(sold), ['PAID', null, true]);
-  assert.equal(s.stripe.refunds.length, 6);
-  assert.equal((await storeIssues(pool)).oddPayments.filter((p) => p.kind === 'COUNTRY_MISMATCH' && p.account === A.account).length, 6);
+  assert.equal(s.stripe.refunds.length, 5);
+  // Una tarjeta de fuera no prueba dónde vive nadie, y otro país abierto vale: se entrega y se anota.
+  const noted = async (order) => (await pool.query("SELECT detail_json FROM store_order_events WHERE order_id = $1 AND kind = 'COUNTRY_MISMATCH' ORDER BY event_seq", [order.orderId])).rows.map((r) => JSON.parse(r.detail_json));
+  for (const [billing, card, notes] of [['US', 'US', []], ['US', 'FR', [{ declared: 'US', card: 'FR' }]], ['MX', 'US', [{ declared: 'US', billing: 'MX' }]]]) {
+    const order = await pay('BASIC', 2900, billing, card);
+    assert.deepEqual([await stateOf(order), await noted(order)], [['PAID', null, true], notes], `${billing}/${card}`);
+    assert.equal((await s.delivery.open({ token: s.tokenOf(order), originKey: 'o' })).order.countryClosed, false);
+  }
+  assert.deepEqual(await stateOf(await pay('EXCLUSIVE', 50000, 'US', 'US')), ['PAID', null, true]);
+  assert.equal(s.stripe.refunds.length, 5);
+  const odd = (await storeIssues(pool)).oddPayments.filter((p) => p.account === A.account).map((p) => p.kind).sort();
+  assert.deepEqual(odd, [...Array(5).fill('COUNTRY_CLOSED'), 'COUNTRY_MISMATCH', 'COUNTRY_MISMATCH']);
 });
 
 test('pagar en Whop: entrega sea cual sea la facturación; avisos repetidos, falsos y en desorden; devolución y disputa', async () => {
@@ -177,12 +186,71 @@ test('pagar en Whop: entrega sea cual sea la facturación; avisos repetidos, fal
   const B = await s.seller('Other Seller'); B.europe = await s.openEurope(B);
   assert.deepEqual(await outcomes('payment.succeeded', { ...p, metadata: { beatgaler_order_id: mine.orderId } }, { account: B.europe }), ['IGNORED']);
   const stray = s.whop.pay(await sessionOf(await buy())); stray.metadata = { beatgaler_order_id: mine.orderId };
-  assert.deepEqual([await outcomes('payment.succeeded', stray), await stateOf(mine)], [['IGNORED'], ['PENDING', null, false]]);
+  assert.deepEqual([await outcomes('payment.succeeded', stray), await stateOf(mine)], [['PROCESSED'], ['PENDING', null, false]], 'the page says whose it is, not the metadata');
   await outcomes('payment.succeeded', s.whop.pay(await sessionOf(mine), { currency: 'mxn' }));
   assert.deepEqual(await stateOf(mine), ['REVOKED', 'DONE', false], 'another currency is returned, never delivered blindly');
   const cheap = await buy();
   await outcomes('payment.succeeded', s.whop.pay(await sessionOf(cheap), { subtotal: 100 }));
   assert.deepEqual(await stateOf(cheap), ['REVOKED', 'DONE', false]);
+  const coupon = await buy();
+  await outcomes('payment.succeeded', s.whop.pay(await sessionOf(coupon), { discount: 1000 }));
+  assert.deepEqual(await stateOf(coupon), ['REVOKED', 'DONE', false], 'less than the price of the order');
+});
+
+test('un pago sin metadatos encuentra su pedido: por su página, por una página cambiada, en la pasada y con la devolución en espera', async () => {
+  const s = shop({ europe: 'on' });
+  const { A, beat } = await ready(s);
+  const buy = () => s.buy(A, beat, 'BASIC', 2900, euro);
+  const bare = (session, opts) => Object.assign(s.whop.pay(session, opts), { metadata: null });
+  const order = await buy();
+  await s.sendWhop('payment.succeeded', bare(await sessionOf(order)));
+  assert.deepEqual(await stateOf(order), ['PAID', null, true]);
+  // Por la página que se cambió por otra.
+  const renewed = await buy(); const old = await sessionOf(renewed); const page = s.whop.variants.get(old);
+  await s.store.payAgain({ token: s.tokenOf(renewed), limitKey: 'r' });
+  s.whop.variants.set(old, page);
+  await s.sendWhop('payment.succeeded', bare(old));
+  assert.deepEqual(await stateOf(renewed), ['PAID', null, true]);
+  // El aviso se perdió: lo encuentra la pasada.
+  const quiet = await buy(); await older(quiet, 32); bare(await sessionOf(quiet));
+  await s.store.closeUnpaidPages(); await s.webhooks.drain();
+  assert.deepEqual(await stateOf(quiet), ['PAID', null, true]);
+  // La devolución espera a que haya saldo; entretanto borran los metadatos.
+  s.whop.balance = false;
+  const wrong = await buy();
+  const p = s.whop.pay(await sessionOf(wrong), { subtotal: 100 });
+  assert.deepEqual((await s.sendWhop('payment.succeeded', p)).results.map((x) => x.code), ['WHOP_NOT_ENOUGH_BALANCE']);
+  p.metadata = {};
+  assert.deepEqual([(await s.retryNow()).map((x) => x.outcome), await stateOf(wrong)], [['RETRY'], ['REVOKED', 'PENDING', false]]);
+  s.whop.balance = true;
+  await s.retryNow();
+  assert.deepEqual([await stateOf(wrong), p.substatus], [['REVOKED', 'DONE', false], 'refunded']);
+});
+
+test('una disputa perdida cierra la devolución que esperaba, en las dos vías: el dinero ya volvió', async () => {
+  const s = shop({ europe: 'on' });
+  const { A, beat } = await ready(s);
+  s.whop.balance = false;
+  const order = await s.buy(A, beat, 'BASIC', 2900, euro);
+  const p = s.whop.pay(await sessionOf(order), { subtotal: 100 });
+  await s.sendWhop('payment.succeeded', p);
+  assert.deepEqual(await stateOf(order), ['REVOKED', 'PENDING', false]);
+  p.substatus = 'dispute_lost';
+  const refunds = () => s.whop.calls.filter((c) => c.route.endsWith('/refund')).length;
+  const asked = refunds();
+  await s.sendWhop('dispute.updated', { id: 'dspt_9', payment: { id: p.id } }, { account: A.europe });
+  await s.retryNow();
+  assert.deepEqual([await stateOf(order), refunds()], [['REVOKED', 'DONE', false], asked]);
+
+  const other = await s.buy(A, beat, 'BASIC', 2900);
+  const [object, opts] = s.paidEvent(other, { customer_details: { address: { country: 'BR' } } });
+  const refund = s.stripe.refundPayment;
+  s.stripe.refundPayment = async () => { throw new StripeError('CHARGE_DISPUTED', { status: 400 }); };
+  await s.send('checkout.session.completed', object, opts);
+  assert.deepEqual(await stateOf(other), ['REVOKED', 'PENDING', false]);
+  await s.send('charge.dispute.closed', { id: 'dp_9', payment_intent: object.payment_intent, status: 'lost' }, opts);
+  assert.deepEqual(await stateOf(other), ['REVOKED', 'DONE', false]);
+  s.stripe.refundPayment = refund;
 });
 
 test('sin saldo para devolver: queda en camino y se insiste sin rendirse; una exclusiva vendida por Stripe mientras tanto devuelve la de Whop', async () => {
@@ -232,7 +300,11 @@ test('volver a pagar: una página cerrada a medio pago se cambia por otra del mi
   s.whop.variants.set(one, kept);
   const firstPaid = s.whop.pay(one);
   await s.sendWhop('payment.succeeded', second);
+  s.whop.balance = false;
   await s.sendWhop('payment.succeeded', firstPaid);
+  await s.retryNow();
+  assert.deepEqual([firstPaid.substatus, (await kinds(twice)).filter((k) => k === 'DUPLICATE_PAYMENT').length], ['succeeded', 1], 'the operator sees it while the refund waits');
+  s.whop.balance = true;
   await s.sendWhop('payment.succeeded', firstPaid);
   assert.deepEqual([await stateOf(twice), second.substatus, firstPaid.substatus], [['PAID', null, true], 'succeeded', 'refunded']);
   assert.equal((await kinds(twice)).filter((k) => k === 'DUPLICATE_PAYMENT').length, 1);
@@ -285,4 +357,53 @@ test('páginas sin pagar: se cierran a los 31 minutos o al borrar la tienda; un 
   assert.equal(await s.store.closeUnpaidPages(), 0, 'done once');
   await rejects(s.store.startEurope({ userId: A.userId }), 'SELLER_NOT_READY');
   assert.deepEqual(await stateOf(paid), ['PAID', null, true], 'what was bought stays');
+});
+
+test('lo que se cruza con la pasada: una página recién abierta nunca queda sin vigilar', async () => {
+  const s = shop({ europe: 'on' });
+  const { A, beat } = await ready(s);
+  // El comprador vuelve a pagar justo mientras la pasada cierra su página vieja: la nueva es la buena.
+  const order = await s.buy(A, beat, 'BASIC', 2900, euro);
+  const old = await sessionOf(order);
+  await older(order, 32);
+  let again = null;
+  s.whop.on = async (route) => {
+    if (route !== `DELETE /variants/${old}`) return;
+    s.whop.on = null;
+    again = await s.store.payAgain({ token: s.tokenOf(order), limitKey: 'r' });
+  };
+  await s.store.closeUnpaidPages();
+  const fresh = await sessionOf(order);
+  assert.ok(fresh !== old && s.whop.variants.has(fresh) && again.checkoutUrl.includes('/checkout/'));
+  assert.deepEqual([await stateOf(order), (await kinds(order)).includes('CHECKOUT_CLOSED')], [['PENDING', null, false], false]);
+  await pool.query('ALTER TABLE store_order_events DISABLE TRIGGER USER');
+  await pool.query("UPDATE store_order_events SET at = at - interval '32 minutes' WHERE order_id = $1", [order.orderId]);
+  await pool.query('ALTER TABLE store_order_events ENABLE TRIGGER USER');
+  await s.store.closeUnpaidPages();
+  assert.deepEqual([(await stateOf(order))[0], s.whop.variants.has(fresh)], ['EXPIRED', false], 'and it gets closed in its turn');
+
+  // El vendedor cierra la tienda mientras se abre la página: el comprador no la recibe y la pasada la cierra.
+  s.whop.on = async (route) => {
+    if (route !== 'POST /checkout_configurations') return;
+    s.whop.on = null;
+    await pool.query('SELECT store_close_seller($1)', [A.userId]);
+  };
+  await rejects(s.buy(A, beat, 'BASIC', 2900, euro), 'NOT_FOR_SALE');
+  await s.store.closeUnpaidPages();
+  assert.equal(s.whop.variants.size, 0);
+});
+
+test('cincuenta pedidos que fallan siempre no tapan a los demás', async () => {
+  const s = shop({ europe: 'on' });
+  const { A, beat } = await ready(s);
+  const order = await s.buy(A, beat, 'BASIC', 2900, euro);
+  await older(order, 32);
+  await pool.query(`INSERT INTO store_orders SELECT (jsonb_populate_record(o, jsonb_build_object('order_id', gen_random_uuid(), 'provider_session_id', 'plan_stuck' || n,
+    'token_hash', encode(sha256(convert_to('stuck' || n, 'UTF8')), 'hex'), 'created_at', o.created_at - interval '1 day'))).* FROM store_orders o, generate_series(1, 60) n WHERE o.order_id = $1`, [order.orderId]);
+  s.whop.on = async (route, query) => (query.get('variant_id')?.startsWith('plan_stuck') ? new Response('{}', { status: 500 }) : undefined);
+  for (let i = 0; i < 3; i++) await s.store.closeUnpaidPages();
+  assert.equal((await stateOf(order))[0], 'EXPIRED');
+  s.whop.on = null; // Whop se recupera: los que fallaban se cierran también
+  for (let i = 0; i < 4; i++) await s.store.closeUnpaidPages();
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 AND status = 'PENDING'", [A.userId])).rows[0].n, 0);
 });
