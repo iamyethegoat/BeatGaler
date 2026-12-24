@@ -12,6 +12,9 @@ import { droppedFolder, type FolderFile } from "../../src/features/import/bulk/f
 import { packProject } from "../../src/features/import/bulk/projectPackage";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { UnconvertibleWavError } from "../../src/features/import/unconvertibleWavError";
+import { reportError } from "../../src/features/analytics/analytics";
+
+vi.mock("../../src/features/analytics/analytics", () => ({ reportError: vi.fn() }));
 
 const DAY = 86_400_000;
 /** Un archivo con tamaño aparente, sin reservar sus bytes. */
@@ -231,12 +234,14 @@ describe("BPM y tonalidad por el audio", () => {
     expect(off.ports.listen).not.toHaveBeenCalled();
   });
   it("lo dudoso se queda vacío, y un análisis que falla no estropea nada", async () => {
+    vi.mocked(reportError).mockClear();
     const listen = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue({ bpm: heard("140", true), key: heard("cm") }).mockResolvedValueOnce({ bpm: heard("140", true), key: heard("cm", true) });
     const { bulk, ports } = setup({ listen });
     await bulk.read([f("AAA.mp3"), f("BBB.mp3"), f("CCC.mp3")]); await bulk.start();
     await vi.waitFor(() => expect(bulk.getSnapshot().listening).toBe(0));
     expect(bulk.getSnapshot()).toMatchObject({ added: 3, remaining: [], notes: [] });
     expect((ports.fillDetails as ReturnType<typeof vi.fn>).mock.calls).toEqual([["id-CCC", { bpm: "", key: "cm" }]]);
+    expect(vi.mocked(reportError).mock.calls.map(([error]) => (error as Error).message)).toEqual(["x"]); // the failure is recorded, not shown
   });
   it("nunca pisa lo que el dueño escribió mientras tanto", async () => {
     const patchBeat = vi.fn(async () => ({ status: "ok" }) as never), with_ = (beat: object) => ({ patchBeat, getBeat: async () => ({ state: "ACTIVE", version: "7", bpm: "", key: "", ...beat }) as never });

@@ -2,6 +2,7 @@
 // A beat never waits for the others, nor for the analysis: the BPM and key it lacks are listened for once it is in, one beat at a time.
 // Two beats travel at a time. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
 import { sleep } from "../../../lib/async";
+import { reportError } from "../../analytics/analytics";
 import { coverFileForUpload } from "../../../lib/coverImage";
 import { cleanTags, validateBpm, validateMusicKey } from "../../../lib/metadataValidation";
 import { importFailureMessage } from "../../library/catalog/catalogImportSession";
@@ -183,7 +184,7 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
         const sure = (fact: typeof bpm) => fact?.source === "audio" && !fact.review ? fact.value : "";
         const heard = { bpm: sure(bpm), key: sure(key) };
         if (heard.bpm || heard.key) { await ports.online(); await ports.fillDetails(beatId, heard); refreshSoon(); }
-      } catch { /* the beat simply stays without it */ }
+      } catch (error) { if (!life.signal.aborted) reportError(error); /* the beat simply stays without it */ }
       if (life.signal.aborted) return;
       update({ listening: state.listening - 1 });
       if (!state.listening) ports.refreshLibrary();
