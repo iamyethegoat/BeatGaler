@@ -1,0 +1,157 @@
+'use strict';
+// Ola 7 · PayPal por HTTP (sin SDK): lo justo para que un productor de un país sin Stripe cobre en su propia cuenta (Orders v2, `payee`).
+//  - Aprobar no cobra: el comprador aprueba en la página de PayPal y cobra (captura) nuestro servidor. Quién y cuándo, en paypal-orders.js.
+//  - Las claves llegan del entorno y nunca van a logs ni a errores. `fetchImpl` se inyecta (pruebas: paypal-fake.cjs).
+//  - La firma de un aviso la comprueba PayPal (verify-webhook-signature): se le devuelve el cuerpo tal como llegó, byte a byte.
+// VISTO en el sandbox (24-dic-2026): sin ser socio se crea, se aprueba (también con tarjeta en su página) y se cobra una orden para otro
+// productor (`payee.email_address`), con una o dos unidades. La orden dice COMPLETED aunque una captura siga PENDING: solo cuenta la
+// captura del productor. Un correo sin cuenta de PayPal deja la captura PENDING (UNILATERAL): por eso la cuenta se conecta entrando en
+// PayPal, nunca escribiendo un correo. Devolver una captura ajena: 403; devuelve el productor en su PayPal y aquí se reacciona. Cobrar la
+// tarjeta por API a otro productor tampoco se puede (PAYEE_NOT_ENABLED_FOR_CARD_PROCESSING): solo se usa su página.
+// SIN COMPROBAR (DISENO-PAYPAL.md); si uno falla, se cambia donde se indica y en ningún otro sitio:
+//  A. Cobrar a un productor con cuenta registrada nombrándola por `payee.merchant_id`: createOrder. orderFacts da por hecho que la orden
+//     leída lo trae; si faltara, no se cobra.
+//  B. Los avisos de su cobro, su devolución y sus disputas: readNotice (paypal-orders.js). Si no llegan, la pasada periódica relee la orden,
+//     que trae sus capturas y si se devolvieron; una disputa solo se sabe por su aviso.
+//  C. Que una devolución hecha por el productor deje la captura en REFUNDED al releer la orden: apply (paypal-orders.js).
+//  D. «Log in with PayPal»: loginUrl y login (permisos en LOGIN_SCOPE, campo `payer_id`).
+//  E. Pagar con tarjeta sin cuenta de PayPal, hasta el final: `experience_context` de createOrder.
+//  F. Países que solo cobran a residentes: lo dice PayPal al crear o al cobrar (DOMESTIC_TRANSACTION_REQUIRED); el pedido se cierra sin cobrar.
+
+const { PaymentError } = require('./payment-error');
+
+const API = { live: 'https://api-m.paypal.com', sandbox: 'https://api-m.sandbox.paypal.com' };
+const WEB = { live: 'https://www.paypal.com', sandbox: 'https://www.sandbox.paypal.com' };
+const TIMEOUT_MS = 15_000;
+const TOKEN_MARGIN_MS = 60_000; // el token se renueva antes de caducar
+const PAYER_ID_RE = /^[2-9A-HJ-NP-Z]{13}$/;
+const ORDER_RE = /^[A-Z0-9]{1,36}$/;
+const LOGIN_SCOPE = 'openid https://uri.paypal.com/services/paypalattributes';
+// La unidad de la orden que cobra el productor. Se busca por su nombre, nunca por su posición: una orden puede llevar otras.
+const LICENSE_UNIT = 'license';
+
+const paypalError = (code, opts) => new PaymentError('paypal', code, opts);
+const codeText = (v) => String(v).slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+// Céntimos ↔ «49.00», sin pasar por decimales. Un importe que no tenga esa forma → null (no coincide con ningún pedido).
+const valueOf = (minor) => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`;
+const minorOf = (value) => { const m = /^(\d{1,9})\.(\d{2})$/.exec(String(value)); return m ? Number(m[1]) * 100 + Number(m[2]) : null; };
+const money = (amount) => ({ amountMinor: minorOf(amount?.value), currency: String(amount?.currency_code || '').toLowerCase() });
+
+// Lo que la tienda lee de una orden: su estado, lo que cobra el productor y las capturas de esa unidad.
+function orderFacts(o) {
+  const unit = (Array.isArray(o.purchase_units) ? o.purchase_units : []).find((u) => u && u.reference_id === LICENSE_UNIT) || {};
+  return {
+    id: String(o.id), status: String(o.status), orderId: unit.custom_id ?? null, account: unit.payee?.merchant_id ?? null, ...money(unit.amount),
+    billingCountry: o.payer?.address?.country_code ?? null,
+    captures: (unit.payments?.captures || []).map((c) => ({ id: String(c.id), status: String(c.status), ...money(c.amount) })),
+  };
+}
+
+// live: true → PayPal real; false → sandbox. webhookId: el del destino de avisos de esta app.
+function createPaypalClient({ clientId, clientSecret, webhookId, live = false, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, now = () => Date.now() } = {}) {
+  if (![clientId, clientSecret].every((v) => typeof v === 'string' && /^[A-Za-z0-9_-]{20,200}$/.test(v))) throw new Error('createPaypalClient requires a client id and secret');
+  if (typeof webhookId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(webhookId)) throw new Error('createPaypalClient requires the webhook id');
+  if (typeof fetchImpl !== 'function') throw new Error('createPaypalClient requires fetch');
+  const env = live ? 'live' : 'sandbox';
+  const basic = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
+
+  // → el JSON de la respuesta. Falla con el motivo concreto de PayPal (details[0].issue) si lo da.
+  async function request(method, path, { authorization, body, headers = {} }) {
+    let res;
+    try {
+      res = await fetchImpl(`${API[env]}${path}`, { method, headers: { authorization, ...headers }, body, signal: AbortSignal.timeout(timeoutMs) });
+    } catch {
+      throw paypalError('NETWORK', { retryable: true });
+    }
+    let json = null;
+    try { json = await res.json(); } catch { /* cuerpo no JSON: se trata por el estado */ }
+    if (!res.ok || !json || typeof json !== 'object') {
+      throw paypalError(codeText(json?.details?.[0]?.issue || json?.name || json?.error || `HTTP_${res.status}`),
+        { status: res.status, retryable: res.ok || [401, 409, 429].includes(res.status) || res.status >= 500 });
+    }
+    return json;
+  }
+  const tokenRequest = (fields) => request('POST', '/v1/oauth2/token', { authorization: basic, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() });
+
+  // El token de la app: uno para todas las llamadas hasta que caduca; varias a la vez comparten la petición.
+  let token = null; let asking = null;
+  async function appToken() {
+    if (token && token.until > now()) return token.value;
+    asking ||= tokenRequest({ grant_type: 'client_credentials' })
+      .then((t) => { token = { value: t.access_token, until: now() + Number(t.expires_in) * 1000 - TOKEN_MARGIN_MS }; return token.value; })
+      .finally(() => { asking = null; });
+    return asking;
+  }
+  // body: objeto → JSON; texto → tal cual (ya es JSON).
+  async function call(method, path, { body, headers } = {}) {
+    const authorization = `Bearer ${await appToken()}`;
+    try {
+      return await request(method, path, { authorization, headers: { 'content-type': 'application/json', ...headers }, body: body && typeof body !== 'string' ? JSON.stringify(body) : body });
+    } catch (error) {
+      if (error.status === 401) token = null; // retirado antes de tiempo: el siguiente intento pide otro
+      throw error;
+    }
+  }
+  const orderUrl = (id) => {
+    if (!ORDER_RE.test(String(id))) throw paypalError('ORDER_INVALID');
+    return `/v2/checkout/orders/${id}`;
+  };
+
+  return Object.freeze({
+    // La orden que el comprador aprueba. Cobra el productor (`payee`); el importe y el nombre los pone el servidor.
+    async createOrder({ account, orderId, amountMinor, currency, productName, returnUrl, cancelUrl }) {
+      if (!PAYER_ID_RE.test(String(account))) throw paypalError('ACCOUNT_INVALID');
+      const o = await call('POST', '/v2/checkout/orders', { headers: { 'paypal-request-id': `bg-order-${orderId}` }, body: {
+        intent: 'CAPTURE',
+        purchase_units: [{ reference_id: LICENSE_UNIT, custom_id: orderId, invoice_id: orderId, description: productName.slice(0, 127),
+          amount: { currency_code: currency.toUpperCase(), value: valueOf(amountMinor) }, payee: { merchant_id: account } }],
+        payment_source: { paypal: { experience_context: { brand_name: 'BeatGaler', shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
+          return_url: returnUrl, cancel_url: cancelUrl } } },
+      } });
+      const url = (o.links || []).find((l) => l.rel === 'payer-action' || l.rel === 'approve')?.href;
+      if (!url || !ORDER_RE.test(String(o.id))) throw paypalError('ORDER_WITHOUT_LINK');
+      return { id: o.id, url };
+    },
+    // → orderFacts, o null si PayPal ya no la tiene (nadie la aprobó a tiempo).
+    async retrieveOrder(id) {
+      try { return orderFacts(await call('GET', orderUrl(id))); } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    // Cobra. No devuelve nada: lo que pasó de verdad se lee después con retrieveOrder. La misma clave en cada intento: PayPal no cobra dos veces.
+    async captureOrder({ id, orderId }) {
+      await call('POST', `${orderUrl(id)}/capture`, { headers: { 'paypal-request-id': `bg-capture-${orderId}` }, body: {} });
+    },
+    // «Log in with PayPal»: la página en la que el productor demuestra cuál es su cuenta.
+    loginUrl: ({ state, returnUrl }) => `${WEB[env]}/connect?${new URLSearchParams({ flowEntry: 'static', client_id: clientId, response_type: 'code', scope: LOGIN_SCOPE, redirect_uri: returnUrl, state })}`,
+    // El código con el que vuelve → el id de su cuenta.
+    async login(code) {
+      const t = await tokenRequest({ grant_type: 'authorization_code', code });
+      const who = await request('GET', '/v1/identity/oauth2/userinfo?schema=paypalv1.1', { authorization: `Bearer ${t.access_token}` });
+      if (!PAYER_ID_RE.test(String(who.payer_id))) throw paypalError('PAYER_ID_MISSING');
+      return { account: who.payer_id };
+    },
+    // → el evento si PayPal dice que la firma vale; si no, SIGNATURE_INVALID (400). Sin respuesta de PayPal → un fallo que se reintenta.
+    async verifyWebhook({ rawBody, headers = {} } = {}) {
+      const bad = () => paypalError('SIGNATURE_INVALID', { status: 400 });
+      const signed = { auth_algo: headers['paypal-auth-algo'], cert_url: headers['paypal-cert-url'], transmission_id: headers['paypal-transmission-id'],
+        transmission_sig: headers['paypal-transmission-sig'], transmission_time: headers['paypal-transmission-time'] };
+      if (!Buffer.isBuffer(rawBody) || !Object.values(signed).every((v) => typeof v === 'string' && v && v.length <= 1024)) throw bad();
+      const raw = rawBody.toString('utf8');
+      let event;
+      try { event = JSON.parse(raw); } catch { throw bad(); }
+      if (typeof event?.id !== 'string' || typeof event.event_type !== 'string' || !event.resource || typeof event.resource !== 'object') throw bad();
+      const envelope = JSON.stringify({ ...signed, webhook_id: webhookId });
+      let answer;
+      try { answer = await call('POST', '/v1/notifications/verify-webhook-signature', { body: `${envelope.slice(0, -1)},"webhook_event":${raw}}` }); } catch (error) {
+        if (error.status === 400 || error.status === 422) throw bad(); // ni siquiera tiene forma de aviso de PayPal
+        throw error;
+      }
+      if (answer.verification_status !== 'SUCCESS') throw bad();
+      return event;
+    },
+  });
+}
+
+module.exports = { createPaypalClient, minorOf };

@@ -1,7 +1,7 @@
 'use strict';
 // Ola 7 · la tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
-// y dos DOBLES: Stripe (el cliente real de store/stripe.js sobre un Stripe de mentira por HTTP, stripe-fake.cjs; la firma del webhook sí
-// es la real) y Telegram (FAKE).
+// y tres DOBLES: Stripe (el cliente real de store/stripe.js sobre un Stripe de mentira por HTTP, stripe-fake.cjs; la firma del webhook sí
+// es la real), PayPal (igual, paypal-fake.cjs; solo con `paypal`, la lista de sus países) y Telegram (FAKE).
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { Readable } = require('stream');
@@ -12,6 +12,8 @@ const { createInbox } = require('../../social/inbox');
 const { buildStoreServices } = require('../../store');
 const { signPayload, createStripeClient } = require('../../store/stripe');
 const { createStripeFake } = require('./stripe-fake.cjs');
+const { createPaypalClient } = require('../../store/paypal');
+const { createPaypalFake } = require('./paypal-fake.cjs');
 const licenses = require('../../store/licenses');
 const { modules, nativeLibrary, hdrOf, drain, sharing, key, sha } = require('./catalog-copies-lab.cjs');
 const { testKeyring } = require('./catalog-file-keys.cjs');
@@ -58,11 +60,13 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
 }
 
 // La tienda sobre el laboratorio. → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '' } = {}) {
   const m = modules(pool);
   const stripe = stripeDouble();
-  const mails = [];
-  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles }, webOrigin: WEB, stripe,
+  const pp = createPaypalFake();
+  const mails = []; const logs = [];
+  const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal }, webOrigin: WEB, stripe,
+    paypal: createPaypalClient({ clientId: 'paypal-test-client-id', clientSecret: 'paypal-test-client-secret', webhookId: 'WH0TEST1234567890', fetchImpl: pp.fetch }), log: (line) => logs.push(line),
     inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
   stops.push(svc.stop);
   let evt = 0;
@@ -80,12 +84,34 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
     return results;
   };
-  // Un productor listo para cobrar, con perfil público.
-  async function seller(name = 'Ana Seller', country = 'mx') {
+  // Una biblioteca con perfil público que aún no vende, y la firma de quien empieza.
+  async function producer() {
     const lib = await nativeLibrary(pool);
     await createLibraryTx({ pool, authority: m.a, variant: 'test' }).mutate(lib.userId, { era: lib.era, epoch: lib.epoch }, ({ client, uid }) => ensureProfileInTx(client, { uid, insertDoorInTx }));
     lib.handle = (await one('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).handle;
-    const link = await svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
+    return lib;
+  }
+  const sign = (lib, country, name = 'Ana Seller') => svc.store.startOnboarding({ userId: lib.userId, country, legalName: name, accept: true, termsVersion: licenses.SELLER_TERMS.version, ip: '198.51.100.7', ua: 'seller-agent' });
+  // Un productor listo para cobrar con PayPal: firma, entra en PayPal y vuelve con su código.
+  async function paypalSeller(name = 'Alma Seller', country = 'ar') {
+    const lib = await producer();
+    const url = new URL((await sign(lib, country, name)).url);
+    const { code, account } = pp.login();
+    assert.equal((await svc.store.finishPaypal({ userId: lib.userId, code, state: url.searchParams.get('state') })).seller.state, 'READY');
+    lib.account = account;
+    return lib;
+  }
+  // Un aviso de PayPal recibido y procesado. → { received, results }
+  async function paypalNotice(type, resource, opts) {
+    const received = await svc.webhooks.receivePaypal(pp.notice(type, resource, opts));
+    const results = [];
+    for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
+    return { id: received.eventId, received, results };
+  }
+  // Un productor listo para cobrar, con perfil público.
+  async function seller(name = 'Ana Seller', country = 'mx') {
+    const lib = await producer();
+    const link = await sign(lib, country, name);
     assert.match(link.url, /^https:\/\/connect\.stripe\.test\//);
     assert.deepEqual([stripe.accounts.at(-1).handle, stripe.accounts.at(-1).profileUrl], [lib.handle, `${WEB}/${lib.handle}`], 'the account is born with the public profile as its website');
     assert.equal((await svc.store.refreshSeller({ userId: lib.userId })).seller.state, 'READY');
@@ -113,7 +139,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '' } = {}) {
     return [{ id: s.id, payment_status: 'paid', amount_total: s.amountMinor, currency: s.currency, payment_intent: `pi_${order.orderId.slice(0, 8)}`, customer_details: { address: { country: 'US', state: 'CA' } }, metadata: { beatgaler_order_id: order.orderId }, client_reference_id: order.orderId, ...over }, { account: s.account }];
   };
   const pay = async (order) => { const [object, opts] = paidEvent(order); return send('checkout.session.completed', object, opts); };
-  return { m, stripe, mails, ...svc, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
+  return { m, stripe, pp, mails, logs, ...svc, producer, sign, paypalSeller, paypalNotice, send, retryNow, seller, forSale, buy, tokenOf, paidEvent, pay };
 }
 return { shop, seedBeat, stop: () => Promise.all(stops.map((stop) => stop())) };
 }

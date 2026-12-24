@@ -11,6 +11,7 @@
 // La tienda nunca guarda tarjetas, ni mueve dinero entre cuentas, ni tiene saldo propio.
 
 const crypto = require('crypto');
+const { PaymentError } = require('./payment-error');
 
 const API_BASE = 'https://api.stripe.com';
 const API_VERSION = '2026-12-16.endive';
@@ -18,14 +19,8 @@ const TIMEOUT_MS = 15_000;
 const SIGNATURE_TOLERANCE_S = 300;
 const ACCOUNT_RE = /^acct_[A-Za-z0-9]{1,64}$/;
 
-class StripeError extends Error {
-  constructor(code, { status = null, retryable = false } = {}) {
-    super(`stripe request failed (${code})`);
-    this.name = 'StripeError';
-    this.code = code;
-    this.status = status;
-    this.retryable = retryable;
-  }
+class StripeError extends PaymentError {
+  constructor(code, opts) { super('stripe', code, opts); }
 }
 
 // { a: { b: 1 }, c: [x] } → a[b]=1&c[0]=x (el formato de formulario de Stripe).
