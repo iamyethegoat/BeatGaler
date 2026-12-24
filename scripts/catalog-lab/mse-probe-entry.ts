@@ -1,5 +1,5 @@
 // E71 — Entrada del probe MSE en navegador real: usa el código de producción (feedStream + createMseSink + createMp3DurationProbe) sin cambios.
-import { createMseSink, feedStream, mseSupportsMp3 } from "../../src/features/library/catalog/catalogStreamSource";
+import { createMseSink, feedStream, mp3MediaSource } from "../../src/features/library/catalog/catalogStreamSource";
 import { createMp3DurationProbe } from "../../src/features/audio/mp3PlayablePrefix";
 import { Sha256 } from "../../src/features/library/catalog/catalogSha256";
 
@@ -35,7 +35,7 @@ async function run(c: Case) {
     const t1 = audio.currentTime; await sleep(600); seek = { target: +target.toFixed(2), afterSeek: +t1.toFixed(2), advancing: audio.currentTime > t1, ms: Math.round(performance.now() - ts) };
   }
   const b = audio.buffered; const ranges: Array<[number, number]> = []; for (let i = 0; i < b.length; i++) ranges.push([+b.start(i).toFixed(3), +b.end(i).toFixed(3)]);
-  const out = { name: c.name, bytes: all.length, mseMp3: mseSupportsMp3(), firstAudioMs: Math.round(playingAt), reads: reads.length, firstRead: reads[0] ?? null, readBytes: reads.reduce((n, r) => n + r.length, 0), declaredDuration: createMp3DurationProbe(all.length)(all.subarray(0, 128 * 1024), 0), duration: +audio.duration.toFixed(3), ranges, errors, stalls, mediaError: audio.error ? audio.error.code : null, feedResult, feedError, seek };
+  const out = { name: c.name, bytes: all.length, mseMp3: mp3MediaSource() !== null, firstAudioMs: Math.round(playingAt), reads: reads.length, firstRead: reads[0] ?? null, readBytes: reads.reduce((n, r) => n + r.length, 0), declaredDuration: createMp3DurationProbe(all.length)(all.subarray(0, 128 * 1024), 0), duration: +audio.duration.toFixed(3), ranges, errors, stalls, mediaError: audio.error ? audio.error.code : null, feedResult, feedError, seek };
   audio.pause(); sink.close();
   return out;
 }
