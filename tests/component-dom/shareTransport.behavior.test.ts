@@ -231,6 +231,46 @@ describe("share transport (Ola 3 W2)", () => {
     await transport.close();
   });
 
+  // A phone that moves to another app says nothing if it is then closed: without this its place would stay taken for ten minutes.
+  it("a hidden tab with nothing playing or downloading gives its place back, and coming back opens another before the next tap", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let playing = true;
+    const see = (value: "visible" | "hidden") => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const { server, runtime, transport } = setup({ active: () => document.visibilityState === "visible" || playing });
+    server.reserve.push(lease("ds-c", "503"));
+    transport.adopt({ session: server.offer(lease("ds-a")) });
+    await transport.ready();
+    try {
+      see("hidden");
+      expect(server.paths()).toEqual(["/session"]); // the beat goes on in the background
+      see("visible");
+      playing = false;
+      // A download in two parts: neither is cut, and only after the last one is the place given back.
+      let part!: () => void;
+      runtime.catalogRead.mockImplementation(() => new Promise(resolve => { part = () => resolve({ buffer: new ArrayBuffer(3), totalBytes: 3 }); }));
+      const readPart = () => { const done = transport.read({ chatId: "-1001234567890" } as never); return vi.waitFor(() => expect(part).toBeDefined()).then(() => ({ done })); };
+      const first = await readPart();
+      see("hidden");
+      expect(server.bodies("/session/stop")).toEqual([]);
+      part(); await first.done; part = undefined as never;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const second = await readPart();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(server.bodies("/session/stop")).toEqual([]);
+      part(); await second.done;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(server.bodies("/session/stop")).toEqual([{ sessionId: "ds-a", visitor: VISITOR }]);
+
+      see("visible");
+      await vi.waitFor(() => expect(server.bodies("/session").at(-1)).toMatchObject({ sessionId: "ds-c", tempAuthMetadata: expect.any(Object) }));
+      see("hidden");
+      expect(server.bodies("/session/stop").at(-1)).toEqual({ sessionId: "ds-c", visitor: VISITOR }); // quiet: at once
+    } finally { see("visible"); await transport.close(); }
+  });
+
   it("waits while the server is busy and tries again by itself", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { server, transport, onBusy } = setup();

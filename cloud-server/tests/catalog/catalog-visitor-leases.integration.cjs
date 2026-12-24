@@ -77,7 +77,7 @@ test('papel: el visitante recibe siempre un bot VISITOR y el dueño nunca; cajon
   });
 });
 
-test('topes: el 3.º del visitante y el 9.º del origen → 429; el 41.º de la puerta y el tope por bot → 503 SHARE_BUSY con espera', async () => {
+test('topes: el visitante y el origen que pasan de su tope → 429; la puerta y el bot al tope → 503 SHARE_BUSY con espera', async () => {
   await withDb(async (pool) => {
     const { visitors } = clocked(pool);
     // visitante: su reserva de la misma puerta se reutiliza; dos puertas distintas son dos arriendos y la tercera supera el tope
@@ -85,19 +85,47 @@ test('topes: el 3.º del visitante y el 9.º del origen → 429; el 41.º de la 
     assert.equal((await visitors.reserveLease(visit(1, { door: 1 }))).sessionId, a.sessionId, 'la misma puerta: la misma reserva');
     await visitors.reserveLease(visit(1, { door: 2 }));
     await assert.rejects(visitors.reserveLease(visit(1, { door: 3 })), (e) => code('SESSION_LEASE_LIMIT', 'VISITOR_CAP')(e) && e.status === 429 && e.detail.max === VISITOR_CAPS.perVisitor);
-    // origen: 8 visitantes desde la misma IP; el 9.º no
+    // origen: visitantes desde la misma IP hasta el tope; el siguiente no
     for (let i = 0; i < VISITOR_CAPS.perOrigin; i++) await visitors.reserveLease(visit(100 + i, { door: 5, origin: 7 }));
     await assert.rejects(visitors.reserveLease(visit(200, { door: 5, origin: 7 })), (e) => code('SESSION_LEASE_LIMIT', 'ORIGIN_CAP')(e) && e.status === 429);
-    // puerta: 40 arriendos vivos (5 orígenes × 8); el 41.º espera
+  });
+  await withDb(async (pool) => {
+    const { visitors } = clocked(pool, { perBotCap: VISITOR_CAPS.perDoor });
+    // puerta: arriendos vivos desde muchos orígenes hasta el tope; el siguiente espera
     for (let i = 0; i < VISITOR_CAPS.perDoor; i++) await visitors.reserveLease(visit(300 + i, { door: 9, origin: 30 + Math.floor(i / 8) }));
-    await assert.rejects(visitors.reserveLease(visit(400, { door: 9, origin: 99 })), (e) => code('SHARE_BUSY', 'DOOR_CAP')(e) && e.status === 503 && e.detail.retryAfterMs > 0);
-    assert.equal((await pool.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE door_id = $1", [doorId(9)])).rows[0].n, 40);
+    await assert.rejects(visitors.reserveLease(visit(1000, { door: 9, origin: 99 })), (e) => code('SHARE_BUSY', 'DOOR_CAP')(e) && e.status === 503 && e.detail.retryAfterMs > 0);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE door_id = $1", [doorId(9)])).rows[0].n, VISITOR_CAPS.perDoor);
   });
   await withDb(async (pool) => {
     const { visitors } = clocked(pool, { perBotCap: 1 });
     const all = await Promise.all([1, 2].map((i) => visitors.reserveLease(visit(i))));
     assert.deepEqual(all.map((l) => l.botId).sort(), VISITORS, 'el cerrojo de visitantes reparte sin pasarse');
     await assert.rejects(visitors.reserveLease(visit(3)), (e) => code('SHARE_BUSY', 'BOT_CAP')(e) && e.status === 503 && e.detail.retryAfterMs > 0);
+  });
+});
+
+test('avalancha: 300 visitantes a la vez de la misma puerta, 100 desde un origen, con 4 bots y 10 conexiones: todos entran, repartidos, y al soltar queda libre', async (t) => {
+  await withDb(async (pool) => {
+    await seedDrawerBots(pool, ['Bot92', 'Bot93']);
+    await pool.query("UPDATE transport_bots SET role = 'VISITOR' WHERE id IN ('Bot92', 'Bot93')");
+    await pool.query("UPDATE transport_drawer_members SET rights = 'READ_ONLY' WHERE bot_id IN ('Bot92', 'Bot93')");
+    const small = new Pool({ ...pool.options, password: pool.options.password, max: 10, connectionTimeoutMillis: 5000 });
+    try {
+      const { visitors, clock } = clocked(small);
+      const people = Array.from({ length: 300 }, (_, i) => visit(i, { door: 1, origin: i < 100 ? 0 : i }));
+      const at = performance.now(); let slowest = 0; let rushing = true;
+      const app = (async () => { while (rushing) { const t0 = performance.now(); await small.query('SELECT 1'); slowest = Math.max(slowest, performance.now() - t0); await new Promise((r) => setTimeout(r, 20)); } })();
+      const leases = await Promise.all(people.map((v) => visitors.reserveLease(v))).finally(() => { rushing = false; });
+      t.diagnostic(`300 reservas en ${Math.round(performance.now() - at)} ms; la consulta más lenta del resto, ${Math.round(slowest)} ms`);
+      await app;
+      const perBot = Object.values(leases.reduce((n, l) => ({ ...n, [l.botId]: (n[l.botId] || 0) + 1 }), {}));
+      assert.deepEqual(perBot, [75, 75, 75, 75]);
+      assert.ok(slowest < 1000, `el resto de la aplicación esperó ${slowest} ms`);
+      await Promise.all(leases.map((l, i) => visitors.bindLease({ ...people[i], sessionId: l.sessionId, expiresAt: later(clock) })));
+      const gone = await Promise.all(leases.map((l, i) => visitors.releaseLease({ ...people[i], sessionId: l.sessionId })));
+      assert.ok(gone.every((g) => g.released));
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM direct_session_leases WHERE status IN ('RESERVED', 'ACTIVE')")).rows[0].n, 0);
+    } finally { await small.end(); }
   });
 });
 

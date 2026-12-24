@@ -19,10 +19,11 @@ const { createShareLimits } = require('./share-limits');
 
 const MINUTE = 60_000;
 const perMinute = (max) => Object.freeze({ max, windowMs: MINUTE });
-// §4 (raspado): peticiones por minuto de un visitante sin sesión; accessItems, archivos por hora. handleCheck es por cuenta.
+// §4 (raspado): peticiones por minuto de un origen sin sesión; accessItems, archivos por hora. handleCheck es por cuenta. Un origen son muchas
+// personas (share-limits.js): caben unas 150 visitas en un minuto (perfil, reserva, vínculo, cierre y un beat = 5 de `profile`).
 const PUBLIC_LIMITS = Object.freeze({
-  profile: perMinute(60), list: perMinute(120), tags: perMinute(30), access: perMinute(60),
-  accessItems: Object.freeze({ max: 1500, windowMs: 60 * MINUTE }), handleCheck: perMinute(20),
+  profile: perMinute(900), list: perMinute(600), tags: perMinute(200), access: perMinute(600),
+  accessItems: Object.freeze({ max: 15_000, windowMs: 60 * MINUTE }), handleCheck: perMinute(20),
 });
 const SIGNED = '+';
 const ACCESS_ITEMS_MAX = 48;

@@ -37,7 +37,7 @@ test('drawers.js: constantes del contrato y el constructor exige pool y límites
   assert.throws(() => createDrawers({ pool: sqlFree, reserveTtlMs: 10 }), /reserveTtlMs/);
   assert.throws(() => createDrawers({ pool: sqlFree, principal: 'ADMIN' }), /principal/);
   assert.equal(VISITOR_LOCK_KEY, 0x42474459);
-  assert.deepEqual(VISITOR_CAPS, { perVisitor: 2, perOrigin: 8, perDoor: 40, perBot: 150 });
+  assert.deepEqual(VISITOR_CAPS, { perVisitor: 2, perOrigin: 150, perDoor: 400, perBot: 150 });
   assert.match(drawersMod.eligibleBotSql('VISITOR'), /b.role = 'VISITOR'/);
   assert.throws(() => drawersMod.eligibleBotSql("x' OR true"), /unknown role/);
   assert.equal(createDrawers({ pool: sqlFree }).principal, 'USER');
@@ -184,8 +184,8 @@ test('drawers VISITOR: puerta y origen obligatorios (y prohibidos para una cuent
   assert.equal(pickParams[1], VISITOR_CAPS.perBot, 'tope por bot de visitante por defecto');
   const insert = ok.f.trace.find(([s]) => s.startsWith('INSERT INTO direct_session_leases'));
   assert.match(insert[0], /'VISITOR', \$9, \$10\)/); assert.deepEqual(insert[1].slice(-2), [DOOR, ORIGIN]);
-  for (const [caps, c, reason, status] of [[{ user_live: 2 }, 'SESSION_LEASE_LIMIT', 'VISITOR_CAP', 429], [{ origin_live: 8 }, 'SESSION_LEASE_LIMIT', 'ORIGIN_CAP', 429],
-    [{ door_live: 40 }, 'SHARE_BUSY', 'DOOR_CAP', 503]]) {
+  for (const [caps, c, reason, status] of [[{ user_live: 2 }, 'SESSION_LEASE_LIMIT', 'VISITOR_CAP', 429], [{ origin_live: VISITOR_CAPS.perOrigin }, 'SESSION_LEASE_LIMIT', 'ORIGIN_CAP', 429],
+    [{ door_live: VISITOR_CAPS.perDoor }, 'SHARE_BUSY', 'DOOR_CAP', 503]]) {
     const r = run(caps);
     await assert.rejects(r.out, (e) => code(c, reason)(e) && e.status === status, reason);
     assert.ok(!r.f.trace.some(([s]) => s.includes('WITH cand AS') || s.includes('INSERT')), `${reason}: sin elegir bot`);
