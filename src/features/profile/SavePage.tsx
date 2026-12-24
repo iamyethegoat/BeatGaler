@@ -26,7 +26,7 @@ function SavePrompt() {
         <Button variant="primary" icon="plus" disabled={busy} onClick={async () => {
           setBusy(true);
           try {
-            const result = await save({ doorToken, ownerId, beatId }, setNotice);
+            const result = await save({ doorToken, ownerId, beatId }, next => setNotice(next?.text ?? ""));
             setSaved(result.status === "saved" || result.status === "already");
           } finally { setBusy(false); }
         }}>{busy ? "Saving…" : "Save a copy"}</Button>}

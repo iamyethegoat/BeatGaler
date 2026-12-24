@@ -7,13 +7,14 @@ import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
-import { successNotice, type Notice } from "../../lib/notice";
+import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags } from "./PlanTags";
-import { requestMyProfile } from "./myProfileIntent";
-import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
+import { requestBeatEdit, requestMyProfile } from "./galleryIntent";
+import { PublicBeatGrid, publicCover, usePublicTagColors } from "./PublicBeatGrid";
+import { ProfileTags } from "./ProfileTags";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
 import { useVisitorMedia } from "./useVisitorMedia";
@@ -110,8 +111,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   // The grid follows the field a moment after typing stops, so each key does not start a new page.
   useEffect(() => { const t = setTimeout(() => setQuery(search.trim()), 250); return () => clearTimeout(t); }, [search]);
   const [details, setDetails] = useState<PublicBeat | null>(null);
-  const [notice, setNotice] = useState("");
-  const [toast, setToast] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [save] = useState(publicCopy);
   const [saving, setSaving] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -169,6 +169,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const sendContext = useProfileSend(visitorPerson?.relationship === "FRIEND");
   const openBeat = details ?? data?.beat;
   const isOwner = data?.viewer.isOwner === true;
+  const tagColors = usePublicTagColors(isOwner);
   const ownerAccount = useCallback(() => (isOwner ? session.current : null), [isOwner]);
   const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, ownerAccount);
   const coverOf = suppliedCover ?? media?.coverOf;
@@ -201,7 +202,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     ...(actions ?? {
       ...media, signedIn: signedIn || data.viewer.isOwner,
       onSaveCopy: async item => {
-        setNotice("Saving…");
+        setNotice(progressNotice("Saving…"));
         setSaving(true);
         try { await save({ ownerId: "@" + owner.handle, beatId: item.beatId }, setNotice); }
         finally { setSaving(false); }
@@ -215,27 +216,26 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const lookColors = lookLayers ? lookLayers.flatMap((layer) => layer.asset.kind === "COLOR" && (layer.slot === "BACKGROUND" || layer.slot === "SILHOUETTE") ? [layer.asset.color] : []) : [];
   // Your own page: «My profile» opens in the Gallery, where its window is.
   const openMyProfile = () => { requestMyProfile(); onNavigate("/gallery"); };
+  // And so does Edit, on your own beats.
+  const editBeat = (item: PublicBeat) => { requestBeatEdit(item.beatId); onNavigate("/gallery"); };
   function copyLink(path: string) {
     void (async () => {
       try {
         await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
-        setNotice("Link copied");
-      } catch { setNotice("Couldn't copy the link"); }
+        setNotice(successNotice("Link copied"));
+      } catch { setNotice(errorNotice("Couldn't copy the link")); }
     })();
   }
   const tags = !folder && !beat ? data.tags ?? [] : [];
   // The approved design (Studio's Gallery2 Visual, «profile»): the profile is a Gallery page. The Gallery's header — one row as wide
   // as the grid, with its tags in the middle — its grid of whole covers, and the hero with the picture over the picture's colours.
   return <BeatStore handle={owner.handle} isOwner={isOwner} signedIn={visitor.signedIn} beat={beat} coverOf={item => publicCover(item, coverOf)}><div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page bgp" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
-    <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} />
+    <ProfileAura colors={lookColors.length === 2 ? lookColors : owner.colors} seed={owner.handle} />
     <GalleryHeader>
       {folder || beat ? <Button float icon="back" label={`Back to ${owner.handle}`} onClick={() => onNavigate(home)} /> :
         visitor.signedIn ? <Button float icon="back" label="Back to Gallery" onClick={() => onNavigate("/gallery")} />
           : <a className="bgs-brand" href="/" aria-label="BeatGaler home" onClick={event => { event.preventDefault(); onNavigate("/"); }}>beat galer<BetaTag /></a>}
-      {tags.length ? <nav className="bgs-tags" aria-label="Tags"><div className="bgs-tags-track">
-        <button type="button" className="bgs-tag" aria-pressed={!tag} onClick={() => setTag(undefined)}>All</button>
-        {tags.map(label => <button type="button" className="bgs-tag" key={label} aria-pressed={tag === label} onClick={() => setTag(label)}>{label}</button>)}
-      </div></nav> : <span className="bgp-gap" />}
+      {tags.length ? <ProfileTags tags={tags} colors={tagColors} chosen={tag} onChoose={setTag} /> : <span className="bgp-gap" />}
       <div className="bgs-tools">
         {!folder && !beat && !empty && <SearchToggle value={search} onChange={setSearch} />}
         <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
@@ -247,7 +247,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </div>
     </GalleryHeader>
     <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main">
-      {folder ? <div className="bgp-head"><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div> :
+      {folder ? <div className="bgp-place"><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div> :
         <div className="bgp-hero">
           {face(112)}
           <div className="bgp-name"><h1>{owner.handle}</h1><PlanTags plan={owner.plan} /></div>
@@ -260,7 +260,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
             <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary
               onRelationship={relationship => setPerson(current => current && { ...current, relationship,
                 counts: { ...current.counts, friends: current.counts.friends + Number(relationship === "FRIEND" && current.relationship !== "FRIEND") },
-              })} onNotice={value => setNotice(value.text)} />
+              })} onNotice={setNotice} />
             {sendContext && <Button onClick={() => setSending(true)}>Send a beat</Button>}
           </div>}
         </div>}
@@ -270,31 +270,31 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
         beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
         onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
-        onDetails={setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
-        onAction={action => { void action().catch(() => setNotice("Couldn't complete the action")); }} />} />}
-      {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)}
-        notice={notice} saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, data.viewer.isOwner)}
-        onDownload={visitor.onDownload ? () => {
-          void visitor.onDownload!(openBeat).catch(() => setNotice("Couldn't download this beat"));
-        } : undefined}
-        onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
-        onReport={!data.viewer.isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
-        onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-      {!openBeat && notice && <p role="status">{notice}</p>}
-      {media?.current && <Suspense fallback={null}>
-        <Player beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
-          volume={media.volume} controlsDisabled menuActions={[]} queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
-          onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
-          onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
-      </Suspense>}
+        onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
+        onAction={action => { void action().catch(() => setNotice(errorNotice("Couldn't complete the action"))); }} />} />}
     </main></div>
+    {/* Over the page, not inside its scroller: there the header would show through them and, on a phone, they would shrink with it. */}
+    {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)} tagColors={tagColors}
+      saving={saving} onSaveCopy={visitorSaveAction(visitor, openBeat, isOwner)} onEdit={isOwner ? () => editBeat(openBeat) : undefined}
+      onDownload={visitor.onDownload ? () => {
+        void visitor.onDownload!(openBeat).catch(() => setNotice(errorNotice("Couldn't download this beat")));
+      } : undefined}
+      onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
+      onReport={!isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
+      onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
+    {media?.current && <Suspense fallback={null}>
+      <Player beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
+        volume={media.volume} controlsDisabled menuActions={[]} queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
+        onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
+        onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
+    </Suspense>}
     <Suspense fallback={null}>
       {report && <VisitorReportObject target={report.target}
         subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
         onClose={() => setReport(undefined)} />}
       {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
-        onClose={() => setSending(false)} onSent={() => { setSending(false); setToast(successNotice("Sent to Inbox")); }} />}
+        onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice(successNotice("Sent to Inbox")); }} />}
     </Suspense>
-    <FloatingNotice notice={toast} onDismiss={() => setToast(null)} />
+    <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
   </div></BeatStore>;
 }

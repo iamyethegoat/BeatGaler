@@ -1,7 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CardMenu, closeCardMenus } from "../../components/CardMenu";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Chip, Icon, MenuButton, packTags, PileCard, shortKey, type MenuItem } from "../../design-system/components";
+import { Icon, PileCard, shortKey, type MenuItem } from "../../design-system/components";
 import { pickCoverIds } from "../../design-system/pileCovers";
+import { useContextMenu } from "../../design-system/useContextMenu";
+import { usePhone } from "../../lib/phone";
+import { SYSTEM_TAG_COLORS } from "../../lib/systemTags";
+import { useTagColors } from "../../lib/tagColors";
+import { BeatTagPeekLayer, useBeatTagPeek } from "../design/shared/BeatTagPeek";
+import { BeatTagRow } from "../design/shared/BeatTagRow";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { BeatPrice } from "../store/buy/BeatStore";
@@ -11,7 +18,14 @@ export function publicCover(beat: PublicBeat, coverOf?: (beatId: string) => stri
   return coverOf?.(beat.beatId) ?? (beat.artwork ? undefined : getProceduralBeatBackgroundDataUrl(beat.beatId) ?? undefined);
 }
 
-export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirst = prepare, playingId, actions, isOwner, coverOf, onFolder, onDetails, onCopyLink, onAction }: {
+/** The colours of a profile's tags, by normalised name. They live in the owner's browser (lib/tagColors) and never reach the server, so only the
+ *  owner sees theirs; anyone else sees BeatGaler's own tags in their colour, never the colours they gave to tags of the same name. */
+export function usePublicTagColors(isOwner: boolean): Readonly<Record<string, string>> {
+  const mine = useTagColors();
+  return isOwner ? mine : SYSTEM_TAG_COLORS;
+}
+
+export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirst = prepare, playingId, actions, isOwner, coverOf, onFolder, onOpen, onCopyLink, onAction }: {
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
   prepare?: (beat: PublicBeat) => void;
   /** The first beat, prepared without a gesture: after the covers (useVisitorMedia.prepareLater). */ prepareFirst?: (beat: PublicBeat) => void;
@@ -19,7 +33,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
-  onDetails: (beat: PublicBeat) => void;
+  /** A beat's name and its menu's first entry: Edit on the owner's own page, Details on anyone else's. */ onOpen: (beat: PublicBeat) => void;
   onCopyLink: (beat: PublicBeat) => void;
   onAction: (action: () => Promise<void>) => void;
 }) {
@@ -39,33 +53,43 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
     for (const folder of folders) pickCoverIds(folder.coverBeatIds, folder.folderId).forEach(loadCover);
     for (const beat of beats) if (beat.artwork) loadCover(beat.beatId);
   }, [beats, folders, loadCover]);
-  return <div className="lab-gallery-grid">
+  const phone = usePhone();
+  const tagColors = usePublicTagColors(isOwner);
+  const tagPeek = useBeatTagPeek();
+  const contextMenu = useContextMenu();
+  const [menu, setMenu] = useState<{ beat: PublicBeat; x: number; y: number; from: HTMLElement; keyboard: boolean; /** Phone: the card was held, so it lifts. */ lift: boolean } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = (next: NonNullable<typeof menu>) => { closeCardMenus(); setMenu(next); };
+
+  function itemsOf(beat: PublicBeat): MenuItem[] {
+    const items: MenuItem[] = [
+      isOwner ? { id: "open", label: "Edit", icon: "edit" } : { id: "open", label: "Details", icon: "grid" },
+      { id: "link", label: "Copy link", icon: "link" },
+    ];
+    if (actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
+    if (visitorSaveAction(actions, beat, isOwner)) items.push({ id: "save", label: "Save a copy", icon: "plus" });
+    if (actions.onReport && !isOwner) items.push({ id: "s", kind: "separator" }, { id: "report", label: "Report" });
+    if (!actions.signedIn) items.push({ id: "login", label: "Log in", href: "/login" });
+    return items;
+  }
+  function pick(beat: PublicBeat, id: string) {
+    closeMenu();
+    const save = visitorSaveAction(actions, beat, isOwner);
+    if (id === "open") onOpen(beat);
+    if (id === "link") onCopyLink(beat);
+    if (id === "save" && save) onAction(save);
+    if (id === "download" && actions.onDownload) onAction(() => actions.onDownload!(beat));
+    if (id === "report") actions.onReport?.(beat);
+  }
+
+  return <div className="lab-gallery-grid" onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
       const cover = publicCover(beat, coverOf);
       const playing = playingId === beat.beatId;
-      const { names, dots } = packTags(beat.tags, {});
-      const items: MenuItem[] = [
-        { id: "details", label: "Details", icon: "grid" },
-        { id: "link", label: "Copy link", icon: "link" },
-      ];
-      if (actions.onDownload) items.push({ id: "download", label: "Download", icon: "download" });
-      const save = visitorSaveAction(actions, beat, isOwner);
-      if (save) {
-        items.push({ id: "save", label: "Save a copy", icon: "plus" });
-      }
-      if (actions.onReport && !isOwner) items.push({ id: "s", kind: "separator" }, { id: "report", label: "Report" });
-      if (!actions.signedIn) items.push({ id: "login", label: "Log in", href: "/login" });
-
-      function pick(id: string) {
-        if (id === "details") onDetails(beat);
-        if (id === "link") onCopyLink(beat);
-        if (id === "save" && save) onAction(save);
-        if (id === "download" && actions.onDownload) onAction(() => actions.onDownload!(beat));
-        if (id === "report") actions.onReport?.(beat);
-      }
-      return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined}>
+      return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined}
+        {...contextMenu((x, y, { from, keyboard }) => openMenu({ beat, x, y, from, keyboard, lift: true }))}>
         <button type="button" className="bg-card-cover" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay}
           style={{ backgroundColor: beat.color ?? undefined }} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
           onFocus={() => rest(beat)} onBlur={cancelRest} onClick={() => actions.onPlay?.(beat)}>
@@ -73,22 +97,24 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
           <Icon name={playing ? "pause" : "play"} />
         </button>
         <div className="bg-card-name">
-          <button className="public-beat-title" type="button" onClick={() => onDetails(beat)}>{beat.name}</button>
-          <MenuButton items={items} label="Beat actions" align="right" onPick={pick}>
-            {(open, toggle) => <button className="bg-card-more" type="button" aria-haspopup="menu" aria-expanded={open}
-              aria-label={`More options for ${beat.name}`} onClick={toggle}>···</button>}
-          </MenuButton>
+          <button className="bg-card-title" type="button" title={beat.name} onClick={() => onOpen(beat)}>{beat.name}</button>
+          <button className="bg-card-more" type="button" aria-haspopup="menu" aria-expanded={menu?.beat === beat} aria-label={`More options for ${beat.name}`}
+            onClick={event => {
+              event.stopPropagation(); // the click that opens the menu does not close it
+              const box = event.currentTarget.getBoundingClientRect();
+              openMenu({ beat, x: box.left, y: box.bottom + 6, from: event.currentTarget, keyboard: event.detail === 0, lift: false });
+            }}>···</button>
         </div>
         <div className="bg-card-line">
           {/* No stars: they are personal and never shown on anything public (owner's decision, 2026-12-19). */}
           <BeatPrice beat={beat} />
           <span className="bg-card-meta">{[beat.bpm, beat.key && shortKey(beat.key)].filter(value => value != null).join(" · ")}</span>
         </div>
-        <div className="bg-card-tags" aria-label={beat.tags.join(", ")}>
-          {names.map(tag => <Chip small key={tag}>{tag.toLowerCase()}</Chip>)}
-          {dots.map(color => <i className="bg-tagdot" key={color} style={{ background: color }} />)}
-        </div>
+        <BeatTagRow tags={beat.tags} colors={tagColors} />
       </article>;
     })}
+    {menu && <CardMenu x={menu.x} y={menu.y} keyboard={menu.keyboard} label="Beat actions" items={itemsOf(menu.beat)} onPick={id => pick(menu.beat, id)} onClose={closeMenu}
+      phone={phone ? { from: menu.from, lift: menu.lift } : undefined} />}
+    <BeatTagPeekLayer peek={tagPeek.peek} />
   </div>;
 }

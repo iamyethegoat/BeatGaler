@@ -2,7 +2,6 @@
 // saves it that keeps the author's files: it can be played and downloaded, never shared, and its files are never replaced.
 import { CatalogApiError } from "./catalogHttp";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
-import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
@@ -80,21 +79,6 @@ export interface GalleryCopiesPorts {
   setNotice(notice: Notice | null): void;
   refresh(): void;
 }
-/** Reopen an existing saved copy after a public-page handoff. */
-export function useOpenSavedCopy(mutations: GalleryCopiesPorts["mutations"], setDrawer: GalleryCopiesPorts["setDrawer"]) {
-  const [copyId] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("copy"));
-  useEffect(() => {
-    if (!copyId) return;
-    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    let active = true;
-    void mutations.getBeat(copyId).then(detail => {
-      const beat = beatFromCatalogDetail(detail, null, true);
-      if (active && beat.copy) setDrawer({ beat, mode: "detail" });
-    }, () => {});
-    return () => { active = false; };
-  }, [copyId, mutations, setDrawer]);
-}
-
 /** Copies in the signed-in Gallery: the beat object of a copy says whose beat it was (only the detail knows), and "Save a copy"
  *  of a shared beat. */
 export function createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh }: GalleryCopiesPorts) {

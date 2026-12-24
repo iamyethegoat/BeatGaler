@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PublicBeatGrid, publicCover } from "../../src/features/profile/PublicBeatGrid";
 import type { PublicBeat } from "../../src/features/profile/publicProfileApi";
+import { setTagColor } from "../../src/lib/tagColors";
 
 // jsdom has no canvas: the generated background of a beat is a fixed picture per beat here.
 vi.mock("../../src/lib/proceduralBeatBackground", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/proceduralBeatBackground")>()),
@@ -29,7 +30,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 
 function render(props: { playingId?: string; coverOf?: (id: string) => string | undefined; onPlay?: (beat: PublicBeat) => void }) {
   act(() => root.render(<PublicBeatGrid folders={[]} beats={[plain, covered]} actions={{ signedIn: false, onPlay: props.onPlay ?? vi.fn() }} isOwner
-    playingId={props.playingId} coverOf={props.coverOf} onFolder={vi.fn()} onDetails={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />));
+    playingId={props.playingId} coverOf={props.coverOf} onFolder={vi.fn()} onOpen={vi.fn()} onCopyLink={vi.fn()} onAction={vi.fn()} />));
 }
 const card = (name: string) => [...host.querySelectorAll<HTMLElement>("article.bg-card")].find(item => item.textContent?.includes(name))!;
 const icon = (name: string) => card(name).querySelector(".bg-card-cover > svg.bg-icon")!.innerHTML;
@@ -59,4 +60,80 @@ it("a beat without artwork gets its generated background; one with artwork waits
   expect(card("Covered").querySelector(".bg-card-cover > img")?.getAttribute("src")).toBe("blob:cover");
   expect(publicCover(plain)).toBe("data:image/png;base64,PROC-plain");
   expect(publicCover(covered)).toBeUndefined();
+});
+
+// The card's menu and its tags, as in the Gallery: Edit on one's own page and Details on anyone else's, from «···», a right click or a hold.
+const items = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent);
+const choose = (label: string) => act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === label)!.click());
+function draw({ isOwner, tags = [] }: { isOwner: boolean; tags?: string[] }) {
+  const onOpen = vi.fn(), onCopyLink = vi.fn(), onPlay = vi.fn();
+  act(() => root.render(<PublicBeatGrid folders={[]} beats={[{ ...plain, tags }, covered]} actions={{ signedIn: true, onPlay, onDownload: vi.fn(), onReport: vi.fn() }} isOwner={isOwner}
+    onFolder={vi.fn()} onOpen={onOpen} onCopyLink={onCopyLink} onAction={vi.fn()} />));
+  return { onOpen, onCopyLink, onPlay };
+}
+const rightClick = (name: string) => {
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 });
+  act(() => { card(name).querySelector(".bg-card-cover")!.dispatchEvent(event); });
+  return event;
+};
+
+it.each([[true, "Edit", ["Edit", "Copy link", "Download"]], [false, "Details", ["Details", "Copy link", "Download", "Report"]]] as const)(
+  "own page %s: a right click opens the same menu as «···» instead of the browser's, and its first entry and the name open %s", (isOwner, first, expected) => {
+    const { onOpen, onCopyLink } = draw({ isOwner });
+    act(() => card("Covered").querySelector<HTMLButtonElement>(".bg-card-more")!.click());
+    expect(items()).toEqual(expected);
+    expect(rightClick("Plain").defaultPrevented).toBe(true);
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1); // the other card's closed
+    expect(items()).toEqual(expected);
+    choose("Copy link");
+    expect(onCopyLink).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ beatId: "plain" }));
+    expect(items()).toEqual([]);
+    rightClick("Covered");
+    choose(first);
+    expect(onOpen).toHaveBeenLastCalledWith(covered);
+    act(() => card("Plain").querySelector<HTMLButtonElement>(".bg-card-title")!.click());
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ beatId: "plain" }));
+    rightClick("Plain");
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(items()).toEqual([]);
+  });
+
+it("a finger held on the cover opens the menu and lets go without playing; a tap plays", () => {
+  vi.useFakeTimers();
+  try {
+    const { onPlay } = draw({ isOwner: true });
+    const cover = card("Plain").querySelector<HTMLButtonElement>(".bg-card-cover")!;
+    const finger = (type: string) => act(() => { cover.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 30, clientY: 30 }), { pointerType: "touch", isPrimary: true })); });
+    finger("pointerdown");
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(items()).toEqual(["Edit", "Copy link", "Download"]);
+    finger("pointerup");
+    act(() => cover.click());
+    expect(onPlay).not.toHaveBeenCalled();
+    expect(items()).toHaveLength(3);
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    finger("pointerdown"); finger("pointerup");
+    act(() => cover.click());
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it("tags look as on the Gallery's card: the owner's colours on the names and one dot per colour of those that do not fit, revealed by name; a visitor never gets the colours of their own browser", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const tags = ["ambient", "guitar loop", "melodic", "trap"];
+  act(() => { setTagColor("ambient", "#34c759"); setTagColor("melodic", "#007aff"); setTagColor("trap", "#ff3b30"); });
+  try {
+    const row = () => card("Plain").querySelector<HTMLElement>(".bg-card-tags")!;
+    const dots = () => [...row().querySelectorAll<HTMLElement>(".bg-tagdot")].map(dot => dot.style.background);
+    draw({ isOwner: true, tags });
+    const named = [...row().querySelectorAll(".bg-chip")];
+    expect(named[0].textContent).toBe("ambient");
+    expect(named.map(chip => chip.hasAttribute("data-tinted"))).toEqual(named.map(chip => chip.textContent !== "guitar loop"));
+    expect(dots()).toEqual(expect.arrayContaining(["rgb(0, 122, 255)", "rgb(255, 59, 48)"]));
+    act(() => row().focus());
+    expect(document.querySelector(".bg-card-peek")?.textContent).toContain("trap");
+    draw({ isOwner: false, tags });
+    expect(row().querySelector("[data-tinted]")).toBeNull();
+    expect(dots()).toEqual(["var(--bg-text-off)"]);
+  } finally { act(() => { for (const tag of tags) setTagColor(tag, null); }); vi.restoreAllMocks(); }
 });

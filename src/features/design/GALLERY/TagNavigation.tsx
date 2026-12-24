@@ -1,5 +1,6 @@
 import { useContextMenu } from "../../../design-system/useContextMenu";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useSidewaysRow } from "../../library/shell/useSidewaysRow";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { Icon, type IconName } from "../../../design-system/components";
@@ -39,7 +40,6 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
 }) {
   const [editingTag, setEditingTag] = useState<GalleryTag | null>(null);
   const [palettePosition, setPalettePosition] = useState({ left: 0, top: 0 });
-  const [edges, setEdges] = useState({ left: false, right: false });
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const paletteRef = useRef<HTMLDivElement>(null);
@@ -113,35 +113,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   }, [orderKey]);
 
   // Tags that do not fit: the row scrolls sideways (wheel, keys, touch) and fades at the side where there is more.
-  const updateEdges = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setEdges(current => current.left === left && current.right === right ? current : { left, right });
-  }, []);
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const wheel = (event: WheelEvent) => {
-      // Always consume wheel input, even at both ends of the horizontal track.
-      event.preventDefault();
-      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientWidth : 1;
-      const delta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * scale;
-      el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + delta));
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    el.addEventListener("scroll", updateEdges, { passive: true });
-    const observer = new ResizeObserver(updateEdges);
-    observer.observe(el);
-    if (contentRef.current) observer.observe(contentRef.current);
-    updateEdges();
-    return () => {
-      el.removeEventListener("wheel", wheel);
-      el.removeEventListener("scroll", updateEdges);
-      observer.disconnect();
-    };
-  }, [updateEdges, orderKey]);
+  const edges = useSidewaysRow(scrollerRef, contentRef, orderKey);
 
   useEffect(() => {
     if (!editingTag) return;

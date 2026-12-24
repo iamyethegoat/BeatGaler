@@ -24,7 +24,7 @@ import type { Beat } from "../../../types";
 import type { CatalogBeatDto } from "./catalogApi";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
 import type { CatalogServices } from "./catalogLibraryProvider";
-import { useOpenSavedCopy } from "./catalogCopies";
+import { useOpenAskedBeat } from "./useOpenAskedBeat";
 import { useCatalogGalleryScope } from "./useCatalogGalleryScope";
 import { appAlert } from "../../../lib/dialog";
 import { FloatingNotice } from "../../../components/FloatingNotice";
@@ -53,7 +53,7 @@ import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
 import { useGalleryBeatDrag } from "./useGalleryBeatDrag";
 import { useLooks } from "../../looks/useLooks";
-import { takeMyProfileRequest } from "../../profile/myProfileIntent";
+import { takeMyProfileRequest } from "../../profile/galleryIntent";
 import { setOwnerLooksSource } from "../../looks/ownerLooks";
 import type { AccountLook } from "../shell/HeaderMenus";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
@@ -107,7 +107,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { snapshot, interaction, playback, audio, currentBeat, notice, actions } = scope;
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer, publishing, setPublishing } = scope.editor;
-  useOpenSavedCopy(services.mutations, setDrawer);
+  useOpenAskedBeat(services, setDrawer, actions.notify);
   usePurchasesInGallery({ context, mutations: services.mutations, setDrawer, refresh: actions.refreshShared, notify: actions.notify });
   // Ola 6: the folders friends share with me, next to mine (owner's face; Open, Leave), and a shared folder open as the same Gallery.
   const { search: searchText, includedTags: included, excludedTags: excluded, sharedOnly: sharedTagOn } = scope.filters;
