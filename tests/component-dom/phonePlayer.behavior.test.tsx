@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // F3: the player on a phone. A small capsule (cover, title, play/pause, «+») that opens the large player on a tap; the beat changes
 // with a sideways swipe, never with buttons; the large one seeks, shuffles, repeats, shows the queue and closes when pulled down.
+import { readFileSync } from "node:fs";
 import { act, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PhonePlayer } from "../../src/features/phone/PhonePlayer";
@@ -183,4 +184,25 @@ it("al cambiar de beat, el pequeño y el grande muestran el nuevo", () => {
   view.show({ beat: second });
   expect(view.mini.textContent).toContain("paper planes");
   expect(view.sheet()!.textContent).toContain("paper planes");
+});
+
+it("grande: tapa la cabecera de la galería, y la cola y el menú se abren encima de él", () => {
+  // The app's own layering, in the order it loads: the system, the Gallery's header, the objects that open over it.
+  const css = document.head.appendChild(document.createElement("style"));
+  css.textContent = ["design-system/system.css", "features/library/shell/shell.css", "components/objects.css"].map((file) => readFileSync(`src/${file}`, "utf8")).join("\n");
+  const header = document.body.appendChild(document.createElement("header"));
+  header.className = "bgs-header";
+  const { host, mini, tap, click, button, show } = player();
+  const height = (node: Element) => Number(getComputedStyle(node).zIndex);
+  const layer = (selector: string) => height([...document.querySelectorAll(".bg-scrim")].find((scrim) => scrim.querySelector(selector))!);
+  tap(mini);
+  const large = layer(".bgp-sheet");
+  expect(height(header)).toBeGreaterThan(0);
+  expect(large).toBeGreaterThan(height(header));
+  show({ showQueue: true, queue: [second] });
+  expect(layer(".bg-playbar-queue")).toBeGreaterThan(large);
+  show({ showQueue: false });
+  click(button("More", host));
+  expect(layer(".bgp-sheet-menu")).toBeGreaterThan(large);
+  header.remove(); css.remove();
 });

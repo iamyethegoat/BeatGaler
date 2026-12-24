@@ -8,7 +8,7 @@ import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./objects.css";
 
-export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download" | "share" | "social" | "over";
+export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download" | "share" | "social" | "player" | "over";
 const stay = () => {};
 
 export function ObjectLayer({ kind, onClose, dismissable = true, children }: {
