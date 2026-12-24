@@ -80,11 +80,16 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   const rowOffset = before ? P : 0; // placeholder anterior ocupa una fila física
   const topOf = (globalRow: number) => rowTop(globalRow, originRow, geometry) + rowOffset;
   const total = snapshot.totalMatched;
-  const statusLike = !["ready", "loading", "resolving", "idle"].includes(snapshot.status) && !(lead > 0 && snapshot.status === "empty");
+  const { filters } = snapshot;
+  /** Nothing to show without a search or a tag: the place itself has no beats, so there is no filter to clear. */
+  const bare = snapshot.status === "no-results" && !filters.q.trim() && !filters.includeTags.length && !filters.excludeTags.length;
+  // Every beat is in a folder: the piles are the Gallery.
+  const allInFolders = bare && filters.loose === true;
+  const folderEmpty = bare && Boolean(filters.folder || filters.grant);
+  // Ola 6: the «Shared» tag on with nothing shared with me: what fills it, instead of «No beats found».
+  const sharedEmpty = bare && filters.shared === "only" && !filters.grant;
+  const statusLike = !["ready", "loading", "resolving", "idle"].includes(snapshot.status) && !(lead > 0 && snapshot.status === "empty") && !allInFolders;
   const error = snapshot.edgeError;
-  // Ola 6: the «Shared» tag on with nothing shared with me (no search, no other tag): what fills it, instead of «No beats found».
-  const sharedEmpty = snapshot.status === "no-results" && snapshot.filters.shared === "only" && !snapshot.filters.grant && !snapshot.filters.q.trim()
-    && !snapshot.filters.includeTags.length && !snapshot.filters.excludeTags.length;
 
   return (
     <>
@@ -95,10 +100,10 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
       data-catalog-generation={snapshot.queryGeneration} data-catalog-previous={snapshot.previous ? "true" : undefined} data-catalog-revision={snapshot.revision ?? ""} data-resident-rows={residentRows} style={{ height: statusLike ? undefined : height }}>
       {statusLike && (
         <div className="bg-catalog-status" role="status" data-catalog-state={snapshot.status}>
-          <b>{snapshot.status === "error" && error?.code === "LEGACY_OFFSET_UNRESOLVABLE" ? LEGACY_UNRESOLVABLE_COPY : sharedEmpty ? SHARED_EMPTY.title : STATUS_COPY[snapshot.status] ?? STATUS_COPY.error}</b>
+          <b>{snapshot.status === "error" && error?.code === "LEGACY_OFFSET_UNRESOLVABLE" ? LEGACY_UNRESOLVABLE_COPY : sharedEmpty ? SHARED_EMPTY.title : folderEmpty ? "Empty folder" : STATUS_COPY[snapshot.status] ?? STATUS_COPY.error}</b>
           {snapshot.status === "empty" && props.onAddBeat && <><p>Add a beat to start your library.</p><Button icon="plus" onClick={() => props.onAddBeat?.()}>Add beat</Button></>}
-          {snapshot.status === "no-results" && <p>{sharedEmpty ? SHARED_EMPTY.line : "Try another word or tag."}</p>}
-          {snapshot.status === "no-results" && props.onClearFilters && <Button onClick={() => props.onClearFilters?.()}>Clear filters</Button>}
+          {snapshot.status === "no-results" && !folderEmpty && <p>{sharedEmpty ? SHARED_EMPTY.line : "Try another word or tag."}</p>}
+          {snapshot.status === "no-results" && !folderEmpty && props.onClearFilters && <Button onClick={() => props.onClearFilters?.()}>Clear filters</Button>}
           {(snapshot.status === "error" || snapshot.status === "offline" || snapshot.status === "unavailable") && (
             error?.code === "LEGACY_OFFSET_UNRESOLVABLE" || error?.code === "LEGACY_OFFSET_INVALID"
               ? <Button onClick={() => props.onGoToStart?.()}>{LEGACY_GO_TO_START_ACTION}</Button>

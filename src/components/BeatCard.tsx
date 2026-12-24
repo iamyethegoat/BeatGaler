@@ -34,7 +34,7 @@ interface Props {
   onDelete: (beat: Beat) => void;
   /** Phone: «Select» in the card's menu (F4). */
   onSelect?: (beat: Beat) => void;
-  onAddToQueue: (beat: Beat) => void;
+  /** Absent where there is no queue (the visitor's one beat). */ onAddToQueue?: (beat: Beat) => void;
   /** Present only where publishing to YouTube is available: it adds the card menu entry. */
   onUpload?: (beat: Beat) => void;
   onCloudFiles: (beat: Beat) => void;
@@ -244,7 +244,7 @@ function BeatCard({
       ? { id: "private", label: "Make private", icon: "lock", run: () => onVisibility(beat, "PRIVATE") } as const
       : { id: "public", label: "Make public", icon: "globe", run: () => onVisibility(beat, "PUBLIC") } as const] : []),
     { id: "download", label: "Download", icon: "download", run: () => onCloudFiles(beat) },
-    { id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) },
+    ...(onAddToQueue ? [{ id: "queue", label: "Add to queue", icon: "plus", run: () => onAddToQueue(beat) } as const] : []),
     ...(onUpload && !beat.copy ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: () => onUpload(beat) } as const] : []),
     ...select,
     { kind: "separator", id: "s" },

@@ -106,6 +106,7 @@
 .bgst-plan > ul > li { display: flex; align-items: center; gap: 10px; }
 .bgst-plan > ul > li > .bg-icon { width: 18px; height: 18px; color: #fff; stroke-width: 2.2; flex: none; }
 .bgst-plan-note { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: rgba(255, 255, 255, .82); }
+.bgst-plan[data-best] > .bgst-plan-note { color: rgba(11, 11, 12, .82); } /* over the light lilac at the foot of the card */
 .bgst-plan-actions { display: flex; gap: 8px; }
 .bgst-plan-actions > .bg-btn { flex: 1; }
 .bgst-plan[data-best] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: 0 10px 40px -8px rgba(255, 255, 255, .55); }
