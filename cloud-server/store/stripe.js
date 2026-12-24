@@ -1,9 +1,11 @@
 'use strict';
 // Ola 7 · Stripe Connect por HTTP (sin SDK): lo justo para que cada productor cobre con su propia cuenta (cargo directo).
-//  - createStripeClient: las cinco llamadas que usa la tienda. La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
+//  - createStripeClient: las cinco llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
 //    errores; `fetchImpl` se inyecta (las pruebas usan un doble del cliente entero, no este módulo).
-//  - Cuenta conectada tipo Standard por sus propiedades de `controller`: las pérdidas las asume Stripe, las comisiones de Stripe las paga
-//    la cuenta, el alta la recoge Stripe y el productor tiene su panel completo. BeatGaler no responde por saldos negativos.
+//  - Cuenta conectada por Accounts v2 (Stripe rechaza POST /v1/accounts en plataformas nuevas), con la configuración «merchant»: las
+//    pérdidas las asume Stripe, las comisiones de Stripe las paga la cuenta, el alta la recoge Stripe y el productor tiene su panel
+//    completo (lo que en v1 era una cuenta Standard). BeatGaler no responde por saldos negativos. La cuenta, su enlace de alta y su
+//    estado van por /v2/core (cuerpo JSON); el pago y la devolución siguen en /v1 sobre la cuenta (cabecera Stripe-Account).
 //  - verifyWebhook: la firma de Stripe (cabecera Stripe-Signature: t=…,v1=…; HMAC-SHA256 de `${t}.${cuerpo}` con el secreto del endpoint),
 //    con tolerancia de reloj. Solo SHA-256 y comparación en tiempo constante.
 // La tienda nunca guarda tarjetas, ni mueve dinero entre cuentas, ni tiene saldo propio.
@@ -11,6 +13,7 @@
 const crypto = require('crypto');
 
 const API_BASE = 'https://api.stripe.com';
+const API_VERSION = '2026-12-16.endive';
 const TIMEOUT_MS = 15_000;
 const SIGNATURE_TOLERANCE_S = 300;
 const ACCOUNT_RE = /^acct_[A-Za-z0-9]{1,64}$/;
@@ -41,15 +44,16 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
   if (typeof fetchImpl !== 'function') throw new Error('createStripeClient requires fetch');
   const livemode = secretKey.includes('_live_');
 
-  async function call(method, path, { body = null, account = null, idempotencyKey = null } = {}) {
+  // body → formulario (API v1); json → cuerpo JSON (API v2).
+  async function call(method, path, { body = null, json: jsonBody = null, account = null, idempotencyKey = null } = {}) {
     if (account !== null && !ACCOUNT_RE.test(String(account))) throw new StripeError('ACCOUNT_INVALID');
-    const headers = { authorization: `Bearer ${secretKey}` };
-    if (body) headers['content-type'] = 'application/x-www-form-urlencoded';
+    const headers = { authorization: `Bearer ${secretKey}`, 'stripe-version': API_VERSION };
+    if (body || jsonBody) headers['content-type'] = jsonBody ? 'application/json' : 'application/x-www-form-urlencoded';
     if (account) headers['stripe-account'] = account;
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     let res;
     try {
-      res = await fetchImpl(`${apiBase}${path}`, { method, headers, body: body ? formEncode(body).toString() : undefined, signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetchImpl(`${apiBase}${path}`, { method, headers, body: jsonBody ? JSON.stringify(jsonBody) : body ? formEncode(body).toString() : undefined, signal: AbortSignal.timeout(timeoutMs) });
     } catch {
       throw new StripeError('NETWORK', { retryable: true });
     }
@@ -57,7 +61,11 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     try { json = await res.json(); } catch { /* cuerpo no JSON: se trata por el estado */ }
     if (!res.ok || !json || typeof json !== 'object') {
       // Solo el código de Stripe (p. ej. account_invalid): su mensaje puede citar datos del productor o del comprador.
-      const code = String(json?.error?.code || json?.error?.type || `HTTP_${res.status}`).slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      // Un país donde Stripe no abre cuentas llega sin código («… is currently unavailable in XX for your platform») o como valor no
+      // reconocido de identity.country: del mensaje solo se mira eso.
+      const message = String(json?.error?.message || '');
+      const country = /\bunavailable in [A-Z]{2}\b/.test(message) || (json?.error?.code === 'invalid_fields' && message.includes("'identity.country:"));
+      const code = country ? 'COUNTRY_UNSUPPORTED' : String(json?.error?.code || json?.error?.type || `HTTP_${res.status}`).slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
       throw new StripeError(code, { status: res.status, retryable: res.status === 429 || res.status >= 500 });
     }
     return json;
@@ -65,22 +73,25 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
 
   return Object.freeze({
     livemode,
-    // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después.
-    async createAccount({ country, userId }) {
-      const a = await call('POST', '/v1/accounts', { idempotencyKey: `bg-seller-${userId}`, body: {
-        country,
-        controller: { losses: { payments: 'stripe' }, fees: { payer: 'account' }, stripe_dashboard: { type: 'full' }, requirement_collection: 'stripe' },
+    // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después; sin nombre visible Stripe no deja abrir
+    // su página de pago. Un país donde Stripe no abre cuentas → StripeError('COUNTRY_UNSUPPORTED').
+    async createAccount({ country, userId, displayName }) {
+      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${userId}`, json: {
+        display_name: displayName, dashboard: 'full', identity: { country: String(country).toLowerCase() },
+        configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+        defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
         metadata: { beatgaler_user_id: userId },
       } });
       return { id: a.id };
     },
+    // El alta alojada por Stripe; el enlace sirve una vez y caduca en minutos.
     async createAccountLink({ account, refreshUrl, returnUrl }) {
-      const l = await call('POST', '/v1/account_links', { body: { account, refresh_url: refreshUrl, return_url: returnUrl, type: 'account_onboarding' } });
+      const l = await call('POST', '/v2/core/account_links', { json: { account, use_case: { type: 'account_onboarding', account_onboarding: { refresh_url: refreshUrl, return_url: returnUrl } } } });
       return { url: l.url };
     },
     async retrieveAccount(account) {
       if (!ACCOUNT_RE.test(String(account))) throw new StripeError('ACCOUNT_INVALID');
-      return accountFacts(await call('GET', `/v1/accounts/${account}`));
+      return accountFacts(await call('GET', `/v2/core/accounts/${account}?include[0]=configuration.merchant&include[1]=identity`));
     },
     // Página de pago de Stripe EN la cuenta del productor (cargo directo): el recibo y el cargo llevan su nombre. Importe, moneda y nombre
     // los pone el servidor; el cliente solo recibe la URL. feeMinor > 0 → comisión de la plataforma (hoy 0: no se envía).
@@ -102,11 +113,16 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
   });
 }
 
-// Lo que la tienda guarda de una cuenta conectada (también llega en el webhook account.updated).
+// Lo que la tienda guarda de una cuenta conectada (objeto v2.core.account con configuration.merchant e identity). Cobra cuando la capacidad
+// de tarjeta está «active»; «detailsSubmitted» = Stripe ya no espera datos del productor (si aún no cobra, está revisando o lo rechazó).
 function accountFacts(a) {
+  const caps = a?.configuration?.merchant?.capabilities || {};
+  const card = caps.card_payments || null;
+  const country = a?.identity?.country;
   return {
-    id: String(a.id), chargesEnabled: a.charges_enabled === true, payoutsEnabled: a.payouts_enabled === true, detailsSubmitted: a.details_submitted === true,
-    country: typeof a.country === 'string' && /^[A-Za-z]{2}$/.test(a.country) ? a.country.toUpperCase() : null,
+    id: String(a.id), chargesEnabled: card?.status === 'active', payoutsEnabled: caps.stripe_balance?.payouts?.status === 'active',
+    detailsSubmitted: Boolean(card) && !(card.status_details || []).some((d) => d && d.resolution === 'provide_info'),
+    country: typeof country === 'string' && /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : null,
   };
 }
 
@@ -139,4 +155,4 @@ function signPayload({ rawBody, secret, timestamp = Math.floor(Date.now() / 1000
   return `t=${timestamp},v1=${crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex')}`;
 }
 
-module.exports = { ACCOUNT_RE, StripeError, formEncode, createStripeClient, accountFacts, verifyWebhook, signPayload };
+module.exports = { ACCOUNT_RE, API_VERSION, StripeError, formEncode, createStripeClient, accountFacts, verifyWebhook, signPayload };

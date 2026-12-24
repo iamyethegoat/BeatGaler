@@ -229,7 +229,11 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     if (!s) {
       if (!(await pool.query('SELECT 1 FROM catalog_public_profiles WHERE user_id = $1', [userId])).rowCount) throw conflict('PROFILE_REQUIRED', 'create your public profile before selling');
       let account;
-      try { account = await api.createAccount({ country: countryOf(country), userId }); } catch (error) { throw providerError(error); }
+      try { account = await api.createAccount({ country: countryOf(country), userId, displayName: name }); } catch (error) {
+        // Stripe no abre cuentas en ese país, aunque esté en nuestra lista: el mismo aviso que un país cerrado.
+        if (error && error.code === 'COUNTRY_UNSUPPORTED') throw conflict('COUNTRY_NOT_AVAILABLE', "Stripe can't open a seller account in your country yet", { role: 'SELLER', provider: true });
+        throw providerError(error);
+      }
       await pool.query(`INSERT INTO store_sellers(user_id, provider_account_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua)
         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9) ON CONFLICT (user_id) DO NOTHING`, [userId, account.id, countryOf(country), name, ...signature]);
       s = (await pool.query(SELLER_SQL, [userId])).rows[0];
@@ -251,7 +255,7 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
     await applyAccountFacts(pool, facts);
     return sellerStatus({ userId });
   }
-  // Los hechos de una cuenta conectada (de Stripe o de su webhook) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
+  // Los hechos de una cuenta conectada (leídos de Stripe) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
   function applyAccountFacts(queryable, facts) {
     return queryable.query(`UPDATE store_sellers SET charges_enabled = $2, payouts_enabled = $3, details_submitted = $4, updated_at = now()
       WHERE provider_account_id = $1`, [facts.id, facts.chargesEnabled, facts.payoutsEnabled, facts.detailsSubmitted]);

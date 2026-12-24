@@ -327,10 +327,18 @@ test('aislamiento entre vendedores y quién puede vender: lo ajeno no existe; si
   await sharing(pool, A, beat, 'PUBLIC');
   assert.equal((await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses.length, 1);
   // Stripe dice que la cuenta ya no puede cobrar, o el productor desconecta BeatGaler: nada se ofrece ni se cobra.
-  await s.send('account.updated', { id: A.account, charges_enabled: false, payouts_enabled: false, details_submitted: true }, { account: A.account });
+  // El aviso solo dice qué cuenta cambió (llega en formato v1, con sus propios campos): el estado se lee de Stripe.
+  s.stripe.fake.set(A.account, 'pending');
+  await s.send('account.updated', { id: A.account, object: 'account', charges_enabled: true }, { account: A.account });
   assert.deepEqual([(await s.store.sellerStatus({ userId: A.userId })).seller.state, (await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).licenses], ['RESTRICTED', []]);
   await rejects(s.buy(A, beat, 'BASIC', 2900), 'NOT_FOR_SALE');
-  await s.send('account.updated', { id: A.account, charges_enabled: true, payouts_enabled: true, details_submitted: true }, { account: A.account });
+  s.stripe.fake.set(A.account, 'restricted');
+  await s.send('account.updated', { id: A.account, object: 'account' }, { account: A.account });
+  assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller.state, 'ONBOARDING');
+  s.stripe.fake.set(A.account, 'active');
+  await s.send('account.updated', { id: A.account, object: 'account' }, { account: A.account });
+  assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller.state, 'READY');
+  assert.deepEqual((await s.send('account.updated', { id: 'acct_1Unknown', object: 'account' }, { account: 'acct_1Unknown' })).results.map((r) => r.outcome), ['IGNORED']);
   await s.send('account.application.deauthorized', { id: 'ca_1' }, { account: A.account });
   assert.equal((await s.store.sellerStatus({ userId: A.userId })).seller.state, 'DISCONNECTED');
   await rejects(s.buy(A, beat, 'BASIC', 2900), 'NOT_FOR_SALE');
@@ -380,6 +388,10 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   await rejects(s.store.startOnboarding({ userId: N.userId, country: 'MX', legalName: 'New Seller', accept: true, termsVersion: 'v0' }), 'TERMS_CHANGED');
   await rejects(s.store.startOnboarding({ userId: N.userId, country: 'FR', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE');
   assert.deepEqual([s.stripe.accounts.length, (await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n], [0, 0]);
+  // Un país de nuestra lista en el que Stripe no abre cuentas: el mismo aviso, dicho por Stripe, y no queda vendedor a medias.
+  const wide = shop({ sellers: 'MX,VE' });
+  await rejects(wide.store.startOnboarding({ userId: N.userId, country: 'VE', legalName: 'New Seller', accept: true, termsVersion: 'v1' }), 'COUNTRY_NOT_AVAILABLE', (e) => e.status === 409 && e.detail.role === 'SELLER' && e.detail.provider === true);
+  assert.equal((await one('SELECT count(*)::int AS n FROM store_sellers WHERE user_id = $1', [N.userId])).n, 0);
   const A = await s.seller('Ana Seller', 'mx'); const U = await s.seller('Uma Seller', 'us');
   const sig = await one('SELECT terms_version, terms_sha256, signed_at, signed_ip, signed_ua FROM store_sellers WHERE user_id = $1', [A.userId]);
   assert.deepEqual([sig.terms_version, sig.terms_sha256, sig.signed_ip, sig.signed_ua, sig.signed_at instanceof Date], ['v1', licenses.SELLER_TERMS.sha256, '198.51.100.7', 'seller-agent', true]);
