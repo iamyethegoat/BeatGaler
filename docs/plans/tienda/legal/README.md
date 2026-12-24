@@ -37,8 +37,21 @@ Sobre las tiendas del sector: se comparó la estructura con los contratos citado
 2. **Campos nuevos:** `seller_country`, `term_clause`, `prior_licenses`, `song_count`, `transfer_exception`, `sync_clause`, `upgrade_note`, `seller_signed_at` y `buyer_signed_at`.
 3. **Exclusiva:** el resumen no puede decir «perpetual». Dice «As long as copyright lasts» o «15 years» si el productor está en México. Vale para varias canciones.
 4. **Licencias anteriores:** contar las que siguen vivas de ese beat y ponerlas en la hoja de compra y en el contrato.
-5. **País del comprador:** pedirlo antes de pagar y comprobarlo contra una lista de países abiertos.
+5. **País del comprador:** pedirlo antes de pagar, compararlo con la IP y el país de la tarjeta, y guardar los tres datos con la compra. La lista de países abiertos es configuración, no código. Al empezar:
+   - Abiertos: JP, CH, AR, CR, EC, PY.
+   - Abiertos con contador de ventas de los últimos 12 meses y aviso a la mitad del límite: US (por estado, 100 000 USD), CA (30 000 CAD), AU (75 000 AUD), NZ (60 000 NZD), ZA (2 300 000 ZAR), NO (50 000 NOK).
+   - El resto, cerrado.
+   - Los países de los vendedores van en una lista aparte.
 6. **Retirada por derechos de autor:** debe parar la venta del beat y poder pausar las descargas de lo ya comprado.
+
+## Si un día se vende también con un revendedor (por ejemplo, Polar)
+
+Sin decidir; depende de su permiso por escrito. Con un revendedor, el comprador compra al revendedor y recibe la licencia del productor. Los textos actuales suponen cobro directo en el Stripe del productor, así que habría que cambiar:
+
+- **Contrato:** el productor pasa a ser quien otorga la licencia, no quien vende. Añadir quién cobra y que un reembolso del revendedor también termina la licencia.
+- **Condiciones de la tienda:** §1, A3, A5, B1, B2, B6 y B7.
+- **Privacidad:** el revendedor recibe los datos del pago.
+- **Pantalla de pago:** el nombre del revendedor junto al del productor.
 
 ## Proceso interno de avisos de derechos de autor
 
