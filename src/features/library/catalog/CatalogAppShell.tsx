@@ -357,7 +357,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
           onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
           selling={selling.place} me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
-          profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, onOpen: () => { scope.settings.setShowSettings(false); profile.open!(); } } : undefined} />
+          profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, needsProfile: looks.needsProfile, onOpen: () => { scope.settings.setShowSettings(false); (looks.needsProfile ? looks.openCreate : profile.open!)(); } } : undefined} />
       )}
       {drawer && (
         <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.tagSuggestions}

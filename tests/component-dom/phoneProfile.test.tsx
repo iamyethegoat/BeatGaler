@@ -43,6 +43,17 @@ it("the profile lists its places in order; a place is a page over it and Escape 
   expect(onDisconnectTelegram).toHaveBeenCalledTimes(1);
 });
 
+it("until the profile is made, the profile page offers «Create profile», not «My profile»", async () => {
+  stubPhoneMedia();
+  const onOpen = vi.fn();
+  const { host } = mount(<SettingsHost {...base} onClose={() => {}} onDisconnectTelegram={async () => {}} profile={{ handle: "ana", needsProfile: true, onOpen }} />);
+  await act(async () => { await Promise.resolve(); });
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).filter(button => /profile$/.test(button.textContent ?? ""));
+  expect(buttons.map(button => button.textContent)).toEqual(["Create profile"]);
+  await act(async () => { buttons[0].click(); });
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
 it("the audio picker asks for several files when told to", async () => {
   const input = document.createElement("input");
   vi.spyOn(document, "createElement").mockReturnValueOnce(input);

@@ -19,7 +19,7 @@ import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
 import type { AccountLook } from "../features/library/shell/HeaderMenus";
 import { useAppTheme } from "./appTheme";
-import { AccountPane, useAccountSettings, type SettingsProfile } from "./SettingsAccount";
+import { AccountPane, ProfileButton, useAccountSettings, type SettingsProfile } from "./SettingsAccount";
 import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
@@ -47,9 +47,9 @@ interface Props {
   onTrashEmptied?: () => void;
   /** Ola 4: el perfil del dueño (su @, su foto y «My profile»), solo donde el servidor tiene perfiles. */
   profile?: SettingsProfile;
-  /** Phone: Settings is the profile page; its header shows the account's picture and «My profile» (F5). */
   /** Ola 7: selling beats, where the store is on; `first`: Settings opens there. */
   selling?: { pane: ReactNode; first: boolean };
+  /** Phone: Settings is the profile page; its header shows the account's picture and «My profile» (F5). */
   me?: { look: AccountLook | null; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
 }
 
@@ -182,7 +182,7 @@ export default function SettingsPanel(props: Props) {
   // Phone: the profile's link and «Log out» are on the profile page itself.
   const accountPane = <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} {...(phone ? null : { profile: props.profile, onLogOut: logOut })} />;
 
-  const preferencesPane = <Pane title="Preferences">
+  const preferencesPane = <Pane title={phone ? "Appearance & cache" : "Preferences"}>
     <List>
       <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
       {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
@@ -221,7 +221,7 @@ export default function SettingsPanel(props: Props) {
               {me?.look && <ProfileLook layers={me.look.layers} size={96} />}
               {profile && <h2>@{profile.handle}</h2>}
               <div>
-                {profile && <Button size={36} onClick={profile.onOpen}>My profile</Button>}
+                {profile && <ProfileButton profile={profile} />}
               </div>
             </header>
             <List>
