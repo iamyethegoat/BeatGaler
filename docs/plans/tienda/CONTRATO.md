@@ -86,6 +86,14 @@ Sin cookie ni CSRF, como `/share/v1`: siempre `POST`, JSON, cabecera `X-BeatGale
 
 Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOKED`; `PENDING` → `EXPIRED`. Los tres últimos son finales.
 
+**Oferta de una licencia** (`Listing.tiers[].available`, y lo que sale en `Offer.licenses`): se ofrece o no; `missing` dice qué archivos faltan. `Offer.soldExclusive` = el beat ya no vende nada.
+
+**Exclusiva retenida:** al empezar el checkout de una exclusiva, el beat queda reservado 35 minutos para ese pedido. Mientras tanto, otro comprador de la exclusiva recibe 409 `EXCLUSIVE_UNAVAILABLE` (reintentar más tarde); las demás licencias se siguen vendiendo. Si paga, queda vendida para siempre (`soldExclusive`), salvo devolución. Si no paga, la reserva se suelta sola.
+
+**Licencia** de un pedido: vale mientras el pedido esté `PAID`; `DISPUTED` la pausa; `REFUNDED` y `REVOKED` la terminan.
+
+**Estable:** rutas, cuerpos, códigos y estados de este documento. **Puede cambiar:** las frases de `highlights` y el texto legal (borradores), los límites de peticiones y los campos que se añadan a las respuestas (ignorar los desconocidos).
+
 | Código | HTTP | Cuándo |
 |---|---|---|
 | `NOT_FOUND` | 404 | Bandera apagada, beat no público, enlace inexistente, lo ajeno |
@@ -130,7 +138,20 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 | Web (otro agente) | Todo `src/`, la página `/o/<token>`, las páginas `/store-terms` y `/copyright`, y la regla de nginx para `/o/` |
 | Borrado de cuenta (otro agente) | Llamar a `closeSeller` |
 
-## 11. Pendiente y límites conocidos
+## 11. Probar con Stripe en modo de prueba
+
+1. En el panel de Stripe, en modo de prueba, activar **Connect** en la cuenta de la plataforma.
+2. Copiar la clave secreta de prueba a `STRIPE_SECRET_KEY`.
+3. Crear un endpoint de webhooks del tipo **cuentas conectadas** (Connect) hacia `https://<cloud>/webhooks/stripe-connect` con los ocho eventos de §8, y copiar su secreto de firma a `STRIPE_CONNECT_WEBHOOK_SECRET`. En local, la CLI de Stripe puede reenviar los eventos de cuentas conectadas a `http://localhost:<puerto>/webhooks/stripe-connect` y da su propio secreto.
+4. Poner `BEATGALER_DOORS_ENABLED=true`, `BEATGALER_STORE_ENABLED=true`, las dos listas de países y `BILLING_WEB_ORIGIN` (el origen de la Web que se prueba).
+5. Aplicar la migración 0120 (la aplica el arranque normal del Cloud).
+6. Con una cuenta que tenga perfil público: `POST /store/v1/seller/onboarding`, terminar el alta de Stripe con sus datos de prueba, volver y `POST /store/v1/seller/refresh` hasta ver `READY`.
+7. Hacer público un beat, ponerle precio (`PUT /beats/:id/listing`) y comprarlo desde otra sesión con una tarjeta de prueba de Stripe. El pedido pasa a `PAID` cuando llega el webhook.
+8. Devolver el pago desde el panel de la cuenta conectada para ver `REFUNDED`.
+
+Ningún valor de estos va al repositorio.
+
+## 12. Pendiente y límites conocidos
 
 - Sin probar con Stripe ni con Galer Cloud reales.
 - El país del comprador es el que declara; no se contrasta con el de su tarjeta.
