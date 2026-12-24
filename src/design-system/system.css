@@ -113,6 +113,8 @@ a.bg-btn { text-decoration: none; }
 /* Field: sunk inside an object, glass when it floats. */
 .bg-field { height: var(--bg-h-44); border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--bg-text-3); min-width: 0; transition: box-shadow var(--bg-fast) var(--bg-ease); }
 .bg-field > input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; padding: 0; }
+/* Under a finger no text to write is smaller than 16px: iOS would zoom the page when it takes the focus. */
+@media (pointer: coarse) { .bg-field > input { font-size: max(16px, 1em); } }
 .bg-field > input::placeholder { color: var(--bg-text-3); }
 /* A field the browser filled in keeps the field's look instead of the browser's own background. */
 .bg-field > input:-webkit-autofill { -webkit-text-fill-color: var(--bg-text-1); caret-color: var(--bg-text-1); transition: background-color 100000s; }

@@ -44,7 +44,6 @@
    (cover · name over stars and BPM · «···»). */
 :root[data-phone] .bgp-search { flex: 1; min-width: 0; display: flex; }
 :root[data-phone] .bgp-search > .bg-field { flex: 1; }
-:root[data-phone] .bgp-search input { font-size: 16px; } /* smaller, and iOS zooms the page on focus */
 :root[data-phone-search] .bgp-rows { position: sticky; top: calc(0px - var(--bgp-head)); opacity: 1 !important; transform: none !important;
   margin-top: calc(0px - var(--bgp-head)); padding-top: calc(var(--bgp-head) - 8px); background: var(--bg-page); }
 :root[data-phone-search] .bgp-rows > :not(.bgp-tags), :root[data-phone-search] .bgs-veil { display: none; }
