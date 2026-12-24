@@ -26,6 +26,8 @@ const USER_LEASES_MAX = 8;
 const VISITOR_CAPS = Object.freeze({ perVisitor: 2, perOrigin: 150, perDoor: 400, perBot: 150 });
 // Una reserva de visitante no espera su turno más que esto: quien la pidió ya se habrá ido o lo repetirá.
 const TURN_MAX_MS = 10_000;
+// Y no esperan más de estas a la vez: las que caben en los cuatro bots.
+const TURNS_MAX = 600;
 const BUSY_RETRY_MS = 5000;
 // Espera de flood de un bot VISITOR como mucho (el quórum de informes vive en visitor-direct.js).
 const VISITOR_FLOOD_MAX_MS = 300_000;
@@ -111,12 +113,16 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
   // Las reservas de visitante ya van de una en una por el cerrojo; aquí esperan su turno sin ocupar una conexión cada una: una avalancha de
   // visitas no deja sin conexiones al resto de la aplicación.
   let turn = Promise.resolve();
-  const inTurn = (fn) => {
+  let waiting = 0;
+  const tooMany = () => busy('QUEUE', 'too many people are arriving at once');
+  const inTurn = async (fn) => {
+    if (waiting >= TURNS_MAX) throw tooMany();
+    waiting += 1;
     const askedAt = performance.now();
     const mine = turn.then(() => {
-      if (performance.now() - askedAt > TURN_MAX_MS) throw busy('QUEUE', 'too many people are arriving at once');
+      if (performance.now() - askedAt > TURN_MAX_MS) throw tooMany();
       return fn();
-    });
+    }).finally(() => { waiting -= 1; });
     turn = mine.catch(() => {});
     return mine;
   };
@@ -294,5 +300,5 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
   return Object.freeze({ principal, assertReady, liveDrawers, reserveLease, bindLease, renewLease, releaseLease, leaseForTicket, prewarmCandidates, liveLease, markFlood });
 }
 
-module.exports = { LEASE_LOCK_KEY, VISITOR_LOCK_KEY, RESERVE_TTL_MS, USER_LEASES_MAX, VISITOR_CAPS, ELIGIBLE_BOT_SQL, eligibleBotSql,
+module.exports = { LEASE_LOCK_KEY, VISITOR_LOCK_KEY, RESERVE_TTL_MS, USER_LEASES_MAX, VISITOR_CAPS, TURNS_MAX, ELIGIBLE_BOT_SQL, eligibleBotSql,
   writeDrawerFor, recordStored, memberBotsForChat, createDrawers };

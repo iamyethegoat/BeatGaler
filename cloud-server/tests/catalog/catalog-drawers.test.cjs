@@ -43,6 +43,17 @@ test('drawers.js: constantes del contrato y el constructor exige pool y límites
   assert.equal(createDrawers({ pool: sqlFree }).principal, 'USER');
 });
 
+test('drawers.js: la cola de visitantes tiene un tope; el que ya no cabe recibe «ocupado» en el acto y, al vaciarse, vuelve a admitir', async () => {
+  let open; const held = new Promise((resolve) => { open = resolve; });
+  const d = createDrawers({ principal: 'VISITOR', pool: { connect: () => held.then(() => { throw new Error('sin conexión'); }), query: never } });
+  const ask = () => d.reserveLease({ userId: 'v1', webSessionHash: HASH, doorId: `door-${SID.slice(3)}`, originHash: HASH });
+  const waiting = Array.from({ length: drawersMod.TURNS_MAX }, () => ask().catch((e) => e));
+  await assert.rejects(ask(), code('SHARE_BUSY', 'QUEUE'));
+  open();
+  assert.ok((await Promise.all(waiting)).every((e) => e.detail?.reason !== 'QUEUE'), 'los que ya esperaban tuvieron su turno');
+  assert.notEqual((await ask().catch((e) => e)).detail?.reason, 'QUEUE', 'vacía otra vez');
+});
+
 test('drawers.js: entradas inválidas se rechazan antes de tocar PostgreSQL', async () => {
   const d = createDrawers({ pool: sqlFree });
   const owner = { userId: 'u1', webSessionHash: HASH };

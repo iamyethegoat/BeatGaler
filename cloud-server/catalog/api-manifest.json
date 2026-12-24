@@ -2049,6 +2049,7 @@
       "accessPerMin": 600,
       "accessItemsPerHour": 15000,
       "handleCheckPerMin": 20,
+      "reportPerMin": 60,
       "signedFactor": 2
     },
     "limitsNote": "Por cuenta con sesión (el doble) o por origen sin ella (HMAC de la IP con una clave del proceso; la IP no se guarda). En memoria: un solo proceso Cloud (ADR-0004). handleCheckPerMin es por cuenta y no se duplica.",

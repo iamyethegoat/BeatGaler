@@ -156,8 +156,8 @@ test('(2) contract: the public side of api-manifest v22 — routes with an optio
   assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');
   const L = PUBLIC_LIMITS;
   assert.deepEqual(catalogManifest.public.limits, { profilePerMin: L.profile.max, listPerMin: L.list.max, tagsPerMin: L.tags.max, accessPerMin: L.access.max,
-    accessItemsPerHour: L.accessItems.max, handleCheckPerMin: L.handleCheck.max, signedFactor: 2 });
-  for (const name of ['profile', 'list', 'tags', 'access', 'handleCheck']) assert.equal(L[name].windowMs, 60_000, name);
+    accessItemsPerHour: L.accessItems.max, handleCheckPerMin: L.handleCheck.max, reportPerMin: L.report.max, signedFactor: 2 });
+  for (const name of ['profile', 'list', 'tags', 'access', 'handleCheck', 'report']) assert.equal(L[name].windowMs, 60_000, name);
   assert.equal(L.accessItems.windowMs, 60 * 60_000);
   assert.equal(catalogManifest.public.notFound.split(' en ')[0], JSON.stringify(NOT_FOUND_BODY));
   for (const code of ['FOLDER_CONTROLS_VISIBILITY', 'FOLDER_NAME_TAKEN', 'FOLDER_LIMIT', 'HANDLE_UNAVAILABLE', 'PROFILE_HELD', 'APPEAL_EXISTS', 'APPEAL_WINDOW_CLOSED']) {
