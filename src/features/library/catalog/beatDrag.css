@@ -1,4 +1,4 @@
-/* A beat held to be dropped on a folder or a Quick Pack (useBeatDrag): its cover follows the pointer, small and raised; the cards it
+/* A beat held to be dropped on a folder, a Quick Pack or another beat (useBeatDrag): its cover follows the pointer, small and raised; the cards it
    carries stay in place, faded; the place under the pointer lifts a little. Nothing else in the Gallery moves. */
 .bg-beat-ghost { position: fixed; z-index: 120; left: 0; top: 0; width: 72px; height: 72px; margin: -36px 0 0 -36px; pointer-events: none; will-change: transform; }
 .bg-beat-ghost-cover { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: var(--bg-r-12, 12px); box-shadow: var(--bg-edge), 0 18px 40px rgba(0, 0, 0, .55);
@@ -10,4 +10,14 @@
 :root[data-beat-drag], :root[data-beat-drag] * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .bg-card[data-lifted] { opacity: .42; transition: opacity var(--bg-fast, 160ms) var(--bg-ease, ease); }
 [data-drop-over] { transform: scale(1.06); transition: transform var(--bg-fast, 160ms) var(--bg-ease, ease); }
+/* Over another beat: a folder forms around its cover, and its name says what letting go does. */
+.bg-card[data-drop-over="beat"] { transform: none; }
+.bg-card[data-drop-over="beat"]::before { content: ""; position: absolute; left: -7px; right: -7px; top: -7px; aspect-ratio: 1; border-radius: var(--bg-r-16, 16px); background: var(--bg-fill-3); box-shadow: inset 0 0 0 1.5px var(--bg-text-2);
+  animation: bg-beat-folder-in var(--bg-normal, 200ms) var(--bg-ease, ease) both; }
+.bg-card[data-drop-over="beat"] .bg-card-cover { transform: scale(.8); box-shadow: none; }
+.bg-card[data-drop-over="beat"] .bg-card-cover::after, .bg-card[data-drop-over="beat"] .bg-card-cover > .bg-icon { opacity: 0; }
+.bg-card[data-drop-over="beat"] .bg-card-name > * { display: none; }
+.bg-card[data-drop-over="beat"] :is(.bg-card-line, .bg-card-tags) { visibility: hidden; }
+.bg-card[data-drop-over="beat"] .bg-card-name::before { content: "New folder"; height: 20px; line-height: 20px; }
+@keyframes bg-beat-folder-in { from { opacity: 0; transform: scale(.88); } }
 @media (prefers-reduced-motion: reduce) { .bg-beat-ghost-cover { animation: none; transform: none; } [data-drop-over] { transform: none; } }

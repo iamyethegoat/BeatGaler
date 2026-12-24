@@ -1,25 +1,40 @@
-/* The visitor's page (Ola 3 · W5): ported as it is from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a,
-   brand on top) and, from 900px, the pack page of Gallery2 Visual (.vx-pack). Layout only: pile, rows, buttons and playbar are the
-   design system's and the app's own pieces. */
+/* The visitor's page (Ola 3 · W5), from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a, brand on top).
+   Layout only: pile, rows, buttons and playbar are the design system's and the app's own pieces. */
 .sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: clip; padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
 /* With the playbar, the end of the list stays above it. */
 .sm[data-started] { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 
-/* The pack page's soft glow, in the colour of its first beat. */
-.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(env(safe-area-inset-top) - 150px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%; pointer-events: none;
+/* The soft glow of a beat's link, in the colour of its cover. */
+.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(50% - 360px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, var(--sm-glow), transparent); opacity: .3; filter: blur(40px); transition: background 600ms var(--bg-ease); }
 .sm-head, .sm-body, .sm-brand { position: relative; z-index: 1; }
-.sm[data-kind="link"] > .sm-glow { top: calc(50% - 360px); }
 
-/* Head: one column, centred, as the pack page's aside. */
+/* Head of a beat's link: one column, centred. */
 .sm-head { display: grid; justify-items: center; text-align: center; }
-.sm-head > .bg-pile { width: 220px; cursor: default; }
 .sm-head > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; line-height: 1.15; margin: 24px 8px 4px; overflow-wrap: anywhere; }
 .sm-head > p { color: var(--bg-text-3); margin: 0; display: flex; align-items: center; gap: 8px; }
 .sm-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 20px; }
 /* Play and Pause take the same room, so the button beside it never moves. */
 .sm-acts > .bg-btn:first-child { min-width: 116px; }
-.sm-head + .bg-list { margin-top: 32px; }
+
+/* A pack: its cover, large and with air; under it the title and who shares it, with Play at the end of the line; then the beats, on the
+   page itself. The pile stays (it is what a pack looks like in BeatGaler) but still: the top cover straight, two peeking behind. */
+.sm[data-kind="pack"] > .sm-body { max-width: 560px; margin: 0 auto; }
+.sm[data-kind="pack"] .sm-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; justify-items: start; text-align: start; padding: 0 8px; }
+.sm[data-kind="pack"] .sm-head > .bg-pile { grid-column: 1 / -1; justify-self: center; width: min(66vw, 300px); margin: 12px 0 40px; cursor: default; pointer-events: none; }
+.sm[data-kind="pack"] .sm-head > .bg-pile > * { inset: 0; width: 100%; height: 100%; border-radius: var(--bg-r-24); box-shadow: 0 24px 40px -24px #000; }
+.sm[data-kind="pack"] .sm-head > .bg-pile > :nth-last-child(3) { transform: translateX(-2.5%) rotate(-3deg); }
+.sm[data-kind="pack"] .sm-head > .bg-pile > :nth-last-child(2) { transform: translateX(2.5%) rotate(3deg); }
+.sm[data-kind="pack"] .sm-head > .bg-pile > :last-child { transform: none; }
+.sm[data-kind="pack"] .sm-head > :is(h1, .sm-skel-title) { align-self: end; margin: 0 0 4px; }
+.sm[data-kind="pack"] .sm-head > h1 { font-size: 26px; letter-spacing: -.4px; }
+.sm[data-kind="pack"] .sm-head > :is(p, .sm-skel-line) { grid-column: 1; }
+/* Play goes last, under the thumb; Download all before it. */
+.sm[data-kind="pack"] .sm-acts { grid-column: 2; grid-row: 2 / span 2; align-self: center; flex-flow: row-reverse nowrap; margin: 0; }
+.sm[data-kind="pack"] .sm-acts > :first-child { width: 56px; min-width: 0; height: 56px; padding: 0; border-radius: 50%; }
+.sm[data-kind="pack"] .sm-acts > :first-child > .bg-icon { width: 22px; height: 22px; }
+.sm[data-kind="pack"] .bg-list { margin-top: 28px; padding: 0; border-radius: 0; background: none; }
+.sm[data-kind="pack"] .bg-row { padding-inline: 8px; }
 /* A cover still on its way: the dark square of a cover not yet decoded. */
 .sm .bg-row > img, .sm-head > .bg-pile > img { background: #161617; }
 
@@ -37,7 +52,9 @@
 /* Where the page sits in the middle of the screen (a beat's link, the missing link), it keeps to the top edge. */
 .sm:is([data-kind="link"], .sm-gone) > .sm-brand { position: absolute; left: 12px; right: 12px; margin: 0; top: calc(12px + env(safe-area-inset-top)); }
 
-.sm-row-actions { display: flex; align-items: center; flex: none; margin-inline-start: auto; }
+/* What a row can do is there but quiet: the names are what is read. */
+.sm-row-actions { display: flex; align-items: center; flex: none; margin-inline: auto -8px; }
+.sm .sm-row-actions .bg-btn { color: var(--bg-text-3); }
 .sm-row-actions [aria-haspopup="menu"] > .bg-icon { rotate: 90deg; }
 
 /* Notices: the system's toast, allowed to take two lines on a phone. */
@@ -68,10 +85,10 @@
 /* Loading: the same shapes, empty. One markup for both kinds (share.html paints it before any script): the kind picks the cover. */
 .sm-skel { display: block; background: var(--bg-fill-1); border-radius: 8px; animation: sm-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes sm-pulse { from { opacity: .55; } to { opacity: 1; } }
-.bg-pile > .sm-skel { position: absolute; inset: 5%; border-radius: 10px; }
-.bg-pile > .sm-skel:nth-child(1) { transform: rotate(-9deg) translate(-5%, -3%); background: #151516; animation: none; }
-.bg-pile > .sm-skel:nth-child(2) { transform: rotate(7deg) translate(5%, -3.5%); background: #1b1b1d; animation: none; }
-.bg-pile > .sm-skel:nth-child(3) { background: #232325; box-shadow: 0 10px 22px -10px #000; }
+.bg-pile > .sm-skel { position: absolute; }
+.bg-pile > .sm-skel:nth-child(1) { background: #151516; animation: none; }
+.bg-pile > .sm-skel:nth-child(2) { background: #1b1b1d; animation: none; }
+.bg-pile > .sm-skel:nth-child(3) { background: #232325; }
 .sm-skel.sm-cover { box-shadow: none; }
 .sm[data-kind="pack"] .sm-skel.sm-cover, .sm[data-kind="link"][aria-busy] :is(.bg-pile, .sm-skel-round, .bg-list) { display: none; }
 .sm-skel-title { width: 168px; height: 30px; margin: 28px 0 10px; }
@@ -83,18 +100,17 @@
 .sm-skel-note { width: 72px; height: 10px; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { .sm-skel, .sm-spin { animation: none; } }
 
-/* A computer: the pack page of Gallery2 Visual (.vx-pack), the aside beside the list; a beat's link keeps its centred column. */
+/* A computer: the same cover and title, larger and still, beside the list; a beat's link keeps its centred column. */
 @media (min-width: 900px) {
   .sm { padding: 16px 56px 64px; }
   .sm[data-started] { padding-bottom: 140px; }
   .sm-brand { margin: 0 0 40px; }
   .sm:is([data-kind="link"], .sm-gone) > .sm-brand { left: 56px; right: 56px; top: 16px; }
-  .sm[data-kind="pack"] > .sm-glow { display: none; }
-  .sm[data-kind="pack"] > .sm-body { display: grid; grid-template-columns: 1fr minmax(0, 520px); gap: 40px; align-items: start; width: min(1100px, 100%); margin: 0 auto; }
-  .sm[data-kind="pack"] .sm-head { position: sticky; top: 120px; padding-top: 24px; }
-  .sm[data-kind="pack"] .sm-head > .bg-pile { width: 340px; }
-  .sm[data-kind="pack"] .sm-head > h1 { margin: 28px 0 4px; }
-  /* The beats sit on the page itself: no well behind them (owner, 2026-12-16). */
-  .sm[data-kind="pack"] .sm-head + .bg-list { margin-top: 0; background: none; border-radius: 0; padding: 0; }
+  .sm[data-kind="pack"] > .sm-brand { width: min(1120px, 100%); margin: 0 auto 56px; padding: 0; }
+  .sm[data-kind="pack"] > .sm-body { display: grid; grid-template-columns: min(400px, 36vw) minmax(0, 1fr); gap: clamp(56px, 8vw, 112px); align-items: start; max-width: 1120px; }
+  .sm[data-kind="pack"] .sm-head { position: sticky; top: 48px; padding: 0; }
+  .sm[data-kind="pack"] .sm-head > .bg-pile { width: 100%; margin: 0 0 36px; }
+  .sm[data-kind="pack"] .sm-head > h1 { font-size: 34px; letter-spacing: -.8px; }
+  .sm[data-kind="pack"] .bg-list { margin-top: -8px; }
   .sm-cover { width: 340px; height: 340px; }
 }

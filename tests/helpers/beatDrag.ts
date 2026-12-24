@@ -15,7 +15,7 @@ export function dragBeat(from: Element, onto: Element | null, { pointerType = "m
     if (pointerType === "touch") act(() => { vi.advanceTimersByTime(400); });
     fire(window, "pointermove", 60, 60, pointerType);
     const lifted = document.querySelector(".bg-beat-ghost") !== null;
-    const marked = onto ? onto.closest("[data-pack], [data-folder-card]")?.hasAttribute("data-drop-over") ?? false : false;
+    const marked = onto ? onto.closest("[data-pack], [data-folder-card], [data-beat-card-id]")?.hasAttribute("data-drop-over") ?? false : false;
     fire(window, "pointerup", 60, 60, pointerType);
     // The click that ends the drag.
     act(() => { (from as HTMLElement).click(); });
