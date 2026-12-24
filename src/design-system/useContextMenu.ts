@@ -14,7 +14,7 @@ export function useContextMenu() {
   };
   useEffect(() => cancel, []);
 
-  return (open?: (x: number, y: number) => void) => {
+  return (open?: (x: number, y: number, how: { /** What was pressed. */ from: HTMLElement; keyboard: boolean }) => void) => {
     if (!open) return {};
     return {
       "data-hold-menu": "",
@@ -27,7 +27,7 @@ export function useContextMenu() {
           press.current = null;
           if (!target.isConnected) return;
           handled.current = target;
-          open(x, y);
+          open(x, y, { from: target, keyboard: false });
         }, 550);
         press.current = { target, x, y, timer };
       },
@@ -44,7 +44,7 @@ export function useContextMenu() {
         if (handled.current === event.currentTarget) return;
         if (press.current) handled.current = event.currentTarget;
         cancel();
-        open(event.clientX, event.clientY);
+        open(event.clientX, event.clientY, { from: event.currentTarget, keyboard: false });
       },
       onClickCapture(event: MouseEvent<HTMLElement>) {
         if (handled.current !== event.currentTarget) return;
@@ -59,7 +59,7 @@ export function useContextMenu() {
         cancel();
         keyed.current = Date.now();
         const box = event.currentTarget.getBoundingClientRect();
-        open(box.left, box.bottom);
+        open(box.left, box.bottom, { from: event.currentTarget, keyboard: true });
       },
     };
   };

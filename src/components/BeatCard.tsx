@@ -5,19 +5,18 @@ import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "../features/design/shared/beatCard.css";
 import { isBeatCloudUpdateBusy } from "../features/cloud/beatCloudUpdateBusy";
-import { cardTags } from "../features/design/shared/beatCardTags";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactDOM from "react-dom";
+import { BeatTagRow } from "../features/design/shared/BeatTagRow";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Beat } from "../types";
 import { Artwork } from "./ui";
+import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
 import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
 import { OwnerFace } from "../features/social/ownerAvatar";
-import { PhoneHoldMenu } from "../features/phone/PhoneHoldMenu";
 import { usePhone } from "../lib/phone";
-import { Chip, Dot, Icon, Menu, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
+import { Dot, Icon, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
 
 interface Props {
   beat: Beat;
@@ -76,59 +75,13 @@ type MenuEntry =
   | { kind: "separator"; id: string }
   | { kind?: undefined; id: string; label: string; icon: IconName; danger?: boolean; soon?: SoonFeature; run?: () => void };
 
-const MENU_WIDTH = 240;
 /** Inline style of every card (kept as the product has always drawn it). */
 const CARD_STYLE = { visibility: "visible", pointerEvents: "auto" } as const;
-const menuHeight = (entries: readonly MenuEntry[]) => 16 + entries.reduce((sum, entry) => sum + (entry.kind === "separator" ? 9 : 44), 0);
-
-/** The system's Menu at a point of the screen. It closes on a choice, a click or right click elsewhere, Escape, any scroll (its card moves away), or when another card opens its menu.
- *  On a phone the same menu is PhoneHoldMenu's: over a veil (a tap on it closes), under the card that was held or its «···». */
-function CardMenu({ x, y, keyboard, label, entries, onClose, phone }: { x: number; y: number; /** Opened with the keyboard: the first entry takes the focus. */ keyboard: boolean; label: string; entries: readonly MenuEntry[]; onClose: () => void;
-  phone?: { /** The card (held: it lifts at x, y) or its «···». */ from: HTMLElement; lift: boolean } }) {
-  const veiled = Boolean(phone);
-  useEffect(() => {
-    const close = () => onClose();
-    const keydown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    // Fired by any card right before it opens ITS menu: only one card menu is ever open.
-    window.addEventListener("beatcard:close-menus", close);
-    // The click that opened the menu must not close it; a menu closed before that never starts listening.
-    const listen = veiled ? undefined : window.setTimeout(() => window.addEventListener("click", close), 10);
-    // Capture, so this menu closes before another card opens its own.
-    if (!veiled) window.addEventListener("contextmenu", close, true);
-    window.addEventListener("keydown", keydown);
-    // Scroll events do not bubble: capture hears the gallery's scroller (and any other). Under the veil nothing scrolls but the menu.
-    if (!veiled) window.addEventListener("scroll", close, true);
-    return () => {
-      window.clearTimeout(listen);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("beatcard:close-menus", close);
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close, true);
-      window.removeEventListener("keydown", keydown);
-    };
-  }, [onClose, veiled]);
-
-  const items: MenuItem[] = entries.map((entry) => {
-    if (entry.kind === "separator") return entry;
-    const item = { id: entry.id, label: entry.label, icon: entry.icon, danger: entry.danger };
-    return entry.soon ? soonItem(entry.soon, item) : item;
-  });
-  const pick = (id: string) => {
-    const entry = entries.find((candidate) => candidate.id === id);
-    if (!entry || entry.kind === "separator" || !entry.run) return;
-    entry.run();
-    onClose();
-  };
-  if (phone) return <PhoneHoldMenu from={phone.from} point={phone.lift ? { x, y } : null} onClose={onClose}><Menu label={label} items={items} onPick={pick} /></PhoneHoldMenu>;
-  const left = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8));
-  const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight(entries) - 8));
-  return ReactDOM.createPortal(
-    <div className="bg-root bg-card-menu" style={{ left, top }} onClick={e => e.stopPropagation()}>
-      <Menu pop autoFocus={keyboard} label={label} items={items} onPick={pick} />
-    </div>,
-    document.body,
-  );
-}
+const menuItem = (entry: MenuEntry): MenuItem => {
+  if (entry.kind === "separator") return entry;
+  const item = { id: entry.id, label: entry.label, icon: entry.icon, danger: entry.danger };
+  return entry.soon ? soonItem(entry.soon, item) : item;
+};
 
 /** Memo: the gallery re-renders its rows on scroll and on every store change; a card only re-renders when one of its props changes
  *  (the catalog keeps `beat` and the actions stable). */
@@ -160,7 +113,7 @@ function BeatCard({
     if (!card || !holdable) return;
     const hold = (event: Event) => {
       event.preventDefault();
-      window.dispatchEvent(new Event("beatcard:close-menus"));
+      closeCardMenus();
       setMenu({ ...(event as CustomEvent<{ x: number; y: number }>).detail, lift: true });
     };
     card.addEventListener("beatcard:hold", hold);
@@ -225,19 +178,9 @@ function BeatCard({
   const playbackBlocked = beatCardPlaybackBlocked(beat, slotUpdating);
   const working = cloudUploading || playbackPreparing || slotUpdating;
 
-  // Tag colours are stored by normalised name; the card shows its tags in a display-only alphabetical order.
-  const displayColors = useMemo(() => {
-    const colors: Record<string, string> = {};
-    for (const tag of beat.tags) { const color = tagColors[tag.trim().toLowerCase()]; if (color) colors[tag] = color; }
-    return colors;
-  }, [beat.tags, tagColors]);
-  const tags = useMemo(() => cardTags(beat.tags, displayColors), [beat.tags, displayColors]);
-  const hiddenTagsAttr = useMemo(() => JSON.stringify(tags.hidden), [tags]);
-  const hiddenColorsAttr = useMemo(() => JSON.stringify(displayColors), [displayColors]);
-
   const openMenu = (e: React.MouseEvent) => {
     e.stopPropagation();
-    window.dispatchEvent(new Event("beatcard:close-menus"));
+    closeCardMenus();
     const rect = dotsRef.current?.getBoundingClientRect();
     if (!rect) return;
     setMenu({ x: rect.left, y: rect.bottom + 6, keyboard: e.detail === 0 });
@@ -251,7 +194,7 @@ function BeatCard({
     }
     e.preventDefault();
     e.stopPropagation();
-    window.dispatchEvent(new Event("beatcard:close-menus"));
+    closeCardMenus();
     setMenu({ x: e.clientX, y: e.clientY, lift: phone });
   };
 
@@ -306,6 +249,13 @@ function BeatCard({
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove from library", icon: "trash", danger: true, run: () => onDelete(beat) },
   ];
+
+  const pickEntry = (id: string) => {
+    const entry = menuEntries.find((candidate) => candidate.id === id);
+    if (!entry || entry.kind === "separator" || !entry.run) return;
+    entry.run();
+    closeMenu();
+  };
 
   return (
     <div
@@ -402,14 +352,9 @@ function BeatCard({
         {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
-      <div className="bg-card-tags" data-beat-tag-trigger data-hidden-tags={hiddenTagsAttr}
-        data-hidden-colors={hiddenColorsAttr} tabIndex={tags.hidden.length ? 0 : undefined}
-        aria-label={tags.hidden.length ? `Additional tags: ${tags.hidden.join(", ")}` : undefined}>
-        {tags.names.map(tag => <Chip small key={tag} color={displayColors[tag]}>{tag.toLowerCase()}</Chip>)}
-        {tags.dots.map(color => <i className="bg-tagdot" key={color} style={{ background: color }} />)}
-      </div>
+      <BeatTagRow tags={beat.tags} colors={tagColors} />
 
-      {menu && <CardMenu x={menu.x} y={menu.y} keyboard={Boolean(menu.keyboard)} label={bulkMenu ? "Selected beats actions" : "Beat actions"} entries={menuEntries} onClose={closeMenu}
+      {menu && <CardMenu x={menu.x} y={menu.y} keyboard={Boolean(menu.keyboard)} label={bulkMenu ? "Selected beats actions" : "Beat actions"} items={menuEntries.map(menuItem)} onPick={pickEntry} onClose={closeMenu}
         phone={phone && cardRef.current && dotsRef.current ? { from: menu.lift ? cardRef.current : dotsRef.current, lift: Boolean(menu.lift) } : undefined} />}
     </div>
   );

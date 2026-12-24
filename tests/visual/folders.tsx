@@ -1,8 +1,8 @@
 /** Visual QA only (excluded from the production build): the real Gallery shell over the catalog's doubles with folders and
  * the profile on, answered in the page by the doubles of the tests (tests/helpers). No accounts, Cloud calls or user data;
  * covers are the procedural background of each beat.
- * `?open=folder|add|public|profile` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
- * row); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
+ * `?open=folder|add|public|profile|page` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
+ * row; `page`: a public profile, `&as=<handle>` with beats, `&visitor=1` as somebody else, `&theme=light`); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
  * late (to see a change of place while it loads).
  */
 import React from "react";
@@ -14,8 +14,9 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
-import { createPublicProfileApi } from "../../src/features/profile/publicProfileApi";
+import { createPublicProfileApi, parsePublicProfileRoute } from "../../src/features/profile/publicProfileApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
+import { setTagColor } from "../../src/lib/tagColors";
 import "../../src/styles/design-foundations.css";
 
 // The catalog's double signs its cursors with Node's Buffer: the two calls it makes, for the browser.
@@ -103,15 +104,35 @@ if (looks) {
 }
 const open = asked.get("open");
 window.history.replaceState(null, "", "/gallery");
+if (asked.get("theme") === "light") document.documentElement.dataset.theme = "light";
 if (open === "page") {
-  // Your own public page, empty, with what the server says of you: the picture and the plan.
-  const mine = { handle: "purp4821", line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: 0, publicFolders: 0, plan: { label: "Producer", betaTester: true },
-    look: { layers: [{ slot: "BACKGROUND", itemId: "bg-naranja", asset: { kind: "COLOR", color: "#FF6600" } }, { slot: "SILHOUETTE", itemId: "sil-marino", asset: { kind: "COLOR", color: "#003366" } }] } };
+  // A public page with what the server says of its owner (the picture and the plan): yours and empty, or `&as=<handle>` with beats, tags and a
+  // folder. `&visitor=1`: someone else's, seen with a session. Your tag colours are this browser's, as in production.
+  const handle = asked.get("as") ?? "purp4821", full = asked.has("as"), isOwner = !asked.has("visitor");
+  const [back, front] = ({ purp4821: ["#FF6600", "#003366"], maya0713: ["#59B7FF", "#FF3399"], kenji2208: ["#B6E33B", "#6B2FD9"] } as Record<string, string[]>)[handle] ?? ["#FF3399", "#F0F0D8"];
+  const tagSets = [["dark", "trap", "melodic", "guitar loop"], ["rage"], [], ["ambient", "late night drive", "youtube"], ["trap", "drill", "uk", "sample", "piano"], ["r&b soul with a long name", "trap"]];
+  const beats = full ? names.map((name, i) => ({ beatId: `g${i}`, name: i === 3 ? "Drift through the longest night of the year" : name, bpm: i === 2 ? null : 120 + i, key: i === 2 ? null : i % 2 ? "D minor" : "G major",
+    tags: tagSets[i % tagSets.length], color: "#333333", color2: null, artwork: null, publishedOn: "2026-12-16", price: null, owner: { handle } })) : [];
+  const folder = { folderId: folderId(2), name: "Best of", beatCount: 4, coverBeatIds: ["g3", "g4", "g5", "g6"] };
+  if (isOwner) for (const [tag, color] of [["trap", "#FF3B30"], ["melodic", "#007AFF"], ["guitar loop", "#AF52DE"], ["piano", "#34C759"], ["drill", "#FF9500"]]) setTagColor(tag, color);
+  const owner = { handle, line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: beats.length, publicFolders: full ? 1 : 0, plan: { label: "Producer", betaTester: true },
+    look: { layers: [{ slot: "BACKGROUND", itemId: "bg", asset: { kind: "COLOR", color: back } }, { slot: "SILHOUETTE", itemId: "sil", asset: { kind: "COLOR", color: front } }] } };
   const pageApi = createPublicProfileApi(async (input) => {
-    const path = new URL(String(input), window.location.href).pathname;
-    return Response.json(path.endsWith("/purp4821") ? { profile: mine, viewer: { isOwner: true } } : path.endsWith("/tags") ? { tags: [] } : { items: [], nextCursor: null });
+    const url = new URL(String(input), window.location.href), tag = url.searchParams.get("tag"), q = url.searchParams.get("q");
+    if (url.pathname.endsWith(`/${handle}`)) return Response.json({ profile: owner, viewer: { isOwner } });
+    if (url.pathname.endsWith("/tags")) return Response.json({ tags: [...new Set(beats.flatMap((beat) => beat.tags))].map((label) => ({ label, count: 1 })) });
+    if (url.pathname.endsWith("/folders")) return Response.json({ items: full ? [folder] : [], nextCursor: null });
+    if (url.pathname.endsWith(`/folders/${folder.folderId}`)) return Response.json({ folder });
+    const shown = url.pathname.includes("/folders/") ? beats.slice(3, 7) : beats.filter((beat) => (!tag || beat.tags.includes(tag)) && (!q || beat.name.toLowerCase().includes(q)));
+    return Response.json({ items: shown, nextCursor: null });
   });
-  createRoot(document.getElementById("root")!).render(<PublicProfilePage route={{ handle: "purp4821" }} api={pageApi} onNavigate={() => undefined} />);
+  const done = async () => undefined;
+  const Page = () => {
+    const [path, go] = React.useState(`/${handle}`);
+    return <PublicProfilePage key={path} route={parsePublicProfileRoute(path) ?? { handle }} api={pageApi} onNavigate={(next) => { console.info("navigate", next); if (next.startsWith(`/${handle}`)) go(next); }}
+      actions={full ? { signedIn: true, onPlay: () => undefined, onDownload: done, onSaveCopy: done, onReport: isOwner ? undefined : () => undefined } : undefined} />;
+  };
+  createRoot(document.getElementById("root")!).render(<Page />);
 } else createRoot(document.getElementById("root")!).render(<CatalogAppShell services={services} accountId="u1" context={context} />);
 
 const find = async <T extends Element>(pick: () => T | null | undefined): Promise<T> => {
