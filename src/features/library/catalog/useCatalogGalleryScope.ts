@@ -9,7 +9,7 @@ import { getBeatGalerAccountInfo, logoutBeatGalerAccount } from "../../auth/webS
 import { createKnownGalleryCards } from "./catalogGalleryCards";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { createGallerySelection, renameView, useCatalogInteraction, type InteractionQuery } from "./catalogInteractionStore";
-import { useCatalogPlayback } from "./catalogPlaybackSession";
+import { shownBeatId, useCatalogPlayback } from "./catalogPlaybackSession";
 import { createGalleryPlaybackCommands, linkPlayback, reportPlaybackFailure } from "./catalogPlaybackLink";
 import { createGalleryBeatEditor, dispatchWebDrawerSave } from "./catalogBeatEditor";
 import { appAlert, appConfirm } from "../../../lib/dialog";
@@ -99,7 +99,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }), [session, knownDto, audio.playingId, clock, togglePause, setNotice]);
   const [showQueue, setShowQueue] = useState(false);
   const queuedBeats = useMemo(() => playback.queue.map((t) => beatById(t.beatId)), [playback.queue, beatById]);
-  const currentBeat = audio.playingId ? beatById(audio.playingId) : undefined;
+  const shownId = shownBeatId(playback, audio.playingId), currentBeat = shownId ? beatById(shownId) : undefined;
   useEffect(() => { if (playback.queue.length === 0) setShowQueue(false); }, [playback.queue.length]);
 
   // ---- Drawer, edición, papelera, lote ----

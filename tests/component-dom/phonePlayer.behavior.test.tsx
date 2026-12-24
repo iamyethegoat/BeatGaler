@@ -64,10 +64,56 @@ it("pequeño: deslizar a la izquierda pasa al siguiente y a la derecha al anteri
   swipe(mini, 200, -30, { ms: 40 }); // short but fast
   expect(on.onNext).toHaveBeenCalledTimes(2);
   // The beat swiped away stays out of sight (it never comes back into view) until the next one is the player's.
-  expect(mini.querySelector<HTMLElement>("[data-slide]")!.style.opacity).toBe("0");
+  const slide = () => mini.querySelector<HTMLElement>("[data-slide]:not([data-leaving])")!;
+  expect(slide().style.opacity).toBe("0");
   show({ beat: second });
-  expect(mini.querySelector<HTMLElement>("[data-slide]")!.style.transform).toBe("");
-  expect(mini.querySelector<HTMLElement>("[data-slide]")!.textContent).toContain(second.name);
+  expect(slide().style.transform).toBe("");
+  expect(slide().style.opacity).toBe("");
+  expect(slide().textContent).toContain(second.name);
+});
+
+it("pequeño: el título se mueve en su propia pista, sin la portada ni el botón dentro; el que se va sale por su lado y no queda ninguna copia", () => {
+  vi.useFakeTimers();
+  try {
+    const { mini, on, swipe, show } = player();
+    const track = mini.querySelector<HTMLElement>("[data-track]")!;
+    // la portada va antes de la pista y el botón después: lo que se desliza nunca los contiene ni se dibuja sobre ellos
+    expect([...mini.children].indexOf(track)).toBe(1);
+    expect(mini.children).toHaveLength(3);
+    expect(track.querySelector("button, img, canvas")).toBeNull();
+    expect(mini.lastElementChild!.getAttribute("aria-label")).toBe("Pause");
+    swipe(mini, 200, -90);
+    expect(on.onNext).toHaveBeenCalledTimes(1);
+    const leaving = track.querySelector<HTMLElement>("[data-leaving]")!;
+    expect(leaving.parentElement).toBe(track); // sale dentro de la pista
+    expect(leaving.textContent).toContain(first.name);
+    expect(leaving.getAttribute("aria-hidden")).toBe("true");
+    expect(leaving.style.transform).toBe("translateX(-100%)"); // hacia la izquierda: el siguiente entra por la derecha
+    expect(mini.dataset.dir).toBe("next");
+    // el siguiente llega en el acto: entra mientras el otro sale, en la misma pista
+    show({ beat: second });
+    const coming = track.querySelector<HTMLElement>("[data-slide]:not([data-leaving])")!;
+    expect(coming.textContent).toContain(second.name);
+    expect(coming.getAttribute("style")).toBeNull();
+    expect(track.querySelector("[data-leaving]")).toBe(leaving);
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(track.querySelectorAll("[data-slide]")).toHaveLength(1); // la copia se retira; el nuevo no se toca
+    expect(track.textContent).toContain(second.name);
+    expect(track.querySelector<HTMLElement>("[data-slide]")!.getAttribute("style")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("pequeño: si no hay otro beat al que pasar, el que se deslizó vuelve a su sitio", () => {
+  vi.useFakeTimers();
+  try {
+    const { mini, swipe } = player();
+    swipe(mini, 200, 90);
+    act(() => { vi.advanceTimersByTime(2000); });
+    const slides = mini.querySelectorAll<HTMLElement>("[data-slide]");
+    expect(slides).toHaveLength(1);
+    expect(slides[0].getAttribute("style")).toBeNull();
+    expect(slides[0].textContent).toContain(first.name);
+  } finally { vi.useRealTimers(); }
 });
 
 it("un solo beat: deslizar no cambia nada y el modo y la cola quedan apagados", () => {
