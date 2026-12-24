@@ -7,8 +7,8 @@
 
 /* The licenses: name and files on the left, price and switch in their own columns, whatever the prices are. */
 .bgsl-licenses .bg-row { gap: 12px; }
-.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 12px; transition: opacity var(--bg-fast) var(--bg-ease); }
-.bgsl-licenses .bg-field[data-price] > input { flex: 1; width: 100% !important; }
+.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 8px; justify-content: center; transition: opacity var(--bg-fast) var(--bg-ease); }
+.bgsl-licenses .bg-field[data-price] > input { flex: 0 1 auto; transition: none; }
 .bgsl-licenses [data-off] .bg-field[data-price]:not(:focus-within) { opacity: .4; }
 .bgsl-licenses [data-off] b { opacity: .55; }
 .bgsl-licenses [data-off] small { opacity: .8; }

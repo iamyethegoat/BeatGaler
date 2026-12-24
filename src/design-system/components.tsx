@@ -279,7 +279,7 @@ export function PriceField({ value, onChange, label = "Price", disabled }: { val
   return (
     <label className="bg-field" data-price="">
       <span aria-hidden="true">$</span>
-      <input inputMode="numeric" value={text} placeholder="Set price" aria-label={label} disabled={disabled} style={!editing && text ? { width: `${text.length + 0.3}ch` } : undefined}
+      <input inputMode="numeric" value={text} placeholder="Set price" aria-label={label} disabled={disabled} style={text ? { width: `${text.length + 0.3}ch` } : undefined}
         onFocus={() => setEditing(true)} onBlur={commit} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
     </label>
