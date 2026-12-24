@@ -52,7 +52,7 @@ export interface GalleryChromeScope {
   account: ReactNode;
   /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
-  onProfile?: () => void;
+  onPublicGallery?: () => void;
   /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
   /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
@@ -83,7 +83,7 @@ export function GalleryLayers({scope, places}: {scope: GalleryChromeScope; place
 export default memo(GalleryChrome);
 
 function GalleryChrome({scope}: {scope: GalleryChromeScope}) {
-  const places = <PlacesMenu onProfile={scope.onProfile} />;
+  const places = <PlacesMenu onPublicGallery={scope.onPublicGallery} />;
   return <>
     <GalleryHeader>
       {scope.onBack ? <Button float icon="back" label="Back" onClick={scope.onBack} /> : places}

@@ -2,7 +2,9 @@
 // Ola 4 · S2 perfiles (DISENO-OLA4 §2.2 con las decisiones del propietario del 16-dic, §8 D8 y D11).
 //  - Toda cuenta tiene perfil (D11): nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC, S3 → ensureProfileInTx),
 //    con su puerta PROFILE (OPEN). Desde fuera se ve salvo retirada (public-visibility.visibleProfileSql).
-//  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en 4 cifras. Nunca reservado ni igual al
+//  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en las 4 cifras de la cuenta, que asigna
+//    BeatGaler y no cambian nunca (propietario, 23-dic: como Discord). Se cambia solo el nombre de delante; el @ de X no se cambia
+//    (400 HANDLE_LOCKED). Nunca reservado ni igual al
 //    `username` de otra cuenta, ni al @ de otro perfil. Se toma con el cerrojo de nombres de la identidad (identity-keys.lockIdentityKeys
 //    sobre nameKey), el mismo que usa el alta, así un alta y un perfil no se cruzan.
 //  - Cambio de @: una vez cada 30 días (429 HANDLE_CHANGE_COOLDOWN {retryAt}); el anterior queda libre al momento, sin redirección ni reserva
@@ -61,11 +63,12 @@ async function handleFree(client, uid, account, h) {
   return rows[0].taken !== true;
 }
 
-// Primer @ libre para la cuenta: su @ de X, o «nombre + 4 cifras» al azar (hasta 20 intentos). `lock`: tomar el cerrojo de cada candidato.
-async function pickHandle(client, uid, account, { randomInt, lock }) {
+// Primer @ libre para la cuenta: su @ de X, o «nombre + sus 4 cifras» (las siguientes de la cuenta si está tomado, hasta 20 intentos).
+// `lock`: tomar el cerrojo de cada candidato.
+async function pickHandle(client, uid, account, { lock }) {
   const x = rules.xHandleOf(account);
   const base = rules.handleBase(account.username);
-  const candidates = [...(x ? [x] : []), ...Array.from({ length: HANDLE_TRIES }, () => rules.withDigits(base, randomInt(10 ** rules.DIGITS)))];
+  const candidates = [...(x ? [x] : []), ...Array.from({ length: HANDLE_TRIES }, (_, attempt) => rules.withDigits(base, rules.assignedDigits(uid, account.username, attempt)))];
   for (const h of candidates) {
     if (lock) await lockIdentityKeys(client, [nameKey(h)]);
     if (await handleFree(client, uid, account, h)) return h;
@@ -73,28 +76,34 @@ async function pickHandle(client, uid, account, { randomInt, lock }) {
   throw unavailable();
 }
 
-// Un @ bien formado que la cuenta no puede llevar (no es su @ de X y no termina en 4 cifras) → 400; uno reservado se trata como tomado.
-function assertShape(h, account) {
-  if (!rules.handleShapeAllowed(h, account) && !rules.isReserved(h)) throw inputInvalid('HANDLE_DIGITS', { digits: rules.DIGITS });
+// Un @ bien formado que la cuenta no puede pasar a llevar → 400: su @ es su usuario de X (HANDLE_LOCKED) o no es «nombre + sus 4 cifras»
+// (HANDLE_DIGITS). `current`: el @ de su perfil, o null sin perfil; sus cifras son las de ese @ y, si no las tiene, las que se le asignan.
+// Uno reservado se trata como tomado.
+async function assertMayTake(client, uid, account, h, current) {
+  if (rules.isReserved(h)) return;
+  const own = current && (current === rules.xHandleOf(account) || rules.digitsOf(current)) ? current : await pickHandle(client, uid, account, { lock: false });
+  const refusal = rules.handleRefusal(h, account, own);
+  if (refusal === 'LOCKED') throw inputInvalid('HANDLE_LOCKED');
+  if (refusal) throw inputInvalid('HANDLE_DIGITS', { digits: rules.DIGITS });
 }
 
-// El @ que pide el usuario, ya normalizado: con forma permitida (si no, 400) y libre bajo el cerrojo (si no, 409).
+// El @ pedido, ya normalizado y permitido para la cuenta: libre bajo el cerrojo (si no, 409).
 async function claimHandle(client, uid, account, h) {
-  assertShape(h, account);
   await lockIdentityKeys(client, [nameKey(h)]);
   if (!(await handleFree(client, uid, account, h))) throw unavailable();
   return h;
 }
 
 // Crea el perfil de uid si no existe, con su puerta PROFILE (OPEN), en la transacción del llamador (su `mutate`, que ya tiene el lock
-// de la biblioteca). Para S3 (primer paso a PUBLIC) y para putMine. `handle`: el @ pedido (normalizado); sin él, el primero libre.
+// de la biblioteca). Para S3 (primer paso a PUBLIC) y para putMine. `handle`: el @ pedido (normalizado, y permitido: putMine lo comprueba
+// con assertMayTake); sin él, el primero libre.
 // → { profile: OwnerProfile, created }
-async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, randomInt = crypto.randomInt, randomUUID = crypto.randomUUID }) {
+async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, randomUUID = crypto.randomUUID }) {
   if (typeof insertDoorInTx !== 'function') throw new TypeError('ensureProfileInTx requires insertDoorInTx');
   const exists = (await client.query('SELECT 1 FROM catalog_public_profiles WHERE user_id = $1 FOR UPDATE', [uid])).rows.length > 0;
   if (!exists) {
     const account = await accountOf(client, uid);
-    const h = handle ? await claimHandle(client, uid, account, handle) : await pickHandle(client, uid, account, { randomInt, lock: true });
+    const h = handle ? await claimHandle(client, uid, account, handle) : await pickHandle(client, uid, account, { lock: true });
     const door = await insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN' });
     await client.query('INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, $3, $4)', [uid, `pf-${randomUUID()}`, h, door.doorId]);
   }
@@ -142,16 +151,16 @@ function preconditionOf(ifMatch, ifNoneMatch) {
 }
 const versionConflict = (current) => new CatalogQueryError('VERSION_CONFLICT', 409, 'profile version does not match', { current_version: current });
 
-function createProfiles({ libraryTx, doorStore, randomInt = crypto.randomInt, randomUUID = () => crypto.randomUUID() } = {}) {
+function createProfiles({ libraryTx, doorStore, randomUUID = () => crypto.randomUUID() } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createProfiles requires the library transaction');
   if (!doorStore || typeof doorStore.insertDoorInTx !== 'function') throw new Error('createProfiles requires doorStore.insertDoorInTx');
 
   // ---------- GET /me/profile ----------
-  // suggestion: el @ que tomaría ahora (su @ de X si está libre; si no, «nombre + 4 cifras»); no se reserva.
+  // suggestion: el @ que tomaría ahora (su @ de X si está libre; si no, «nombre + sus 4 cifras»); no se reserva.
   async function getMine({ userId } = {}) {
     return libraryTx.read(userId, async ({ client, uid }) => {
       const row = await readOwner(client, uid);
-      const suggestion = await pickHandle(client, uid, await accountOf(client, uid), { randomInt, lock: false });
+      const suggestion = await pickHandle(client, uid, await accountOf(client, uid), { lock: false });
       return { profile: row ? ownerDto(row) : null, suggestion };
     });
   }
@@ -162,7 +171,8 @@ function createProfiles({ libraryTx, doorStore, randomInt = crypto.randomInt, ra
     const h = handleOf(handle);
     return libraryTx.read(userId, async ({ client, uid }) => {
       const account = await accountOf(client, uid);
-      assertShape(h, account);
+      const current = (await client.query('SELECT handle FROM catalog_public_profiles WHERE user_id = $1', [uid])).rows[0]?.handle ?? null;
+      if (h !== current) await assertMayTake(client, uid, account, h, current);
       return { handle: h, available: await handleFree(client, uid, account, h) };
     });
   }
@@ -182,7 +192,8 @@ function createProfiles({ libraryTx, doorStore, randomInt = crypto.randomInt, ra
       if (pre.create ? before !== null : before === null || before.version !== pre.expected) throw versionConflict(before ? before.version : null);
       if (pre.create) {
         // El perfil nace con versión 1 y ya con la línea y los colores pedidos.
-        await ensureProfileInTx(client, { uid, insertDoorInTx: doorStore.insertDoorInTx, handle: patch.handle, randomInt, randomUUID });
+        if (patch.handle !== null) await assertMayTake(client, uid, await accountOf(client, uid), patch.handle, null);
+        await ensureProfileInTx(client, { uid, insertDoorInTx: doorStore.insertDoorInTx, handle: patch.handle, randomUUID });
         if (patch.line !== null || patch.colors !== null) {
           await client.query('UPDATE catalog_public_profiles SET line = coalesce($2, line), colors = coalesce($3, colors) WHERE user_id = $1', [uid, patch.line, patch.colors]);
         }
@@ -191,7 +202,9 @@ function createProfiles({ libraryTx, doorStore, randomInt = crypto.randomInt, ra
         if (handleChanges) {
           if (before.held) throw new CatalogQueryError('PROFILE_HELD', 409, 'profile is held by moderation', {});
           if (before.cooling) throw new CatalogQueryError('HANDLE_CHANGE_COOLDOWN', 429, 'handle was changed less than 30 days ago', { retryAt: new Date(before.retry_at).toISOString() });
-          await claimHandle(client, uid, await accountOf(client, uid), patch.handle);
+          const account = await accountOf(client, uid);
+          await assertMayTake(client, uid, account, patch.handle, before.handle);
+          await claimHandle(client, uid, account, patch.handle);
         }
         const next = { handle: handleChanges ? patch.handle : before.handle, line: patch.line ?? before.line, colors: patch.colors ?? before.colors };
         // Sin cambios: ni versión ni fecha de cambio del @.

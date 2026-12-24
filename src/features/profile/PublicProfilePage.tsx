@@ -11,7 +11,7 @@ import { successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
-import { requestProfileIntent, type ProfileIntent } from "../looks/profileIntent";
+import { requestMyProfile } from "./myProfileIntent";
 import { PublicBeatGrid, publicCover } from "./PublicBeatGrid";
 import { VisitorBeatObject, visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { createPublicProfileApi, PublicProfileError, publicProfilePath, type PublicBeat, type PublicFolder, type PublicProfileApi, type PublicProfileRoute } from "./publicProfileApi";
@@ -211,8 +211,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     : <span aria-hidden="true" className="bgp-face bgp-monogram">{owner.handle[0].toUpperCase()}</span>;
   // The aura takes the picture's two colours (background and silhouette), where there is a picture.
   const lookColors = lookLayers ? lookLayers.flatMap((layer) => layer.asset.kind === "COLOR" && (layer.slot === "BACKGROUND" || layer.slot === "SILHOUETTE") ? [layer.asset.color] : []) : [];
-  // Your own page: «Customize» (the picture) and «Edit profile» open in the Gallery, where the editors are.
-  const openInGallery = (intent: ProfileIntent) => { requestProfileIntent(intent); onNavigate("/gallery"); };
+  // Your own page: «My profile» opens in the Gallery, where its window is.
+  const openMyProfile = () => { requestMyProfile(); onNavigate("/gallery"); };
   function copyLink(path: string) {
     void (async () => {
       try {
@@ -252,8 +252,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {data.viewer.isOwner && <div className="public-owner-actions">
-            <Button variant="primary" onClick={() => openInGallery("edit")}>Edit profile</Button>
-            {lookLayers?.length ? <Button onClick={() => openInGallery("customize")}>Customize</Button> : null}
+            <Button variant="primary" onClick={openMyProfile}>My profile</Button>
           </div>}
           {visitorPerson && <div>
             <FriendRequestButton user={visitorPerson.user} relationship={visitorPerson.relationship} api={socialApi()} primary

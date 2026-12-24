@@ -1,18 +1,15 @@
 // Ola 8: the account's BeatGaler picture where the Gallery needs it: the account button and its menu («Create profile» until it is made,
-// then the picture; «Invite friends», its own screen), «Create profile» (also when something is about to be public without a profile), the picture
-// editor from Edit profile, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
+// then the picture; «Invite friends», which copies the link), «Create profile» (also when something is about to be public without a profile),
+// what «My profile» edits of it, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GlassObject } from "../../design-system/components";
-import { ObjectLayer } from "../../components/ObjectLayer";
-import { successNotice, type Notice } from "../../lib/notice";
+import { errorNotice, successNotice, type Notice } from "../../lib/notice";
+import type { MyProfileLook } from "../profile/MyProfile";
 import type { MyProfileApi } from "../profile/myProfileApi";
 import { profileRefusalOf } from "../profile/myProfileApi";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { CreateProfileFlow, type FlowStep } from "./CreateProfileFlow";
-import { LookEditor } from "./LookEditor";
-import { InviteScreen, inviteGoals } from "./InviteScreen";
-import { claimPendingInvite } from "./inviteLink";
+import { claimPendingInvite, inviteUrl } from "./inviteLink";
 import { UnlockLayer } from "./UnlockLayer";
 import { revealGroups } from "./PieceReveal";
 import type { LooksApi, LooksMe, LooksPalette } from "./looksApi";
@@ -26,8 +23,6 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   const [me, setMe] = useState<LooksMe | null>(null);
   const [palette, setPalette] = useState<LooksPalette | null>(null);
   const [flow, setFlow] = useState<FlowStep | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [inviting, setInviting] = useState(false);
   const ticket = useRef(0);
   const refresh = useCallback(async () => {
     if (!api) return null;
@@ -71,7 +66,6 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     if (!api || !me) return;
     void loadPalette().then(() => setFlow(me.setup === "NONE" ? "wall" : profile.current ? "editor" : "line"));
   }, [api, me, loadPalette, profile.current]);
-  const openEditor = useCallback(() => { if (api && me?.created) setEditing(true); }, [api, me]);
 
   const saveLine = useCallback(async (line: string): Promise<{ handle: string } | { error: string }> => {
     if (!profileApi) return { error: "Couldn't save. Try again." };
@@ -90,25 +84,23 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   }, [profileApi, profile]);
 
   const inviteHandle = me?.invite?.handle ?? profile.handle;
-  /** «Invite friends»: the screen with the months earned and the link; the counts are read again as it opens. */
-  const openInvite = useCallback(() => { setInviting(true); void refresh(); }, [refresh]);
+  /** «Invite friends»: the link is copied and said; the months, the pieces and the rest are in «My profile». */
+  const copyInvite = useCallback(() => {
+    if (!inviteHandle) return;
+    void Promise.resolve().then(() => navigator.clipboard.writeText(inviteUrl(inviteHandle)))
+      .then(() => notify(successNotice("Link copied")), () => notify(errorNotice("Couldn't copy the link")));
+  }, [inviteHandle, notify]);
+  /** What «My profile» edits of the picture, once the account has one. */
+  const picture = useMemo<(MyProfileLook & { refresh: () => void }) | null>(() => api && me?.created ? {
+    api, me, inviteHandle: inviteHandle ?? null, refresh: () => { void refresh(); }, onStale: () => { void refresh(); },
+    onSaved: (next) => { setMe((now) => (now ? { ...now, ...next } : now)); void refresh(); },
+  } : null, [api, me, inviteHandle, refresh]);
 
   const layer = api && me && (<>
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}
       saveLine={saveLine} onLooks={setMe}
       onFinished={() => { setFlow(null); void refresh(); onFinished(profile.handle); }} />}
-    {!flow && !editing && !unlocksOff && unlocks.length > 0 && <UnlockLayer api={api} me={me} groups={unlocks} onLooks={setMe} onClose={closeUnlocks} />}
-    {editing && me.created && <ObjectLayer kind="share" onClose={() => setEditing(false)}>
-      <GlassObject size="large" title={undefined} labelledBy={undefined} onClose={() => setEditing(false)}>
-        <LookEditor api={api} me={me} handle={profile.handle} line={profile.current?.line ?? null} onStale={() => { void refresh(); }}
-          onSaved={(next) => { setMe((now) => (now ? { ...now, ...next } : now)); setEditing(false); notify(successNotice("Saved")); void refresh(); }} />
-      </GlassObject>
-    </ObjectLayer>}
-    {inviting && me.invite && inviteHandle && <ObjectLayer kind="share" onClose={() => setInviting(false)}>
-      <GlassObject size="small" labelledBy="bgl-inv-title" onClose={() => setInviting(false)}>
-        <InviteScreen invite={me.invite} handle={inviteHandle} goals={inviteGoals(me.locked)} />
-      </GlassObject>
-    </ObjectLayer>}
+    {!flow && !unlocksOff && unlocks.length > 0 && <UnlockLayer api={api} me={me} groups={unlocks} onLooks={setMe} onClose={closeUnlocks} />}
   </>);
 
   return {
@@ -119,8 +111,8 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
     needsProfile: Boolean(api && me && !done),
     created,
     openCreate,
-    openEditor: created ? openEditor : undefined,
-    openInvite: done && me?.invite && inviteHandle ? openInvite : undefined,
+    picture,
+    copyInvite: done && me?.invite && inviteHandle ? copyInvite : undefined,
     /** Invites this month toward the first prize still to get (for the menu: «1/3»). */
     inviteProgress: me?.invite ? (() => {
       const next = me.invite.tiers.find((tier) => !tier.owned);

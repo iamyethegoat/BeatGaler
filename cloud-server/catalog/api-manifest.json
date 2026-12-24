@@ -1170,7 +1170,7 @@
       "body": "{handle?, line? (≤80), colors? (≤2 #rrggbb)}",
       "response": "201 (creado) | 200 {profile, created, replay} + ETag",
       "errors": [
-        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS|LINE|COLORS|PRECONDITION)",
+        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS|HANDLE_LOCKED|LINE|COLORS|PRECONDITION)",
         "409 HANDLE_UNAVAILABLE (tomado o reservado, sin distinguir)",
         "409 PROFILE_HELD",
         "409 VERSION_CONFLICT",
@@ -1178,7 +1178,7 @@
         "429 HANDLE_CHANGE_COOLDOWN (detail retryAt; Retry-After)",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "El @ real solo existe conectando X; cualquier otro termina en 4 cifras. Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN)."
+      "notes": "El @ real solo existe conectando X y no se cambia (HANDLE_LOCKED); cualquier otro termina en las 4 cifras que BeatGaler asigna a la cuenta, que no cambian nunca: solo se cambia el nombre de delante (HANDLE_DIGITS). Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN)."
     },
     {
       "status": "delivered",
@@ -1188,7 +1188,7 @@
       "query": "handle",
       "response": "200 {handle (normalizado), available}",
       "errors": [
-        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS)",
+        "400 INPUT_INVALID (reason HANDLE_FORMAT|HANDLE_DIGITS|HANDLE_LOCKED)",
         "429 RATE_LIMITED (20/min por cuenta; Retry-After)"
       ],
       "notes": "Pista para el formulario: PUT /me/profile lo vuelve a comprobar bajo el cerrojo de nombres."

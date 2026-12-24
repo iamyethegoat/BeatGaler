@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Ola 8 · pendientes del dueño (19-dic): «Create profile» shows what the account already has after the Beta Hat (not a fixed order),
-// every piece unlocked later gets its own screen and an Inbox notice, the slide rows move smoothly, and the owner's own page has
-// «Edit profile» / «Customize».
+// every piece unlocked later gets its own screen and an Inbox notice, and the slide rows move smoothly.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +8,6 @@ import { CreateProfileFlow } from "../../src/features/looks/CreateProfileFlow";
 import { PieceReveal, revealGroups, unlockedText } from "../../src/features/looks/PieceReveal";
 import { UnlockLayer } from "../../src/features/looks/UnlockLayer";
 import { createRowMotion } from "../../src/features/looks/SlideRow";
-import { requestProfileIntent, takeProfileIntent } from "../../src/features/looks/profileIntent";
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
 import { resetPieceCache } from "../../src/features/looks/lookAssets";
 import type { LookLayer, LookPiece, LooksApi, LooksMe, OwnedPiece } from "../../src/features/looks/looksApi";
@@ -142,7 +140,7 @@ describe("the rows slide smoothly", () => {
   });
 });
 
-describe("the Inbox and the owner's page", () => {
+describe("the Inbox", () => {
   it("an unlocked or given piece is a row with its own drawing", () => {
     const notice = { seq: 3, kind: "LOOK_UNLOCK", actor: null, count: 1, unread: true, createdAt: "2026-12-19T10:00:00.000Z", updatedAt: "2026-12-19T10:00:00.000Z",
       subject: { itemId: "ears-dark", name: "Headphones (dark)", slot: "EARS", asset: { kind: "SVG", src: "/looks/ears-dark.svg" } }, actions: [] } as never;
@@ -150,10 +148,5 @@ describe("the Inbox and the owner's page", () => {
     expect([unlocked.title, unlocked.image, unlocked.actor]).toEqual([["You unlocked ", { bold: "Headphones (dark)" }], "/looks/ears-dark.svg", null]);
     const gift = inboxRow({ ...(notice as object), kind: "LOOK_GIFT", subject: { name: "Zzz", asset: { kind: "SVG", src: "https://evil.example/x.svg" } } } as never, 0)!;
     expect([gift.title, gift.image]).toEqual([["BeatGaler gave you ", { bold: "Zzz" }], undefined]);
-  });
-  it("«Edit profile» and «Customize» on your page are taken once by the Gallery", () => {
-    requestProfileIntent("customize");
-    expect(takeProfileIntent()).toBe("customize");
-    expect(takeProfileIntent()).toBeNull();
   });
 });

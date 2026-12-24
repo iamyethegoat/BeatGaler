@@ -74,7 +74,8 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return
 test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo privado y lo retirado dan el mismo 404; denuncia y apelación', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
   const V = await nativeLibrary(pool);
-  await pool.query("UPDATE users SET username = 'purp#77', username_source = 'beatgaler' WHERE id = $1", [O.userId]);
+  // Las 4 cifras del @ son las de la cuenta (las de su nombre de usuario): «purp4821».
+  await pool.query("UPDATE users SET username = 'purp#4821', username_source = 'beatgaler' WHERE id = $1", [O.userId]);
   await verify(pool, V.userId);
   const [b0, b1, b2, b3] = await seedBeats(pool, O, 4);
   const c = await cloud(pool);
@@ -86,7 +87,9 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
     // ----- mi perfil: nace con If-None-Match: * y cambia con su ETag -----
     const before = ok(await c.call('GET', '/me/profile', { as: O.userId }));
     assert.equal(before.body.profile, null);
-    assert.match(before.body.suggestion, /^purp[0-9]{4}$/);
+    assert.equal(before.body.suggestion, 'purp4821');
+    const other = await c.call('PUT', '/me/profile', { ...owner, headers: { 'if-none-match': '*' }, body: { handle: 'purp0001' } });
+    assert.deepEqual([other.status, other.body.code, other.body.detail.reason], [400, 'INPUT_INVALID', 'HANDLE_DIGITS'], 'the 4 numbers are the account\'s, never chosen');
     const check = ok(await c.call('GET', `/me/profile/handle-check?handle=${before.body.suggestion}`, { as: O.userId }));
     assert.deepEqual(check.body, { handle: before.body.suggestion, available: true });
     const made = ok(await c.call('PUT', '/me/profile', { ...owner, headers: { 'if-none-match': '*' }, body: { handle: 'purp4821', line: 'Producer', colors: ['#112233'] } }), 201);
@@ -206,6 +209,7 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
 
 test('S8 por HTTP: con las puertas apagadas el lado público no existe, aunque haya perfil y beats públicos en la base', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
+  await pool.query("UPDATE users SET username = 'purp#4821', username_source = 'beatgaler' WHERE id = $1", [O.userId]);
   const [b0] = await seedBeats(pool, O, 1);
   const on = await cloud(pool);
   try {

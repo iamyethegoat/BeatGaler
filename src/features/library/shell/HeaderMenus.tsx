@@ -15,18 +15,18 @@ export interface AccountLook {
   /** No profile yet (or left halfway): the dot on the button and «Create profile» in the menu. */ needsProfile: boolean;
   /** New pieces not seen yet: the dot too. */ fresh: boolean;
   onCreate: () => void;
-  /** «Invite friends»: opens its screen. `trail`: how far this month (1/3). */ onInvite?: () => void; inviteTrail?: string | null;
+  /** «Invite friends»: copies the invite link and says so. `trail`: how far this month (1/3). */ onInvite?: () => void; inviteTrail?: string | null;
 }
 
 /** Places: where the product can take you. */
-export function PlacesMenu({ onProfile }: { onProfile?: () => void }) {
+export function PlacesMenu({ onPublicGallery }: { /** Your gallery as others see it. */ onPublicGallery?: () => void }) {
   const social = useInboxSummary().status === "on";
   const { place } = useSocialView();
   return (
-    <MenuButton label="Places" onPick={(id) => { if (id === "profile") onProfile?.(); else if (id === "gallery" || id === "people") socialView.go(id); }} items={[
+    <MenuButton label="Places" onPick={(id) => { if (id === "public") onPublicGallery?.(); else if (id === "gallery" || id === "people") socialView.go(id); }} items={[
       { id: "gallery", label: "Gallery", icon: "grid", current: place === "gallery" },
       soonUnless(social, { id: "people", label: "People", icon: "people", current: place === "people" }),
-      ...(onProfile ? [{ id: "profile", label: "Profile", icon: "user" } as const] : []),
+      ...(onPublicGallery ? [{ id: "public", label: "Public gallery", icon: "user" } as const] : []),
     ]}>{(open, toggle) => <Button float icon="menu" label="Places" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}</MenuButton>
   );
 }
@@ -38,7 +38,7 @@ export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, 
   /** Opens the plans; absent at the top plan or while the plan is not known. */ onUpgrade?: () => void;
   /** The Inbox has moderation notices to show even where friends are off. */ notices?: boolean;
   moderationUnread?: number;
-  onProfile?: () => void;
+  /** «My profile»: the window with the picture, the name, the line and the invites. */ onProfile?: () => void;
   /** Phone: the picture opens the profile page; no menu and no «Upgrade» here (both are on that page). */ onOpen?: () => void;
   onAction: (action: AccountAction) => void;
   /** Ola 8, with the server's pictures. */ look?: AccountLook | null;

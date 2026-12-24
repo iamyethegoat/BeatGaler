@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 // Ola 8: the BeatGaler picture (layers drawn back to front), its editor (tabs only for what the account has, pieces change the picture at
-// once, at most 2 accessories, Save sends only the changes), invite links (kept from /i/<@>, claimed once) and «Create profile»'s wheel.
+// once, at most 2 accessories, only the changes are sent; «My profile» has the same pieces: myProfile.behavior.test.tsx), invite links (kept from /i/<@>, claimed once) and «Create profile»'s wheel.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileLook } from "../../src/features/looks/ProfileLook";
 import { LookEditor, goalText, pieceLayers } from "../../src/features/looks/LookEditor";
-import { InviteScreen, inviteGoals } from "../../src/features/looks/InviteScreen";
+import { InvitePanel, inviteGoals } from "../../src/features/looks/InvitePanel";
 import { previewLayers, type LookLayer, type LookPiece, type LooksApi, type LooksMe } from "../../src/features/looks/looksApi";
 import { captureInviteLink, claimPendingInvite, inviteHandleOf, pendingInvite } from "../../src/features/looks/inviteLink";
 import { ROLL_TOTAL_MS, rollPlan, rollPosition, wallPictures } from "../../src/features/looks/CreateProfileFlow";
@@ -84,23 +84,22 @@ describe("ProfileLook", () => {
 });
 
 describe("LookEditor", () => {
-  it("shows tabs only for the layers the account has, changes the picture at once and saves only what changed", async () => {
+  const goToProfile = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Go to profile")!;
+  it("shows tabs only for the layers the account has, changes the picture at once and keeps only what changed", async () => {
     const api = fakeApi(); const onSaved = vi.fn();
-    await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={onSaved} onStale={() => {}} />);
+    await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={onSaved} onFinished={() => {}} onStale={() => {}} />);
     const tabs = Array.from(host.querySelectorAll('.bgl-tab')).map((b) => b.textContent);
     expect(tabs).toEqual(["Background", "Silhouette", "Hat", "Accessories"]);
     expect(api.seen).toHaveBeenCalledTimes(1); // the new piece's dot goes out
-    const save = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Save")!;
-    expect(save().disabled).toBe(true);
     await click(host.querySelector('button[aria-label="bg-rosa"]'));
     expect(host.querySelector('.bgl-editor-look [data-slot="BACKGROUND"] rect')!.getAttribute("fill")).toBe("#FF3399");
-    await click(save());
+    await click(goToProfile());
     expect(api.equip).toHaveBeenCalledWith("4", { BACKGROUND: "bg-rosa" });
     expect(onSaved).toHaveBeenCalled();
   });
   it("takes a hat off with «None» and allows at most 2 accessories", async () => {
     const api = fakeApi();
-    await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={() => {}} onStale={() => {}} />);
+    await render(<LookEditor api={api} me={makeMe()} handle="goat_host" onSaved={() => {}} onFinished={() => {}} onStale={() => {}} />);
     await click(Array.from(host.querySelectorAll(".bgl-tab")).find((b) => b.textContent === "Hat")!);
     await click(host.querySelector('button[aria-label="None"]'));
     await click(Array.from(host.querySelectorAll(".bgl-tab")).find((b) => b.textContent === "Accessories")!);
@@ -108,32 +107,42 @@ describe("LookEditor", () => {
     await click(host.querySelector('button[aria-label="eyes-shades"]'));
     await click(host.querySelector('button[aria-label="neck-chain"]'));
     expect(host.querySelector('[role="alert"]')!.textContent).toMatch(/Up to 2 accessories/);
-    await click(Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Save")!);
+    await click(goToProfile());
     expect(api.equip).toHaveBeenCalledWith("4", { HAT: null, EARS: "ears-dark", EYES: "eyes-shades" });
   });
-  it("as the last step of «Create profile», «Go to profile» saves and finishes", async () => {
+  it("as the last step of «Create profile», «Go to profile» finishes; with nothing changed the picture is not written", async () => {
     const api = fakeApi(); const onFinished = vi.fn();
-    await render(<LookEditor api={api} me={makeMe({ setup: "STARTED" })} handle="goat_host" finish onSaved={() => {}} onFinished={onFinished} onStale={() => {}} />);
-    await click(Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Go to profile")!);
+    await render(<LookEditor api={api} me={makeMe({ setup: "STARTED" })} handle="goat_host" onSaved={() => {}} onFinished={onFinished} onStale={() => {}} />);
+    await click(goToProfile());
     expect(api.equip).not.toHaveBeenCalled();
     expect(api.finish).toHaveBeenCalledTimes(1);
     expect(onFinished).toHaveBeenCalled();
   });
-  it("shows the month's goals with their progress; the invite link has its own screen", async () => {
-    await render(<LookEditor api={fakeApi()} me={makeMe()} handle="goat_host" onSaved={() => {}} onStale={() => {}} />);
+  it("a picture that could not be kept does not finish «Create profile»", async () => {
+    const api = fakeApi(); const onFinished = vi.fn();
+    api.equip.mockRejectedValueOnce(new Error("offline"));
+    await render(<LookEditor api={api} me={makeMe({ setup: "STARTED" })} handle="goat_host" onSaved={() => {}} onFinished={onFinished} onStale={() => {}} />);
+    await click(host.querySelector('button[aria-label="bg-rosa"]'));
+    await click(goToProfile());
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Couldn't save. Try again.");
+    expect(api.finish).not.toHaveBeenCalled();
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+  it("shows the month's goals with their progress, and no invite link", async () => {
+    await render(<LookEditor api={fakeApi()} me={makeMe()} handle="goat_host" onSaved={() => {}} onFinished={() => {}} onStale={() => {}} />);
     expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
     expect(host.textContent).not.toContain("beatgaler.com/i/");
   });
-  it("«Invite friends» shows the months earned as two digits, what inviting gives, the counts and the link to copy or share", async () => {
+  it("inviting shows the months earned as two digits, what inviting gives, the counts and the link to copy or share", async () => {
     const invite = { ...makeMe().invite!, joined: 5, paid: 2, monthsEarned: 2 };
     const writeText = vi.fn(async () => {}); const share = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    await render(<InviteScreen invite={invite} handle="goat_host" />);
+    await render(<InvitePanel invite={invite} handle="goat_host" />);
     expect(host.querySelector(".bgl-inv-label")!.textContent).toBe("Months earned");
     expect(Array.from(host.querySelectorAll(".bgl-inv-count b")).map((digit) => digit.textContent)).toEqual(["0", "2"]);
     expect(host.querySelector(".bgl-inv-count")!.getAttribute("aria-label")).toBe("2 free months earned");
-    expect(host.querySelector("h2")!.textContent).toBe("Refer friends and earn free months");
+    expect(host.querySelector("h3")!.textContent).toBe("Refer friends and earn free months");
     expect(Array.from(host.querySelectorAll(".bgl-inv-how")).map((row) => row.textContent)).toEqual(["Give a friend a free monthWhen they join with your link",
       "You get a free monthWhen a friend subscribesThey count once they verify their email and upload 5 beats"]);
     expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("5 invited · 2 subscribed");
@@ -150,19 +159,19 @@ describe("LookEditor", () => {
     expect(share).toHaveBeenCalledWith({ url: "https://beatgaler.com/i/goat_host" });
     delete (navigator as { share?: unknown }).share;
   });
-  it("«Invite friends» also shows the profile pieces inviting unlocks, with their progress, and nothing else", async () => {
+  it("inviting also shows the profile pieces inviting unlocks, with their progress, and nothing else", async () => {
     const beats = { milestoneId: "BEATS_10", metric: "BEATS_UPLOADED", target: 10, progress: 4, items: [HAT] };
     const goals = inviteGoals([...makeMe().locked, beats]);
     expect(goals.map((goal) => goal.milestoneId)).toEqual(["INVITE_3"]);
-    await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" goals={goals} />);
+    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" goals={goals} />);
     expect(host.querySelector(".bgl-inv-goals .bgl-label")!.textContent).toBe("Unlock by inviting");
     expect(host.querySelector(".bgl-goal")!.textContent).toContain("Invite 3 friends this month");
     expect(host.querySelector(".bgl-goal em")!.textContent).toBe("1/3");
-    await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" />);
+    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
     expect(host.querySelector(".bgl-inv-goals")).toBeNull();
   });
   it("an older answer without the new counts reads as nothing earned yet", async () => {
-    await render(<InviteScreen invite={makeMe().invite!} handle="goat_host" />);
+    await render(<InvitePanel invite={makeMe().invite!} handle="goat_host" />);
     expect(Array.from(host.querySelectorAll(".bgl-inv-count b")).map((digit) => digit.textContent)).toEqual(["0", "0"]);
     expect(host.querySelector(".bgl-inv-numbers")!.textContent).toBe("1 invited · 0 subscribed");
   });

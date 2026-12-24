@@ -1,8 +1,9 @@
 /** Visual QA only (excluded from the production build): the real Gallery shell over the catalog's doubles with folders and
  * the profile on, answered in the page by the doubles of the tests (tests/helpers). No accounts, Cloud calls or user data;
  * covers are the procedural background of each beat.
- * `?open=folder|add|public|profile` leaves that screen open; `&latency=<ms>` then makes every list answer that late (to see a
- * change of place while it loads).
+ * `?open=folder|add|public|profile` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
+ * row); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
+ * late (to see a change of place while it loads).
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -12,6 +13,7 @@ import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeat
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
+import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import "../../src/styles/design-foundations.css";
 
 // The catalog's double signs its cursors with Node's Buffer: the two calls it makes, for the browser.
@@ -29,8 +31,42 @@ const ola4 = ola4Server(catalog.fetchImpl, { profile: profileOf(), folders: [
   { folderId: folderId(2), name: "Best of", visibility: "PUBLIC", version: 4, beatIds: ids(13, 8) },
   { folderId: folderId(3), name: "For placements", visibility: "PRIVATE", version: 1, beatIds: ids(21, 5) },
 ] });
+const asked = new URLSearchParams(window.location.search);
+/** `&looks=1`: the double of /looks/v1 for one account with a picture, pieces to wear, goals and invites. */
+const looks = asked.has("looks") ? (() => {
+  const piece = (id: string, name: string, slot: LookSlot, layer: LookPiece["layer"], asset: LookAsset = { kind: "SVG", src: `/looks/${id}.svg` }): LookPiece => ({ id, slot, layer, name, asset });
+  const tone = (id: string, name: string, slot: "BACKGROUND" | "SILHOUETTE", color: string) => piece(id, name, slot, slot, { kind: "COLOR", color });
+  const owned = [tone("bg-naranja", "Orange", "BACKGROUND", "#FF6600"), tone("bg-rosa", "Pink", "BACKGROUND", "#FF3399"), tone("bg-lima", "Lime", "BACKGROUND", "#B6E33B"), tone("bg-cielo", "Sky", "BACKGROUND", "#59B7FF"),
+    tone("sil-marino", "Navy", "SILHOUETTE", "#003366"), tone("sil-crema", "Cream", "SILHOUETTE", "#F0F0D8"),
+    piece("hat-beta", "Beta Hat", "HAT", "HAT"), piece("hat-christmas", "Christmas hat", "HAT", "HAT"), piece("ears-dark", "Headphones (dark)", "EARS", "ACCESSORY"), piece("sticker-zzz", "Zzz", "STICKER", "EXTRA")];
+  const byId = new Map(owned.map((item) => [item.id, item]));
+  let equipped: Partial<Record<LookSlot, string>> = { BACKGROUND: "bg-naranja", SILHOUETTE: "sil-marino", HAT: "hat-beta" };
+  let version = 4;
+  const layers = (): LookLayer[] => (["BACKGROUND", "SILHOUETTE", "HAT", "EARS", "STICKER"] as const).flatMap((slot) => {
+    const item = byId.get(equipped[slot] ?? "");
+    return item ? [{ slot, itemId: item.id, asset: item.asset }] : [];
+  });
+  const me = (): LooksMe => ({ created: true, setup: "DONE", version: String(version), layers: layers(), equipped, newCount: 0,
+    items: owned.map((item) => ({ ...item, source: "STARTER", grantedAt: "2026-12-19T00:00:00.000Z", isNew: false })),
+    locked: [{ milestoneId: "INVITE_3", metric: "INVITES_MONTH", target: 3, progress: 1, resetsAt: "2027-01-01T00:00:00.000Z", items: [piece("hat-spikes", "Spikes", "HAT", "HAT")] },
+      { milestoneId: "BEATS_10", metric: "BEATS_UPLOADED", target: 10, progress: 4, items: [piece("hat-horns", "Horns", "HAT", "HAT")] },
+      { milestoneId: "PAID_1", metric: "INVITES_PAID", target: 1, progress: 0, items: [piece("top-dragon-green", "Dragon", "HEAD", "HEAD")] }],
+    invite: { handle: null, joined: 5, month: "2026-12", joinedThisMonth: 1, resetsAt: "2027-01-01T00:00:00.000Z", tiers: [], paid: 2, monthsEarned: 2, qualify: { verifiedEmail: true, beats: 5 } } });
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  return (path: string, init?: RequestInit): Response | null => {
+    if (!path.includes("/looks/v1/")) return null;
+    if (path.endsWith("/me") && init?.method === "PUT") {
+      equipped = Object.fromEntries(Object.entries({ ...equipped, ...(JSON.parse(String(init.body)) as { changes: Record<string, string | null> }).changes }).filter(([, id]) => id)) as typeof equipped;
+      version++;
+      return json({ version: String(version), layers: layers(), equipped });
+    }
+    return json(path.endsWith("/me") ? me() : path.endsWith("/users") ? { looks: {} } : {});
+  };
+})() : null;
 /** The folders' covers point at a file, like the server's: the media double below paints it. */
 const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const picture = looks?.(new URL(String(input)).pathname, init);
+  if (picture) return picture;
   const response = await ola4.fetchImpl(input, init);
   if (!new URL(String(input)).pathname.endsWith("/catalog/v1/folders") || (init?.method ?? "GET") !== "GET") return response;
   const body = await response.json() as { items: { covers: { beatId: string; artwork: unknown }[] }[] };
@@ -44,11 +80,10 @@ const withArt = { ...api, listBeats: async (...args: Parameters<typeof listBeats
   const page = await listBeats(...args);
   return { ...page, items: page.items.map((beat) => ({ ...beat, visibility: beat.id === "g0" ? "PUBLIC" : undefined, artwork: ref(beat.id), hasArtwork: true })) };
 } };
-const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true } };
+const context = { authority_era: "e1", authority_epoch: "1", revision: "1", capabilities: { folders: true, profile: true, visibility: true, ...(looks ? { looks: true } : {}) } };
 const made = createCatalogServices({ api: withArt as never, accountId: "u1", fetchImpl, baseUrl: () => `${window.location.origin}/api`, token: () => "tok", csrf: () => "c", context });
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 
-const asked = new URLSearchParams(window.location.search);
 window.history.replaceState(null, "", "/gallery");
 createRoot(document.getElementById("root")!).render(<CatalogAppShell services={services} accountId="u1" context={context} />);
 
@@ -70,6 +105,6 @@ if (open === "profile") {
   const menuItem = (label: string) => () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent?.startsWith(label));
   (await find(() => document.querySelector<HTMLButtonElement>('button[aria-label="Account"]'))).click();
   (await find(menuItem("Settings"))).click();
-  if (!asked.has("row")) (await find(button("Edit profile"))).click();
+  if (!asked.has("row")) (await find(button("My profile"))).click();
 }
 if (asked.has("latency")) api.fake.setLatency(Number(asked.get("latency")));

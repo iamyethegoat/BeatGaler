@@ -19,7 +19,7 @@ import PlansView from "../features/billing/PlansView";
 import type { Plans } from "../features/billing/usePlans";
 import type { AccountLook } from "../features/library/shell/HeaderMenus";
 import { useAppTheme } from "./appTheme";
-import { AccountPane, useAccountSettings } from "./SettingsAccount";
+import { AccountPane, useAccountSettings, type SettingsProfile } from "./SettingsAccount";
 import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
@@ -45,10 +45,10 @@ interface Props {
   plansEntry?: PlansEntry;
   /** La papelera se vació: puede caber el beat que el límite rechazó. */
   onTrashEmptied?: () => void;
-  /** Ola 4: el perfil del dueño (su @ y Edit profile), solo donde el servidor tiene perfiles. */
-  profile?: { handle: string; onEdit: () => void };
-  /** Phone: Settings is the profile page; its header shows the account's picture and «Customize» (F5). */
-  me?: { look: AccountLook | null; onCustomize?: () => void; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
+  /** Ola 4: el perfil del dueño (su @, su foto y «My profile»), solo donde el servidor tiene perfiles. */
+  profile?: SettingsProfile;
+  /** Phone: Settings is the profile page; its header shows the account's picture and «My profile» (F5). */
+  me?: { look: AccountLook | null; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
 }
 
 type Section = "plan" | "account" | "preferences" | "trash";
@@ -219,8 +219,7 @@ export default function SettingsPanel(props: Props) {
               {me?.look && <ProfileLook layers={me.look.layers} size={96} />}
               {profile && <h2>@{profile.handle}</h2>}
               <div>
-                {profile && <Button size={36} onClick={profile.onEdit}>Edit profile</Button>}
-                {me?.onCustomize && <Button size={36} onClick={me.onCustomize}>Customize</Button>}
+                {profile && <Button size={36} onClick={profile.onOpen}>My profile</Button>}
               </div>
             </header>
             <List>
