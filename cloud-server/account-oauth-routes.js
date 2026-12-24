@@ -22,7 +22,7 @@ a:focus-visible{outline:2px solid #fff;outline-offset:3px}`;
 const RESULT_POLICY = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(RESULT_STYLE).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'`;
 function sendResult(res, status, title, text, link) {
   res.set('Content-Security-Policy', RESULT_POLICY);
-  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? `<a href="${link}">Continue to BeatGaler</a>` : ''}</body></html>`);
+  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? `<a rel="noreferrer" href="${link}">Continue to BeatGaler</a>` : ''}</body></html>`);
 }
 const sendExpired = (res, link) => sendResult(res, 400, 'This sign-in expired', 'Return to BeatGaler and try again.', link);
 // Which attempt the Web asks about when the link is opened, in this tab or in another one. The id opens nothing without the

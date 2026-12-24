@@ -176,7 +176,7 @@ test('H1: a Web host that differs from the callback host completes start → cal
   assert.equal(finished.status, 200, finished.text);
   assert.match(finished.text, /Connected to BeatGaler/);
   // A sign-in done in the Web's own tab goes on from here; the way back carries nothing of the flow.
-  assert.ok(finished.text.includes(`<a href="/login#signin=${flow.id}">Continue to BeatGaler</a>`), finished.text);
+  assert.ok(finished.text.includes(`<a rel="noreferrer" href="/login#signin=${flow.id}">Continue to BeatGaler</a>`), finished.text);
   assertResultPage(finished, flow);
   const delivered = await app.poll(flow);
   assert.equal(delivered.status, 200, delivered.text);
@@ -192,10 +192,10 @@ test('H1: a Web host that differs from the callback host completes start → cal
   const reloaded = await app.callback(flow, { host: WEB, cookie: flow.cookie });
   assert.equal(reloaded.status, 400);
   assertResultPage(reloaded, flow);
-  assert.ok(reloaded.text.includes(`<a href="/login#signin=${flow.id}">`), reloaded.text);
+  assert.ok(reloaded.text.includes(`<a rel="noreferrer" href="/login#signin=${flow.id}">`), reloaded.text);
   const forged = await app.callback(flow, { host: WEB, query: 'state=%22%3E%3Cscript%3E&code=x' });
   assert.equal(forged.status, 400);
-  assert.match(forged.text, /<a href="\/login">/, 'only a well-formed id goes into the link');
+  assert.match(forged.text, /<a rel="noreferrer" href="\/login">/, 'only a well-formed id goes into the link');
 });
 
 test('H1: the Host header decides; X-Forwarded-Host and unknown hosts are refused', async t => {

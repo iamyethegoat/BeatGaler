@@ -66,7 +66,7 @@ async function publicAuthRequest(path: string, body: Record<string, unknown>) {
 }
 
 /** How long a sign-in whose window is already closed waits for a Cloud that does not answer. */
-const CLOSED_WINDOW_WAIT_MS = 20_000;
+const CLOSED_WINDOW_WAIT_MS = 45_000;
 type StartedOAuth = OAuthFlow & { provider: OAuthProvider; signingUp: boolean; authorizationUrl: string };
 
 async function startWebOAuth(provider: OAuthProvider, signingUp: boolean): Promise<StartedOAuth> {

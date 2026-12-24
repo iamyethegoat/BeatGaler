@@ -219,7 +219,7 @@ describe("a provider sign-in", () => {
     popup.closed = true;
     await wait(15_000);
     expect(host.textContent).toContain("Finish sign-in in the provider window.");
-    await wait(8_000);
+    await wait(32_000);
     expect(host.textContent).toContain("Provider window closed before sign-in finished.");
     expect(button("Continue with X").disabled).toBe(false);
   });
