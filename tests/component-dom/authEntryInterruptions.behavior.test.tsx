@@ -2,12 +2,13 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AuthExperienceGate from "../../src/features/auth/AuthExperienceGate";
+import { captureOAuthReturn } from "../../src/features/auth/oauthReturn";
 
 // What cuts a sign-up or a sign-in in half: the connection, a reload, a second try and a blocked provider window.
 vi.mock("../../src/features/design/LANDING/LandingPage", () => ({ default: () => <i /> }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type Answer = [number, unknown] | Error;
+type Answer = [number, unknown] | Error | "hung";
 const USER = { id: "user-1", username: "nadie" };
 const SIGNED_IN: Answer = [200, { ok: true, session_transport: "cookie", csrf_token: "csrf", user: USER }];
 const PENDING: Answer = [200, { ok: true, pending: true }];
@@ -39,6 +40,9 @@ async function open(phase: "login" | "register" = "login") {
   await wait();
 }
 async function leave() { await act(async () => root.unmount()); host.remove(); }
+/** The link of the provider's last page, opened in a tab. */
+const followLink = (flowId: string) => { window.history.replaceState(null, "", `/login#signin=${flowId}`); captureOAuthReturn(); };
+const here = () => window.location.pathname + window.location.hash;
 function fakeWindow() { const popup = { closed: false, close() { popup.closed = true; } }; return popup; }
 
 beforeEach(() => {
@@ -55,6 +59,7 @@ beforeEach(() => {
     asked.push(body.flowId ? `${path} ${body.flowId}` : path);
     const answer = answers[path]?.(body) ?? [400, {}];
     if (answer instanceof Error) throw answer;
+    if (answer === "hung") return new Promise<Response>((_done, fail) => init?.signal?.addEventListener("abort", () => fail(new DOMException("aborted", "AbortError"))));
     return new Response(JSON.stringify(answer[1]), { status: answer[0] });
   }));
 });
@@ -112,6 +117,27 @@ it("reloading the sign-up page while waiting for the code comes back to the code
   expect(title()).toBe("Check your email");
   await type("auth-signup-code", "123-456");
   expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("123-456");
+});
+
+it("a wrong address in the code step starts again from the email; Confirm also retries a setup that is not finished", async () => {
+  answers["/auth/signup/status"] = () => [200, { signup_pending: true, signup_id: "signup-1", status: "CODE_SENT" }];
+  answers["/auth/register"] = () => [202, { signup_pending: true, signup_id: "signup-2", status: "PENDING_VERIFICATION" }];
+  let ready = false;
+  answers["/auth/signup/verify"] = body => body.signup_id !== "signup-2" ? [400, {}] : ready ? SIGNED_IN : [202, { signup_pending: true, status: "ACTIVATING" }];
+  await open("register");
+  await type("auth-signup-code", "111-111");
+  expect([...host.querySelectorAll(".bg-auth-links button")].map(node => node.textContent)).toEqual(["Use another email", "Back to log in"]);
+  await click(button("Use another email"));
+  expect(title()).toBe("Create account");
+  await type("auth-register-email", "otra@example.test"); await submit();
+  await type("auth-register-password", "clave-larga-1"); await submit();
+  expect(title()).toBe("Check your email");
+  expect(field("auth-signup-code").value).toBe("");
+  await type("auth-signup-code", "123-456"); await submit();
+  expect(host.textContent).toContain("still being set up");
+  ready = true;
+  await submit();
+  expect(inside()).toBe(true);
 });
 
 describe("a provider sign-in", () => {
@@ -181,6 +207,34 @@ describe("a provider sign-in", () => {
     await wait(1000);
     expect(inside()).toBe(true);
   });
+
+  it("with its window closed, waits only a moment for a Cloud that does not answer", async () => {
+    const popup = fakeWindow();
+    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    answers["/auth/oauth/poll"] = () => [429, { code: "AUTH_RATE_LIMITED" }];
+    await open();
+    await click(button("Continue with X"));
+    await wait(60_000);
+    expect(host.textContent).toContain("Finish sign-in in the provider window.");
+    popup.closed = true;
+    await wait(15_000);
+    expect(host.textContent).toContain("Finish sign-in in the provider window.");
+    await wait(8_000);
+    expect(host.textContent).toContain("Provider window closed before sign-in finished.");
+    expect(button("Continue with X").disabled).toBe(false);
+  });
+
+  it("a request that hangs is given up and asked again", async () => {
+    vi.spyOn(window, "open").mockReturnValue(fakeWindow() as unknown as Window);
+    const hung: Answer[] = ["hung"];
+    answers["/auth/oauth/poll"] = () => hung.shift() ?? SIGNED_IN;
+    await open();
+    await click(button("Continue with X"));
+    await wait(15_000);
+    expect(inside()).toBe(false);
+    await wait(8_000);
+    expect(inside()).toBe(true);
+  });
 });
 
 describe("the browser blocks the provider window", () => {
@@ -205,15 +259,15 @@ describe("the browser blocks the provider window", () => {
     await leave();
     // What stays in the tab names the sign-in and nothing that opens it.
     expect(Object.keys(JSON.parse(sessionStorage.getItem(RETURN_KEY)!)).sort()).toEqual(["flowId", "from", "provider", "signingUp", "startedAt"]);
-    window.history.replaceState(null, "", "/login");
   };
 
   it("«Continue in this tab» is signed in on the way back, on the page it left from", async () => {
     await leaveInThisTab("/collab#invite");
     answers["/auth/oauth/poll"] = body => body.flowId === "flow-1" ? SIGNED_IN : PENDING;
+    followLink("flow-1");
+    expect(here()).toBe("/collab#invite");
     await open();
     expect(inside()).toBe(true);
-    expect(window.location.pathname + window.location.hash).toBe("/collab#invite");
     expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
   });
 
@@ -232,12 +286,61 @@ describe("the browser blocks the provider window", () => {
     expect(inside()).toBe(true);
   });
 
-  it("a sign-in the Cloud no longer knows is said once and forgotten", async () => {
+  it("on the way back, a Cloud that does not answer ends in a screen with a way on", async () => {
     await leaveInThisTab("/login");
+    answers["/auth/oauth/poll"] = () => "hung";
+    await open();
+    expect(host.textContent).toContain("Loading your account");
+    await wait(20_000);
+    expect(button("Retry connection")).toBeTruthy();
+  });
+
+  it("a sign-in that failed is said once, on the page it left from, and forgotten", async () => {
+    await leaveInThisTab("/save#copy");
+    followLink("flow-1");
+    expect(here()).toBe("/save#copy");
     answers["/auth/oauth/poll"] = () => [400, { error: "OAuth sign-in request expired. Start again." }];
     await open();
     expect(title()).toBe("Welcome back");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("expired");
     expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+  });
+
+  it("the link opened in another tab signs that tab in; the first one follows, and a tab nobody asked stays out", async () => {
+    answers["/auth/oauth/poll"] = body => body.flowId === "flow-1" ? SIGNED_IN : PENDING;
+    await open(); // an unrelated tab: nothing to ask about
+    expect(title()).toBe("Welcome back");
+    expect(asked.filter(path => path.includes("poll"))).toEqual([]);
+    await leave();
+
+    followLink("flow-1");
+    expect(here()).toBe("/login");
+    await open();
+    expect(inside()).toBe(true);
+    await leave();
+
+    // The tab that was waiting: the Cloud delivered to the other one, and this browser has the session.
+    localStorage.clear();
+    answers["/auth/oauth/poll"] = () => PENDING;
+    answers["/auth/session"] = () => SIGNED_IN;
+    await open();
+    await click(button("Continue with X"));
+    await click(link("Open new tab"));
+    await wait(1000);
+    expect(inside()).toBe(false);
+    localStorage.setItem("beatgaler:web-session-present:v1", "1");
+    await wait(1000);
+    expect(inside()).toBe(true);
+  });
+
+  it("two tabs with their own attempts do not mix", async () => {
+    await leaveInThisTab("/collab#invite");
+    // This tab opens the link of another tab's attempt: it asks for that one, and does not go to its own page.
+    answers["/auth/oauth/poll"] = body => body.flowId === "flow-9" ? SIGNED_IN : PENDING;
+    followLink("flow-9");
+    expect(here()).toBe("/login");
+    await open();
+    expect(inside()).toBe(true);
+    expect(asked.filter(path => path.includes("poll"))).toEqual(["/auth/oauth/poll flow-9"]);
   });
 });

@@ -20,12 +20,14 @@ a{margin-top:26px;padding:0 26px;border-radius:999px;background:#ececec;color:#1
 a:hover{background:#fff}
 a:focus-visible{outline:2px solid #fff;outline-offset:3px}`;
 const RESULT_POLICY = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(RESULT_STYLE).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'`;
-function sendResult(res, status, title, text, { link = true } = {}) {
+function sendResult(res, status, title, text, link) {
   res.set('Content-Security-Policy', RESULT_POLICY);
-  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? '<a href="/login">Continue to BeatGaler</a>' : ''}</body></html>`);
+  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? `<a href="${link}">Continue to BeatGaler</a>` : ''}</body></html>`);
 }
-// /login is on the Web host: without it (`link: false`, the callback host) there is nowhere to send to.
-const sendExpired = (res, link) => sendResult(res, 400, 'This sign-in expired', 'Return to BeatGaler and try again.', { link });
+const sendExpired = (res, link) => sendResult(res, 400, 'This sign-in expired', 'Return to BeatGaler and try again.', link);
+// Which attempt the Web asks about when the link is opened, in this tab or in another one. The id opens nothing without the
+// flow's HttpOnly cookie, and what follows # is never sent. The secret half of the state stays out.
+const loginLink = flowId => (FLOW_ID.test(flowId) ? `/login#signin=${flowId}` : '/login');
 const restart = [400, null, 'OAuth sign-in request expired. Start again.'];
 const startInvalid = [400, 'OAUTH_START_INVALID', 'OAuth sign-in request is invalid.'];
 const browserRequired = [403, 'OAUTH_BROWSER_REQUIRED', 'Authentication service is temporarily unavailable. Please try again.'];
@@ -232,7 +234,7 @@ function createAccountOAuthRoutes(deps) {
     method: 'get', earlyGuards: [(_req, res, next) => { oauthHeaders(res); return next(); }],
     rejectInput(_req, res) {
       oauthHeaders(res);
-      return sendExpired(res, false);
+      return sendExpired(res);
     },
     early: {
       host: webFields.host, provider: providerField(req => req.params.provider),
@@ -253,7 +255,7 @@ function createAccountOAuthRoutes(deps) {
       return res.redirect(303, `${returnTo.origin}${WEB_API_PATH}/auth/oauth/${name}/callback?${query}`);
     }
     const claim = allowedHost(host) ? oauthFlows.claimCallback({ provider: name, state, proof }) : null;
-    if (!claim) return sendExpired(res, webHosts.has(host));
+    if (!claim) return sendExpired(res, webHosts.has(host) && loginLink(flowId)); // the callback host has no /login
     returns.delete(claim.flowId);
     let changedUser;
     let reservation;
@@ -291,11 +293,10 @@ function createAccountOAuthRoutes(deps) {
       }
       if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
-      return sendResult(res, status, 'BeatGaler sign-in failed', 'Please try again from BeatGaler.');
+      return sendResult(res, status, 'BeatGaler sign-in failed', 'Please try again from BeatGaler.', loginLink(claim.flowId));
     }
     if (changedUser) notifyRevoked(changedUser);
-    // The link is for a sign-in done in the Web's own tab (popup blocked): the Web then collects it with this browser's cookie.
-    return sendResult(res, 200, 'Connected to BeatGaler', 'You can close this window or go on here.');
+    return sendResult(res, 200, 'Connected to BeatGaler', 'You can close this window or go on here.', loginLink(claim.flowId));
   });
 
   // H2: the owned poll. Before the IP quota (and so before the parser) only the cookies can say which flow this browser

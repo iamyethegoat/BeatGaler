@@ -152,13 +152,14 @@ async function returnToWeb(app, flow, first) {
 }
 
 // The page a person sees at the end: its own style is the only thing its policy lets in, and it asks for nothing else.
-function assertResultPage(response) {
+function assertResultPage(response, flow) {
   const style = /<style>([\s\S]*?)<\/style>/.exec(response.text)?.[1];
   assert.ok(style, response.text);
   const hash = createHash('sha256').update(style).digest('base64');
   assert.equal(response.headers['content-security-policy'],
     `default-src 'none'; style-src 'sha256-${hash}'; frame-ancestors 'none'; base-uri 'none'`);
   assert.doesNotMatch(response.text, /<script|<img|<link|url\(|https?:|state=|code=/);
+  assert.ok(!response.text.includes(flow.state.slice(43)), 'the secret half of the state stays out of the page');
 }
 
 test('H1: a Web host that differs from the callback host completes start → callback → poll', async t => {
@@ -175,8 +176,8 @@ test('H1: a Web host that differs from the callback host completes start → cal
   assert.equal(finished.status, 200, finished.text);
   assert.match(finished.text, /Connected to BeatGaler/);
   // A sign-in done in the Web's own tab goes on from here; the way back carries nothing of the flow.
-  assert.match(finished.text, /<a href="\/login">Continue to BeatGaler<\/a>/);
-  assertResultPage(finished);
+  assert.ok(finished.text.includes(`<a href="/login#signin=${flow.id}">Continue to BeatGaler</a>`), finished.text);
+  assertResultPage(finished, flow);
   const delivered = await app.poll(flow);
   assert.equal(delivered.status, 200, delivered.text);
   assert.equal(delivered.body.linked, false);
@@ -185,13 +186,16 @@ test('H1: a Web host that differs from the callback host completes start → cal
   // The return happens once, and only to the configured Web host.
   const late = await app.callback(flow);
   assert.equal(late.status, 400);
-  assertResultPage(late);
+  assertResultPage(late, flow);
   assert.doesNotMatch(late.text, /<a /, 'the callback host has no /login to send to');
   // Reloading the last page on the Web host still leads somewhere.
   const reloaded = await app.callback(flow, { host: WEB, cookie: flow.cookie });
   assert.equal(reloaded.status, 400);
-  assertResultPage(reloaded);
-  assert.match(reloaded.text, /<a href="\/login">/);
+  assertResultPage(reloaded, flow);
+  assert.ok(reloaded.text.includes(`<a href="/login#signin=${flow.id}">`), reloaded.text);
+  const forged = await app.callback(flow, { host: WEB, query: 'state=%22%3E%3Cscript%3E&code=x' });
+  assert.equal(forged.status, 400);
+  assert.match(forged.text, /<a href="\/login">/, 'only a well-formed id goes into the link');
 });
 
 test('H1: the Host header decides; X-Forwarded-Host and unknown hosts are refused', async t => {

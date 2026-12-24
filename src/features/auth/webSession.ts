@@ -141,7 +141,7 @@ export function isBeatGalerSessionExpiryError(error: unknown): boolean {
   return Number(value?.status || 0) === 401 || ["SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ROTATED", "SESSION_ROTATION_EXPIRED", "SESSION_INVALID"].includes(String(value?.code || ""));
 }
 
-async function fetchJson(url: string, init?: RequestInit, timeoutMs = 10000): Promise<any> {
+export async function fetchJson(url: string, init?: RequestInit, timeoutMs = 10000): Promise<any> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
