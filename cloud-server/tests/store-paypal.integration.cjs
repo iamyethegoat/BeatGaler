@@ -349,15 +349,14 @@ test('exclusiva entre dos: solo se cobra a uno; una licencia normal ya reservada
   assert.deepEqual([(await row(basicLate)).status, (await row(basic)).status, captures(s)], ['EXPIRED', 'PAID', 3], 'the one that came after the exclusive is not charged');
   assert.equal((await s.store.offer({ handle: A.handle, beatId: beat, limitKey: 'o' })).soldExclusive, true);
 
-  // Un pedido que falla siempre se aparta solo: el siguiente se cobra en la misma pasada.
+  // El primero que se mira falla y se aparta solo; el otro se cobra en la misma pasada. Cuál va primero no está fijado.
   const other = await s.forSale(A, 'Otra', { BASIC: 2900 });
-  const stuck = await s.buy(A, other, 'BASIC', 2900); const fine = await s.buy(A, other, 'BASIC', 2900);
-  s.pp.approve(await paypalId(stuck)); s.pp.approve(await paypalId(fine));
+  const pair = [await s.buy(A, other, 'BASIC', 2900), await s.buy(A, other, 'BASIC', 2900)];
+  for (const o of pair) { s.pp.approve(await paypalId(o)); await due(o); }
   s.pp.script.push({ status: 500, code: 'INTERNAL_SERVER_ERROR' });
-  await pool.query("UPDATE store_orders SET check_at = now() - interval '2 minutes' WHERE order_id = $1", [stuck.orderId]);
-  await due(fine);
   await s.paypal.pass();
-  assert.deepEqual([(await row(stuck)).status, (await row(stuck)).check_at > new Date(), (await row(fine)).status], ['PENDING', true, 'PAID']);
+  const [fine, stuck] = (await Promise.all(pair.map(row))).sort((a, b) => a.status.localeCompare(b.status));
+  assert.deepEqual([fine.status, stuck.status, stuck.check_at > new Date()], ['PAID', 'PENDING', true]);
 });
 
 test('nunca se cobra lo que no se puede entregar; reservado y a medio cobrar, ya no depende del vendedor', async () => {
