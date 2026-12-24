@@ -22,8 +22,8 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 | `BEATGALER_DOORS_ENABLED` | `true` (ya debe estarlo) |
 | `BEATGALER_STORE_ENABLED` | `true` |
 | `BEATGALER_STORE_BUYER_COUNTRIES` | `JP,CH,AR,CR,EC,PY,US,CA,AU,NZ,ZA,NO` |
-| `BEATGALER_STORE_SELLER_COUNTRIES` | los que decida el propietario, de entre los que Stripe deja cobrar (CONTRATO §11) |
-| `BEATGALER_STORE_SELLER_HANDLES` | vacía, o `handle:PAÍS,…` para vendedores concretos fuera de la lista |
+| `BEATGALER_STORE_SELLER_COUNTRIES` | **paso 1: vacía.** Paso 2: los que decida el propietario, de entre los que Stripe deja cobrar (CONTRATO §11) |
+| `BEATGALER_STORE_SELLER_HANDLES` | **paso 1: solo el propietario**, `su-handle:PAÍS`. Después, también vendedores concretos fuera de la lista |
 | `BILLING_WEB_ORIGIN` | ya existe (`https://beatgaler.com`) |
 
 - nginx de la Web: servir `/o/` como `/p/` y `/l/` (va con el despliegue de la Web).
@@ -32,8 +32,9 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 1. Desplegar `main` con la tienda **apagada** (la migración 0120 se aplica sola; nada cambia a la vista).
 2. Stripe: destino de avisos y secreto (§1). Permiso del rol (§2).
-3. Poner las variables y reiniciar el Cloud.
-4. Comprobar (§4). Si algo falla, cerrar (§5).
+3. **Paso 1 — solo el propietario vende.** Poner las variables con la lista de países de vendedores vacía y solo su @ en `BEATGALER_STORE_SELLER_HANDLES`; reiniciar el Cloud. En ese estado el Cloud arranca, él puede conectar Stripe y vender, los compradores de los países abiertos pueden comprarle, y cualquier otro productor recibe `sellerCountries: []` en `GET /store/v1/seller` y, si intenta el alta, 409 `COUNTRY_NOT_AVAILABLE` (la Web le dice que vender aún no está disponible en su país). Hay prueba de ese estado en `cloud-server/tests/store.integration.cjs`.
+4. Comprobar (§4): su alta, una venta real pequeña y su devolución. Si algo falla, cerrar (§5).
+5. **Paso 2 — abrir a los demás.** Solo cuando esa primera venta y su devolución hayan salido bien: poner la lista en `BEATGALER_STORE_SELLER_COUNTRIES` y reiniciar el Cloud.
 
 ## 4. Comprobar que abrió
 
