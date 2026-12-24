@@ -84,3 +84,6 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
   .bgb-pay > form { margin-top: 4px; }
   .bgb-pay[data-reading] { height: calc(100dvh - 90px); max-height: none; }
 }
+/* As tall as what it holds: the price and «Pay» stay near the thumb. The contract takes the whole sheet. */
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object[data-size="large"]:has(> :is(.bgb, .bgb-message)) { height: auto; max-height: calc(100dvh - var(--safe-top) - 8px); padding-bottom: calc(24px + var(--safe-bottom)); }
+:root[data-phone] .bgb-pay[data-reading] { height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 66px); }

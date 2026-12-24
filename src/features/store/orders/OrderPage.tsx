@@ -129,7 +129,7 @@ function FileRow({ file, save }: { file: OrderFile; save: (onProgress: (done: nu
   }, [save]);
   const large = file.plainSize > LARGE_BYTES && window.matchMedia?.("(pointer: coarse)").matches;
   const note = busy ? `Downloading… ${Math.round(state.done! * 100)}%` : state.failed ? "The download stopped. Try again." : state.saved ? "Saved to your downloads" : `${sizeOf(file.plainSize)}${large ? " · best on a computer" : ""}`;
-  return <Row large hover={false} title={kindOf(file)} note={<span role={busy || state.failed || state.saved ? "status" : undefined}>{note}</span>}
+  return <Row large wrap hover={false} title={kindOf(file)} note={<span role={busy || state.failed || state.saved ? "status" : undefined}>{note}</span>}
     end={<Button size={36} icon="download" disabled={busy} aria-label={`Download ${kindOf(file)}`} onClick={download}>Download</Button>} />;
 }
 

@@ -5,7 +5,7 @@
 // El nombre legal hace fallar el pago a propósito: «Price», «Terms», «Sold», «Taken», «Closed», «Provider» o «Signed out» (más un apellido).
 // La página del pedido usa el cliente real y archivos de ejemplo: la descarga descifrada de verdad no se prueba aquí.
 //
-// Uso: node scripts/prueba-manual/sonda-tienda-compra.mjs --ver | --salida <carpeta> [--solo <parte del nombre>]
+// Uso: node scripts/prueba-manual/sonda-tienda-compra.mjs --ver | --salida <carpeta> [--solo <parte del nombre>] [--equipo tel-390-oscuro]
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -16,7 +16,7 @@ import { remote } from 'webdriverio';
 import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const { values } = parseArgs({ options: { salida: { type: 'string' }, solo: { type: 'string' }, ver: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { salida: { type: 'string' }, solo: { type: 'string' }, equipo: { type: 'string' }, ver: { type: 'boolean' } } });
 if (!values.salida && !values.ver) { console.error('Falta --salida <carpeta> o --ver.'); process.exit(2); }
 const OUT = values.salida && path.resolve(values.salida);
 if (OUT && OUT.startsWith(ROOT + path.sep)) { console.error('NEGADO: --salida debe quedar fuera del repositorio.'); process.exit(2); }
@@ -122,6 +122,7 @@ const payHtml = (token) => `<!doctype html><meta name="viewport" content="width=
 
 const double = {
   name: 'sonda-tienda-compra',
+  enforce: 'pre', // antes que la entrada ligera de verdad (vite.config), que pediría los archivos al Cloud
   configureServer(server) {
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url, 'http://sonda');
@@ -164,7 +165,7 @@ if (!OUT) await new Promise(() => {});
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 const phone = (width, height) => ({ args: ['--hide-scrollbars'], mobileEmulation: { deviceMetrics: { width, height, pixelRatio: 2, mobile: true, touch: true }, userAgent: PHONE_UA } });
 const DEVICES = [['tel-390', phone(390, 844), ['dark', 'light']], ['tel-320', phone(320, 640), ['dark']], ['pc-1440', { args: ['--window-size=1440,1000', '--force-device-scale-factor=1'] }, ['dark', 'light']]];
-const tap = (selector) => async (b) => { const el = await b.$(selector); await el.waitForExist({ timeout: 30_000 }); await b.execute((node) => node.click(), el); await sleep(700); };
+const tap = (selector) => async (b) => { const el = await b.$(selector); await el.waitForExist({ timeout: 20_000 }); await b.execute((node) => node.click(), el); await sleep(700); };
 const write = (name, value) => async (b) => { const el = await b.$(`[name="${name}"]`); await el.waitForExist({ timeout: 30_000 }); await el.setValue(value); };
 const seen = (selector) => async (b) => { await b.$(selector).waitForExist({ timeout: 30_000 }); };
 const fill = (legalName) => [write('legalName', legalName), write('email', 'sam@example.com'), async (b) => { await b.$('[name="country"]').selectByAttribute('value', 'US'); }, tap('[name="accept"]')];
@@ -191,25 +192,35 @@ const SHOTS = [
   ['25-devuelto', `/o/${T('REFUNDED')}`, [seen('.bgb-order-head')]],
   ['26-no-existe', `/o/${T('Nowhere')}`, [seen('.sm-gone')]],
   ['30-comprado-en-la-gallery', '/tests/visual/copies.html?copy=object', [seen('.bgb-owned')]],
-  ['31-tarjeta-licensed', '/tests/visual/gallery.html', [seen('.bg-card-line > .bgb-licensed')]],
-].filter(([name]) => !values.solo || name.includes(values.solo));
+  ['31-tarjeta-licensed', '/tests/visual/gallery.html?copy', [seen('.bgb-licensed'), async (b) => { await b.execute(() => document.querySelector('.bgb-licensed').scrollIntoView({ block: 'center' })); }], 'pc'],
+].filter(([name]) => !values.solo || values.solo.split(',').some((part) => name.includes(part)));
+/** Espera a que terminen las animaciones de entrada (las que giran sin fin no cuentan): con la máquina cargada, un tiempo fijo las corta. */
+const settled = async (b) => {
+  await sleep(400);
+  await b.waitUntil(() => b.execute(() => document.getAnimations().every((item) => item.playState !== 'running' || item.effect?.getComputedTiming().iterations === Infinity)), { timeout: 15_000 }).catch(() => {});
+  await sleep(200);
+};
 const problems = [];
 const { chromedriver, chromeBinary } = localChromeOptions();
 try {
   for (const [device, { args, mobileEmulation }, themes] of DEVICES) for (const theme of themes) {
+    if (values.equipo && !`${device}-${theme === 'dark' ? 'oscuro' : 'claro'}`.includes(values.equipo)) continue;
     const browser = await remote({ logLevel: 'error', capabilities: { browserName: 'chrome', 'wdio:chromedriverOptions': { binary: chromedriver },
       'goog:chromeOptions': { binary: chromeBinary, args: ['--headless=new', '--mute-audio', '--no-first-run', '--lang=en-US', ...args], ...(mobileEmulation ? { mobileEmulation } : {}) } } });
     try {
       await browser.url(`${APP}/web-health`);
       await browser.execute((value) => localStorage.setItem('beatgaler:web-theme:v1', value), theme);
-      for (const [name, route, steps] of SHOTS) {
+      for (const [name, route, steps, only] of SHOTS) {
+        if (only && !device.startsWith(only)) continue;
         const id = `${name}-${device}-${theme === 'dark' ? 'oscuro' : 'claro'}`;
-        try {
+        const open = async () => {
           await browser.execute(() => sessionStorage.clear());
           await browser.url(APP + route);
           for (const step of steps) await step(browser);
-        } catch (error) { problems.push(`${id}: ${String(error.message).split('\n')[0]}`); }
-        await sleep(900);
+        };
+        // Vite prepara dependencias la primera vez que aparecen y recarga la página a medias: un segundo intento, y si falla se dice.
+        try { await open().catch(open); } catch (error) { problems.push(`${id}: ${String(error.message).split('\n')[0]}`); }
+        await settled(browser);
         await browser.saveScreenshot(path.join(OUT, `${id}.png`));
         const { text, wide } = await browser.execute(() => ({ text: document.body.innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
         if (/telegram/i.test(text)) problems.push(`${id}: nombra al proveedor de almacenamiento`);

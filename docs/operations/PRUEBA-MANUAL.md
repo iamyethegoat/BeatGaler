@@ -96,6 +96,17 @@ node scripts/prueba-manual/sonda-publisher.mjs --clave <contraseña de la cuenta
 
 La sonda abre un Chrome real cuyas peticiones a Google se desvían a un Google de mentira en el propio equipo (`google-falso.mjs`): nada sale de él y no se publica nada. Publica un beat sin portada y después tres seleccionados, guarda un preset y comprueba que sigue ahí tras recargar, corta una subida a medias para comprobar que continúa, y deja una captura por pantalla y `resultado.json`. Necesita `openssl` (viene con Git para Windows).
 
+## Comprar en la tienda (sin Stripe ni Cloud)
+
+Solo pantallas, con un Cloud y una página de pago de mentira. No necesita la prueba arrancada:
+
+```powershell
+node scripts/prueba-manual/sonda-tienda-compra.mjs --ver
+node scripts/prueba-manual/sonda-tienda-compra.mjs --salida <carpeta fuera del repositorio>
+```
+
+La primera deja el perfil abierto en `http://127.0.0.1:4395/maya` para recorrer la compra entera; la cabecera del script dice con qué nombres legales se provoca cada error. La segunda deja las capturas a 390, 320 y 1440, en oscuro y claro.
+
 ## Parar
 
 Pulsa **Ctrl+C**, escribe `stop` y pulsa Intro, o cierra la ventana. El script para los procesos y borra la base y el directorio de la prueba. Termina con «Parado. Base, directorio y procesos de la prueba borrados.». Todo lo que creaste en la prueba desaparece.

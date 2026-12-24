@@ -62,6 +62,9 @@
   :root .bgs-page.bgp:has(.bgs-tags) > .lab-gallery-main { padding-top: calc(118px + var(--safe-top, 0px)); }
   :root .bgs-page.bgp:has(.bgs-tags) .bgs-veil { height: calc(200px + var(--safe-top, 0px)); } /* as far down as the tags, which stay put here */
   .bgp .bgs-brand { font-size: 22px; }
+  /* A visitor without an account has the name, the tools and Log in: they fit in one row, so the tags never fall over the picture. */
+  .bgp .bgs-header:has(.bgs-brand) { width: calc(100vw - 32px); }
+  .bgp .bgs-brand .bg-beta { display: none; }
   .bgp-hero { margin-bottom: 18px; padding-top: 0; }
   .bgp-hero > .bgp-face { width: 96px; height: 96px; }
   .bgp-name > h1 { font-size: 28px; }
@@ -69,3 +72,4 @@
   .bgp-place > h1 { font-size: 28px; }
   .bgp .bgo-beat { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
+@media (max-width: 359px) { .bgp .bgs-header:has(.bgs-brand) .bgs-tools > [aria-label="Copy link"] { display: none; } }

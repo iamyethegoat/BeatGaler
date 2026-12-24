@@ -31,7 +31,7 @@ export function startedPurchase({ beatId, tier }: Pick<StartedPurchase, "beatId"
   const purchase = read<StartedPurchase>(PURCHASE_KEY), before = buyerDraft();
   return purchase?.beatId === beatId && purchase.tier === tier && before?.legalName === draft.legalName && before.country === draft.country && before.email === draft.email ? purchase : null;
 }
-export const buyerDraft =() => read<BuyerDraft>(DRAFT_KEY);
+export const buyerDraft = () => read<BuyerDraft>(DRAFT_KEY);
 export const keepBuyerDraft = (draft: BuyerDraft) => write(DRAFT_KEY, draft);
 
 export function markAccountPurchases(): void {
