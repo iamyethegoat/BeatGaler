@@ -2,8 +2,10 @@
 // Ola 7 · composición de la tienda (BEATGALER_STORE_ENABLED). → { store, delivery, webhooks, sessions, stop } para store/routes.js.
 // Países abiertos: BEATGALER_STORE_BUYER_COUNTRIES y BEATGALER_STORE_SELLER_COUNTRIES (ISO de 2 letras, separados por comas); vacías →
 // nadie compra o nadie vende.
-// Sin STRIPE_SECRET_KEY la tienda monta igual, pero vender y comprar responden 503; sin STRIPE_CONNECT_WEBHOOK_SECRET, el webhook 503.
+// Sin una STRIPE_SECRET_KEY válida (en producción, además, real: `_live_`) la tienda monta igual, pero vender y comprar responden 503 y
+// el registro lo dice; sin STRIPE_CONNECT_WEBHOOK_SECRET, el webhook 503. Una clave mala nunca impide arrancar el Cloud.
 const { startPeriodicPass } = require('../periodic-pass');
+const { isProduction } = require('../state-dir');
 const { createStripeClient } = require('./stripe');
 const { createStore, countrySet, sellerExceptions } = require('./store');
 const { createDelivery } = require('./delivery');
@@ -15,12 +17,17 @@ const PASS_MS = 60_000;
 // solo lectura con el que el navegador del comprador descarga) o null. inbox, sendMail: opcionales.
 function buildStoreServices({ pool, authority, keyring, fileKeys, env = {}, webOrigin, stripe, sharePublic = null, inbox = null, sendMail = null, log = () => {} } = {}) {
   const secretKey = String(env.STRIPE_SECRET_KEY || '').trim();
-  const client = stripe !== undefined ? stripe : secretKey ? createStripeClient({ secretKey }) : null;
+  let client = stripe !== undefined ? stripe : null;
+  if (stripe === undefined && secretKey) {
+    if (isProduction(env) && !/^(sk|rk)_live_/.test(secretKey)) log('[store] STRIPE_SECRET_KEY is not a live key: payments stay off in production');
+    else try { client = createStripeClient({ secretKey }); } catch { log('[store] STRIPE_SECRET_KEY is not a valid Stripe key: payments stay off'); }
+  }
   const store = createStore({ pool, authority, keyring, stripe: client, webOrigin, log,
     buyerCountries: countrySet(env.BEATGALER_STORE_BUYER_COUNTRIES), sellerCountries: countrySet(env.BEATGALER_STORE_SELLER_COUNTRIES),
     sellerHandles: sellerExceptions(env.BEATGALER_STORE_SELLER_HANDLES) });
   const delivery = createDelivery({ store, fileKeys, inbox, sendMail });
-  const webhooks = createStoreWebhooks({ store, delivery, secret: String(env.STRIPE_CONNECT_WEBHOOK_SECRET || '').trim() || null });
+  const webhooks = createStoreWebhooks({ store, delivery, secret: String(env.STRIPE_CONNECT_WEBHOOK_SECRET || '').trim() || null,
+    livemode: stripe === undefined && client ? secretKey.includes('_live_') : null });
   const sessions = sharePublic ? sharePublic.sessionsFor(({ token }) => delivery.visitorDoor({ token })) : null;
   // Cada minuto: eventos pendientes de reintento y pedidos sin pagar que caducaron.
   const stop = startPeriodicPass({ intervalMs: PASS_MS, run: async () => {

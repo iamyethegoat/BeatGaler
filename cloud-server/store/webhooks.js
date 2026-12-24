@@ -15,6 +15,7 @@ const { ORDER_ID_RE, recordEvent } = require('./store');
 const { DeliveryError } = require('./delivery');
 
 const MAX_ATTEMPTS = 12;
+const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
 const MAX_BODY_BYTES = 256 * 1024;
 const retryDelayMs = (attempts) => Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, attempts - 1));
 const HANDLED = new Set(['charge.succeeded', 'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired', 'charge.refunded',
@@ -24,10 +25,22 @@ const HANDLED = new Set(['charge.succeeded', 'checkout.session.completed', 'chec
 class NotReady extends Error {
   constructor(code) { super(`store event is not ready (${code})`); this.name = 'NotReady'; this.code = code; }
 }
+// Lo único que se guarda de un evento: lo que sus efectos leen. Ni el correo ni la dirección ni el nombre del comprador.
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined && (o[k] === null || typeof o[k] !== 'object')).map((k) => [k, o[k]]));
+function slim(o) {
+  const out = pick(o, ['id', 'payment_status', 'amount_total', 'currency', 'payment_intent', 'client_reference_id', 'refunded', 'reason', 'status']);
+  if (typeof o.metadata?.beatgaler_order_id === 'string') out.metadata = { beatgaler_order_id: o.metadata.beatgaler_order_id };
+  const address = o.customer_details?.address;
+  if (address && typeof address === 'object') out.customer_details = { address: pick(address, ['country', 'state']) };
+  const card = o.payment_method_details?.card?.country;
+  if (typeof card === 'string') out.payment_method_details = { card: { country: card } };
+  return out;
+}
 const codeOf = (error) => String(error instanceof StripeError ? `STRIPE_${error.code}` : (error && error.code) || 'UNEXPECTED').toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
 
 // secret: el secreto del endpoint de webhooks de Connect (STRIPE_CONNECT_WEBHOOK_SECRET); null → receive responde 503.
-function createStoreWebhooks({ store, delivery, secret = null } = {}) {
+// livemode: el modo de la clave (true real, false prueba); un aviso del otro modo se ignora. null → no se mira.
+function createStoreWebhooks({ store, delivery, secret = null, livemode = null } = {}) {
   if (!store || !store.parts || !delivery) throw new Error('createStoreWebhooks requires the store and its delivery');
   const { pool, payments, buyerCountries, now, log } = store.parts;
   const iso2 = (v) => (typeof v === 'string' && /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : null);
@@ -38,11 +51,12 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
     if (Buffer.isBuffer(rawBody) && rawBody.length > MAX_BODY_BYTES) throw new StripeError('BODY_TOO_LARGE', { status: 413 });
     const event = verifyWebhook({ rawBody, signatureHeader, secret, now: () => new Date(now()).getTime() });
     if (!/^[A-Za-z0-9_]{1,255}$/.test(event.id) || event.type.length > 160) throw new StripeError('SIGNATURE_INVALID', { status: 400 });
-    const handled = HANDLED.has(event.type);
+    // Un aviso de prueba no toca pedidos reales (ni al revés): mismo secreto no implica mismo modo.
+    const handled = HANDLED.has(event.type) && (livemode === null || event.livemode === livemode);
     const inserted = await pool.query(`INSERT INTO store_webhook_events(event_id, event_type, account_id, payload, state, processed_at)
       VALUES ($1, $2, $3, $4::jsonb, $5, CASE WHEN $5 = 'IGNORED' THEN now() END) ON CONFLICT (event_id) DO NOTHING`,
     [event.id, event.type, typeof event.account === 'string' ? event.account.slice(0, 80) : null,
-      JSON.stringify(handled ? { created: event.created, account: event.account ?? null, object: event.data.object } : {}), handled ? 'RECEIVED' : 'IGNORED']);
+      JSON.stringify(handled ? { created: event.created, account: event.account ?? null, object: slim(event.data.object) } : {}), handled ? 'RECEIVED' : 'IGNORED']);
     return { eventId: event.id, duplicate: inserted.rowCount === 0, handled };
   }
 
@@ -81,7 +95,10 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
           billing_country = $4, billing_region = $5 WHERE order_id = $1`,
       [orderId, payment, typeof s.id === 'string' ? s.id.slice(0, 128) : null, iso2(address.country), typeof address.state === 'string' && address.state ? address.state.slice(0, 64) : null]);
       await recordEvent(client, orderId, 'PAID', { detail: { amountMinor: o.amount_minor } });
-      if (o.tier !== 'EXCLUSIVE') return 'DELIVER';
+      if (o.tier !== 'EXCLUSIVE') {
+        // Una licencia normal que se paga cuando la exclusiva ya es de otro no se entrega: se devuelve, como la segunda exclusiva.
+        if (!(await client.query('SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL', [o.seller_user_id, o.beat_id])).rowCount) return 'DELIVER';
+      } else {
       // La exclusiva es de quien paga primero: su reserva pasa a vendida. Si la reserva caducó, la toma salvo que otro ya la tenga pagada.
       const mine = await client.query('UPDATE store_exclusive_holds SET expires_at = NULL WHERE order_id = $1', [orderId]);
       if (mine.rowCount) return 'DELIVER';
@@ -89,6 +106,7 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
         ON CONFLICT (seller_user_id, beat_id) DO UPDATE SET order_id = EXCLUDED.order_id, expires_at = NULL WHERE store_exclusive_holds.expires_at IS NOT NULL
         RETURNING order_id`, [o.seller_user_id, o.beat_id, orderId]);
       if (taken.rowCount) return 'DELIVER';
+      }
       await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1", [orderId]);
       await recordEvent(client, orderId, 'EXCLUSIVE_ALREADY_SOLD', {});
       return 'REFUND';
@@ -109,7 +127,20 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
       });
       return;
     }
-    if (o.status === 'PAID' && !o.delivered_at) await delivery.deliver(orderId);
+    if (o.status === 'PAID' && !o.delivered_at) {
+      try { await delivery.deliver(orderId); } catch (error) { if (error instanceof DeliveryError) error.orderId = orderId; throw error; }
+    }
+  }
+  // Cobrado y sin poder entregar (el vendedor borró el beat o un archivo de la licencia mientras se pagaba): la venta se anula y el dinero
+  // vuelve. Queda en el historial del pedido y en el registro.
+  async function undeliverable(orderId, code) {
+    await sharedTx(pool, 'store', async (client) => {
+      const closed = await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1 AND status = 'PAID' AND delivered_at IS NULL AND refund_state IS NULL", [orderId]);
+      if (!closed.rowCount) return;
+      await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
+      await recordEvent(client, orderId, 'DELIVERY_FAILED', { detail: { code } });
+    });
+    await settle(orderId);
   }
 
   // El país que emitió la tarjeta (llega con el cargo, antes o después del «pagado»). Si no es el declarado y está cerrado a compradores,
@@ -127,18 +158,23 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
 
   async function expired(payload) {
     const orderId = orderIdOf(payload.object);
-    if (!orderId) return 'IGNORED';
+    const o = orderId && await delivery.orderById(pool, orderId);
+    // Solo la página de pago de ese pedido, en la cuenta de su vendedor, lo puede caducar.
+    if (!o || o.seller_account_id !== payload.account || (o.provider_session_id && o.provider_session_id !== payload.object.id)) return 'IGNORED';
     return (await store.expireOrder(orderId, 'SESSION_EXPIRED')) ? 'PROCESSED' : 'IGNORED';
   }
 
-  // El pedido de un cargo o de una disputa: por el id que viaja en los metadatos del pago o por el pago mismo; siempre de esa cuenta conectada.
+  // El pedido de un cargo, una devolución o una disputa: SOLO por el pago que la tienda anotó al cobrarse, en esa cuenta conectada. El id
+  // del pedido en los metadatos no basta: el vendedor puede crear en su cuenta otro cargo con ese metadato y devolverlo para anular una
+  // compra que sí cobró. Si solo coincide el metadato y el pedido sigue sin pagar, el «pagado» puede venir detrás → NotReady.
   async function orderOfPayment(payload) {
     const object = payload.object;
-    const byId = orderIdOf(object);
     const payment = typeof object.payment_intent === 'string' ? object.payment_intent : null;
-    const row = (await pool.query(`SELECT order_id::text AS order_id FROM store_orders WHERE seller_account_id = $1 AND (order_id = $2 OR ($3::text IS NOT NULL AND provider_payment_id = $3))
-      ORDER BY (order_id = $2) DESC NULLS LAST LIMIT 1`, [payload.account, byId, payment])).rows[0];
-    return row ? row.order_id : null;
+    const row = payment && (await pool.query('SELECT order_id::text AS order_id FROM store_orders WHERE seller_account_id = $1 AND provider_payment_id = $2 LIMIT 1', [payload.account, payment])).rows[0];
+    if (row) return row.order_id;
+    const byId = orderIdOf(object);
+    if (byId && (await pool.query("SELECT 1 FROM store_orders WHERE seller_account_id = $1 AND order_id = $2 AND status = 'PENDING'", [payload.account, byId])).rowCount) throw new NotReady('PAYMENT_UNKNOWN');
+    return null;
   }
   async function refunded(payload) {
     if (payload.object.refunded !== true) return 'IGNORED'; // devolución parcial: la licencia sigue
@@ -210,6 +246,14 @@ function createStoreWebhooks({ store, delivery, secret = null } = {}) {
     } catch (error) {
       const code = codeOf(error);
       if (!(error instanceof NotReady) && !(error instanceof DeliveryError)) log(`[store] webhook ${ev.event_type} failed code=${code}`);
+      if (error instanceof DeliveryError && error.orderId && ev.attempts >= DELIVERY_ATTEMPTS) {
+        try {
+          await undeliverable(error.orderId, code);
+          await close('PROCESSED', code);
+          log(`[store] order ${error.orderId} was paid but could not be delivered (${code}): refunded`);
+          return { eventId: ev.event_id, type: ev.event_type, outcome: 'PROCESSED', code };
+        } catch (refundError) { log(`[store] refund of undeliverable order ${error.orderId} failed code=${codeOf(refundError)}`); }
+      }
       if (ev.attempts >= MAX_ATTEMPTS) { await close('FAILED', code); return { eventId: ev.event_id, type: ev.event_type, outcome: 'FAILED', code }; }
       await pool.query(`UPDATE store_webhook_events SET last_error_code = $2, next_attempt_at = now() + ($3::bigint * interval '1 millisecond') WHERE event_id = $1`,
         [ev.event_id, code, retryDelayMs(ev.attempts)]);

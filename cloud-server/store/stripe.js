@@ -74,7 +74,7 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     // La cuenta conectada del productor. `country` (ISO de 2 letras) no se puede cambiar después; sin nombre visible Stripe no deja abrir
     // su página de pago. Un país donde Stripe no abre cuentas → StripeError('COUNTRY_UNSUPPORTED').
     async createAccount({ country, userId, displayName }) {
-      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${userId}`, json: {
+      const a = await call('POST', '/v2/core/accounts', { idempotencyKey: `bg-seller-${crypto.createHash('sha256').update(JSON.stringify([userId, String(country).toLowerCase(), displayName])).digest('hex')}`, json: {
         display_name: displayName, dashboard: 'full', identity: { country: String(country).toLowerCase() },
         configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
         defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
@@ -92,11 +92,12 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
       return accountFacts(await call('GET', `/v2/core/accounts/${account}?include[0]=configuration.merchant&include[1]=identity`));
     },
     // Página de pago de Stripe EN la cuenta del productor (cargo directo): el recibo y el cargo llevan su nombre. Importe, moneda y nombre
-    // los pone el servidor; el cliente solo recibe la URL. feeMinor > 0 → comisión de la plataforma (hoy 0: no se envía).
+    // los pone el servidor; el cliente solo recibe la URL. Solo tarjeta (incluye Apple Pay y Google
+    // Pay): el pago se sabe al momento. feeMinor > 0 → comisión de la plataforma (hoy 0: no se envía).
     async createCheckoutSession({ account, orderId, amountMinor, feeMinor = 0, currency, productName, customerEmail, successUrl, cancelUrl, expiresAt }) {
       const metadata = { beatgaler_order_id: orderId };
       const s = await call('POST', '/v1/checkout/sessions', { account, idempotencyKey: `bg-order-${orderId}`, body: {
-        mode: 'payment', billing_address_collection: 'required', client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
+        mode: 'payment', allowed_payment_method_types: ['card'], billing_address_collection: 'required', client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
         expires_at: Math.floor(new Date(expiresAt).getTime() / 1000), metadata,
         line_items: [{ quantity: 1, price_data: { currency, unit_amount: amountMinor, product_data: { name: productName } } }],
         payment_intent_data: { metadata, ...(feeMinor > 0 ? { application_fee_amount: feeMinor } : {}) },

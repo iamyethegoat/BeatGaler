@@ -28,7 +28,9 @@ const ORDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,255}\.[^\s@<>"'.]{2,63}$/;
 const CHECKOUT_TTL_MS = 31 * 60_000; // Stripe exige al menos 30 min de vida para su página de pago
 const HOLD_TTL_MS = 35 * 60_000; // la reserva de una exclusiva dura algo más que su página de pago
-const PENDING_TTL_MS = 2 * 3_600_000; // un pedido sin pagar caduca (la página de Stripe murió mucho antes)
+// Un pedido sin pagar lo cierra el aviso de Stripe de que su página caducó. Esto es solo la red de seguridad, y espera más de lo que Stripe
+// reintenta un aviso (3 días): cerrarlo antes convertiría un «pagado» que llega tarde en una devolución.
+const PENDING_TTL_MS = 4 * 24 * 3_600_000;
 const BEATS_MAX = 48;
 const LIST_MAX = 200;
 const MINUTE = 60_000;
@@ -281,7 +283,8 @@ function createStore({ pool, authority, keyring, stripe = null, webOrigin, buyer
   }
   // Los hechos de una cuenta conectada (leídos de Stripe) → store_sellers. Una cuenta que vuelve a operar deja de estar desconectada.
   function applyAccountFacts(queryable, facts) {
-    return queryable.query(`UPDATE store_sellers SET charges_enabled = $2, payouts_enabled = $3, details_submitted = $4, updated_at = now()
+    return queryable.query(`UPDATE store_sellers SET charges_enabled = $2, payouts_enabled = $3, details_submitted = $4, updated_at = now(),
+        disconnected_at = CASE WHEN $2 THEN NULL ELSE disconnected_at END
       WHERE provider_account_id = $1`, [facts.id, facts.chargesEnabled, facts.payoutsEnabled, facts.detailsSubmitted]);
   }
 

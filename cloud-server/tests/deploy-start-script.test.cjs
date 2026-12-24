@@ -210,18 +210,19 @@ test('tienda: el Cloud lee las claves de Stripe de Secrets Manager solo con la t
     assert.equal(other.status, 0, other.stderr);
     assert.deepEqual([other.asked, other.stdout.includes('key=unset')], [false, true]);
   }
-  // Encendida y sin las dos claves: se detiene diciendo qué falta, sin mostrar ningún valor y sin lanzar el Cloud.
+  // Encendida y sin las dos claves: el Cloud arranca igual, sin ninguna clave de Stripe (pagos cerrados), y avisa de qué falta sin
+  // mostrar ningún valor. Un secreto mal puesto no tumba el resto de la aplicación.
   for (const [secret, message] of [
-    ['MISSING', /STOP: the store is on but the secret beatgaler\/prod\/stripe cannot be read/],
-    ['sk_plain_text_9', /STOP: the store is on but beatgaler\/prod\/stripe has no STRIPE_SECRET_KEY/],
-    [JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1' }), /STOP: the store is on but beatgaler\/prod\/stripe has no STRIPE_CONNECT_WEBHOOK_SECRET/],
+    ['MISSING', /WARNING: the store is on but the secret beatgaler\/prod\/stripe cannot be read: starting with payments off/],
+    ['sk_plain_text_9', /WARNING: the store is on but beatgaler\/prod\/stripe has no STRIPE_SECRET_KEY/],
+    [JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1' }), /WARNING: the store is on but beatgaler\/prod\/stripe has no STRIPE_CONNECT_WEBHOOK_SECRET/],
     [JSON.stringify({ STRIPE_SECRET_KEY: '', STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_fixture_2' }), /has no STRIPE_SECRET_KEY/],
     [JSON.stringify({ STRIPE_SECRET_KEY: 'sk_fixture_1', STRIPE_CONNECT_WEBHOOK_SECRET: 7 }), /has no STRIPE_CONNECT_WEBHOOK_SECRET/],
   ]) {
     const bad = run('cloud', 'true', secret);
-    assert.equal(bad.status, 2, `${secret}: ${bad.stderr}`);
+    assert.equal(bad.status, 0, `${secret}: ${bad.stderr}`);
     assert.match(bad.stderr, message);
-    assert.equal(bad.stdout, '');
+    assert.deepEqual(bad.stdout.trim().split(/\r?\n/), ['key=unset', 'hook=unset', 'json=unset', 'started']);
     assert.doesNotMatch(bad.stderr, /sk_|whsec_/);
   }
 });
