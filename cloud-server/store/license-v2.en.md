@@ -13,7 +13,7 @@ Agreement no. {{order_id}} · Effective Date: {{date}} · Terms {{version}}
 | **Beat** | {{beat_title}} |
 | **Files** | {{files}} |
 | **Samples** | {{samples}} |
-| **Price** | {{price}}, paid once |
+| **Price** | {{price}}, paid once, plus VAT where it applies |
 
 This agreement is between the Licensor and the Licensee. BeatGaler provides the software used to make it. BeatGaler is not the seller and is not a party.
 
@@ -90,6 +90,8 @@ Because the files are delivered right away, the sale is final. The Licensor give
 - the files are missing, damaged or not what was described, and this is not fixed within 7 days after notice;
 - a promise in section 9 was not true and the Licensee cannot use the Beat as agreed; or
 - the law gives the Licensee a refund.
+
+If the Licensee is a consumer in the European Union or the United Kingdom, they asked for the files right away and accepted that they lose the 14-day right to cancel once the files are delivered.
 
 If the payment is refunded or reversed, this license ends. The Licensee must then delete the files and remove the New Song within 14 days.
 

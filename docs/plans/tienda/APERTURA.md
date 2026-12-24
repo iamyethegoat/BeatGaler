@@ -9,7 +9,7 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
    - Eventos de: **cuentas conectadas** (Connect), no «tu cuenta».
    - URL: `https://api.beatgaler.com/webhooks/stripe-connect`
    - Versión de API: `2026-12-16.endive`
-   - Eventos (nueve): `charge.succeeded`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`
+   - Eventos (ocho): `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`
 3. Guardar la clave secreta real y el secreto de firma de ese destino en Secrets Manager, secreto `beatgaler/prod/stripe` (región `us-east-2`), como JSON con las claves `STRIPE_SECRET_KEY` y `STRIPE_CONNECT_WEBHOOK_SECRET`.
 
 ## 2. En AWS
@@ -24,6 +24,7 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 | `BEATGALER_STORE_BUYER_COUNTRIES` | `JP,CH,AR,CR,EC,PY,US,CA,AU,NZ,ZA,NO` |
 | `BEATGALER_STORE_SELLER_COUNTRIES` | **paso 1: vacía.** Paso 2: los que decida el propietario, de entre los que Stripe deja cobrar (CONTRATO §11) |
 | `BEATGALER_STORE_SELLER_HANDLES` | **paso 1: solo el propietario**, `su-handle:PAÍS`. Después, también vendedores concretos fuera de la lista |
+| `BEATGALER_STORE_EUROPE` | vacía. `on` solo tras §6 |
 | `BILLING_WEB_ORIGIN` | ya existe (`https://beatgaler.com`) |
 
 - nginx de la Web: servir `/o/` como `/p/` y `/l/` (va con el despliegue de la Web).
@@ -51,4 +52,16 @@ Sin secretos: aquí solo van nombres. Detalle de cada pieza en [CONTRATO.md](CON
 
 La excepción de `BEATGALER_STORE_SELLER_HANDLES` va por @: si ese productor cambia su @, deja de valer hasta que se actualice la variable y se reinicie el Cloud.
 
-Qué mirar si algo se queda a medias (solo lectura): `moderation-cli … store-issues` lista los avisos de Stripe que no se pudieron aplicar y las devoluciones automáticas sin terminar.
+Qué mirar si algo se queda a medias (solo lectura): `moderation-cli … store-issues` lista los avisos que no se pudieron aplicar (de Stripe o de Whop), las devoluciones automáticas sin terminar y los pagos raros del último mes.
+
+## 6. Europa (UE y Reino Unido, con Whop)
+
+Va aparte y después de que la tienda funcione. Detalle en CONTRATO §13.
+
+1. Antes, contra el sandbox: `scripts/prueba-manual/sonda-whop.mjs` y una compra a mano.
+2. En Whop (cuenta real de la plataforma, ya verificada): una clave de API y **un** webhook a `https://api.beatgaler.com/webhooks/whop`, con los avisos de las subcuentas incluidos, versión de API `2026-12-23` y estos ocho eventos: `payment.succeeded`, `refund.created`, `refund.updated`, `dispute.created`, `dispute.updated`, `account.updated`, `identity_profile.updated`, `verification.succeeded`.
+3. Guardar las dos claves en Secrets Manager, secreto `beatgaler/prod/whop` (JSON con `WHOP_API_KEY` y `WHOP_WEBHOOK_SECRET`), y dar al rol de la instancia permiso de lectura sobre él.
+4. `BEATGALER_STORE_EUROPE=on` y reiniciar el Cloud. El arranque dice `store=on europe=on`; si falta algo, `europe` no aparece, el registro dice por qué y la tienda sigue sin Europa.
+5. Comprobar: el webhook sin firma responde 400; el propietario abre Europa en Settings hasta verla activa; una compra real pequeña desde un país europeo y su devolución.
+
+**Cerrarla:** `BEATGALER_STORE_EUROPE=off` y reiniciar el Cloud. No hay ventas nuevas en Europa y lo ya empezado (pagos, devoluciones, disputas) se termina. No vaciarla después de haber vendido: vacía no procesa los avisos de Whop.
