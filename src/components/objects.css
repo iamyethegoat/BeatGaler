@@ -73,6 +73,7 @@
 .bgo-tags-box:focus-within { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-ring); }
 .bgo-tags-box[data-invalid] { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-red); }
 .bgo-tags-box > input { flex: 1; min-width: 140px; height: 28px; padding: 0 4px; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; }
+@media (pointer: coarse) { .bgo-tags-box > input { font-size: 16px; } }
 .bgo-tags-box > input::placeholder { color: var(--bg-text-3); }
 .bgo-tags .bg-chip { border: 0; font-family: inherit; cursor: pointer; gap: 6px; }
 .bgo-tags .bg-chip > .bg-icon { width: 10px; height: 10px; opacity: .6; }

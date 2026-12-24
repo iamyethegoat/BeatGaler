@@ -3,7 +3,8 @@
  * covers are the procedural background of each beat.
  * `?open=folder|add|public|profile` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
  * row); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
- * late (to see a change of place while it loads).
+ * late (to see a change of place while it loads); with `looks`, `&day=2027-04-05` sets the date (the beta's calendar: the account is
+ * a beta tester on Studio until it ends).
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -87,17 +88,29 @@ const made = createCatalogServices({ api: withArt as never, accountId: "u1", fet
 const services = { ...made, media: { ...made.media, loadArtwork: async (_ref: unknown, beatId: string) => getProceduralBeatBackgroundDataUrl(beatId) } } as typeof made;
 
 // Friends, the Inbox and the plan ask the page's own fetch: in the double friends are on, as in production (the Inbox is the real
-// one), and the account is a beta tester on Producer.
+// one), and the account is a beta tester, on Studio while the beta lasts.
 if (looks) {
   const real = window.fetch.bind(window);
   const beta = { ends_at: Date.parse("2027-03-31T23:59:59Z"), notice_from: Date.parse("2027-03-17T00:00:00Z"), discount_from: Date.parse("2027-04-01T00:00:00Z"), discount_until: Date.parse("2027-04-15T00:00:00Z") };
-  const plan = { base_plan_id: "free", effective_plan_id: "paid_entry", label: "Producer", beta, entitlements: { upload_project: true, bulk_youtube_upload: "limited", early_access: false },
-    quotas: { max_beats: 1000, max_project_zip_bytes: null, youtube_uploads_per_day: 10, youtube_uploads_per_month: 100 } };
+  const now = Date.now.bind(Date), shift = asked.has("day") ? Date.parse(asked.get("day")!) - now() : 0;
+  Date.now = () => now() + shift;
+  const entitlements = { upload_project: true, early_access: true }, studio = { max_beats: null, max_project_zip_bytes: 1_900_000_000 };
+  const plan = Date.now() <= beta.ends_at
+    ? { base_plan_id: "free", effective_plan_id: "highest_paid", label: "Studio", effective_until: beta.ends_at, access_source: "beta_tester", initial_checkout_allowed: true, beta, entitlements, quotas: studio, access: { billing: {} } }
+    : { base_plan_id: "free", effective_plan_id: "free", label: "Free", initial_checkout_allowed: true, beta, entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0 } };
+  const price = (amount_minor: number, interval: "month" | "year", more = {}) => ({ amount_minor, currency: "usd", interval, offer_id: `${interval}-${amount_minor}`, ...more });
+  const plans = [
+    { id: "free", label: "Free", price: { amount_minor: 0, currency: "usd", interval: null, offer_id: null }, prices: [], entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0 } },
+    { id: "paid_entry", label: "Producer", checkout_available: true, price: price(699, "month"), prices: [price(699, "month"), price(4900, "year", { list_amount_minor: 8388, discount_first_year: true, beta_amount_minor: 2516 })],
+      entitlements: { upload_project: true, early_access: false }, quotas: { max_beats: 100, max_project_zip_bytes: 1_000_000_000 } },
+    { id: "highest_paid", label: "Studio", checkout_available: true, price: price(1199, "month"), prices: [price(1199, "month"), price(9900, "year", { list_amount_minor: 14388, discount_first_year: true, beta_amount_minor: 4316 })], entitlements, quotas: studio },
+  ];
   localStorage.setItem("beatgaler:web-session-present:v1", "1");
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname;
     return path.endsWith("/social/v1/inbox/summary") ? Promise.resolve(Response.json({ unread: 0, pendingRequests: 0, version: 1 }))
       : path.endsWith("/social/v1/inbox") ? Promise.resolve(Response.json({ items: [], next: null }))
+      : path.endsWith("/plans/catalog") ? Promise.resolve(Response.json({ plans }))
       : path.endsWith("/plans/me") ? Promise.resolve(Response.json({ plan })) : real(input, init);
   }) as typeof fetch;
 }
@@ -105,7 +118,7 @@ const open = asked.get("open");
 window.history.replaceState(null, "", "/gallery");
 if (open === "page") {
   // Your own public page, empty, with what the server says of you: the picture and the plan.
-  const mine = { handle: "purp4821", line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: 0, publicFolders: 0, plan: { label: "Producer", betaTester: true },
+  const mine = { handle: "purp4821", line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: 0, publicFolders: 0, plan: { label: "Studio", betaTester: true },
     look: { layers: [{ slot: "BACKGROUND", itemId: "bg-naranja", asset: { kind: "COLOR", color: "#FF6600" } }, { slot: "SILHOUETTE", itemId: "sil-marino", asset: { kind: "COLOR", color: "#003366" } }] } };
   const pageApi = createPublicProfileApi(async (input) => {
     const path = new URL(String(input), window.location.href).pathname;

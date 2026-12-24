@@ -6,7 +6,6 @@ const {
   createCommercialCatalog,
   getCheckoutReadyOffer,
 } = require('./billing-commercial-catalog');
-const { BETA } = require('./beta-testers');
 
 const POLAR_PROVIDER = 'polar';
 const POLAR_ENVIRONMENT = 'sandbox';
@@ -317,11 +316,14 @@ function discountSaving(discount, { currency, listMinor, at }) {
   return Number.isSafeInteger(saveMinor) && saveMinor > 0 ? Math.min(saveMinor, listMinor) : null;
 }
 
+/** Polar names this product among the ones the discount is limited to. */
+const discountCovers = (discount, productId) => Array.isArray(discount.products) &&
+  discount.products.some(product => String(product?.id || product) === productId);
+
 function activeDiscount(discounts, { productId, currency, listMinor, at }) {
   let best = null;
   for (const discount of Array.isArray(discounts) ? discounts : []) {
-    if (!discount || discount.code || !Array.isArray(discount.products) ||
-        !discount.products.some(product => String(product?.id || product) === productId)) continue;
+    if (!discount || discount.code || !discountCovers(discount, productId)) continue;
     const saveMinor = discountSaving(discount, { currency, listMinor, at });
     if (saveMinor === null || (best && best.saveMinor >= saveMinor)) continue;
     best = { id: String(discount.id), saveMinor, firstYearOnly: discount.duration !== 'forever' };
@@ -449,14 +451,16 @@ function createPolarAdapter(options = {}, extend = null) {
     providerPrices.set(offer.id, entry);
     return Object.freeze({ ...verified, amountMinor: net, listMinor, discountId: entry.discountId });
   }
-  // Beta testers (beta-testers.js): the Polar discount named in POLAR_BETA_DISCOUNT_ID, read with the prices. It gives the
-  // Producer offers a second price, shown and charged only to a beta tester inside the discount window (the checkout
-  // service decides who and when). `betaNet`: Polar's own figure for an offer when its rounding differed from ours.
+  // Beta testers (beta-testers.js): the Polar discount named in POLAR_BETA_DISCOUNT_ID, read with the prices. It gives a second
+  // price to the offers whose product Polar limits it to (every offer when it has no such list), shown and charged only to a
+  // beta tester inside the discount window (the checkout service decides who and when). `betaNet`: Polar's own figure for an
+  // offer when its rounding differed from ours.
   let betaDiscount = null;
   const betaNet = new Map();
   function betaPrice(offerId) {
     const offer = catalog.offers[offerId];
-    if (!betaDiscount || !offer?.checkoutReady || offer.planId !== BETA.planId) return null;
+    if (!betaDiscount || !offer?.checkoutReady) return null;
+    if (betaDiscount.products?.length && !discountCovers(betaDiscount, offer.providerMapping.productId)) return null;
     const read = offer.priceFromProvider ? providerPrices.get(offer.id) : null;
     const [listMinor, currentMinor] = offer.priceFromProvider ? [read?.listMinor, read?.amountMinor] : [offer.amountMinor, offer.amountMinor];
     if (!Number.isSafeInteger(listMinor)) return null;
