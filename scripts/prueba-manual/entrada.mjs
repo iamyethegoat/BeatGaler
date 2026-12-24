@@ -30,13 +30,11 @@ export async function logIn(browser, email, password) {
 }
 
 /** Rellena el alta desde /signup y la envía; queda en el paso del código del correo. */
-export async function register(browser, { username, email, password }) {
+export async function register(browser, { email, password }) {
   await emailStep(browser, '#auth-register-email');
   await browser.$('#auth-register-email').setValue(email);
   await browser.$(SUBMIT).click();
-  await (await appear(browser, '#auth-register-username', 'el resto del alta')).setValue(username);
-  await browser.$('#auth-register-password').setValue(password);
-  await browser.$('#auth-register-confirm').setValue(password);
+  await (await appear(browser, '#auth-register-password', 'la contraseña del alta')).setValue(password);
   await browser.$(SUBMIT).click();
   await appear(browser, '#auth-signup-code', 'el paso del código', 30_000);
 }

@@ -82,14 +82,19 @@ describe("F2 11.2 complete Auth UI", () => {
 
     await act(async () => button(host, "Back to log in")?.click());
     expect(host.querySelector<HTMLInputElement>("#auth-login-identifier")?.value).toBe("producer@example.test");
-    await act(async () => button(host, "Create Galer")?.click());
-    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your Galer");
+    await act(async () => button(host, "Sign up")?.click());
+    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your account");
     expect(host.querySelector("#auth-register-email")).toBeNull();
     await continueWithEmail(host, "#auth-register-email", "producer@example.test");
     expect(host.querySelector<HTMLInputElement>("#auth-register-email")?.autocomplete).toBe("email");
     expect(host.querySelector<HTMLInputElement>("#auth-register-password")?.autocomplete).toBe("new-password");
-    expect(host.querySelector<HTMLInputElement>("#auth-register-confirm")?.autocomplete).toBe("new-password");
-    expect(host.querySelector<HTMLInputElement>("#auth-register-username")?.autocomplete).toBe("username");
+    // Email and password, nothing else; the password is typed once and can be seen.
+    expect([...host.querySelectorAll("form input")].map(input => input.id)).toEqual(["auth-register-email", "auth-register-password"]);
+    expect(button(host, "Create account")?.getAttribute("type")).toBe("submit");
+    await act(async () => button(host, "Show")?.click());
+    expect(host.querySelector<HTMLInputElement>("#auth-register-password")?.type).toBe("text");
+    await act(async () => button(host, "Hide")?.click());
+    expect(host.querySelector<HTMLInputElement>("#auth-register-password")?.type).toBe("password");
     expect(host.querySelector('label[for="auth-register-email"]')?.textContent).toBe("Email");
     expect(host.textContent).not.toMatch(forbiddenPlanControl);
 
@@ -100,7 +105,7 @@ describe("F2 11.2 complete Auth UI", () => {
   it("opens the Landing signup destination directly without exposing the private application", async () => {
     const onAuthenticated = vi.fn();
     const { host, root } = await renderGate({initialPhase: "register", onAuthenticated});
-    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your Galer");
+    expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Create your account");
     expect(host.querySelector('[data-testid="app"]')).toBeNull();
     expect(onAuthenticated).not.toHaveBeenCalled();
     await act(async () => root.unmount()); host.remove();
@@ -122,17 +127,21 @@ describe("F2 11.2 complete Auth UI", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { host, root } = await renderGate();
-    await act(async () => button(host, "Create Galer")?.click());
-    await continueWithEmail(host, "#auth-register-email", "producer@example.test");
+    await act(async () => button(host, "Sign up")?.click());
+    await continueWithEmail(host, "#auth-register-email", "nadie@example.test");
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === `${SAME_ORIGIN_API}/auth/register`)).toHaveLength(0);
+    await act(async () => setValue(host.querySelector<HTMLInputElement>("#auth-register-password")!, "clave-larga-1"));
     await submit(host);
 
     expect(host.querySelector("#beatgaler-auth-title")?.textContent).toBe("Check your email");
     expect(host.querySelector<HTMLInputElement>("#auth-signup-code")?.autocomplete).toBe("one-time-code");
     expect(host.querySelector<HTMLInputElement>("#auth-signup-code")?.pattern).toBe("[0-9]{3}-[0-9]{3}");
-    expect(button(host, "Verify and create account")).toBeTruthy();
+    expect(button(host, "Confirm")).toBeTruthy();
     expect(button(host, "Verify email")).toBeUndefined();
-    expect(fetchMock.mock.calls.filter(([input]) => String(input) === `${SAME_ORIGIN_API}/auth/register`)).toHaveLength(1);
+    const registrations = fetchMock.mock.calls.filter(([input]) => String(input) === `${SAME_ORIGIN_API}/auth/register`);
+    expect(registrations).toHaveLength(1);
+    // The name is given, and never comes from the email: it is public.
+    expect(JSON.parse(String(registrations[0][1]?.body))).toMatchObject({ email: "nadie@example.test", usernameBase: "producer", password: "clave-larga-1" });
 
     const code = host.querySelector<HTMLInputElement>("#auth-signup-code")!;
     await act(async () => {

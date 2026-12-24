@@ -310,7 +310,7 @@ try {
     await ex(() => { try { localStorage.clear(); sessionStorage.clear(); } catch { /* sin almacenamiento */ } });
     await browser.url(`${values.app}/signup`);
     const stamp = Date.now().toString(36);
-    await register(browser, { username: `movil${stamp}`, email: `movil-${stamp}@prueba.local`, password: 'Movil-prueba-2026!' });
+    await register(browser, { email: `movil-${stamp}@prueba.local`, password: 'Movil-prueba-2026!' });
     await sleep(2500);
     await shot('cuenta-codigo');
     const aux = values.app.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 2}`);

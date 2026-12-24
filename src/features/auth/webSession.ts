@@ -266,9 +266,12 @@ export type PendingBeatGalerSignup = {
   expires_at?: string;
 };
 
-export async function registerBeatGalerAccount(usernameBase: string, email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
+/** What a new account's name starts with; Galer Cloud adds its 4 numbers. Its owner chooses another in My profile. */
+const NEW_ACCOUNT_NAME = "producer";
+
+export async function registerBeatGalerAccount(email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
   await settleBeatGalerLogout();
-  const result = await authRequest("/auth/register", { usernameBase, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
+  const result = await authRequest("/auth/register", { usernameBase: NEW_ACCOUNT_NAME, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
   if (result?.signup_pending) return result as PendingBeatGalerSignup;
   return await storeSession(result);
 }

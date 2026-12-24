@@ -107,10 +107,9 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
-  const [usernameBase, setUsernameBase] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordShown, setPasswordShown] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [signupId, setSignupId] = useState("");
@@ -297,13 +296,12 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const handleRegister = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (password !== confirmPassword) { setError("Passwords do not match."); return; }
     setBusy(true); setError(null); setNotice(null);
     track("signup_started", { method: "email" });
     try {
-      const result = await registerBeatGalerAccount(usernameBase, email, password);
+      const result = await registerBeatGalerAccount(email, password);
       if ('signup_pending' in result) {
-        setPassword(""); setConfirmPassword("");
+        setPassword("");
         if (result.signup_id) {
           setSignupId(result.signup_id);
           setSignupCode("");
@@ -486,7 +484,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
 
 
   const registering = phase === "register";
-  const title = registering ? "Create your Galer"
+  const title = registering ? "Create your account"
     : phase === "signup-verify" ? "Check your email"
     : phase === "mfa" ? "Two-step verification"
       : phase === "reset-request" ? "Reset your password"
@@ -531,7 +529,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
                   : phase === "reset-request" ? "We will send reset instructions without revealing whether an account exists."
                       : phase === "reset-complete" ? "Enter the 6-digit code from the email and set a new password."
                         : phase === "offline" ? "Your saved session was kept. Retry when your connection is back."
-                          : "Log in to your Galer."}
+                          : "Log in to your account."}
             </p>
 
             <div className="bg-auth-live" aria-live="polite" aria-atomic="true">
@@ -550,25 +548,25 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
                   : <AuthField id="auth-login-identifier" label="Email" placeholder="you@email.com" type="email" autoFocus={emailStep === "typing"} value={identifier} onChange={setIdentifier} autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required
                       end={emailStep === "typing" && <SubmitButton variant="primary" size={36} icon="back" label="Continue" />} />}
               {emailStep === "rest" && (registering ? <>
-                <AuthField id="auth-register-username" label="Username" autoFocus value={usernameBase} onChange={value => setUsernameBase(value.toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, 20))} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required hint="BeatGaler adds four random numbers to normal usernames." />
-                <AuthField id="auth-register-password" label="Password" type="password" value={password} onChange={setPassword} autoComplete="new-password" minLength={8} required />
-                <AuthField id="auth-register-confirm" label="Confirm password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} required />
-                <SubmitButton variant="primary" size={48} busy={busy}>Create Galer</SubmitButton>
+                {/* Typed once: it can be seen. The name is given (its owner changes it in My profile). */}
+                <AuthField id="auth-register-password" label="Password" type={passwordShown ? "text" : "password"} autoFocus value={password} onChange={setPassword} autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={8} required hint="At least 8 characters."
+                  end={<Button variant="bare" size={36} aria-pressed={passwordShown} aria-label="Show password" onClick={() => setPasswordShown(shown => !shown)}>{passwordShown ? "Hide" : "Show"}</Button>} />
+                <SubmitButton variant="primary" size={48} busy={busy}>Create account</SubmitButton>
               </> : <>
                 <AuthField id="auth-login-password" label="Password" type="password" autoFocus value={password} onChange={setPassword} autoComplete="current-password" required />
                 <SubmitButton variant="primary" size={48} busy={busy}>Log in</SubmitButton>
               </>)}
               {registering
-                ? <small className="bg-auth-links"><span>Already have a Galer? <button type="button" onClick={() => go("login")}>Log in</button></span></small>
+                ? <small className="bg-auth-links"><span>Already have an account? <button type="button" onClick={() => go("login")}>Log in</button></span></small>
                 : <small className="bg-auth-links">
                     {emailStep !== "start" && <span><button type="button" onClick={() => go("reset-request")}>Forgot password?</button></span>}
-                    <span>New here? <button type="button" onClick={() => go("register")}>Create Galer</button></span>
+                    <span>New here? <button type="button" onClick={() => go("register")}>Sign up</button></span>
                   </small>}
             </form>}
 
             {phase === "signup-verify" && <form className="bg-auth-form" onSubmit={confirmSignup}>
               <AuthField id="auth-signup-code" name="code" label="Verification code" autoFocus value={signupCode} onChange={value => setSignupCode(formatSignupVerificationCode(value))} inputMode="numeric" autoComplete="one-time-code" maxLength={7} pattern="[0-9]{3}-[0-9]{3}" placeholder="123-123" required />
-              <SubmitButton variant="primary" size={48} busy={busy}>Verify and create account</SubmitButton>
+              <SubmitButton variant="primary" size={48} busy={busy}>Confirm</SubmitButton>
               <Button size={48} disabled={busy} onClick={() => void resendSignup()}>Resend code</Button>
               <small className="bg-auth-links">
                 <span><button type="button" disabled={busy} onClick={() => void retrySignup()}>Check setup status</button></span>
