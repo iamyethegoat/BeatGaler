@@ -115,8 +115,9 @@ describe("public profile", () => {
     expect([...host.querySelectorAll(".bg-card-name")].map(el => el.textContent)).toEqual(["Late nights", "City lights···"]);
     await click("Open Late nights");
     expect(location.pathname).toBe("/mika/f/" + folderId);
-    expect(host.querySelector(".bgp-place p")?.textContent).toContain("mika · 1 beats");
-    expect(host.querySelector(".bgp-place p")?.textContent).not.toContain("@");
+    expect(host.querySelector("header h1")?.textContent).toBe("Late nights");
+    expect(host.querySelector("header h1 + p")?.textContent).toContain("mika · 1 beat");
+    expect(host.querySelector("header h1 + p")?.textContent).not.toContain("@");
     expect(named("Play Moonlight")).toBeDefined();
     expect(named("Play City lights")).toBeUndefined();
     await act(async () => {
@@ -344,6 +345,25 @@ describe("public profile", () => {
     await click("More options for Moonlight");
     await click("Download");
     expect(onDownload).toHaveBeenCalledExactlyOnceWith(inside);
+  });
+
+  it.each([[true, "Edit"], [false, "Details"]])("own folder %s: each row has the card's menu, by «···» and by a right click", async (isOwner, first) => {
+    const answer = server(), onNavigate = vi.fn(), onPlay = vi.fn();
+    const api = createPublicProfileApi((async (input: RequestInfo | URL) => new URL(String(input), location.origin).pathname.endsWith("/profiles/mika")
+      ? Response.json({ profile, viewer: { isOwner } }) : answer(input)) as typeof fetch);
+    await act(async () => root.render(<PublicProfilePage api={api} route={{ handle: "mika", folderId }} onNavigate={onNavigate} actions={{ signedIn: true, onPlay, onSaveCopy: vi.fn(), onReport: vi.fn() }} />));
+    const entries = () => [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent);
+    const expected = isOwner ? [first, "Copy link"] : [first, "Copy link", "Save a copy", "Report"];
+    await click("More options for Moonlight");
+    expect(entries()).toEqual(expected);
+    await act(async () => { host.querySelector(".bg-row")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); });
+    expect(entries()).toEqual(expected);
+    expect(onPlay).not.toHaveBeenCalled();
+    await click(first);
+    if (isOwner) expect(takeBeatEditRequest()).toBe("inside");
+    else expect(host.querySelector('[role="dialog"] h2')?.textContent).toBe("Moonlight");
+    await act(async () => host.querySelector<HTMLElement>(".bg-row")!.click());
+    expect(onPlay).toHaveBeenCalledExactlyOnceWith(inside);
   });
 
   it("offers an actual login link to anonymous visitors and lets them download", async () => {
@@ -584,4 +604,28 @@ it("prepares the first beat at once and any other only when pressed or rested on
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("a folder plays as one list: Play starts it, the next beat follows when one ends, and Play is then its Pause", async () => {
+  const { fetcher, play } = visitorStack(false);
+  const second: PublicBeat = { ...inside, beatId: "second", name: "Second light" };
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => {
+    if (String(input).includes("/beats?") || String(input).endsWith("/beats")) return Response.json({ items: [inside, second], nextCursor: null });
+    if (String(input).endsWith("/folders/" + folderId)) return Response.json({ folder: { ...folder, beatCount: 2 } });
+    return answer(input, init);
+  });
+  await act(async () => root.render(<PublicProfilePage api={createPublicProfileApi(fetcher)} route={{ handle: "mika", folderId }} onNavigate={vi.fn()} />));
+  await vi.waitFor(async () => { await act(async () => {}); expect(named("Play")?.hasAttribute("disabled")).toBe(false); });
+  const current = () => host.querySelector('.bg-row[aria-current="true"] b')?.textContent;
+  await click("Play");
+  await vi.waitFor(async () => { await act(async () => {}); expect(current()).toBe("Moonlight"); });
+  const audio = play.mock.instances[0] as unknown as HTMLAudioElement;
+  await vi.waitFor(() => expect(audio.src).toContain("blob:test"));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); audio.dispatchEvent(new Event("ended")); });
+  expect(current()).toBe("Second light");
+  Object.defineProperty(audio, "paused", { configurable: true, value: false });
+  await act(async () => { audio.dispatchEvent(new Event("play")); });
+  expect(named("Pause")).toBeDefined();
+  expect(named("Pause Second light")).toBeDefined();
 });

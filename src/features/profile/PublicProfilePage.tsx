@@ -1,8 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
+import { Collection } from "../../share/Collection";
+import { useQueueControls } from "../../share/useQueueControls";
+import { VisitorPlayer } from "../../share/VisitorPlayer";
 import { publicCopy } from "./publicCopy";
 import { BetaTag } from "../../design-system/BetaTag";
 import { Button, MenuButton } from "../../design-system/components";
+import { pickCoverIds } from "../../design-system/pileCovers";
 import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
@@ -25,8 +29,6 @@ import type { ReportSubject } from "../moderation/ReportObject";
 import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import "./publicProfile.css";
 
-const Player = lazy(() => import("../../components/Player"));
-const noop = () => {};
 const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
 
 const publicApi = createPublicProfileApi();
@@ -38,9 +40,9 @@ function RequestFailed({ onRetry }: { onRetry: () => void }) {
   return <div role="alert"><p>Couldn't load this page.</p><Button onClick={onRetry}>Try again</Button></div>;
 }
 
-function BeatPages({ api, route, tag, q, grid, onUnavailable, emptyText }: {
+function BeatPages({ api, route, tag, q, grid, onBeats, onUnavailable, emptyText }: {
   api: PublicProfileApi; route: PublicProfileRoute; tag?: string; q?: string; emptyText?: string;
-  onUnavailable: () => void;
+  onUnavailable: () => void; /** Every beat loaded so far, each time there are more. */ onBeats?: (beats: PublicBeat[]) => void;
   grid: (beats: PublicBeat[]) => React.ReactNode;
 }) {
   const [beats, setBeats] = useState<PublicBeat[]>([]);
@@ -50,6 +52,7 @@ function BeatPages({ api, route, tag, q, grid, onUnavailable, emptyText }: {
   const pending = useRef<AbortController | null>(null);
   const sentinel = useRef<HTMLButtonElement>(null);
 
+  useEffect(() => { onBeats?.(beats); }, [beats, onBeats]);
   useEffect(() => () => {
     pending.current?.abort();
     pending.current = null;
@@ -170,8 +173,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const isOwner = data?.viewer.isOwner === true;
   const tagColors = usePublicTagColors(isOwner);
   const ownerAccount = useCallback(() => (isOwner ? session.current : null), [isOwner]);
-  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, ownerAccount);
+  const media = useVisitorMedia(api, data && !error && !actions && data.profile.publicBeats > 0 ? profile?.handle : undefined, setNotice, !!folderId, ownerAccount);
   const coverOf = suppliedCover ?? media?.coverOf;
+  // A folder is one list: its beats play one after another and the playbar goes through them. Elsewhere each plays alone (an empty list).
+  const [listed, setListed] = useState<PublicBeat[]>([]);
+  useEffect(() => { if (folderId) media?.follow(listed); }, [media, folderId, listed]);
+  const loadedCovers = listed.map(item => coverOf?.(item.beatId)).join();
+  const queue = useQueueControls(media?.player, useMemo(() => listed.map(item => playerBeat(item, coverOf?.(item.beatId))), [listed, loadedCovers]), media?.index ?? -1);
   useEffect(() => {
     if (openBeat) {
       media?.prepareLater(openBeat);
@@ -226,6 +234,19 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
     })();
   }
   const tags = !folder && !beat ? data.tags ?? [] : [];
+  const pages = !beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
+    emptyText={folder ? "No beats in this folder yet" : query ? `No beats match “${query}”` : undefined} onBeats={folder && setListed}
+    onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid list={!!folder}
+      beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} currentId={media?.current?.beatId} loadCover={media?.loadCover}
+      folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
+      onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
+      onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
+      onAction={action => { void action().catch(() => setNotice(errorNotice("Couldn't complete the action"))); }} />} />;
+  /** The folder's pile, from the first beats the server names; each its own cover, never a stand-in while it is on its way. */
+  const pile = !folder ? [] : pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => {
+    const item = listed.find(known => known.beatId === id);
+    return { id, src: item ? publicCover(item, coverOf) : coverOf?.(id) };
+  });
   // The approved design (Studio's Gallery2 Visual, «profile»): the profile is a Gallery page. The Gallery's header — one row as wide
   // as the grid, with its tags in the middle — its grid of whole covers, and the hero with the picture over the picture's colours.
   return <div className="bg-root bg-design lab-gallery-page bg-product-gallery bgs-page bgp" data-place={folder ? "folder" : "profile"} data-public-page-ready="true">
@@ -245,8 +266,11 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
         {!visitor.signedIn && <a className="bg-btn" data-float="" href="/login">Log in</a>}
       </div>
     </GalleryHeader>
-    <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main">
-      {folder ? <div className="bgp-place"><h1>{folder.name}</h1><p>{face(20)}{owner.handle} · {folder.beatCount} beats</p></div> :
+    <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main" data-kind={folder && "pack"}>
+      {folder ? <Collection covers={pile} title={folder.name} note={<>{face(20)}{owner.handle} · {folder.beatCount} {folder.beatCount === 1 ? "beat" : "beats"}</>}
+        playing={media?.playing === true} onPlay={visitor.onPlay && listed[0] && (() => { if (media?.current) media.toggle(); else visitor.onPlay?.(listed[0]); })}>
+        <div>{pages}</div>
+      </Collection> :
         <div className="bgp-hero">
           {face(112)}
           <div className="bgp-name"><h1>{owner.handle}</h1><PlanTags plan={owner.plan} /></div>
@@ -264,13 +288,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
           </div>}
         </div>}
       {empty && <p className="bgp-empty" role="status">No public beats yet</p>}
-      {!beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
-        emptyText={!folder && query ? `No beats match “${query}”` : undefined}
-        onUnavailable={() => setState({ error: new PublicProfileError(404) })} grid={beats => <PublicBeatGrid
-        beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadCover={media?.loadCover} folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
-        onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
-        onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
-        onAction={action => { void action().catch(() => setNotice(errorNotice("Couldn't complete the action"))); }} />} />}
+      {!folder && pages}
     </main></div>
     {/* Over the page, not inside its scroller: there the header would show through them and, on a phone, they would shrink with it. */}
     {openBeat && !report && <VisitorBeatObject beat={openBeat} cover={publicCover(openBeat, coverOf)} tagColors={tagColors}
@@ -281,12 +299,8 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
       onReport={!isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
       onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-    {media?.current && <Suspense fallback={null}>
-      <Player beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
-        volume={media.volume} controlsDisabled menuActions={[]} queue={[]} currentIndex={0} showQueue={false} canShowQueue={false} shuffleEnabled={false} repeatMode="off"
-        onToggle={media.toggle} onSeek={media.seek} onPrev={noop} onNext={noop} onVolumeChange={media.setVolume}
-        onToggleShuffle={noop} onCycleRepeat={noop} onToggleQueue={noop} onPlayQueueIndex={noop} />
-    </Suspense>}
+    {media?.current && <VisitorPlayer beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing}
+      volume={media.volume} {...queue} menuActions={[]} onToggle={media.toggle} onSeek={media.seek} onVolumeChange={media.setVolume} />}
     <Suspense fallback={null}>
       {report && <VisitorReportObject target={report.target}
         subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}

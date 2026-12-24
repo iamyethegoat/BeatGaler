@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { CardMenu, closeCardMenus } from "../../components/CardMenu";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
-import { Icon, PileCard, shortKey, type MenuItem } from "../../design-system/components";
+import { Button, Icon, PileCard, Row, shortKey, type MenuItem } from "../../design-system/components";
 import { pickCoverIds } from "../../design-system/pileCovers";
 import { useContextMenu } from "../../design-system/useContextMenu";
 import { usePhone } from "../../lib/phone";
@@ -9,6 +9,7 @@ import { SYSTEM_TAG_COLORS } from "../../lib/systemTags";
 import { useTagColors } from "../../lib/tagColors";
 import { BeatTagPeekLayer, useBeatTagPeek } from "../design/shared/BeatTagPeek";
 import { BeatTagRow } from "../design/shared/BeatTagRow";
+import { PENDING_COVER, beatNote } from "../../share/Collection";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 
@@ -24,11 +25,12 @@ export function usePublicTagColors(isOwner: boolean): Readonly<Record<string, st
   return isOwner ? mine : SYSTEM_TAG_COLORS;
 }
 
-export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirst = prepare, playingId, actions, isOwner, coverOf, onFolder, onOpen, onCopyLink, onAction }: {
+export function PublicBeatGrid({ folders, beats, list = false, loadCover, prepare, prepareFirst = prepare, playingId, currentId, actions, isOwner, coverOf, onFolder, onOpen, onCopyLink, onAction }: {
+  /** One row per beat (a folder's page, share/Collection) instead of the grid of cards. */ list?: boolean;
   folders: PublicFolder[]; beats: PublicBeat[]; actions: VisitorActions; isOwner: boolean;
   prepare?: (beat: PublicBeat) => void;
   /** The first beat, prepared without a gesture: after the covers (useVisitorMedia.prepareLater). */ prepareFirst?: (beat: PublicBeat) => void;
-  /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string;
+  /** The beat that sounds now: its cover shows Pause, as a Gallery card does. */ playingId?: string; /** The one in the playbar, sounding or not: its row is marked. */ currentId?: string;
   loadCover?: (id: string) => void;
   coverOf?: (beatId: string) => string | undefined;
   onFolder: (folder: PublicFolder) => void;
@@ -81,14 +83,29 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
     if (id === "report") actions.onReport?.(beat);
   }
 
-  return <div className="lab-gallery-grid" onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
+  const gestures = (beat: PublicBeat) => contextMenu((x, y, { from, keyboard }) => openMenu({ beat, x, y, from, keyboard, lift: true }));
+  /** «···»: the same menu, under it. */
+  const more = (beat: PublicBeat) => ({ "aria-haspopup": "menu", "aria-expanded": menu?.beat === beat, onClick(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation(); // the click that opens the menu does not close it
+    const box = event.currentTarget.getBoundingClientRect();
+    openMenu({ beat, x: box.left, y: box.bottom + 6, from: event.currentTarget, keyboard: event.detail === 0, lift: false });
+  } }) as const;
+
+  return <div className={list ? "bg-list" : "lab-gallery-grid"} onPointerOver={tagPeek.onPointerOver} onPointerOut={tagPeek.onPointerOut} onPointerDown={tagPeek.onPointerDown} onFocusCapture={tagPeek.onFocusCapture} onBlurCapture={tagPeek.onBlurCapture}>
     {folders.map(folder => <PileCard key={folder.folderId} title={folder.name} note={`${folder.beatCount} beats`}
       covers={pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => coverOf?.(id) ?? getProceduralBeatBackgroundDataUrl(id))} onOpen={() => onFolder(folder)} />)}
     {beats.map(beat => {
       const cover = publicCover(beat, coverOf);
       const playing = playingId === beat.beatId;
+      if (list) return <div key={beat.beatId} {...gestures(beat)} onPointerEnter={() => rest(beat)}>
+        <Row large image={cover ?? PENDING_COVER} title={<button type="button" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay} onFocus={() => rest(beat)} onBlur={cancelRest}>{beat.name}</button>}
+          note={beatNote(beat)} current={currentId === beat.beatId} onClick={() => actions.onPlay?.(beat)} end={<div className="sm-row-actions" onClick={event => event.stopPropagation()}>
+            {actions.onDownload && <Button variant="bare" size={44} icon="download" label={`Download ${beat.name}`} onClick={() => pick(beat, "download")} />}
+            <Button variant="bare" size={44} icon="more" label={`More options for ${beat.name}`} {...more(beat)} />
+          </div>} />
+      </div>;
       return <article className="bg-card" key={beat.beatId} data-playing={playing ? "" : undefined}
-        {...contextMenu((x, y, { from, keyboard }) => openMenu({ beat, x, y, from, keyboard, lift: true }))}>
+        {...gestures(beat)}>
         <button type="button" className="bg-card-cover" aria-label={`${playing ? "Pause" : "Play"} ${beat.name}`} disabled={!actions.onPlay}
           style={{ backgroundColor: beat.color ?? undefined }} onPointerDown={() => { cancelRest(); prepare?.(beat); }} onPointerEnter={() => rest(beat)} onPointerLeave={cancelRest}
           onFocus={() => rest(beat)} onBlur={cancelRest} onClick={() => actions.onPlay?.(beat)}>
@@ -97,12 +114,7 @@ export function PublicBeatGrid({ folders, beats, loadCover, prepare, prepareFirs
         </button>
         <div className="bg-card-name">
           <button className="bg-card-title" type="button" title={beat.name} onClick={() => onOpen(beat)}>{beat.name}</button>
-          <button className="bg-card-more" type="button" aria-haspopup="menu" aria-expanded={menu?.beat === beat} aria-label={`More options for ${beat.name}`}
-            onClick={event => {
-              event.stopPropagation(); // the click that opens the menu does not close it
-              const box = event.currentTarget.getBoundingClientRect();
-              openMenu({ beat, x: box.left, y: box.bottom + 6, from: event.currentTarget, keyboard: event.detail === 0, lift: false });
-            }}>···</button>
+          <button className="bg-card-more" type="button" aria-label={`More options for ${beat.name}`} {...more(beat)}>···</button>
         </div>
         <div className="bg-card-line">
           {/* No stars: they are personal and never shown on anything public (owner's decision, 2026-12-19). */}

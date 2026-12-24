@@ -2,7 +2,9 @@
  * the profile on, answered in the page by the doubles of the tests (tests/helpers). No accounts, Cloud calls or user data;
  * covers are the procedural background of each beat.
  * `?open=folder|add|public|profile|page` leaves that screen open (`profile`: «My profile», from Settings → Account; `&row=1` stays on the
- * row; `page`: a public profile, `&as=<handle>` with beats, `&visitor=1` as somebody else, `&theme=light`); `&looks=1` gives the account its BeatGaler picture, pieces and invites; `&latency=<ms>` then makes every list answer that
+ * row; `page`: a public profile, `&as=<handle>` with beats, `&visitor=1` as somebody else, `&theme=light`); `&looks=1` gives the account
+ * its BeatGaler picture, pieces and invites, and `&unlock=<piece,piece>` makes those pieces of its just unlocked (their screen opens over
+ * the Gallery); `&latency=<ms>` then makes every list answer that
  * late (to see a change of place while it loads).
  */
 import React from "react";
@@ -41,16 +43,21 @@ const looks = asked.has("looks") ? (() => {
   const tone = (id: string, name: string, slot: "BACKGROUND" | "SILHOUETTE", color: string) => piece(id, name, slot, slot, { kind: "COLOR", color });
   const owned = [tone("bg-naranja", "Orange", "BACKGROUND", "#FF6600"), tone("bg-rosa", "Pink", "BACKGROUND", "#FF3399"), tone("bg-lima", "Lime", "BACKGROUND", "#B6E33B"), tone("bg-cielo", "Sky", "BACKGROUND", "#59B7FF"),
     tone("sil-marino", "Navy", "SILHOUETTE", "#003366"), tone("sil-crema", "Cream", "SILHOUETTE", "#F0F0D8"),
-    piece("hat-beta", "Beta Hat", "HAT", "HAT"), piece("hat-christmas", "Christmas hat", "HAT", "HAT"), piece("ears-dark", "Headphones (dark)", "EARS", "ACCESSORY"), piece("sticker-zzz", "Zzz", "STICKER", "EXTRA")];
+    piece("hat-beta", "Beta Hat", "HAT", "HAT"), piece("hat-christmas", "Christmas hat", "HAT", "HAT"), piece("ears-dark", "Headphones (dark)", "EARS", "ACCESSORY"), piece("sticker-zzz", "Zzz", "STICKER", "EXTRA"),
+    piece("ears-light", "Headphones (light)", "EARS", "ACCESSORY"), piece("hat-horns", "Horns", "HAT", "HAT"), piece("hat-spikes", "Spikes", "HAT", "HAT"), piece("hat-dreads-brown", "Dreads", "HAT", "HAT"),
+    piece("top-dragon-green", "Dragon", "HEAD", "HEAD"), piece("head-clock", "Clock", "HEAD", "HEAD"), piece("head-mask", "Mask", "HEAD", "HEAD")];
+  const unlocked = (asked.get("unlock") ?? "").split(",");
   const byId = new Map(owned.map((item) => [item.id, item]));
   let equipped: Partial<Record<LookSlot, string>> = { BACKGROUND: "bg-naranja", SILHOUETTE: "sil-marino", HAT: "hat-beta" };
   let version = 4;
-  const layers = (): LookLayer[] => (["BACKGROUND", "SILHOUETTE", "HAT", "EARS", "STICKER"] as const).flatMap((slot) => {
+  const layers = (): LookLayer[] => (["BACKGROUND", "SILHOUETTE", "HEAD", "HAT", "EARS", "STICKER"] as const).flatMap((slot) => {
     const item = byId.get(equipped[slot] ?? "");
     return item ? [{ slot, itemId: item.id, asset: item.asset }] : [];
   });
   const me = (): LooksMe => ({ created: true, setup: "DONE", version: String(version), layers: layers(), equipped, newCount: 0,
-    items: owned.map((item) => ({ ...item, source: "STARTER", grantedAt: "2026-12-19T00:00:00.000Z", isNew: false })),
+    items: owned.map((item) => unlocked.includes(item.id)
+      ? { ...item, source: "MILESTONE", unlockedBy: { metric: "BEATS_UPLOADED", target: 1 }, grantedAt: "2026-12-20T00:00:00.000Z", isNew: true }
+      : { ...item, source: "STARTER", grantedAt: "2026-12-19T00:00:00.000Z", isNew: false }),
     locked: [{ milestoneId: "INVITE_3", metric: "INVITES_MONTH", target: 3, progress: 1, resetsAt: "2027-01-01T00:00:00.000Z", items: [piece("hat-spikes", "Spikes", "HAT", "HAT")] },
       { milestoneId: "BEATS_10", metric: "BEATS_UPLOADED", target: 10, progress: 4, items: [piece("hat-horns", "Horns", "HAT", "HAT")] },
       { milestoneId: "PAID_1", metric: "INVITES_PAID", target: 1, progress: 0, items: [piece("top-dragon-green", "Dragon", "HEAD", "HEAD")] }],
@@ -113,7 +120,7 @@ if (open === "page") {
   const tagSets = [["dark", "trap", "melodic", "guitar loop"], ["rage"], [], ["ambient", "late night drive", "youtube"], ["trap", "drill", "uk", "sample", "piano"], ["r&b soul with a long name", "trap"]];
   const beats = full ? names.map((name, i) => ({ beatId: `g${i}`, name: i === 3 ? "Drift through the longest night of the year" : name, bpm: i === 2 ? null : 120 + i, key: i === 2 ? null : i % 2 ? "D minor" : "G major",
     tags: tagSets[i % tagSets.length], color: "#333333", color2: null, artwork: null, publishedOn: "2026-12-16", price: null, owner: { handle } })) : [];
-  const folder = { folderId: folderId(2), name: "Best of", beatCount: 4, coverBeatIds: ["g3", "g4", "g5", "g6"] };
+  const folder = { folderId: folderId(2), name: "Best of", beatCount: 9, coverBeatIds: ["g3", "g4", "g5", "g6"] };
   if (isOwner) for (const [tag, color] of [["trap", "#FF3B30"], ["melodic", "#007AFF"], ["guitar loop", "#AF52DE"], ["piano", "#34C759"], ["drill", "#FF9500"]]) setTagColor(tag, color);
   const owner = { handle, line: "Producer · Tokyo", colors: [], xVerified: false, publicBeats: beats.length, publicFolders: full ? 1 : 0, plan: { label: "Producer", betaTester: true },
     look: { layers: [{ slot: "BACKGROUND", itemId: "bg", asset: { kind: "COLOR", color: back } }, { slot: "SILHOUETTE", itemId: "sil", asset: { kind: "COLOR", color: front } }] } };
@@ -123,7 +130,7 @@ if (open === "page") {
     if (url.pathname.endsWith("/tags")) return Response.json({ tags: [...new Set(beats.flatMap((beat) => beat.tags))].map((label) => ({ label, count: 1 })) });
     if (url.pathname.endsWith("/folders")) return Response.json({ items: full ? [folder] : [], nextCursor: null });
     if (url.pathname.endsWith(`/folders/${folder.folderId}`)) return Response.json({ folder });
-    const shown = url.pathname.includes("/folders/") ? beats.slice(3, 7) : beats.filter((beat) => (!tag || beat.tags.includes(tag)) && (!q || beat.name.toLowerCase().includes(q)));
+    const shown = url.pathname.includes("/folders/") ? beats.slice(3, 12) : beats.filter((beat) => (!tag || beat.tags.includes(tag)) && (!q || beat.name.toLowerCase().includes(q)));
     return Response.json({ items: shown, nextCursor: null });
   });
   const done = async () => undefined;

@@ -28,6 +28,8 @@ const subscribe = (changed: () => void) => {
   list?.addEventListener?.("change", changed); // Safari 13 has the list without this
   return () => list?.removeEventListener?.("change", changed);
 };
+/** The same, for the code outside React. */
+export const isPhoneShown = shown;
 /** The phone presentation is on: the one question every component asks. */
 export const usePhone = () => useSyncExternalStore(subscribe, shown, () => false);
 

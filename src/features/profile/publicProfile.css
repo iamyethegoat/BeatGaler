@@ -27,9 +27,9 @@
 .bgp-hero > p { color: var(--bg-text-3); margin: 0 0 18px; }
 .bgp-hero > div { display: flex; gap: 8px; }
 
-.bgp-place { margin: 4px 0 32px; }
-.bgp-place > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 0; }
-.bgp-place > p { color: var(--bg-text-3); margin: 2px 0 0; display: flex; align-items: center; gap: 8px; }
+/* A folder's page is share/Collection's, over the profile's lights; its cover stays under the header while the list goes by. */
+@media (min-width: 900px) { .bgp-main[data-kind="pack"] .sm-head { top: 0; } }
+:root[data-theme="light"] .bgp-main[data-kind="pack"] :is(.sm-head > .bg-pile, .bg-row) > img { background: #d9d9de; }
 
 .bgp-face { width: 20px; height: 20px; border-radius: 50%; }
 .bgp-monogram { display: inline-grid; place-items: center; flex: none; background: var(--bg-fill-2); color: var(--bg-text-2); }
@@ -65,7 +65,5 @@
   .bgp-hero { margin-bottom: 18px; padding-top: 0; }
   .bgp-hero > .bgp-face { width: 96px; height: 96px; }
   .bgp-name > h1 { font-size: 28px; }
-  .bgp-place { margin-bottom: 22px; }
-  .bgp-place > h1 { font-size: 28px; }
   .bgp .bgo-beat { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
